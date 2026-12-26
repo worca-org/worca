@@ -1,5 +1,3 @@
-// src/shared/tag-groups.mjs — the pure model behind the tag line, the tag picker and the Runs tag filter.
-// Browser-safe, no DOM and no fetch: grouping by key, the typed query, the one-of choice and filter matching.
 import { parseTag, formatTag } from './run-tags.mjs';
 import { labelHue, normaliseLabel, MAX_LABELS } from './run-labels.mjs';
 
@@ -9,7 +7,6 @@ const byKeyAZ = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const parsed = (tags) => (tags || []).map((t) => parseTag(t)).filter((r) => !r.error).map((r) => r.tag);
 const uniq = (list) => [...new Set(list)];
 
-/** Groups for the picker: Settings keys first (their order), then other keys A–Z. */
 export function tagGroups({ dims = [], vocab = null, runTags = [] } = {}) {
   const mine = new Map(parsed(runTags).map((t) => [t.key, t.value]));
   const used = new Set([...(vocab?.keys || []).map((k) => k.key), ...mine.keys()]);
@@ -36,7 +33,6 @@ export function tagGroups({ dims = [], vocab = null, runTags = [] } = {}) {
   ];
 }
 
-/** What the tag line paints. keyOrder = the group order; other keys follow A–Z. */
 export function tagLineModel({ tags = [], labels = [], required = [], labelsOn = false, keyOrder = [] } = {}) {
   const items = parsed(tags);
   const rank = (k) => { const i = keyOrder.indexOf(k); return i < 0 ? Infinity : i; };
@@ -48,7 +44,6 @@ export function tagLineModel({ tags = [], labels = [], required = [], labelsOn =
   return { keyed, missing, free, empty: !keyed.length && !missing.length && !free.length, divider: keyed.length + missing.length > 0 && free.length > 0 };
 }
 
-/** Choose a value for a key (one per key): the current value or null removes; else set. next = the run's tags after. */
 export function chooseValue(runTags, key, value) {
   const rest = (runTags || []).filter((t) => parseTag(t).tag?.key !== key);
   const current = parsed(runTags).find((t) => t.key === key)?.value ?? null;
@@ -66,7 +61,6 @@ function editDistance(a, b) {
   return d[a.length][b.length];
 }
 
-/** One unambiguous known key: within edit distance 2 and at most half the typed length, or the typed prefix of exactly one key. */
 export function nearKey(word, keys) {
   const w = String(word || '').toLowerCase();
   if (!w) return null;
@@ -78,7 +72,6 @@ export function nearKey(word, keys) {
   return pre.length === 1 ? pre[0] : null;
 }
 
-/** What the picker's search text means. */
 export function parseTagQuery(text, { groups = [], labels = [], labelsOn = false } = {}) {
   const raw = String(text ?? '').trim();
   if (!raw) return { kind: 'empty' };
@@ -100,7 +93,6 @@ export function parseTagQuery(text, { groups = [], labels = [], labelsOn = false
   return { kind: 'key', key, value, offer };
 }
 
-/** The Runs filter: every key needs a match; a bare key = any value, else one of the chosen values. */
 export function matchesTagFilter(runTags, chosen) {
   if (!chosen || !chosen.length) return true;
   const mine = parsed(runTags);
@@ -119,7 +111,6 @@ export function matchesTagFilter(runTags, chosen) {
   return true;
 }
 
-/** Groups for the Runs filter: Settings keys plus the keys and values seen on rows and in the chosen entries. */
 export function filterGroups({ dims = [], rows = [], chosen = [] } = {}) {
   const seen = new Map();
   const add = (key, value) => { if (!seen.has(key)) seen.set(key, []); if (value) seen.get(key).push(value); };

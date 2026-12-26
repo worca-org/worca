@@ -1,5 +1,3 @@
-// test/memory-defrag-model.test.mjs — Settings › Memory: the defragment pair's precedence, the
-// pair rule and the catalog degrade (src/core/memory-defrag-model.mjs, pure).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveDefragModel, defragWorkflowView, checkStartPair, defragDefaultModel } from '../src/core/memory-defrag-model.mjs';

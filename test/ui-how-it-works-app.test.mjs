@@ -1,6 +1,3 @@
-// test/ui-how-it-works-app.test.mjs — the "How it works" explainers in the real app.js boot: the
-// button per route, nothing opens by itself, one quiet POST on open, the mark, Show me, the level
-// confirm, Settings reset and the Workspaces hookup.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
@@ -12,23 +9,17 @@ import { pageTitle } from '../ui/public/topnav.mjs';
 const trackDom = useDomRelease(afterEach);
 const boot = (opts = {}) => bootApp({ trackDom, flags: ['design', 'requirements'], ...opts });
 
-// The route each area's button is shown on. Runs owns four list routes; the rest are their own.
 const ROUTE_OF = { runs: 'history' };
 const hashOf = (area) => ROUTE_OF[area] || area;
 const AREAS = Object.keys(AREA_GUIDES);
 const modal = (doc) => doc.getElementById('how-it-works-modal');
-// The How it works buttons a person can see now: each page's own (Workspaces' included) and the Workflows editor's,
-// not hidden themselves and inside nothing hidden: another view, another Settings section, or the folded Chats list
-// (jsdom reads no stylesheet, so chat-shell.css's `[data-history="closed"] .chat-history{display:none}` is said here).
 const shownHowto = (doc) => [...doc.querySelectorAll('.page-howto, #wfv-howto-btn')]
   .filter((b) => !b.hidden && !b.closest('.hidden, [hidden], .chat-page[data-history="closed"] .chat-history'));
-// The explainer's own Done button, whichever step it is on.
 const finishGuide = (win, doc) => { const next = () => modal(doc).querySelector('.wg-next'); while (next().textContent !== 'Done') click(win, next()); click(win, next()); };
 
 test('every area shows one How it works button, on its own page and never in the top bar; nothing opens by itself (R-po-1, R-po-5, I-1)', async () => {
   const { doc, show } = await boot();
   assert.equal(doc.getElementById('howto-btn'), null, 'the top-bar button is gone');
-  // Design has no page of its own: its button shows in a design chat (the reloaded design chat's case below).
   for (const area of AREAS.filter((a) => a !== 'design')) {
     await show(hashOf(area));
     assert.equal(modal(doc), null, `${area}: no modal on a first visit`);
@@ -114,7 +105,6 @@ test('Chat keeps exactly one button whether its list shows or is folded: the lis
 });
 
 test('#chat/new/design is the Chat home: its button opens the Chat guide; the Design guide follows a chat with a design only', async () => {
-  // A boot on the address routes once (show() routes twice, and the second route reads #chat whatever the first did).
   const { window, doc } = await boot({ hash: 'chat/new/design' });
   await settle();
   assert.equal(window.location.hash, '#chat', 'precondition: the alias swapped to #chat');
@@ -126,9 +116,6 @@ test('#chat/new/design is the Chat home: its button opens the Chat guide; the De
 test('a design chat reloaded on its address has the Design guide once its design shows: the button says so and opens the Design guide; when the design goes it is Chat again', async () => {
   const TID = 'ask_00000001';
   const DID = 'd_0000000000a1';
-  // The chats list has no row for it yet (this stub lists none), so the route paints Chat and Design comes only once the
-  // chat loads and its design mounts. A boot on the address routes once (show() would route twice: its own event and
-  // the address's, the second after the design mounted).
   const answer = (url, opts = {}) => {
     if ((opts.method || 'GET') !== 'GET') return null;
     if (url === `/api/ask/threads/${TID}`) return { thread: { id: TID, mode: 'design', title: 'Landing page', designId: DID }, messages: [], attachments: [], runLinks: [], inFlight: null };
@@ -145,7 +132,6 @@ test('a design chat reloaded on its address has the Design guide once its design
   click(window, shownHowto(doc)[0]);
   assert.equal(modal(doc).dataset.area, 'design');
   click(window, modal(doc).querySelector('.wg-close'));
-  // The design leaves the chat (setDesign(thread, null), as a deleted design's onDeleted calls it): Chat again.
   frame({ type: 'design-attached', threadId: TID, designId: null });
   await settle();
   assert.deepEqual(lit(), ['chat'], 'precondition: the design is gone and Chat is lit');
@@ -198,7 +184,6 @@ test('the mark shows until the first open; after a reload with the server\'s sta
 });
 
 test('Show me starts the tour after the modal is gone, even when the step is done (R-po-10)', async () => {
-  // "project" is done in the stub's status (so its tour starts even when the step is done); "run" is not.
   for (const area of ['projects', 'new']) {
     const { window, doc, show } = await boot();
     await show(hashOf(area));
@@ -250,7 +235,7 @@ test('an onboarding-changed frame repaints the marks (R-po-12)', async () => {
   await ctx.show('stats');
   const btn = shownHowto(ctx.doc)[0];
   assert.equal(btn.dataset.new, 'true');
-  ctx.server.guidesSeen.stats = true;                  // another tab opened it
+  ctx.server.guidesSeen.stats = true;
   ctx.frame({ type: 'onboarding-changed' });
   await new Promise((r) => setTimeout(r, 400));
   await settle();

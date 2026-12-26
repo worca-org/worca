@@ -1,30 +1,20 @@
-// tools/kit/look-rules.mjs — the look checks: feature CSS may place a library component, it may not change how it
-// looks. Pure: stylesheets and scripts come in as { file, text }; nothing is read from disk here. The rules are
-// listed in docs/design-system.md › The rule; the numbers below are the numbers of that list.
 import { COMPONENTS } from './registry.mjs';
 import { libraryClasses } from './describe.mjs';
 import { cssRules } from './css-rules.mjs';
 
-// ---- properties --------------------------------------------------------------------------------------------------
-/** Look properties, on every component. Any number of name parts (`font-variant-numeric`, `border-top-left-radius`). */
 export const LOOK = /^(?:border(?:-[a-z]+)*|background(?:-[a-z]+)*|color|font(?:-[a-z]+)*|box-shadow|letter-spacing|text-transform|line-height|outline(?:-[a-z]+)*|all)$/;
-/** Box and state looks: only on a control, a field or a chip (D4), where size and hover/disabled drawing live. */
 export const BOX = /^(?:height|min-height|block-size|min-block-size|padding(?:-[a-z]+)*|opacity|filter|text-decoration(?:-[a-z]+)*)$/;
 const BOXED_KINDS = new Set(['control', 'field', 'chip']);
 const countsOn = (prop, kind) => LOOK.test(prop) || (BOX.test(prop) && BOXED_KINDS.has(kind));
 const TOKEN = /^--(?:r|h)-/;
 
-/** Library files: tokens, the element reset and the design-system folder. Every other part is feature CSS. */
 export const isLibraryFile = (file) => /^ui\/public\/(?:design-system\/[^/]+\.css|shell\/self-hosted\.css)$/.test(file);
 
-// ---- selectors ---------------------------------------------------------------------------------------------------
 const NATIVE = new Set(['button', 'select', 'textarea', 'input']);
 const BARE = new Set(['svg', 'span', '*']);
-/** Rule 5: state and utility words never make a class local, and a compound of only these is a weak subject. */
 const SHARED = /^(?:is-.+|has-.+|on|active|open|sel|hidden|mono|muted|ok|bad|err|warn)$/;
 const NAMED_WORDS = new Set(['btn', 'button', 'badge', 'pill', 'chip']);
 
-/** Split at top-level commas: commas in :is(…), [attr="a,b"] and strings stay. */
 export function splitList(text) {
   const out = []; let depth = 0; let quote = null; let cur = '';
   for (const ch of text) {
@@ -37,7 +27,6 @@ export function splitList(text) {
   return out.filter(Boolean).map((s) => s.replace(/\s+/g, ' '));
 }
 
-/** Index of the `)` that closes the `(` at `open`. */
 function closeParen(text, open) {
   let depth = 0;
   for (let i = open; i < text.length; i += 1) {
@@ -47,7 +36,6 @@ function closeParen(text, open) {
   return text.length - 1;
 }
 
-/** Rule 2: `:not()`, `:has()` and every functional pseudo but `:is()` / `:where()` are ignored (their arguments cut out). */
 function dropFunctional(sel) {
   let out = ''; let i = 0;
   while (i < sel.length) {
@@ -59,7 +47,6 @@ function dropFunctional(sel) {
   return out;
 }
 
-/** `:is(a, b) c` → `a c`, `b c`; nested ones expand too. Capped, so a pathological selector cannot blow up. */
 function expandIs(sel, budget = { n: 64 }) {
   const m = /:(?:is|where)\(/.exec(sel);
   if (!m) return [sel];
@@ -72,7 +59,6 @@ function expandIs(sel, budget = { n: 64 }) {
   return out;
 }
 
-/** The compounds of one complex selector, left to right, with attributes kept and states and pseudo-elements cut. */
 function compoundsOf(sel) {
   const parts = []; let cur = ''; let attr = 0;
   const flush = () => { if (cur) parts.push(cur); cur = ''; };
@@ -85,10 +71,6 @@ function compoundsOf(sel) {
   return parts.map((c) => c.replace(/\[[^\]]*\]|::?[a-z-]+/g, (m) => (m[0] === '[' ? m : '')));
 }
 
-/**
- * Rule 2: a class attribute selector names classes too. `[class~="btn"]` is `.btn`; a part match (`*=`, `^=`, `$=`,
- * `|=`) or a whole-value match names every library class it can match. Returns the class names.
- */
 export function attrClasses(attrs, lib = null) {
   const out = [];
   for (const a of attrs) {
@@ -104,7 +86,6 @@ export function attrClasses(attrs, lib = null) {
   return out;
 }
 
-/** `{ tag, id, classes, attrs }` of a compound. */
 function parse(compound) {
   const attrs = [...compound.matchAll(/\[[^\]]*\]/g)].map((m) => m[0]);
   const bare = compound.replace(/\[[^\]]*\]/g, '');
@@ -112,7 +93,6 @@ function parse(compound) {
   return { tag, id: /#[\w-]+/.test(bare), classes: [...bare.matchAll(/\.([\w-]+)/g)].map((m) => m[1]), attrs };
 }
 
-/** Rule 2: a compound of only shared state words, or a bare svg, span or `*` (or nothing), is weak. */
 function weak(compound) {
   const p = parse(compound);
   if (!compound) return true;
@@ -120,10 +100,6 @@ function weak(compound) {
   return !p.id && !p.attrs.length && (p.tag === '' || p.tag === '*') && p.classes.every((c) => SHARED.test(c));
 }
 
-/**
- * `[{ compound, standIn, left }]` for a selector or selector list: the last compound of each expansion, and, when it is
- * weak, the compound to its left too (`standIn: true`). `left` is every compound before the subject.
- */
 export function subjectDetails(selector) {
   const out = []; const seen = new Map();
   for (const item of splitList(selector)) {
@@ -143,22 +119,17 @@ export function subjectDetails(selector) {
   return out;
 }
 
-/** The compounds a selector styles (rule 2), as strings. */
 export const subjects = (selector) => subjectDetails(selector).map((d) => d.compound);
 
-// ---- reading markup ----------------------------------------------------------------------------------------------
 const CONTROL_TAGS = new Set(['button', 'select', 'textarea', 'input', 'summary']);
 const CONTROL_ROLES = new Set(['button', 'tab', 'option', 'switch', 'menuitem']);
-/** Elements that are not controls but can be drawn as one: a class on them counts only when its rule draws a button (rule 7). */
 const LINK_TAGS = new Set(['a', 'label']);
 const TAGS = new Set(('a abbr article aside b blockquote button canvas caption code dd details dialog div dl dt em fieldset figure footer form ' +
   'h1 h2 h3 h4 h5 h6 header hr i iframe img input kbd label legend li main mark nav ol optgroup option p pre progress section select small span ' +
   'strong sub summary sup svg table tbody td textarea tfoot th thead time tr u ul').split(' '));
 
-/** Whole-line comments only: a `/*` inside a string must not blank live code. Newlines stay, so lines still count. */
 const blankComments = (text) => text.split('\n').map((l) => (/^\s*(?:\/\/|\/\*|\*)/.test(l) ? '' : l)).join('\n');
 
-/** The string starting at the quote at `i`: `{ body, end }`, or null when it is not one (a newline ends '…' and "…"). */
 function stringAt(text, i) {
   const q = text[i];
   for (let j = i + 1; j < text.length && j < i + 2000; j += 1) {
@@ -169,17 +140,16 @@ function stringAt(text, i) {
       for (j += 1; j < text.length; j += 1) { if (text[j] === '{') depth += 1; else if (text[j] === '}') { depth -= 1; if (!depth) break; } }
     } else if (ch === q) return { body: text.slice(i + 1, j), end: j + 1 };
     else if (ch === '\n' && q !== '`') return null;
-    else if (q === '`' && j - i > 400) return null; // a stray backtick (comment, regex) must not swallow the file
+    else if (q === '`' && j - i > 400) return null;
   }
   return null;
 }
 
-/** String literals of the expression that starts at `from`, up to its end (a `,` or `;` at depth 0, or an unmatched closer). */
 function literalsFrom(text, from, { topOnly = false, commas = false, multiline = false } = {}) {
   const out = []; let depth = 0;
   for (let j = from; j < text.length && j < from + 1500;) {
     const ch = text[j];
-    if (ch === '\n' && depth === 0 && !multiline) break; // an expression in a class context ends with its line
+    if (ch === '\n' && depth === 0 && !multiline) break;
     if (ch === '"' || ch === "'" || ch === '`') {
       const s = stringAt(text, j);
       if (s) { if (!topOnly || depth === 0) out.push(s.body); j = s.end; continue; }
@@ -190,7 +160,6 @@ function literalsFrom(text, from, { topOnly = false, commas = false, multiline =
   return out;
 }
 
-/** The top-level arguments of the call whose `(` is at `open`. */
 function argsOf(text, open) {
   const args = []; let depth = 0; let cur = '';
   for (let j = open + 1; j < text.length && j < open + 4000;) {
@@ -206,31 +175,22 @@ function argsOf(text, open) {
   return args;
 }
 
-/** The bodies of the string literals in an expression: `x ? 'a b' : "c"` → `a b`, `c`. */
 const quoted = (expr) => [...expr.matchAll(/(['"`])((?:\\.|(?!\1)[^\\])*)\1/g)].map((m) => m[2]);
-/** A template's `${…}` keeps its string literals only: an identifier in it (`on`, `node`) is not a class. */
 const dropExpressions = (raw) => {
   let out = raw;
   for (let i = 0; i < 3; i += 1) out = out.replace(/\$\{[^{}]*\}/g, (m) => ` ${quoted(m).join(' ')} `);
   return out.replace(/\$\{/g, ' ');
 };
-/** Class names in a raw literal: anything that is not a name is dropped. */
 const tokensOf = (raw) => dropExpressions(raw).replace(/[^\w\s-]/g, ' ').split(/\s+/).filter((t) => /^[A-Za-z_][\w-]*$/.test(t));
-/** A wrapper parameter that holds class names. */
 const CLASS_PARAM = /^(?:cls|klass|className|classes|extra|kind|variant|tone|cl)$/;
 const CLASS_KEY = /(?:className|\bclass|\bcls)\s*:\s*/g;
 
-/** The class strings an options object (`{ className: '…', class: '…', cls: '…' }`) holds. */
 function objectClasses(objText) {
   const out = []; CLASS_KEY.lastIndex = 0;
   for (let m = CLASS_KEY.exec(objText); m; m = CLASS_KEY.exec(objText)) out.push(...literalsFrom(objText, m.index + m[0].length).flatMap(tokensOf));
   return out;
 }
 
-/**
- * A class name held in a string constant of the same file (`const GO = 'btn go'`) is written in where a class context
- * names the constant: `className = GO`, `class: GO`, `cls: GO`, `classList.add(GO)`. The rest of the reader then sees a literal.
- */
 function withConstants(text) {
   const consts = new Map();
   for (const c of text.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(['"])([\w -]*)\2\s*[;,\n]/g)) consts.set(c[1], c[3]);
@@ -241,17 +201,38 @@ function withConstants(text) {
     .replace(/(\bclassList\.(?:add|toggle|replace)\(\s*)([A-Za-z_$][\w$]*)(?=\s*[,)])/g, (m, head, name) => head + lit(name, name));
 }
 
-/**
- * Every class string of one script or page, as `{ tokens, tag }`; `tag` is the control the string sits on, if any.
- * Class contexts only: `class="…"`, `className`, `class:`, `cls:`, `classList.add/toggle`, `setAttribute('class', …)`,
- * a string argument after a tag name, `createElement('button')` with its class, and local btn(…) / button(…) wrappers.
- */
+function importedAs(text, file, name) {
+  const out = [];
+  for (const m of text.matchAll(/\bimport\s*\{([^}]*)\}\s*from\s*(['"])([^'"]*)\2/g)) {
+    if (m[3].split('/').at(-1) !== file) continue;
+    for (const spec of m[1].split(',')) { const [from, to = from] = spec.trim().split(/\s+as\s+/); if (from === name) out.push(to); }
+  }
+  return out;
+}
+
+const optionWords = (objText, key) => [...objText.matchAll(new RegExp(`\\b${key}\\s*:\\s*`, 'g'))]
+  .flatMap((m) => literalsFrom(objText, m.index + m[0].length)).flatMap(tokensOf);
+
+function builtButtons(text) {
+  const out = [];
+  const calls = (names, read) => {
+    for (const name of names) for (const m of text.matchAll(new RegExp(`(?<![\\w$.])${name.replace(/\$/g, '\\$')}\\s*\\(`, 'g'))) {
+      const options = argsOf(text, m.index + m[0].length - 1).filter((a) => a.startsWith('{')).join(' ');
+      if (options) out.push(read(options));
+    }
+  };
+  calls(importedAs(text, 'dom.mjs', 'button'), (o) => {
+    const look = ['size', 'variant'].flatMap((k) => optionWords(o, k)).map((w) => `btn-${w}`);
+    return [...(/\b(?:size|variant)\b/.test(o) ? ['btn', ...look] : []), ...objectClasses(o)];
+  });
+  calls(importedAs(text, 'button.mjs', 'makeButton'), (o) => ['btn', ...optionWords(o, 'hook')]);
+  return out;
+}
+
 export function classStrings(source) {
   const text = withConstants(blankComments(source)); const out = [];
   const add = (tokens, tag = null) => { if (tokens.length) out.push({ tokens, tag }); };
 
-  // Markup in a page or a template string: <tag … class="…" … role="…">.
-  // A `${…}` keeps its inner literals as words; its quotes would end the attribute early.
   const flat = text.replace(/\\(["'])/g, '$1').replace(/\$\{[^{}\n]{0,200}\}/g, (m) => ` ${quoted(m).join(' ')} `);
   for (const m of flat.matchAll(/<([a-zA-Z][\w-]*)((?:[^<>"'`]|"[^"]*"|'[^']*')*)>/g)) {
     const attrs = m[2]; const cls = /\bclass\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(attrs);
@@ -261,12 +242,10 @@ export function classStrings(source) {
     const tag = CONTROL_TAGS.has(low) ? low : (role && CONTROL_ROLES.has(role) ? `role:${role}` : (LINK_TAGS.has(low) ? low : null));
     add(tokensOf(cls[1] ?? cls[2]), tag);
   }
-  // className = …, class: …, cls: …
   for (const m of text.matchAll(/(?:\bclassName|\bclass(?!\s*=\s*["'])|\bcls)\s*(?::|=(?!=))\s*/g)) add(literalsFrom(text, m.index + m[0].length).flatMap(tokensOf));
   for (const m of text.matchAll(/\bclassList\.(?:add|toggle|replace)\(/g)) add(literalsFrom(text, m.index + m[0].length, { commas: true, multiline: true }).flatMap(tokensOf));
   for (const m of text.matchAll(/\bsetAttribute\(\s*['"]class['"]\s*,\s*/g)) add(literalsFrom(text, m.index + m[0].length).flatMap(tokensOf));
 
-  // A call whose first or second argument is a tag name: h('div', 'cls'), make(doc, 'button', { className }).
   for (const m of text.matchAll(/([\w$.]+)\s*\(/g)) {
     if (/createElement(?:NS)?$/.test(m[1])) continue;
     const args = argsOf(text, m.index + m[0].length - 1);
@@ -280,7 +259,6 @@ export function classStrings(source) {
     for (const a of args.slice(at + 1)) if (a.startsWith('{')) add(objectClasses(a), control);
   }
 
-  // doc.createElement('button') and its class, within 8 lines on the same variable or inside Object.assign.
   for (const m of text.matchAll(/([\w$.]*createElement\(\s*(['"])(button|select|textarea|input|summary)\2\s*\))/g)) {
     const tag = m[3]; const before = text.slice(Math.max(0, m.index - 60), m.index); const end = m.index + m[0].length;
     if (/Object\.assign\(\s*$/.test(before)) {
@@ -299,18 +277,19 @@ export function classStrings(source) {
     for (const c of near.matchAll(new RegExp(`\\b${name}\\.setAttribute\\(\\s*['"]class['"]\\s*,\\s*`, 'g'))) add(literalsFrom(near, c.index + c[0].length).flatMap(tokensOf), tag);
   }
 
-  // A local btn(…) / button(…) wrapper: only its class parameters are read, never the label or the title. The parameters
-  // come from the definition in the same file (`cls`, `className`, …); a wrapper defined elsewhere gets its first
-  // argument that reads as a class list (lower-case names only).
+  for (const tokens of builtButtons(text)) add(tokens, 'button');
+
   const classParams = new Set(); let defined = false;
   for (const d of text.matchAll(/(?:function\s+(?:btn|button)\s*\(([^)]*)\)|(?:const|let|var)\s+(?:btn|button)\s*=\s*(?:async\s*)?\(([^)]*)\)\s*=>)/g)) {
     defined = true;
     (d[1] ?? d[2]).split(',').forEach((param, i) => { if (CLASS_PARAM.test(param.trim().split(/[\s=]/)[0])) classParams.add(i); });
   }
-  for (const m of text.matchAll(/(?<![\w$.])(?:btn|button)\s*\(/g)) {
+  const shared = new Set(importedAs(text, 'dom.mjs', 'button'));
+  for (const m of text.matchAll(/(?<![\w$.])(btn|button)\s*\(/g)) {
+    if (shared.has(m[1])) continue;
     const args = argsOf(text, m.index + m[0].length - 1);
     const classLike = (a) => /^(['"`])[a-z][\w$\-{}]*(?: +[a-z][\w$\-{}]*)*\1$/.test(a) || /^['"`][a-z][^'"`]*\$\{/.test(a);
-    const plain = (a) => /^(['"])[^'"]*\1$/.test(a);   // a file can define btn() more than once: a plain string that is not a class list is a label
+    const plain = (a) => /^(['"])[^'"]*\1$/.test(a);
     const picked = defined ? args.filter((a, i) => classParams.has(i) && (!plain(a) || classLike(a))) : [args.find(classLike)].filter(Boolean);
     const tokens = picked.flatMap((a) => (a.startsWith('{') ? objectClasses(a) : literalsFrom(a, 0, { topOnly: true, multiline: true }).flatMap(tokensOf))).filter((t) => /^[a-z]/.test(t));
     add(tokens, 'button');
@@ -320,11 +299,6 @@ export function classStrings(source) {
 
 const KIND_OF = (components) => new Map(components.map((c) => [c.id, c.kind]));
 
-/**
- * What the scripts and pages say about classes: `beside` (class → files where it shares a class string with a library
- * control, field or chip class), `control` (class → files where it sits on a control), plus `libOf` (class → the library
- * classes it sits beside) and `controlTag` (class → the controls' tags), which the messages use.
- */
 export function markupIndex(files, components = COMPONENTS) {
   const lib = libraryClasses(components); const kinds = KIND_OF(components);
   const triggers = (t) => { const i = lib.get(t); return i && !i.scoped && BOXED_KINDS.has(kinds.get(i.component)); };
@@ -344,18 +318,11 @@ export function markupIndex(files, components = COMPONENTS) {
   return { beside, control, libOf, controlTag, link };
 }
 
-// ---- inline styles -----------------------------------------------------------------------------------------------
-/** Paint properties: an inline style may size or place an element (a computed height, an icon's px), never paint it. */
 const PAINT = /^(?:background(?:-[a-z]+)*|color|border(?:-[a-z]+)*|font(?:-[a-z]+)*|box-shadow|letter-spacing|text-transform|outline(?:-[a-z]+)*)$/;
 const camelToKebab = (s) => s.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
 
-/**
- * Rule 8: paint set in an inline style, in markup (`style="…"`, `style: '…'`) or in script (`el.style.color = …`,
- * `style.setProperty('color', …)`, `style.cssText = …`). `[{ file, selector: 'inline style', property, value, rule }]`.
- */
 export function inlineLooks(files) {
   const out = [];
-  // Only a fixed value: a colour that comes from data (a chart series, a user's pick) is content, not a look.
   const push = (file, property, value) => { if (PAINT.test(property) && !/^background-(?:position|size|repeat|image)/.test(property) && !/\$\{|…/.test(value)) out.push({ file, selector: 'inline style', property, value: normValue(value), rule: 'inline', className: 'style', line: 0 }); };
   const decl = (file, body) => { for (const [p, v] of declarations(body.replace(/\$\{[^}]*\}/g, '…'))) push(file, p, v); };
   for (const { file, text } of files) {
@@ -371,11 +338,9 @@ export function inlineLooks(files) {
   return out.filter((o) => { const k = debtKey(o); if (seen.has(k)) return false; seen.add(k); return true; });
 }
 
-// ---- finding offenders -------------------------------------------------------------------------------------------
 const byElement = (components, tag) => components.find((c) => c.elements.includes(tag)) ?? null;
 const bySuffix = (components, word) => components.find((c) => c.id === (word === 'btn' || word === 'button' ? 'button' : 'badge')) ?? null;
 
-/** Rules 3 to 5 for one compound: what it is a look on, or null. */
 function judge({ compound, standIn, left = [] }, ctx) {
   const { lib, byId, markup, components } = ctx;
   const p = parse(compound);
@@ -400,7 +365,6 @@ function judge({ compound, standIn, left = [] }, ctx) {
   return null;
 }
 
-/** `[[property, value]]` of a rule body: split at `;` outside parentheses and strings. */
 export function declarations(body) {
   const out = []; let depth = 0; let quote = null; let cur = '';
   const done = () => { const i = cur.indexOf(':'); if (i > 0) out.push([cur.slice(0, i).trim().toLowerCase(), cur.slice(i + 1).trim()]); cur = ''; };
@@ -415,19 +379,12 @@ export function declarations(body) {
 }
 
 export const entryKey = (o) => `${o.file} | ${o.selector} | ${o.property}`;
-/** The list's key: the entry with its value, so a listed rule whose value changes is a new entry (the list freezes values). */
 export const debtKey = (o) => `${entryKey(o)}: ${o.value}`;
 const normValue = (v) => String(v).replace(/\s+/g, ' ').trim();
 
 const EMPTY_PAINT = /^(?:none|transparent|0|0px|inherit|initial|unset|currentcolor)$/i;
 const px = (v) => { const m = /^(-?[\d.]+)px$/.exec(v); return m ? Number(m[1]) : (v === '0' ? 0 : null); };
-/** The four sides of a padding shorthand, in px (null for a side that is not a px length). */
 const sides = (v) => { const s = normValue(v).split(' ').map(px); const [a, b = a, c = a, d = b] = s; return [a, b, c, d]; };
-/**
- * Rule 7: a rule draws a button when it gives a control's shape: a fixed control height (24 to 44px; or such a min-height
- * with no vertical padding), padding at the sides, a fill or a whole edge, and a corner. A link (`<a>`, `<label>`) whose
- * class does that is a button drawn by hand. Rows and option cards (their height comes from vertical padding) are not.
- */
 export function drawsBox(decls) {
   const d = new Map(decls.map(([p, v]) => [p, normValue(v)]));
   const fill = ['background', 'background-color'].some((p) => d.has(p) && !EMPTY_PAINT.test(d.get(p).split(' ')[0]));
@@ -439,11 +396,6 @@ export function drawsBox(decls) {
   return tall && (pad[1] > 0 || pad[3] > 0) && (fill || edge) && corner;
 }
 
-/**
- * Offender = { file, selector, property, rule, component?, className, line }. `outside` holds a look set on a library
- * class (or a bare native control); `local` holds a look set on a class that draws its own control, field or chip, and
- * a redefined `--r-*` / `--h-*` token. Library files are not read. A permanent exception removes its entries.
- */
 export function findOffenders({ sheets, markup, components = COMPONENTS, exceptions = [] }) {
   const ctx = { lib: libraryClasses(components), byId: new Map(components.map((c) => [c.id, c])), markup, components };
   const found = new Map(); const usedExceptions = new Set();
@@ -473,7 +425,6 @@ export function findOffenders({ sheets, markup, components = COMPONENTS, excepti
   return { outside: all.filter((o) => o.rule === 'outside'), local: all.filter((o) => o.rule !== 'outside'), usedExceptions };
 }
 
-// ---- messages ----------------------------------------------------------------------------------------------------
 const RULE_DOC = 'docs/design-system.md › The rule';
 const ownerFile = (c) => `ui/public/${c.css.find((f) => f.startsWith('design-system/')) ?? c.css[0]}`;
 const choices = (c) => [...c.sizes, ...c.variants, ...c.shapes, ...c.tones].map((e) => e.class).filter(Boolean);
@@ -491,7 +442,6 @@ function advice(o, components) {
   return `\`.${o.className}\` draws its own ${c.name.toLowerCase()}. Use ${c.name} (\`.${c.base[0]}\`) and keep \`.${o.className}\` for layout, or ${add}`;
 }
 
-/** The failure text for new offenders, grouped by file and selector, with one line of advice for each. */
 export function explain(list, components = COMPONENTS) {
   const lines = ['New look on a library component in feature CSS.'];
   const files = [...new Set(list.map((o) => o.file))].sort();

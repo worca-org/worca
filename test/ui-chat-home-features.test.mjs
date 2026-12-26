@@ -1,5 +1,3 @@
-// test/ui-chat-home-features.test.mjs — the Chat home's feature block: tabs, cards, run pickers, More actions, and the
-// Design tab's Your designs (the designs list under the cards, designs-grid.mjs, loaded only while it shows).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -21,8 +19,6 @@ const flush = async () => { for (let i = 0; i < 3; i += 1) await new Promise((r)
 const many = (n) => Array.from({ length: n }, (_, i) => ({ id: `d_${String(i + 1).padStart(12, '0')}`, title: `Design ${i + 1}`,
   kind: 'web', status: 'done', updatedAt: '2026-11-05T10:00:00Z', costUsd: 0, costKnown: true, thumb: null }));
 
-// rows: what GET /api/design answers (gets() counts it); hold() keeps the next GET until the returned release runs.
-// The block's timers are a fakeClock (`clock`): the grid's 300 ms loading line and its 200 ms reload run on it.
 function setup({ storage = mapStorage(), designOn = true, level = 'expert', runs = { live: [], finished: [] }, project = 'demo', rows = [] } = {}) {
   const dom = trackDom(new JSDOM('<!doctype html><body><div id="host"></div></body>', { pretendToBeVisual: true }));
   const doc = dom.window.document;
@@ -338,7 +334,6 @@ test('the foot: Your designs on the Design tab and no More actions; More actions
   s.block.select('design');
   s.block.setDesignOn(false);
   assert.deepEqual(foot(s.block.tab()), [true, false, false, false, 'build'], 'flag off: no button');
-  // More actions open on Build when the flag comes back on with Design the picked tab: the menu goes with its button.
   s.click(s.q('.chat-feat-more'));
   assert.ok(s.menuItems().length > 0, 'precondition: the More menu is open');
   s.block.setDesignOn(true);
@@ -436,7 +431,7 @@ test('closed, or on another tab: a round-end frame and loadDesigns() ask nothing
   s.block.pushDesignFrame(end);
   s.clock.tick(200); await flush();
   assert.equal(s.gets(), 2, 'shown: a round end reloads the list (precondition)');
-  s.block.pushDesignFrame(end);   // queued while shown, then Build is picked: it stays home
+  s.block.pushDesignFrame(end);
   s.click(s.tab('build'));
   s.block.pushDesignFrame(end);
   s.block.loadDesigns();
@@ -444,7 +439,7 @@ test('closed, or on another tab: a round-end frame and loadDesigns() ask nothing
   assert.deepEqual([s.gets(), shown(s.findHold())], [2, false], 'another tab: nothing reaches the grid');
   s.click(s.tab('design'));
   assert.equal(s.gets(), 3);
-  s.block.pushDesignFrame(end);   // queued while shown, then the list is closed: it stays home
+  s.block.pushDesignFrame(end);
   s.click(s.designsBtn());
   s.block.pushDesignFrame(end);
   s.block.loadDesigns();

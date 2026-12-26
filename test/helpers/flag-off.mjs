@@ -1,8 +1,3 @@
-// test/helpers/flag-off.mjs — the secret vault's off harness, reused by every vault slice. It runs the same child
-// steps twice, in two fresh homes under one temp root, both with `secretVault.enabled: false` in settings.json: a
-// baseline with no OS-store switch, and an off run with the switch pointing at a fake state file outside both homes.
-// It then reports every byte or mode difference between the two trees, every vault file, the fake's call count and
-// every forbidden module the off run imported. stdout is compared; stderr is not.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -17,7 +12,6 @@ const RECORDER = pathToFileURL(fileURLToPath(new URL('./import-recorder.mjs', im
 const FAKE_MODULE = 'test/helpers/os-store-fake.mjs';
 const modeOf = (st) => (process.platform === 'win32' ? null : st.mode & 0o777);
 
-/** `relPath → { sha256, mode }` for every file and directory under `root` (directories have sha256 null). */
 export function snapshotTree(root) {
   const out = new Map();
   const walk = (dir) => {
@@ -37,7 +31,6 @@ export function snapshotTree(root) {
   return out;
 }
 
-/** Differences from tree `a` to tree `b`: `missing` (only in a), `extra` (only in b), `bytes`, `mode`. */
 export function diffTrees(a, b) {
   const diff = [];
   for (const [path, x] of a) {
@@ -71,15 +64,10 @@ function runSide(root, name, steps, extraEnv) {
     return { args, status: r.status, stdout: r.stdout, stderr: r.stderr };
   });
   let imports = [];
-  try { imports = readFileSync(importLog, 'utf8').split('\n').filter(Boolean); } catch { /* no module resolved */ }
+  try { imports = readFileSync(importLog, 'utf8').split('\n').filter(Boolean); } catch {}
   return { dir, tree: snapshotTree(dir), stdout: runs.map((r) => r.stdout), runs, imports };
 }
 
-/**
- * Run `steps` (`[{ args }]`, node args after the recorder preload, cwd the repo) as baseline and as the off run.
- * Returns `{ root, baseline, flagOff, diff, vaultFiles, fakeCalls, forbiddenHits }`. The caller removes `root`
- * (`rmSync(root, { recursive: true, force: true, maxRetries: 5 })`) in `after`, once every child has exited.
- */
 export function runFlagOffPair({ steps, forbidModules = [] }) {
   const root = tmpDir('worca-flag-off-');
   const state = join(root, 'fake', 'state.json');

@@ -1,5 +1,3 @@
-// test/workflow-test-route-helpers.test.mjs — the route helpers Part 2 (routes.mjs) and Part 4 (criteria-routes.mjs) share
-// (fix round 3, item A): one copy, each file keeping its own status codes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { STATUS_BASE, statusWith, num, handleWith, routeOn, wid, exampleOf } from '../src/core/workflow-tests/route-helpers.mjs';
@@ -37,7 +35,7 @@ test("handleWith: the error's code picks the status (else 500); `errors` reaches
   await handle(thrown('NO_DISK'))({}, res);
   assert.equal(res.code, 500, 'a code this part does not name answers 500');
   res = fakeRes();
-  await handle(async () => { throw 'plain'; })({}, res);   // eslint-disable-line no-throw-literal
+  await handle(async () => { throw 'plain'; })({}, res);
   assert.deepEqual([res.code, res.body], [500, { error: 'plain' }]);
   res = fakeRes();
   await handle(async (_q, r) => r.json({ ok: true }))({}, res);

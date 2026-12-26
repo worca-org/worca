@@ -1,6 +1,3 @@
-// test/ui-group-page.test.mjs — the group page (ui/public/group-page.mjs, group card plan Task 7): the frame (crumbs, status
-// line, Stop run N or Archive, ⋯, tabs), the card's wiring, the Runs tab's rail of members, the facts footer, and the
-// plan / review receipts of the Decisions tab.
 import { test, afterEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -218,7 +215,6 @@ test('the question slot sits in the card; an open stop or a plain run\'s form le
   m.paint({}, { mountQuestion: draw(false), answerLabel: () => 'Agree and plan' });
   assert.deepEqual(answers(m.root), ['Agree and plan'], 'any other ask keeps it, named for the question\'s primary');
   assert.ok(m.root.querySelector('.gcard > .gpage-question'));
-  // #1747: a plain run's drawn form drops the card's Answer; plainQuestion false or no form keeps it.
   const asked = [];
   m.paint({}, { mountQuestion: draw(false), plainQuestion: (slot) => { asked.push(slot); return true; } });
   assert.deepEqual(answers(m.root), []);
@@ -269,7 +265,6 @@ test('runReceipts: plan and review receipts from the recorded run, no fetch; non
   assert.deepEqual(runReceipts(last), ['Plan accepted', 'Refine Plan · pass 2 · passed', 'Review Implementation · pass 2 · passed']);
   const sentBack = { ...last, progressFacts: { tasks: {}, reviews: { n_review: { pass: 1, blocking: 2 } } } };
   assert.equal(runReceipts(sentBack).at(-1), 'Review Implementation · pass 1 · 2 blocking, sent back');
-  // A refine pass that fixed its blockers says so instead of reading as a bare clean pass (#996's `fixed` list).
   const refined = { ...last, progressFacts: { tasks: {}, reviews: { n_refine: { pass: 1, blocking: 0, fixed: 3 } } } };
   assert.equal(runReceipts(refined).at(-1), 'Refine Plan · pass 1 · passed, 3 fixed');
   assert.deepEqual(runReceipts({ status: 'done', pr: null }), []);
@@ -292,6 +287,12 @@ test('groupPrList: a chain\'s One PR shared by its 2 runs is listed once, owned 
   assert.deepEqual([list[0].pipelineId, list[0].key, list[0].name, list[0].position, list[0].conflicts], ['p2', 'p2', 'Run 2', 2, true]);
 });
 
+test('groupPrList: the group\'s own PR, when a run has the same one, leaves it that run\'s, so Fix conflicts and Watch PR know their run', () => {
+  const pr = { url: 'u1', number: 7, id: 'conflicts' };
+  const list = groupPrList({ model: { pr }, members: [{ position: 1, pipelineId: 'p1', model: { pr } }] });
+  assert.deepEqual(list.map((p) => [p.pipelineId, p.key, p.name, p.position]), [['p1', 'p1', 'Run 1', 1]]);
+});
+
 test('runLogItems lists the members with today\'s titles; hasRun only for a member with a run', () => {
   assert.equal(typeof GroupPage.runLogItems, 'function', 'group-page.mjs exports runLogItems');
   const r = { groupKind: 'chain', members: [
@@ -311,7 +312,6 @@ test('runLogItems lists the members with today\'s titles; hasRun only for a memb
     ['Store tags', 'Run tags', '(untitled)', 'Hand fix'], 'a user group is not numbered');
 });
 
-/** An observer of `nodes`; `taken()` gives the records seen since the last call. */
 const observe = (doc, nodes, init) => {
   const observer = new doc.defaultView.MutationObserver(() => {});
   for (const n of nodes) observer.observe(n, init);
@@ -335,7 +335,6 @@ test('showCard: the card under the title is returned as it is, on any tab; a car
   assert.deepEqual(seen.taken(), [], 'nothing written');
   seen.stop();
   assert.equal(root.querySelector('.rd-tab[aria-selected="true"]').dataset.tab, 'decisions');
-  // A card a host put into a panel (the branch the callers rely on): a hidden panel selects Runs and the hash follows.
   root.querySelector('.gpage-panel[data-tab="logs"]').append(card);
   assert.equal(GroupPage.showCard(root), card);
   assert.deepEqual(tabs, ['runs'], 'the hash follows');
@@ -441,4 +440,20 @@ test('the footer Pull request: an unchanged repaint keeps the link and its focus
 test('the footer Pull request: a chain with a PR keeps Pull request out', () => {
   const root = mount('later-works', { facts: prFacts, row: prFactRow('later-works', [GH(9)]) }).root;
   assert.equal(prFact(root).hidden, true);
+});
+
+test('a sequence stopped at a last run that delivered nothing: End here and Retry run 2, no Create PR, no Cancel', () => {
+  const base = S('ready').row.members[0].run;
+  const stopRow = groupRow({ id: 'g', groupKind: 'sequence', title: 'T', stop: { position: 2, title: 'R2', reason: 'no-changes', waiting: 0, alsoSkips: [] },
+    members: [1, 2].map((i) => ({ position: i, title: `R${i}`, pipelineId: `p${i}`, canPr: true, run: { ...base, ...(i === 2 ? { nothingChanged: true } : {}) } })) }, { now: S('ready').now });
+  const heads = [];
+  const doc = trackDom(new JSDOM('<!doctype html><body></body>')).window.document;
+  const root = buildGroupPage(doc);
+  doc.body.append(root);
+  paintGroupPage(root, { row: stopRow, project: 'worca', tab: 'runs', now: S('ready').now, facts: S('ready').facts }, { ...NOOP, paintHead: (a, s, h) => heads.push(h) });
+  const head = heads.at(-1);
+  assert.equal(head.cta, null);
+  assert.deepEqual(head.after.map((b) => [b.id, b.label]), [['seq-skip', 'End here'], ['seq-retry', 'Retry run 2']]);
+  assert.equal(root.querySelectorAll('[data-model-action="ship"]').length, 0);
+  assert.equal(root.querySelector('.gcard-help').textContent, 'Nothing was committed. No run is queued after it.');
 });

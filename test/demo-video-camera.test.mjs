@@ -1,5 +1,3 @@
-// test/demo-video-camera.test.mjs — the demo video's virtual camera (tools/demo/extension-video/lib/camera.mjs): easing,
-// keyframe interpolation, crops kept inside the frame at the output's aspect, and the ffmpeg sendcmd script.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { easeInOut, fitRect, rectAt, deviceCrop, sendcmdScript, cameraFilter, hudCapX, unionBox } from '../tools/demo/extension-video/lib/camera.mjs';
@@ -14,6 +12,12 @@ test('easeInOut: 0 → 1, symmetric, slow at both ends, clamped outside [0,1]', 
   assert.ok(easeInOut(0.1) < 0.1 && easeInOut(0.9) > 0.9, 'eases in and out');
   assert.equal(easeInOut(-1), 0); assert.equal(easeInOut(2), 1);
   for (let t = 0; t < 1; t += 0.05) assert.ok(easeInOut(t + 0.05) >= easeInOut(t), 'monotonic');
+});
+
+test('easeInOut and hudCapX give the same when they are built again from their own source, as the page runs them', () => {
+  const again = (fn) => new Function(`return (${fn})`)();
+  for (const t of [-1, 0.2, 0.8, 2]) assert.equal(again(easeInOut)(t), easeInOut(t));
+  for (const args of [[FULL, null, 1920], [FULL, 1464, 1920], [FULL, 100, 1920], [FULL, 2500, 1920]]) assert.equal(again(hudCapX)(...args), hudCapX(...args));
 });
 
 test('fitRect: no target is the full frame', () => {
@@ -79,7 +83,7 @@ test('sendcmdScript: one crop command per frame while moving, none while holding
   const A = { x: 960, y: 540, width: 960, height: 540 };
   const s = sendcmdScript([{ t: 101, rect: A, ms: 500 }], { t0: 100, durationS: 3, fps: 10, frame: FRAME, scale: 2 });
   const lines = s.trim().split('\n');
-  assert.equal(lines.length, 5, s);   // t = 1.1 … 1.5 (1.0 is still the full frame)
+  assert.equal(lines.length, 5, s);
   assert.match(lines[0], /^1\.1000 crop x 0, crop y 0, crop w \d+, crop h \d+, crop x \d+, crop y \d+;$/);
   assert.match(lines.at(-1), /^1\.5000 crop x 0, crop y 0, crop w 1920, crop h 1080, crop x 1920, crop y 1080;$/);
   assert.equal(sendcmdScript([], { t0: 0, durationS: 2, fps: 10, frame: FRAME, scale: 2 }), '');

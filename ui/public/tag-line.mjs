@@ -1,11 +1,8 @@
-// ui/public/tag-line.mjs — the run page's tag line: one icon button, the run's key-cap chips, a dashed slot per missing
-// mandatory key, a divider and the free tags. Pure DOM; `doc` is injected for jsdom. The model is src/shared/tag-groups.mjs.
 import { icon } from './icons.mjs';
 import { labelChip } from './label-picker.mjs';
 import { missingSlot } from './tag-input.mjs';
 import { keyHue } from '../../src/shared/tag-groups.mjs';
 
-/** `span.label-chip.tag-kv`: the key in a cap (dot + key), then the value. A bare key is the cap alone. onRemove adds the ×. */
 export function keyCapChip(doc, key, value, { onRemove = null } = {}) {
   const c = doc.createElement('span');
   c.className = 'label-chip tag-kv';
@@ -38,11 +35,6 @@ export function keyCapChip(doc, key, value, { onRemove = null } = {}) {
   return c;
 }
 
-/**
- * Repaint `host` (a div.tag-line) from `model` (tagLineModel), only when the model changed. The icon button is made once
- * per host and kept, so focus and an open picker's anchor survive. onOpen({ focusKey? }) opens the picker.
- * disabled: { title } turns the button off (a run with no id yet).
- */
 export function renderTagLine(doc, host, model, { onOpen, disabled = null } = {}) {
   host.hidden = false;
   let btn = host._tagBtn;

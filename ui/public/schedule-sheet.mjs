@@ -1,24 +1,10 @@
-// ui/public/schedule-sheet.mjs
-// The schedule sheet: when ONE scheduled start happens. It serves a one-off ticket's Change time /
-// Change… / Reschedule on the Schedules page and a paused run's Resume at. New schedules and a
-// repeating schedule's Edit use the New schedule dialog (scheduled-runs/schedule-dialog.mjs).
-//
-// The sheet proves the pick in a sentence ("Once, on …", "Starts in …"), computed here, in the
-// browser, from the same recurrence module the server and the CLI use
-// (src/shared/schedule/recurrence.mjs), so what is previewed is what will run.
-//
-// openScheduleSheet(opts) -> Promise<result|null>
-//   result (a time):  { scheduledFor: ISO-with-Z, ifMissed, graceMin }
-//   result (after):   { after: { kind, id, title }, afterPolicy }
-//   + engine          only with the `engine` option, and only when the pick is not the first choice
-
 import { formatCountdown, zonedToUtc, zonedParts, isValidTimeZone } from '../../src/shared/schedule/recurrence.mjs';
+import { hx } from './dom.mjs';
 import { guardModal } from './modal-guard.mjs';
 import { layoutDialog } from './dialog-layout.mjs';
 import { whenLabel } from './runs-list.mjs';
 import { makeButton } from './button.mjs';
 
-/** The sheet's kind switch (run chains): a time, or another run. */
 const KINDS = [['time', 'At a time'], ['after', 'After a run']];
 const AFTER_STATE_WORD = { running: 'running', starting: 'starting', created: 'starting', pausing: 'pausing', paused: 'paused',
   scheduled: 'scheduled', firing: 'starting', missed: 'missed', fired: 'starting',
@@ -31,18 +17,7 @@ export function browserTimeZone() {
   try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; }
 }
 
-function h(tag, attrs = {}, ...kids) {
-  const node = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v == null || v === false) continue;
-    if (k === 'class') node.className = v;
-    else if (k === 'text') node.textContent = v;
-    else if (k === 'hidden') node.hidden = !!v;
-    else node.setAttribute(k, v === true ? '' : String(v));
-  }
-  for (const kid of kids.flat()) if (kid != null) node.append(kid);
-  return node;
-}
+const h = (tag, props, ...kids) => hx(document, tag, props, ...kids);
 
 function selectEl(id, options, value, label) {
   const sel = h('select', { id, class: 'select', 'aria-label': label });
@@ -51,29 +26,12 @@ function selectEl(id, options, value, label) {
   return h('div', { class: 'select-wrap' }, sel);
 }
 
-let openSheet = null; // one sheet at a time
+let openSheet = null;
 
-/** Close the sheet if one is open (a view change must not strand it). */
 export function closeScheduleSheet() {
   if (openSheet) openSheet(null);
 }
 
-/**
- * @param {object} o   a `mode` (the old create / series modes) is ignored: the sheet only changes one start
- * @param {boolean} [o.allowAfter]                false hides the At a time · After a run switch even when candidates are given
- * @param {() => Promise<{runs:object[], tickets:object[]}>} [o.candidates]  the host's after-candidates fetch; given => the kind switch shows
- * @param {{kind:string, id:string, title?:string, status?:string}} [o.initial.after]  a stored predecessor: the sheet opens on the After side
- * @param {'done'|'any'} [o.initial.afterPolicy]  the stored outcome policy
- * @param {'after'} [o.initial.kind]            opens on the After side with no predecessor picked yet
- * @param {object} [o.initial]                  { scheduledFor?, ifMissed?, graceMin? }
- * @param {{graceMin:number, ifMissed:string}} [o.defaults]
- * @param {string} [o.runTitle]                   shown under the heading
- * @param {string} [o.heading]                    overrides the heading (e.g. a new resume is not a "Change time")
- * @param {string} [o.confirmLabel]               overrides the confirm label
- * @param {string} [o.warning]                    an amber note (e.g. the workflow can ask questions)
- * @param {{choices:Array<[string,string]>, value:string}|null} [o.engine]  a scheduled resume's engine choice ([value, label]
- *   pairs, the saved engine first); the result's `engine` is the pick when it is not the first
- */
 export function openScheduleSheet({
   allowAfter = true, candidates = null,
   initial = {}, defaults = { graceMin: 360, ifMissed: 'run' },
@@ -84,9 +42,7 @@ export function openScheduleSheet({
     let tz = browserTimeZone();
     const now = Date.now();
     const startMs = initial.scheduledFor ? Date.parse(initial.scheduledFor) : null;
-    // Default slot: tomorrow 02:00 — the feature exists for out-of-hours runs.
     const seedParts = zonedParts(startMs && startMs > now ? startMs : now + 86400000, tz);
-    // The kind switch needs a candidate list.
     const showKind = allowAfter && typeof candidates === 'function';
     const state = {
       date: `${seedParts.y}-${pad(seedParts.m)}-${pad(seedParts.d)}`,
@@ -100,7 +56,6 @@ export function openScheduleSheet({
     const heading = headingOverride || (showKind ? 'Change when it starts' : 'Change time');
     const confirmLabel = confirmOverride || 'Save';
 
-    // ── build ────────────────────────────────────────────────────────────────
     const kindSeg = h('div', { class: 'seg sched-kind', role: 'group', 'aria-label': 'Start it' });
     for (const [key, label] of KINDS) kindSeg.append(h('button', { type: 'button', 'data-kind': key, text: label }));
 
@@ -121,7 +76,7 @@ export function openScheduleSheet({
     const tzLine = h('div', { class: 'sched-tz' });
     const tzIn = h('input', { type: 'text', id: 'sched-tz', class: 'input', spellcheck: 'false', list: 'sched-tz-list', 'aria-label': 'Timezone', hidden: true });
     const tzList = h('datalist', { id: 'sched-tz-list' });
-    try { for (const z of Intl.supportedValuesOf('timeZone')) tzList.append(h('option', { value: z })); } catch { /* older browser: free text */ }
+    try { for (const z of Intl.supportedValuesOf('timeZone')) tzList.append(h('option', { value: z })); } catch {}
 
     const missedSel = selectEl('sched-missed', [['run', 'Start it late'], ['skip', 'Skip it']], state.ifMissed, 'If Worca is not running at that time');
     const graceSel = selectEl('sched-grace', GRACE_CHOICES.some(([m]) => m === state.graceMin) ? GRACE_CHOICES : [...GRACE_CHOICES, [state.graceMin, `${state.graceMin} minutes`]], state.graceMin, 'At most this late');
@@ -149,12 +104,10 @@ export function openScheduleSheet({
       h('small', { class: 'hint sched-note', text: 'A scheduled run starts only while Worca is running and this computer is awake.' }),
       warning ? h('div', { class: 'hint warn hint-box sched-warn', text: warning }) : null,
       err, actions);
-    // The error line goes with the buttons: a failed save must stay in view when the form is scrolled.
     layoutDialog(card, { head: [head, runTitleEl], foot: [err, actions] });
     const modal = h('div', { id: 'schedule-modal', class: 'viewer-modal confirm-modal sched-modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'sched-title' }, card);
 
-    // ── state -> DOM ─────────────────────────────────────────────────────────
-    dateIn.value = state.date; timeIn.value = state.time;
+    dateIn.value = state.date; timeIn.value = state.time; tzIn.value = tz;
 
     const onceInstant = () => {
       const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(state.date);
@@ -171,12 +124,10 @@ export function openScheduleSheet({
       };
       const inHour = zonedParts(Date.now() + 3600000, tz);
       const out = [['In 1 hour', { date: `${inHour.y}-${pad(inHour.m)}-${pad(inHour.d)}`, time: `${pad(inHour.hh)}:${pad(inHour.mm)}` }]];
-      // 22:00 is always offered: today's while it is still ahead, else tomorrow's.
       out.push(p.hh < 22 ? ['Today 22:00', at(0, 22)] : ['Tomorrow 22:00', at(1, 22)]);
       out.push(['Tomorrow 02:00', at(1, 2)]);
-      const dow = (new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay() + 6) % 7; // Monday = 0
+      const dow = (new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay() + 6) % 7;
       out.push(['Monday 06:00', at(((7 - dow) % 7) || 7, 6)]);
-      // Chronological, whatever the hour: after 21:00 "In 1 hour" is later than 22:00.
       const ms = (v) => zonedToUtc({ y: +v.date.slice(0, 4), m: +v.date.slice(5, 7), d: +v.date.slice(8, 10), hh: +v.time.slice(0, 2), mm: +v.time.slice(3, 5) }, tz);
       return out.sort((a, b) => ms(a[1]) - ms(b[1]));
     };
@@ -194,7 +145,6 @@ export function openScheduleSheet({
       const all = [...c.runs.map((r) => ({ kind: 'pipeline', id: r.pipelineId, title: r.title || r.pipelineId, status: r.status })),
                    ...c.tickets.map((t) => ({ kind: 'ticket', id: t.id, title: t.title || t.id.slice(0, 8), status: t.status }))];
       const keep = state.after && all.find((a) => afterKey(a) === afterKey(state.after));
-      // after-candidates lists live runs and open tickets only; a ticket may wait on a run that has already finished.
       if (state.after && !keep) {
         const a = { kind: state.after.kind, id: state.after.id, title: state.after.title || state.after.id, status: state.after.status || null };
         const current = h('optgroup', { label: 'Current' });
@@ -207,13 +157,11 @@ export function openScheduleSheet({
       afterSel._all = all;
     }
     function loadCandidates() {
-      // One request per sheet: every repaint (the policy switch, the 30 s interval) calls this while the
-      // list is still loading, so latch on the in-flight flag, not only on the settled result.
       if (state.cands || state.candsLoading || !candidates) return;
       state.candsLoading = true;
       Promise.resolve().then(candidates).then((c) => { state.cands = { runs: c && Array.isArray(c.runs) ? c.runs : [], tickets: c && Array.isArray(c.tickets) ? c.tickets : [] }; })
         .catch(() => { state.cands = { runs: [], tickets: [] }; state.candsError = 'The list of runs could not be loaded.'; })
-        .then(() => { state.candsLoading = false; fillAfter(); paint(); });
+        .then(() => { state.candsLoading = false; guard.fill(() => { fillAfter(); paint(); }); });
     }
 
     function paint() {
@@ -232,7 +180,6 @@ export function openScheduleSheet({
       afterAny.classList.toggle('on', state.afterAny); afterAny.setAttribute('aria-checked', state.afterAny ? 'true' : 'false');
       graceField.hidden = state.ifMissed !== 'run';
 
-      // The sentence + proof.
       let problem = '';
       if (after) {
         if (!state.cands) problem = '';
@@ -263,7 +210,6 @@ export function openScheduleSheet({
       okBtn.disabled = !!problem || (after && !state.cands);
     }
 
-    // ── DOM -> state ─────────────────────────────────────────────────────────
     const bind = (node, key) => node.addEventListener('input', () => { state[key] = node.value; paint(); });
     bind(dateIn, 'date'); bind(timeIn, 'time');
     const bindSel = (wrap, key, conv = (v) => v) => wrap.firstChild.addEventListener('change', () => { state[key] = conv(wrap.firstChild.value); paint(); });
@@ -280,15 +226,14 @@ export function openScheduleSheet({
     afterAny.addEventListener('keydown', (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); flipAny(); } });
     tzIn.addEventListener('change', () => { if (isValidTimeZone(tzIn.value.trim())) { tz = tzIn.value.trim(); tzIn.hidden = true; } paint(); });
 
-    // ── lifecycle ────────────────────────────────────────────────────────────
     const prevFocus = document.activeElement;
-    const tick = setInterval(paint, 30000); // keep "Starts in …" and the quick chips honest
+    const tick = setInterval(paint, 30000);
     function finish(result) {
       clearInterval(tick);
       if (result && engineSel && engineSel.firstChild.value !== engine.choices[0][0]) result = { ...result, engine: engineSel.firstChild.value };
       modal.remove();
       openSheet = null;
-      if (prevFocus && typeof prevFocus.focus === 'function') { try { prevFocus.focus(); } catch { /* gone */ } }
+      if (prevFocus && typeof prevFocus.focus === 'function') { try { prevFocus.focus(); } catch {} }
       resolve(result);
     }
     cancelBtn.addEventListener('click', () => finish(null));
@@ -304,10 +249,10 @@ export function openScheduleSheet({
 
     openSheet = finish;
     document.body.append(modal);
+    const anyAtOpen = state.afterAny;
+    const guard = guardModal(modal, { kind: 'form', close: () => finish(null), isDirty: () => guard.changed() || state.afterAny !== anyAtOpen });
     paint();
-    // A form: a backdrop click never closes it; Escape closes it untouched and asks once the time, the kind or
-    // the missed policy changed (the run list it loads later is not a change). Cancel discards at once.
-    guardModal(modal, { kind: 'form', close: () => finish(null) }).opened();
+    guard.opened();
     (showKind ? kindSeg.querySelector('button.on') : dateIn)?.focus();
   });
 }

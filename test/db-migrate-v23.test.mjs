@@ -1,13 +1,9 @@
-import { test, after } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { useTempHome } from './helpers/temp-home.mjs';
-import { getDb, migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
-import { checkRows } from './helpers/rows.mjs';
+import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
+import { cols } from './helpers/db-shape.mjs';
 
-useTempHome(after);
-
-const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
 const tableNames = (db) => db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((r) => r.name);
 const pkOrder = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all()
   .filter((c) => c.pk > 0).sort((a, b) => a.pk - b.pk).map((c) => c.name);
@@ -17,36 +13,21 @@ const MINIMAL_SEED = `
   CREATE TABLE workflows (id TEXT PRIMARY KEY, name TEXT);
 `;
 
-test('V23: a fresh DB and a v22 DB stamped through the ladder both carry every new column + the wires table (PK order)', async () => {
-  // The same column/table asserts on the fresh getDb() handle and on the migrated :memory: one.
-  const carriesV23 = (db) => {
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
-    for (const c of ['graph', 'archived_at']) assert.ok(cols(db, 'workflows').includes(c), `workflows.${c}`);
-    for (const c of ['execution_id', 'exec_kind', 'agent_key', 'ended_at', 'exec_trigger', 'exec_result', 'exec_meta']) {
-      assert.ok(cols(db, 'pipeline_steps').includes(c), `pipeline_steps.${c}`);
-    }
-    assert.ok(cols(db, 'pipelines').includes('outcome'));
-    assert.ok(tableNames(db).includes('config_workflow_wires'));
-    assert.deepEqual(pkOrder(db, 'config_workflow_wires'), ['project_key', 'workflow_id', 'wire_id']);
-  };
-  await checkRows([
-    { name: 'V23 is the current schema version and a fresh DB carries every new column', run: () => {
-      assert.ok(SCHEMA_VERSION >= 23, 'the v23 step is in the ladder');
-      carriesV23(getDb());
-    } },
-    { name: 'ladder: a v22 DB is stamped 23 and gets the columns + the wires table', run: () => {
-      const db = new DatabaseSync(':memory:');
-      db.exec(MINIMAL_SEED);
-      db.exec('PRAGMA user_version = 22');
-      migrate(db);
-      carriesV23(db);
-    } },
-  ]);
+test('ladder: a v22 DB is stamped current and gets every new column + the wires table (PK order)', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec(MINIMAL_SEED);
+  db.exec('PRAGMA user_version = 22');
+  migrate(db);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
+  for (const c of ['graph', 'archived_at']) assert.ok(cols(db, 'workflows').includes(c), `workflows.${c}`);
+  for (const c of ['execution_id', 'exec_kind', 'agent_key', 'ended_at', 'exec_trigger', 'exec_result', 'exec_meta']) {
+    assert.ok(cols(db, 'pipeline_steps').includes(c), `pipeline_steps.${c}`);
+  }
+  assert.ok(cols(db, 'pipelines').includes('outcome'));
+  assert.ok(tableNames(db).includes('config_workflow_wires'));
+  assert.deepEqual(pkOrder(db, 'config_workflow_wires'), ['project_key', 'workflow_id', 'wire_id']);
 });
 
-// The user's live DB shape: old-branch residue already present, stamped 22, with
-// config_workflow_wires in the OLD PK column order. Migrating must be a no-op on
-// what exists, must not throw on the duplicate ALTERs, and must stamp 23.
 test('gap-heal: old-branch residue migrates cleanly and is left byte-alone', () => {
   const db = new DatabaseSync(':memory:');
   db.exec(MINIMAL_SEED);
@@ -72,7 +53,7 @@ test('gap-heal: old-branch residue migrates cleanly and is left byte-alone', () 
   assert.equal(stepCols.filter((c) => c === 'execution_id').length, 1, 'no duplicate ALTER');
   for (const c of ['exec_kind', 'agent_key', 'ended_at', 'exec_meta']) assert.ok(stepCols.includes(c), c);
   assert.ok(cols(db, 'workflows').includes('archived_at'));
-  migrate(db);                                   // idempotent: second pass is a clean no-op
+  migrate(db);
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
 });
 
@@ -83,7 +64,7 @@ test('self-heal: a DB stamped current but missing a v23 column is repaired witho
   migrate(db);
   db.exec('ALTER TABLE pipelines DROP COLUMN outcome');
   db.exec('DROP TABLE config_workflow_wires');
-  migrate(db);                                   // fast path -> reconcileSchema
+  migrate(db);
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION, 'stamp untouched');
   assert.ok(cols(db, 'pipelines').includes('outcome'), 'column healed');
   assert.ok(tableNames(db).includes('config_workflow_wires'), 'table healed');

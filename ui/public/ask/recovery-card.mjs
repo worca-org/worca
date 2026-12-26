@@ -1,14 +1,10 @@
-// ui/public/ask/recovery-card.mjs — the recovery question card: the cause, the error, the network note while worca waits
-// to retry by itself, and Retry beside one give-up button. Moved out of ui/public/shape/step-card.mjs (plan 08, slice
-// 08-2); the old file re-exports renderRecoveryCard.
 import { cardHead, answerSender, errLine, ownButton } from './card-chrome.mjs';
+import { dueTime } from '../../../src/shared/format.mjs';
 
-/** The recovery card's title; `who` is the step label (nodeLabel), '' when unknown. */
 export function recoveryTitle(who = '') {
   return who ? `${who} failed` : 'A step failed';
 }
 
-/** Recovery's body: the cause, the error, and the network note while worca waits to retry by itself. */
 function appendRecoveryBody(doc, panel, rec) {
   const intro = doc.createElement('div');
   intro.className = 'gate-intro';
@@ -28,21 +24,16 @@ function appendRecoveryBody(doc, panel, rec) {
   if (rec.network && typeof rec.network === 'object') {
     const note = doc.createElement('div');
     note.className = 'gate-intro recovery-network';
-    const until = new Date(rec.network.until).toTimeString().slice(0, 5);
-    note.textContent = `Waiting for network… ${rec.network.host} is unreachable. worca picks Retry by itself when it answers again (until ${until}). You can still Retry now or Pause.`;
+    note.textContent = `Waiting for network… ${rec.network.host} is unreachable. worca picks Retry by itself when it answers again (until ${dueTime(rec.network.until)}). You can still Retry now or Pause.`;
     panel.appendChild(note);
   }
 }
 
-/** Recovery. deps: { doc, title, chip, submit }. One give-up button from the prompt's options (the engine maps any
- *  non-retry to the policy's give-up). */
 export function renderRecoveryCard(panel, pq, deps) {
   const { doc } = deps;
   const rec = pq.recovery || {};
   panel.appendChild(cardHead(doc, deps.title, deps.chip));
   appendRecoveryBody(doc, panel, rec);
-  // The give-up option comes from the failure policy's row (options ride the
-  // prompt): 'pause' parks the run, 'abort' ends it. Older payloads carry none.
   const giveUp = (Array.isArray(rec.options) && rec.options.find((o) => o && o.id !== 'retry')) || { id: 'pause' };
   const abort = giveUp.id === 'abort';
   const err = errLine(doc);

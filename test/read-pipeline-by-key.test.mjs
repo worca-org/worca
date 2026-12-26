@@ -1,10 +1,3 @@
-// test/read-pipeline-by-key.test.mjs
-// Phase 3.7 — readPipelineByKey/readWorkspacePipeline reconstruct {state,
-// auditMarkdown} from the DB (rowToState + buildAuditMarkdown), matching by short
-// id OR run-dir basename. Fixtures seed pipelines rows via the production writers
-// (seedPipeline / seedWorkspacePipeline -> createPipeline + writeState) + a couple of
-// pipeline_events instead of state.json / pipeline.md files. seedPipeline mints the
-// id + projectKey; look up by the RETURNED id/key (A15(3)).
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -42,7 +35,6 @@ test('readPipelineByKey reconstructs state + auditMarkdown from the DB', async (
   assert.match(byShort.auditMarkdown, /## Timeline/);
   assert.match(byShort.auditMarkdown, new RegExp(`- \`2026-06-02T00:00:01Z\` Pipeline created \\(id ${id}\\)\\.`));
 
-  // A run-dir basename (…-<id>) resolves to the same row via the DIR_ID_RE fallback.
   const byDir = await readPipelineByKey(key, `02-06-26-demo-${id}`);
   assert.equal(byDir.state.id, id);
 

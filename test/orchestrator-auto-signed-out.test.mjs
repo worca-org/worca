@@ -1,7 +1,3 @@
-// test/orchestrator-auto-signed-out.test.mjs
-// Signed out (worca-01, 2026-09-26): Auto offered claude-opus-5 / claude-fable-5-1 and the planner
-// died on "Not logged in". Signed out, Auto designs only with endpoint-routed / provider models
-// and names one on every stage; the fallback recipe runs on the classifier's own model.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -20,7 +16,6 @@ before(async () => {
   sandboxHome = tmpDir('worca-auto-signed-out-home-');
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK']) prevEnv[k] = process.env[k];
   process.env.HOME = sandboxHome; process.env.USERPROFILE = sandboxHome; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
-  // The one model this "install" can run without a Claude sign-in: routed to an endpoint.
   await addGlobalModel({ id: 'gw-model', label: 'Gateway model', efforts: ['medium'], env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:9' } });
 });
 after(async () => {

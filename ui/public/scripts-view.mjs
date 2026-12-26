@@ -1,13 +1,3 @@
-// ui/public/scripts-view.mjs
-// The Scripts page (scripts-workbench design §5; script-wizard plan S1–S17): one
-// view, `scripts`, with a hash param parsed the way #projects/<key>/… is (C1). The
-// list renderers live here; the two wizard steps are rendered by script-wizard.mjs
-// and the bench by script-bench-view.mjs. ONE controller that app.js mounts from
-// showView and destroys on leave — the createMemoryController shape (C2).
-//
-// House rule, pinned by a test: NO explanatory prose on this page. Labels, chips,
-// mono hints and error sentences only; the one caption the shared params form
-// carries (script-forms.mjs PARAMS_CAPTION) is the single exception.
 import { h } from './script-forms.mjs';
 import { copyFromButton } from './copy-button.mjs';
 import {
@@ -19,36 +9,31 @@ import {
   keyFromName, inferInterface, mergeInterface, savedRows, cycleValue, PORT_TYPES, WHEN_CYCLE, INPUT_MODES, CHIP_PARAM_TYPES,
 } from '../../src/shared/graph/script-infer.mjs';
 import { SCRIPT_COLORS, SCRIPT_KEY_RE, RESERVED_SCRIPT_KEYS } from '../../src/shared/graph/script-meta.mjs';
+import { button } from './dom.mjs';
 import { iconSvgOf } from '../../src/shared/graph/script-icons.mjs';
 import { splitMessage } from './feedback.mjs';
+import { bareReason } from './action-errors.mjs';
 import { dialogOpen } from './modal-guard.mjs';
+import { pendingSaves } from './pending-saves.mjs';
 import {
   SCRIPT_TEMPLATES, SCRIPT_WIN32_TEMPLATE, SHELL_COMMAND_TEMPLATE, SCRIPT_EXAMPLES, RUNTIME_DEFAULTS, blankScriptMeta,
 } from '../../src/shared/graph/script-templates.mjs';
+import { plural } from '../../src/shared/text.mjs';
 
-// The scaffold templates live in src/shared (P3 Task 1): the Scripts page, the
-// `worca script new` CLI and `worca plugin new-script` must emit the SAME file.
 export { SCRIPT_TEMPLATES, SCRIPT_WIN32_TEMPLATE, SHELL_COMMAND_TEMPLATE, blankScriptMeta };
 export { collectScriptDraft, EDITOR_LANGUAGE, originLabel, SCRIPT_COLORS };
 
 export const SCRIPT_RUNTIME_IDS = ['node', 'shell', 'python'];
-/** `new` is a script key the store refuses (RESERVED_SCRIPT_KEYS), so the create
- *  page can live at #scripts/new without shadowing a real script. */
 export const RESERVED_PARAM = 'new';
 
-/** The hash for a script's workspace (S2). */
 export function scriptRoute(key = '') {
   return key ? `scripts/${key}` : 'scripts';
 }
 
-/** The hash for a new script: the runtime step, or step 2 for a runtime (S2). */
 export function newScriptRoute(runtime = '') {
   return runtime ? `scripts/new/${runtime}` : 'scripts/new';
 }
 
-/** '' | 'new' | 'new/<runtime>' | '<key>' | '<key>/<anything>'. parseHash already split
- *  off the view, so this splits on the FIRST '/' only; a word after a real key (an
- *  old `/source` or `/test` bookmark) is ignored — the workspace is the one page. */
 export function parseScriptsParam(param = '') {
   const s = String(param || '');
   if (!s) return { mode: 'list' };
@@ -62,16 +47,10 @@ export function parseScriptsParam(param = '') {
   return { mode: 'detail', key };
 }
 
-
-/** The registry's port sentence, or the config-ports wording (spec §5.1). */
 export function portLineOf(s) {
   return s && s.ports === 'config' ? 'ports per card' : String((s && s.portSummary) || '');
 }
 
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-
-/** This session's dot for a script (C10, W15): green when every stored case
- *  passed, red on any failure, grey when something ran, hollow when nothing did. */
 function caseDotState(caseCount, states) {
   if (!states || states.size === 0) return 'none';
   const seen = [...states.values()];
@@ -80,8 +59,6 @@ function caseDotState(caseCount, states) {
   return 'ran';
 }
 
-/** A script's card (spec §5.1). Every string is textContent — a plugin's display
- *  name and description are untrusted text. */
 export function buildScriptCard(s, { doc = globalThis.document, runtimes = {}, caseState = new Map() } = {}) {
   const card = h(doc, 'section', 'card script-card');
   card.dataset.scriptKey = s.key || '';
@@ -90,7 +67,6 @@ export function buildScriptCard(s, { doc = globalThis.document, runtimes = {}, c
   head.appendChild(h(doc, 'b', 'script-name', s.displayName || s.key || ''));
   head.appendChild(h(doc, 'span', 'badge script-origin', originLabel(s.origin)));
   head.appendChild(h(doc, 'span', 'chip script-runtime mono', s.runtime || ''));
-  // A python script on a host without python: a NOTICE chip, never a block (W4).
   const probe = runtimes && runtimes[s.runtime];
   if (s.runtime === 'python' && probe && probe.ok === false) head.appendChild(h(doc, 'span', 'chip script-warn', 'python not found'));
   main.appendChild(head);
@@ -107,15 +83,12 @@ export function buildScriptCard(s, { doc = globalThis.document, runtimes = {}, c
   main.appendChild(meta);
   card.appendChild(main);
   const actions = h(doc, 'div', 'script-actions');
-  const btn = (cls, label, kind) => { const b = h(doc, 'button', `btn ${kind} btn-sm ${cls}`, label); b.type = 'button'; return b; };
-  actions.append(btn('script-open', 'Open', 'btn'), btn('script-duplicate', 'Duplicate', 'btn'));
-  if (s.origin === 'user') actions.appendChild(btn('script-delete', 'Delete', 'btn-danger'));
+  actions.append(button(doc, 'Open', { size: 'sm', cls: 'script-open' }), button(doc, 'Duplicate', { size: 'sm', cls: 'script-duplicate' }));
+  if (s.origin === 'user') actions.appendChild(button(doc, 'Delete', { size: 'sm', variant: 'danger', cls: 'script-delete' }));
   card.appendChild(actions);
   return card;
 }
 
-/** The list pane: the topbar (filter, New script — the top bar names the page) and the
- *  cards. The filter is a pure argument, so a repaint never loses what was typed. */
 export function renderScriptsList(list, { doc = globalThis.document, query = '', runtimes = {}, caseState = new Map() } = {}) {
   const pane = h(doc, 'div', 'scripts-pane');
   const bar = h(doc, 'div', 'topbar');
@@ -140,24 +113,9 @@ export function renderScriptsList(list, { doc = globalThis.document, query = '',
   return pane;
 }
 
-
-/** `GET /api/scripts/:key` answers `{ meta, source, sourceWin32, sourcePath,
- *  sourceTruncated, cases, userCases, casesWritable }` (Task 4); P1b's earlier
- *  read route spread the meta flat. Accept both — a route shape cannot break the
- *  page, and the create/update bodies use the nested one. */
 const PAYLOAD_KEYS = ['source', 'sourceWin32', 'sourcePath', 'sourceTruncated', 'cases', 'userCases', 'casesWritable'];
 const lf = (s) => (typeof s === 'string' ? s.replace(/\r\n|\r/g, '\n') : '');
 
-/**
- * ONE shape inside the page. `GET /api/scripts/:key` spreads the meta FLAT (P1b's
- * landed contract, kept by Task 4); every WRITE route answers the store's nested
- * `{ meta, source, … }`. This adapter runs once at the boundary, so no renderer and
- * no controller helper ever has to ask which one it holds. Program text is
- * normalised to LF here as well: a <textarea> hands back LF whatever it was given,
- * and the hidden mirror of the off-screen half would otherwise keep a CRLF the
- * visible editor cannot — the page would read as dirty after a tab hop. The store
- * owns the on-disk ending of a `.cmd` (script-store.mjs programText).
- */
 export function scriptPayload(data) {
   const d = data && typeof data === 'object' ? data : {};
   const nested = !!d.meta && typeof d.meta === 'object';
@@ -174,12 +132,6 @@ export function scriptPayload(data) {
   };
 }
 
-
-/** The copy's key: <key>Copy, then <key>Copy2, … — the first nobody holds.
- *  Matched case-INSENSITIVELY, because the store's uniqueness is (one file holds
- *  `lintCopy` and `LintCopy` on macOS and Windows): an exact-match candidate that
- *  differs from a taken key only in case answers 409 on every press, and the
- *  Duplicate button has no other key to offer. */
 export function nextCopyKey(key, list) {
   const taken = new Set((list || []).map((s) => String((s && s.key) || '').toLowerCase()));
   for (let i = 1; ; i += 1) {
@@ -188,35 +140,29 @@ export function nextCopyKey(key, list) {
   }
 }
 
-/**
- * The page controller (C2). app.js mounts ONE of these in showView('scripts') and
- * destroys it on leave; it owns the endpoint calls and exactly four delegated
- * listeners on `host`. `inferDelayMs` is the editor → interface debounce (S13).
- */
+const saves = pendingSaves();
+
 export function createScriptsController({
-  host, msgEl = null, api, navigate, confirm, highlight, renderMarkdown = async () => {}, modal = null,
+  host, msgEl = null, api: store, navigate, confirm, highlight, renderMarkdown = async () => {}, modal = null,
   ws = null, doc = globalThis.document, inferDelayMs = 150, notify = null,
 } = {}) {
   const win = doc.defaultView || globalThis;
+  const api = { ...store, writeCases: (key, cases) => saves.save(key, () => store.writeCases(key, cases)) };
   const st = {
     param: '', mode: 'list', step: 1, runtime: 'node', key: '', query: '',
     list: [], runtimes: null, caseState: new Map(), flash: null,
     data: null, savedMeta: null, root: null, isNew: false, baseline: '', stepDirty: false, srcMode: '', srcTab: 'default',
     rows: null, removed: new Set(), verdict: false, routing: false, advOpen: false, keyTouched: false, pickerInPlace: false,
-    bench: null, benchMounting: false, projects: [], inferTimer: null, saving: false, pendingCases: [],
+    bench: null, benchMounting: false, projects: [], inferTimer: null, saving: null, created: '', deleted: '', pendingCases: [],
   };
-  // Request token: a route change, a frame poke and a write can all be in flight
-  // at once, and the LAST one issued must win however the responses land.
   let seq = 0;
+  let gone = false;
   const say = (textValue, kind) => {
-    // #555: a result is a toast; progress text (no kind) stays on the inline line.
     if (kind && textValue && notify) { notify({ tone: kind, ...splitMessage(textValue) }); textValue = ''; kind = ''; }
     if (!msgEl) return;
     msgEl.textContent = textValue || '';
     msgEl.className = 'form-msg' + (kind ? ` ${kind}` : '');
   };
-  // A result that outlives a route change: a toast survives the navigation by itself; the
-  // inline fallback (no `notify` injected) is carried across it and painted by showFlash().
   const flash = (textValue, kind) => { if (notify) notify({ tone: kind, ...splitMessage(textValue) }); else st.flash = [textValue, kind]; };
   const fail = (r) => say((r && r.data && r.data.error) || `HTTP ${r && r.status}`, 'err');
   const val = (name) => { const n = st.root && st.root.querySelector(`[data-field="${name}"]`); return n ? String(n.value) : ''; };
@@ -231,10 +177,9 @@ export function createScriptsController({
     const box = host.querySelector('.script-filter');
     if (!box || typeof box.focus !== 'function') return;
     box.focus({ preventScroll: true });
-    try { box.setSelectionRange(caret, caret); } catch { /* not a text control */ }
+    try { box.setSelectionRange(caret, caret); } catch {}
   }
 
-  /** Tear the mounted code editors and the bench down before the tree goes. */
   function disposeDetail() {
     unmountBench();
     if (st.inferTimer) { win.clearTimeout(st.inferTimer); st.inferTimer = null; }
@@ -242,17 +187,11 @@ export function createScriptsController({
     st.root = null;
   }
 
-  // From the SERVER's meta: collectScriptDraft never emits `origin`, so a meta rebuilt from the page cannot be asked.
   const readOnlyNow = () => !st.isNew && Boolean(st.savedMeta) && st.savedMeta.origin !== 'user';
   const currentKey = () => (st.isNew ? val('meta:key').trim() : st.key);
   const keyOk = () => { const k = currentKey(); return SCRIPT_KEY_RE.test(k) && !RESERVED_SCRIPT_KEYS.includes(k.toLowerCase()); };
   const nameOk = () => val('meta:displayName').trim() !== '';
 
-  // ── the interface (S3, S4, S13) ────────────────────────────────────────────
-
-  /** The program text inference reads (S15): the command in Command mode, the default file otherwise.
-   *  `fromDom`: the LIVE editor (a refresh while the workspace is up); else st.data — initInterface runs
-   *  after st.data was rebuilt and BEFORE the repaint, when the DOM (if any) still shows the old program. */
   function sourceForInference(fromDom) {
     const meta = st.data.meta;
     const box = fromDom && onWorkspace() ? st.root.querySelector('.script-source') : null;
@@ -262,7 +201,6 @@ export function createScriptsController({
     return command ? commandText(meta.command) : st.data.source;
   }
 
-  /** Rows from the code + the saved sidecar + the chips (S3); `verdict` from the code (S4). */
   function computeRows(prevRows, fromDom) {
     const meta = st.data.meta;
     if (meta.ports === 'config') return { rows: savedRows(meta), verdict: Boolean(meta.verdict) };
@@ -270,20 +208,15 @@ export function createScriptsController({
     return { rows: mergeInterface({ inferred, saved: st.savedMeta, rows: prevRows, removed: st.removed }), verdict: inferred.verdict };
   }
 
-  /** Fresh interface state for st.data (on load, after a runtime change, after Load example). */
   function initInterface() {
     const meta = st.data.meta;
     st.removed = new Set();
     st.routing = meta.runtime === 'shell' ? (st.isNew ? true : Boolean(meta.verdict)) : false;
     const { rows, verdict } = computeRows(null, false);
     st.rows = rows;
-    // S4: the code decides — but a SAVED sidecar's verdict is kept until the program is edited, so a Save that
-    // touched only the description never drops a declaration (shell routes on its exit code: st.routing above).
     st.verdict = verdict || (!st.isNew && meta.runtime !== 'shell' && Boolean(meta.verdict));
   }
 
-  /** A typed param default lives in the DOM until the panel repaints: pull it into the rows first.
-   *  Only a CHANGED value is taken, so an untouched inferred default keeps following the code. */
   function syncRowsFromDom() {
     if (!st.root || !st.rows) return;
     for (const r of st.rows.params) {
@@ -318,7 +251,6 @@ export function createScriptsController({
     repaintInterface();
   }
 
-  /** The editor's live hook (createCodeEditor onInput): debounce, then re-read the code. */
   function onSourceInput() {
     syncDirty();
     if (st.inferTimer) win.clearTimeout(st.inferTimer);
@@ -326,7 +258,7 @@ export function createScriptsController({
   }
 
   function onChipClick(el) {
-    const [kind, id, what] = String(el.dataset.chip).split(':');   // ids never hold ':' (PORT_ID_RE)
+    const [kind, id, what] = String(el.dataset.chip).split(':');
     const side = kind === 'in' ? 'inputs' : (kind === 'out' ? 'outputs' : 'params');
     const row = st.rows && (st.rows[side] || []).find((r) => r.id === id);
     if (!row) return;
@@ -350,8 +282,6 @@ export function createScriptsController({
     syncRowsFromDom();
     st.routing = !st.routing;
     if (!st.routing && st.rows) {
-      // Off un-mints what On minted (S4): a SAVED `pass` / `fail` the code never names goes with the
-      // switch, or it stays on disk as an output that fires always. On mints both again at collect time.
       for (const id of ['pass', 'fail']) {
         if (!st.rows.outputs.some((r) => r.id === id && r.inCode === false)) continue;
         st.removed.add(`outputs:${id}`);
@@ -361,8 +291,6 @@ export function createScriptsController({
     repaintInterface();
   }
 
-  // ── painting ──────────────────────────────────────────────────────────────
-
   function paintRuntimeStep() {
     disposeDetail();
     const root = renderRuntimeStep({ doc, runtimes: st.runtimes || {}, picked: st.runtime });
@@ -370,7 +298,6 @@ export function createScriptsController({
     host.replaceChildren(root);
   }
 
-  /** `rebase` is passed on LOAD only. A repaint from the draft must NOT retake the baseline. */
   function paintDetail({ rebase = false } = {}) {
     disposeDetail();
     const root = renderWorkspace(st.data, {
@@ -397,7 +324,6 @@ export function createScriptsController({
     if (b) b.disabled = !(nameOk() && keyOk());
   }
 
-  /** The tile and the file name follow the identity fields as they are typed. */
   function syncTile() {
     if (!onWorkspace()) return;
     const meta = st.data.meta;
@@ -413,25 +339,22 @@ export function createScriptsController({
   }
 
   function syncBenchMeta() {
-    // snapshot(), never the bare draft: the draft has no `origin`, and caseListFor keys the bench's writable case layer off it.
     if (st.bench && onWorkspace() && !readOnlyNow()) st.bench.setMeta(snapshot().meta);
   }
 
   function isDirty() {
     if (!st.root || st.mode === 'list') return false;
-    if (!onWorkspace()) return st.stepDirty;        // the picker: what step 2 was when we left it
+    if (!onWorkspace()) return st.stepDirty;
     try { return JSON.stringify(collectScriptDraft(st.root)) !== st.baseline; } catch { return false; }
   }
 
-  // ── the bench (S12) ───────────────────────────────────────────────────────
-
   function unmountBench() {
     if (st.bench) { st.bench.destroy(); st.bench = null; }
+    st.benchMounting = false;
     const slot = st.root && st.root.querySelector('.script-test-mount');
     if (slot) slot.replaceChildren();
   }
 
-  /** Mounted once per workspace paint, lazily; a draft needs a key the store would accept. */
   async function mountBench() {
     if (st.bench || st.benchMounting || !onWorkspace()) return;
     if (st.isNew && !keyOk()) return;
@@ -444,11 +367,9 @@ export function createScriptsController({
       const r = await api.projects();
       st.projects = r.ok && Array.isArray(r.data.projects) ? r.data.projects : [];
     }
-    if (st.isNew && !keyOk()) return;                     // the key turned invalid while the projects call was out (S12)
+    if (st.isNew && !keyOk()) return;
     const slot = st.root && st.root.querySelector('.script-test-mount');
     if (!slot || st.bench) return;
-    // Refreshed IN PLACE: the bench controller writes its case list back into this exact object.
-    // A read-only page (built-in, plugin) keeps the SERVER's meta: nothing on it can change.
     if (!readOnlyNow()) Object.assign(st.data, { meta: snapshot().meta });
     const tree = renderBench(st.data, { doc, projects: st.projects, caseState: st.caseState, highlight, unsaved: st.isNew });
     slot.replaceChildren(tree);
@@ -460,15 +381,10 @@ export function createScriptsController({
         if (state === 'none') st.caseState.get(key).delete(caseId);
         else st.caseState.get(key).set(caseId, state);
       },
-      // W10: the bench runs what is ON SCREEN — always for a draft that is not saved yet.
       getDraft: () => (st.isNew || isDirty() ? collectScriptDraft(st.root) : null),
     });
   }
 
-  // ── routing ───────────────────────────────────────────────────────────────
-
-  /** A runtime for the draft (S16): the template only while the source is untouched;
-   *  the runtime's colour and icon only while they were the previous runtime's defaults. */
   function applyRuntime(rt) {
     const prev = onWorkspace() ? snapshot() : st.data;
     const prevRt = prev ? prev.meta.runtime : '';
@@ -494,7 +410,9 @@ export function createScriptsController({
   }
 
   async function route(param = '') {
+    if (gone) return;
     const my = ++seq;
+    const before = parseScriptsParam(st.param);
     st.param = String(param || '');
     const parsed = parseScriptsParam(st.param);
     if (!st.flash) say('');
@@ -503,29 +421,21 @@ export function createScriptsController({
       if (my !== seq) return;
       st.runtimes = r.ok ? r.data : {};
     }
-    // The same open script: a stray tab word in the hash never reloads over the draft.
-    if (parsed.mode === 'detail' && st.mode === 'detail' && st.key === parsed.key && st.root) return;
+    if (parsed.mode === 'detail' && st.mode === 'detail' && st.key === parsed.key && st.root && st.deleted !== st.key) return;
     if (parsed.mode === 'new') {
-      const fresh = st.mode !== 'new';
+      const fresh = st.mode !== 'new' || (Boolean(st.created) && before.mode === 'detail');
       st.mode = 'new'; st.isNew = true; st.key = ''; st.pickerInPlace = false;
       if (fresh) {
-        // From another page — the list, or a SAVED script's workspace (browser Back after a save lands
-        // here): the old tree goes FIRST. Both arms below read the mounted tree through snapshot(),
-        // which spreads st.data.meta — null from here on — and a saved script's tree is never the draft.
         disposeDetail();
-        st.data = null; st.savedMeta = null; st.keyTouched = false; st.stepDirty = false; st.runtime = 'node'; st.baseline = ''; st.pendingCases = [];
+        st.data = null; st.savedMeta = null; st.keyTouched = false; st.stepDirty = false; st.runtime = 'node'; st.baseline = ''; st.created = ''; st.pendingCases = [];
       }
       if (parsed.step === 1) {
-        // Leaving step 2 for the picker: what is typed lives in the DOM, and paintRuntimeStep
-        // disposes it — keep it (and whether it was dirty) so a hop back loses nothing.
         if (onWorkspace()) { st.stepDirty = isDirty(); st.data = snapshot(); }
         st.step = 1;
         paintRuntimeStep();
         showFlash();
         return;
       }
-      // The hash the workspace ALREADY shows (a re-fired route): what is typed lives in the DOM, and
-      // st.data only holds what the last snapshot took — never repaint the page from it.
       if (onWorkspace() && st.data && st.data.meta.runtime === parsed.runtime) { showFlash(); return; }
       st.step = 2;
       const rebase = !st.data || st.data.meta.runtime !== parsed.runtime ? applyRuntime(parsed.runtime) || !st.stepDirty : false;
@@ -535,10 +445,11 @@ export function createScriptsController({
       return;
     }
     if (parsed.mode === 'detail') {
-      st.mode = 'detail'; st.isNew = false; st.step = 2; st.pickerInPlace = false;
-      st.key = parsed.key; st.srcMode = ''; st.srcTab = 'default'; st.keyTouched = true; st.stepDirty = false;
-      const r = await api.read(st.key);
+      const r = await saves.read(parsed.key, () => (my === seq ? api.read(parsed.key) : null));
       if (my !== seq) return;
+      const typed = r.ok && st.isNew && st.created === parsed.key && isDirty() ? unsaved() : null;
+      st.mode = 'detail'; st.isNew = false; st.created = ''; st.deleted = ''; st.step = 2; st.pickerInPlace = false;
+      st.key = parsed.key; st.srcMode = ''; st.srcTab = 'default'; st.keyTouched = true; st.stepDirty = false;
       if (!r.ok) {
         disposeDetail();
         host.replaceChildren();
@@ -550,63 +461,60 @@ export function createScriptsController({
       st.runtime = st.data.meta.runtime || 'node';
       initInterface();
       paintDetail({ rebase: true });
+      if (typed) {
+        const { meta, source, sourceWin32 } = typed.data;
+        Object.assign(st, typed, { data: { ...st.data, source, sourceWin32, meta: { ...st.data.meta, ...meta, key: st.key, origin: st.data.meta.origin } } });
+        paintDetail();
+      }
       showFlash();
       return;
     }
-    st.mode = 'list';
-    disposeDetail();
     const l = await api.list();
     if (my !== seq) return;
+    st.mode = 'list';
+    disposeDetail();
     if (!l.ok) { st.list = []; fail(l); paintList(); return; }
     st.list = Array.isArray(l.data.scripts) ? l.data.scripts : [];
     paintList();
     showFlash();
   }
 
-  /** A draft from the composer chat (D18): a NEW script at Build & test with its meta, program and DECLARED
-   *  interface, unsaved — the baseline stays the blank script `route('new/<rt>')` painted, so isDirty() is true.
-   *  Its test cases are written after the first Save (PUT …/cases), when the script exists. */
   async function openDraft({ meta = {}, source = '', sourceWin32 = null, cases = [] } = {}) {
     const runtime = SCRIPT_RUNTIME_IDS.includes(meta.runtime) ? meta.runtime : 'node';
-    await route(`new/${runtime}`);                    // a blank workspace + its baseline (applyRuntime + paintDetail({rebase}))
-    // A later route() (a scripts-changed frame while the runtimes probe was out) supersedes ours and paints nothing yet.
+    await route(`new/${runtime}`);
     if (!st.data || !onWorkspace()) await route(`new/${runtime}`);
     if (!st.data || !onWorkspace()) return;
     st.pendingCases = Array.isArray(cases) ? cases : [];
-    st.keyTouched = Boolean(meta.key);                // the chat may already have placed the draft under this key
-    // applyRuntime put a shell script in Command mode with the template command; a drafted shell script is a
-    // PROGRAM (source) unless the draft names a command.
+    st.keyTouched = Boolean(meta.key);
     const command = runtime === 'shell' && meta.command ? meta.command : null;
     st.data = { ...st.data, meta: { ...st.data.meta, ...meta, runtime, file: null, command },
       source: String(source || ''), sourceWin32: sourceWin32 ?? '' };
     st.srcMode = command ? 'command' : 'file';
     st.srcTab = 'default';
     initInterface();
-    // A drafted shell script routes on its exit code only when the draft says so (a verdict, or a when-gated output).
     if (runtime === 'shell') st.routing = Boolean(meta.verdict) || (Array.isArray(meta.outputs) && meta.outputs.some((o) => o && (o.when === 'blocking' || o.when === 'clean')));
     if (st.data.meta.ports !== 'config') {
-      // The draft DECLARES its ports (types, `when`, filenames): merge them over what the code infers, the way a
-      // saved sidecar is merged (st.savedMeta is null for a new script, so initInterface alone would drop them).
       const inferred = inferInterface(sourceForInference(false), runtime);
       st.rows = mergeInterface({ inferred, saved: st.data.meta, rows: null, removed: st.removed });
       st.verdict = inferred.verdict || Boolean(st.data.meta.verdict);
     }
-    paintDetail();                                    // NO rebase: the baseline stays the blank script
+    paintDetail();
   }
 
   function showFlash() { if (st.flash) { say(...st.flash); st.flash = null; } }
   const byKey = (key) => st.list.find((s) => s && s.key === key) || null;
 
-  // ── actions ───────────────────────────────────────────────────────────────
+  const showing = (key) => !gone && st.mode === 'detail' && st.key === key && parseScriptsParam(st.param).key === key;
 
   async function duplicate(key) {
+    const asked = showing(key);
     let list = st.list;
     if (st.mode !== 'list') { const l = await api.list(); list = l.ok && Array.isArray(l.data.scripts) ? l.data.scripts : []; }
     const r = await api.duplicate(key, nextCopyKey(key, list));
     if (!r.ok) { fail(r); return; }
     flash(`Duplicated as "${r.data.meta.key}".`, 'ok');
     if (st.mode === 'list') { await route(st.param); return; }
-    await leaveDetail(scriptRoute(r.data.meta.key));
+    if (asked && showing(key)) await leaveDetail(scriptRoute(r.data.meta.key));
   }
 
   async function remove(key) {
@@ -616,7 +524,6 @@ export function createScriptsController({
     const r = await api.remove(key);
     if (!r.ok) {
       if (r.status === 409) {
-        // #555 D9: a refusal is an error toast, not a dialog with two Close buttons.
         const why = (r.data && r.data.error) || 'This script is in use.';
         if (notify) notify({ tone: 'err', title: 'Cannot delete script', detail: why, key: `script-del-${key}` });
         else await confirm({ title: 'Cannot delete script', message: why, confirmLabel: 'Close', cancelLabel: 'Close' });
@@ -626,35 +533,48 @@ export function createScriptsController({
       return;
     }
     flash(`Deleted "${key}".`, 'ok');
-    if (st.mode === 'list') { await route(''); return; }
-    navigate(scriptRoute());
+    st.deleted = key;
+    if (st.mode === 'list') { await route(st.param); return; }
+    if (showing(key)) navigate(scriptRoute());
   }
 
   async function save() {
-    if (st.saving || !onWorkspace() || readOnlyNow()) return;
+    if (st.saving === st.root || !onWorkspace() || readOnlyNow()) return;
     if (!(nameOk() && keyOk())) { syncSave(); return; }
     const root = st.root;
     const draft = collectScriptDraft(root);
-    st.saving = true;
+    const target = !st.isNew ? st.key : st.created === draft.meta.key ? st.created : '';
+    const cases = st.isNew ? st.pendingCases || [] : null;
+    const here = () => st.root === root;
+    st.saving = root;
     let r;
-    try { r = st.isNew ? await api.create(draft) : await api.update(st.key, draft); } finally { st.saving = false; }
-    if (st.root !== root) return;
-    if (!r.ok) { fail(r); return; }
-    const key = (r.data.meta && r.data.meta.key) || draft.meta.key;
-    const warnings = Array.isArray(r.data.warnings) ? r.data.warnings : [];
-    if (st.isNew) {
-      st.baseline = JSON.stringify(draft);                 // the page is clean now: no leave-guard on the way to its own hash
-      flash(`Saved "${key}".`, 'ok');
-      if (Array.isArray(st.pendingCases) && st.pendingCases.length) {
-        const c = await api.writeCases(key, st.pendingCases);
-        if (!c.ok) flash(`Saved "${key}". Its test cases were not saved: ${(c.data && c.data.error) || c.status}`, 'warn');
-        st.pendingCases = [];
-      }
-      navigate(scriptRoute(key));
+    try { r = await saves.save(target || draft.meta.key, () => (target ? api.update(target, draft) : api.create(draft))); } finally { if (st.saving === root) st.saving = null; }
+    const key = target || (r.ok && r.data.meta && r.data.meta.key) || draft.meta.key;
+    const notSaved = (a, was) => `${a.status === 0 ? 'may not be' : `${was} not`} saved: ${bareReason((a.data && a.data.error) || `HTTP ${a.status}`)}.`;
+    if (!r.ok) {
+      if (here()) fail(r); else flash(`"${key}" ${notSaved(r, 'was')}`, 'err');
       return;
     }
+    if (cases) {
+      if (here()) {
+        st.baseline = JSON.stringify(draft);
+        st.created = key;
+      }
+      flash(`Saved "${key}".`, 'ok');
+      if (cases.length) {
+        const c = await api.writeCases(key, cases);
+        if (!c.ok) flash(`Saved "${key}". Its test cases ${notSaved(c, 'were')}`, 'warn');
+        if (here()) st.pendingCases = [];
+      }
+      if (!here()) return;
+      if (parseScriptsParam(st.param).mode === 'new') navigate(scriptRoute(key));
+      else if (target) await route(st.param);
+      return;
+    }
+    if (!here()) { flash(`Saved "${key}".`, 'ok'); return; }
+    const warnings = Array.isArray(r.data.warnings) ? r.data.warnings : [];
     st.baseline = JSON.stringify(draft);
-    st.savedMeta = { ...st.savedMeta, ...draft.meta };     // the sidecar on disk is what the page just sent (origin kept)
+    st.savedMeta = { ...st.savedMeta, ...draft.meta };
     st.removed = new Set();
     syncDirty();
     Object.assign(st.data, { meta: snapshot().meta });
@@ -664,7 +584,6 @@ export function createScriptsController({
 
   async function leaveDetail(hash) {
     if (isDirty()) {
-      // One macrotask later, past the keystroke that got us here (the confirmModal capture-keydown trap).
       await new Promise((r) => setTimeout(r, 0));
       const okToGo = await confirm({ title: 'Discard changes', message: 'This script has unsaved changes. Leave the page and discard them?', confirmLabel: 'Discard', danger: true });
       if (!okToGo) return;
@@ -672,30 +591,31 @@ export function createScriptsController({
     navigate(hash);
   }
 
-  /** What is ON SCREEN, as the next st.data (both program halves and the command off their fields). */
   function snapshot() {
     const draft = collectScriptDraft(st.root);
     const meta = { ...st.data.meta, ...draft.meta, command: joinCommand(val('meta:command'), val('meta:commandExtra')) };
     return { ...st.data, meta, source: val('script:source'), sourceWin32: val('script:sourceWin32') };
   }
 
-  /** A mode / platform hop swaps ONLY the editor panel (S15): the bench under it — a run in
-   *  flight, its result, the typed inputs — and the rest of the page stay where they are. Every
-   *  byte the page holds is kept; an empty half is filled with its template. */
+  function unsaved() {
+    syncRowsFromDom();
+    const { rows, removed, verdict, routing, srcMode, srcTab } = st;
+    return { data: onWorkspace() ? snapshot() : st.data, rows, removed, verdict, routing, srcMode, srcTab };
+  }
+
   function switchSource(next) {
     if (!onWorkspace()) return;
     const snap = snapshot();
     if (next.mode === 'file' && !snap.source) snap.source = SCRIPT_TEMPLATES[snap.meta.runtime] || '';
     if (next.tab === 'win32' && !snap.sourceWin32) snap.sourceWin32 = SCRIPT_WIN32_TEMPLATE;
-    Object.assign(st.data, snap);                          // in place: the mounted bench holds this object
+    Object.assign(st.data, snap);
     if (next.mode) st.srcMode = next.mode;
     if (next.tab) st.srcTab = next.tab;
     syncRowsFromDom();
     repaintEditor();
-    refreshInterface();                                    // the visible half changed (S15)
+    refreshInterface();
   }
 
-  /** The editor panel alone, from st.data and st.srcMode / st.srcTab; the old code editor is torn down first. */
   function repaintEditor() {
     const old = st.root.querySelector('.script-source');
     if (!old) return;
@@ -713,10 +633,11 @@ export function createScriptsController({
     if (!onWorkspace() || readOnlyNow()) return;
     const ex = SCRIPT_EXAMPLES[st.data.meta.runtime];
     if (!ex) return;
+    const root = st.root;
     if (isDirty()) {
       await new Promise((r) => setTimeout(r, 0));
       const okToGo = await confirm({ title: 'Load example', message: `Replace the program and the identity with “${ex.name}”?`, confirmLabel: 'Load', danger: false });
-      if (!okToGo || !onWorkspace()) return;
+      if (!okToGo || st.root !== root) return;
     }
     const snap = snapshot();
     snap.meta = {
@@ -732,7 +653,6 @@ export function createScriptsController({
     paintDetail();
   }
 
-  /** The runtime pill on a SAVED script: the picker in place, Continue applies, Cancel returns. */
   function openPickerInPlace() {
     st.data = snapshot();
     st.stepDirty = isDirty();
@@ -747,14 +667,11 @@ export function createScriptsController({
     paintDetail();
   }
 
-  /** The read-only path's copy button (copy-button.mjs): the tick, or the × and a note to copy it by hand. */
   async function copyPath(btn) {
     const path = st.root.querySelector('.script-path');
     if (!path || !path.textContent) return;
     if (!(await copyFromButton(btn, path.textContent))) say('Copy failed. Select the path and copy it.', 'err');
   }
-
-  // ── events ────────────────────────────────────────────────────────────────
 
   function onClick(e) {
     const t = e.target;
@@ -770,8 +687,7 @@ export function createScriptsController({
       if (hit('script-delete')) { void remove(key); }
       return;
     }
-    if (t.closest && t.closest('.script-test-mount')) return;      // the bench's own listener owns everything in there
-    // step 1 (the picker)
+    if (t.closest && t.closest('.script-test-mount')) return;
     const rt = attr('data-runtime');
     if (rt && rt.classList.contains('rt') && !rt.disabled) { st.runtime = rt.dataset.runtime; paintRuntimeStep(); return; }
     if (hit('wz-continue')) {
@@ -784,7 +700,6 @@ export function createScriptsController({
       void leaveDetail(scriptRoute());
       return;
     }
-    // step 2 (the workspace)
     if (hit('script-back')) { void leaveDetail(scriptRoute()); return; }
     if (hit('script-save')) { void save(); return; }
     if (hit('script-copy')) { void copyPath(hit('script-copy')); return; }
@@ -850,16 +765,13 @@ export function createScriptsController({
     syncDirty();
   }
 
-  /** The disclosure's one-line summary follows the three fields it summarises as they are typed (S11). */
   function syncAdvSummary() {
     const sum = st.root && st.root.querySelector('.wz-adv-sum');
     if (sum) sum.textContent = advSummary(collectScriptDraft(st.root).meta);
   }
 
-  /** The name or the key changed: the tile, Save, the dirty chip, the bench's key — and a bench that was waiting for a key. */
   function identityChanged() {
     syncTile(); syncSave(); syncDirty();
-    // A draft's bench follows the key (S12): mounted as soon as the store would take the key, gone again while it would not.
     if (st.isNew && !keyOk()) { unmountBench(); return; }
     if (st.bench) syncBenchMeta(); else void mountBench();
   }
@@ -872,8 +784,6 @@ export function createScriptsController({
 
   function onKeyDown(e) {
     if (e.key !== 'Escape' || st.mode === 'list') return;
-    // A pop-up on screen owns Escape (modal-guard.mjs hands it to the one on top) — e.g. the bench's
-    // run-artifact picker in #plugin-modal, opened from a button that keeps the focus on this page.
     if (dialogOpen(doc)) return;
     const t = e.target;
     if (t && t.closest && t.closest('textarea, input, select, [contenteditable="true"]')) return;
@@ -892,14 +802,14 @@ export function createScriptsController({
     openDraft,
     pendingCases: () => [...(st.pendingCases || [])],
     onChanged() {
-      // A frame must never clobber an unsaved draft (the memory controller's rule).
       if (st.mode !== 'list' && isDirty()) return;
-      if (st.mode === 'new') return;                        // a draft is never on the server
+      if (st.mode === 'new') return;
       void route(st.param);
     },
     onFrame(msg) { if (st.bench) st.bench.onFrame(msg); },
     isDirty,
     destroy() {
+      gone = true;
       seq += 1;
       disposeDetail();
       host.removeEventListener('click', onClick);

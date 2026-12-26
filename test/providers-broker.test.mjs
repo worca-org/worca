@@ -1,7 +1,3 @@
-// test/providers-broker.test.mjs
-// The Providers card's data with the credential broker on (provider-ops.mjs providersState):
-// worca's own provider settings hold no key, so each provider reports the slot it spends from
-// and the viewer's own state in it on the key page. A fake broker answers /internal/*.
 import { test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -56,10 +52,8 @@ test('each provider names its slot and the viewer\'s own state in it', async () 
   assert.equal(s.broker.enabled, true);
   assert.equal(s.broker.keyPage, 'https://keys.example.com');
   assert.deepEqual(s.broker.providers.copilot, { slot: 'copilot', state: 'set', suffix: 'ztYC' });
-  // The OpenAI-compatible provider spends from the slot its base URL's origin pins (api.openai.com here).
   assert.deepEqual(s.broker.providers.openai, { slot: 'openai', state: 'set', suffix: 'bvlA', label: 'OpenAI API key' });
   assert.equal(s.broker.providers.anthropic.state, 'missing');
-  // worca's own settings still say what they say: no key held here.
   assert.equal(s.openai.configured, false);
 
   const bob = await providersState({ person: 'bob@acme.dev' });
@@ -92,12 +86,11 @@ test('broker off: no broker block beyond enabled:false', async () => {
   assert.deepEqual(s.broker, { enabled: false });
 });
 
-// Nothing here writes settings: this file does not sandbox HOME.
 test('OpenRouter spends from its own slot; its key and its Test belong to the key page', async () => {
   const s = await providersState({ person: 'ada@acme.dev' });
   assert.deepEqual(Object.keys(s.broker.providers), ['copilot', 'openrouter', 'openai', 'anthropic']);
   assert.equal(s.broker.providers.openrouter.slot, 'openrouter');
-  assert.deepEqual(s.broker.providers.openrouter, { slot: 'openrouter', state: 'missing' });   // ada's slots lack it
+  assert.deepEqual(s.broker.providers.openrouter, { slot: 'openrouter', state: 'missing' });
   await assert.rejects(patchOpenRouter({ apiKey: 'sk-x' }), /worca can't store a provider key: with the credential broker/);
   const t = await testProviderConnection('openrouter');
   assert.equal(t.ok, false);

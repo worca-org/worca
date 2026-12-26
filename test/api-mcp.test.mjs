@@ -1,6 +1,3 @@
-// test/api-mcp.test.mjs — /api/mcp/* CRUD (spec §12): definitions, sets, duplicate, memberships,
-// projects; id validation, refused body keys, null-prototype maps, secrets never in responses.
-// Boots the real express app (imported => no port bind) against a sandboxed WORCA_HOME.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -9,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { readMcpStore, putPolicyServer, putMember } from '../src/core/mcp/store.mjs';
 import { teamRecord } from '../src/core/mcp/identity.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
 useTempHome(after);
 
@@ -21,10 +19,6 @@ const call = async (method, p, b) => {
 };
 const enc = encodeURIComponent;
 const FIXTURE = fileURLToPath(new URL('./fixtures/mcp/stdio-server.mjs', import.meta.url));
-const until = async (fn, ms = 10000) => {
-  for (const t0 = Date.now(); Date.now() - t0 < ms; await new Promise((r) => setTimeout(r, 50))) { const v = await fn(); if (v) return v; }
-  throw new Error('timed out');
-};
 const PG = { type: 'stdio', command: 'npx', args: ['-y', '@modelcontextprotocol/server-postgres', { field: 'database' }],
   env: { PGPASSWORD: { field: 'password' } },
   fields: [{ key: 'database', label: 'Database URL', required: true }, { key: 'password', label: 'Password', secret: true, required: true }],
@@ -170,7 +164,7 @@ test('removing a manual server takes it out of every set with its secrets', asyn
 test('Team sets: members PUT runs the §11.2 locks; Duplicate needs a live Team set; a policy server no cached home requires is retired; bad member ids 400', async () => {
   let r = await call('POST', '/api/mcp/servers', { name: 'tm', type: 'stdio', command: 'npx', args: ['-y', 'tm'], env: {}, fields: [], description: 'tm' });
   assert.equal(r.status, 200, r.text);
-  const { id } = teamRecord('old/home');   // persisted below; no cached home follows it, so it is greyed with no members
+  const { id } = teamRecord('old/home');
   await putMember(id, 'manual:tm', { values: {} }, { team: { home: 'old/home' }, def: (await readMcpStore()).manual.tm });
   r = await call('PUT', `/api/mcp/sets/${id}/members/${enc('manual:tm')}`, { enabled: true });
   assert.deepEqual([r.status, r.body.error], [409, 'Team set members come from team policy and cannot be added here']);
@@ -196,12 +190,12 @@ test('Test route: runs and returns the result; a refusal answers 400/409 with it
 test('background Test: a complete Save and a manual Edit definition each re-test the membership; off starts nothing', async () => {
   let r = await call('PUT', `/api/mcp/sets/probe/members/${enc('manual:fx')}`, { secrets: { token: 'tok-abcdefgh' } });
   assert.equal(r.status, 200);
-  const first = await until(async () => (await readMcpStore()).tests['probe|manual:fx']);
+  const first = await waitFor(async () => (await readMcpStore()).tests['probe|manual:fx']);
   assert.equal(first.ok, true, first.error);
   r = await call('PUT', `/api/mcp/servers/${enc('manual:fx')}`, { type: 'stdio', command: process.execPath, args: [FIXTURE, 'ok'],
     env: { FIXTURE_TOKEN: { field: 'token' } }, fields: [{ key: 'token', label: 'API token', secret: true, required: true }], description: 'fx v2' });
   assert.equal(r.status, 200, r.text);
-  const second = await until(async () => { const t = (await readMcpStore()).tests['probe|manual:fx']; return t.at !== first.at && t; });
+  const second = await waitFor(async () => { const t = (await readMcpStore()).tests['probe|manual:fx']; return t.at !== first.at && t; });
   r = await call('PUT', `/api/mcp/sets/probe/members/${enc('manual:fx')}`, { enabled: false });
   assert.equal(r.status, 200);
   r = await call('PUT', `/api/mcp/sets/probe/members/${enc('manual:fx')}`, { secrets: { token: 'tok-ijklmnop' } });
@@ -209,13 +203,15 @@ test('background Test: a complete Save and a manual Edit definition each re-test
   r = await call('PUT', `/api/mcp/servers/${enc('manual:fx')}`, { type: 'stdio', command: process.execPath, args: [FIXTURE, 'ok'],
     env: { FIXTURE_TOKEN: { field: 'token' } }, fields: [{ key: 'token', label: 'API token', secret: true, required: true }], description: 'fx v3' });
   assert.equal(r.status, 200, r.text);
-  await new Promise((done) => setTimeout(done, 1500));
-  assert.equal((await readMcpStore()).tests['probe|manual:fx'].at, second.at,
-    'switching a membership off, a Save while it is off and an Edit definition (or a plugin update) start no Test of it');
   r = await call('PUT', `/api/mcp/sets/billing/members/${enc('manual:fx')}`, { secrets: { token: 'tok-qrstuvwx' } });
   assert.equal(r.status, 200, r.text);
-  const added = await until(async () => (await readMcpStore()).tests['billing|manual:fx']);
+  const added = await waitFor(async () => (await readMcpStore()).tests['billing|manual:fx']);
   assert.equal(added.ok, true, 'a membership a Save adds starts on (P1 putMember), so it is tested');
+  r = await call('PUT', `/api/mcp/sets/billing/members/${enc('manual:fx')}`, { secrets: { token: 'tok-yzabcdef' } });
+  assert.equal(r.status, 200, r.text);
+  await waitFor(async () => (await readMcpStore()).tests['billing|manual:fx'].at !== added.at);
+  assert.equal((await readMcpStore()).tests['probe|manual:fx'].at, second.at,
+    'switching a membership off, a Save while it is off and an Edit definition (or a plugin update) start no Test of it');
 });
 
 test('vault on: a pasted foreign vault reference is refused 400 VAULT_REF_REFUSED and secrets.json is unchanged', async () => {
@@ -253,7 +249,7 @@ test('vault on: a pasted foreign vault reference is refused 400 VAULT_REF_REFUSE
 test('an fs failure writing the MCP store answers 500 with its code and no home path', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
   const { chmodSync } = await import('node:fs');
   const { mcpDir } = await import('../src/core/mcp/store.mjs');
-  chmodSync(mcpDir(), 0o500);   // read-only: the atomic write's temp file cannot be created
+  chmodSync(mcpDir(), 0o500);
   try {
     const r = await call('POST', '/api/mcp/sets', { name: 'Readonly' });
     assert.equal(r.status, 500, r.text);

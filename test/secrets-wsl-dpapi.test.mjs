@@ -1,10 +1,7 @@
-// test/secrets-wsl-dpapi.test.mjs — the WSL2 DPAPI backend over a recording runner that stands in for PowerShell
-// (an XOR instead of DPAPI): fixed arguments, the key only on stdin, the create-only 0600 wrapped file, and the
-// refusals that never reach the runner.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DPAPI_ARGS, dpapiOsStore, findPowershell, runWithInput } from '../src/core/secrets/wsl-dpapi.mjs';
 import { WSL_POWERSHELL } from '../src/core/system-proxy.mjs';
@@ -21,7 +18,6 @@ const PS = '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe';
 const POSIX = process.platform !== 'win32';
 
 const xor = (b) => Buffer.from(b.map((x) => x ^ 0xa5));
-// Records every call and round-trips through the XOR stand-in.
 function recordingRunner({ answer } = {}) {
   const calls = [];
   const run = async (file, args, { input }) => {
@@ -92,6 +88,24 @@ test('setKey is create-only: a second setKey rejects exists and leaves the bytes
   assert.equal(calls.length, 1);
 });
 
+test('a key file that appears while PowerShell wraps the new key is kept, and setKey says that one exists', async () => {
+  const home = newHome();
+  const file = join(home, WRAPPED_KEY_FILE);
+  const run = async () => { writeFileSync(file, 'their-key'); return { code: 0, stdout: 'AAAA' }; };
+  await assert.rejects(dpapiOsStore({ home, powershell: PS, run }).setKey(randomBytes(32)), { code: 'exists' });
+  assert.equal(readFileSync(file, 'utf8'), 'their-key');
+  assert.deepEqual(readdirSync(home), [WRAPPED_KEY_FILE]);
+});
+
+test('a key file that cannot be looked at counts as unavailable, not as absent', { skip: !POSIX || process.getuid() === 0 }, async () => {
+  const home = newHome();
+  const { run } = recordingRunner();
+  const s = dpapiOsStore({ home, powershell: PS, run });
+  await s.setKey(randomBytes(32));
+  chmodSync(home, 0);
+  try { await assert.rejects(s.getKey(), { code: 'unavailable' }); } finally { chmodSync(home, 0o700); }
+});
+
 test('a non-zero exit or a wrong length is unavailable; runner text reaches neither the error nor the status', async () => {
   const canary = 'CANARY-dpapi-out-3b9d';
   for (const answer of [() => ({ code: 1, stdout: canary }), () => ({ code: 0, stdout: Buffer.from(canary).toString('base64') })]) {
@@ -105,7 +119,6 @@ test('a non-zero exit or a wrong length is unavailable; runner text reaches neit
     assert.equal(st.state, 'unavailable');
     assert.ok(!JSON.stringify(st).includes(canary));
   }
-  // setKey: a failing protect writes nothing.
   const home = newHome();
   const s = dpapiOsStore({ home, powershell: PS, run: recordingRunner({ answer: () => ({ code: 1, stdout: canary }) }).run });
   const err = await s.setKey(randomBytes(32)).catch((e) => e);
@@ -141,6 +154,11 @@ test('runWithInput: stdin in, stdout out, stderr dropped, missing binary and tim
   const p = runWithInput(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { input: '', timeoutMs: 10_000, signal: ac.signal });
   ac.abort();
   assert.deepEqual(await p, { code: null, stdout: '' });
+});
+
+test('a program that ends without reading its input gives its exit code and no error', { skip: !POSIX }, async () => {
+  const r = await runWithInput('/bin/sh', ['-c', 'exec 0<&-; /bin/echo closed; exit 3'], { input: 'x'.repeat(1 << 20), timeoutMs: 5000 });
+  assert.deepEqual(r, { code: 3, stdout: 'closed\n' });
 });
 
 test('callStore bounds a hung runner and aborts it', async () => {

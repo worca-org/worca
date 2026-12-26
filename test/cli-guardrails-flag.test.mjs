@@ -1,12 +1,8 @@
-// test/cli-guardrails-flag.test.mjs — `worca --guardrails <id>` (G13 follow-up).
-// A fresh install defaults to the Normal set, whose permission rules Codex and Cursor cannot hold,
-// so the CLI needs a way to pick the set a run uses: --guardrails names it, an unknown id fails
-// before any run starts, and the engine gate's refusal tells a CLI user which flag lifts it.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync, execSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -24,7 +20,6 @@ function project() {
   execSync('git init -q -b main && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init', { cwd: d });
   return d;
 }
-// HOME too: settings.json resolves under HOME, not WORCA_HOME. No store_meta row: a fresh install (Normal).
 const cli = (args) => spawnSync(process.execPath, [CLI, ...args], {
   encoding: 'utf8', timeout: 120_000,
   env: { ...process.env, WORCA_HOME: home, HOME: home, USERPROFILE: home, WORCA_MOCK: '' },

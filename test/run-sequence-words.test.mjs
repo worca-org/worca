@@ -11,3 +11,7 @@ test('sequenceStopHead: a reviewer stop says who and why; a person, a failure an
   assert.equal(sequenceStopHead({ title: 'T', reason: 'failed', reviewReason: 'why' }), '“T” failed');
   assert.equal(sequenceStopHead({ title: 'T', reason: 'not-started' }), '“T” could not start');
 });
+
+test('sequenceStopHead: a run that changed nothing', () => {
+  assert.equal(sequenceStopHead({ title: 'Invites', reason: 'no-changes' }), '“Invites” finished without changing anything');
+});

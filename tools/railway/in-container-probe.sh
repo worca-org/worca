@@ -1,27 +1,19 @@
 #!/bin/sh
-# tools/railway/in-container-probe.sh — checks that only make sense INSIDE a hosted worca
-# container (run as root over `railway ssh`; worca-railway.mjs `verify --in-container`
-# pipes this file to `sh -s -- <public host>`). Prints facts and PASS/FAIL lines, never a
-# secret value: environments are read by the processes that need them, not echoed.
-#
-#   1. requests that bypass Cloudflare Access are refused by worca itself
-#   2. the server runs as worca; agents run as worca-agent and cannot read its secrets
-#   3. the GitHub credential mode, and that worca can mint/use it (App: a real mint)
+# Usage: node tools/railway/worca-railway.mjs verify <target> --in-container
+# Why: it prints whether a secret can be read, never its value: the output leaves the container.
 host="${1:-worca.example.com}"
 fails=0
 pass() { printf 'PASS  %s\n' "$*"; }
 fail() { printf 'FAIL  %s\n' "$*"; fails=$((fails + 1)); }
 want() { if [ "$2" = "$3" ]; then pass "$1 ($2)"; else fail "$1: got $2, want $3"; fi; }
 code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
-P=$(pgrep -u worca -o -x 'node|MainThread')   # Node 24+ names its main thread MainThread (the Linux process name)
+# Why: Node 24+ names its main thread MainThread, so a search for node alone finds nothing.
+P=$(pgrep -u worca -o -x 'node|MainThread')
 [ -n "$P" ] || { fail "no worca node process"; exit 1; }
 
-# 1. Bypassing Access
 want "public Host, no token -> 401" "$(code -H "Host: $host" http://127.0.0.1:4317/api/projects)" 401
 want "public Host, forged token -> 401" "$(code -H "Host: $host" -H 'Cf-Access-Jwt-Assertion: eyJhbGciOiJSUzI1NiIsImtpZCI6ImsifQ.eyJhIjoxfQ.c2ln' http://127.0.0.1:4317/api/projects)" 401
 want "foreign Host -> 403" "$(code -H 'Host: evil.example' http://127.0.0.1:4317/api/projects)" 403
-# G1: under agent isolation a caller on this box is the operator only with the per-boot instance token
-# (ui.json, 0600, worca's home; the in-box worca CLI sends it). Without agent isolation it is plain local.
 if id worca-agent >/dev/null 2>&1; then
   want "in-container localhost, no instance token -> 403 (G1)" "$(code http://127.0.0.1:4317/api/projects)" 403
   tok=$(sed -n 's/.*"token"[[:space:]]*:[[:space:]]*"\([0-9a-f]*\)".*/\1/p' /data/worca/.worca-cc/ui.json 2>/dev/null)
@@ -34,7 +26,6 @@ else
   want "in-container localhost -> 200 (no agent isolation)" "$(code http://127.0.0.1:4317/api/projects)" 200
 fi
 
-# 2. Users and the agent boundary
 want "node processes run as" "$(ps -C node,MainThread -o user= | sort -u | tr '\n' ' ' | sed 's/ $//')" worca
 if id worca-agent >/dev/null 2>&1; then
   want "sudo worca -> worca-agent" "$(su -s /bin/sh worca -c 'sudo -n -u worca-agent -- id -un' 2>&1)" worca-agent
@@ -55,18 +46,12 @@ for (const kv of readFileSync(`/proc/${process.argv[2]}/environ`, 'utf8').split(
   if (i > 0 && !(kv.slice(0, i) in process.env)) process.env[kv.slice(0, i)] = kv.slice(i + 1);
 }
 process.env.WORCA_MOCK = '0';
-// This checks the OS boundary between worca and its agents, not the broker (section 4 does
-// that): with a broker in multi mode a spawn needs a signed-in person to bill, and a probe has
-// none. The broker's secret stays in the environment, so the agent's view proves the runner
-// drops it.
+// Why: with a broker in multi mode a spawn needs a signed-in person to bill, and a probe has none.
 delete process.env.WORCA_BROKER_URL;
 const root = '/usr/local/lib/node_modules/@worca/app/src/core';
 const { runClaude } = await import(`${root}/claude-runner.mjs`);
 const r = await runClaude({ cwd: '/data/projects', prompt: 'x', bin: '/tmp/worca-probe-claude', asAgent: true });
 console.log(`agent ${r.text}`);
-// Azure DevOps (review minor 13): nothing here may stop the GitHub check below. A rejected fetch (DNS, egress
-// proxy) or a missing module is caught and printed. In split mode with only a write token, the read header is
-// null, so fall back to the write token rather than send an unauthenticated request that reads as a bad PAT.
 try {
   const { readAzureCredentials, azureAuthHeader } = await import(`${root}/azure-credentials.mjs`);
   const adoMode = readAzureCredentials().mode;
@@ -107,12 +92,10 @@ if [ -n "$mint" ]; then want "GitHub credential works" "$mint" 200; fi
 ado_mode=$(printf '%s\n' "$out" | sed -n 's/^azure //p')
 printf 'info  azure devops mode %s\n' "${ado_mode:-unknown}"
 ado=$(printf '%s\n' "$out" | sed -n 's/^ado //p')
-if [ -n "$ado" ]; then want "Azure DevOps credential works" "$ado" 200   # "FAILED …" fails the check with the reason
+if [ -n "$ado" ]; then want "Azure DevOps credential works" "$ado" 200
 elif [ "${ado_mode:-none}" != none ]; then printf 'info  set WORCA_ADO_PROBE_ORG to test the Azure DevOps token\n'; fi
 
-# 4. The credential broker (docs/credential-broker.md), when worca runs with one: no model key
-#    anywhere an agent runs, and the broker's ports refuse an agent that has no token.
-# Read as worca, which owns the process: Railway's container does not let root read it.
+# Why: Railway's container does not let root read worca's environment, so worca reads its own.
 envof() { su -s /bin/sh worca -c "cat /proc/$1/environ" 2>/dev/null | tr '\0' '\n'; }
 B=$(envof "$P" | sed -n 's/^WORCA_BROKER_URL=//p')
 if [ -n "$B" ]; then
@@ -126,7 +109,6 @@ else
   printf 'info  no credential broker (WORCA_BROKER_URL unset)\n'
 fi
 
-# 5. One agent user per person (the pool): one person's agents can't read another's processes.
 if [ -n "$(envof "$P" | sed -n 's/^WORCA_AGENT_POOL=//p')" ] && id worca-agent-01 >/dev/null 2>&1; then
   su -s /bin/sh worca -c 'sudo -n -u worca-agent-02 -- sleep 15' >/dev/null 2>&1 &
   sleep 1

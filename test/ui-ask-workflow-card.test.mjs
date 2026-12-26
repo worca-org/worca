@@ -1,4 +1,3 @@
-// test/ui-ask-workflow-card.test.mjs — the ask WORKFLOW card (building/proposed/saved/declined/failed), the chip picker and the synthetic notice row, in the app shell.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -8,7 +7,6 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -58,7 +56,6 @@ async function boot({ url = 'http://localhost:4317/', runResponse = null, workfl
   window.fetch = (u, opts) => {
     const url2 = String(u);
     calls.push({ url: url2, opts: opts || {} });
-    // P3: the workflow card's POSTs — BEFORE askArms, whose thread arm would otherwise swallow them (askArms :30).
     if (/\/api\/ask\/threads\/[^/]+\/cards\//.test(url2.split('?')[0]) && (((opts && opts.method) || 'GET').toUpperCase() === 'POST')) {
       cardPosts.push(JSON.parse(opts.body));
       return Promise.resolve({ ok: true, status: 200, json: async () => ({ block: {}, turn: null }) });
@@ -71,17 +68,13 @@ async function boot({ url = 'http://localhost:4317/', runResponse = null, workfl
       runBodies.push(JSON.parse(opts.body));
       return Promise.resolve(runResponse || { ok: true, status: 200, json: async () => ({ runId: 'run-uuid-1' }) });
     }
-    // The saved card's "Open in Workflows" reads the row it minted — an EMPTY graph on purpose.
     if (/\/api\/workflows\/wf_rename-fix$/.test(path)) {
       return Promise.resolve({ ok: true, status: 200, json: async () => ({ id: 'wf_rename-fix', name: 'Rename fix', version: 2, domain: 'coding', origin: 'auto', nodes: [], wires: [] }) });
     }
     if (path.endsWith('/api/agents')) {
       return Promise.resolve({ ok: true, status: 200, json: async () => ({ agents: [] }) });
     }
-    // EXACT path match, not includes(): /api/workflows/:id is the per-workflow
-    // config fetch — a substring test hands it the LIST envelope instead.
     if (path.endsWith('/api/workflows')) {
-      // The Library's archived list (gvApi.listArchived): none here — the list arm would file every row as Archived.
       if (/[?&]archived=1/.test(url2)) return Promise.resolve({ ok: true, status: 200, json: async () => ({ workflows: [] }) });
       return Promise.resolve({ ok: true, status: 200, json: async () => ({ workflows: workflows || [{ id: 'wf_default', name: 'Default' }, { id: 'wf_review', name: 'Review only' }] }) });
     }
@@ -101,15 +94,11 @@ async function boot({ url = 'http://localhost:4317/', runResponse = null, workfl
   };
 
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window;
   globalThis.document = window.document;
   window.localStorage.clear();
-  // renderProjectOptions (app.js:5357-5386) restores the selection from
-  // worca-cc.lastProject BY NAME and otherwise leaves the disabled placeholder
-  // selected — with a cleared store selectedProjectPath() would be '' and the
-  // page context would carry no projectDir. Seed the remembered name.
   window.localStorage.setItem('worca-cc.lastProject', 'proj');
   window.__worcaTestHooks = { askMarkdown: async () => { throw new Error('markdown disabled in integration'); } };
 
@@ -127,7 +116,6 @@ async function settle(window, n = 4) {
 }
 
 async function openSheet(window) {
-  // worca Chat: the chat is a page and the boot page; route there only when the test left it.
   if (!/^#chat(\/|$)/.test(window.location.hash)) window.location.hash = '#chat';
   await settle(window);
 }
@@ -148,8 +136,6 @@ async function openBuilding(ctx) {
   await settle(ctx.window, 4);
 }
 const flip = (ctx, seq, block) => { ctx.recv({ type: 'ask-card', block: { kind: 'card', id: CID, ...block }, threadId: TID, messageId: MID, seq }); };
-// The turn's terminal frame (test/ask-panel-live-meters.test.mjs's shape) — a saved card
-// is asserted across it: its footer never grows a verb once the turn ends.
 const DONE = { type: 'ask-done', text: 'ok', blocks: [], usage: { input: 1, output: 1, cacheRead: 0, cacheCreation: 0 }, costUsd: 0, durationMs: 5, model: 'm', status: 'done', threadTotals: { costUsd: 0, input: 1, output: 1, cacheRead: 0, cacheCreation: 0, turns: 1, agents: 0 } };
 
 test('building → proposed: the trace renders first; the flip mounts the REAL graph in the same cached slot, chips are buttons, the primary reads "Save & propose run"; a later frame keeps the element and the edited name', async () => {
@@ -192,7 +178,7 @@ test('chip picker: the model chip opens a menu in the conversation column; picki
   await settle(ctx.window, 6);
   const el = ctx.window.document.querySelector('[data-ask-wfcard="proposed"]');
   const p = proposalFor();
-  const nodeId = p.order[0];                                    // proposal.order = AGENT ids (the fixture's clarify: claude-sonnet-5 · medium)
+  const nodeId = p.order[0];
   const chip = el.querySelector(`[data-node-id="${nodeId}"] .bchip.model`);
   chip.click();
   await settle(ctx.window, 2);
@@ -257,7 +243,6 @@ test('saved workflow card: graph stays with inert chips, footer is Open in Workf
       await settle(ctx.window, 6);
       const footer = () => [...ctx.window.document.querySelector('[data-ask-wfcard="saved"] .ask-wfcard-actions').children].map((c) => `${c.tagName}:${c.textContent}`);
       assert.deepEqual(footer(), ['BUTTON:Open in Workflows'], 'one button, no spacer, no "Run with this"');
-      // ask-done replaces the row's blocks wholesale, so the terminal frame carries the card.
       ctx.recv({ ...DONE, blocks: [savedBlock], threadId: TID, messageId: MID, seq: 5 });
       await settle(ctx.window, 4);
       assert.equal(ctx.window.document.querySelector('[data-ask-wf-run]'), null, 'nothing comes back once the turn ends');
@@ -267,8 +252,6 @@ test('saved workflow card: graph stays with inert chips, footer is Open in Workf
   ]);
 });
 
-// #1126: the saved row lives in Workflows › coding (an Auto card's domain); Default and Review only have no domain
-// (= general), so the Library has two folders and starts with both closed — the row is drawn only once its folder opens.
 const SAVED_LIST = [{ id: 'wf_default', name: 'Default' }, { id: 'wf_review', name: 'Review only' },
   { id: 'wf_rename-fix', name: 'Rename fix', version: 2, domain: 'coding', origin: 'auto', nodes: [], wires: [] }];
 const savedRow = (w) => w.document.querySelector('.wfl-wf[data-item="workflow:wf_rename-fix"]');
@@ -319,7 +302,7 @@ test('saved workflow card (#1126): "Saved to Workflows: <name>" links the row; t
       const el = await savedCard(ctx, wfCard(NEW));
       ctx.window.location.hash = '#workflows';
       await settle(ctx.window, 30);
-      ctx.window.document.getElementById('wfv-lib-toggle').click();       // the user closes the Library
+      ctx.window.document.getElementById('wfv-lib-toggle').click();
       await settle(ctx.window, 2);
       assert.equal(ctx.window.__wfv.library().isOpen(), false);
       el.querySelector('.ask-wfcard-savedto a').click();
@@ -332,7 +315,7 @@ test('saved workflow card (#1126): "Saved to Workflows: <name>" links the row; t
       const el = await savedCard(ctx, wfCard(NEW));
       el.querySelector('.ask-wfcard-savedto a').click();
       assert.ok(await waitForRow(ctx.window), 'the reveal opened the folder');
-      ctx.window.document.querySelector('.wfl-folder[aria-expanded="true"]').click();   // the user closes the folder again
+      ctx.window.document.querySelector('.wfl-folder[aria-expanded="true"]').click();
       await settle(ctx.window, 2);
       assert.equal(savedRow(ctx.window), null);
       ctx.window.location.hash = '#workflows/wf_rename-fix';
@@ -353,11 +336,10 @@ test('saved workflow card (#1126): "Saved to Workflows: <name>" links the row; t
       assert.equal(el.querySelector('.ask-wfcard-savedto'), null);
     } },
     { name: 'already on Workflows when the row was saved: the link re-reads the list, then opens its folder', run: async () => {
-      const ctx = await boot({ workflows: SAVED_LIST.slice(0, 2) });     // the boot list predates the save
+      const ctx = await boot({ workflows: SAVED_LIST.slice(0, 2) });
       const el = await savedCard(ctx, wfCard(NEW));
       ctx.window.location.hash = '#workflows';
-      await settle(ctx.window, 30);                                       // the Library mounted on the OLD list
-      // The save lands now: from here on the list holds the chat-saved row.
+      await settle(ctx.window, 30);
       ctx.window.fetch = ((orig) => (u, o) => (String(u).split('?')[0].endsWith('/api/workflows') && !/archived=1/.test(String(u))
         ? Promise.resolve({ ok: true, status: 200, json: async () => ({ workflows: SAVED_LIST }) }) : orig(u, o)))(ctx.window.fetch);
       globalThis.fetch = ctx.window.fetch;
@@ -381,7 +363,6 @@ test('target line: a muted line under the card head names the workspace (or proj
       flip(ctx, 2, { state: 'building', card: { type: 'workflow', mode: 'task', task: 'x', ...WS, name: '', note: '', thenRun: true, trace: { step: 1, startedAt: 't' } } });
       await settle(ctx.window, 4);
       assert.equal(targetText('[data-ask-wfcard="building"]'), 'workspace · Team');
-      // The proposed workspace card: the node's fanOutLocked shows the read-only "per project" band flag.
       const p = proposalFor();
       const locked = p.order[p.order.length - 1];
       const nodes = { ...p.nodes, [locked]: { ...p.nodes[locked], fanOutLocked: true } };
@@ -410,7 +391,6 @@ test('target line: a muted line under the card head names the workspace (or proj
       flip(ctx, 3, { state: 'proposed', card: wfCard() });
       await settle(ctx.window, 6);
       assert.equal(targetText('[data-ask-wfcard="proposed"]'), 'proj');
-      // A same-state frame reuses the cached element, so the old card arrives as a state change.
       flip(ctx, 4, { state: 'saved', workflowId: 'wf_rename-fix', card: wfCard({ projectKey: undefined, projectName: undefined, name: 'Old' }) });
       await settle(ctx.window, 6);
       assert.equal(targetText('[data-ask-wfcard="saved"]'), null, 'an old card shows no target line');

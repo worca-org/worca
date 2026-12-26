@@ -1,5 +1,3 @@
-// test/ui-tool-design.test.mjs — the tool panel's Design tab (ui/public/tool-design.mjs): where it opens, how it lends
-// its host to the design chat's studio, and the tab the panel mounted before the studio existed (ready).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -61,12 +59,9 @@ test('a tab mounted before its chat\'s studio waits, and ready gives it the stag
   assert.equal(studio.attached.length, 2, 'an unmounted tab waits for nothing');
 });
 
-// One Design tab per design: a tab holds `state.designId` (and its title); it shows the chat's studio only when that is its
-// design, and bringing another design's tab forward asks the chat to make it the active one (onFocus).
 const A = 'd_00000000000a';
 const B = 'd_00000000000b';
 const flush = async () => { for (let i = 0; i < 4; i += 1) await Promise.resolve(); };
-/** An api as the panel's kindApi: setTabState merges into the tab's state. */
 const apiFor = (tabs) => ({ setTabState: (id, patch) => { const t = tabs.find((x) => x.id === id); t.state = { ...t.state, ...patch }; } });
 const tabOf = (id, state) => ({ id, kind: 'design', scope: { type: 'chat', id: 'ask_1' }, ...(state ? { state } : {}) });
 
@@ -81,7 +76,7 @@ test('a mounted Design tab of A keeps A\'s line when the studio becomes B (no ta
   const tab = tabOf('tab_1', { designId: A, title: 'Page' });
   await kind.mount(tab, host, apiFor([tab]));
   assert.equal(first.attached.length, 1);
-  current = second;                    // the chat's active design is B now (its own tab shows it)
+  current = second;
   kind.ready('ask_2');
   kind.ready('ask_1');
   await flush();
@@ -134,7 +129,7 @@ test('another design\'s tab paints Opening and asks onFocus once, after mount re
   assert.equal(focus.length, 1, 'a tab that left before its microtask asks nothing');
   const moved = tabOf('tab_4', { designId: B });
   kind.mount(moved, host);
-  kind.mount(tabOf('tab_5', { designId: A }), host);   // the panel showed another tab in the same task
+  kind.mount(tabOf('tab_5', { designId: A }), host);
   await flush();
   assert.equal(focus.length, 1, 'only the tab still waiting asks');
 });
@@ -161,6 +156,21 @@ test('a refused focus says so: the server\'s text and Show this design (asks aga
   assert.equal(host.textContent.includes(DESIGN_GONE), true);
   assert.equal(DESIGN_GONE, 'This design is no longer in this chat.');
   assert.equal(studio.attached.length, 0);
+});
+
+test('a refusal that comes once another tab is on screen leaves what that tab has drawn', async () => {
+  const doc = page();
+  let refuse;
+  const kind = createDesignKind({ doc, studioFor: () => fakeStudio(A), onFocus: () => new Promise((r) => { refuse = r; }) });
+  const host = doc.getElementById('h');
+  const tab = tabOf('tab_2', { designId: B, title: 'Deck' });
+  kind.mount(tab, host);
+  await flush();
+  kind.unmount(tab);
+  host.textContent = 'the files of the run';
+  refuse({ ok: false, error: 'Wait for the reply to finish.' });
+  await flush();
+  assert.equal(host.textContent, 'the files of the run');
 });
 
 test('pick: the studio\'s own tab, else an unstamped one, else fresh; null with no studio', () => {
@@ -191,7 +201,7 @@ test('unmount detaches only the studio the tab held: never for a tab that held n
   assert.equal(first.detached, 0, 'it held no stage');
   const tab = tabOf('tab_1', { designId: A });
   await kind.mount(tab, host);
-  current = second;                    // rebuilt before the panel unmounts
+  current = second;
   kind.unmount(tab);
   assert.deepEqual([first.detached, second.detached], [1, 0]);
 });

@@ -1,4 +1,3 @@
-// test/session-host-queue.test.mjs — one turn at a time per host; a cancelled waiter leaves no trace and no held slot.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSessionHosts, defaultTransport, SESSION_TRANSPORT } from '../src/core/session-host.mjs';
@@ -71,8 +70,6 @@ test('Stop mid-turn: the host process gets the abort; the run rejects as an abor
   assert.equal(port.records.at(-1).kind, 'turn_end');
   assert.equal(port.records.at(-1).exit, 'aborted');
 });
-
-// ── v2: what the Interfaces block pins beyond the master's four tests ──
 
 test('v2 — an already-aborted signal rejects at once: nothing queued, nothing written, no attempt; a member without a signal still runs', async () => {
   const { g, port, host } = make();
@@ -204,8 +201,6 @@ test('v2 — cold: any earlier attempt, a resumed row or a cold re-dispatch; the
   assert.match(g.calls[3].hostOpts.prompt, /\(x:n_c:1\) now/);
 });
 
-// ── v3: close against a turn in flight; an abort between leaving the queue and starting ──
-
 test('v3 — close waits for the turn in flight and refuses the waiters; a run after close is refused', async () => {
   const { g, port, hosts, host } = make();
   const p1 = host.run(memberOpts(), member('n_a'));
@@ -230,7 +225,7 @@ test('v3 — close waits for the turn in flight and refuses the waiters; a run a
 test('v3 — a waiter aborted as it leaves the queue (before its turn starts) takes no attempt and writes nothing', async () => {
   const { g, port, hosts, host } = make();
   const b = new AbortController();
-  port.onQueue = (x, q) => { port.queued.push([x, q]); if (x === 'x:n_b:1' && !q) b.abort(); };   // lands between dequeue and start
+  port.onQueue = (x, q) => { port.queued.push([x, q]); if (x === 'x:n_b:1' && !q) b.abort(); };
   const p1 = host.run(memberOpts(), member('n_a'));
   const refused = assert.rejects(host.run(memberOpts({ signal: b.signal }), member('n_b')), (e) => e.name === 'AbortError');
   await tick();
@@ -240,8 +235,6 @@ test('v3 — a waiter aborted as it leaves the queue (before its turn starts) ta
   assert.equal(port.records.filter((r) => r.kind === 'dispatch').length, 1, 'no turn for it');
   assert.deepEqual(hosts.snapshot()[SID].attempts, { 'x:n_a:1': 1 });
 });
-
-// ── v4: a closed host's refusal is terminal unless paused; close as a waiter leaves the queue; no "queued" flash; one close ──
 
 test('v4 — close(\'error\') refuses a waiter with a TERMINAL AbortError (the flow site must not turn the failed run into a pause); run 7: close(\'paused\') with the pause sentinel', async () => {
   const { g, hosts, host } = make();
@@ -257,13 +250,9 @@ test('v4 — close(\'error\') refuses a waiter with a TERMINAL AbortError (the f
   const q2 = paused.host.run(memberOpts(), member('n_b'));
   await tick();
   const pc = paused.hosts.close('paused');
-  // Run 7 (Task 45): a run that ends paused WITHOUT a pause request (a non-terminal failure) closes 'paused' with waiters
-  // still queued; a terminal refusal would record a terminal error and end that run stopped, so they get the pause sentinel.
   await assert.rejects(q2, (e) => e.name === 'PauseError' && !isTerminal(e), 'a waiter a pause-close refuses settles as paused');
-  // v4 (Task 45): the turn in flight is cut by that close at once (as the pause that follows cuts an ungrouped step), and
-  // answers with the same sentinel; the run never waits for a turn nobody will keep.
   assert.equal(paused.g.calls[0].hostOpts.signal.aborted, true, 'the close killed the turn in flight');
-  paused.g.fail(0, Object.assign(new Error('aborted'), { name: 'AbortError' }));   // the killed process exits
+  paused.g.fail(0, Object.assign(new Error('aborted'), { name: 'AbortError' }));
   await assert.rejects(q1, (e) => e.name === 'PauseError' && !isTerminal(e), 'the turn in flight is cut and settles as paused');
   await pc;
   assert.equal(paused.g.calls.length, 1, 'the waiter never spawned');
@@ -274,7 +263,7 @@ test('v4 — close(\'error\') refuses a waiter with a TERMINAL AbortError (the f
 test('v4 — close landing as a waiter leaves the queue: the waiter never starts and nothing is written after close', async () => {
   const { g, port, hosts, host } = make();
   let c = null;
-  port.onQueue = (x, q) => { port.queued.push([x, q]); if (x === 'x:n_b:1' && !q) c = hosts.close('error'); };   // between dequeue and start
+  port.onQueue = (x, q) => { port.queued.push([x, q]); if (x === 'x:n_b:1' && !q) c = hosts.close('error'); };
   const p1 = host.run(memberOpts(), member('n_a'));
   const refused = assert.rejects(host.run(memberOpts(), member('n_b')), (e) => e.name === 'AbortError' && isTerminal(e));
   await tick();
@@ -339,8 +328,6 @@ test('v4 — Stop mid-turn whose process then dies with a plain error still reje
   assert.equal(port.records.at(-1).exit, 'aborted');
 });
 
-// ── v5: the mock taken from the environment alone ──
-
 test('v5 — defaultTransport takes the mock from WORCA_MOCK alone (no opts.mock, as a run started under WORCA_MOCK=1): the raw frames the demux routes', async () => {
   const prev = { WORCA_MOCK: process.env.WORCA_MOCK, ORCH_MOCK: process.env.ORCH_MOCK };
   process.env.WORCA_MOCK = '1';
@@ -370,4 +357,32 @@ test('a queued member\'s turn spawns in its own async context, not the previous 
   g.ok(0); await p1; await tick();
   g.ok(1); await p2;
   assert.deepEqual(seen, { a: [101], b: [102] });
+});
+
+test('a listener and a port that throw cost no report, no booking and no waiting member its turn', async () => {
+  const boom = () => { throw new Error('boom'); };
+  const port = fakePort({ onRecord: boom, onQueue: boom, stampRow: boom, saveSnapshot: boom, log: boom });
+  const { g, host } = make({ port });
+  const runs = ['n_a', 'n_b'].map((id) => host.run({ ...memberOpts(), onEvent: boom }, member(id)));
+  for (const [i, run] of runs.entries()) {
+    await tick();
+    g.ok(i);
+    assert.equal((await run).text, 'REPORT');
+  }
+  assert.deepEqual(port.booked.map((b) => b.stepKey), ['x:n_a:1', 'x:n_b:1']);
+});
+
+test('members that run plain after a degrade each spawn in their own async context', async () => {
+  const { watchSpawns, noteSpawned } = await import('../src/core/agent-tree.mjs');
+  let pid = 100;
+  const { g, host } = make({ limits: { degradeAfter: 1 }, plainRun: async () => { noteSpawned(++pid); return { text: 'PLAIN', exitCode: 0 }; } });
+  const seen = { a: [], b: [], c: [] };
+  const run = (who, m) => watchSpawns((p) => seen[who].push(p), () => host.run(memberOpts(), m));
+  const failing = run('a', member('n_a'));
+  const waiters = [run('b', member('n_b')), run('c', member('n_a', 2))];
+  await tick();
+  g.calls[0].resolve({ text: 'no dispatch', exitCode: 0 });
+  await assert.rejects(failing, (e) => e.code === 'SESSION_HOST_NO_DISPATCH');
+  await Promise.all(waiters);
+  assert.deepEqual(seen, { a: [], b: [101], c: [102] });
 });

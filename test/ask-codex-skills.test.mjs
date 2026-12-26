@@ -1,10 +1,6 @@
-// test/ask-codex-skills.test.mjs — set skills in a Codex Ask chat (#635). The turn mounts them per message exactly as a
-// Claude turn does, hands that one folder to worca's read_file as an extra root for that turn only (the per-message MCP
-// config), and lists each skill's SKILL.md in the prompt. Codex has no plugin namespace: a name two sets share becomes
-// `<set slug>-<name>`, in the prompt, the notices and the picker preview alike. The codex spawn itself is unchanged.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { createAskTurn } from '../src/core/ask/turn.mjs';
@@ -17,7 +13,6 @@ import { askMcpPreview, askMcpJoinNotice } from '../src/core/ask/mcp.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const home = useTempHome(after);
-// settings.json lives under $HOME/.worca-cc (the Ask slot, the Ask caps): HOME is a scratch dir too.
 const prevHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
 const scratchHome = tmpDir('worca-codex-skills-home-');
 process.env.HOME = scratchHome; process.env.USERPROFILE = scratchHome; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
@@ -43,7 +38,6 @@ const row = (setId, setName, pluginName, name, over = {}) => ({
   id: `skill:library:${name}`, name, qualifiedName: `${pluginName}:${name}`, pluginName, setId, setName, setSlug: setId === 'general' ? null : setId,
   dir: `/lib/${name}`, projects: [], description: `${name} help`, plugin: null, ...over,
 });
-/** Two sets that both mount `deploy`, and one skill no other set has. */
 const SKILLS = () => ({
   mounted: [
     row('billing', 'Billing', 'billing', 'deploy', { dir: skillDir('deploy', 'Billing deploy steps.') }),
@@ -61,12 +55,12 @@ test('askFileRoots: a skill root is taken only when it is exactly this thread\'s
   assert.deepEqual(askFileRoots({ home: h, threadId: T }), base);
   assert.deepEqual(askFileRoots({ home: h, threadId: T, skillRoot: join(skillsDir(h), M) }), [...base, join(skillsDir(h), M)]);
   for (const bad of [
-    skillsDir(h),                                   // the thread's whole skills folder
-    join(skillsDir(h, 'ask_0000beef'), M),          // another chat's
-    join(skillsDir(h), M, 'billing'),               // below a message folder
+    skillsDir(h),
+    join(skillsDir(h, 'ask_0000beef'), M),
+    join(skillsDir(h), M, 'billing'),
     join(skillsDir(h), 'not-a-message'),
-    `${join(skillsDir(h), M)}/../${M}`,             // not normalized
-    join('ask', T, 'skills', M),                    // relative
+    `${join(skillsDir(h), M)}/../${M}`,
+    join('ask', T, 'skills', M),
     join(h, 'ask', T, 'wt', M),
   ]) assert.deepEqual(askFileRoots({ home: h, threadId: T, skillRoot: bad }), base, bad);
 });
@@ -84,10 +78,8 @@ test('read_file: the turn\'s skill root reads its SKILL.md; another message\'s f
   assert.match(JSON.stringify(withRoot.readFile({ path: file })), /the deploy steps/);
   assert.throws(() => withRoot.readFile({ path: join(other, 'ops', 'skills', 'deploy', 'SKILL.md') }), /outside this chat's worktrees, attachments and memory and this turn's skills/);
   assert.throws(() => withRoot.readFile({ path: skillsDir(h) }), /outside/);
-  // Without the env (a later turn, a turn with no skills) the same file is out of reach.
   const without = defaultFileDeps({ threadId: T, env: { WORCA_ASK_ENGINE: 'codex' } }).files;
   assert.throws(() => without.readFile({ path: file }), /outside this chat's worktrees, attachments and memory$/);
-  // A root naming another thread's folder is ignored.
   const foreign = defaultFileDeps({ threadId: 'ask_0000beef', env: { WORCA_ASK_ENGINE: 'codex', WORCA_ASK_SKILL_ROOT: root } }).files;
   assert.throws(() => foreign.readFile({ path: file }), /outside/);
   rmSync(join(h, 'ask', T), { recursive: true, force: true });
@@ -110,7 +102,6 @@ test('codexSkillNames: a name two sets share becomes <set slug>-<name>; a unique
   assert.match(s, /\n- graphify — graph help · \/m\/billing\/skills\/graphify\/SKILL\.md\n/);
 });
 
-// ---- the turn ----------------------------------------------------------------------------------------------------
 function seed() {
   const thread = createThread();
   const user = appendMessage(thread.id, { role: 'user', text: 'hello' });
@@ -161,7 +152,6 @@ test('a Codex turn: mounted per message, its folder is read_file\'s extra root, 
     assert.ok(sys.includes(`- ${name} — ${dir} help · ${join(base, plugin, 'skills', dir, 'SKILL.md')}`), name);
   }
   assert.equal(existsSync(base), false, 'removed in finally, as on Claude');
-  // The lockdown and the rest of the spawn: what a Codex turn without skills gets, nothing added.
   const s2 = seed();
   const plain = [];
   await codexTurn(s2, {}, { runClaudeImpl: async (o) => { plain.push(o); return reply(o); } }).run();
@@ -218,7 +208,6 @@ test('a Codex turn whose mount fails runs without the root and says so', async (
   assert.ok(getMessage(s.asst.id).blocks.some((b) => b.kind === 'notice' && /skills from sets not loaded/.test(b.text)));
 });
 
-// ---- the picker preview and the join notice --------------------------------------------------------------------
 const PROJECTS = [{ key: 'billing-00000001', name: 'billing', path: '/p/billing' }];
 const MCP = () => ({
   servers: {}, env: {}, secretValues: [], grants: [], disallowedTools: [], skippedTools: [], skipped: [],
@@ -243,7 +232,6 @@ test('askMcpPreview on a Codex chat: skills under the names the chat loads them 
   assert.equal(p.started, p.copies.length, 'a locked-down chat starts the copies its engine attaches');
   assert.deepEqual(p.copies.map((c) => c.name), ['jira']);
   assert.equal('codexServers' in p, false);
-  // A Claude chat's preview is unchanged: qualified names, the copy, no codexServers.
   const c = await askMcpPreview({ ctx: { pinned: true, projectKey: 'billing-00000001' }, model: 'claude-opus-5-5' }, previewDeps({ ...SKILLS(), sets: [] }));
   assert.deepEqual(c.skills.mounted.map((m) => m.qualifiedName), ['billing:deploy', 'billing:graphify', 'ops:deploy']);
   assert.equal(c.started, 1);
@@ -256,4 +244,22 @@ test('askMcpJoinNotice on a Codex chat: only the skills a new worktree brings, u
   const before = { targets: [], result: { copies: [] }, skills: { ...SKILLS(), mounted: [] } };
   const text = await askMcpJoinNotice({ before, ctx: {}, threadId: 'ask_00000001', model: 'gpt-5.5', engine: 'codex' }, deps);
   assert.equal(text, "billing's skills (billing-deploy, graphify, ops-deploy) join from the next message");
+});
+
+test('the Codex chat reads none of its folders through a link standing there, at the start of the turn or later', { skip: process.platform === 'win32' && 'links' }, () => {
+  const h = worcaHome();
+  const away = join(home, 'away');
+  mkdirSync(join(h, 'ask', T), { recursive: true });
+  mkdirSync(away);
+  writeFileSync(join(away, 'token.txt'), 'another person\n');
+  const reader = () => defaultFileDeps({ threadId: T, env: { WORCA_ASK_ENGINE: 'codex' } }).files;
+  try {
+    const early = reader();
+    for (const name of ['wt', 'att']) symlinkSync(away, join(h, 'ask', T, name), 'dir');
+    for (const files of [early, reader()]) for (const name of ['wt', 'att']) assert.throws(() => files.readFile({ path: join(h, 'ask', T, name, 'token.txt') }), /outside this chat's worktrees/);
+    rmSync(join(h, 'ask', T, 'wt'));
+    mkdirSync(join(h, 'ask', T, 'wt'));
+    writeFileSync(join(h, 'ask', T, 'wt', 'a.txt'), 'mine\n');
+    assert.match(early.readFile({ path: join(h, 'ask', T, 'wt', 'a.txt') }).text, /mine/, 'a real folder made during the turn is one');
+  } finally { rmSync(join(h, 'ask', T), { recursive: true, force: true }); rmSync(away, { recursive: true, force: true }); }
 });

@@ -1,5 +1,3 @@
-// test/ui-chat-design-format.test.mjs — the Chat home's design-format composer add-on: the chip, the placeholder, and
-// a send that starts a design (the start path is injected).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -9,7 +7,6 @@ import { createDesignFormatAddon, DESIGN_FORMATS, DESIGN_FORMAT_ADDON_ID } from 
 const trackDom = useDomRelease(afterEach);
 const DEFAULT_PH = 'Ask about any run, agent, or project…';
 
-/** `endEl: false` mounts the add-on in an older host, whose ctx has no end slot. `refits` counts ctx.refit() calls. */
 function setup({ view = 'home', start = async () => ({ ok: true, id: 'd_1' }), enabled, files = [], project = 'demo', settings, endEl = true } = {}) {
   const dom = trackDom(new JSDOM(`<!doctype html><body><div class="chat-page" data-chat-page data-view="${view}">
     <div class="ask-composer"><div class="ask-composer-box"><div class="chat-composer-lead" data-chat-composer-lead></div>
@@ -173,8 +170,6 @@ test('attached files go to the start and the composer is cleared on ok; kept on 
   assert.equal(cancel.cleared.length, 0, 'a cancel keeps the files');
 });
 
-/** A stand-in for a new design's gear (start-settings.mjs). `throws`: its destroy throws before it removes its element (as a throwing
- *  `pills.destroy()` skips the `el.remove()` in start-settings.mjs). */
 function fakeGear(doc, log, { throws = false } = {}) {
   const el = doc.createElement('span');
   el.className = 'dz-set';
@@ -207,8 +202,6 @@ test('armed: the gear sits in the composer\'s end slot beside the model, never i
   assert.deepEqual([o.fast, o.models, o.pictures, o.engine()], [false, { lead: { model: 'm' } }, false, 'claude']);
 });
 
-// Every way out of an armed format funnels through clear() or destroy(): the gear leaves the bar on each, once, with a
-// refit, even when the gear's own destroy throws before it removes its element.
 const EXITS = {
   'the ×': (s) => s.chip().querySelector('.chat-intent-x').click(),
   'Backspace in the empty field': (s) => s.input.dispatchEvent(new s.doc.defaultView.KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true })),

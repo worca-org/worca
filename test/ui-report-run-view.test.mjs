@@ -1,4 +1,3 @@
-// test/ui-report-run-view.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -33,6 +32,10 @@ test('the preview and the download blob are the EXACT payload, pretty-printed (b
       assert.equal(text, JSON.stringify(payload, null, 2),
         'what the reporter reads is byte-identical to what is copied');
       assert.deepEqual(JSON.parse(text), payload, 'and it round-trips');
+    } },
+    { name: 'a very long text in the payload is shown whole', run: () => {
+      const payload = { log: 'line of the log '.repeat(2000) };
+      assert.equal(JSON.parse(previewText(payload)).log, payload.log);
     } },
     { name: 'reportBlobParts produce valid JSON with a trailing newline', run: () => {
       const [text] = reportBlobParts({ a: 1 });

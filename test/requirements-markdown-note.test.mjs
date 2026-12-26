@@ -1,4 +1,3 @@
-// test/requirements-markdown-note.test.mjs — the per-run note in the task a run starts from.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { emptySpec } from '../src/core/requirements/spec.mjs';

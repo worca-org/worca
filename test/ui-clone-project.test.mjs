@@ -1,6 +1,3 @@
-// test/ui-clone-project.test.mjs
-// Projects → Add project → "Clone from URL" (POST /api/projects/clone, a job followed by the
-// WS 'clone-changed' frame with a GET poll as the fallback). jsdom, fetch and WS stubbed.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -11,7 +8,6 @@ import { checkRows } from './helpers/rows.mjs';
 import { backdropClick, dragOut, pressEscape, discardPrompt, keepEditing, discardChanges } from './helpers/popups.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -26,8 +22,6 @@ class WSStub {
 
 const json = (status, body) => Promise.resolve({ ok: status >= 200 && status < 300, status, json: async () => body });
 
-// `picker`: GET /api/fs/pick-folder's answer (can a native dialog open here); `pick`: what the dialog
-// itself answers when Choose folder… opens it (POST).
 async function boot({ picker = false, pick = 'unsupported', clone } = {}) {
   let projects = [{ name: 'alpha', path: '/data/projects/alpha', exists: true, key: 'alpha-00000001' }];
   const calls = [];
@@ -239,8 +233,7 @@ test('without the WS, the poll picks up a failure and shows it (names go in as t
   assert.equal($(doc, '#project-add-modal').classList.contains('hidden'), false);
 });
 
-// ---- The pop-up rules (ui/public/modal-guard.mjs) on Add project --------------------------------
-const folderAdd = async () => {             // a folder picker here: the dialog opens on New, then its Folder tab (#649)
+const folderAdd = async () => {
   const ctx = await boot({ picker: true, pick: 'picked' });
   await openAdd(ctx.window, ctx.doc);
   click(ctx.window, $(ctx.doc, '#proj-add-tab-folder'));
@@ -288,7 +281,7 @@ test('Add project: Cancel sits in the footer next to Add and closes at once; Esc
       assert.equal(discardPrompt(doc), null);
       assert.equal(isHidden(doc), true);
       await openAdd(window, doc);
-      click(window, $(doc, '#proj-add-tab-folder'));                // the dialog opens on New: Choose folder… is on Folder
+      click(window, $(doc, '#proj-add-tab-folder'));
       click(window, $(doc, '#proj-add-browse'));
       await tick(); await tick();
       assert.equal($(doc, '#proj-add-path').value, '/Users/me/dev/cool');
@@ -341,14 +334,14 @@ test('while the clone\'s start request is out, Cancel is disabled and Escape doe
   const { window, doc } = await boot({
     clone: (u, o) => (o.method === 'POST' ? gate : json(200, { job: { id: 'cln_00000005', state: 'running' } })),
   });
-  await openClone(window, doc);                                // the Clone tab
+  await openClone(window, doc);
   type(window, $(doc, '#proj-clone-url'), 'https://github.com/acme/api');
   click(window, $(doc, '#proj-add-save'));
   await tick();
   const way = $(doc, '#proj-add-cancel');
   assert.equal(way.disabled, true, 'no way out while the request is out');
   assert.equal(way.textContent, 'Cancel', 'no clone runs yet, so nothing to hide');
-  click(window, way);                                          // a synthetic click reaches a disabled button: cancel() must hold too
+  click(window, way);
   pressEscape(window);
   assert.equal(discardPrompt(doc), null);
   assert.equal(isHidden(doc), false);
@@ -357,14 +350,14 @@ test('while the clone\'s start request is out, Cancel is disabled and Escape doe
   assert.equal(way.disabled, false);
   assert.equal(way.textContent, 'Hide');
   assert.equal(isHidden(doc), false, 'the dialog stays: it shows the progress');
-  pressEscape(window);                                         // free again: over a running clone Escape loses nothing
+  pressEscape(window);
   assert.equal(discardPrompt(doc), null);
   assert.equal(isHidden(doc), true);
 });
 
 test('while a clone runs the way out says Hide: hiding keeps the clone going with a note, and its result replaces that note', async () => {
   const { window, doc, ws } = await boot({ clone: running('cln_00000003') });
-  await openClone(window, doc);                                // the Clone tab
+  await openClone(window, doc);
   type(window, $(doc, '#proj-clone-url'), 'https://github.com/acme/api');
   click(window, $(doc, '#proj-add-save'));
   await tick(); await tick();
@@ -377,10 +370,10 @@ test('while a clone runs the way out says Hide: hiding keeps the clone going wit
   assert.equal(isHidden(doc), true);
   assert.deepEqual(lastToast(doc), { tone: 'info', title: 'Cloning in the background',
     detail: 'https://github.com/acme/api. A notification says when it is done.', action: '' });
-  window.__projects.openProjectAddModal('');                   // reopened: the progress, locked
+  window.__projects.openProjectAddModal('');
   assert.equal(selected(doc), 'clone');
   assert.match($(doc, '#proj-add-msg').textContent, /^Cloning https:\/\/github\.com\/acme\/api …$/);
-  pressEscape(window);                                         // locked fields, work goes on: no question
+  pressEscape(window);
   assert.equal(discardPrompt(doc), null);
   assert.equal(isHidden(doc), true);
   ws._msg({ type: 'clone-changed', job: { id: 'cln_00000003', state: 'done', project: { name: 'api', path: '/data/projects/api' } } });
@@ -396,8 +389,8 @@ test('a folder picked while a clone runs opens on Folder and can be added; the c
   type(window, $(doc, '#proj-clone-url'), 'https://github.com/acme/api');
   click(window, $(doc, '#proj-add-save'));
   await tick(); await tick();
-  click(window, $(doc, '#proj-add-cancel'));                   // Hide
-  window.__projects.openProjectAddModal('/Users/me/dev/cool'); // what a native pick does
+  click(window, $(doc, '#proj-add-cancel'));
+  window.__projects.openProjectAddModal('/Users/me/dev/cool');
   assert.equal(selected(doc), 'folder');
   assert.equal($(doc, '#proj-add-path').value, '/Users/me/dev/cool');
   assert.match($(doc, '#proj-add-msg').textContent, /^Still cloning https:\/\/github\.com\/acme\/api/);
@@ -414,11 +407,69 @@ test('a folder picked while a clone runs opens on Folder and can be added; the c
   assert.deepEqual(lastToast(doc), { tone: 'ok', title: 'Cloned and added “api”.', detail: '', action: '' });
 });
 
+test('a clone that ends while another tab shows: Escape asks after a failure, whose URL waits for another try, and not once the project is there', async () => {
+  for (const [end, asks] of [[{ state: 'error', error: 'no access' }, true], [{ state: 'done', project: { name: 'api', path: '/data/projects/api' } }, false]]) {
+    const { window, doc, ws } = await boot({ clone: running('cln_00000005') });
+    await openClone(window, doc);
+    type(window, $(doc, '#proj-clone-url'), 'https://github.com/acme/api');
+    click(window, $(doc, '#proj-add-save'));
+    await tick(); await tick();
+    click(window, $(doc, '#proj-add-tab-folder'));
+    ws._msg({ type: 'clone-changed', job: { id: 'cln_00000005', ...end } });
+    await tick(); await tick(); await tick();
+    assert.equal($(doc, '#proj-clone-url').value, asks ? 'https://github.com/acme/api' : '');
+    pressEscape(window);
+    assert.deepEqual([!!discardPrompt(doc), isHidden(doc)], [asks, !asks], end.state);
+    if (asks) { discardChanges(doc); await tick(); }
+    await openClone(window, doc);
+    assert.equal($(doc, '#proj-clone-url').value, '', 'the next open starts empty');
+  }
+});
+
+test('a clone that ends while another tab shows takes the source branch picked for it along, not one that waits for a project there', async () => {
+  const again = async (window, doc, mode) => {
+    click(window, $(doc, '#proj-add-cancel'));
+    await openAdd(window, doc);
+    click(window, $(doc, `#proj-add-tab-${mode}`));
+  };
+  const pickBranch = (window, doc, v) => { const s = $(doc, '#proj-add-source-branch'); s.value = v; s.dispatchEvent(new window.Event('change', { bubbles: true })); };
+  const rows = [
+    ['nothing else was touched', () => {}, 'current', false],
+    ['picked anew on the Folder tab', (window, doc) => pickBranch(window, doc, 'decide'), 'decide', true],
+    ['a folder waits there', (window, doc) => type(window, $(doc, '#proj-add-path'), '/data/projects/web'), 'require', true],
+    ['put back to the default there', (window, doc) => pickBranch(window, doc, 'current'), 'current', false],
+    ['opened anew', (window, doc) => again(window, doc, 'new'), 'current', false],
+    ['opened anew, the same one picked for a new project', async (window, doc) => { await again(window, doc, 'new'); pickBranch(window, doc, 'require'); }, 'require', true],
+  ];
+  for (const [name, meanwhile, left, asks] of rows) {
+    const { window, doc, ws } = await boot({ clone: running('cln_0000000b') });
+    await openClone(window, doc);
+    type(window, $(doc, '#proj-clone-url'), 'https://github.com/acme/api');
+    pickBranch(window, doc, 'require');
+    click(window, $(doc, '#proj-add-save'));
+    await tick(); await tick();
+    click(window, $(doc, '#proj-add-tab-folder'));
+    await meanwhile(window, doc);
+    if (asks) {
+      pressEscape(window);
+      assert.ok(discardPrompt(doc), name);
+      click(window, discardPrompt(doc).querySelector('.discard-keep'));
+      await tick();
+    }
+    ws._msg({ type: 'clone-changed', job: { id: 'cln_0000000b', state: 'done', project: { name: 'api', path: '/data/projects/api' } } });
+    await tick(); await tick(); await tick();
+    assert.equal($(doc, '#proj-add-source-branch').value, left, name);
+    pressEscape(window);
+    assert.deepEqual([!!discardPrompt(doc), isHidden(doc)], [asks, !asks], name);
+    if (asks) { discardChanges(doc); await tick(); }
+  }
+});
+
 test('the in-app folder browser over Add project takes Escape and backdrop clicks alone, and has a footer Cancel', async () => {
   const { window, doc } = await folderAdd();
   window.fetch = ((orig) => (u, o) => (String(u).includes('/api/fs/dirs') ? json(200, { path: '/Users/me', parent: '/Users', dirs: [] }) : orig(u, o)))(window.fetch);
   globalThis.fetch = window.fetch;
-  click(window, $(doc, '#proj-add-browse-many'));                  // multi mode, straight to Worca's browser
+  click(window, $(doc, '#proj-add-browse-many'));
   await tick(); await tick();
   const browser = $(doc, '#folder-browser');
   assert.equal(browser.classList.contains('hidden'), false);

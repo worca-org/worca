@@ -1,4 +1,3 @@
-/* ---------- Form ---------- */
 .field{margin-bottom:18px;}
 .field > label,.field .label{display:block;font-weight:600;font-size:13px;margin-bottom:8px;}
 .field > label .opt,.field .opt{color:var(--ink-3);font-weight:500;font-style:normal;}
@@ -6,17 +5,12 @@
 .hint.err{color:var(--red-ink);}
 .hint.warn{color:var(--amber-ink-strong);}
 .hint.ok{color:var(--green-ink);}
-/* .hint-box: a hint that warns, as a box: amber fill and ring, 6px corner (beside .hint.warn). */
 .hint-box{margin-top:10px;padding:10px 13px;border-radius:var(--r-sm);background:var(--amber-wash);border:1px solid var(--amber-line);}
 .stat-tile .stat-value.is-neg{color:var(--red-ink);}
 .stat-tile .stat-value.is-pos{color:var(--green-ink);}
-/* The History Artifacts truncation notice is a BUTTON — it loads the next page —
-   so it must not carry platform button chrome inside a list of artifact rows. It
-   keeps the muted .hint register and says it is clickable by being underlined. */
 button.hint.artifact-truncated{appearance:none;-webkit-appearance:none;background:none;border:0;padding:0;margin-top:7px;width:100%;text-align:left;font:inherit;font-size:12px;color:var(--ink-3);cursor:pointer;text-decoration:underline;}
 button.hint.artifact-truncated:disabled{cursor:default;text-decoration:none;opacity:.6;}
 
-/* One field (docs/design-system.md › Field): 32px, 13px, --field fill, 6px corner. Textareas grow. */
 .input,.select,.textarea,.ta-hl-back,
 input[type="text"],input[type="number"],textarea,select{
   width:100%;font-family:inherit;font-size:var(--fs-body);color:var(--ink);
@@ -33,10 +27,7 @@ input[type="text"]:focus,input[type="number"]:focus,textarea:focus,select:focus{
 .input:focus-visible,.select:focus-visible,.textarea:focus-visible,
 input[type="text"]:focus-visible,input[type="number"]:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
 .textarea,textarea{resize:vertical;min-height:120px;line-height:1.5;}
-/* .textarea-lg: a task box: 84px, 12px 14px, the 12px card corner and a --line-2 edge (--field-line is clear in light).
-   After the min-height rule above, same specificity. Focus keeps the base ink edge: its rule has the higher one. */
 .textarea-lg{min-height:84px;padding:12px 14px;border-color:var(--line-2);border-radius:var(--r-lg);line-height:1.45;}
-/* .input-strong / .select-strong: a value read at a glance (a clock time, a day of the month): 600, and 15px on the input. */
 .input-strong{font-size:var(--fs-section);font-weight:600;}
 .select-strong{font-weight:600;}
 input[type="file"]{font-size:var(--fs-meta);color:var(--ink-3);background:transparent;border:none;padding:0;}

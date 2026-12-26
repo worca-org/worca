@@ -1,6 +1,3 @@
-// test/ui-activity-model.test.mjs — the top bar's Activity model (ui/public/activity-model.mjs): Needs you is the Runs
-// badge's own rule (runs-list.mjs countNeedsYou) as dense rows, Recent lists what ran or finished lately, and the
-// button's one badge is the amber Needs you count, else a neutral count of new activity.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { countNeedsYou } from '../ui/public/runs-list.mjs';
@@ -9,9 +6,9 @@ import {
   activityModel, activityCounts, badgeState, recentItems, relTime, schedTime, schedDayGroup, RECENT_MAX, SEEN_KEY, SECTION_EMPTY,
 } from '../ui/public/activity-model.mjs';
 
-const NOW = Date.UTC(2026, 9, 8, 14, 15);            // Thu Oct 8 2026, 14:15 UTC
+const NOW = Date.UTC(2026, 9, 8, 14, 15);
 const utc = (d, h, m) => new Date(Date.UTC(2026, 9, d, h, m)).toISOString();
-const loc = (d, h, m) => new Date(2026, 9, d, h, m).toISOString();   // run start times: the Runs list's local clock
+const loc = (d, h, m) => new Date(2026, 9, d, h, m).toISOString();
 const liveIt = (runId, extra = {}) => ({
   runId, pipelineId: '', title: runId, status: 'running', ask: null, pauseReason: '', unread: false,
   step: '', failedStep: '', startedAt: loc(8, 12, 34), groupKey: 'emp', groupName: 'Employee project',
@@ -21,10 +18,6 @@ const histIt = (id, extra = {}) => ({
   id, projectKey: 'worca-2', title: id, status: 'done', pauseReason: null,
   startedAt: loc(8, 11, 17), mtime: 0, groupName: 'worca-cc', by: '', pr: null, checks: null, files: null, ...extra,
 });
-// Every edge of the Needs you rule: a question, a question while pausing / interrupted (not you),
-// a pause, a failure unread and read, a lingering finished run, and a paused History row that is
-// the same run as a live one (counted once) or a run this tab does not know (counted). `active` is
-// what liveRuns() holds: the live ones, and a workspace scan the Runs list does not show.
 const LIVE = {
   ask1: liveIt('ask1', { ask: { kind: 'workflow', step: 'Plan' }, groupName: 'Rollouts' }),
   pausing1: liveIt('pausing1', { status: 'pausing', ask: { kind: 'questions', step: '' } }),
@@ -140,7 +133,6 @@ test('schedTime / schedDayGroup stay exported for their own callers', () => {
 });
 
 test('Needs you lists a stopped run sequence once: a row that opens its group page, the stop\'s head under it; the count agrees', () => {
-  // Plan 04 Δ1: whatever the small-runs flag (app.js passes the sequences always).
   const stop = { position: 1, title: 'Invites', reason: 'failed', waiting: 2, alsoSkips: [], ticketId: 't1' };
   const seq = { id: 'seq_0a1b2c3d', kind: 'sequence', title: 'Onboarding', projectKey: 'worca-2', planning: null, state: 'stopped', stop,
     members: [{ position: 1, title: 'Invites', pipelineId: 'p8', ticketId: 't1', status: 'error' }] };
@@ -152,7 +144,6 @@ test('Needs you lists a stopped run sequence once: a row that opens its group pa
   assert.equal(m.counts.needs, countNeedsYou(RUNS) + 1);
   assert.equal(m.counts.needs, countNeedsYou(src), 'the same number as the sidebar Runs badge');
   assert.deepEqual(activityCounts(src), { needs: countNeedsYou(src), running: 4 });
-  // The stopped member already counted on its own (a live failure): the sequence adds nothing.
   const counted = { ...src, live: [...RUNS.live, liveIt('fail9', { pipelineId: 'p8', status: 'error', unread: true })] };
   assert.equal(activityModel({ ...counted, now: NOW, tz: 'UTC' }).needs.filter((r) => r.kind === 'group').length, 0);
   assert.equal(activityCounts(counted).needs, countNeedsYou(counted));

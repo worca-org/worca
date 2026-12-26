@@ -1,20 +1,11 @@
-// test/ui-design-chat-client.test.mjs — the Design chat's thin client (ui/public/design/chat.mjs, no DOM): the design's
-// thread over the Ask thread model, its recovery after a delete, the card and build answers, the question state from
-// C-5 frames, and the receipt row's fixed copy.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createDesignChatClient, createQuestionState, answerBuildQuestion, roundRowText, canGoBack } from '../ui/public/design/chat.mjs';
 
 const DID = 'd_00000000a001';
-// A pin as P4's stage hands it over: `label` and the box are the dock's, never sent.
 const PIN = { id: 'hero', path: 'main > h1', tag: 'h1', text: 'Ship', html: '<h1>', label: 'Hero · h1', rect: { x: 0, y: 0, w: 320, h: 48 } };
 const MODELS = { default: { model: 'm', effort: 'e' }, models: [] };
 
-/** A fake fetch by route table, recording `{url, body}` for each POST, and the client over it. `mode: null` serves a
- *  chat without this design; `get404` answers 404 for the design's own thread only; `recreate409` answers the
- *  thread create with 409 naming that thread; `engine` locks the served thread; `catalog` replaces the models answer;
- *  `createError` refuses the create (404) and `messageError` the message (409) with those words; `wrap` wraps the fake
- *  (a GET gate). */
 function rig({ threadId = null, get404 = false, makes = 'ask_00000002', recreate409 = null, mode = 'design', cardStatus = 200, cardError = '', engine = null, catalog = MODELS, createError = null, messageError = null, wrap = (f) => f } = {}) {
   const posts = [];
   const changes = [];
@@ -84,7 +75,6 @@ test('a seq gap reloads once; another thread\'s frames are ignored', async () =>
     if (/\/api\/ask\/threads\/ask_00000001$/.test(url)) { gets += 1; if (gate) await gate; }
     return f(url, opts);
   } });
-  // open() GETs the thread itself: the gate goes in once it resolved.
   assert.equal(await client.open(), true);
   gets = 0;
   gate = new Promise((r) => { release = r; });
@@ -94,13 +84,11 @@ test('a seq gap reloads once; another thread\'s frames are ignored', async () =>
   assert.equal(gets, 1, 'every frame after a gap gaps too: one GET per frame would flood the server');
   release();
   await ticks();
-  // The reload landed: the next gap may reload again.
   gate = Promise.resolve();
   client.pushFrame({ type: 'ask-start', threadId: 'ask_00000001', messageId: 'msg_0000dddd', userMessageId: 'msg_0000cccc', seq: 1 });
   client.pushFrame({ type: 'ask-delta', threadId: 'ask_00000001', messageId: 'msg_0000dddd', seq: 9, text: 'x' });
   assert.equal(gets, 2);
   await ticks();
-  // Another chat's frame: the model stays as it was, nothing repaints and nothing is fetched.
   const before = client.model();
   const rows = JSON.stringify(before.messages());
   const seen = calls;
@@ -140,7 +128,6 @@ test('answerBuildQuestion: the C-8 body; 200 answered, 409 closed, 422 throws', 
   assert.deepEqual(seen[0], [`/api/design/${DID}/builds/b_1/answer`, { askId: 'as_1', answers: [{ id: 'q1', value: 'a' }] }]);
   assert.equal(await answerBuildQuestion({ designId: DID, fetch: f(409) }, q, new Map()), 'closed');
   await assert.rejects(() => answerBuildQuestion({ designId: DID, fetch: f(422, { error: 'pick one' }) }, q, new Map()), /pick one/);
-  // P8: a missing key is a refusal the person can act on, never a question that moved on.
   await assert.rejects(() => answerBuildQuestion({ designId: DID, fetch: f(409, { error: 'You have not added your key yet.', code: 'credential-missing' }) }, q, new Map()),
     /^Error: You have not added your key yet\.$/);
   assert.equal(await answerBuildQuestion({ designId: DID, fetch: f(409, { error: 'This question is no longer open' }) }, q, new Map()), 'closed');
@@ -187,7 +174,6 @@ test('Review Focus 2: Delete all drops a loaded design chat and the next send ma
   assert.equal((await client.send('Hello', {})).ok, true);
   assert.deepEqual(posts.map((p) => p.url), ['/api/ask/threads', '/api/ask/threads/ask_00000002/messages']);
   assert.equal(client.busy(), true);
-  // A single-user clear carries no list: it drops too, with the wait for the deleted turn.
   client.pushFrame({ type: 'ask-history-cleared' });
   assert.equal(client.threadId(), null);
   assert.equal(client.busy(), false, 'the 202 it waited for belongs to the deleted thread');
@@ -279,7 +265,6 @@ test('a 409 on recreate loads the other tab\'s thread before sending; a load tha
   release();
   assert.equal(await opening, false);
   assert.equal(slow.client.model(), null);
-  // A late 404 for the deleted thread never drops the one the next send made meanwhile.
   let let404 = null;
   const held = new Promise((r) => { let404 = r; });
   const late = rig({ threadId: 'ask_00000001', get404: true, makes: 'ask_00000002', wrap: (f) => async (url, opts) => { if (/\/api\/ask\/threads\/ask_00000001$/.test(url)) await held; return f(url, opts); } });
@@ -292,7 +277,6 @@ test('a 409 on recreate loads the other tab\'s thread before sending; a load tha
   assert.equal(late.client.threadId(), 'ask_00000002');
 });
 
-// Several designs per chat: the chat is this design's while it LISTS it, whichever design is active.
 test('a snapshot listing the design among the chat\'s designs loads, even when another one is active; one not listing it drops', async () => {
   const other = 'd_00000000a002';
   const listing = (designs) => (f) => async (url, opts = {}) => {

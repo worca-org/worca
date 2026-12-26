@@ -1,10 +1,3 @@
-// test/workspace-map-store.test.mjs
-// Workspace map storage (schema v40) in src/core/workspaces.mjs: saveWorkspaceScanResult stores
-// map + a CHECKED synthesis (credentials redacted, D21), marks the description 'generated' and
-// re-renders it from the map;
-// a CHANGED description through updateWorkspace marks it 'edited', and updateWorkspace re-reads
-// under its write lock (a save from another process is never reverted);
-// regenerateWorkspaceDescription re-renders on demand.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -30,7 +23,6 @@ function freshRepo() {
   return dir;
 }
 let seq = 0;
-/** A 2-member workspace + a sample map over its real member keys. */
 async function scannedWorkspace() {
   const a = await freshRepo();
   const b = await freshRepo();
@@ -38,10 +30,6 @@ async function scannedWorkspace() {
   const sample = sampleMap({ keys: ws.projectKeys, names: ws.projectPaths.map((p) => basename(p)), name: ws.name });
   return { ws, ...sample };
 }
-/** A second process: takes the write lock, says so, holds it for `holdMs`, then writes what a
- *  scan's finalize without a map would — the description, origin 'generated', no map (a scan
- *  resumed from the CLI runs in its own process). It talks to the DB file with node:sqlite
- *  directly — never db.mjs, so it migrates nothing. */
 const OTHER_PROCESS = `
 import { DatabaseSync } from 'node:sqlite';
 import { writeSync } from 'node:fs';
@@ -116,7 +104,7 @@ test('a CHANGED description through updateWorkspace marks it edited; an unchange
 test('a rename racing a scan save in ANOTHER process keeps that save (updateWorkspace re-reads under the lock)', async () => {
   const { ws, map, synthesis } = await scannedWorkspace();
   await saveWorkspaceScanResult(ws.id, { map, synthesis });
-  await updateWorkspace(ws.id, { description: 'my own words' });   // origin 'edited' before the other process's save flips it back
+  await updateWorkspace(ws.id, { description: 'my own words' });
   const TEXT = '# Workspace: saved by another process';
   const child = spawn(process.execPath,
     ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', OTHER_PROCESS, dbPath(), ws.id, TEXT, '1000'],
@@ -127,7 +115,6 @@ test('a rename racing a scan save in ANOTHER process keeps that save (updateWork
     child.on('error', rej);
     child.on('exit', (code) => rej(new Error(`the other process ended before taking the lock (exit ${code})`)));
   });
-  // Our read happens while the other process holds the lock uncommitted; our write waits for it.
   const renamed = await updateWorkspace(ws.id, { name: `${ws.name} renamed` });
   assert.equal(await exited, 0);
   assert.equal(renamed.description, TEXT);

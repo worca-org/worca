@@ -1,10 +1,9 @@
-// test/ask-composer-tools.test.mjs — the composer chat's tools: allowlist, canvas edits on a working copy, builds, drafts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createAskTools } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { defaultComposerDeps, composerPromptBlock } from '../src/core/ask/composer-deps.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
-import { COMPOSER_LIMITS, composerCardFrom } from '../src/core/ask/composer-payload.mjs';
+import { COMPOSER_LIMITS, composerCardFrom, composerHeaderCard } from '../src/core/ask/composer-payload.mjs';
 import { assertKeyAllowed } from '../src/core/script-store.mjs';
 import { COMPOSER_SYSTEM_RULES } from '../src/core/ask/prompt.mjs';
 
@@ -55,7 +54,6 @@ test('the Workflows chat keeps its exact composer tool definitions (Ask\'s varia
   assert.match(defs.draft_script.description, /\(saved with it\)\. then: as for draft_agent\. test_script with draft: \{meta, source, sourceWin32\?\} runs it before it exists, once the user presses Run on its card\.$/);
   assert.deepEqual(Object.keys(defs.draft_agent.inputSchema.properties).slice(-2), ['prompt', 'then']);
   assert.deepEqual(Object.keys(defs.draft_script.inputSchema.properties).slice(-2), ['cases', 'then']);
-  // test_script is in COMPOSER_ALLOW: the Workflows chat keeps its own `draft` wording (Task 2(d)).
   const ts = createAskTools({ limits: ASK_LIMITS, redact: (s) => s, askMode: 'composer', composer: {}, scripts: { enabled: true } }).list().find((d) => d.name === 'test_script');
   assert.match(ts.inputSchema.properties.draft.description, /^composer chats: run an UNSAVED script instead of a saved key/);
 });
@@ -188,7 +186,6 @@ test('one key namespace: a draft is drafted again only as its OWN kind — a scr
   assert.equal((await call(t, 'draft_agent', { displayName: 'Writer', description: 'x', ...ports, prompt: 'y'.repeat(60) })).ok, true);
   await assert.rejects(() => call(t, 'draft_script', { displayName: 'Writer', ...script }), /the key "writer" is taken/);
   assert.equal((await call(t, 'draft_agent', { displayName: 'Writer', description: 'y', ...ports, prompt: 'z'.repeat(60) })).ok, true, 'an agent draft may be drafted again');
-  // The browser's unsaved drafts (the canvas payload) hold their kind too.
   const t2 = tools({ id: 'x', mode: 'composer', composer: { ...CANVAS, drafts: [{ kind: 'script', key: 'helper', meta: s1.draft.meta }] } });
   await assert.rejects(() => call(t2, 'draft_agent', { displayName: 'Helper', description: 'x', ...ports, prompt: 'y'.repeat(60) }), /"helper" already exists/);
   assert.equal((await call(t2, 'draft_script', { displayName: 'Helper', ...script })).ok, true);
@@ -240,12 +237,10 @@ test('a draft too large for its card is refused and never joins the registry (no
 test('draft_agent refuses a key its own Save cannot take: Object.prototype names and Windows device stems', async () => {
   const t = tools({ id: 'x', mode: 'composer', composer: CANVAS });
   const agent = { description: 'x', inputs: [{ id: 'plan', type: 'md' }], outputs: [{ id: 'notes', type: 'md', filename: 'notes.md' }], prompt: 'y'.repeat(60) };
-  // createAgent looks the key up on a plain object (loadAgentRegistry()[key]): "constructor" reads as an existing agent, a 409 forever.
   for (const [name, key] of [['Constructor', 'constructor'], ['To String', 'toString'], ['Value Of', 'valueOf'], ['Has Own Property', 'hasOwnProperty'],
     ['Is Prototype Of', 'isPrototypeOf'], ['Property Is Enumerable', 'propertyIsEnumerable'], ['To Locale String', 'toLocaleString']]) {
     await assert.rejects(() => call(t, 'draft_agent', { displayName: name, ...agent }), new RegExp(`"${key}" is a reserved name — pick another name`), name);
   }
-  // The same stems the script store refuses (assertKeyAllowed): one file per key, and Windows cannot create these.
   for (const name of ['Con', 'NUL', 'aux', 'Prn', 'Com1', 'LPT9']) {
     assert.throws(() => assertKeyAllowed(name), /reserved device name on Windows/, name);
     await assert.rejects(() => call(t, 'draft_agent', { displayName: name, ...agent }), /is a reserved device name on Windows — pick another name/, name);
@@ -267,6 +262,12 @@ test('the [composer canvas] block always ends on its closing line, the no-canvas
   assert.equal(await composerPromptBlock({ id: 'x', mode: 'composer' }), '[composer canvas]\n(no canvas came with this message)\n[/composer canvas]');
   const thread = { id: 'x', mode: 'composer', composer: CANVAS };
   assert.match(await composerPromptBlock(thread, io(thread)), /^\[composer canvas\]\nworkflow: "Untitled pipeline" \(unsaved\)\n[\s\S]*\n\[\/composer canvas\]$/);
+  for (const name of ['https://svc:q0pw@git.example.test/r', ...[60, 80, 120, 160].map((n) => `${'x'.repeat(n - 10)} ghp_A1b2C3d4E5f6G7h8I9j0K1l2`)]) {
+    const saved = { ...thread, composer: { ...CANVAS, graph: { ...CANVAS.graph, id: 'wf_saved', name } } };
+    const block = await composerPromptBlock(saved, io(saved));
+    assert.doesNotMatch(block, /q0pw|ghp_A/, block);
+  }
+  assert.match(composerHeaderCard({ id: 'card_1', state: 'proposed', card: { type: 'workflow-build', name: `${'x'.repeat(150)} ghp_A1b2C3d4E5f6G7h8I9j0K1l2` } }).summary, /ghp_<reda/);
 });
 
 test('get_canvas, get_workflow and get_agent redact what the model reads (B24): a token in a Shell command or an agent prompt never reaches it', async () => {
@@ -277,15 +278,88 @@ test('get_canvas, get_workflow and get_agent redact what the model reads (B24): 
   const saved = { id: 'wf_saved', name: 'Saved', version: 2, domain: '', nodes: graph.nodes, wires: [] };
   const thread = { id: 'x', mode: 'composer', composer: { ...CANVAS, graph } };
   const t = createAskTools({ limits: ASK_LIMITS, redact: redactAskText, ...defaultComposerDeps({ threadId: 'ask_00000001', io: { ...io(thread),
-    readAgent: async (key) => (REGISTRY[key] ? { meta: REGISTRY[key], markdown: `# Plan\nPush with ${TOKEN}.` } : null),
+    readAgent: async (key) => (REGISTRY[key] ? { meta: REGISTRY[key], markdown: `# Plan\nPush with ${TOKEN}. ${'x'.repeat(16_300)} ${TOKEN}` } : null),
     readWorkflow: async (id) => (id === 'wf_saved' ? saved : null) } }) });
-  for (const [name, input] of [['get_canvas', {}], ['get_workflow', { id: 'wf_saved' }], ['get_agent', { key: 'planner' }]]) {
+  const LOGIN_MARK = 'https://***@github.com/o/r';
+  for (const [name, input, mark] of [['get_canvas', {}, LOGIN_MARK], ['get_workflow', { id: 'wf_saved' }, LOGIN_MARK], ['get_agent', { key: 'planner' }, 'ghp_<redacted>']]) {
     const out = JSON.stringify(await call(t, name, input));
-    assert.equal(out.includes(TOKEN), false, `${name} hands the token to the model`);
-    assert.ok(out.includes('ghp_<redacted>'), `${name} keeps the redaction marker where the token was`);
+    assert.equal(out.includes(TOKEN.slice(0, 8)), false, `${name} hands the token to the model`);
+    assert.ok(out.includes(mark), `${name} keeps the redaction marker where the token was`);
   }
-  // The canvas the browser holds is untouched: only what the MODEL reads is masked.
   assert.ok(thread.composer.graph.nodes.at(-1).config.params.command.includes(TOKEN));
+});
+
+test('a value get_canvas hid is never written over by its mark: edit_canvas and build_workflow refuse it', async () => {
+  const { redactAskText } = await import('../src/core/ask/redact.mjs');
+  const LOGIN = 'https://bot:Sup3rSecretPw@git.example.test/o/r';
+  const SHOWN = 'https://***@git.example.test/o/r';
+  const shell = (command) => ({ id: 'n_shell001', kind: 'script', key: 'shell', x: 400, y: 200, config: { params: { command } } });
+  const thread = { id: 'x', mode: 'composer', composer: { ...CANVAS, graph: { ...CANVAS.graph, nodes: [...CANVAS.graph.nodes, shell(`git push ${LOGIN}`)] } } };
+  const t = createAskTools({ limits: ASK_LIMITS, redact: redactAskText, ...defaultComposerDeps({ threadId: 'ask_00000001', io: io(thread) }) });
+  const setCommand = (command) => call(t, 'edit_canvas', { summary: 'Push harder', ops: [{ op: 'set_node', node: 'n_shell001', config: { params: { command } } }] });
+  for (const command of [`git push --force ${SHOWN}`, `git push ${SHOWN}`]) await assert.rejects(() => setCommand(command), /holds a redacted value/, command);
+  assert.equal((await setCommand('git push origin')).ok, true);
+  const t2 = createAskTools({ limits: ASK_LIMITS, redact: redactAskText, ...defaultComposerDeps({ threadId: 'ask_00000001', io: io(thread) }) });
+  await assert.rejects(() => call(t2, 'build_workflow', { name: 'Push', reasoning: 'x',
+    nodes: [{ ref: 'task', kind: 'task' }, { ref: 's', kind: 'script', key: 'shell', config: { params: { command: `git push ${SHOWN}` } } }, { ref: 'end', kind: 'end' }], wires: [] }), /holds a redacted value/);
+});
+
+test('a credential another script, agent or workflow hides is never saved as its mark: every tool that copies text refuses it and says who types it in', async () => {
+  const { redactAskText } = await import('../src/core/ask/redact.mjs');
+  const SHOWN = 'git push https://***@git.example.test/o/r';
+  const LITERAL = 'echo "AKIA***"';
+  const shell = (id, command) => ({ id, kind: 'script', key: 'shell', x: 400, y: 200, config: { params: { command } } });
+  const graph = { ...CANVAS.graph, nodes: [...CANVAS.graph.nodes, shell('n_shell001', LITERAL), shell('n_shell002', 'x')] };
+  const kit = (thread) => createAskTools({ limits: ASK_LIMITS, redact: redactAskText, ...defaultComposerDeps({ threadId: 'ask_00000001', io: io(thread) }) });
+  const composer = () => kit({ id: 'x', mode: 'composer', composer: { ...CANVAS, graph } });
+  const ask = () => kit({ id: 'x' });
+  const agent = { displayName: 'Release', description: 'Ships.', runnerType: 'producer', inputs: [{ id: 'plan', type: 'md' }], outputs: [{ id: 'log', type: 'md', filename: 'release.md' }], prompt: 'You release the app: build it, tag it and write what you did to the log.' };
+  const script = { displayName: 'Push it', description: 'Pushes.', runtime: 'shell', source: 'git push\n', params: [], inputs: [], outputs: [] };
+  const wf = (command) => ({ name: 'Push', reasoning: 'x', nodes: [{ ref: 'task', kind: 'task' }, { ref: 's', kind: 'script', key: 'shell', config: { params: { command } } }, { ref: 'end', kind: 'end' }], wires: [] });
+  const put = (command) => ({ summary: 'Push', ops: [{ op: 'set_node', node: 'n_shell002', config: { params: { command } } }] });
+  const rows = [
+    ['draft_agent prompt', 'draft_agent', { ...agent, prompt: `${agent.prompt} Use ${SHOWN}.` }],
+    ['draft_agent description', 'draft_agent', { ...agent, description: 'Logs in with ghp_<redacted>.' }],
+    ['draft_script source', 'draft_script', { ...script, source: `${SHOWN}\n` }],
+    ['draft_script sourceWin32', 'draft_script', { ...script, sourceWin32: `${SHOWN}\r\n` }],
+    ['draft_script params', 'draft_script', { ...script, params: [{ id: 'url', type: 'text', default: 'https://***@git.example.test/o/r' }] }],
+    ['draft_script cases', 'draft_script', { ...script, cases: [{ id: 'a', name: 'A', inputs: {}, params: { url: 'AKIA<redacted>' } }] }],
+    ['build_workflow', 'build_workflow', wf(SHOWN)],
+    ['edit_canvas', 'edit_canvas', put(SHOWN), 'canvas'],
+    ['then of a draft', 'draft_script', { ...script, then: { near: 'n_task', ops: [{ op: 'set_node', node: 'n_shell002', config: { params: { command: SHOWN } } }] } }, 'canvas'],
+  ];
+  for (const [what, tool, input, only] of rows) {
+    const next = only === 'canvas' || what === 'then of a draft' ? /ask the user to edit it on the canvas/ : /ask the user to type the credential in after saving/;
+    await assert.rejects(() => call(composer(), tool, input), (e) => /redacted value/.test(e.message) && next.test(e.message), what);
+    if (!only) await assert.rejects(() => call(ask(), tool, input), next, `${what}, Ask`);
+  }
+  assert.equal((await call(composer(), 'draft_agent', agent)).ok, true);
+  assert.equal((await call(composer(), 'draft_script', script)).ok, true);
+  const t = composer();
+  assert.equal((await call(t, 'edit_canvas', { summary: 'Drop', ops: [{ op: 'remove_node', node: 'n_shell001' }] })).ok, true);
+  assert.equal((await call(t, 'edit_canvas', put(LITERAL))).ok, true);
+  const t2 = kit({ id: 'x', mode: 'composer', composer: { ...CANVAS, graph: { ...graph, nodes: [...CANVAS.graph.nodes, shell('n_shell001', 'echo "https://***@host"'), shell('n_shell002', 'x')] } } });
+  assert.equal((await call(t2, 'edit_canvas', put('git push https://bot:Sup3rSecretPw@git.example.test/o/r'))).ok, true);
+  await assert.rejects(() => call(t2, 'edit_canvas', put(`${SHOWN} --force`)), /ask the user to edit it on the canvas/);
+});
+
+test('a login the model typed comes back unmasked from every card tool: Apply saves the answer as it is', async () => {
+  const { redactAskText } = await import('../src/core/ask/redact.mjs');
+  const { loadScriptRegistry } = await import('../src/core/script-registry.mjs');
+  const { shell } = loadScriptRegistry({ userScriptsDir: null, includePlugins: false });
+  const PUSH = 'git push https://bot:Sup3rSecretPw@git.example.test/o/r';
+  const placed = { id: 'n_shell001', kind: 'script', key: 'shell', x: 400, y: 200, config: { params: { command: 'x' } } };
+  const thread = { id: 'x', mode: 'composer', composer: { ...CANVAS, graph: { ...CANVAS.graph, nodes: [...CANVAS.graph.nodes, placed] } } };
+  const t = createAskTools({ limits: ASK_LIMITS, redact: redactAskText, ...defaultComposerDeps({ threadId: 'ask_00000001', io: { ...io(thread), listScripts: async () => [shell] } }) });
+  const config = { params: { command: PUSH } };
+  const ports = { inputs: [{ id: 'plan', type: 'md' }], outputs: [{ id: 'log', type: 'md', filename: 'log.md' }] };
+  for (const [name, input] of [
+    ['edit_canvas', { summary: 'Push', ops: [{ op: 'set_node', node: 'n_shell001', config }] }],
+    ['build_workflow', { name: 'Push', nodes: [{ ref: 'task', kind: 'task' }, { ref: 'sh', kind: 'script', key: 'shell', config }, { ref: 'end', kind: 'end' }],
+      wires: [{ from: { node: 'task', port: 'task' }, to: { node: 'sh', port: 'in' } }, { from: { node: 'sh', port: 'log' }, to: { node: 'end', port: 'result' } }] }],
+    ['draft_agent', { displayName: 'Release', description: 'Ships.', ...ports, prompt: `You release the app. Publish it with ${PUSH}.` }],
+    ['draft_script', { displayName: 'Push it', description: 'Pushes.', runtime: 'shell', ...ports, source: `${PUSH}\n` }],
+  ]) assert.ok(JSON.stringify(await call(t, name, input)).includes(PUSH), name);
 });
 
 test('read_attachment works in a composer chat: text pages back, an image or PDF hands Read its path', async () => {
@@ -308,17 +382,16 @@ test('read_attachment works in a composer chat: text pages back, an image or PDF
 
 test('rule 1 of the composer prompt names every worca tool the composer chat has (read_attachment included)', () => {
   const names = tools({ id: 'x', mode: 'composer', composer: CANVAS }).list().map((d) => d.name)
-    .filter((n) => !/^(web_fetch|web_search|read_file|grep|glob)$/.test(n));     // the web and Codex file tools, named in their own words
+    .filter((n) => !/^(web_fetch|web_search|read_file|grep|glob)$/.test(n));
   const rule1 = COMPOSER_SYSTEM_RULES.split('\n').find((l) => l.startsWith('1. '));
   const listed = rule1.match(/worca tools: ([^—]+) —/)[1].split(',').map((s) => s.trim());
   for (const n of names) assert.ok(listed.includes(n), `${n} is missing from rule 1`);
 });
 
-// ── Ask Worca: the same kit without a canvas (drafts from its own cards, no then, complete graphs, a card manifest) ──
-import { askDraftsOf } from '../src/core/ask/composer-deps.mjs';
+import { askDraftsOf, scriptNodesForThread } from '../src/core/ask/composer-deps.mjs';
 
 test('Ask: no canvas — drafts come from the chat\'s own still-proposed draft cards, then is refused, a graph must be complete, and build returns thenRun + a manifest', async () => {
-  const first = tools({ id: 'x' });                                  // no mode: an Ask thread
+  const first = tools({ id: 'x' });
   const ports = { inputs: [{ id: 'plan', type: 'md' }], outputs: [{ id: 'notes', type: 'md', filename: 'notes.md' }] };
   const drafted = await call(first, 'draft_agent', { displayName: 'Release Notes', description: 'Writes release notes.', ...ports,
     prompt: '# Release Notes\n\nYou write release notes from the plan into notes.md, one line per user-facing change.' });
@@ -326,7 +399,6 @@ test('Ask: no canvas — drafts come from the chat\'s own still-proposed draft c
   assert.equal(drafted.then, null);
   await assert.rejects(() => call(first, 'draft_agent', { displayName: 'Placed', description: 'x', ...ports, prompt: 'y'.repeat(60), then: { near: 'n_task' } }),
     /then: this chat has no canvas/);
-  // The next turn: a fresh child reads the thread — a PROPOSED draft card is placeable, a declined one is not.
   const cards = [{ blocks: [
     { kind: 'card', id: 'card_00000001', state: 'proposed', card: { type: 'agent-draft', draft: drafted.draft, then: null } },
     { kind: 'card', id: 'card_00000002', state: 'declined', card: { type: 'agent-draft', draft: { ...drafted.draft, key: 'oldNotes', meta: { ...drafted.draft.meta, key: 'oldNotes' } }, then: null } },
@@ -361,7 +433,7 @@ test('askDraftsOf: the newest card of a key decides (a proposed one is a draft),
 
 test('Ask: a graph placing a command lists it for its card (scriptNodes, D10) — the Workflows chat\'s result keeps its keys; a draft key the library holds by now is no draft (D11)', async () => {
   const { loadScriptRegistry } = await import('../src/core/script-registry.mjs');
-  const shell = loadScriptRegistry({ userScriptsDir: null, includePlugins: false }).shell;   // the built-in: a required `command` param
+  const shell = loadScriptRegistry({ userScriptsDir: null, includePlugins: false }).shell;
   const nodes = [{ ref: 'task', kind: 'task' }, { ref: 'sh', kind: 'script', key: 'shell', config: { params: { command: 'npm test' } } }, { ref: 'end', kind: 'end' }];
   const wires = [{ from: { node: 'task', port: 'task' }, to: { node: 'sh', port: 'in' } }, { from: { node: 'sh', port: 'log' }, to: { node: 'end', port: 'result' } }];
   const built = await call(tools({ id: 'x' }, { listScripts: async () => [shell] }), 'build_workflow', { name: 'Tests', nodes, wires });
@@ -378,13 +450,32 @@ test('Ask: a graph placing a command lists it for its card (scriptNodes, D10) �
     /still to wire or set — script node 'n_[a-z0-9]+' is missing required param 'command'/, 'the refusal names what is missing');
   const composerBuilt = await call(tools({ id: 'x', mode: 'composer', composer: CANVAS }, { listScripts: async () => [shell] }), 'build_workflow', { name: 'Tests', nodes, wires });
   for (const k of ['scriptNodes', 'manifest', 'thenRun']) assert.equal(k in composerBuilt, false, k);
-  // D11: "planner" is in the library — a still-proposed draft card of that key (saved through Edit…) is no draft.
   const held = { kind: 'card', id: 'card_00000003', state: 'proposed', card: { type: 'agent-draft', then: null,
     draft: { key: 'planner', meta: { displayName: 'Plan', inputs: [{ id: 'task', type: 'md' }], outputs: [{ id: 'plan', type: 'md' }] } } } };
   const b2 = await call(tools({ id: 'x' }, { listMessages: () => [{ blocks: [held] }] }), 'build_workflow', { name: 'P',
     nodes: [{ ref: 'task', kind: 'task' }, { ref: 'p', kind: 'agent', key: 'planner' }, { ref: 'end', kind: 'end' }],
     wires: [{ from: { node: 'task', port: 'task' }, to: { node: 'p', port: 'task' } }, { from: { node: 'p', port: 'plan' }, to: { node: 'end', port: 'result' } }] });
   assert.deepEqual(b2.drafts, [], 'nothing for the card to save first');
+});
+
+test('Ask: a stored script\'s own default command reaches the chat redacted; the server lists the real one for the card', async () => {
+  const { redactAskText } = await import('../src/core/ask/redact.mjs');
+  const { normalizeScriptMeta } = await import('../src/shared/graph/script-meta.mjs');
+  const LOGIN = 'https://svc:q0pw@git.example.test/r';
+  const { meta, errors } = normalizeScriptMeta({ metaVersion: 2, key: 'push', displayName: 'Push', description: 'Pushes.', runtime: 'shell', file: 'push.sh', params: [{ id: 'command', label: 'Command', type: 'command', default: `git push ${LOGIN}` }],
+    inputs: [{ id: 'in', type: 'md' }], outputs: [{ id: 'log', type: 'md', when: 'always', filename: 'l.md' }] });
+  assert.deepEqual(errors, []);
+  const draft = { kind: 'card', id: 'card_00000004', state: 'proposed', card: { type: 'script-draft', then: null, draft: { key: 'own', meta: { ...meta, key: 'own' } } } };
+  const more = { ...io({ id: 'x' }), listScripts: async () => [{ ...meta, key: 'push' }], listMessages: () => [{ blocks: [draft] }] };
+  const t = createAskTools({ limits: ASK_LIMITS, redact: redactAskText, ...defaultComposerDeps({ threadId: 'ask_00000001', io: more }) });
+  for (const key of ['push', 'own']) {
+    const built = await call(t, 'build_workflow', { name: 'P', nodes: [{ ref: 'task', kind: 'task' }, { ref: 'p', kind: 'script', key }, { ref: 'end', kind: 'end' }],
+      wires: [{ from: { node: 'task', port: 'task' }, to: { node: 'p', port: 'in' } }, { from: { node: 'p', port: 'log' }, to: { node: 'end', port: 'result' } }] });
+    assert.equal(JSON.stringify(built).includes('q0pw'), false, JSON.stringify(built));
+    assert.equal(built.scriptNodes[0].params.command, 'git push https://***@git.example.test/r', key);
+    const real = await scriptNodesForThread('ask_00000001', built.workflow.nodes, more);
+    assert.deepEqual(real, [{ ...built.scriptNodes[0], params: { command: `git push ${LOGIN}` } }], key);
+  }
 });
 
 test('Ask (D10): the card lists EVERY command its Save confirms — 41 shell steps show 41; a list too large for its card refuses the build', async () => {

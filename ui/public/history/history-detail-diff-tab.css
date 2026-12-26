@@ -1,4 +1,3 @@
-/* ---------- History detail: Diff tab ---------- */
 .hd-diff{display:grid;grid-template-columns:minmax(280px,340px) 1fr;gap:18px;align-items:start;}
 .hd-diff .diff-add{color:var(--hd-count-add);}
 .hd-diff .diff-del{color:var(--hd-count-del);}
@@ -8,24 +7,14 @@
   padding:15px 18px;border-bottom:1px solid var(--line);font-size:var(--fs-body);}
 .hd-diff-rows{padding:6px;max-height:860px;overflow-y:auto;}
 .hd-diff-counts{font-size:var(--fs-caption);white-space:nowrap;}
-/* Binary count chips carry `.hint`, and `.hint` (style.css:283) is
-   `display:block;margin-top:7px` — inside these flex rows it would sit visibly
-   low. Same reset for the pane head. */
 .hd-diff-counts .hint,.hd-diff-pane-head .hint{display:inline;margin-top:0;}
 .hd-diff-pane-head .hd-diff-path{
   margin:0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
   font-size:12px;font-weight:400;
 }
-/* The file head's right side: the +/- counts, then the open-in-editor icon (diff-open-editor.mjs). */
 .hd-diff-head-end{display:flex;align-items:center;gap:8px;flex:none;}
-/* The live tab's note row: Refresh, then Open in <Editor>. */
 .rd-diff-note-end{display:flex;align-items:center;gap:8px;}
-/* A failed open shows under the pane head, lined up with the head's own padding. */
 .hd-diff-pane > .field-error{padding:0 18px;}
-/* The patch is the tall thing on this screen, so it scrolls INSIDE its pane
-   rather than pushing the whole detail screen down — same cap and mechanism as
-   `.hd-diff-rows` opposite it, which keeps the two panes the same height.
-   Uncapped, a real patch measured 7479px and owned the screen's whole scroll. */
 .hd-diff-body{
   --hd-gutter-width:calc(3ch + 16px);
   padding:12px 0;
@@ -52,12 +41,9 @@
 .hd-dl-n-new{left:var(--hd-gutter-width);}
 .hd-dl-code{min-width:100%;padding:0 18px 0 10px;white-space:pre;}
 .hd-dl-hunk,.hd-diff-note{grid-column:1/-1;padding-inline:18px;}
-/* Placeholder states are display:block bodies that pad 18px themselves. */
 .hd-diff-body.hint .hd-diff-note{padding-inline:0;}
 .hd-dl-hunk{white-space:pre;color:var(--ink-2);background:var(--field);}
 .hd-diff-trunc{padding-top:10px;color:var(--ink-2);}
-/* "N of M lines shown · Show K more lines": a real grid row spanning all three
-   tracks (like the hunk header), never display:contents. */
 .hd-dl-more{grid-column:1/-1;display:flex;align-items:center;gap:12px;padding:8px 18px;user-select:none;
   border-top:1px solid var(--line);color:var(--ink-2);font:400 12px var(--sans);}
 .hd-dl-more-btn{border:none;background:none;color:var(--blue-ink);font:500 var(--fs-meta) var(--sans);

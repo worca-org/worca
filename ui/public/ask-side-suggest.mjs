@@ -1,10 +1,5 @@
-// ui/public/ask-side-suggest.mjs — Ask worca beside the page: the side column's empty state (a new chat) names what
-// to ask about the page on screen. Pure; the copy is Lead call L10's. A suggestion only fills the composer.
-
 const ASK_WORCA = Object.freeze({ heading: 'Ask worca', items: Object.freeze(['What needs me?', "What's ready to ship?"]) });
 const RUN_VIEWS = new Set(['running', 'history-detail']);
-// The table's run rows by the statuses app.js really gives a run: an interrupted or canceled run stopped too, a pausing
-// one waits, a starting one runs.
 const STOPPED = new Set(['stopped', 'error', 'failed', 'interrupted', 'canceled']);
 const WAITING = new Set(['paused', 'waiting', 'pausing']);
 const RUNNING = new Set(['running', 'starting']);
@@ -26,7 +21,6 @@ function runItems(status) {
   return ['What did it change?', 'Is it ready to ship?', 'Start a run after this one'];
 }
 
-/** `{ heading, items }` for a page context; `runStatus` is the run chip's status, `diffPath` the Diff file open. */
 export function sideSuggestions(ctx, { runStatus = '', diffPath = '' } = {}) {
   const c = ctx && typeof ctx === 'object' ? ctx : {};
   if (RUN_VIEWS.has(c.view)) {

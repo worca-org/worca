@@ -1,12 +1,15 @@
-// test/api-usage-limits.test.mjs — GET /api/usage-limits (ui/routes/runs/drain-and-budget.mjs): the stored readings,
-// the usage-limit pause override read from the DB (listUsageLimitPauses) and the `usage-limits-changed` push.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { basename } from 'node:path';
 import { WebSocket } from 'ws';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 const H = 3_600_000;
 let srv, base, wsBase, home, sandboxHome, mod, store, listUsageLimitPauses;
@@ -19,7 +22,7 @@ before(async () => {
   process.env.WORCA_HOME = home;
   process.env.HOME = sandboxHome;
   process.env.USERPROFILE = sandboxHome;
-  process.env.WORCA_MOCK = '1';   // no Gemini poller in this file
+  process.env.WORCA_MOCK = '1';
   _resetForTests();
   store = await import('../src/core/usage-limits.mjs');
   ({ listUsageLimitPauses } = await import('../src/core/artifacts.mjs'));
@@ -32,7 +35,7 @@ before(async () => {
 
 after(async () => {
   if (srv) await new Promise((r) => srv.close(r));
-  mod?.runs?.clear();
+  mod?._testing.ctx.runs?.clear();
   _resetForTests();
   for (const [k, v] of Object.entries(prevEnv)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   await rm(home, { recursive: true, force: true });
@@ -56,17 +59,17 @@ test('GET /api/usage-limits returns the shape; a write broadcasts once, a repeat
   assert.deepEqual(await getAnswer(), { harnesses: [] });
   let presence = 0;
   const onPresence = () => { presence += 1; };
-  mod.app.on('page-sockets-changed', onPresence);   // what the Gemini poller's page gate listens to
+  mod.app.on('page-sockets-changed', onPresence);
   const ws = new WebSocket(wsBase, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
   const frames = [];
-  ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch {} });
   await new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
   try {
     const resetsAt = Date.now() + 2 * H;
     const reading = { observedAt: Date.now(), windows: [{ kind: 'session', pct: 41, resetsAt }, { kind: 'week', pct: 12, resetsAt: resetsAt + H }] };
     assert.equal(store.recordUsageReading('codex', reading), true);
     assert.equal(store.recordUsageReading('codex', reading), false);
-    await getAnswer();   // the frames went out before this answer
+    await getAnswer();
     await new Promise((r) => setTimeout(r, 50));
     assert.equal(frames.filter((f) => f.type === 'usage-limits-changed').length, 1);
     const a = await getAnswer();
@@ -78,6 +81,25 @@ test('GET /api/usage-limits returns the shape; a write broadcasts once, a repeat
   await new Promise((r) => setTimeout(r, 100));
   mod.app.off('page-sockets-changed', onPresence);
   assert.equal(presence, 2, 'a page socket opening and closing each tell the poller');
+});
+
+test('an open page never runs the person\'s agy CLI in mock mode or in a test', async () => {
+  const { register } = await import('../ui/routes/runs/drain-and-budget.mjs');
+  const ran = [];
+  const unpatch = patchFs('execFile', () => (file, args, opts, done) => { ran.push(file); done(Object.assign(new Error('not here'), { code: 'ENOENT' })); },
+    createRequire(import.meta.url)('node:child_process'));
+  const openPage = ({ mock, test: inTest }) => withEnv({ NODE_TEST_CONTEXT: inTest ? 'child' : undefined, WORCA_AGY_BIN: 'agy-stub', WORCA_GEMINI_BIN: undefined, CODEX_HOME: undefined }, () => {
+    const app = Object.assign(new EventEmitter(), { get() {}, post() {} });
+    register(app, { serverMockMode: () => mock, sockets: new Set([{}]), emitChanged() {} });
+    app.emit('page-sockets-changed');
+    app.emit('draining');
+    return ran.splice(0).map((file) => basename(file));
+  });
+  try {
+    assert.deepEqual(await openPage({ mock: false, test: false }), ['agy-stub'], 'a real server asks for the limits');
+    assert.deepEqual(await openPage({ mock: true, test: false }), []);
+    assert.deepEqual(await openPage({ mock: false, test: true }), []);
+  } finally { unpatch(); }
 });
 
 test('a paused usage_limit row shows Session 100% until its reset', async () => {

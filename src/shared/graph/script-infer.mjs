@@ -1,26 +1,15 @@
-// src/shared/graph/script-infer.mjs
-// The interface a script DECLARES BY READING IT (script-wizard plan S3–S7): the
-// port and param ids a program mentions, a proposed type for each, a default
-// where the code spells one, and whether it returns a verdict. Pure — the page
-// runs it on every keystroke, the tests feed it strings. The sidecar on disk
-// stays the source of truth: mergeInterface layers the saved sidecar and the
-// user's chip overrides OVER the proposal, and interfaceToMeta turns the rows
-// back into the sidecar shape script-meta.mjs validates.
 import { PORT_ID_RE } from './constants.mjs';
 
 export const PORT_TYPES = Object.freeze(['md', 'json', 'void']);
 export const WHEN_CYCLE = Object.freeze(['always', 'clean', 'blocking']);
 export const WHEN_LABEL = Object.freeze({ always: 'always', clean: 'on pass', blocking: 'on fail' });
 export const INPUT_MODES = Object.freeze(['optional', 'required', 'loop']);
-/** The param types a chip may cycle through. `enum` and `code` need the sidecar (options, language). */
 export const CHIP_PARAM_TYPES = Object.freeze(['string', 'number', 'boolean', 'command']);
 export const FIXED_PARAM_TYPES = Object.freeze(['enum', 'code']);
-/** Characters read after a token for its type and default. */
 export const INFER_WINDOW = 240;
 
 const KEY_MAX = 64;
 
-/** 'Run tests' -> 'runTests'. Lower camel, a letter first, SCRIPT_KEY_RE-sized. */
 export function keyFromName(name) {
   const words = String(name || '').replace(/[^A-Za-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
   if (!words.length) return '';
@@ -29,24 +18,16 @@ export function keyFromName(name) {
   return out.slice(0, KEY_MAX);
 }
 
-/** The runner's env naming (script-runner.mjs): `planMd` <-> `PLAN_MD`. A digit after an
- *  underscore joins bare (`OUT_2` -> `out2`): PORT_ID_RE admits no underscore. */
 export const upperSnake = (id) => String(id).replace(/([a-z0-9])([A-Z])/g, '$1_$2').toUpperCase();
 export const lowerCamel = (env) => String(env).toLowerCase().replace(/_+([a-z0-9])/g, (_, c) => c.toUpperCase());
 
-/** Comments are not reads. Crude on purpose (no string parser): a `//` after a colon is a
- *  URL, a `#` after a quote, a `$` or a `{` is text or `${#V}`. */
 export function stripComments(source, runtime) {
   const s = String(source || '');
   if (runtime === 'node') return s.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:'"`\\])\/\/[^\n]*/g, '$1');
   return s.replace(/(^|[^'"\\${])#[^\n]*/g, '$1');
 }
 
-// `inputs.x` · `inputs?.x` · `inputs['x']` · `inputs["x"]` · `inputs.get('x')` — and the same
-// three shapes behind `api.` (the `\b` before the word admits the dot). The destructuring
-// header `{ inputs, outputs, params }` has no accessor after the word, so it is not a read.
 const idRe = (word) => new RegExp(`\\b${word}\\.get\\(\\s*(?<q1>['"])(?<a>[A-Za-z_]\\w*)\\k<q1>|\\b${word}(?:\\?\\.|\\.)(?<b>[A-Za-z_]\\w*)|\\b${word}\\s*\\[\\s*(?<q2>['"])(?<c>[A-Za-z_]\\w*)\\k<q2>\\s*\\]`, 'g');
-// `$WORCA_IN_X` · `${WORCA_IN_X}` · `${WORCA_PARAM_X:-default}` · `%WORCA_IN_X%` (cmd.exe).
 const envRe = (prefix) => new RegExp(`(?:\\$\\{?|%)WORCA_${prefix}_(?<a>[A-Z][A-Z0-9_]*)`, 'g');
 
 function scan(text, re, map = (x) => x) {
@@ -58,14 +39,6 @@ function scan(text, re, map = (x) => x) {
   return out;
 }
 
-/**
- * The FIRST read of `<word>.<id>` (any of the three accessor shapes, behind `api.` or not;
- * the env var for shell): 24 characters before it — with a trailing `api.` cut off, so
- * `int(api.params.limit` still ends in `int(` — and the rest of its STATEMENT after it
- * (to the next `;` or blank line for node, the end of the line otherwise, at most
- * INFER_WINDOW characters). The window stops at the statement so the JSON write on
- * the NEXT line can never colour this port json.
- */
 function readSite(text, word, id, runtime) {
   const re = runtime === 'shell'
     ? new RegExp(`(?:\\$\\{?|%)WORCA_${word}_${upperSnake(id)}\\b`)
@@ -81,13 +54,11 @@ function readSite(text, word, id, runtime) {
   };
 }
 
-/** `json` when the write in the token's statement is JSON, else `md`. A chip overrides it. */
 function outputType(text, id, runtime) {
   const { after } = readSite(text, runtime === 'shell' ? 'OUT' : 'outputs', id, runtime);
   return /JSON\.stringify|json\.dumps?\s*\(|\bjq\b|\.json\b/.test(after) ? 'json' : 'md';
 }
 
-/** Type from the read site, default from the fallback spelled beside it (S7). */
 function paramInfo(text, id, runtime) {
   const { before, after } = readSite(text, runtime === 'shell' ? 'PARAM' : 'params', id, runtime);
   let type = 'string';
@@ -111,7 +82,6 @@ function paramInfo(text, id, runtime) {
   return out;
 }
 
-/** The proposal (S3): ids in code order, a type and a default each, the verdict. */
 export function inferInterface(source, runtime) {
   const text = stripComments(source, runtime);
   let ins; let outs; let prm; let verdict;
@@ -124,8 +94,6 @@ export function inferInterface(source, runtime) {
     ins = scan(text, idRe('inputs'));
     outs = scan(text, idRe('outputs'));
     prm = scan(text, idRe('params'));
-    // `verdict:` in a return / a dict, `verdictPath`, `verdict =`, or the SHORTHAND `return { summary, verdict }`
-    // (`{ ...base, verdict }`): a verdict a helper built is still returned.
     verdict = /(['"]?)\bverdict\1\s*:|\bverdictPath\b|\bverdict\s*=[^=]|\breturn\s*\{[^;]{0,240}?\bverdict\s*[,}]/.test(text);
   }
   return {
@@ -147,7 +115,6 @@ const paramRows = (meta) => ((meta && Array.isArray(meta.params)) ? meta.params 
   return row;
 });
 
-/** The sidecar as rows. A `ports: "config"` script has no port rows here (S8). */
 export function savedRows(meta) {
   if (!meta || meta.ports === 'config') return { inputs: [], outputs: [], params: paramRows(meta) };
   return {
@@ -159,7 +126,6 @@ export function savedRows(meta) {
   };
 }
 
-/** An untouched attribute follows the code: `auto` remembers what inference last said. */
 function follow(prev, inf, fields) {
   const next = { ...prev };
   for (const f of fields) if (prev.auto && Object.is(prev[f], prev.auto[f])) next[f] = inf[f];
@@ -167,11 +133,6 @@ function follow(prev, inf, fields) {
   return next;
 }
 
-/**
- * The rows the panel shows (S3): code ids first, in code order, then the saved
- * ids the code no longer mentions (`inCode: false`) unless removed. Attributes:
- * the previous row (the user's chips) ⊕ the saved sidecar ⊕ inference.
- */
 export function mergeInterface({ inferred, saved = null, rows = null, removed = new Set() } = {}) {
   const inf = inferred || { inputs: [], outputs: [], params: [] };
   const prev = rows || { inputs: [], outputs: [], params: [] };
@@ -208,7 +169,6 @@ export function cycleValue(list, current) {
   return list[(i + 1) % list.length];
 }
 
-/** A default in its declared type — readParams refuses `"40"` on a number param. */
 export function typedDefault(type, raw) {
   if (raw === undefined || raw === null) return undefined;
   if (typeof raw === 'number' && type === 'number') return Number.isFinite(raw) ? raw : undefined;
@@ -220,11 +180,6 @@ export function typedDefault(type, raw) {
   return s;
 }
 
-/**
- * Rows -> the sidecar's port and param objects (S4, S5, S6, S7). `verdict` is
- * what the code declares (node/python) or `$WORCA_VERDICT`; `routing` is the
- * shell toggle. Filenames are minted from the key unless the row carries one.
- */
 export function interfaceToMeta(rows, { key = '', runtime = 'node', verdict = false, routing = false, verdictFilename = '' } = {}) {
   const k = key || 'script';
   const r = rows || { inputs: [], outputs: [], params: [] };

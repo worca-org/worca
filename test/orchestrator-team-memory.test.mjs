@@ -1,8 +1,3 @@
-// test/orchestrator-team-memory.test.mjs — team memory (phase 1a) through a real mock run: an opted-in project's team
-// notes load from the rules copy's team/ folder (a same-named local note shadows one), the pointer block says how to
-// change one. A local run writes the store directly: a project note it stores is queued for the team, one it empties is
-// queued as a removal (D2), and no later agent of the run loads either (I2); a defragment run and an opted-out project
-// mount no team folder.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, existsSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
@@ -47,7 +42,6 @@ after(() => {
 });
 const NOW = '2026-10-16T10:00:00.000Z';
 const note = (description, body) => `---\nname: x\ndescription: ${description}\n---\n${body}\n`;
-/** A teammate's notes on the branch, written with plain git. */
 function pushTeamNotes(bare, notes) {
   const w = mkdtempSync(join(root, 'mate-'));
   git(w, 'init', '-q', '-b', 'main'); git(w, 'config', 'user.name', 'mate'); git(w, 'config', 'user.email', 'mate@t');
@@ -157,8 +151,6 @@ test('a defragment run mounts no team folder, shares its merge and removes the n
   assert.equal((await run.run()).status, 'done');
   assert.equal(offTeam, false);
   assert.equal(existsSync(join(teamMemoryRoot(), 'projects', off.key)), false, 'off: no team-memory state on this machine');
-  // Not `for-each-ref refs/remotes/origin/worca-memory`: the post-run base check (`_checkBaseAfterRun` → a plain
-  // `git fetch origin`) fetches every branch of origin, the team branch included — that is the harness, not team memory.
   assert.doesNotMatch(git(off.dir, 'worktree', 'list'), /team-memory/, 'off: no team worktree was added');
 });
 
@@ -179,14 +171,13 @@ test('the run log names a removal from the team as one: an agent emptying a shar
     await writeFile(join(ctx.memoryMount, 'project', 'gone-trap.md'), note('Read before a release', 'Tag first.').replace('name: x', 'name: gone-trap'));
   });
   assert.ok(first.some((l) => /team memory: sharing ci-trap\.md, gone-trap\.md/.test(l)), first.join('\n'));
-  // A teammate removes gone-trap; this machine's unedited tracked copy follows that at the next run start.
   const w = join(root, 'mate-rm');
   git(root, 'clone', '-q', '-b', TEAM_MEMORY_BRANCH, bare, w); git(w, 'config', 'user.name', 'mate'); git(w, 'config', 'user.email', 'mate@t');
   git(w, 'rm', '-q', `${TEAM_NOTES_REL}/gone-trap.md`); git(w, 'commit', '-qm', 'memory: remove gone-trap'); git(w, 'push', '-q', 'origin', TEAM_MEMORY_BRANCH);
   rmSync(w, { recursive: true, force: true });
   const snap = join(teamMemoryRoot(), 'projects', key, 'team.json');
   writeFileSync(snap, JSON.stringify({ ...JSON.parse(readFileSync(snap, 'utf8')), fetchedAt: new Date(Date.now() - 10 * 60_000).toISOString() }));
-  const second = await run((ctx) => writeFile(join(ctx.memoryMount, 'project', 'ci-trap.md'), ''));   // emptied = deleted (B19)
+  const second = await run((ctx) => writeFile(join(ctx.memoryMount, 'project', 'ci-trap.md'), ''));
   assert.ok(second.some((l) => /team memory: removing ci-trap\.md from the team/.test(l)), second.join('\n'));
   assert.ok(!second.some((l) => /team memory: sharing/.test(l)), `a removal is never logged as sharing:\n${second.join('\n')}`);
   assert.ok(second.some((l) => /removed gone-trap\.md here too: a teammate deleted it from the team/.test(l)), second.join('\n'));
@@ -195,7 +186,6 @@ test('the run log names a removal from the team as one: an agent emptying a shar
   assert.equal(await readMemory(memoryRoot(), projectScope(key), 'ci-trap'), null, 'the run\'s deletion is applied here');
 });
 
-// I8: a run in a sandbox (the fake E2B) proposes. Nothing it writes reaches the store, so nothing reaches the team.
 test('a run in a sandbox queues nothing for the team: a new project note and the emptying of a shared one wait as proposals, the store and the team branch keep what they had', { skip, timeout: 180000 }, async () => {
   const { bare, dir, key } = await project('sandboxed');
   await writeMemory(memoryRoot(), projectScope(key), 'ci-trap', note('Read when CI is red', 'Pin TZ=UTC.').replace('name: x', 'name: ci-trap'), { source: 'user', now: NOW });
@@ -214,7 +204,7 @@ test('a run in a sandbox queues nothing for the team: a new project note and the
       if (ctx.node.key === 'implementer' && !done) {
         done = true;
         await writeFile(join(ctx.memoryMount, 'project', 'new-trap.md'), note('Read before a release', 'Tag first.').replace('name: x', 'name: new-trap'));
-        await writeFile(join(ctx.memoryMount, 'project', 'ci-trap.md'), '');   // emptied = deleted (B19)
+        await writeFile(join(ctx.memoryMount, 'project', 'ci-trap.md'), '');
       }
       return runAgentExecution(ctx);
     } } });
@@ -246,10 +236,10 @@ test('a run never takes a note\'s team: line from its writable copy: a copy a te
   const orch = createOrchestrator({ projectDir: dir, workflowId: 'wf_quick-fix', prompt: 'demo', claude: { mock: true }, auto: true, runners: { producer: async (ctx) => {
     if (ctx.node.key === 'implementer' && !done) {
       done = true;
-      await deleteTeamNote(key, 'kept-note', { flush: false });                     // `worca memory team rm` while the run is live…
-      assert.equal((await flushTeamMemory(key, { projectDir: dir })).ok, true);     // …and it lands
+      await deleteTeamNote(key, 'kept-note', { flush: false });
+      assert.equal((await flushTeamMemory(key, { projectDir: dir })).ok, true);
       const p = join(ctx.memoryMount, 'project', 'kept-note.md');
-      await writeFile(p, `${await readFile(p, 'utf8')}\n`);                          // the agent rewrites the note, content unchanged
+      await writeFile(p, `${await readFile(p, 'utf8')}\n`);
     }
     return runAgentExecution(ctx);
   } } });
@@ -277,14 +267,13 @@ test('a shared note edited in one node can be deleted in a later one: the later 
     } else if (ctx.node.key === 'reviewer' && !did2) {
       did2 = true;
       reviewerSaw = await readFile(p, 'utf8');
-      await writeFile(p, '');   // emptied = deleted (B19)
+      await writeFile(p, '');
     }
     return runAgentExecution(ctx);
   };
   const orch = createOrchestrator({ projectDir: dir, workflowId: 'wf_quick-fix', prompt: 'demo', claude: { mock: true }, auto: true, runners: { producer: hook, verifier: hook } });
   assert.equal((await orch.run()).status, 'done');
   assert.ok(did2, 'the reviewer node ran');
-  // D3: the writable copy keeps what the run wrote (the sync may rewrite the team: line, so not the exact bytes).
   assert.ok(reviewerSaw.includes('LANG=C'), `the reviewer's writable copy holds the implementer's edit: ${reviewerSaw}`);
   await drainTeamMemoryFlushes();
   assert.equal(await readMemory(memoryRoot(), projectScope(key), 'ci-trap'), null, 'the run\'s deletion is applied');

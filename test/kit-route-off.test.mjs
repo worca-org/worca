@@ -1,5 +1,3 @@
-// test/kit-route-off.test.mjs — with WORCA_KIT unset the server answers /kit like any route it does not know, and
-// `?jig=1` changes nothing. The variable is read once at start, so this file owns the "off" half (kit-route-on owns "on").
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -48,7 +46,7 @@ test('kit off: HEAD and POST answer like an unknown route', async () => {
   const post = await get('/kit/jig.mjs', 'POST');
   const other = await get('/no-such-route', 'POST');
   assert.equal(post.status, other.status);
-  assert.equal(post.body.replace('/kit/jig.mjs', '/x'), other.body.replace('/no-such-route', '/x'));   // a 404 names its path
+  assert.equal(post.body.replace('/kit/jig.mjs', '/x'), other.body.replace('/no-such-route', '/x'));
 });
 
 test('kit off: /?jig=1 is the shell, with no jig tag', async () => {

@@ -1,8 +1,3 @@
-// test/broker-ui.test.mjs
-// The key page in multi mode (plans/credential-broker-design.html §7.1, §8.2): the
-// broker verifies the Access token itself, keys are verified before they are stored
-// and never read back, each person sees only their own rows, and a state-changing
-// request must come from the key page (Origin + CSRF).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -105,8 +100,21 @@ test('a good key is stored encrypted, shown only as its last 4 characters, and n
   const slot = me.slots.find((s) => s.id === 'anthropic');
   assert.equal(slot.state, 'set');
   assert.ok(!JSON.stringify(me).includes(GOOD_KEY));
-  // Test re-verifies the stored key.
   assert.equal((await call('POST', '/api/slots/anthropic/test')).status, 200);
+});
+
+test('a provider answer that repeats the refused key shows it neither on the key page nor in the store', async () => {
+  const { call } = await session('eve@acme.dev');
+  assert.equal((await call('PUT', '/api/slots/anthropic', { secret: GOOD_KEY })).status, 200);
+  up.set({ mode: 'echo-key' });
+  try {
+    for (const [method, path, body] of [['PUT', '/api/slots/anthropic', { secret: GOOD_KEY }], ['POST', '/api/slots/anthropic/test']]) {
+      const res = await call(method, path, body);
+      assert.equal(res.status, 422);
+      assert.match((await res.json()).error, /Incorrect API key provided: \[removed by worca broker\]/);
+    }
+  } finally { up.set({ mode: 'ok' }); }
+  assert.match(store.getCredential('eve@acme.dev', 'anthropic').verify_error, /provided: \[removed by worca broker\]/);
 });
 
 test('each person sees and changes only their own credentials', async () => {

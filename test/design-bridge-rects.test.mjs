@@ -106,8 +106,6 @@ test('M5: rects report each of 40 side-by-side sections, and a layout change in 
   assert.ok(b.observed.has(b.doc.querySelector('[data-section="s0"]')));
 });
 
-// Beyond the plan's cases: the rules above that its rows leave unpinned. P4 Task 16 adds `tail.box`,
-// so these read `tail.rect` and `tail.tag` one by one.
 test('rect values round to 0.1, never read -0, and an infinite one reads 0', () => {
   const b = bootBridge({ html: SLOT_HERO });
   b.send('section', { id: 'hero', rev: 1, final: false, html: '<section data-r="1.04,-0.04,2.06,Infinity">a</section>' });
@@ -209,7 +207,6 @@ test('rects list each id once, from its outermost root, valid ids only', () => {
   b.send('hello', { mode: 'build', kind: 'web' });
   b.clock.frame();
   assert.deepEqual(b.of('rects').at(-1).sections, [{ id: 'a', rect: [0, 1, 1, 1] }, { id: 'c', rect: [0, 2, 1, 1] }]);
-  // Parts sharing a plain parent inside a root are its markup: neither is a section in rects or the hello seed.
   const p = bootBridge({ html: '<!doctype html><html><head></head><body><section data-section="hero"><div><b data-section="x">1</b><b data-section="y">2</b></div></section></body></html>' });
   p.send('hello', { mode: 'build', kind: 'web' });
   p.clock.frame();
@@ -217,8 +214,6 @@ test('rects list each id once, from its outermost root, valid ids only', () => {
 });
 
 test('finding roots and slots is linear in the doc: a deep chain of roots, and roots deep in plain markup, cost no query per element', () => {
-  // A chain of nested roots around a planned section (each wraps it, so none is a root), and marked elements at the
-  // bottom of a deep chain of plain ones. Counted: every query, closest and parentElement read the bridge can make.
   const depth = 200;
   const chain = '<div data-section="w">'.repeat(depth) + '<i data-section="hero"></i>' + '</div>'.repeat(depth);
   const plain = '<div>'.repeat(depth) + Array.from({ length: depth }, (_, i) => `<b data-section="p${i}"></b>`).join('') + '</div>'.repeat(depth);

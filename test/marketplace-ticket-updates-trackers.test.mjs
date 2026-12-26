@@ -1,7 +1,3 @@
-// test/marketplace-ticket-updates-trackers.test.mjs — PR 1's Ticket updates section, unchanged, for azure-boards-source and
-// github-source (plans/ticket-updates-pr2-plan.md decision 5): a single-profile source, owner/repo keys in the statuses URL, a
-// carried-over yes/no setting, and a select-type old field that gives way to "Moved to Ticket updates.". No UI code changes in
-// PR 2: a failure here means the section needs a change, which needs an approved mock first.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
@@ -55,7 +51,6 @@ test('azure-boards-source: closeOnComplete yes is carried over as Any Done statu
   assert.equal(tu.dirty(), false, '§10 B: carried over is not a change');
 });
 
-// ---- inside the manage sheet: the old select field ----
 const GCONFIG = { sources: [{ id: 'github', multiProfile: false, profile: null, profiles: [],
   schema: [{ key: 'token', type: 'text', label: 'GitHub token', secret: true, required: false, default: null, help: null, options: [] },
     { key: 'closeOnComplete', type: 'select', label: 'Close issue on completion', secret: false, required: false, default: 'no',

@@ -1,19 +1,15 @@
-// ui/public/runs-view-menu.mjs — the Runs list's one View menu (runs redesign §3.1): Show (with counts), Group by
-// (segmented), Started by (shared deployments) and Select. Pure: items for workflows/menu.mjs openMenu, the chip text, and the
-// per-browser record. app.js opens the menu and repaints.
 import { normaliseLabels } from '../../src/shared/run-labels.mjs';
 import { parseTag, formatTag } from '../../src/shared/run-tags.mjs';
+import { doneStatusWord } from '../../src/shared/ship-words.mjs';
 import { keyGlyph } from './list-keys.mjs';
 import { DATE_GROUP_TITLE } from './runs-list.mjs';
 
 export const VIEW_KEY = 'worca-cc.runs.view';
 export const DEFAULT_VIEW = Object.freeze({ show: 'all', groupBy: 'none', person: '', labels: Object.freeze([]), tags: Object.freeze([]) });
-const SHOW = [['all', 'All'], ['needs', 'Needs you'], ['running', 'Running'], ['waiting', 'Waiting'], ['finished', 'Finished'], ['ready', 'Ready to ship'], ['archived', 'Archived']];
-// The Chats column's order and Date title (chats-list.mjs CHATS_GROUP, less Topic).
+const SHOW = [['all', 'All'], ['needs', 'Needs you'], ['running', 'Running'], ['waiting', 'Waiting'], ['finished', 'Finished'], ['ready', doneStatusWord('ready')], ['archived', 'Archived']];
 const GROUP = [['date', 'Date', DATE_GROUP_TITLE], ['project', 'Project'], ['none', 'None']];
 const OLD_SHOW = { all: 'all', live: 'running', finished: 'finished', needs: 'needs', archived: 'archived' };
 
-/** The filter's tag entries: a bare key (any value) or key:value, normalised, de-duplicated, at most 20. */
 function cleanTags(list) {
   const out = [];
   for (const raw of Array.isArray(list) ? list : []) {
@@ -51,13 +47,11 @@ export function loadRunsView(storage) {
 }
 
 export function saveRunsView(storage, v) {
-  try { storage.setItem(VIEW_KEY, JSON.stringify(clean(v))); } catch { /* private mode: the view lasts the session */ }
+  try { storage.setItem(VIEW_KEY, JSON.stringify(clean(v))); } catch {}
 }
 
 const isUnfiltered = (v) => v.show === 'all' && !v.person && !(v.labels || []).length && !(v.tags || []).length;
 
-/** '' while nothing is filtered, else the filter's parts and "N of M runs". Grouping (by project, by date) only arranges
- *  the list and its section heads already say it, so it draws no chip. */
 export function viewChip(v, { shown, total, personName = '' }) {
   if (isUnfiltered(v)) return '';
   const parts = [];
@@ -67,20 +61,15 @@ export function viewChip(v, { shown, total, personName = '' }) {
   return parts.join(' · ');
 }
 
-/** A segmented View row (openMenu `{ segmented }`): one option per [id, label, title?] tuple. */
 const segment = (label, value, opts, onSelect) => ({ segmented: true, label, value,
   options: opts.map(([id, l, title]) => ({ id, label: l, ...(title ? { title } : {}) })), onSelect });
 
-/** Items for openMenu. `onPick(patch)` gets {show} | {sort} | {groupBy} | {person} | {select: true} | {shortcuts: true}.
- *  Show is radio rows with counts; `sortOpts` (the Chats column) adds a segmented Sort by; Group by is segmented. A sort or
- *  group option's third entry is its segment title. `mac` picks the Select hint's glyph (⌘ or Ctrl). */
 export function viewMenuItems(v, counts, { people = [], onPick, showOpts = SHOW, sortOpts = null, groupOpts = GROUP, extraSegments = [], mac = false, onTags = null }) {
   const n = (x) => (x == null ? '' : String(x));
   const items = [{ header: 'Show' }];
   for (const [id, label] of showOpts) items.push({ label, hint: n(counts[id]), checked: v.show === id, onSelect: () => onPick({ show: id }) });
   if (sortOpts) items.push(segment('Sort by', v.sort, sortOpts, (id) => onPick({ sort: id })));
   items.push(segment('Group by', v.groupBy, groupOpts, (id) => onPick({ groupBy: id })));
-  // `extraSegments` (the Chats column's Runs): more segmented rows, each `{ label, key, opts }` picking `{ [key]: id }`.
   for (const x of extraSegments) items.push(segment(x.label, v[x.key], x.opts, (id) => onPick({ [x.key]: id })));
   if (people.length) {
     items.push({ header: 'Started by' }, { label: 'Everyone', checked: !v.person, onSelect: () => onPick({ person: '' }) });

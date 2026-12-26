@@ -1,4 +1,3 @@
-// A detached run's temp files live in <runRoot>/scratch, which never outlives the run, even when the root is retained.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';
@@ -38,12 +37,8 @@ test('Playwright keeps its sockets out of a deep scratch folder: the server\'s t
   assert.equal(playwrightSocketsDir({}), perUser);
   assert.equal(playwrightSocketsDir({ PWTEST_SOCKETS_DIR: '/s' }), '/s');
   assert.equal(playwrightSocketsDir({ PWTEST_SOCKETS_DIR: '' }), perUser);
-  // A socket path may be 103 bytes: <dir>/<domain>/<16 hex>.sock fits with room for Playwright's domain name.
-  // Measured from the machine's own temp dir, which is the server's: the suite's (tools/test.mjs suiteTmp) is one
-  // folder deeper, and under macOS's /var/folders/... that folder alone takes the path past the limit.
   const serverTmp = /^worca-cc-test-tmp-\d+-/.test(basename(tmpdir())) ? dirname(tmpdir()) : tmpdir();
   assert.ok(Buffer.byteLength(join(serverTmp, basename(perUser), 'mcp-domain', '0123456789abcdef.sock')) <= 103);
-  // It reaches the server through the run env and, for a registry copy, through the launcher's keep-list.
   assert.equal(cleanRunEnv({ PWTEST_SOCKETS_DIR: '/s' }).PWTEST_SOCKETS_DIR, '/s');
   assert.ok(keepListNames({ PWTEST_SOCKETS_DIR: '/s' }, 'linux').includes('PWTEST_SOCKETS_DIR'));
 });

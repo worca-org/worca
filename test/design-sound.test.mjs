@@ -1,20 +1,18 @@
-// test/design-sound.test.mjs — Design sound (P2 Task B3): src/core/design/sound.mjs. The manifest in
-// `work/assets/sound/` is an agent's to write, so it is read as untrusted; a scene grows to fit its voice; and the sound
-// stage's work: clips made or reused, the music, every dollar booked, a stop or a refusal in the middle of it.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, constants as fsc, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { SoundError, silentWav } from '../src/core/sound.mjs';
 import { estimateWords } from '../src/core/elevenlabs.mjs';
 import { musicPrompt, musicUsd, SOUND_LIMITS, voiceUsd } from '../src/shared/sound-services.mjs';
 import { designDir, designWorkDir } from '../src/core/design/paths.mjs';
 import { fitDurations, makeSound, readSoundManifest, removeSound, sentenceCues, soundTracks } from '../src/core/design/sound.mjs';
 import { newDesign, useDesignEnv } from './helpers/design-fixture.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useDesignEnv(after);
-/** Every outside folder a test makes (mkdtempSync), removed by its exact path: never a glob, never tmpdir() itself. */
 const made = [];
 after(() => {
   for (const p of made) rmSync(p, { recursive: true, force: true });
@@ -22,7 +20,6 @@ after(() => {
 
 const ON_CALM = { on: true, voice: { id: 'mock-voice-1', name: 'Ana' }, music: { kind: 'calm' } };
 
-/** A new video plan of `[id, duration, say?]` scenes. */
 function videoPlan(pairs) {
   return {
     v: 1, kind: 'video', title: 'T', canvas: { w: 1920, h: 1080, fps: 60 }, notes: '',
@@ -31,7 +28,6 @@ function videoPlan(pairs) {
     })),
   };
 }
-/** A new plan whose scene `id` says `say`; `undefined` takes its words away. */
 function withSay(plan, id, say) {
   return {
     ...plan,
@@ -42,14 +38,12 @@ function withSay(plan, id, say) {
     }),
   };
 }
-/** A new plan whose scene `id` lasts `s` seconds. */
 function withDuration(plan, id, s) {
   return { ...plan, sections: plan.sections.map((x) => (x.id === id ? { ...x, duration: s } : x)) };
 }
 const PLAN = videoPlan([['open', 4, 'Meet worca. It plans.'], ['mid', 6], ['close', 3, 'Try it today.']]);
 
 const abortError = () => new DOMException('This operation was aborted', 'AbortError');
-/** P1's `speak`, stubbed: records each call, then answers a silent clip whose length `speak.seconds` may set. */
 async function speak({ text, previousText, nextText, signal }) {
   speak.calls.push({ text, previousText, nextText });
   speak.onCall?.(speak.calls.length);
@@ -61,12 +55,10 @@ async function speak({ text, previousText, nextText, signal }) {
     chars: text.length, costUsd: voiceUsd(text.length), model: 'elevenlabs/eleven_multilingual_v2',
   };
 }
-/** P1's `compose`, stubbed: a silent track of the asked length. */
 async function compose({ prompt, seconds }) {
   compose.calls.push({ prompt, seconds });
   return { bytes: silentWav(seconds), ext: 'wav', seconds, costUsd: musicUsd(seconds), model: 'elevenlabs/music_v2_5' };
 }
-/** The round's booking, stubbed: `book.onCall` may pause the round, as a booking that reaches a limit does. */
 function book(usd, model) {
   book.calls.push([usd, model]);
   book.onCall?.();
@@ -98,7 +90,7 @@ test('fitDurations grows only what needs it and drops what cannot fit', () => {
   assert.deepEqual(out.grown, [{ id: 'a', from: 3, to: 5.7 }]);
   assert.deepEqual(out.dropped, ['c']);
   assert.equal(plan.sections[0].duration, 3);
-  assert.deepEqual(fitDurations(videoPlan([['x', 3]]), new Map([['x', { seconds: 2.2 }]])).grown, []);       // 3.0000000000000004 is 3
+  assert.deepEqual(fitDurations(videoPlan([['x', 3]]), new Map([['x', { seconds: 2.2 }]])).grown, []);
 });
 test('sentenceCues starts a cue at each sentence', () => {
   const words = [{ w: 'Meet', t0: 0.05, t1: 0.3 }, { w: 'worca.', t0: 0.3, t1: 0.8 }, { w: 'It', t0: 1.1, t1: 1.2 }, { w: 'plans.', t0: 1.2, t1: 1.7 }];
@@ -133,10 +125,10 @@ test('a second run makes nothing; changed words make one clip; a new voice makes
   await run({ sound: { ...ON_CALM, voice: { id: 'mock-voice-2', name: 'Ben' } }, plan: first.plan });
   assert.equal(speak.calls.length, 2);
   reset();
-  await run({ sound: ON_CALM, plan: withDuration(first.plan, 'mid', 9) });              // the film is 3 s longer than the track
+  await run({ sound: ON_CALM, plan: withDuration(first.plan, 'mid', 9) });
   assert.equal(compose.calls.length, 1);
   reset();
-  await run({ sound: ON_CALM, plan: withDuration(first.plan, 'mid', 5) });              // shorter: the track is kept
+  await run({ sound: ON_CALM, plan: withDuration(first.plan, 'mid', 5) });
   assert.equal(compose.calls.length, 0);
 });
 test('words removed, music set to none, sound removed', async () => {
@@ -150,7 +142,7 @@ test('words removed, music set to none, sound removed', async () => {
 });
 test('an abort keeps what was made and books nothing for what was cut', async () => {
   const ctl = new AbortController();
-  speak.onCall = (n) => { if (n === 2) ctl.abort(); };                                  // the stub rejects AbortError once aborted
+  speak.onCall = (n) => { if (n === 2) ctl.abort(); };
   await assert.rejects(run({ sound: ON_CALM, signal: ctl.signal, atOnce: 1 }), { name: 'AbortError' });
   assert.deepEqual(readSoundManifest(workDir).clips.map((c) => c.id), ['open']);
   assert.equal(book.calls.length, 1);
@@ -160,11 +152,43 @@ test('an abort keeps what was made and books nothing for what was cut', async ()
 });
 test('a booking that pauses the round still keeps the clip it paid for', async () => {
   const ctl = new AbortController();
-  book.onCall = () => ctl.abort();                                                      // the cap closed on this booking
+  book.onCall = () => ctl.abort();
   await assert.rejects(run({ sound: ON_CALM, signal: ctl.signal, atOnce: 1 }), { name: 'AbortError' });
   assert.deepEqual([speak.calls.length, book.calls.length], [1, 1]);
   assert.deepEqual(readSoundManifest(workDir).clips.map((c) => c.id), ['open']);
   assert.equal(existsSync(join(workDir, 'assets/sound/voice-open.wav')), true);
+});
+test('a stop waits for the clip in the making: it is booked, saved and listed before the round ends', async () => {
+  const ctl = new AbortController();
+  let finish;
+  const making = new Promise((r) => { finish = r; });
+  let ended = false;
+  const round = run({ signal: ctl.signal, speak: async ({ signal, ...o }) => {
+    if (o.text === 'Try it today.') { ctl.abort(); throw abortError(); }
+    await making;
+    return speak(o);
+  } }).finally(() => { ended = true; });
+  const stopped = assert.rejects(round, { name: 'AbortError' });
+  await new Promise((r) => { setImmediate(r); });
+  assert.deepEqual([ctl.signal.aborted, ended], [true, false]);
+  finish();
+  await stopped;
+  assert.deepEqual([book.calls.length, soundTracks(workDir, PLAN).clips.map((c) => c.id)], [1, ['open']]);
+});
+test('a clip is listed even when its old file of the other type cannot be removed', async () => {
+  const old = join(workDir, 'assets/sound/voice-open.mp3');
+  mkdirSync(join(workDir, 'assets/sound'), { recursive: true });
+  writeFileSync(old, 'x');
+  const held = (orig) => (p, ...a) => {
+    if (basename(String(p)) === 'voice-open.mp3') throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+    return orig(p, ...a);
+  };
+  const undo = [patchFs('rmSync', held), patchFs('renameSync', held)];
+  try {
+    const [r, lines] = await warned(() => run());
+    assert.deepEqual([r.failed, lines.length], [[], 1], lines.join('\n'));
+  } finally { for (const u of undo) u(); }
+  assert.deepEqual([existsSync(old), readSoundManifest(workDir).clips.map((c) => c.file)], [true, ['voice-open.wav', 'voice-close.wav']]);
 });
 test('changed words that fail leave no old voice; tracks follow the plan\'s words', async () => {
   const first = await run({ sound: ON_CALM });
@@ -203,17 +227,53 @@ test('the manifest is read as an agent wrote it', { skip: process.platform === '
   assert.equal(readSoundManifest(workDir), null);
   rmSync(file); symlinkSync('/etc/hosts', file);
   assert.equal(readSoundManifest(workDir), null);
-  const outside = tmpDir('sound-link-'); made.push(outside);       // removed by exact path in after()
+  const outside = tmpDir('sound-link-'); made.push(outside);
   rmSync(join(workDir, 'assets/sound'), { recursive: true }); symlinkSync(outside, join(workDir, 'assets/sound'));
-  await run({ sound: ON_CALM });                                                        // the link is replaced, never written through
+  await run({ sound: ON_CALM });
   assert.deepEqual(readdirSync(outside), []);
   assert.equal(lstatSync(join(workDir, 'assets/sound')).isDirectory(), true);
+});
+test('a manifest swapped for a link or a pipe right after it was looked at reads as none, and nothing waits on the pipe', { skip: process.platform === 'win32' }, async () => {
+  await run();
+  const file = join(workDir, 'assets/sound/sound.json');
+  const theirs = join(workDir, 'theirs.json');
+  copyFileSync(file, theirs);
+  for (const swapIn of [() => symlinkSync(theirs, file), () => execFileSync('mkfifo', [file])]) {
+    rmSync(file); copyFileSync(theirs, file);
+    let swapped = false;
+    let waits = 0;
+    const undo = [
+      patchFs('lstatSync', (orig) => (p, ...a) => {
+        const st = orig(p, ...a);
+        if (!swapped && basename(String(p)) === 'sound.json') { swapped = true; rmSync(file); swapIn(); }
+        return st;
+      }),
+      patchFs('openSync', (orig) => (p, flags, ...a) => {
+        if (swapped && lstatSync(p).isFIFO() && !(flags & fsc.O_NONBLOCK)) { waits += 1; throw new Error('waits for ever'); }
+        return orig(p, flags, ...a);
+      }),
+    ];
+    try { assert.equal(readSoundManifest(workDir), null, String(swapIn)); } finally { for (const u of undo) u(); }
+    assert.deepEqual([swapped, waits], [true, 0], String(swapIn));
+  }
+});
+test('a link at assets/ or sound/ leads to no other design: its sound is neither played nor removed', { skip: process.platform === 'win32' }, async () => {
+  await run();
+  for (const level of ['assets', 'assets/sound']) {
+    const mine = newDesign({ kind: 'video' }).id;
+    const at = join(designWorkDir(mine), level);
+    rmSync(at, { recursive: true, force: true });
+    symlinkSync(join(workDir, level), at);
+    assert.equal(readSoundManifest(designWorkDir(mine)), null, level);
+    removeSound(mine);
+    assert.deepEqual(soundTracks(workDir, PLAN).clips.map((c) => c.id), ['open', 'close'], level);
+  }
 });
 test('the manifest bound: a manifest at SOUND_LIMITS.manifestBytes is read, one byte past it is not', async () => {
   await run({ sound: ON_CALM });
   const file = join(workDir, 'assets/sound/sound.json');
   const text = readFileSync(file, 'utf8');
-  writeFileSync(file, text.padEnd(SOUND_LIMITS.manifestBytes, ' '));                    // still JSON: only the bound refuses it
+  writeFileSync(file, text.padEnd(SOUND_LIMITS.manifestBytes, ' '));
   assert.deepEqual(readSoundManifest(workDir).clips.map((c) => c.id), ['open', 'close']);
   writeFileSync(file, text.padEnd(SOUND_LIMITS.manifestBytes + 1, ' '));
   assert.equal(readSoundManifest(workDir), null);
@@ -247,7 +307,7 @@ test('a booking that throws never skips the write', async () => {
 });
 test('the fit\'s edges: need is read to the millisecond, 600 s is still a scene; !, ? and … end a sentence', () => {
   const fit = (seconds, duration) => fitDurations(videoPlan([['x', duration]]), new Map([['x', { seconds }]]));
-  assert.deepEqual([fit(2.2004, 3).grown, fit(2.2004, 3).plan.sections[0].duration], [[], 3]);   // 3.0004 is 3, never 3.1
+  assert.deepEqual([fit(2.2004, 3).grown, fit(2.2004, 3).plan.sections[0].duration], [[], 3]);
   assert.deepEqual([fit(599.2, 10).grown, fit(599.2, 10).dropped], [[{ id: 'x', from: 10, to: 600 }], []]);
   const words = [{ w: 'Wow!', t0: 0 }, { w: 'Really?', t0: 1 }, { w: 'Yes…', t0: 2 }, { w: 'and', t0: 3 }, { w: 'more', t0: 3.5 }];
   assert.deepEqual(sentenceCues('Wow! Really? Yes… and more', words, 0.35).map((c) => c.text), ['Wow!', 'Really?', 'Yes…', 'and more']);
@@ -268,14 +328,14 @@ test('the voice: nothing for nothing, a reason once, the other type goes, not so
   assert.deepEqual(readdirSync(join(workDir, 'assets/sound')).filter((n) => n.startsWith('voice-close')), []);
   reset();
   const ctl = new AbortController();
-  book.onCall = () => ctl.abort();                                                      // the last clip's booking closes the cap
+  book.onCall = () => ctl.abort();
   await assert.rejects(run({ sound: { ...ON_CALM, music: { kind: 'upbeat' } }, plan: withSay(PLAN, 'close', 'Try it later.'), signal: ctl.signal }), { name: 'AbortError' });
   assert.deepEqual([speak.calls.length, compose.calls.length], [1, 0]);
 });
 test('the music: kept within its slack and past 300 s, made again for a new description, at least 3 s, played only while its file is there', async () => {
   const first = await run({ sound: ON_CALM });
   reset();
-  await run({ sound: ON_CALM, plan: withDuration(first.plan, 'mid', 6.4) });            // 15.1 s against 14.7: within 0.5 s
+  await run({ sound: ON_CALM, plan: withDuration(first.plan, 'mid', 6.4) });
   assert.equal(compose.calls.length, 0);
   await run({ sound: { ...ON_CALM, music: { kind: 'upbeat' } }, plan: first.plan });
   assert.deepEqual(compose.calls, [{ prompt: musicPrompt({ kind: 'upbeat' }), seconds: 14.7 }]);
@@ -283,8 +343,8 @@ test('the music: kept within its slack and past 300 s, made again for a new desc
   assert.equal(soundTracks(workDir, first.plan).music, null);
   reset();
   await run({ sound: ON_CALM, plan: videoPlan([['a', 200], ['b', 200]]) });
-  await run({ sound: ON_CALM, plan: videoPlan([['a', 200], ['b', 200]]) });             // 400 s loops a 300 s track
-  await run({ sound: ON_CALM, plan: videoPlan([['a', 1]]) });                           // a 300 s track already covers 1 s
+  await run({ sound: ON_CALM, plan: videoPlan([['a', 200], ['b', 200]]) });
+  await run({ sound: ON_CALM, plan: videoPlan([['a', 1]]) });
   assert.deepEqual(compose.calls.map((c) => c.seconds), [300]);
   rmSync(join(workDir, 'assets/sound/music.wav')); writeFileSync(join(workDir, 'assets/sound/music.mp3'), 'an old type');
   await run({ sound: ON_CALM, plan: videoPlan([['a', 1]]) });
@@ -300,7 +360,7 @@ test('the manifest is checked field by field; a clip whose words were swapped un
   write({ clips: [{ ...c, file: 'voice-close.wav' }, { ...c, at: -1 }, { ...c, key: 'abc' }, { ...c, cues: [{ t: 'x', text: 'a' }] }, { ...c, id: 'tokens', file: 'voice-tokens.wav' }, { ...c, text: 5 }, { ...c, seconds: 0 }] });
   assert.deepEqual(readSoundManifest(workDir).clips, []);
   write({ clips: [c, { ...c, seconds: 9 }] });
-  assert.deepEqual(readSoundManifest(workDir).clips, [c]);                              // one clip per scene: the first
+  assert.deepEqual(readSoundManifest(workDir).clips, [c]);
   for (const music of [{ ...m, gain: 0 }, { ...m, key: 'x' }, { ...m, seconds: 0 }, 'music.wav']) {
     write({ music });
     assert.equal(readSoundManifest(workDir).music, null, JSON.stringify(music));
@@ -315,10 +375,10 @@ test('the manifest is checked field by field; a clip whose words were swapped un
   assert.deepEqual(speak.calls.map((x) => x.text), ['Meet worca. It plans.']);
 });
 test('a clip that would take the manifest past its bound is left out, file and all', async () => {
-  const long = 'x'.repeat(SOUND_LIMITS.manifestBytes);                                  // its text and its one cue: twice the bound
+  const long = 'x'.repeat(SOUND_LIMITS.manifestBytes);
   const r = await run({ sound: ON_CALM, plan: withSay(PLAN, 'open', long) });
   assert.deepEqual(r.failed, [{ what: 'voice', id: 'open', reason: 'the sound could not be saved' }]);
-  assert.equal(book.calls.length, 3);                                                   // ElevenLabs was paid
+  assert.equal(book.calls.length, 3);
   assert.deepEqual(readSoundManifest(workDir).clips.map((c) => c.id), ['close']);
   assert.deepEqual(readdirSync(join(workDir, 'assets/sound')).filter((n) => n.startsWith('voice-open')), []);
 });
@@ -349,9 +409,9 @@ test('the list holds only what exists: a gone file leaves it before any call; a 
 });
 test('a stop during the music rejects: nothing booked or listed for it, the clips stay, no music failure is told', async () => {
   const ctl = new AbortController();
-  const cut = async (o) => { compose.calls.push(o); ctl.abort(); throw abortError(); };   // the Stop lands while it composes
+  const cut = async (o) => { compose.calls.push(o); ctl.abort(); throw abortError(); };
   const [, lines] = await warned(() => assert.rejects(run({ sound: ON_CALM, signal: ctl.signal, compose: cut }), { name: 'AbortError' }));
-  assert.deepEqual(lines, []);                                                          // never reported as "the music was not made"
+  assert.deepEqual(lines, []);
   assert.deepEqual([compose.calls.length, book.calls.length], [1, 2]);
   const m = readSoundManifest(workDir);
   assert.deepEqual([m.clips.map((c) => c.id), m.music], [['open', 'close'], null]);
@@ -366,12 +426,11 @@ test('402 stops the voice calls left, one at a time; the music is still composed
 });
 test('a pause raised by the music\'s booking rejects, as the voice\'s does; the track paid for stays listed', async () => {
   const ctl = new AbortController();
-  book.onCall = () => { if (book.calls.length === 3) ctl.abort(); };                    // the music's booking closes the cap
+  book.onCall = () => { if (book.calls.length === 3) ctl.abort(); };
   await assert.rejects(run({ sound: ON_CALM, signal: ctl.signal }), { name: 'AbortError' });
   assert.deepEqual([speak.calls.length, compose.calls.length, book.calls.length], [2, 1, 3]);
   assert.equal(readSoundManifest(workDir).music.file, 'music.wav');
 });
-/** Every folder below `dir` made writable and readable again, so the design's temp home can be removed. */
 function unlockAll(dir) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     if (!e.isDirectory()) continue;
@@ -379,7 +438,6 @@ function unlockAll(dir) {
     unlockAll(join(dir, e.name));
   }
 }
-/** `fn()` with console.warn captured: `[what it returned, the lines]`. */
 async function warned(fn) {
   const lines = [];
   const warn = console.warn;
@@ -393,7 +451,7 @@ async function warned(fn) {
 test('removeSound sets aside a folder it cannot empty, never throws', { skip: process.platform === 'win32' || process.getuid?.() === 0 ? 'POSIX, not root: a locked folder' : false }, async () => {
   await run({ sound: ON_CALM });
   const locked = join(workDir, 'assets/sound/locked');
-  mkdirSync(locked); writeFileSync(join(locked, 'f'), 'x'); chmodSync(locked, 0o555);   // an agent's folder worca cannot empty
+  mkdirSync(locked); writeFileSync(join(locked, 'f'), 'x'); chmodSync(locked, 0o555);
   try {
     const [, lines] = await warned(() => removeSound(designId));
     assert.equal(existsSync(join(workDir, 'assets/sound')), false);

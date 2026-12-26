@@ -1,5 +1,3 @@
-// test/chat-moments.test.mjs — the chat's moments (ui/public/chat/moments.mjs): which rows make a moment and how its heading,
-// description and status read, the track's geometry and keys, and the track's DOM (jsdom with stubbed layout).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -15,10 +13,6 @@ const page = new JSDOM('<!doctype html><html><body></body></html>').window.docum
 const node = (html = '<div></div>') => { const t = page.createElement('template'); t.innerHTML = html; return t.content.firstElementChild; };
 const runEl = (state, text) => node(`<div class="ask-card ask-rc"><div class="run-status" data-state="${state}" data-text="${text}"></div></div>`);
 
-// ---- the card types ---------------------------------------------------------------------------------------------
-
-/** Every card type the app declares: what the repo's own scanner finds, plus the type constants of a file that
- *  registers a chat card. The track's own file is left out: it must not vouch for itself. */
 function declaredCardTypes() {
   const root = fileURLToPath(new URL('..', import.meta.url));
   const found = new Set();
@@ -40,8 +34,6 @@ test('every card type the app declares is marked a moment card or not, once', ()
   assert.deepEqual([...MOMENT_CARD_TYPES, ...NOT_MOMENT_CARD_TYPES].sort(), declaredCardTypes(),
     'add a new card type to MOMENT_CARD_TYPES or NOT_MOMENT_CARD_TYPES in ui/public/chat/moments.mjs, and drop a removed one');
 });
-
-// ---- moments: the rules ------------------------------------------------------------------------------------------
 
 const urow = (id, text, blocks = []) => ({ id, role: 'user', text, blocks, status: null, createdAt: 't' });
 const arow = (id, text, over = {}) => ({ id, role: 'assistant', text, blocks: [], status: 'done', createdAt: 't', ...over });
@@ -153,7 +145,6 @@ test('cardStatus: run: before the first paint the line is the kind word, tone ot
 });
 
 test('cardStatus: run: a started or failed-with-runId run proposal (no card type) is the run card', () => {
-  // Plan 05 (C10): the proposal's one line, `.rpc-line[data-line="started"]`, carries the run's state and words too.
   const lineEl = (state, text) => node(`<article class="rpc-card" data-state="started"><p class="rpc-line" data-line="started" data-state="${state}" data-text="${text}"></p></article>`);
   for (const el of [runEl('working', 'Working · Plan'), lineEl('working', 'Working · Plan')]) {
     for (const b of [block('c1', null, 'started', { title: 'Add search' }), { ...block('c1', null, 'failed', { title: 'Add search' }), runId: 'r1' }]) {
@@ -163,7 +154,6 @@ test('cardStatus: run: a started or failed-with-runId run proposal (no card type
   }
   const failed = status(block('c1', null, 'started', { title: 'Add search' }), lineEl('failed', 'Failed'));
   assert.deepEqual([failed.tone, failed.line, failed.mark && failed.mark.state], ['fail', 'Failed', 'failed']);
-  // A Declined line is no run line.
   const declined = node('<article class="rpc-card"><p class="rpc-line" data-line="dismissed" data-text="Declined"></p></article>');
   const p = status(block('c1', null, 'started', { title: 'Add search' }), declined);
   assert.deepEqual([p.line, p.tone], ['Run', 'other']);
@@ -205,15 +195,12 @@ test('cardStatus (chat flow C4): a starting card is not "Waiting for you": it re
   assert.deepEqual([bare.tone, bare.line], ['other', 'Run'], 'before its line is drawn it still waits for nobody');
   const seq = status({ ...block('s1', 'run-sequence', 'proposed', { title: 'Team invites and billing' }), starting: true }, lineEl(true));
   assert.deepEqual([seq.tone, seq.name, seq.line], ['other', 'Team invites and billing', 'Starting']);
-  // A typed card read with its block: starting never waits.
   const q = status({ ...block('c1', 'question', 'proposed', { question: 'Which database?' }), starting: true });
   assert.notEqual(q.tone, 'wait');
-  // A cleared key is stored as null: the card waits again (held, or the setting is ask).
   for (const b of [{ ...block('c1', null, 'proposed', { title: 'x' }), starting: null, held: { code: 'refused', why: 'No' } },
     { ...block('s1', 'run-sequence', 'proposed', { title: 'x' }), starting: null }]) {
     assert.deepEqual([status(b).tone, status(b).line], ['wait', 'Waiting for you'], b.id);
   }
-  // A turn whose only card Worca is starting has no waiting tick.
   const turn = { key: 'm:u1', user: { id: 'u1', role: 'user', text: 'x' }, rows: [{ id: 'a1', role: 'assistant', text: 'ok', blocks: [
     { ...block('c1', null, 'proposed', { title: 'Add search' }), starting: true }] }] };
   const s = momentStatus(turn, { cardEl: () => lineEl(false) });
@@ -229,11 +216,9 @@ test('sequence-stop is a moment card type: it waits for you under its member\'s 
   assert.deepEqual([skipped.tone, skipped.name, skipped.line, skipped.mark], ['ok', 'Invites', 'Skipped', null]);
   const retried = status(block('c1', 'sequence-stop', 'applied', { ...card, result: { verb: 'retry' } }));
   assert.deepEqual([retried.tone, retried.line], ['ok', 'Retried']);
-  // Answered elsewhere: the sequence was no longer stopped when this card was pressed. Nothing was done here.
   const none = status(block('c1', 'sequence-stop', 'applied', { ...card, result: { verb: 'none' } }));
   assert.deepEqual([none.tone, none.line, none.mark], ['other', 'No longer stopped', null]);
   assert.equal(status(block('c1', 'sequence-stop', 'applied', { ...card, title: '' })).name, 'Run sequence');
-  // Chat flow C15: a growth stop's Retry plans again; Build anyway builds the open plans.
   assert.equal(status(block('c1', 'sequence-stop', 'applied', { ...card, grow: true, result: { verb: 'retry' } })).line, 'Planning again');
   assert.equal(status(block('c1', 'sequence-stop', 'applied', { ...card, grow: true, result: { verb: 'build' } })).line, 'Building anyway');
 });
@@ -306,18 +291,14 @@ test('cardStatus: an old Shaper card drawn as a closed line waits for nobody (pl
   for (const over of [{ featureId: 3 }, { landing: { kind: 'next-plan' } }, { landing: { kind: 'extra-run' } }]) {
     assert.equal(status(block('c1', 'changes', 'proposed', { title: 'Invites', ...over })), null, JSON.stringify(over));
   }
-  // The live ones still wait: a plain proposal, and a Changes card of a plain run (a round or a follow-up).
   assert.equal(status(block('c1', null, 'proposed', { title: 'Fix login' })).line, 'Waiting for you');
   for (const kind of ['round', 'follow-up']) {
     assert.equal(status(block('c1', 'changes', 'proposed', { title: 'x', landing: { kind } })).tone, 'wait', kind);
   }
-  // A nudge card scheduled before the upgrade is a plain pending run (review cycle 2, M1): a status like any scheduled card.
   assert.deepEqual(status(block('c1', null, 'scheduled', { title: 'Fix login', nudge: { size: 'large' } })),
     status(block('c1', null, 'scheduled', { title: 'Fix login' })));
   assert.notEqual(status(block('c1', null, 'scheduled', { title: 'Fix login' })), null);
-  // A started old proposal is still its run: its run's status.
   assert.equal(status(block('c1', null, 'started', { title: 'Fix login', shape: {} }), runEl('ready', 'Ready')).line, 'Ready');
-  // The turn's status skips it: a closed old card next to a done card reads the done card.
   const turn = { key: 'm:u1', user: { id: 'u1', role: 'user', text: 'x' }, rows: [{ id: 'a1', role: 'assistant', text: 'ok', blocks: [
     block('c1', null, 'proposed', { title: 'Old', shape: {} }), block('c2', 'model', 'applied', { summary: 'Model' })] }] };
   const s = momentStatus(turn, { cardEl: () => node() });
@@ -381,8 +362,6 @@ test('momentStatus: a card with no element is absent; no card and no failure giv
   assert.equal(momentStatus(turn([arow('a1', 'ok')]), everyEl), null);
   assert.equal(momentStatus(turn([]), everyEl), null);
 });
-
-// ---- geometry and keys -------------------------------------------------------------------------------------------
 
 test('currentMoment: the last message at or above 80px under the top of the view', () => {
   const offsets = [0, 300, 600, 900];
@@ -448,13 +427,9 @@ test('stepTarget: the last jump leads while it is on screen, and the line rules 
   assert.equal(stepTarget(offsets, { mid: 700, top: 600, bottom: 800, dir: 1, last: 0 }), 3);
 });
 
-// ---- the track's DOM ---------------------------------------------------------------------------------------------
-
 const opened = [];
 afterEach(() => { for (const t of opened.splice(0)) { t.track.destroy(); t.window.close(); } });
 
-/** A chat in a 200px scrollport: one sent message at each of `offsets` (content px), each with a reply. The track is
- *  560px tall (the transcript's top at 102 to the dock's top at 662), 110px from the window's left edge. */
 function rig(offsets = [0, 300, 900], { winWidth = 1200, scrollHeight = 1000 } = {}) {
   const { window } = new JSDOM('<!doctype html><html><body></body></html>');
   const doc = window.document;
@@ -481,7 +456,6 @@ function rig(offsets = [0, 300, 900], { winWidth = 1200, scrollHeight = 1000 } =
   const rowEls = new Map();
   const cardEls = new Map();
   const chat = { live: null, busy: false, clock: 0 };
-  /** One more sent message at `offset`, with its reply (`reply: null` for none; `over` goes on the reply row). */
   const say = (offset, { text = null, reply = undefined, over = {} } = {}) => {
     const n = rows.filter((r) => r.role === 'user').length;
     const user = { id: `u${n}`, role: 'user', text: text === null ? `message ${n}` : text, blocks: [], status: null, createdAt: 't' };
@@ -494,7 +468,6 @@ function rig(offsets = [0, 300, 900], { winWidth = 1200, scrollHeight = 1000 } =
     if (answer) rows.push(answer);
     return { user, answer, el, at };
   };
-  /** A card block on `row`, with an element the panel would show it in. */
   const addCard = (row, b, el = doc.createElement('div')) => { row.blocks.push(b); cardEls.set(b.id, column.appendChild(el)); return el; };
   const said = offsets.map((o) => say(o));
   const rafQueue = [];
@@ -604,7 +577,7 @@ test('a scroll measures nothing: it uses the offsets the last repaint kept', () 
   const before = t.layout.measured;
   t.scrollTo(230); t.scrollTo(600); t.scrollTo(0);
   assert.equal(t.layout.measured, before);
-  t.said[1].at.offset = 200;                                       // the transcript changed above it
+  t.said[1].at.offset = 200;
   t.scrollTo(130);
   assert.equal(t.current(), 0, 'not seen until a repaint');
   t.repaint();
@@ -625,7 +598,7 @@ test('a jump holds its moment current for 900ms', () => {
   t.ticks()[1].click();
   assert.equal(t.current(), 1, 'at once');
   t.chat.clock = 100;
-  t.scrollTo(850);                                                  // the smooth scroll, on its way up
+  t.scrollTo(850);
   assert.equal(t.current(), 1);
   t.chat.clock = 899;
   t.scrollTo(900);
@@ -639,17 +612,17 @@ test('a long jump holds its moment past 900ms while the view still closes in on 
   const t = rig(steps(40), { scrollHeight: 4200 });
   t.scrollTo(4000);
   assert.equal(t.current(), 39);
-  t.ticks()[2].click();                                             // the message at 200: 3800px up
+  t.ticks()[2].click();
   for (const [clock, top] of [[400, 3200], [899, 2400], [900, 2300], [1200, 900], [1450, 260]]) {
     t.chat.clock = clock;
     t.scrollTo(top);
     assert.equal(t.current(), 2, `at ${clock}ms the smooth scroll is still on its way`);
   }
   t.chat.clock = 1500;
-  t.scrollTo(176);                                                  // arrived: 24px under the top
+  t.scrollTo(176);
   assert.equal(t.current(), 2);
   t.chat.clock = 1600;
-  t.scrollTo(1000);                                                 // the reader scrolls on
+  t.scrollTo(1000);
   assert.equal(t.current(), 10, 'the scroll rules again');
 });
 
@@ -661,14 +634,14 @@ test('a hold past 900ms ends when the reader turns away, and never lasts past 3s
   t.scrollTo(2000);
   assert.equal(t.current(), 2);
   t.chat.clock = 1000;
-  t.scrollTo(2600);                                                 // away from the message
+  t.scrollTo(2600);
   assert.equal(t.current(), 26, 'released at once');
   t.ticks()[2].click();
   t.chat.clock = 1000 + 2999;
   t.scrollTo(2000);
   assert.equal(t.current(), 2);
   t.chat.clock = 1000 + 3000;
-  t.scrollTo(1900);                                                 // still closing in, but the cap is the cap
+  t.scrollTo(1900);
   assert.equal(t.current(), 19);
 });
 
@@ -680,7 +653,7 @@ test('a focused tick removed mid-repaint throws nothing (Chrome fires focusout a
   tick.focus();
   const remove = tick.remove.bind(tick);
   tick.remove = () => { tick.dispatchEvent(new t.window.FocusEvent('focusout', { bubbles: true })); remove(); };
-  const other = (i) => {                                            // another chat: every row is new
+  const other = (i) => {
     const el = t.column.appendChild(t.doc.createElement('div'));
     el.getBoundingClientRect = () => rect(220, 102 + i * 300, 760, 20);
     t.rowEls.set(`n${i}`, el);
@@ -789,7 +762,6 @@ test('a turn with no reply text shows no description line', () => {
   assert.deepEqual([t.part('desc').hidden, t.part('desc').textContent], [true, '']);
 });
 
-/** The reply of message `i` counts every read of its text. */
 function countReads(t, i) {
   const count = { n: 0 };
   const row = { ...t.said[i].answer };
@@ -820,7 +792,7 @@ test('an open card reads its reply again only when its turn changed', () => {
   for (let i = 0; i < 5; i += 1) t.repaint();
   assert.equal(reads.n, opened1, 'nothing changed: nothing read');
   const at = t.rows.indexOf(t.said[1].answer);
-  t.rows[at] = { ...t.said[1].answer, text: 'a new reply' };          // the model replaces a row it updates
+  t.rows[at] = { ...t.said[1].answer, text: 'a new reply' };
   t.repaint();
   assert.equal(t.part('desc').textContent, 'a new reply');
 });
@@ -905,7 +877,7 @@ test('ticks are keyed: a kept moment keeps its button, its focus and its card', 
   assert.equal(t.doc.activeElement, after[1]);
   assert.equal(t.track.cardOpen(), true);
   assert.equal(t.part('title').textContent, 'message 1');
-  t.rows.splice(t.rows.indexOf(t.said[1].user), 2);                 // the message and its reply are gone
+  t.rows.splice(t.rows.indexOf(t.said[1].user), 2);
   t.repaint();
   assert.deepEqual(t.ticks(), [after[0], after[2], after[3]]);
   assert.equal(t.track.cardOpen(), false, 'the card goes with its moment');
@@ -973,7 +945,7 @@ test('message text is never markup', () => {
   t.said[0].user.text = '<img src=x onerror=alert(1)>';
   t.said[0].answer.text = '<b>bold</b> <script>alert(2)</script>';
   t.addCard(t.said[0].answer, { kind: 'card', id: 'c9', state: 'proposed', card: { type: 'model', summary: '<i>sneaky</i>' } });
-  t.rows[0] = { ...t.said[0].user };                                 // a new row object, as the model makes one
+  t.rows[0] = { ...t.said[0].user };
   t.repaint();
   t.over(t.ticks()[0]);
   assert.equal(t.card().querySelector('img, b, i, script'), null);

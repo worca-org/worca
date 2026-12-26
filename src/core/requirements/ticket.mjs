@@ -1,22 +1,15 @@
-// src/core/requirements/ticket.mjs
-// The tool-neutral ticket (plans/requirements-a6-design.md D4, D6, D8, §4): what Worca sends a tracker, built from the spec;
-// each tracker plugin maps it to its own format. The changes since the last export, the comment that lists them, and the
-// preview hash. Pure: no I/O; dates are the server's local time with English month abbreviations.
 import { createHash } from 'node:crypto';
 import { changedSince } from './ready.mjs';
 import { renderTicketMarkdown, criterionLine } from './markdown.mjs';
 
 export const EXPORT_LIMITS = Object.freeze({ labels: 10, label: 255 });
-/** The ticket's sections in board 27's order, with their names (the again dialog and the comment use them too). */
 const TICKET_SECTIONS = Object.freeze([['actors', 'Actors'], ['flow', 'Main flow'], ['rules', 'Business rules'], ['edgeCases', 'Edge cases'],
   ['outOfScope', 'Out of scope']]);
 const SECTION_NAME = Object.fromEntries(TICKET_SECTIONS);
 const MON = Object.freeze(['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']);
 
-/** The label Worca always adds and never lets go (D6, D10): how it finds the ticket again. */
 export const exportLabel = (f) => `worca-${f.id}`;
 
-/** D6: labels as the preview shows and the tracker receives them. */
 export function normalizeLabels(list, fixed = null) {
   const out = [];
   for (const raw of Array.isArray(list) ? list : []) {
@@ -29,7 +22,6 @@ export function normalizeLabels(list, fixed = null) {
   return [...out.slice(0, room), ...(fixed ? [fixed] : [])];
 }
 
-/** "26 Oct 2026" (or "26 Oct"), the server's local date (D8); '' without a date. */
 export function exportDate(iso, { year = true } = {}) {
   if (!iso) return '';
   const d = new Date(iso);
@@ -37,7 +29,6 @@ export function exportDate(iso, { year = true } = {}) {
   return `${d.getDate()} ${MON[d.getMonth()]}${year ? ` ${d.getFullYear()}` : ''}`;
 }
 
-/** "26 Oct, 10:42" for the History card (D17). */
 export function exportTime(iso) {
   const day = exportDate(iso, { year: false });
   if (!day) return '';
@@ -45,7 +36,6 @@ export function exportTime(iso) {
   return `${day}, ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-/** The neutral ticket (D4, §4). `criteria` is the setup's target; with a field the description leaves its criteria out. */
 export function buildTicket(f, { project, issueType, labels = [], priority = null, criteria = { target: 'description' }, reason = null, exportedOn,
   mentionedFiles = [], ownKey = null } = {}) {
   const toField = !!(criteria && criteria.target === 'field' && criteria.field);
@@ -60,9 +50,6 @@ export function buildTicket(f, { project, issueType, labels = [], priority = nul
 
 const confirmedOf = (spec) => ((spec && spec.assumptions) || []).filter((a) => a && a.status === 'confirmed');
 
-/** D8: what changed since the last export, reduced to what a ticket shows. Criteria first, then the goal and its measure,
- *  then the sections in the ticket's order (a section's changed lines are its removed and added lines paired in order),
- *  then the assumptions that entered or left `confirmed`. Open questions are not in a ticket and never count. */
 export function exportChanges(before, after) {
   const strip = (s) => ({ ...(s || {}), openQuestions: [], assumptions: [] });
   const raw = changedSince(strip(before), strip(after));
@@ -84,7 +71,6 @@ export function exportChanges(before, after) {
 const lines = (n) => `${n} line${n === 1 ? '' : 's'}`;
 const goalName = (field) => (field === 'measure' ? 'Measure' : 'Goal');
 
-/** The again dialog's lines (board 28): one per criterion and assumption, one per goal field and section. */
 export function changeSummary(changes) {
   const out = [];
   for (const c of changes || []) {
@@ -107,8 +93,6 @@ export function changeSummary(changes) {
   return out;
 }
 
-/** The comment of Add a comment (design §4, board 28): the head, an Export anyway reason, one paragraph per change, the footer.
- *  A6.1 D11: 'since the import' until the first export of an imported link. */
 export function renderExportComment(f, changes, { since, reason = null, after = 'export' } = {}) {
   const out = [`Updated in Worca since the ${after === 'import' ? 'import' : 'last export'} (${since})`];
   if (reason) out.push(`Exported before Ready: ${reason}`);
@@ -138,5 +122,4 @@ export function renderExportComment(f, changes, { since, reason = null, after = 
 const canonical = (v) => (Array.isArray(v) ? v.map(canonical)
   : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canonical(v[k])])) : v);
 
-/** D6: the preview's hash, of the canonical JSON of exactly what will be sent. */
 export const ticketHash = (value) => createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex');

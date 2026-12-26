@@ -1,11 +1,3 @@
-// test/ui-models-entry-points-app.test.mjs — every way into the Models page from elsewhere lands on the right
-// tab and the right thing, inside the real app (app.js boots in jsdom, the harness of
-// test/ui-topnav-search-app.test.mjs): Marketplace, a plugin's "Used by" Open and Ask worca's model card
-// (#models, the Catalogue), "Add model…" in a New run picker (step 1 of Add model), Design › Pictures
-// "Set up" and the account menu's free requests (their Providers row unfolded), the top bar search
-// (a Providers row, a model's side panel, the Roles block), Settings' Smart run naming link (the Helper
-// jobs card) and the old bookmarks #providers/speech and #settings/models. `#models` stays `#models`,
-// never `#models/catalogue`.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -28,15 +20,12 @@ const ARMS = [
   ['/api/schedules', () => ({ schedules: [{ id: 'sch_1', title: 'Login smoke', sentence: 'Every day at 02:00', status: 'active' }], tickets: [], counts: {} })],
 ];
 
-// Your own model, for the search row (test/ui-topnav-search-app.test.mjs MODEL_ARMS).
 const MY_GPT = { id: 'my-gpt', label: 'My GPT', efforts: ['high'], engine: 'claude', env: {} };
 const MODEL_ARMS = [
   ['/api/config', () => ({ config: { steps: {}, customModels: [] }, models: [{ ...MY_GPT, custom: 'global', hasEnv: false, routed: false }], efforts: [] })],
   ['/api/models', () => ({ models: [MY_GPT], plugin: [], policy: [], predefined: [], efforts: ['high'], codex: [], copilot: [] })],
   ['/api/providers', () => ({})],
 ];
-// The account menu's free-request row draws only when OpenRouter's daily count is on and known
-// (test/ui-account-corner.test.mjs FREE).
 const FREE = { enabled: true, known: true, limit: 50, remaining: 4, resetAt: new Date(Date.now() + 3 * 3600000).toISOString(), models: [] };
 const COMMON_ARMS = [
   ['/api/settings', () => ({ ...GENERIC, uiLevel: 'expert' })],
@@ -44,7 +33,6 @@ const COMMON_ARMS = [
   ...MODEL_ARMS,
 ];
 
-// New run: a project and a saved workflow, so the agent rows exist (test/ui-newpipeline-engine-models.test.mjs).
 const PROJECT = '/tmp/proj-engine';
 const MODELS = [
   { id: 'claude-opus-4-8', label: 'Opus 4.8', efforts: ['medium', 'high', 'max'], engine: 'claude' },
@@ -89,9 +77,8 @@ async function boot({ arms = [] } = {}) {
     if (path.startsWith('/api/ask/threads')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ threads: [] }) });
     return Promise.resolve({ ok: true, status: 200, json: async () => GENERIC });
   };
-  // + the element classes New run's change handler tests with instanceof (as test/ui-newpipeline-engine-models.test.mjs)
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator', 'HTMLInputElement', 'HTMLSelectElement']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window;
   globalThis.document = window.document;
@@ -103,7 +90,6 @@ async function boot({ arms = [] } = {}) {
   recv({ type: 'hello', runs: [{ runId: 'r1', title: 'Fix login', projectDir: '/repos/proj', status: 'running', startedAt: AGO(6e4), kind: 'run',
     pipelineId: null, pendingQuestion: null, pauseReason: null }], ask: [] });
   await settle(window, 8);
-  // A throw in a listener never fails a test by itself (jsdom reports it on the window): collect them.
   const errors = [];
   window.addEventListener('error', (e) => errors.push(String(e.error?.message || e.message)));
   const doc = window.document;
@@ -133,7 +119,6 @@ async function searchPick(ctx, query, title) {
   await settle(ctx.window, 8);
 }
 
-// as test/ui-models-catalogue-app.test.mjs: set the hash, dispatch hashchange (this harness's settle(window, 8))
 async function go(window, hash) {
   window.location.hash = hash;
   window.dispatchEvent(new window.Event('hashchange'));
@@ -155,18 +140,14 @@ async function openWf(window) {
   await waitFor(() => doc.querySelector('.step-model[data-node-id="n1"]'));
 }
 
-// The booted app of the current row.
 let ctx, win, doc;
 
 const TABS = ['catalogue', 'jobs', 'providers'];
-// The Models page is shown on tab t: its view is shown and of the three panels only t's is.
 const panelShown = (t) => !doc.querySelector('section.view[data-view="models"]').classList.contains('hidden')
   && TABS.every((x) => doc.getElementById(`models-tab-${x}`).hidden === (x !== t));
-// A Providers row unfolded: its head says expanded and its body shows, on the Providers tab.
 const rowOpen = (n) => panelShown('providers')
   && !!doc.querySelector(`section.mv-pv-card[data-row="${n}"] > button.mdl-fold[aria-expanded="true"]`)
   && doc.querySelector(`section.mv-pv-card[data-row="${n}"] > .mdl-fold-body`)?.hidden === false;
-// A block flashed as found, on the tab that holds it.
 const found = (id) => {
   const n = doc.getElementById(id);
   return !!n && n.classList.contains('is-found') && panelShown(n.closest('.mdl-panel').dataset.tab);
@@ -184,51 +165,42 @@ const clickAccountRow = (sel) => {
   assert.ok(row, `the account menu has ${sel}`);
   press(row);
 };
-// Settings › Runs, where the Smart run naming hint links its model (settings/settings.html:354, :468).
 const settingsView = () => {
   const pane = doc.querySelector('.settings-pane[data-tab="runs"]');
   assert.equal(pane.classList.contains('hidden'), false, 'Settings › Runs is shown');
   return pane;
 };
-// Settings › Memory, where the Memory defragment line links its model (settings/settings.html .mem-model-link).
 const memoryPane = () => {
   const pane = doc.querySelector('.settings-pane[data-tab="memory"]');
   assert.equal(pane.classList.contains('hidden'), false, 'Settings › Memory is shown');
   return pane;
 };
-// The Jobs tab's pressed harness tile.
 const pressedHarness = () => doc.querySelector('#jobs-root .mdl-hx [aria-pressed="true"]')?.dataset.engine;
-// An install whose default harness is Codex.
 const CODEX_ARMS = [['/api/settings', () => ({ ...GENERIC, uiLevel: 'expert', runEngine: 'codex' })]];
-// An install whose default harness is Cursor (no helper jobs).
 const CURSOR_ARMS = [['/api/settings', () => ({ ...GENERIC, uiLevel: 'expert', runEngine: 'cursor' })]];
 
-// [name, act, hash, check, arms]. A source that keeps its href private is followed by the href it renders, per its pin.
 const WAYS = [
-  ['Marketplace "Open in Models"', () => follow(landing('models').href), '#models', () => panelShown('catalogue')],    // marketplace/kinds.mjs:28,111
-  ['plugin "Used by" Open', () => follow('#models'), '#models', () => panelShown('catalogue')],                         // marketplace-installed.test.mjs:263
-  ['Ask worca model card', () => follow('#models'), '#models', () => panelShown('catalogue')],                          // ask-panel-card.test.mjs:955
+  ['Marketplace "Open in Models"', () => follow(landing('models').href), '#models', () => panelShown('catalogue')],
+  ['plugin "Used by" Open', () => follow('#models'), '#models', () => panelShown('catalogue')],
+  ['Ask worca model card', () => follow('#models'), '#models', () => panelShown('catalogue')],
   ['"Add model…" in a New run picker', async () => {
     await openWf(win);
     doc.querySelector('.step-model[data-node-id="n1"]').click();
-    doc.querySelector('.mdl-cols-pop [data-col="harness"] [data-key="cursor"]').click();   // no Cursor model in NEW_RUN_ARMS' catalog
+    doc.querySelector('.mdl-cols-pop [data-col="harness"] [data-key="cursor"]').click();
     doc.querySelector('.mdl-cols-pop .mdl-cols-add').click();
   }, '#models',
     () => panelShown('catalogue') && !!doc.querySelector('#model-editor-modal:not(.hidden) #mv-editor-host .mdl-add[data-step="1"]'),
-    NEW_RUN_ARMS],   // as ui-newpipeline-engine-models.test.mjs "Add model under an empty Model column"
-  ['Design › Pictures "Set up"', () => follow('#models/providers/images'), '#models/providers/images', () => rowOpen('images')], // ui-design-library.test.mjs:257-259
+    NEW_RUN_ARMS],
+  ['Design › Pictures "Set up"', () => follow('#models/providers/images'), '#models/providers/images', () => rowOpen('images')],
   ['account menu free requests', () => clickAccountRow('.mc-free'), '#models/providers/openrouter', () => rowOpen('openrouter')],
   ['search "openai key"', () => searchPick(ctx, 'openai key', 'OpenAI-compatible'), '#models/providers/openai', () => rowOpen('openai')],
   ['search a model by name', () => searchPick(ctx, 'my gpt', 'My GPT'), '#models/model/my-gpt',
     () => panelShown('catalogue') && doc.querySelector('#model-panel-host aside#model-panel.mdl-side')?.getAttribute('aria-label') === 'My GPT'],
   ['search "Roles"', () => searchPick(ctx, 'Roles', 'Roles'), '#models/jobs/roles', () => found('jobs-roles')],
-  // On a Codex install: Run naming is Claude's job only, so its link opens Claude Code's card all the same.
   ['Settings › Smart run naming model link', async () => { await go(win, '#settings/runs'); await follow(link(settingsView(), '#smartNamingModelHint a[href="#models/jobs/helpers/claude"]')); },
     '#models/jobs/helpers/claude', () => found('jobs-helpers') && pressedHarness() === 'claude', CODEX_ARMS],
-  // A defragment run takes its run engine's own job (orchestrator.mjs defragSlotPair): Codex's card on a Codex install.
   ['Settings › Memory defragment model link', async () => { await go(win, '#settings/memory'); await follow(link(memoryPane(), '.mem-model-link a[href="#models/jobs/helpers/codex"]')); },
     '#models/jobs/helpers/codex', () => found('jobs-helpers') && pressedHarness() === 'codex', CODEX_ARMS],
-  // A harness without the job (Cursor) runs it on its own Quick jobs role (settings-cascade.mjs utilityModelFor): its Roles.
   ['Settings › Memory defragment model link on a Cursor install', async () => { await go(win, '#settings/memory'); await follow(link(memoryPane(), '.mem-model-link a[href="#models/jobs/roles/cursor"]')); },
     '#models/jobs/roles/cursor', () => found('jobs-roles') && pressedHarness() === 'cursor', CURSOR_ARMS],
   ['old bookmark #providers/speech', () => go(win, '#providers/speech'), '#models/providers/speech', () => rowOpen('speech')],

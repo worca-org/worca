@@ -1,21 +1,6 @@
-// ui/public/loop-rows.mjs — PURE row builders for a workflow's per-loop cycle budgets (no DOM, no fetch, no
-// module globals). New Pipeline's panel (app.js) and the requirements run-setup overlay both build their loop
-// rows here; the caller passes the scripts index and the ports function explicitly.
 import { FLOW_LABEL, KEYED_KINDS } from '../../src/shared/graph/constants.mjs';
 import { classifyLoops } from '../../src/shared/graph/loops.mjs';
 
-// Flatten workflow.feedbacks into row data for the per-loop cycle-count inputs,
-// overlaying the run-config's saved maxCycles (default 3 when unset). Resolves each
-// loop's endpoints (node ids like "s2_0") to human agent names via the registry +
-// workflow.steps, and precomputes the directional `label`:
-//   - normal loop:  "<toName> ← <fromName>"   (feedback points to <- from)
-//   - self loop:    "<name> ↺ (self loop)"    (from === to)
-// A "(step N)" suffix (1-based) disambiguates an endpoint whose display name is shared
-// by more than one node in the workflow. Unknown ids fall back to the raw id.
-
-// `scriptReg` is the scripts index (key → script meta); `portsFn(node)` resolves a node's ports (classifyLoops).
-// v2: one row per LOOP wire (a plain wire has no budget — V13). Labels reuse the
-// v1 vocabulary: "<toName> ← <fromName>", "(step N)" only when a name repeats.
 export function buildGraphWireRows(tpl, registry, runConfig, scriptReg, portsFn) {
   const reg = registry || {};
   const scripts = scriptReg || {};
@@ -27,10 +12,7 @@ export function buildGraphWireRows(tpl, registry, runConfig, scriptReg, portsFn)
   const nameOf = (id) => {
     const n = byId.get(id);
     if (!n) return id;
-    // A flow card has no registry meta and no key: name it from the SHARED
-    // FLOW_LABEL table the manifest uses, never from its raw n_* id (MAJ-21).
     if (!KEYED_KINDS.includes(n.kind)) return FLOW_LABEL[n.kind] || n.kind;
-    // A script card is keyed too: its name comes from the script registry the panel fetched, else its key.
     const meta = reg[n.key] || scripts[n.key];
     return (meta && meta.displayName) || n.key || n.id;
   };
@@ -61,22 +43,18 @@ export function buildFeedbackRows(workflow, registry, runConfig, scriptReg, port
   const reg = registry || {};
   const saved = (runConfig && runConfig.feedbacks) || {};
 
-  // node id -> { name, step } (1-based) + a display-name frequency map so the
-  // "(step N)" suffix is added only when a name is non-unique.
   const byId = new Map();
   const nameCount = new Map();
   steps.forEach((group, stepIndex) => {
     (Array.isArray(group) ? group : []).forEach((node) => {
       if (!node || !node.id) return;
       const meta = reg[node.key] || null;
-      const name = (meta && meta.displayName) || node.key || node.id; // mirror buildNodeConfigRows
+      const name = (meta && meta.displayName) || node.key || node.id;
       byId.set(node.id, { name, step: stepIndex + 1 });
       nameCount.set(name, (nameCount.get(name) || 0) + 1);
     });
   });
 
-  // Endpoint label: display name, disambiguated with "(step N)" when that name is
-  // shared by >1 node. Ids absent from steps fall back to the raw id (never blank).
   const labelFor = (nodeId) => {
     const info = byId.get(nodeId);
     if (!info) return nodeId;

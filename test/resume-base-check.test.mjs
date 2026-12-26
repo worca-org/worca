@@ -1,12 +1,8 @@
-// test/resume-base-check.test.mjs — the opt-in resume base check inside resumeRun (#527, plan
-// §5.5, D7): 409 base-moved / base-missing only for callers that send baseCheck, measured from
-// the recorded remote tip, never for defrag runs, and a cancellable check defers the cost-cap
-// override write. Real bare origin; HOME sandboxed before the server import.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { rm, writeFile, utimes } from 'node:fs/promises';
-import { join } from 'node:path';
+import { chmod, rm, writeFile, utimes } from 'node:fs/promises';
+import { delimiter, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -16,17 +12,20 @@ const saved = {};
 for (const k of ['HOME', 'USERPROFILE', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM']) saved[k] = process.env[k];
 process.env.HOME = home; process.env.USERPROFILE = home;
 
-let srv, base, root, runs, addProject, gitSync, seedPipeline, readCostCapOverride, getDb;
+let srv, base, root, runs, addProject, gitSync, seedPipeline, seedWorkspacePipeline, createWorkspace, projectKey, readCostCapOverride, recordCostDelta, readTeamPolicyPrefs, writeTeamPolicyPrefs, getDb;
 before(async () => {
   root = tmpDir('resume-base-');
   process.env.GIT_CONFIG_GLOBAL = join(root, 'gitconfig'); process.env.GIT_CONFIG_NOSYSTEM = '1';
   await writeFile(process.env.GIT_CONFIG_GLOBAL, '[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = dev\n');
   let app;
-  ({ app, runs } = await import('../ui/server.mjs'));
+  ({ app, _testing: { ctx: { runs } } } = await import('../ui/server.mjs'));
   ({ addProject } = await import('../src/core/projects.mjs'));
   ({ _testing: gitSync } = await import('../src/core/git-sync.mjs'));
-  ({ seedPipeline } = await import('./helpers/db-seed.mjs'));
-  ({ readCostCapOverride } = await import('../src/core/cost-budget.mjs'));
+  ({ seedPipeline, seedWorkspacePipeline } = await import('./helpers/db-seed.mjs'));
+  ({ createWorkspace } = await import('../src/core/workspaces.mjs'));
+  ({ projectKey } = await import('../src/core/store.mjs'));
+  ({ readCostCapOverride, recordCostDelta } = await import('../src/core/cost-budget.mjs'));
+  ({ readTeamPolicyPrefs, writeTeamPolicyPrefs } = await import('../src/core/config.mjs'));
   ({ getDb } = await import('../src/core/db.mjs'));
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -64,7 +63,6 @@ async function world() {
   await addProject({ name: `p${n}`, path: `${dir}-a` });
   return { a: `${dir}-a`, push, sha: (ref) => g(`${dir}-a`, 'rev-parse', ref) };
 }
-/** A paused, resumable pipeline of `dir` whose branch record is `branch`. */
 const paused = (dir, branch, extra = {}) => seedPipeline(dir, { status: 'paused', branch,
   resumePoint: { version: 2, kind: 'boundary', ...(extra.resumePoint || {}) }, ...(extra.state || {}) });
 const resume = (body) => fetch(`${base}/api/resume`, {
@@ -115,6 +113,29 @@ test('base-missing: a source that resolves nowhere; a tag source is never "missi
   runs.clear();
 });
 
+test('a workspace: a git that gives no answer about one member neither calls its branch missing nor hides that another member\'s moved', { skip: process.platform === 'win32' && 'a shell script stands in for git' }, async (t) => {
+  const [w, held] = [await world(), await world()];
+  const start = w.sha('dev');
+  const ws = await createWorkspace({ name: 'Two', projectPaths: [w.a, held.a] });
+  const members = ws.projectPaths.map((dir) => ({ projectKey: projectKey(dir), projectDir: dir, projectName: dir.split('/').at(-1) }));
+  const { id } = await seedWorkspacePipeline(w.a, ws.id, { status: 'paused', projects: members, projectKeys: members.map((m) => m.projectKey), resumePoint: { version: 2, kind: 'boundary' }, branches: {
+    [members[0].projectKey]: { source: 'dev', feature: 'worca/two', baseSha: start, sync: { remote: 'origin', remoteSha: start } },
+    [members[1].projectKey]: { source: 'gone-branch', feature: 'worca/two', baseSha: start },
+  } }, members);
+  await w.push(1);
+  const bin = tmpDir('resume-base-bin-');
+  const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  await writeFile(join(bin, 'git'), `#!/bin/sh\nfor w in "$@"; do [ "$w" = 'gone-branch^{commit}' ] && kill -9 $$; done\nexec '${real}' "$@"\n`);
+  await chmod(join(bin, 'git'), 0o755);
+  const path = process.env.PATH;
+  t.after(() => { process.env.PATH = path; runs.clear(); });
+  const movedOrGone = async () => { const j = await (await resume({ pipelineId: id, baseCheck: true })).json(); return j.members?.map((m) => [m.projectKey, m.exists]) ?? j; };
+  process.env.PATH = `${bin}${delimiter}${path}`;
+  assert.deepEqual(await movedOrGone(), [[members[0].projectKey, true]]);
+  process.env.PATH = path;
+  assert.deepEqual(await movedOrGone(), [[members[0].projectKey, true], [members[1].projectKey, false]], 'git says itself that the branch is gone');
+});
+
 test('measured from the recorded remote tip: 2 behind at start + 1 new upstream = movedBy 1', async () => {
   const w = await world();
   const localAtStart = w.sha('dev');
@@ -123,7 +144,7 @@ test('measured from the recorded remote tip: 2 behind at start + 1 new upstream 
   const remoteAtStart = w.sha('origin/dev');
   const { id } = await paused(w.a, { source: 'dev', feature: 'worca/f4', baseSha: localAtStart, sync: { remote: 'origin', remoteSha: remoteAtStart, result: 'disabled' } });
   await w.push(1);
-  await ageFetchHead(w.a);                     // past the 45 s TTL: the check fetches
+  await ageFetchHead(w.a);
   const r = await resume({ pipelineId: id, baseCheck: true });
   assert.equal(r.status, 409);
   assert.equal((await r.json()).members[0].movedBy, 1);
@@ -231,12 +252,43 @@ test('Resume anyway that starts the run sets the override and its audit line', a
   });
 });
 
+test('a base that cannot be read does not stop the resume: the check only warns', async () => {
+  const w = await world();
+  const { id } = await paused(w.a, { source: 'dev', feature: 'worca/f8', baseSha: w.sha('dev') });
+  let asked = 0;
+  gitSync.setRunner((args, opts) => {
+    if (args[0] === 'remote' && !asked++) throw new Error('git is gone');
+    return gitSync.defaultRun(args, opts);
+  });
+  const r = await resume({ pipelineId: id, baseCheck: true, mock: true });
+  assert.deepEqual([r.status, asked > 0], [200, true]);
+  runs.clear();
+});
+
+test('a resume that stops at the moved base has not gone past the team cap: no acknowledgement is kept', async () => {
+  const w = await world();
+  const start = w.sha('dev');
+  const { id } = await paused(w.a, { source: 'dev', feature: 'worca/f9', baseSha: start, sync: { remote: 'origin', remoteSha: start } });
+  await w.push(1);
+  const fields = { 'cost.totalLimitUsd': { kind: 'soft', value: 2, onBreach: 'pause' } };
+  writeTeamPolicyPrefs(projectKey(w.a), { present: true, hasOrigin: true, docKnown: true, slug: 'acme/w', headSha: 'abc1234def',
+    delegateTo: null, unknownSchema: false, warnings: [], checkedAt: new Date().toISOString(), acks: {},
+    doc: { schema: 1, fields, workspaceRuns: fields, catalogs: { guardrailSets: [], models: [] } } });
+  recordCostDelta({ pipelineId: id, amountUsd: 5, tsMs: Date.now() });
+  const acks = () => Object.values(readTeamPolicyPrefs(projectKey(w.a)).acks).length;
+  const body = { pipelineId: id, baseCheck: true, pastTeamCap: true, mock: true };
+  assert.equal((await (await resume(body)).json()).code, 'base-moved');
+  assert.equal(acks(), 0);
+  assert.equal((await resume({ ...body, baseAck: true })).status, 200);
+  assert.equal(acks(), 1, 'the resume that goes on keeps it');
+  runs.clear();
+});
+
 test('a resume that goes live while the base check fetches: the second resume is refused as already live', async () => {
   const w = await world();
   const start = w.sha('dev');
   const { id } = await paused(w.a, { source: 'dev', feature: 'worca/f7', baseSha: start, sync: { remote: 'origin', remoteSha: start } });
   gitSync.setRunner((args, opts) => {
-    // Another Resume wins the race while this one waits on its fetch.
     if (args[0] === 'fetch') runs.set('racer', { id: 'racer', pipelineId: id, status: 'running', events: [] });
     return gitSync.defaultRun(args, opts);
   });

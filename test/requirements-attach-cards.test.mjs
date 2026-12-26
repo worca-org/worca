@@ -1,4 +1,3 @@
-// test/requirements-attach-cards.test.mjs — the attached-feature chips under the composer, in jsdom.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

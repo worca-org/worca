@@ -1,10 +1,6 @@
-// test/api-limit-resume.test.mjs
-// "Resume after a usage limit": the done-hook schedules a resume ticket just after the reset,
-// and firing it resumes the run flagged as an automatic limit resume.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { join } from 'node:path';
 
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { graphResumePoint } from './helpers/graph-templates.mjs';
@@ -22,7 +18,7 @@ before(async () => {
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
   mod = await import('../ui/server.mjs');
-  ({ runs } = mod);
+  ({ _testing: { ctx: { runs } } } = mod);
   ({ getDb } = await import('../src/core/db.mjs'));
   ({ resumeTicketsFor, getTicket } = await import('../src/core/scheduler.mjs'));
   ({ setResumeAfterUsageLimit } = await import('../src/core/settings.mjs'));
@@ -36,7 +32,6 @@ after(() => {
   if (prevMock === undefined) delete process.env.WORCA_MOCK; else process.env.WORCA_MOCK = prevMock;
 });
 
-/** A paused usage-limit run: v2 resume point + a real on-disk worktree dir. */
 async function limitFixture({ resetAt, pauseReason = 'usage_limit', autoLimitResumes, archived = false } = {}) {
   const wt = tmpDir('limit-resume-wt-');
   const branch = { source: 'main', feature: 'feat/x', worktreeDir: wt, reusedExisting: false };
@@ -170,7 +165,7 @@ test('firing an auto ticket resumes the run flagged as an automatic limit resume
     } finally {
       runs.delete(entry.id);
       if (fired) {
-        try { await fired.orch.stop?.(); } catch { /* best effort */ }
+        try { await fired.orch.stop?.(); } catch {}
         runs.delete(fired.id);
       }
     }
@@ -188,7 +183,7 @@ test('a manual fire (no flag) does not mark the resume automatic', async () => {
     assert.ok(!fired.orch.opts.autoLimitResume);
   } finally {
     if (fired) {
-      try { await fired.orch.stop?.(); } catch { /* best effort */ }
+      try { await fired.orch.stop?.(); } catch {}
       runs.delete(fired.id);
     }
   }

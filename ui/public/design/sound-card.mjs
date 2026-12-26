@@ -1,36 +1,21 @@
-// ui/public/design/sound-card.mjs — the Design chat's two sound cards (`design-sound`, SPEC §6 U1–U3): step `ask` (sound
-// or not, plus the ElevenLabs key when one is needed) and step `pick` (six voices, each with a sample button beside its
-// tile, and the music). Built in the clarifying card's grammar (chat/question.mjs) but not with it: a voice tile has a
-// sibling button, a field sits under the tiles, a refusal can focus a field, and the footer has no count. Answered, a
-// card keeps its tiles disabled with the pick marked and one line saying what was chosen; closed, it is the receipt.
-// Pure: DOM only through `doc`; the answer goes out through `onSubmit`.
 import { icon } from '../icons.mjs';
 import { buildChatReceipt } from '../chat/question.mjs';
 import { MUSIC_KINDS, MUSIC_STYLES, musicLabel } from '../../../src/shared/sound-services.mjs';
+import { h as make } from '../dom.mjs';
+import { isObj } from '../../../src/shared/is.mjs';
 
 const KEY_HELP = "worca makes the voice and the music with ElevenLabs. The key is saved in worca's settings on this machine. Agents never see it.";
 const SOUND_TILES = [
   { value: 'yes', label: 'Yes', sub: 'A voice tells the story. Music is up to you.' },
   { value: 'no', label: 'No', sub: 'The video stays silent.' },
 ];
-/** The music tiles in MUSIC_KINDS order: the style labels, `No music` with its sub-line, and `Something else`. */
 const MUSIC_TILES = MUSIC_KINDS.map((kind) => {
   if (kind === 'none') return { value: kind, label: 'No music', sub: 'The voice alone.' };
   if (kind === 'custom') return { value: kind, label: 'Something else' };
   return { value: kind, label: MUSIC_STYLES[kind].label };
 });
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const str = (v) => (typeof v === 'string' ? v : '');
 
-/**
- * One `design-sound` card block as its element.
- * @param {Document} doc
- * @param {{ block: { id: string, state: string, card: object }, onSubmit: (values: object) => Promise<unknown>,
- *   sampleUrl: (voiceId: string) => string }} o
- *   `onSubmit` gets `{ sound, apiKey? }` (step `ask`) or `{ voiceId, music: { kind, text? } }` (step `pick`); a refusal
- *   throws the server's words, with `err.errors` (`[{ path, message }]`) when it names a field.
- * @returns {HTMLElement} with `__dispose()` (stops a playing sample); a closed card is the receipt, with none.
- */
 export function buildSoundCard(doc, { block, onSubmit, sampleUrl }) {
   const b = isObj(block) ? block : {};
   const card = isObj(b.card) ? b.card : {};
@@ -40,12 +25,7 @@ export function buildSoundCard(doc, { block, onSubmit, sampleUrl }) {
   const pickStep = card.step === 'pick';
   const id = `chat-q-${str(b.id)}`;
 
-  const h = (tag, cls, text) => {
-    const n = doc.createElement(tag);
-    if (cls) n.className = cls;
-    if (text != null) n.textContent = text;
-    return n;
-  };
+  const h = (tag, cls, text) => make(doc, tag, cls, text);
   const tileOf = (o) => {
     const btn = h('button', 'qopt');
     btn.type = 'button';
@@ -59,7 +39,6 @@ export function buildSoundCard(doc, { block, onSubmit, sampleUrl }) {
     btn.appendChild(txt);
     return btn;
   };
-  /** A question: `div.qblock` with its number and words, and the tiles' group. */
   const question = (n, words) => {
     const qb = h('div', 'qblock');
     const text = h('div', 'qtext');
@@ -70,7 +49,6 @@ export function buildSoundCard(doc, { block, onSubmit, sampleUrl }) {
     qb.append(text, group);
     return { qb, group };
   };
-  /** A labelled field under the tiles (label, input, help line in one wrapper), hidden until its tile asks for it. */
   const fieldOf = (cls, label, attrs, help) => {
     const wrap = h('div', 'dsc-sound-field');
     wrap.hidden = true;
@@ -109,9 +87,8 @@ export function buildSoundCard(doc, { block, onSubmit, sampleUrl }) {
   err.hidden = true;
   el.append(head, body, err);
 
-  // ── samples: one audio element, one sample at a time ──
   let audio = null;
-  let playing = null;               // the sample button whose voice plays
+  let playing = null;
   const playLabel = (btn) => `Play a sample of ${btn.dataset.name}`;
   function face(btn, on) {
     btn.replaceChildren(icon(doc, on ? 'stop-square' : 'play', 16));
@@ -138,17 +115,15 @@ export function buildSoundCard(doc, { block, onSubmit, sampleUrl }) {
     audio.src = sampleUrl(btn.dataset.voice);
     playing = btn;
     face(btn, true);
-    // As film.js's playEl: a missing or rejected play promise is swallowed.
     const p = audio.play();
     if (p && typeof p.catch === 'function') p.catch(() => {});
   }
   el.__dispose = () => stopSample();
 
-  // ── the questions ──
-  const groups = [];                // { key, tiles, pick: value | null }
+  const groups = [];
   let keyField = null;
   let musicField = null;
-  let keyAsked = card.keyNeeded === true;   // the key is needed, or a refusal named it since this card was made
+  let keyAsked = card.keyNeeded === true;
   if (pickStep) {
     const voices = (Array.isArray(card.voices) ? card.voices : []).filter((v) => isObj(v) && typeof v.id === 'string' && v.id);
     const q1 = question(1, 'Which voice?');
@@ -188,7 +163,6 @@ export function buildSoundCard(doc, { block, onSubmit, sampleUrl }) {
   }
   const group = (key) => groups.find((g) => g.key === key);
 
-  // ── answered: the picks marked, every tile disabled, one line ──
   if (answered) {
     let said;
     if (pickStep) {
@@ -205,7 +179,6 @@ export function buildSoundCard(doc, { block, onSubmit, sampleUrl }) {
     return el;
   }
 
-  // ── asking ──
   const foot = h('div', 'qpanel-foot');
   const go = h('button', 'btn btn-primary', pickStep ? (card.pending ? 'Start' : 'Save') : 'Continue');
   go.type = 'button';
@@ -255,7 +228,7 @@ export function buildSoundCard(doc, { block, onSubmit, sampleUrl }) {
     err.hidden = true;
     paint();
     new Promise((res) => { res(onSubmit(out)); })
-      .then(() => { if (keyField) keyField.input.value = ''; })   // the card stays busy: it waits for its answered block
+      .then(() => { if (keyField) keyField.input.value = ''; })
       .catch((e) => {
         busy = false;
         const named = Array.isArray(e && e.errors) && e.errors[0] && e.errors[0].path === 'apiKey';

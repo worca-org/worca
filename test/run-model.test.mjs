@@ -1,4 +1,3 @@
-// test/run-model.test.mjs — the one run model over every row of spec §2.1 (single and group), PR state and count.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { runModel, groupModel, prState, RUN_STATES, ACTION_LABEL, MENU_ACTIONS, HEAD_ACTIONS, finishedNeedsYou, memberPrState, baseNotFetchedText, watchWhy } from '../src/shared/run-model.mjs';
@@ -48,8 +47,6 @@ test('spec §2.1, single run: dot, pulse, status line, actions and symbol for ev
   } })));
 });
 
-// Projects, any way: a run with nothing to ship by pull request (a Folder run, a run without a project, a git run while
-// git is missing) words its finished line and offers no Ship it; a run that has not finished keeps the usual words.
 const FIN = (o = {}) => R({ status: 'done', endReached: true, ...o });
 const CH = (state, counts) => ({ state, counts });
 const NO_SHIP = [
@@ -64,7 +61,6 @@ const NO_SHIP = [
   ['git missing, open PR', FIN({ gitChrome: false, pr: PR }), 'in-review', 'In review', 'In review · PR #759', ['open-pr']],
   ['git missing, closed PR', FIN({ gitChrome: false, pr: { ...PR, state: 'CLOSED' } }), 'ready', 'Finished', 'Finished', []],
   ['branch.workMode only', FIN({ branch: { workMode: 'folder', changes: CH('applied', { added: 1 }) } }), 'ready', 'Applied', 'Applied · 1 file changed', []],
-  // A git run that changed nothing (a run that only writes plans): its branch was dropped at teardown, so nothing ships.
   ['git, branch dropped as unchanged', FIN({ branch: { source: 'main', feature: 'worca-cc/plan-0a1b2c3d', branchKept: false,
     branchDeleted: { reason: 'unchanged', at: '2026-12-06T15:13:33.089Z' } } }), 'ready', 'Done', 'Done', []],
   ['a workspace run: its branch record is its first member\'s only', FIN({ branches: { a: {}, b: {} }, branch: { source: 'main', feature: 'f',
@@ -222,6 +218,8 @@ test('edge rows: restart, interruption, step named like its stage, no-stage work
       assert.equal(m.pr.word, 'Closed');
     } },
     { name: 'tomorrow', run: () => assert.equal(runModel({ ticket: { status: 'scheduled', runAt: '2026-10-19T03:00:00Z' } }, OPTS).line, 'Waiting · starts Mon 03:00') },
+    { name: 'tomorrow, on the page\'s own clock', run: () => assert.equal(runModel({ ticket: { status: 'scheduled', runAt: '2026-10-19T03:00:00Z' } },
+      { ...OPTS, at: (iso) => `<${iso}>` }).line, 'Waiting · starts <2026-10-19T03:00:00Z>') },
   ]);
 });
 
@@ -323,7 +321,6 @@ test('QA 6: "?" only when Worca asks; a PR-driven Needs you is a plain amber dot
   assert.deepEqual([pr.state, pr.dot, pr.symbol, pr.word], ['needs-you', 'amber', null, 'Needs you']);
   const failed = runModel(R({ status: 'error', steps: [row('n_review', 'error')] }));
   assert.equal(failed.symbol, 'alert');
-  // A group: plain while its only Needs you is a PR, "?" as soon as a member asks.
   const byPr = groupModel({ kind: 'feature', members: [{ status: 'done', pr: ghPr({ checks: FAIL }) }, { ticket: { status: 'scheduled', after: { index: 1 } } }] });
   assert.deepEqual([byPr.state, byPr.symbol], ['needs-you', null]);
   const asks = groupModel({ kind: 'feature', members: [{ status: 'done', pr: ghPr({ checks: FAIL }) },
@@ -371,7 +368,6 @@ test('QA 7: groupModel counts the group\'s distinct PRs (closed member PRs aside
 test('D22 rounds: "Running · Round 2 · STAGE", the request for a Watch PR round; round 1 and finished runs unchanged', () => {
   const r2 = runModel(R({ ...inBuild, round: { n: 2, request: 'add a tag filter', by: 'person' } }), OPTS);
   assert.deepEqual([r2.state, r2.line, r2.lineSaysState, r2.actions], ['working', 'Running · Round 2 · Build', true, ['pause', 'stop']]);
-  // The raw marker the Shaper feature writes (branch.roundOf) reads the same.
   const w = runModel(R({ ...inBuild, branch: { feature: 'feat/x', roundOf: { pipelineId: 'p1', round: 2, request: 'fix failing checks', by: 'watch' } } }), OPTS);
   assert.equal(w.line, 'Running · Round 2 · fix failing checks');
   assert.equal(runModel(R({ ...inBuild, round: { n: 1, request: 'x' } }), OPTS).line, 'Build · Implementation', 'round 1 is the run itself');
@@ -398,11 +394,9 @@ test('D23 Watch PR: a live fix round reads Fixing and never Needs you; a stopped
   assert.equal(runModel({ status: 'done', pr: ghPr({ state: 'MERGED' }), watch: { status: 'needs-person', reason: 'cap', fixRuns: 3 } }).state, 'merged');
   assert.equal(runModel({ status: 'done', pr: ghPr(), watch: { status: 'watching' } }).state, 'in-review', 'a quiet watch changes nothing');
   assert.equal(runModel(R({ ...inBuild, watch: { status: 'needs-person', reason: 'cap', fixRuns: 3 } }), OPTS).state, 'working', 'a live run is never raised');
-  // The list reads the same rule (its Needs you section and the sidebar count).
   assert.equal(finishedNeedsYou({ status: 'done', pr: ghPr(), watch: { status: 'needs-person', reason: 'cap', fixRuns: 3 } }), true);
   assert.equal(finishedNeedsYou({ status: 'done', pr: ghPr({ checks: FAIL }), watch: { status: 'fixing' } }), false);
   assert.equal(finishedNeedsYou({ status: 'done', pr: ghPr({ checks: FAIL }) }), true);
-  // A group whose current member stopped its watch offers that member's actions and still counts it as done.
   const g = groupModel({ kind: 'feature', members: [{ status: 'done', pr: ghPr({ state: 'MERGED' }) },
     { status: 'done', pr: ghPr(), watch: { status: 'needs-person', reason: 'cap', fixRuns: 3 } }] });
   assert.deepEqual([g.state, g.count.text, g.actions], ['needs-you', '2/2', ['open-pr', 'ask-changes']]);
@@ -473,16 +467,13 @@ test('memberPrState: a workspace run’s most urgent member PR and their count (
   assert.equal(memberPrState([pr(1, { state: 'MERGED' }), pr(2)]).word, 'Ready · 2 PRs', 'open before merged');
   assert.equal(memberPrState([pr(1, { state: 'MERGED' }), pr(2, { isDraft: true })]).word, 'Draft · 2 PRs', 'a draft before a merged PR');
   assert.equal(memberPrState([pr(1, { state: 'CLOSED' }), pr(2, { state: 'MERGED' })]).word, 'Merged · 2 PRs', 'merged before closed');
-  // runModel: member PRs win over the run's own rollup pr; a conflicting member raises the run to Needs you (D31).
   const m = runModel({ status: 'done', endReached: true, pr: pr(1), memberPrs: [pr(1), pr(2, { mergeable: 'CONFLICTING' })] }, OPTS);
   assert.deepEqual([m.state, m.pr.word], ['needs-you', 'Conflicts · 2 PRs']);
   assert.equal(runModel({ status: 'done', endReached: true, pr: pr(1), memberPrs: [] }, OPTS).pr.word, 'Ready', 'no member PRs: the run’s own');
   assert.equal(finishedNeedsYou({ pr: pr(1), memberPrs: [pr(1), pr(2, { mergeable: 'CONFLICTING' })] }), true, 'Needs you reads the same rollup');
-  // A live Watch PR fix round on the run's own PR marks that member fixing, as prOf does for a single run.
   const fixing = runModel({ status: 'done', endReached: true, pr: pr(2), watch: { status: 'fixing', reason: null, fixRuns: 1 },
     memberPrs: [pr(1), pr(2, { mergeable: 'CONFLICTING' })] }, OPTS);
   assert.deepEqual([fixing.state, fixing.pr.word], ['in-review', 'Fixing · 2 PRs']);
-  // A member PR the server marked fixing (its own Watch PR, artifacts.mjs withFixing) needs no run-level watch.
   const marked = [pr(1), pr(2, { mergeable: 'CONFLICTING', fixing: true }), pr(3)];
   assert.deepEqual([runModel({ status: 'done', endReached: true, pr: pr(1), memberPrs: marked }, OPTS).state, memberPrState(marked).word],
     ['in-review', 'Fixing · 3 PRs']);
@@ -576,24 +567,17 @@ test('a stack whose last run\'s PR is merged into the branch run 1 started from 
   assert.deepEqual([g.state, g.line, g.word], ['merged', 'Merged', 'Merged']);
   assert.deepEqual(g.landed, { base: 'feat/chat-flow', number: 1899, url: pr(1899).url });
   assert.equal(g.count.text, '2/2');
-  // The base decides: a PR merged into the branch of the run before it carried nothing into the start branch.
   const stacked = stack([done, { ...done, pr: pr(2, { base: 'worca-cc/run-1' }) }]);
   assert.deepEqual([stacked.state, stacked.landed], ['ready', undefined]);
   assert.equal(stack([done, { ...done, pr: pr(2) }]).state, 'ready', 'a base nobody read proves nothing');
-  // A start branch named by its remote-tracking ref is the same branch.
   assert.equal(groupModel({ kind: 'chain', source: 'origin/dev', members: [done, { ...done, pr: pr(3, { base: 'dev' }) }] }).state, 'merged');
   assert.equal(groupModel({ kind: 'chain', source: 'feat/dev', members: [done, { ...done, pr: pr(3, { base: 'dev' }) }] }).state, 'ready');
-  // Only a stack: without `source` (a user group, a forked chain) each run ships on its own.
   assert.equal(groupModel({ kind: 'chain', members: [done, { ...done, pr: pr(4, { base: 'feat/chat-flow' }) }] }).state, 'ready');
-  // The last run decides, not an earlier one; only a merged PR lands (an open one keeps today's reading).
   assert.equal(stack([{ ...done, pr: pr(5, { base: 'feat/chat-flow' }) }, done]).state, 'ready');
   assert.equal(stack([done, { ...done, pr: pr(6, { base: 'feat/chat-flow', state: 'OPEN' }) }]).state, 'ready');
-  // Every run merged by its own PR reads as before: `landed` names only a merge that carried runs without one.
   const each = stack([{ ...done, pr: pr(8, { base: 'feat/chat-flow' }) }, { ...done, pr: pr(9, { base: 'feat/chat-flow' }) }]);
   assert.deepEqual([each.state, each.landed, each.prCount], ['merged', undefined, 2]);
-  // A run still going, failed or waiting keeps the group there.
   assert.equal(stack([{ status: 'error' }, { ...done, pr: pr(7, { base: 'feat/chat-flow' }) }]).state, 'failed');
-  // A growing sequence's planning run is no run of the stack: its one build run decides.
   const grown = stack([{ ...done, plans: true }, { ...done, pr: pr(1897, { base: 'feat/chat-flow' }) }], { grow: { state: 'done', plans: 1 } });
   assert.deepEqual([grown.state, grown.count.text], ['merged', '1/1']);
 });
@@ -609,16 +593,13 @@ test('a run on its source branch whose merge back was refused needs you, a round
   const m = runModel(done, OPTS);
   assert.deepEqual([m.state, m.prNeeds, m.notMergedBack, m.line, m.symbol, m.actions], ['needs-you', true, 'feat/scan', 'Not merged back into feat/scan', null, []]);
   assert.equal(finishedNeedsYou(nm), true);
-  // A round's own merge back is the round's (its PR is its origin's, D8).
   const marker = { pipelineId: '2302da6f', round: 2, request: 'Finish the scan' };
   const round = runModel({ ...done, round: marker }, OPTS);
   assert.deepEqual([round.state, round.notMergedBack, round.line], ['needs-you', 'feat/scan', 'Not merged back into feat/scan']);
   assert.equal(finishedNeedsYou({ ...nm, round: marker }), true);
-  // A group with such a member needs you; the member still counts as done.
   const g = groupModel({ kind: 'chain', members: [R({ status: 'done', endReached: true }), done] }, OPTS);
   assert.equal(g.state, 'needs-you');
   assert.equal(g.count.text, '2/2');
-  // Merged back, a member not tried yet (teardown still going), a live run, or a PR of its own: no such need.
   assert.equal(runModel({ ...done, mergeBack: { merged: true } }, OPTS).state, 'ready');
   assert.equal(runModel({ ...done, mergeBack: { merged: false, members: [{ merged: null }] } }, OPTS).state, 'ready');
   assert.equal(runModel({ ...done, mergeBack: { merged: false, members: [{ merged: true }, { merged: false }] } }, OPTS).notMergedBack, 'feat/scan');
@@ -626,12 +607,9 @@ test('a run on its source branch whose merge back was refused needs you, a round
   const withPr = runModel({ ...done, pr: PR }, OPTS);
   assert.deepEqual([withPr.state, withPr.notMergedBack], ['in-review', undefined]);
   assert.equal(finishedNeedsYou({ ...nm, pr: PR }), false);
-  // No source branch named: still says it, without a name.
   assert.equal(runModel({ ...done, sourceBranch: null }, OPTS).line, 'Not merged back into its source branch');
 });
 
-// Chat widgets fixes C5: a finished run whose teardown has not settled (the card's `finishing`, C1) says Finishing and
-// offers nothing; the Runs list and the run page pass no `finishing` and are unchanged.
 test('finishing: a done run with no open or merged PR reads Finishing and offers nothing; other states are unchanged', async () => {
   const DONE_BRANCH = { source: 'main', feature: 'f', branchDeleted: { reason: 'unchanged', at: 'x' } };
   await checkRows([
@@ -695,4 +673,31 @@ test('base-not-fetched reads as words: a ref, a base holding a slash, no ref; ot
   assert.equal(watchWhy('toString'), null);
   const line = runModel({ status: 'done', pr: ghPr(), watch: { status: 'needs-person', reason: 'base-not-fetched:upstream/dev', fixRuns: 0 } }).line;
   assert.match(line, /base commit is not in upstream\/dev/);
+});
+
+test('a git run with nothingChanged reads Done · Nothing changed; a folder run keeps its words', () => {
+  const git = runModel({ status: 'done', nothingChanged: true, branch: { branchDeleted: { reason: 'unchanged' } } }, OPTS);
+  assert.equal(git.line, 'Done · Nothing changed');
+  assert.equal(runModel({ status: 'done', branch: { branchDeleted: { reason: 'unchanged' } } }, OPTS).line, 'Done');
+  const folder = runModel({ status: 'done', nothingChanged: true, workMode: 'folder', changes: { counts: { added: 0, modified: 0, deleted: 0 } } }, OPTS);
+  assert.equal(folder.line, 'Finished · no files changed');
+});
+
+test('group: a sequence the server stopped at a settled run reads stopped, with no ship; skipped, middle and growth cases keep today\'s model', () => {
+  const halted = groupModel({ kind: 'sequence', members: [DONE, { ...DONE, stopHere: true }] }, OPTS);
+  assert.equal(halted.state, 'stopped');
+  assert.equal(halted.current, halted.members[1]);
+  assert.equal(halted.actions.includes('ship'), false);
+  assert.equal(halted.line, 'Stopped at run 2 of 2');
+  const skipped = groupModel({ kind: 'sequence', members: [DONE, { ...DONE, skipped: true }] }, OPTS);
+  assert.equal(skipped.state, 'ready');
+  const mid = groupModel({ kind: 'sequence', members: [{ ...DONE, stopHere: true }, { ticket: { status: 'scheduled', after: { index: 1 } } }] }, OPTS);
+  assert.equal(mid.state, 'waiting');
+  assert.equal(mid.current, mid.members[1]);
+  const one = groupModel({ kind: 'sequence', members: [{ ...DONE, stopHere: true }] }, OPTS);
+  assert.deepEqual([one.state, one.line], ['stopped', 'Stopped at run 1 of 1']);
+  const opens = groupModel({ kind: 'sequence', pr: { opensItself: true }, members: [DONE, { ...DONE, stopHere: true }] }, OPTS);
+  assert.equal(opens.state, 'stopped');
+  const failed = groupModel({ kind: 'sequence', members: [DONE, { ...R({ status: 'error', steps: [row('n_review', 'error')] }), stopHere: true }] }, OPTS);
+  assert.deepEqual([failed.state, failed.line], ['failed', 'Run 2 of 2 · failed']);
 });

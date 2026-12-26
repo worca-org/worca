@@ -1,4 +1,3 @@
-// test/workflow-test-judge-models.test.mjs — D87, D105: Claude models only, and the suggestion is one the workflow does not write with.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -11,7 +10,6 @@ const homes = [];
 beforeEach(async () => { const d = tmpDir('worca-cc-wftjm-'); homes.push(d); _resetForTests(); process.env.WORCA_HOME = d; });
 after(async () => { _resetForTests(); delete process.env.WORCA_HOME; await Promise.all(homes.map((d) => rm(d, { recursive: true, force: true }))); });
 
-// Rows as listModels() composes them: `harnesses` is what runsOn reads first (connections.mjs harnessesOf).
 const CATALOG = [
   { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', harnesses: ['claude'] },
   { id: 'claude-opus-5-5', label: 'Opus 5.5', harnesses: ['claude'] },
@@ -39,16 +37,16 @@ test('withJudgeModel stores no suggestion; a picked model must be in the list', 
   assert.equal(claudeModels([{ id: 'gpt-5', label: 'GPT-5', harnesses: ['codex'] }, ...CATALOG], { envOf: () => undefined, processEnv: {}, userEnv: {}, userSettings: {} }).length, 4);
 });
 
-const quiet = { envOf: () => undefined, processEnv: {}, userEnv: {}, userSettings: {} };   // nothing routes: the runner's own environment never leaks in
+const withoutThisMachinesSettings = { envOf: () => undefined, processEnv: {}, userEnv: {}, userSettings: {} };
 test('P4-Q17: each model says who pays for a check with it', () => {
   assert.deepEqual(claudeModels([{ id: 'claude-opus-5-5', label: 'Opus 5.5' },
-    { id: 'claude-opus-5-5-gw', label: 'Opus 5.5 (gateway)', env: { ANTHROPIC_BASE_URL: 'https://gw.example' } }], quiet),
+    { id: 'claude-opus-5-5-gw', label: 'Opus 5.5 (gateway)', env: { ANTHROPIC_BASE_URL: 'https://gw.example' } }], withoutThisMachinesSettings),
   [{ id: 'claude-opus-5-5', label: 'Opus 5.5', pays: 'Claude sign-in', ready: true }, { id: 'claude-opus-5-5-gw', label: 'Opus 5.5 (gateway)', pays: 'Custom endpoint', ready: true }]);
 });
 
 test('N3: a cloud or broker that routes the model is named, never "Claude sign-in"', () => {
   const row = [{ id: 'claude-opus-5-5', label: 'Opus 5.5' }];
-  const pays = (o) => claudeModels(row, { ...quiet, ...o })[0].pays;
+  const pays = (o) => claudeModels(row, { ...withoutThisMachinesSettings, ...o })[0].pays;
   assert.equal(pays({ envOf: () => ({ CLAUDE_CODE_USE_VERTEX: '1' }) }), 'Google Vertex AI', 'the model env routes it');
   assert.equal(pays({ processEnv: { CLAUDE_CODE_USE_BEDROCK: '1' } }), 'Amazon Bedrock, set where Worca runs');
   assert.equal(pays({ userEnv: { CLAUDE_CODE_USE_VERTEX: 'true' } }), 'Google Vertex AI, set in your Claude Code settings');
@@ -58,8 +56,7 @@ test('N3: a cloud or broker that routes the model is named, never "Claude sign-i
     'Custom endpoint', 'the model env sends it to an endpoint and turns the cloud off ("0"), so the ambient Vertex switch does not apply');
 });
 
-const quiet2 = quiet;
-const pays2 = (o) => claudeModels([{ id: 'claude-opus-5-5', label: 'Opus 5.5' }], { ...quiet2, ...o })[0].pays;
+const pays2 = (o) => claudeModels([{ id: 'claude-opus-5-5', label: 'Opus 5.5' }], { ...withoutThisMachinesSettings, ...o })[0].pays;
 
 test('Fix round 1: a key in the model own env is named, never "Claude sign-in"', () => {
   assert.equal(pays2({ envOf: () => ({ ANTHROPIC_API_KEY: 'k' }) }), "An API key in this model's settings");
@@ -81,9 +78,9 @@ test('Fix round 1: other routing Worca can see, in P4-Q17 order', () => {
 test('Fix round 1+2: hidden built-ins are never listed, suggested or stored automatically; a saved hidden model still validates', async () => {
   const cat = CATALOG.map((m) => (m.id === 'claude-opus-5-5' ? { ...m, hidden: true } : m));
   const catalog = async () => cat;
-  assert.ok(!claudeModels(cat, quiet2).some((m) => m.id === 'claude-opus-5-5'));
-  assert.equal(suggestJudgeModel(claudeModels(cat, quiet2)).id, 'claude-sonnet-5-5', 'the hidden Opus is not suggested by the family order');
-  await checkJudgeModel('claude-opus-5-5', { catalog });   // a saved hidden model validates
+  assert.ok(!claudeModels(cat, withoutThisMachinesSettings).some((m) => m.id === 'claude-opus-5-5'));
+  assert.equal(suggestJudgeModel(claudeModels(cat, withoutThisMachinesSettings)).id, 'claude-sonnet-5-5', 'the hidden Opus is not suggested by the family order');
+  await checkJudgeModel('claude-opus-5-5', { catalog });
   assert.deepEqual(await withJudgeModel('wf_x', { judge: { model: 'claude-opus-5-5' } }, null, { catalog }), { judge: { model: 'claude-opus-5-5' } });
   await assert.rejects(checkJudgeModel('gpt-9', { catalog }), { code: 'BAD_REQUEST' });
 });
@@ -118,7 +115,6 @@ test('Fix round 1: "on" follows the CLI (1, true, yes, on)', () => {
   assert.equal(pays2({ processEnv: { CLAUDE_CODE_USE_VERTEX: 'banana' } }), 'Claude sign-in');
 });
 
-// ── Step 10: the judge follows the Deep thinking role ──────────────────────────────────────
 const R = (id, extra = {}) => ({ id, label: id, ready: true, ...extra });
 test('the Deep role\'s model is suggested first', () => {
   const ms = [R('claude-opus-5-5'), R('claude-sonnet-5-5'), R('claude-haiku-4-5')];
@@ -133,16 +129,16 @@ test('a needs-sign-in row is never suggested; nothing ready gives null', () => {
   const ms = [R('claude-opus-5-5', { ready: false }), R('claude-sonnet-5-5')];
   assert.equal(suggestJudgeModel(ms, new Set(), { deep: 'claude-opus-5-5' }).id, 'claude-sonnet-5-5');
   assert.equal(suggestJudgeModel([R('a', { ready: false })], new Set()), null);
-  assert.equal(claudeModels([{ id: 'claude-x', label: 'X', needsSignIn: true }], quiet)[0].ready, false);
+  assert.equal(claudeModels([{ id: 'claude-x', label: 'X', needsSignIn: true }], withoutThisMachinesSettings)[0].ready, false);
 });
 test('a Copilot-only install (bridged ready rows, Claude signed out) gets a Copilot model, never Opus', () => {
   const bridged = { id: 'copilot-claude-opus-5-5', label: 'Opus (Copilot)', harnesses: ['claude'], connection: { kind: 'provider', provider: 'copilot', api: null, codex: false, prefer: 'claude' } };
-  const rows = claudeModels([{ id: 'claude-opus-5-5', label: 'Opus 5.5', harnesses: ['claude'] }, bridged], { ...quiet, claudeAuth: 'signed-out' });
+  const rows = claudeModels([{ id: 'claude-opus-5-5', label: 'Opus 5.5', harnesses: ['claude'] }, bridged], { ...withoutThisMachinesSettings, claudeAuth: 'signed-out' });
   assert.deepEqual(rows.map((m) => [m.id, m.ready]), [['claude-opus-5-5', false], ['copilot-claude-opus-5-5', true]]);
   assert.equal(suggestJudgeModel(rows, new Set(), { deep: 'claude-opus-5-5' }).id, 'copilot-claude-opus-5-5');
 });
 test('an endpoint row stays ready signed out', () => {
-  const rows = claudeModels([{ id: 'gw-opus', label: 'GW', env: { ANTHROPIC_BASE_URL: 'https://gw.example' } }], { ...quiet, envOf: (id) => (id === 'gw-opus' ? { ANTHROPIC_BASE_URL: 'https://gw.example' } : undefined), claudeAuth: 'signed-out' });
+  const rows = claudeModels([{ id: 'gw-opus', label: 'GW', env: { ANTHROPIC_BASE_URL: 'https://gw.example' } }], { ...withoutThisMachinesSettings, envOf: (id) => (id === 'gw-opus' ? { ANTHROPIC_BASE_URL: 'https://gw.example' } : undefined), claudeAuth: 'signed-out' });
   assert.equal(rows[0].ready, true);
 });
 test('a Deep role on a hidden built-in is followed; judgeModelOfExample: stored wins, criteria + no judge follows, none → null', async () => {
@@ -162,8 +158,6 @@ test('a Deep role on a hidden built-in is followed; judgeModelOfExample: stored 
     assert.equal(judgeModelOfExample({ workflowId: 'wf_j', judge: { model: 'claude-opus-5-5' }, criteria: [] }), 'claude-opus-5-5');
     assert.equal(judgeModelOfExample({ workflowId: 'wf_j', judge: null, criteria: [{ text: 'Names a metric' }] }), 'claude-haiku-4-5');
     assert.equal(judgeModelOfExample({ workflowId: 'wf_j', judge: null, criteria: [] }), null);
-    // An example whose checks are on record keeps their model while it is listed and ready (no drift on a new writer
-    // or a role change); a kept model that left the list falls back to the followed one.
     const ex = { id: 7, workflowId: 'wf_j', judge: null, criteria: [{ text: 'Names a metric' }] };
     assert.equal(judgeModelOfExample(ex, { last: () => 'claude-opus-5-5' }), 'claude-opus-5-5');
     assert.equal(judgeModelOfExample(ex, { last: () => 'claude-gone-1' }), 'claude-haiku-4-5');
@@ -197,7 +191,6 @@ test('followedJudge: memoised 10 s per workflow and sign-in state, `fresh` reads
     Date.now = () => realNow() + 10_500;
     assert.equal(at('wf_m').model, 'claude-opus-5-5', 'after 10 s it reads again');
     Date.now = realNow;
-    // The view always reads fresh, so a role change shows at once (and the checker then reads that same answer).
     _resetFollowedJudgeForTests();
     await deep('claude-haiku-4-5');
     assert.equal(at('wf_v').model, 'claude-haiku-4-5');
@@ -205,9 +198,8 @@ test('followedJudge: memoised 10 s per workflow and sign-in state, `fresh` reads
     const v = await judgeModelsView('wf_v', { catalog: async () => CATALOG });
     assert.deepEqual([v.suggested.id, v.suggested.follows, v.refusal], ['claude-sonnet-5-5', true, null]);
     assert.equal(at('wf_v').model, 'claude-sonnet-5-5', 'the view left its fresh answer in the memo');
-    // The sign-in state is part of the key: signed out, the set Deep role's model needs the sign-in and nothing else is ready.
     _setRoleAuthForTests('signed-out');
-    const out = at('wf_v');   // its signed-in answer (Sonnet) is still in the memo: another key
+    const out = at('wf_v');
     assert.equal(out.model, null);
     assert.equal(out.refusal.message, roleUnsetMessage({ job: 'workflowTestJudge', role: 'deep', engine: 'claude', reason: 'not-ready', model: 'claude-sonnet-5-5' }));
     assert.match(out.refusal.message, /needs a sign-in/);

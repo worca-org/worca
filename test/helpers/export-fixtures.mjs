@@ -1,30 +1,15 @@
-// test/helpers/export-fixtures.mjs
-// v2 graph + agent fixtures for the workflow-export suites. Before the Node-graph v2
-// break these suites hand-built v1 `{ steps, feedbacks }` templates and v1-sidecar
-// agents; the exporter now reads a node/wire graph with typed ports, so the v2
-// equivalents are built here once instead of in every file.
 import { writeGraphWorkflow } from '../../src/core/workflows.mjs';
 import { createAgent } from '../../src/core/agent-store.mjs';
 import { loadAgentRegistry } from '../../src/core/agent-registry.mjs';
 import { portsFnFor, portsOf } from '../../src/shared/graph/ports.mjs';
 
-// An agent's primary port: the first file-bearing, non-synthetic one; else the first
-// non-synthetic port of any type. Used to wire a linear chain deterministically.
 function primaryPort(list) {
   const real = (list || []).filter((p) => !p.synthetic);
   return real.find((p) => p.type !== 'void') || real[0] || null;
 }
 
-/**
- * Persist a v2 graph workflow from an ordered list of agent keys:
- * `task → keys[0] → keys[1] → … → end`, wiring each consecutive pair through a
- * best-effort compatible port (the exporter derives consumes/produces from these
- * wires). Returns the stored template row.
- * @param {{name:string, domain?:string, keys:string[], id?:string, registry?:object}} o
- */
 export async function writeKeyGraph({ name, domain = 'coding', keys = [], id, createdAt, registry } = {}) {
   const portsFn = portsFnFor(registry || loadAgentRegistry());
-  // Each key may be a bare string or `{ key, config }` (per-node model/effort/etc.).
   const spec = keys.map((k) => (typeof k === 'string' ? { key: k, config: {} } : { key: k.key, config: k.config || {} }));
   const nodes = [
     { id: 'n_task', kind: 'task', x: 0, y: 100, config: {} },
@@ -51,12 +36,6 @@ export async function writeKeyGraph({ name, domain = 'coding', keys = [], id, cr
   return writeGraphWorkflow({ id, name, domain, nodes, wires, ...(createdAt ? { createdAt } : {}) });
 }
 
-/**
- * Persist a v2 graph from ordered LEVELS of agent keys — each inner array runs in
- * parallel at one topological rank: `task → level0 → level1 → … → end`. Every node in
- * level i is wired from the first node of level i-1 (so ranks match the level index).
- * @param {{name:string, domain?:string, levels:string[][], id?:string, registry?:object}} o
- */
 export async function writeLevelsGraph({ name, domain = 'coding', levels = [], id, registry } = {}) {
   const portsFn = portsFnFor(registry || loadAgentRegistry());
   const nodes = [{ id: 'n_task', kind: 'task', x: 0, y: 100, config: {} }];
@@ -84,11 +63,6 @@ export async function writeLevelsGraph({ name, domain = 'coding', levels = [], i
   return writeGraphWorkflow({ id, name, domain, nodes, wires });
 }
 
-/**
- * Create a v2 custom agent with sensible defaults (a producer with one md in/out).
- * Idempotent across a shared temp home (swallows DUPLICATE/BUILTIN). Returns the key.
- * @param {object} over meta overrides + `{ tools?:string, markdown?:string }`
- */
 export async function createV2Agent(over = {}) {
   const key = over.key;
   const runnerType = over.runnerType || 'producer';

@@ -1,7 +1,3 @@
-// test/ask-panel-live-meters.test.mjs — the footer moves WHILE a turn streams:
-// agent blocks bump the context popover's Agents count, ask-usage's estimate
-// shows "≈$", the popover re-renders in place, and an out-of-turn frame never
-// resets the clock.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 

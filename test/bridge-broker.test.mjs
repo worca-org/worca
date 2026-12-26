@@ -1,10 +1,3 @@
-// test/bridge-broker.test.mjs
-// Bridged models through the credential broker (plans/credential-broker-design.html §5.2,
-// §5.3): the CLI (a plain HTTP client here) presents its spawn token to worca's bridge,
-// the bridge translates and forwards to the model's broker slot, and the broker adds the
-// key — an OpenAI key, or a Copilot token it exchanges from the stored GitHub sign-in.
-// worca holds neither. Also: model→slot routing, discovery and imports through the
-// broker, and the Providers operations that move to the key page. Sandboxes HOME + WORCA_HOME.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -12,6 +5,7 @@ import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { addGlobalModel } from '../src/core/settings.mjs';
 import { startBridge, stopBridge, bridgeBaseUrl } from '../src/core/bridge/server.mjs';
+import { handleMessages } from '../src/core/bridge/upstream.mjs';
 import { endpointModelsForImport, copilotModelsForImport, testProviderConnection, patchProvider, beginCopilotLogin } from '../src/core/bridge/provider-ops.mjs';
 import { _resetForTests } from '../src/core/db.mjs';
 import { readBrokerConfig } from '../src/broker/config.mjs';
@@ -39,7 +33,6 @@ before(async () => {
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   _resetForTests();
 
-  // One fake for every provider: OpenAI chat + models, GitHub's token exchange, Copilot's API.
   fake = http.createServer(async (req, res) => {
     const text = await readBody(req);
     seen.push({ method: req.method, url: req.url, headers: { ...req.headers }, body: text });
@@ -140,6 +133,18 @@ test('an OpenAI model: bridge → broker → provider, with the key added by the
   assert.deepEqual([usage.inputTokens, usage.outputTokens], [7, 3]);
 });
 
+test('an OpenRouter model reached through the broker keeps its routing options and its cost report', async () => {
+  const calls = [];
+  const answer = { choices: [{ message: { role: 'assistant', content: 'hi' }, finish_reason: 'stop' }], usage: { prompt_tokens: 1, completion_tokens: 1 } };
+  await handleMessages({
+    entry: { id: 'or-x', upstream: { provider: 'openai', api: 'openai-chat', model: 'q/q', baseUrl: 'https://openrouter.ai/api/v1', openrouter: { provider: { sort: 'price' } } } },
+    body: { model: 'or-x', max_tokens: 5, messages: [{ role: 'user', content: 'hi' }] }, brokerToken: 'spawn-token',
+    fetch: async (url, init) => { calls.push({ url, body: JSON.parse(init.body) }); return Response.json(answer); },
+  }, { status() {}, write() {}, end() {}, json() {} });
+  assert.equal(calls[0].url, `${process.env.WORCA_BROKER_URL}/p/openrouter/api/v1/chat/completions`);
+  assert.deepEqual([calls[0].body.provider, calls[0].body.usage], [{ sort: 'price' }, { include: true }]);
+});
+
 test('a Copilot model: the broker exchanges the stored GitHub sign-in and pins the host', async () => {
   const tok = await tokenFor('copilot');
   seen.length = 0;
@@ -181,7 +186,7 @@ test('provider keys, tests and the Copilot sign-in move to the key page', async 
   assert.equal(t.ok, false);
   assert.match(t.message, /key page/);
   await assert.rejects(() => patchProvider('openai', { apiKey: 'sk-new-key-000000' }), /key page/);
-  await patchProvider('openai', { maxConcurrent: 3 });   // non-secret settings still save
+  await patchProvider('openai', { maxConcurrent: 3 });
   await assert.rejects(() => beginCopilotLogin(), /key page/);
 });
 
@@ -198,4 +203,14 @@ test('the guard accepts remote endpoints a slot pins, and flags secret headers a
   assert.match(f, /"bad": upstream\.baseUrl other\.example has no credential slot/);
   assert.match(f, /"bad": upstream\.headers X-Api-Key/);
   assert.ok(!/X-Title/.test(f));
+  const byAddress = findLocalCredentials({
+    models: [
+      { id: 'v6pub', upstream: { provider: 'openai', baseUrl: 'http://[2606:4700::1111]:8000/v1' } },
+      { id: 'v6priv', upstream: { provider: 'openai', baseUrl: 'http://[fd00::5]:8000/v1' } },
+      { id: 'cgnat', upstream: { provider: 'openai', baseUrl: 'http://100.64.0.9:8000/v1' } },
+    ],
+    slotOrigins: [],
+  }).join('\n');
+  assert.match(byAddress, /"v6pub": upstream\.baseUrl \[2606:4700::1111\]:8000 has no credential slot/);
+  assert.ok(!/"v6priv"|"cgnat"/.test(byAddress), byAddress);
 });

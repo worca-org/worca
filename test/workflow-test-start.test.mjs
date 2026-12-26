@@ -1,6 +1,3 @@
-// test/workflow-test-start.test.mjs — workflow tests: the run-start and boot seams of a test try, kept out of ui/server.mjs
-// (src/core/workflow-tests/start.mjs). The server's start route keeps one call per seam; the API tests
-// (api-workflow-test-try, api-workflow-test-project-try, api-workflow-test-project-restart) pin the wiring.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync } from 'node:fs';
@@ -73,7 +70,7 @@ test('holdTryOrch: hands the orchestrator to the runner; a throw reaches the cal
 test('the boot seams never throw and report what they did', async () => {
   const tmp = mkdtempSync(join(tmpdir(), 'worca-cc-wftstart-tmp-'));
   try {
-    const old = join(tmp, 'worca-claude-try-old');   // TRY_STAGING_PREFIX, older than a day
+    const old = join(tmp, 'worca-claude-try-old');
     mkdirSync(old);
     const t = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
     utimesSync(old, t, t);

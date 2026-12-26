@@ -1,5 +1,3 @@
-// test/ui-whats-new.test.mjs — the Runs list carries no "What's new" note: the one-time note of the runs redesign
-// (§5a.9) is retired. The app boot follows test/ui-runs-view.test.mjs's boot() (no shared harness, by convention).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -8,7 +6,6 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
 const trackDom = useDomRelease(afterEach);
-/** The key the retired note stored its dismissal under. */
 const OLD_KEY = 'worca-cc.whatsNew.runsRedesign';
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -32,15 +29,13 @@ async function boot(saved, { blocked = false } = {}) {
     return ok({ config: { steps: {}, customModels: [] }, models: [], efforts: [], pipelines: 0, projects: 0, workspaces: 0 });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window;
   globalThis.document = window.document;
-  // One browser across both boots: carry the saved keys over, as a reload keeps localStorage.
   window.localStorage.clear();
   for (const [k, v] of saved) window.localStorage.setItem(k, v);
   if (blocked) {
-    // Chrome with site data blocked: reading `localStorage` itself throws.
     const denied = { configurable: true, get() { throw new window.DOMException('Access is denied for this document.', 'SecurityError'); } };
     Object.defineProperty(window, 'localStorage', denied);
     Object.defineProperty(globalThis, 'localStorage', denied);

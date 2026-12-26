@@ -1,4 +1,3 @@
-// test/team-metrics-view.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -15,7 +14,7 @@ const NOW = Date.parse('2026-09-16T12:00:00Z');
 const recs = [
   makeRecord({ id: '1', startedAt: '2026-09-07T10:00:00Z', usd: 4.12, review: 1, pr: { number: 438, url: 'https://x/pull/438' } }),
   makeRecord({ id: '2', startedAt: '2026-09-08T10:00:00Z', usd: 9, result: 'failed', review: 3, workflow: { id: 'wf_bug', name: 'Bugfix' } }),
-  makeRecord({ id: '3', startedAt: '2026-08-05T10:00:00Z', usd: 2 }),   // inside the like-for-like previous window (Aug 1–16 12:00)
+  makeRecord({ id: '3', startedAt: '2026-08-05T10:00:00Z', usd: 2 }),
 ];
 
 test('KPI row: Spend sub-line is suppressed when "now" falls outside the selected range (M3)', () => {
@@ -120,7 +119,6 @@ test('Group by lives in the Spend per week card head, reflects agg.groupBy, and 
   const ws = renderGroupBySelect('actor', 'workspace', { doc });
   assert.deepEqual([...ws.querySelector('select').options].map((o) => o.value), ['workflow', 'result', 'actor'], 'a workspace scope offers the same three: a run\'s cost is one number, never split by project touched');
   assert.equal(ws.querySelector('select').value, 'actor');
-  // Run tags: one option per tag key in the loaded records, labelled by its dimension when configured.
   const tagged = renderGroupBySelect('workflow', 'project', { doc, tagKeys: ['client'], dims: [{ key: 'client', label: 'Client' }] }).querySelector('select');
   assert.deepEqual([...tagged.options].map((o) => o.value), ['workflow', 'result', 'actor', 'tag:client']);
   assert.equal(tagged.options[3].textContent, 'Client');
@@ -147,11 +145,11 @@ test('KPI row: Saved tile appears only with human hours, prices them at the rate
     { name: 'KPI row: Saved tile appears only when a record in range carries human hours; prices them at the aggregate rate', run: () => {
       assert.deepEqual([...row.querySelectorAll('.stat-label span:not(.stat-delta):not(.stat-mult)')].map((s) => s.textContent),
         ['Spend', 'Saved', 'Runs', 'Cost per run', 'Duration', 'Autonomy', 'Review cycles']);
-      assert.equal(tile.querySelector('.stat-value').textContent, '$424.38');       // 12.5×35 − 13.12
+      assert.equal(tile.querySelector('.stat-value').textContent, '$424.38');
       assert.equal(tile.querySelector('.stat-sub').textContent, '≈ 12.5 h of human work');
       assert.ok(tile.querySelector('.stat-value').classList.contains('is-pos'), 'a positive Saved figure is green');
       assert.equal(tile.querySelector('.stat-delta'), null, 'the previous window has no human record → no positive baseline');
-      assert.equal(neg.querySelector('.stat-value').textContent, '−$9.62');        // 0.1×35 − 13.12
+      assert.equal(neg.querySelector('.stat-value').textContent, '−$9.62');
       assert.ok(neg.querySelector('.stat-value').classList.contains('is-neg'));
       assert.equal(neg.querySelector('.stat-value').classList.contains('is-pos'), false);
       assert.equal(renderTmKpiRow(aggregate(recs, { range: 'this-month', now: NOW, humanRateUsd: 35 }), { doc, now: NOW }).querySelectorAll('.stat-tile').length, 6, 'no human → no tile');
@@ -212,7 +210,6 @@ test('renderMissingTagsStrip: who, how many runs, how much; nothing without requ
   assert.equal(renderMissingTagsStrip({ keys: [], rows: [] }, { doc, dims }), null);
 });
 
-// ── By actor table ──────────────────────────────────────────────────────────────
 import { renderBreakdownTable } from '../ui/public/team-metrics-view.mjs';
 
 let lbSeq = 0;

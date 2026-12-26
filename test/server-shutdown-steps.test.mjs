@@ -1,6 +1,3 @@
-// test/server-shutdown-steps.test.mjs
-// The shutdown steps after a drain are bounded (B2): a step that never settles is named and left
-// behind, so a stop always ends the process (found on Railway, where one never settled).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';

@@ -1,7 +1,3 @@
-// P1/T1: the eight Ask Worca hardening options travel through ALL FIVE gates of
-// claude-runner.mjs (runClaude destructure → runReal call → runReal params →
-// inner buildClaudeArgs call → buildClaudeArgs) and are default-off: an absent
-// option never changes argv (test/spawn-args.test.mjs pins the baseline).
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -12,9 +8,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 const POSIX_SHIM = { skip: process.platform === 'win32' ? 'fake claude shim is a POSIX shell script (no .exe stand-in on Windows)' : false };
 
-// The host guard (see host-guard-wiring.test.mjs for its own coverage) adds
-// --settings / --append-system-prompt / WORCA_HOST_PID to every real spawn;
-// the parity assertions here isolate THIS file's feature, so pin it off.
 process.env.WORCA_HOST_GUARD = '0';
 
 const BASE = { prompt: 'p', permissionMode: 'acceptEdits' };
@@ -62,10 +55,6 @@ test('absent / false / cleared / invalid values emit nothing; list values are fi
         'booleans must be === true');
     } },
     { name: 'list values are filtered to non-empty strings BEFORE the emptiness test', run: () => {
-      // the guards tested the RAW list and emitted the FILTERED join, so a list of
-      // non-strings produced `--setting-sources ""` where `[]` produces nothing, and a
-      // blank entry produced a trailing-comma value. Both fail closed at the CLI, but
-      // neither matches the documented "a non-empty array of names" contract.
       assert.deepEqual(buildClaudeArgs({ ...BASE, allowedTools: ['Read', 'Bash'], settingSources: [1] }), BASELINE,
         'no usable name ⇒ the flag is not emitted at all');
       assert.deepEqual(buildClaudeArgs({ ...BASE, allowedTools: ['Read', 'Bash'], settingSources: ['', '  '.trim()] }), BASELINE);
@@ -73,8 +62,7 @@ test('absent / false / cleared / invalid values emit nothing; list values are fi
         ['--setting-sources', 'project,user'], 'blanks are dropped, not joined as empty fields');
       assert.deepEqual(buildClaudeArgs({ ...BASE, allowedTools: ['Task'], tools: ['Read', ''] }).slice(-2),
         ['--tools', 'Read'], 'no trailing comma');
-      // --tools is the one list whose EMPTY value is meaningful ("no built-in tools"),
-      // so the array itself still decides whether the flag is emitted
+
       assert.deepEqual(buildClaudeArgs({ ...BASE, allowedTools: ['Task'], tools: [1, null] }).slice(-2), ['--tools', '']);
       assert.deepEqual(buildClaudeArgs({ ...BASE, allowedTools: ['Task'], tools: [] }).slice(-2), ['--tools', '']);
     } },
@@ -107,7 +95,6 @@ test('every flag, in the fixed order, appended after the legacy block', () => {
   ]);
 });
 
-/** Fake `claude` that dumps its argv NUL-separated (test/spawn-args.test.mjs:81-93 technique). */
 async function fakeBin(dir, outFile) {
   const bin = join(dir, 'fake-claude.sh');
   await writeFile(
@@ -120,7 +107,6 @@ async function fakeBin(dir, outFile) {
   await chmod(bin, 0o755);
   return bin;
 }
-/** NUL-split that KEEPS empty arguments (`--tools ""`): only the trailing empty entry is dropped. */
 function splitArgv(dump) { const parts = dump.split('\0'); parts.pop(); return parts; }
 
 test('runClaude forwards all nine options to the spawned argv (five gates)', POSIX_SHIM, async () => {

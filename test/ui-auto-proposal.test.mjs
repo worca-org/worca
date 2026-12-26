@@ -46,9 +46,6 @@ test('proposal body: card order, real graph rows agree with p.order, 4-per-row a
       narrow.destroy();
     } },
     { name: 'a bare relayout() keeps the construction width when the host still measures 0', run: () => {
-      // The host that supplies an explicit `width` is the one whose element is not attached yet,
-      // so clientWidth is 0 there — a bare relayout() must not fall through to the 702 default and
-      // undo the width the host asked for.
       const p = proposalFor();
       const h = renderAutoProposal(p, { doc, width: 310 });
       assert.equal(h.graph.flowLayout().perRow, 1);

@@ -8,13 +8,10 @@
   ".lv-pill[data-lv=\"advanced\"]": ["background: var(--blue-bg)", "color: var(--blue-ink-strong)"],
   ".lv-pill[data-lv=\"expert\"]": ["background: var(--slate-bg)", "color: var(--slate-ink)"],
   ".lv-pill[data-lv=\"simple\"]": ["background: var(--green-bg)", "color: var(--green-ink)"],
-  ".sync-btn": ["height: 30px", "padding: 0 12px"],
-  ".sync-btn:focus-visible": ["outline-offset: 2px", "outline: 2px solid var(--blue)"],
   ".sync-pill": ["background: var(--field)", "border-radius: var(--r-sm)", "border: 0", "color: var(--ink-2)", "font-size: 12px", "font-weight: 600", "font: inherit", "height: 30px", "padding: 0 10px 0 12px"],
   ".sync-pill.amber": ["background: var(--amber-bg)", "color: var(--amber-ink)"],
   ".sync-pill.blue": ["background: var(--blue-bg)", "color: var(--blue-ink-strong)"],
   ".sync-pill.green": ["background: var(--green-bg)", "color: var(--green-ink)"],
-  ".sync-pill.grey": ["background: var(--field)", "color: var(--ink-2)"],
-  ".sync-pill:focus-visible": ["outline-offset: 2px", "outline: 2px solid var(--blue)"]
+  ".sync-pill.grey": ["background: var(--field)", "color: var(--ink-2)"]
  }
 }

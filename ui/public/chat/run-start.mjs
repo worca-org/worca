@@ -1,8 +1,3 @@
-// ui/public/chat/run-start.mjs — POST /api/run for a chat card's Start (plan 05, C7): the refusals a person can lift
-// are asked once and the start is sent again, every resend built from the last body sent (so a later one keeps an
-// earlier one's choices). The card decides what to show; this only talks to the server.
-
-/** One POST /api/run: { res } or { thrown } (the caught error itself, for actionError's network check). */
 async function post(fetch, body) {
   try {
     return { res: await fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) };
@@ -15,12 +10,6 @@ async function jsonOf(res) {
   try { return await res.json(); } catch { return null; }
 }
 
-/**
- * @param {object} body  the Start body
- * @param {{fetch:Function, chooseSyncRefusal:Function, askTwoChoice:Function}} deps
- * @returns {Promise<{ok:true, data:any} | {ok:false, error:string, code?:string, members?:any, cause?:any}>}
- *   `cause` is the caught error of a request that threw (`error` is then 'network error').
- */
 export async function postRunStart(body, { fetch, chooseSyncRefusal, askTwoChoice }) {
   const cancelled = { ok: false, error: 'Start cancelled.' };
   const network = (thrown) => ({ ok: false, error: 'network error', cause: thrown });
@@ -36,14 +25,11 @@ export async function postRunStart(body, { fetch, chooseSyncRefusal, askTwoChoic
     return true;
   };
   if (!r.res.ok) {
-    // #527: the base diverged or could not be fetched — ask once and resend with the choice. No syncBeforeStart: the
-    // project's own setting applies.
     if (b && (b.code === 'sync-diverged' || b.code === 'sync-fetch-failed')) {
       const choice = await chooseSyncRefusal(b);
       if (!choice) return cancelled;
       if (!(await resend({ syncPolicy: choice }))) return network(r.thrown);
     }
-    // An attached feature already has a live run: ask once, resend with the person's answer (the server never guesses).
     if (!r.res.ok && r.res.status === 409 && b && b.code === 'RUN_IN_PROGRESS') {
       const again = await askTwoChoice({
         title: 'A feature is already running', action: 'Run again',
@@ -52,8 +38,6 @@ export async function postRunStart(body, { fetch, chooseSyncRefusal, askTwoChoic
       if (!again) return cancelled;
       if (!(await resend({ confirmAttachedRunning: true }))) return network(r.thrown);
     }
-    // A step's harness (or a card moved to Normal) cannot enforce the guardrail rules: ask once, resend with the
-    // consent. A refusal the consent cannot lift (overridable false) keeps the server's error line.
     if (!r.res.ok && r.res.status === 409 && b && ((b.code === 'engine-refused' && b.overridable === true) || b.code === 'GUARDRAILS_CARD_ENGINE')) {
       const allow = await askTwoChoice({ title: 'Start without some guardrails?', text: b.error || '', action: 'Allow unguarded' });
       if (!allow) return cancelled;

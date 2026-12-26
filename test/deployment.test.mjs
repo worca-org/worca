@@ -1,5 +1,3 @@
-// test/deployment.test.mjs
-// src/core/deployment.mjs: local / container / hosted, and the GitHub mode Ask Worca is told.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { detectDeployment, githubMode, deploymentFacts } from '../src/core/deployment.mjs';
@@ -26,7 +24,6 @@ test('deploymentFacts: null locally; the three facts otherwise, with no secret i
   const f = deploymentFacts({ WORCA_CONTAINER: '1', GH_TOKEN: 'ghp_secret' }, { remoteMode: true, projectsRoot: '/data/projects' });
   assert.deepEqual(f, { deployment: 'hosted', projectsRoot: '/data/projects', github: 'single', actions: 'off', terminal: 'off' });
   assert.ok(!JSON.stringify(f).includes('ghp_secret'));
-  // Actions: off on a hosted worca unless the operator opted in; never named elsewhere.
   assert.equal(deploymentFacts({ WORCA_ACTIONS_REMOTE: '1' }, { remoteMode: true }).actions, undefined);
   assert.equal(deploymentFacts({ WORCA_CONTAINER: '1' }).actions, undefined);
   assert.equal(deploymentFacts({ WORCA_TERMINAL_REMOTE: '1' }, { remoteMode: true }).terminal, undefined);

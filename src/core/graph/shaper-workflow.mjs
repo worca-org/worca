@@ -1,14 +1,4 @@
-// src/core/graph/shaper-workflow.mjs
-// The shipped Shaper workflow. Seeded by schema V115 as a v2 row (INSERT OR IGNORE), so a person who edits or
-// deletes it keeps their choice; refreshed on later bumps only while the stored shape is one worca shipped
-// (SHAPER_SHIPPED_FINGERPRINTS), exactly like the Presentation seed.
-//
-//   Task ─┬─▶ Split ──split──▶ Plan (once per brief, in waves) ──plan (a signal)──▶ Sweep ──index──▶ End
-//         ├──────────task─────▲                                                     ▲ ▲
-//         │          └───────────────────────────split──────────────────────────────┘ │
-//         └──────────────────────────────────task──────────────────────────────────────┘
 import { deepFreeze } from './builtin-workflows.mjs';
-import { presentationGraphFingerprint } from './presentation-workflow.mjs';
 
 export const SHAPER_WORKFLOW_ID = 'wf_plans';
 
@@ -37,9 +27,4 @@ export const GRAPH_SHAPER_WORKFLOW = deepFreeze({
   ],
 });
 
-/** Same structural fingerprint as the Presentation seed: sorted node ids + sorted wire ids. */
-export const shaperGraphFingerprint = presentationGraphFingerprint;
-
-/** Every shape this workflow has been SHIPPED as before the current one, newest last. Empty: the first shape is the
- *  constant above. When the shape changes, append the OUTGOING fingerprint here and bump SCHEMA_VERSION. */
 export const SHAPER_SHIPPED_FINGERPRINTS = Object.freeze([]);

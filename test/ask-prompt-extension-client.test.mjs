@@ -12,8 +12,6 @@ test('an extension turn carries the untrusted-page line naming all four page att
 });
 
 test('the line survives clipping of a crowded header', () => {
-  // Dropping runs/cards alone would fit; image attachments are never shed, so they force the final hard truncate,
-  // and the line must already sit ahead of the clipped tail.
   const atts = Array.from({ length: 8 }, (_, i) => ({ id: `a${i}`, name: 'shot-'.repeat(10) + i + '.png', kind: 'image', mime: 'image/png', bytes: 2048 }));
   const h = buildContextHeader({ client: 'browser-extension', attachments: atts }, { maxChars: 600 });
   assert.ok(h.length <= 600, `clipped: ${h.length}`);

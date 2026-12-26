@@ -1,21 +1,19 @@
-// test/ui-tool-panel.test.mjs — the tool panel (issue 1064): the header icons, mixed tabs per scope, the divider, the +
-// page, keys, the tab menu, Move to project, archiving, persistence, maximize, the narrow sheet and showSession.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { createToolPanel } from '../ui/public/tool-panel.mjs';
 import { createToolRegistry } from '../ui/public/tool-kinds.mjs';
 import { createTabModel, viewKey, BLOCKED, TOOLS_KEY } from '../ui/public/tool-tabs.mjs';
+import { fakeClock } from './helpers/design-clock.mjs';
 import { readFileSync } from 'node:fs';
 
 const tick = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
 const memStore = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)) }; };
 const RUN_A = { view: 'history-detail', pipelineId: 'aaaa1111', projectKey: 'app-0000aaaa' };
 const RUN_B = { view: 'history-detail', pipelineId: 'bbbb2222', projectKey: 'app-0000aaaa' };
-// Every booted panel is destroyed and its window closed after each test: a starting run's view re-follows on a 1.5 s
-// window timer, and a timer left on a jsdom window keeps the file alive forever under npm test (no force-exit).
 const booted = [];
-afterEach(() => { for (const b of booted.splice(0)) { b.panel.destroy(); b.win.close(); } });
+function endTimersThatKeepNodeAlive() { for (const b of booted.splice(0)) { b.panel.destroy(); b.win.close(); } }
+afterEach(endTimersThatKeepNodeAlive);
 
 function fakeKind(kind, order, log, shortcut) {
   return { kind, label: kind[0].toUpperCase() + kind.slice(1), icon: 'none', order, shortcut,
@@ -24,7 +22,6 @@ function fakeKind(kind, order, log, shortcut) {
     unmount: (tab) => log.push(['unmount', tab.id]),
     close: async (tab) => { log.push(['close', tab.id]); return true; } };
 }
-/** A fake Overview controller (tool-overview.mjs's shape) that records what the panel asks of it. */
 function fakeOverview() {
   const log = [];
   let key = null;
@@ -44,7 +41,7 @@ function boot({ ctx = RUN_A, storage = memStore(), sheet = false, suggest = null
   const registry = createToolRegistry();
   registry.register(fakeKind('terminal', 10, log, { code: 'Backquote', key: '`', ctrl: true, label: 'Ctrl+`' }));
   registry.register(fakeKind('files', 30, log, { code: 'KeyE', key: 'E', ctrl: true, shift: true, label: 'Ctrl+Shift+E' }));
-  registry.register({ ...fakeKind('changes', 40, log), strip: true });   // a stand-in kind with a header icon (the real Changes is turned off)
+  registry.register({ ...fakeKind('changes', 40, log), strip: true });
   for (const k of extra) registry.register(k(log));
   const model = createTabModel({ storage });
   const panel = createToolPanel({ doc: win.document, win, registry, model, getPageContext: () => env.ctx, suggest, mirror, overview, refreshSessions });
@@ -103,7 +100,7 @@ test('switching runs swaps only the run tabs: project tabs stay left of the divi
   await tick();
   b.model.moveToProject(b.model.tabs()[1].id, 'app-0000aaaa');
   await b.go(RUN_A);
-  await b.go({ ...RUN_A });          // a no-op route: nothing remounts
+  await b.go({ ...RUN_A });
   await b.go(RUN_B);
   assert.deepEqual(b.tabsText(), ['Files']);
   assert.ok(b.log.some(([e, id]) => e === 'unmount' && id === runTab.id));
@@ -283,20 +280,18 @@ test('a kind that refuses to close (No in its confirm) keeps its tab', async () 
 
 test('a page context that arrives late (the projects list answers after the route): the icon and Ctrl+` read it on use', async () => {
   const b = boot({ ctx: {} });
-  b.env.ctx = { view: 'project-detail', projectKey: 'app-0000aaaa' };     // no hashchange, no onContextChange
+  b.env.ctx = { view: 'project-detail', projectKey: 'app-0000aaaa' };
   b.panel.toggleKind('terminal');
   await tick();
   assert.deepEqual(b.tabsText(), ['Terminal']);
   assert.deepEqual(b.model.tabs()[0].scope, { type: 'project', id: 'app-0000aaaa' });
   assert.equal(b.doc.querySelector('.tool-newtab'), null);
-  // The header icon (showKind) reads it too.
   const c = boot({ ctx: {} });
   c.env.ctx = { view: 'project-detail', projectKey: 'app-0000aaaa' };
-  c.icon('files').disabled = false;                        // the icon was drawn while the page had no context
+  c.icon('files').disabled = false;
   c.icon('files').click();
   await tick();
   assert.deepEqual(c.tabsText(), ['Files']);
-  // Ctrl+` on the + page that said "open a run…": once the context is there it opens, it does not hide the panel.
   const d = boot({ ctx: {} });
   await d.panel.open();
   await tick();
@@ -364,13 +359,13 @@ test('openKind on a page about no run, chat or project: the given scope, shown a
   const blocked = boot({ ctx: { view: 'chat', chatId: null } });
   const g = await blocked.panel.openKind('files', {}, { scope: { type: 'run', id: 'dddd4444' } });
   assert.equal(g.scope.id, 'dddd4444', 'a view that opens no tab (a new chat) uses the fallback too');
-  const left = boot();   // a run page, then Settings: the run's view leaves with it, the tab goes to its own scope
+  const left = boot();
   await left.go({ view: 'settings' });
   const s = await left.panel.openKind('files', {}, { scope: { type: 'run', id: 'eeee5555', projectKey: 'app-0000aaaa' } });
   assert.equal(s.scope.id, 'eeee5555', 'not the run the person looked at before Settings');
   assert.deepEqual(left.tabsText(), ['Files'], 'shown as a guest, alone');
   assert.equal(await left.panel.openKind('files', {}), null, 'with no scope of its own: nothing, not the run left behind');
-  const own = boot();   // a run page of its own: the page's scope wins over the one the tab brings
+  const own = boot();
   const o = await own.panel.openKind('files', {}, { scope: { type: 'run', id: 'eeee5555', projectKey: 'app-0000aaaa' } });
   assert.equal(o.scope.id, 'aaaa1111');
 });
@@ -414,27 +409,24 @@ test('the assistant\'s tabs join when their chat comes into view, marked; an ope
   const CHAT_CTX = { view: 'chat', chatId: 'ask_0000aaaa', chatProjectKey: 'app-0000aaaa' };
   let serve = [];
   const env = {};
-  // pull answers a tick later, like the real GET: the panel's own redraw has run by then, so only pullView selects.
   const mirror = { pull: async (scope) => { await Promise.resolve(); return scope.type === 'chat' ? env.b.model.adopt(scope, serve.splice(0)) : []; }, schedule() {} };
   const b = (env.b = boot({ ctx: RUN_A, mirror }));
   b.icon('files').click();
   await tick();
-  serve = [{ id: 'tab_srv1', kind: 'changes' }, { id: 'tab_srv2', kind: 'terminal' }];   // the terminal is newest and last
-  b.model.setOpenAt('chat:ask_0000aaaa', true);   // the person left the panel open in that chat
+  serve = [{ id: 'tab_srv1', kind: 'changes' }, { id: 'tab_srv2', kind: 'terminal' }];
+  b.model.setOpenAt('chat:ask_0000aaaa', true);
   await b.go(CHAT_CTX);
   await tick();
   const items = [...b.doc.querySelectorAll('.tool-tab-item.is-assistant')];
   assert.deepEqual(items.map((n) => n.dataset.tabId), ['tab_srv1', 'tab_srv2']);
   assert.match(items[0].querySelector('.tool-tab').title, /opened by the assistant/);
   assert.equal(b.doc.querySelector('.tool-tab[aria-selected="true"]').closest('.tool-tab-item').dataset.tabId, 'tab_srv1', 'never the terminal');
-  // Closing it hands over to no neighbour that would start a shell the user never picked (D9).
   b.doc.querySelector('.tool-tab-item[data-tab-id="tab_srv1"] .tool-tab-close').click();
   await tick();
   assert.ok(!b.log.some(([e, id]) => e === 'mount' && id === 'tab_srv2'), JSON.stringify(b.log));
   assert.deepEqual([...b.doc.querySelectorAll('.tool-tab-item')].map((n) => n.dataset.tabId), ['tab_srv2'], 'its tab stays in the strip');
 });
 
-// ── chat links (issue 1064 final slice): openIn / focusTab ─────────────────────────────────────────────────────
 const CHAT_C = { type: 'chat', id: 'ask_0000c0c0' };
 const CHAT_VIEW = { view: 'chat', threadId: 'ask_0000c0c0', projectKey: 'app-0000aaaa' };
 const mounts = (b, id) => b.log.filter((e) => e[0] === 'mount' && (!id || e[1] === id)).length;
@@ -501,7 +493,7 @@ test('focusTab: closed panel = state only; open = active without taking the focu
   await tick();
   assert.equal(b.doc.querySelector('.tool-tab[aria-selected="true"]').closest('.tool-tab-item').dataset.tabId, t.id);
   assert.equal(b.doc.activeElement, outside);
-  await b.panel.focusTab(other.id, {});   // other active
+  await b.panel.focusTab(other.id, {});
   await tick();
   await b.panel.focusTab(t.id, { line: 7 }, { show: false });
   await tick();
@@ -510,7 +502,6 @@ test('focusTab: closed panel = state only; open = active without taking the focu
   assert.equal(await b.panel.focusTab('tab_nope', {}), false);
 });
 
-// ── open per scope: the panel starts closed and opens only for the person ──────────────────────────────────────
 test('first boot: no saved state starts closed; the old terminal pane\'s open flag is ignored, its width carries over', async () => {
   for (const ctx of [RUN_A, OS_CHAT_A, OS_PROJECT]) {
     const b = boot({ ctx });
@@ -564,7 +555,7 @@ test('a page about no run, chat or project (Runs list, Workflows, Settings) has 
   const reload = boot({ ctx: OS_CHAT_A, storage: b.storage });
   await tick();
   assert.equal(shown(reload), true, 'stepping aside saved nothing: a reload in the chat opens it');
-  const guest = boot({ ctx: { view: 'settings' } });   // a page's own action (an Actions service) still opens it there
+  const guest = boot({ ctx: { view: 'settings' } });
   await guest.panel.openKind('files', { path: 'x' }, { scope: { type: 'run', id: 'cccc3333', projectKey: 'app-0000aaaa' } });
   await guest.go({ view: 'settings' });
   assert.equal(shown(guest), true, 'a guest opened on the page stays while the page does');
@@ -584,7 +575,7 @@ test('a reload opens the panel only in the scope it was left open in', async () 
 test('a new chat that gets its id (first message) keeps the panel as it was; without that hint the id is a scope of its own', async () => {
   for (const [hint, want] of [[{ created: 'ask_0000cccc' }, true], [{ created: 'ask_0000dddd' }, false], [undefined, false]]) {
     const b = boot({ ctx: OS_NEW_CHAT });
-    b.key({ code: 'KeyE', key: 'E', ctrlKey: true, shiftKey: true });   // the person opens it (the + page: a new chat opens no tab)
+    b.key({ code: 'KeyE', key: 'E', ctrlKey: true, shiftKey: true });
     await tick();
     assert.equal(shown(b), true);
     b.env.ctx = { view: 'chat', chatId: 'ask_0000cccc', chatProjectKey: 'app-0000aaaa' };
@@ -593,7 +584,6 @@ test('a new chat that gets its id (first message) keeps the panel as it was; wit
     assert.equal(shown(b), want, JSON.stringify(hint));
     assert.equal(b.model.isOpenAt('chat:ask_0000cccc'), want);
     if (hint?.created !== 'ask_0000dddd') continue;
-    // The hint named another chat: it is spent, not kept for later. The person opens the panel here; the chat it named starts closed.
     b.key({ code: 'KeyE', key: 'E', ctrlKey: true, shiftKey: true });
     await tick();
     assert.equal(shown(b), true);
@@ -606,12 +596,27 @@ test('a starting run keeps the panel as the person left it when its pipeline id 
   const other = { view: 'running', runId: 'u-9', pipelineId: 'dddd4444', projectKey: 'app-0000aaaa' };
   for (const [next, want] of [[{ ...OS_PENDING, pipelineId: 'cccc3333' }, true], [other, false]]) {
     const b = boot({ ctx: OS_PENDING });
-    b.doc.querySelector('.tool-new').click();             // the + button: opens without re-reading the page (the boot's run id)
+    b.doc.querySelector('.tool-new').click();
     await tick();
     assert.equal(shown(b), true);
     await b.go(next);
     assert.equal(shown(b), want, next.runId);
     assert.equal(b.model.isOpenAt(`run:${next.pipelineId}`), want);
+  }
+});
+
+test('an open panel offers its tools soon after a starting run got its id, though nothing announces it; also when it was closed and opened again', async () => {
+  for (const again of [false, true]) {
+    const b = boot({ ctx: OS_PENDING });
+    const clock = fakeClock();
+    Object.assign(b.win, { setTimeout: clock.set, clearTimeout: clock.clear });
+    await b.panel.open();
+    if (again) { b.panel.hide(); clock.tick(5000); await b.panel.open(); }
+    clock.tick(5000);
+    assert.equal(b.icon('files').disabled, true);
+    b.env.ctx = { ...OS_PENDING, pipelineId: 'cccc3333' };
+    clock.tick(5000);
+    assert.equal(b.icon('files').disabled, false, again ? 'opened again' : 'left open');
   }
 });
 
@@ -632,7 +637,6 @@ test('a project page keeps its own state across a reload; a starting run of that
 function markRig(ctx = OS_CHAT_A) {
   let serve = [];
   const env = {};
-  // pull answers a tick later, like the real GET
   const mirror = { pull: async (scope) => { await Promise.resolve(); return env.b.model.adopt(scope, serve.splice(0)); }, schedule() {} };
   const b = (env.b = boot({ ctx, mirror }));
   return { b, serve: (list) => { serve = list; } };
@@ -671,10 +675,21 @@ test('an assistant\'s tab arriving while the panel is open: no dot (the strip is
   await tick();
   assert.equal(b.icon('changes').classList.contains('has-dot'), false);
   assert.equal(b.doc.querySelector('.tool-tab[aria-selected="true"]').closest('.tool-tab-item').dataset.tabId, 'tab_srv3');
-  serve([{ id: 'tab_srv5', kind: 'terminal' }]);           // a Terminal tab never comes forward on its own: still no dot
+  serve([{ id: 'tab_srv5', kind: 'terminal' }]);
   await b.panel.pullMirror();
   await tick();
   assert.equal(b.icon('terminal').classList.contains('has-dot'), false);
+});
+
+test('a terminal tab the assistant opens in a chat beside the open panel starts nothing until the person picks it', async () => {
+  const { b, serve } = markRig();
+  b.icon('files').click();
+  await tick();
+  serve([{ id: 'tab_srv6', kind: 'terminal' }]);
+  await b.panel.pullChat('ask_0000aaaa');
+  await tick();
+  assert.ok(b.doc.querySelector('.tool-tab-item[data-tab-id="tab_srv6"]'));
+  assert.equal(b.log.some(([e, id]) => e === 'mount' && id === 'tab_srv6'), false);
 });
 
 test('open_tab on a tab the chat already has, panel closed: it stays closed and the tab\'s kind gets the dot', async () => {
@@ -691,7 +706,7 @@ test('open_tab on a tab the chat already has, panel closed: it stays closed and 
 
 test('the side column\'s chat: its assistant tab arriving off screen is marked once that chat is in view', async () => {
   const { b, serve } = markRig(RUN_A);
-  await tick();                                            // the boot pull of the run page has answered
+  await tick();
   serve([{ id: 'tab_srv4', kind: 'changes' }]);
   await b.panel.pullChat('ask_0000aaaa');
   await tick();
@@ -707,7 +722,6 @@ test('the dot rule: terminal-pane.css draws it on a marked icon and opener with 
   assert.match(css, /\.tool-icon\.has-dot::after,\.term-opener\.has-dot::after\{content:"";[^}]*border-radius:50%;[^}]*background:var\(--blue-ink-strong\);/);
 });
 
-// ── the Overview (the no-tab view) ────────────────────────────────────────────────────────────────────
 const OS_NOPROJ = { view: 'chat', chatId: 'ask_0000cccc' };
 const mounted = (b) => b.overview.viewKey();
 const kindOf = (b) => b.panel.root.querySelector('.tool-body').dataset.kind;
@@ -881,7 +895,6 @@ test('hide unmounts the overview', async () => {
   assert.equal(mounted(b), null);
 });
 
-// ── the Overview: branches the first rows left unpinned (review M7) ───────────────────────────────────────
 test('the Overview icon drops a guest tab: the Overview shows in its place', async () => {
   const b = boot({ overview: fakeOverview() });
   const s = { id: 't-g', status: 'running', scope: 'project', projectKey: 'x-0000aaaa', createdBy: 'ask:ask_7', label: 'Ask · x', createdAt: '2026-01-01T00:00:00Z' };
@@ -901,7 +914,7 @@ test('the Overview icon drops a guest tab: the Overview shows in its place', asy
 test('showOverview reads the page first: a route that changed this tick (onContextChange still deferred) is the view it checks', async () => {
   const b = boot({ ctx: OS_CHAT_A, overview: fakeOverview() });
   b.env.ctx = OS_CHAT_B;
-  b.panel.onContextChange();   // follows on a 0 ms timer: not yet
+  b.panel.onContextChange();
   assert.equal(b.panel.showOverview({ scope: { type: 'chat', id: 'ask_0000bbbb' } }), true, 'the new chat is the one on screen');
   await tick();
   assert.equal(kindOf(b), 'overview');
@@ -937,8 +950,6 @@ test('Design is a tab like the others: its tab shows in the row with its name, a
   assert.ok(!b.panel.root.classList.contains('is-lone'));
 });
 
-// One Design tab per design: a kind's optional pick(candidates) chooses the tab its icon shows (a tab, 'fresh' for a
-// new one, null for the newest), and the public setTabState repaints the strip's title.
 test('showKind honours the kind\'s pick: a tab, fresh, or null (the newest); setTabState repaints the title', async () => {
   let answer = null;
   const seen = [];
@@ -976,7 +987,7 @@ test('stateIn: open and front for the current chat, null for another scope, read
   b.panel.stateIn(here);
   b.panel.stateIn({ type: 'chat', id: 'ask_0000bbbb' });
   assert.equal(b.storage.getItem(TOOLS_KEY), before, 'read-only: the stored tabs are unchanged');
-  b.env.ctx = OS_CHAT_B;   // the page moved, and no timer has run yet
+  b.env.ctx = OS_CHAT_B;
   assert.equal(b.panel.stateIn({ type: 'chat', id: 'ask_0000bbbb' })?.open, false, 'it sees the new chat at once');
   assert.equal(b.panel.stateIn(here), null);
 });

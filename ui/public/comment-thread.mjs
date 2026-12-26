@@ -1,15 +1,3 @@
-// comment-thread.mjs — pure helpers for the Diff tab's comment layer. DOM-free on
-// purpose (pattern: diff-view.mjs / log-line.mjs) so node:test covers them without
-// jsdom. app.js imports both.
-
-/**
- * Group a run's FLAT comment list (server order: path, line, creation) into
- * threads. Roots keep their order; each thread's replies keep theirs. A reply whose
- * root is not in the list (deleted meanwhile, or filtered out) is NEVER dropped —
- * it becomes a one-card thread at the end, so a stale poke can hide nothing.
- * @param {Array<{id:string, parentId?:string|null}>} list
- * @returns {Array<{root: object, replies: object[]}>}
- */
 export function groupCommentThreads(list) {
   const rows = Array.isArray(list) ? list : [];
   const threads = [];
@@ -35,13 +23,6 @@ const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 
-/**
- * The card's time label (D11): relative for the last seven days, then the calendar
- * date WITH the year, so a fixture from last year renders the same forever. UTC
- * date parts, exactly like the `hdCmtStamp` tooltip it sits under — the suite pins
- * UTC instants and sets no TZ, so a local-time label would fail east of +13.
- * The absolute stamp belongs in `title`, not here.
- */
 export function commentWhen(iso, now = Date.now()) {
   const t = new Date(iso ?? NaN).getTime();
   if (Number.isNaN(t)) return '';
@@ -51,5 +32,5 @@ export function commentWhen(iso, now = Date.now()) {
   if (diff < DAY) return `${Math.floor(diff / HOUR)}h ago`;
   if (diff < 7 * DAY) return `${Math.floor(diff / DAY)}d ago`;
   const d = new Date(t);
-  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`;
+  return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
 }

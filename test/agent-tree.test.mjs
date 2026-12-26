@@ -1,14 +1,12 @@
-// test/agent-tree.test.mjs — the node idle limit's busy check (src/core/agent-tree.mjs): ps CPU time parsing,
-// the agent's descendants and process group, the CPU they used between two samples, and the spawn-pid context.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cpuSeconds, psRow, descendantCpu, cpuDelta, treeBusy, watchSpawns, noteSpawned } from '../src/core/agent-tree.mjs';
 
 test('cpuSeconds reads macOS and procps time columns', () => {
-  assert.equal(cpuSeconds('0:01.25'), 1.25);          // macOS m:ss.cc
+  assert.equal(cpuSeconds('0:01.25'), 1.25);
   assert.equal(cpuSeconds('12:03.50'), 723.5);
-  assert.equal(cpuSeconds('1:02:03.00'), 3723);       // macOS h:mm:ss.cc
-  assert.equal(cpuSeconds('00:00:07'), 7);            // procps hh:mm:ss
+  assert.equal(cpuSeconds('1:02:03.00'), 3723);
+  assert.equal(cpuSeconds('00:00:07'), 7);
   assert.equal(cpuSeconds('2-01:00:00'), 2 * 86400 + 3600);
   assert.ok(Number.isNaN(cpuSeconds('')));
   assert.ok(Number.isNaN(cpuSeconds('n/a')));
@@ -37,7 +35,6 @@ test('descendantCpu never counts a group the spawn does not lead (the server and
 });
 
 test('descendantCpu under agent isolation leaves out sudo and the agent CLI below it', () => {
-  // sudo (use_pty: a monitor sudo, then the CLI in its own session) → the CLI's jobs.
   const rows = [[10, 1, 10, 0.1, '/usr/bin/sudo'], [11, 10, 11, 0.2, 'sudo'], [12, 11, 12, 300, 'claude'],
     [13, 12, 12, 4, 'bash'], [14, 1, 12, 50, 'npm']];
   assert.deepEqual([...descendantCpu(10, rows)].sort((a, b) => a[0] - b[0]), [[13, 4], [14, 50]]);
@@ -45,7 +42,7 @@ test('descendantCpu under agent isolation leaves out sudo and the agent CLI belo
 
 test('cpuDelta counts what each process added, a new one whole, an exited one not at all', () => {
   const before = new Map([[11, 1], [12, 30], [14, 50]]);
-  const after = new Map([[11, 1.5], [12, 30], [15, 3]]);   // 14 exited, 15 is new
+  const after = new Map([[11, 1.5], [12, 30], [15, 3]]);
   assert.equal(cpuDelta(before, after), 3.5);
 });
 
@@ -53,8 +50,7 @@ test('treeBusy: a working tree is busy, an idle one or an empty one is not, an a
   const seq = (...samples) => { let i = 0; return async () => samples[Math.min(i++, samples.length - 1)]; };
   const idle = [[10, 1, 10, 9, 'claude'], [11, 10, 10, 1, 'bash']];
   const working = [[10, 1, 10, 9, 'claude'], [11, 10, 10, 4, 'bash'], [12, 11, 10, 2, 'node']];
-  // The probe's timer is unref'd (it never holds a CLI open); in a run the agent's child keeps the loop alive, here
-  // this interval does, or node:test can see an empty loop while a probe is still pending.
+  // Why: On Linux Node may end the test while a probe is pending: the probe's timer is unref'd.
   const alive = setInterval(() => {}, 1000);
   try {
     assert.equal(await treeBusy(10, { probeMs: 1, rows: seq(idle, working) }), process.platform !== 'win32');
@@ -71,7 +67,7 @@ test('treeBusy: a working tree is busy, an idle one or an empty one is not, an a
 test('noteSpawned reaches the context that started the spawn, and only that one', async () => {
   const seen = [];
   await watchSpawns((pid) => seen.push(pid), async () => { await Promise.resolve(); noteSpawned(123); });
-  noteSpawned(456);                                     // outside any context: dropped
-  await watchSpawns(() => { throw new Error('listener'); }, async () => noteSpawned(789));   // a throwing listener never breaks a spawn
+  noteSpawned(456);
+  await watchSpawns(() => { throw new Error('listener'); }, async () => noteSpawned(789));
   assert.deepEqual(seen, [123]);
 });

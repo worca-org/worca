@@ -1,4 +1,3 @@
-// test/artifacts-exec-ledger.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeState, createPipeline, readPipeline, readPipelineForResume } from '../src/core/artifacts.mjs';
@@ -33,7 +32,6 @@ test('the execution ledger round-trips through pipeline_steps + pipelines.outcom
   };
   await writeState(p.dir, live);
 
-  // The History reader (rowToState) and the resume reader (stepRowToStep) must agree.
   const { state } = await readPipeline(dir, p.id);
   const row = state.steps.find((r) => r.key === 'x:n_impl:2');
   assert.equal(row.executionId, 'x:n_impl:2');
@@ -77,8 +75,6 @@ test('a v1 pipeline row is untouched: no outcome, no exec fields', async () => {
   assert.equal(state.steps[0].stepIndex, 0);
 });
 
-// Run page restyle plan 2 (C13): the model a step's session ran, on a saved run's Agents tab. A step with no other meta
-// stores it too (the hasMeta gate), and both readers read it back.
 test('a step\'s modelUsed round-trips through exec_meta, alone too', async () => {
   const dir = tmpDir('worca-cc-ledger-model-');
   const p = await createPipeline(dir, { promptText: 'x', sourceType: 'prompt' });
@@ -98,7 +94,6 @@ test('a step\'s modelUsed round-trips through exec_meta, alone too', async () =>
   assert.equal('modelUsed' in step(saved.steps, 'x:n_impl:2'), false);
 });
 
-// Run page restyle plan 2 (C13): the sandbox's files to review stay on a saved run, in the outcome, only when there are some.
 test('execEnvReview round-trips through the outcome; a row without it reads no key', async () => {
   const dir = tmpDir('worca-cc-ledger-review-');
   const p = await createPipeline(dir, { promptText: 'x', sourceType: 'prompt' });
@@ -117,14 +112,12 @@ test('execEnvReview round-trips through the outcome; a row without it reads no k
 });
 
 test('an outcome without progressFacts gives a state without the key', async () => {
-  // Row A: the engine's initial empty facts write nothing, so the row reads back as a row written before them.
   const dirA = tmpDir('worca-cc-ledger-pf-empty-');
   const a = await createPipeline(dirA, { promptText: 'x', sourceType: 'prompt' });
   await writeState(a.dir, { id: a.id, projectDir: dirA, status: 'done', phase: 'implement', cycle: 1, engine: 2,
     progressFacts: { tasks: {}, reviews: {} }, steps: [], subAgents: [] });
   assert.equal('progressFacts' in JSON.parse(readPipelineForResume(a.id).row.outcome), false);
   assert.equal('progressFacts' in (await readPipeline(dirA, a.id)).state, false);
-  // Row B: a role review alone is a fact worth keeping.
   const dirB = tmpDir('worca-cc-ledger-pf-role-');
   const b = await createPipeline(dirB, { promptText: 'x', sourceType: 'prompt' });
   const facts = { tasks: {}, reviews: {}, roleReview: { nodeId: 'n_rr', round: 1 } };
@@ -132,14 +125,12 @@ test('an outcome without progressFacts gives a state without the key', async () 
     progressFacts: facts, steps: [], subAgents: [] });
   assert.deepEqual(JSON.parse(readPipelineForResume(b.id).row.outcome).progressFacts, facts);
   assert.deepEqual((await readPipeline(dirB, b.id)).state.progressFacts, facts);
-  // Row C: a decomposition's size alone counts, even 0 tasks.
   const dirC = tmpDir('worca-cc-ledger-pf-tasks-');
   const c = await createPipeline(dirC, { promptText: 'x', sourceType: 'prompt' });
   const tasksOnly = { tasks: { n_impl: 0 }, reviews: {} };
   await writeState(c.dir, { id: c.id, projectDir: dirC, status: 'done', phase: 'implement', cycle: 1, engine: 2,
     progressFacts: tasksOnly, steps: [], subAgents: [] });
   assert.deepEqual((await readPipeline(dirC, c.id)).state.progressFacts, tasksOnly);
-  // Row D: review passes alone count, as on a Default run, which has no decomposition.
   const dirD = tmpDir('worca-cc-ledger-pf-reviews-');
   const d = await createPipeline(dirD, { promptText: 'x', sourceType: 'prompt' });
   const reviewsOnly = { tasks: {}, reviews: { n_review: { pass: 1, blocking: 2 } } };

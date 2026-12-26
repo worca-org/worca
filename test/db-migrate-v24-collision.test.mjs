@@ -1,11 +1,3 @@
-// test/db-migrate-v24-collision.test.mjs
-// Three cases that each need their own pristine WORCA_HOME (useTempHome(after)
-// sets it at module-eval time, so a file has exactly ONE home): a seed id held
-// by an ARCHIVED row, a crashed prior attempt's truncated .pre-v24.bak, and the
-// "no backup, no break" refusal when the snapshot cannot be taken at all. Each
-// case rebuilds the whole fixture (build*Db wipes every table it writes), so
-// they may share the one home; the .bak path is cleared per case for the same
-// reason.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, statSync, mkdirSync, rmSync, realpathSync } from 'node:fs';
@@ -14,7 +6,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { buildCollisionDb } from './helpers/db-collision.mjs';
 import { buildResidueDb } from './helpers/db-residue-v22.mjs';
-import { getDb } from '../src/core/db.mjs';
+import { getDb, migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
+import { usableBackup } from '../src/core/sqlite.mjs';
 import { SEED_TEMPLATES } from '../src/core/graph/seed-templates.mjs';
 
 useTempHome(after);
@@ -36,12 +29,9 @@ test('a seed id held by an ARCHIVED row is skipped and audited', () => {
   assert.equal(report.seeded.length, 6, 'the other six seeds still land');
 });
 
-// `existsSync` alone would read a 0-byte crash leftover as "backup taken" and
-// rewrite the user's data with nothing to restore from. usableBackup() opens the
-// file and checks it is stamped BEFORE the break.
 test('a truncated .pre-v24.bak is re-taken, not trusted', () => {
   const fx = buildResidueDb();
-  writeFileSync(`${fx.dbFile}.pre-v24.bak`, '');   // crashed prior attempt
+  writeFileSync(`${fx.dbFile}.pre-v24.bak`, '');
   assert.equal(statSync(`${fx.dbFile}.pre-v24.bak`).size, 0);
   getDb();
   const bak = new DatabaseSync(`${fx.dbFile}.pre-v24.bak`, { readOnly: true });
@@ -51,20 +41,25 @@ test('a truncated .pre-v24.bak is re-taken, not trusted', () => {
   } finally { bak.close(); }
 });
 
-// db.mjs#backupBeforeV24's catch/throw arm — the branch's "no backup, no break"
-// invariant on the ONLY data-rewriting migration. Downgrade the throw to a
-// console.warn (the module's house style elsewhere) and a user on a full or
-// read-only disk gets their v1 templates archived, seven seeds inserted and
-// their resume points swept with nothing to restore from. A directory at the
-// .bak path is the cheapest way to make `VACUUM INTO` fail for real (no fs
-// stubbing): sqlite reports "unable to open database".
+test('two starts at once: the upgrade goes on with the backup the other start has just written', () => {
+  const fx = buildResidueDb();
+  const bak = `${fx.dbFile}.pre-v24.bak`;
+  rmSync(bak, { recursive: true, force: true });
+  const db = new DatabaseSync(fx.dbFile);
+  const exec = db.exec.bind(db);
+  db.exec = (sql) => { if (sql.startsWith('VACUUM INTO')) exec(sql); exec(sql); };
+  try {
+    migrate(db);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
+    assert.ok(usableBackup(bak));
+  } finally { db.close(); }
+});
+
 test('no usable backup, no break: V24 refuses to run and leaves the v23 DB untouched', () => {
   const fx = buildResidueDb();
   const bak = `${fx.dbFile}.pre-v24.bak`;
-  rmSync(bak, { recursive: true, force: true });   // the previous case left a real one
-  mkdirSync(bak, { recursive: true });             // VACUUM INTO cannot write here
-  // backupBeforeV24 names the path sqlite reports (PRAGMA database_list), which on
-  // macOS is the REALPATH of the temp home — /private/var/…, not /var/….
+  rmSync(bak, { recursive: true, force: true });
+  mkdirSync(bak, { recursive: true });
   const realDbFile = realpathSync(fx.dbFile);
   let thrown = null;
   try { getDb(); } catch (err) { thrown = err; }
@@ -76,7 +71,6 @@ test('no usable backup, no break: V24 refuses to run and leaves the v23 DB untou
   `unexpected message tail: ${thrown.message}`);
   assert.match(thrown.message, /unable to open database/, 'the sqlite cause is quoted for the user');
   assert.ok(thrown.cause instanceof Error, 'the original sqlite error rides as `cause`');
-  // And the refusal is total: the ladder never opened its transaction.
   const db = new DatabaseSync(fx.dbFile, { readOnly: true });
   try {
     assert.equal(db.prepare('PRAGMA user_version').get().user_version, 23, 'user_version stays 23');

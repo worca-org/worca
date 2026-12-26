@@ -1,6 +1,3 @@
-// streamHandle closes the FileHandle on every path, so garbage collection never has to: since Node 26 a handle GC
-// closes is fatal (ERR_INVALID_STATE), which killed the UI server at boot when a design preview's client went away.
-// Each case runs in a child with --expose-gc and forces GC after the response is gone; a leaked handle exits non-zero.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -45,7 +42,7 @@ for (const scenario of ['gone-before', 'mid-stream', 'full']) {
     const dir = tmpDir('stream-handle-');
     try {
       const file = join(dir, 'asset.bin');
-      writeFileSync(file, Buffer.alloc(8 * 1024 * 1024, 7));       // larger than the socket buffers: a real backlog
+      writeFileSync(file, Buffer.alloc(8 * 1024 * 1024, 7));
       const script = join(dir, 'child.mjs');
       writeFileSync(script, CHILD);
       const r = spawnSync(process.execPath, ['--expose-gc', script, file, scenario], { encoding: 'utf8', timeout: 30_000 });

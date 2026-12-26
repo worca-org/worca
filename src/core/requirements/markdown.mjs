@@ -1,9 +1,7 @@
-// src/core/requirements/markdown.mjs
-// The spec as Markdown (plans/requirements-design.md D11): Copy, Download and Save to specs/ all use it.
 const STATUS_LABEL = { looking: 'Doing the code look', thinking: 'Interview running', your_turn: 'Interview running', done: 'Interview done', archived: 'Archived' };
 const none = '_None yet._';
 const bullets = (list) => (list.length ? list.map((s) => `- ${s}`).join('\n') : none);
-const from = (x) => (x.source ? ` (from ${x.source})` : '');   // A8 D13: an item a file gave
+const from = (x) => (x.source ? ` (from ${x.source})` : '');
 const numbered = (list) => (list.length ? list.map((s, i) => `${i + 1}. ${s}`).join('\n') : none);
 
 export function renderSpecMarkdown(f, { targetName = null } = {}) {
@@ -26,17 +24,12 @@ export function renderSpecMarkdown(f, { targetName = null } = {}) {
   ].join('\n\n') + '\n';
 }
 
-/** The first paragraph of every run task (A2 D7). */
 export const TASK_PREAMBLE = 'Build this feature. The acceptance criteria `R-po-<n>` are the definition of done; keep their ids in the plan '
   + 'and the review. Confirmed assumptions are decisions; open ones are guesses the product owner accepted when starting. '
   + 'Rejected assumptions are not to be built.';
 
-/** The line that follows a per-run note: the note wins over the spec for that run. */
 export const NOTE_PRECEDENCE = 'Where these instructions conflict with the spec above, follow these instructions for this run.';
 
-/** The task a run started from a feature gets (A2 D7): the preamble, then the given (frozen) spec as
- *  renderSpecMarkdown renders it, its heading naming the version (`# FEAT-7 v2: …`). A non-empty `note` (the person's
- *  per-run instructions) is appended verbatim as a last section with the precedence line; an empty one changes nothing. */
 export function renderTaskMarkdown(feature, { spec = feature.spec, targetName = null, version = 1, note = null } = {}) {
   const lines = renderSpecMarkdown({ ...feature, spec }, { targetName }).split('\n');
   lines[0] = `# ${feature.id} v${version}: ${feature.title}`;
@@ -45,17 +38,8 @@ export function renderTaskMarkdown(feature, { spec = feature.spec, targetName = 
   return `${task}\n## Extra instructions for this run\n\n${note}\n\n${NOTE_PRECEDENCE}\n`;
 }
 
-/** A criterion as one ticket line (A6 D4): "R-po-1 <text>", with A8's "(from <name>)" — except in the ticket the criterion came
- *  from (A6.1 D7: `ownKey`). */
 export const criterionLine = (c, ownKey = null) => `${c.id} ${c.text}${ownKey && c.source === ownKey ? '' : from(c)}`;
 
-/**
- * The ticket's description (plans/requirements-a6-design.md D4), board 27's order: Goal (text, then "Measure: ..."), Actors
- * (" · "), Main flow, Business rules, Edge cases, Out of scope, Acceptance criteria (only when they go to the description),
- * Confirmed assumptions, Files the spec mentions (names only), then the footer. An empty section is left out (the export's
- * "_None yet._" is never sent); open questions, open and rejected assumptions and the first description are not in it. An
- * Export anyway reason leads.
- */
 export function renderTicketMarkdown(f, { reason = null, exportedOn, criteriaInDescription = true, mentionedFiles = [], ownKey = null } = {}) {
   const s = f.spec;
   const out = [];

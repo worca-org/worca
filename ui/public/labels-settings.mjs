@@ -1,12 +1,9 @@
-// ui/public/labels-settings.mjs — Settings › Tags › Free tags (slice s2): the labels in use, Rename, Delete.
-// Pure DOM: app.js passes the rows (GET /api/labels) and the two callbacks, which own the modals and the requests.
 import { labelHue } from '../../src/shared/run-labels.mjs';
 import { icon } from './icons.mjs';
 import { toggleMenu } from './workflows/menu.mjs';
 
 export const runCount = (n) => `${n} run${n === 1 ? '' : 's'}`;
 
-/** labels: [{ label, count }] most used first → the list element (rows, or the empty hint). */
 export function renderLabelsSection(doc, labels, { onRename, onDelete } = {}) {
   const list = doc.createElement('div');
   list.className = 'lbl-set-list drows';

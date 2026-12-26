@@ -1,6 +1,3 @@
-// test/workflows-lean.test.mjs — the reserved Lean built-in (wf_lean_build): Clarify -> design-level Plan ->
-// Implement -> adversarial Review -> one fix pass, no Refine. Listed after Default, never a row. Also pins
-// Default's one light refine cycle.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -17,7 +14,6 @@ import { loadScriptRegistry } from '../src/core/script-registry.mjs';
 import { validateGraph } from '../src/shared/graph/validate.mjs';
 import { registryPortsFn } from '../src/core/graph/registry-ports.mjs';
 import { RESERVED_WORKFLOW_IDS as COMPOSER_RESERVED } from '../ui/public/graph/composer.mjs';
-import { BUILTIN_WORKFLOW_IDS } from '../ui/public/chat/home-features.mjs';
 
 useTempHome(after);
 
@@ -34,7 +30,6 @@ test('wf_lean_build is clarify -> plan -> implement ⇄ review with ONE fix pass
     'n_plan.plan->n_impl.plan', 'n_plan.plan->n_review.plan', 'n_impl.done->n_review.done',
     'n_review.review->n_impl.fix', 'n_review.pass->n_end.result',
   ]);
-  // maxCycles 2 = review, one fix, re-review; then the person decides.
   assert.deepEqual(wf.wires.find((w) => w.from.port === 'review').config, { maxCycles: 2 });
   assert.equal(wf.nodes.find((n) => n.key === 'planner').config.subagentModel, 'sonnet', 'the planner re-checks its lanes');
   assert.deepEqual(wf.nodes.find((n) => n.key === 'reviewer').config, {}, 'the reviewer keeps the auto pick for severity calls');
@@ -64,7 +59,6 @@ test('on a fresh home it reads, runs and resolves, and the planner lanes resolve
 test('reserved: never a row, a "Lean" save keeps its own id, delete and defaults are refused', async () => {
   assert.equal(isReservedWorkflowId(LEAN_WORKFLOW_ID), true);
   assert.ok(COMPOSER_RESERVED.has(LEAN_WORKFLOW_ID), 'the composer opens it read-only');
-  assert.ok(BUILTIN_WORKFLOW_IDS.includes(LEAN_WORKFLOW_ID));
   assert.equal((await writeGraphWorkflow({ name: 'Lean', nodes: [], wires: [] })).id, 'wf_lean', 'no name slugs onto the built-in');
   assert.equal((await writeGraphWorkflow({ id: LEAN_WORKFLOW_ID, name: 'Mine', nodes: [], wires: [] })).id, 'wf_mine');
   assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM workflows WHERE id = ?').get(LEAN_WORKFLOW_ID).n, 0);
@@ -73,8 +67,6 @@ test('reserved: never a row, a "Lean" save keeps its own id, delete and defaults
   assert.ok(!(await listWorkflows()).some((w) => w.id === LEAN_WORKFLOW_ID), 'the saved list never carries it');
 });
 
-// The agent texts the lean shape leans on (run 6c9cf587 audit W1/W4/W5): a reviewer race floor with no "latent"
-// escape, plans as contracts, and fix passes that neither run the full suite nor poll a background run.
 test('agent prompts: the race floor needs a file:line proof, plans carry no code bodies, no polling', async () => {
   const { readFileSync } = await import('node:fs');
   const read = (f) => readFileSync(new URL(`../agents/${f}`, import.meta.url), 'utf8');

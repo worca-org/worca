@@ -1,15 +1,10 @@
-// test/egress-proxy-global-agent.test.mjs — a plain-HTTP relay of the policy proxy goes direct, never through
-// the process-global agent. Inside worca, useEnvProxy() (src/core/env-proxy.mjs) installs HTTP_PROXY as the
-// global proxy (http.setGlobalProxyFromEnv on a Node that has it), and HTTP_PROXY is the policy proxy itself:
-// a relay through http.globalAgent came straight back in as a new request, looped until maxConnections, and
-// the client (an agent whose ANTHROPIC_BASE_URL is the broker's http:// URL) got "502 bad gateway: <host> did
-// not answer". CONNECT tunnels (net.connect) were never affected.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
 import { createProxy } from '../src/core/egress-proxy.mjs';
 import { useEnvProxy } from '../src/core/env-proxy.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
 const listen = (server, host) => new Promise((resolve, reject) => {
   server.once('error', reject);
@@ -19,7 +14,6 @@ const closeAll = async (...servers) => {
   for (const s of servers) { s.closeAllConnections?.(); await new Promise((r) => s.close(() => r())); }
 };
 
-/** A stand-in for the broker's private URL: answers every request with its path. */
 async function fakeBroker(host) {
   const seen = [];
   const server = http.createServer((req, res) => { seen.push(req.url); res.end(`broker:${req.url}`); });
@@ -27,7 +21,6 @@ async function fakeBroker(host) {
   return { server, port, seen };
 }
 
-/** The policy proxy in `allow` mode, as worca starts it on loopback. */
 async function policyProxy(allow) {
   const requests = [];
   const server = createProxy({ policy: { mode: 'allow', allow, deny: ['.invalid'] }, limits: { connectTimeoutMs: 5000 } });
@@ -36,11 +29,9 @@ async function policyProxy(allow) {
   return { server, port, url: `http://127.0.0.1:${port}`, requests };
 }
 
-/** What an HTTP_PROXY client (Claude Code with an http:// base URL) sends: an absolute-form GET to the proxy. */
 function viaProxy(proxyPort, target) {
   const u = new URL(target);
   return new Promise((resolve, reject) => {
-    // Its own Agent: `agent: false` would build one from http.globalAgent's constructor (the trap below).
     const req = http.request({ host: '127.0.0.1', port: proxyPort, path: u.href, headers: { host: u.host }, agent: new http.Agent() },
       (res) => { let body = ''; res.setEncoding('utf8'); res.on('data', (d) => { body += d; }); res.on('end', () => resolve({ status: res.statusCode, body })); });
     req.on('error', reject);
@@ -49,7 +40,6 @@ function viaProxy(proxyPort, target) {
   });
 }
 
-/** An http.globalAgent that does what a process-global proxy does here: it connects to the policy proxy. */
 class BackIntoTheProxy extends http.Agent {
   constructor(port) { super({ keepAlive: false }); this.port = port; this.hits = 0; }
   createConnection(opts, cb) { this.hits += 1; return net.connect({ host: '127.0.0.1', port: this.port }, cb); }
@@ -93,6 +83,32 @@ test('the policy still refuses a host that is not allowed, with the global agent
   }
 });
 
+test('an upload the upstream refuses early holds no later request of that connection', async () => {
+  const broker = http.createServer((req, res) => {
+    if (req.method !== 'POST') { res.end('next'); return; }
+    res.writeHead(503, { connection: 'close' }).end('busy');
+  });
+  const port = await listen(broker, '127.0.0.1');
+  const proxy = await policyProxy(['127.0.0.1']);
+  const client = net.connect(proxy.port, '127.0.0.1');
+  let got = '';
+  client.setEncoding('utf8');
+  client.on('data', (d) => { got += d; });
+  client.on('error', () => {});
+  const head = (method, length) => `${method} http://127.0.0.1:${port}/x HTTP/1.1\r\nhost: 127.0.0.1:${port}\r\ncontent-length: ${length}\r\n\r\n`;
+  const half = 'x'.repeat(500_000);
+  try {
+    client.write(head('POST', 2 * half.length) + half);
+    await waitFor(() => /busy|HTTP\/1\.1 502/.test(got));
+    client.write(half + head('GET', 0));
+    await waitFor(() => got.includes('next'), { timeout: 3_000 });
+    assert.match(got.match(/HTTP\/1\.1 \d+/g).join(), /^HTTP\/1\.1 50[32],HTTP\/1\.1 200$/);
+  } finally {
+    client.destroy();
+    await closeAll(proxy.server, broker);
+  }
+});
+
 test('an IPv6-only upstream is relayed', async (t) => {
   let broker;
   try { broker = await fakeBroker('::1'); } catch { t.skip('no IPv6 loopback here'); return; }
@@ -106,10 +122,6 @@ test('an IPv6-only upstream is relayed', async (t) => {
   }
 });
 
-// The real thing, on a Node with http.setGlobalProxyFromEnv (the image's Node 24): worca's env after the policy
-// proxy started (HTTP(S)_PROXY = the proxy, NO_PROXY = loopback), installed by useEnvProxy() as at boot. The
-// upstream needs a non-loopback-named address so NO_PROXY does not send the relay direct by accident: 127.0.0.2
-// (Linux routes all of 127/8 to lo).
 test('with useEnvProxy() installed from the proxy env, the relay reaches the upstream once', async (t) => {
   if (typeof http.setGlobalProxyFromEnv !== 'function') { t.skip('this Node has no http.setGlobalProxyFromEnv'); return; }
   let broker;

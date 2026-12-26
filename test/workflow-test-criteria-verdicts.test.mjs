@@ -1,5 +1,3 @@
-// test/workflow-test-criteria-verdicts.test.mjs — D98: a try passes when its checks pass and every deciding criterion is met; a not
-// checked or unreliable criterion never decides; an example that differs only in an unreliable criterion is named, not called worse.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { criterionResult, combinedStatus, withCriteria, unreliableOnly, notCheckedEverywhere, finishedTry } from '../src/shared/workflow-tests/criteria-verdicts.mjs';
@@ -59,7 +57,7 @@ test('I6: a criterion decides for an example only when every finished try of bot
   const v = () => ({ facts: { status: 'done' }, basics: [], checks: [] });
   const tries = [{ id: 1, side: 'a', exampleId: 1, status: 'passed', costUsd: 1, verdict: v() },
     { id: 2, side: 'b', exampleId: 1, status: 'passed', costUsd: 1, verdict: v() }];
-  const results = { 1: [criterionResult(C, null, reliable)], 2: [criterionResult(C, J(false), reliable)] };   // A reused, never checked
+  const results = { 1: [criterionResult(C, null, reliable)], 2: [criterionResult(C, J(false), reliable)] };
   const decorated = withCriteria(tries, (t) => results[t.id]);
   assert.deepEqual(decorated.map((t) => t.status), ['passed', 'passed'], 'B is not failed on a criterion A was never checked on');
   assert.deepEqual([decorated[1].verdict.criteria[0].uneven, decorated[1].verdict.criteria[0].decides], [true, false]);
@@ -101,7 +99,7 @@ test('review (a): a criterion with no counted verdict on any finished try is lis
 test('final review M6: the errors a later pass asks again are one list, shared by the store and the cells', async () => {
   const shared = await import('../src/shared/workflow-tests/criteria-verdicts.mjs');
   const cs = await import('../src/core/workflow-tests/criteria-store.mjs');
-  assert.deepEqual(shared.RETRY_ERRORS, ['limit', 'cap', 'failed', 'stopped', 'pending']);   // board 59 B: a person's Stop
+  assert.deepEqual(shared.RETRY_ERRORS, ['limit', 'cap', 'failed', 'stopped', 'pending']);
   assert.equal(cs.RETRY_ERRORS, shared.RETRY_ERRORS, 'the store uses the shared list, not a copy');
   for (const error of shared.RETRY_ERRORS) assert.equal(criterionResult(C, J(null, { error }), reliable).pending, true, error);
 });

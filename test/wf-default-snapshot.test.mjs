@@ -1,7 +1,3 @@
-// test/wf-default-snapshot.test.mjs — the "before" of the engine role-review step: Default, lean and PR fix resolve to
-// graphs that deepEqual fixtures recorded before the change, and the Default template is byte-stable. A node without a
-// role review must never gain a key (no opt-in, no change).
-// Regenerate deliberately with UPDATE_RESOLVED_GRAPHS=1 and review the diff.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync, realpathSync } from 'node:fs';
@@ -36,7 +32,6 @@ after(async () => {
   await rm(projectDir, { recursive: true, force: true });
 });
 
-/** JSON-stable: functions dropped, Sets as sorted arrays, keys sorted, the repo and temp dirs as $REPO / $TMP. */
 function normalize(v, temps) {
   if (typeof v === 'function' || v === undefined) return undefined;
   if (typeof v === 'string') {
@@ -76,7 +71,6 @@ for (const workflowId of ['wf_default', 'wf_lean_build', 'wf_pr_fix']) {
   test(`${workflowId}: the resolved graph matches test/fixtures/resolved-graphs/${workflowId}.json`, async () => {
     const g = await resolveGraph(projectDir, workflowId, REG(), undefined, { engine: 'claude' });
     const actual = normalize(g, temps());
-    // Twice in a row, byte-identical: the capture is deterministic before it is ever written.
     const again = normalize(await resolveGraph(projectDir, workflowId, REG(), undefined, { engine: 'claude' }), temps());
     assert.equal(JSON.stringify(again), JSON.stringify(actual));
     compare(join(GRAPH_DIR, `${workflowId}.json`), actual, 'UPDATE_RESOLVED_GRAPHS');

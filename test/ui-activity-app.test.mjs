@@ -1,6 +1,3 @@
-// test/ui-activity-app.test.mjs — the top bar's Activity as app.js wires it, through the REAL app.js
-// against the REAL index.html: its badge is the Runs badge's amber number, else the neutral count of new
-// activity; opening writes the seen marker; a row opens its run; See all activity goes to the Runs list.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -9,7 +6,6 @@ import { dirname, join } from 'node:path';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const __dir = dirname(fileURLToPath(import.meta.url));
@@ -121,7 +117,7 @@ test('open while a run finishes and the route changes: the row leaves, a focused
 test('a row routed from the Chat page opens the run page in its place', async () => {
   const { window, $, recv } = await boot();
   const key = (s) => (typeof s === 'string' ? $(s) : s)
-    .dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 }));   // Enter: a keyboard click, no press
+    .dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 }));
   recv({ type: 'hello', runs: [live('q1', { pendingQuestion: QUESTION })] });
   await settle();
   assert.equal(window.location.hash, '#chat', 'precondition: the boot page is Chat');
@@ -138,7 +134,7 @@ test('a row routed from the Chat page opens the run page in its place', async ()
 
 test('See all activity routes to the Runs list, never to the run the Runs page remembers', async () => {
   const { window, $, click, recv } = await boot();
-  window.localStorage.setItem('worca-cc.runs.last', JSON.stringify({ runId: 'q1' }));   // a run this tab knows: a bare #runs would reopen it
+  window.localStorage.setItem('worca-cc.runs.last', JSON.stringify({ runId: 'q1' }));
   recv({ type: 'hello', runs: [live('q1', { pendingQuestion: QUESTION })] });
   await settle();
   window.location.hash = '#schedules';
@@ -152,8 +148,6 @@ test('See all activity routes to the Runs list, never to the run the Runs page r
   assert.equal($('#activity-pop').hidden, true);
 });
 
-// Design builds (behind the design flag): hello lists them whether or not the flag is on, so the app passes them
-// to Activity only while it is on. Activity's amber number then counts them; the Runs badge never does.
 const DID = 'd_000000000001';
 const H = { type: 'hello', runs: [], flags: { design: true }, design: [{ designId: DID, buildId: 'b', title: 'A', status: 'building', waiting: 1 }] };
 
@@ -224,7 +218,6 @@ test('a finished run that needs you through its stopped PR watch: Activity\'s am
 });
 
 test('flag off: a stopped run sequence counts once in the Activity badge and the Runs badge, and its row opens the group page', async () => {
-  // Plan 04 Δ1: app.js hands the run sequences to Needs you whatever the small-runs flag (off here: no flags set).
   const stop = { position: 1, title: 'Invites', reason: 'failed', waiting: 2, alsoSkips: [], ticketId: 't1' };
   const seq = { id: 'seq_0a1b2c3d', kind: 'sequence', title: 'Onboarding', projectKey: 'proj', planning: null, state: 'stopped', stop,
     members: [{ position: 1, title: 'Invites', pipelineId: 'p1', ticketId: 't1', status: 'error' },

@@ -1,4 +1,3 @@
-// test/plugin-manifest.test.mjs — worca-cc-plugin.json parsing/validation (spec §4.1, §6.6).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
@@ -6,7 +5,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   normalizeManifest, validatePluginDir, apiSatisfies, negotiatedApi, PLUGIN_NAME_RE,
-  declaredApi, dataContractIssues, apiMismatch, NOT_META_V2, NOT_GRAPH_V2,
+  declaredApi, dataContractIssues, apiMismatch,
 } from '../src/core/plugin-manifest.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -33,19 +32,18 @@ const SRC = (over = {}) => ({
 });
 
 test('declaredApi (lowest accepted) vs negotiatedApi (highest satisfying) over the host API set', async () => {
-  // [range, declaredApi = the LOWEST integer it accepts, negotiatedApi = the HIGHEST host API it admits]
   const TABLE = [
-    ['>=1 <2', 1, 1],           // an API-1 connector keeps receiving 1
+    ['>=1 <2', 1, 1],
     ['1', 1, 1],
     ['>=2 <3', 2, 2],
-    ['>=3 <4', 3, 3],           // an API-3 plugin is never promoted to 4
+    ['>=3 <4', 3, 3],
     ['>=4 <5', 4, 4],
-    ['>=3 <5', 3, 4],           // the HIGHEST member a range admits drives the child apiVersion
-    ['>=1', 1, 5],              // open range -> newest
-    ['', 0, 5],                 // unconstrained: accepts everything, starting at 0; negotiates the newest
+    ['>=3 <5', 3, 4],
+    ['>=1', 1, 5],
+    ['', 0, 5],
     [null, 0, 5],
-    ['>=6', 6, null],           // beyond the host API set: unsatisfiable
-    ['garbage', null, null],    // unparseable: fail closed
+    ['>=6', 6, null],
+    ['garbage', null, null],
     ['not-a-range', null, null],
   ];
   await checkRows([
@@ -74,11 +72,9 @@ test('dataContractIssues + apiMismatch: v1 agents, templates and scripts are nam
     { name: 'dataContractIssues names the v1-shaped files, and apiMismatch counts them', run: () => {
       assert.deepEqual(issues.agentsV1, ['oldOne.meta.json']);
       assert.deepEqual(issues.workflowsV1, ['legacy.json']);
-      const m = apiMismatch('>=1 <2', { ...issues, scriptsV1: [] }); // the agents + templates half
+      const m = apiMismatch('>=1 <2', { ...issues, scriptsV1: [] });
       assert.equal(m.message, 'built for plugin API 1; this version of worca requires plugin API 3 for agents and pipeline templates; update or reinstall the plugin (1 agent(s), 1 template(s) ignored)');
       assert.match(apiMismatch('', issues).message, /^built for plugin API an older version; /);
-      // `message` is part of the payload (one canonical text, stamped by apiMismatch),
-      // so the shape pin compares the counts WITHOUT it.
       const { message, ...counts } = m;
       assert.equal(typeof message, 'string');
       assert.deepEqual(counts, { builtFor: 1, host: 5, agents: 1, workflows: 1 });
@@ -89,7 +85,7 @@ test('dataContractIssues + apiMismatch: v1 agents, templates and scripts are nam
     } },
     { name: 'dataContractIssues + apiMismatch count v1 script sidecars beside agents', run: () => {
       assert.deepEqual(issues.scriptsV1, ['old.meta.json']);
-      const m = apiMismatch('>=1 <2', { ...issues, agentsV1: [], workflowsV1: [] }); // the scripts half alone
+      const m = apiMismatch('>=1 <2', { ...issues, agentsV1: [], workflowsV1: [] });
       assert.equal(m.scripts, 1);
       assert.match(m.message, /\(0 agent\(s\), 1 script\(s\), 0 template\(s\) ignored\)/);
       assert.doesNotMatch(apiMismatch('>=1 <2', { agentsV1: ['a'], workflowsV1: [] }).message, /script/, 'no scripts: the message is unchanged');
@@ -121,21 +117,21 @@ test('name: kebab-case required', () => {
 
 test('engines.worca-cc-api: range checked against the host API SET (no npm semver dep)', () => {
   assert.equal(apiSatisfies('>=1'), true);
-  assert.equal(apiSatisfies('>=1 <2'), true);    // old API-1 manifests keep installing on the API-2 host
+  assert.equal(apiSatisfies('>=1 <2'), true);
   assert.equal(apiSatisfies('1'), true);
   assert.equal(apiSatisfies('=1'), true);
-  assert.equal(apiSatisfies('>=2'), true);       // satisfied by member 2
+  assert.equal(apiSatisfies('>=2'), true);
   assert.equal(apiSatisfies('>=2 <3'), true);
   assert.equal(apiSatisfies('2'), true);
-  assert.equal(apiSatisfies('>=3 <4'), true);    // API-3 plugins install on this host
+  assert.equal(apiSatisfies('>=3 <4'), true);
   assert.equal(apiSatisfies('3'), true);
-  assert.equal(apiSatisfies('>=4 <5'), true);    // API-4 plugins (ask forms) install
+  assert.equal(apiSatisfies('>=4 <5'), true);
   assert.equal(apiSatisfies('<1'), false);
-  assert.equal(apiSatisfies('>=6'), false);      // beyond the host API set
-  assert.equal(apiSatisfies(''), true);          // unset -> unconstrained
-  assert.equal(apiSatisfies('^1.0.0'), false);   // unsupported syntax fails CLOSED
-  assert.equal(apiSatisfies('>=1.2.3'), true);   // minor/patch tolerated; integer compared
-  assert.equal(apiSatisfies('>=2', 1), false);   // back-compat: single-API number arg
+  assert.equal(apiSatisfies('>=6'), false);
+  assert.equal(apiSatisfies(''), true);
+  assert.equal(apiSatisfies('^1.0.0'), false);
+  assert.equal(apiSatisfies('>=1.2.3'), true);
+  assert.equal(apiSatisfies('>=2', 1), false);
   const ok = normalizeManifest({ name: 'p', engines: { 'worca-cc-api': '>=1 <2' } });
   assert.equal(ok.ok, true);
   assert.equal(ok.manifest.engines.worcaApi, '>=1 <2');
@@ -158,7 +154,7 @@ test('taskSources normalize with defaults', () => {
   });
   assert.equal(r.ok, true);
   const s = r.manifest.taskSources[0];
-  assert.equal(s.displayName, 'github'); // defaults to id
+  assert.equal(s.displayName, 'github');
   assert.deepEqual(s.configSchema[0], {
     key: 'token', type: 'text', label: 'GitHub token',
     secret: true, required: true, default: null, help: null, options: [], advanced: false,
@@ -169,8 +165,6 @@ test('taskSources normalize with defaults', () => {
   });
   assert.equal(s.inputs[0].optionsFrom, 'listRepos');
 });
-
-// ── taskSources[].timeoutMs: a source may ask for a longer op time limit ──────
 
 const normSource = (over = {}) => {
   const r = normalizeManifest({ name: 'p', taskSources: [SRC(over)] });
@@ -200,7 +194,6 @@ test('taskSources timeoutMs out of range or not an integer warns and is dropped 
       assert.equal(r.ok, true);
       assert.equal(r.warnings.length, 1, r.warnings.join('\n'));
       assert.match(r.warnings[0], BAD_TIMEOUT);
-      // The offending value is shown, capped at 40 characters.
       assert.ok(r.warnings[0].includes(`("github"): `), r.warnings[0]);
       assert.ok(r.warnings[0].includes(`got ${JSON.stringify(value).slice(0, 40)} — ignored, the default limit applies`), r.warnings[0]);
       assert.equal('timeoutMs' in r.source, false);
@@ -218,7 +211,6 @@ test('taskSources rejections:task-browser count, module path rules (./, no .., r
   const ONE = 'exactly ONE task-browser input per source';
   const MOD = 'module path rules: ./ prefix, relative, no ..';
   const TYPES = 'remote-select requires optionsFrom; select requires options; bad types error';
-  // [original test, case, SRC override, error regex (null: rejected, no wording pin), match errors[0] only]
   const TABLE = [
     [ONE, 'no task-browser input', { inputs: [{ key: 'x', type: 'text' }] }, /exactly ONE input of type "task-browser" \(found 0\)/, true],
     [ONE, 'two task-browser inputs', { inputs: [{ key: 'a', type: 'task-browser' }, { key: 'b', type: 'task-browser' }] }, /found 2/, true],
@@ -258,8 +250,6 @@ const V2_GRAPH = (key) => JSON.stringify({
 const errs = (v) => v.problems.filter((p) => p.level === 'error').map((p) => p.message);
 const warns = (v) => v.problems.filter((p) => p.level === 'warn').map((p) => p.message);
 
-// ── validatePluginDir ──────────────────────────────────────────────────────
-
 const VALID_FILES = {
   'worca-cc-plugin.json': JSON.stringify({ name: 'demo-plugin', engines: { 'worca-cc-api': '>=3 <4' }, taskSources: [SRC()] }),
   'connector/index.mjs': 'export default () => ({});\n',
@@ -289,9 +279,9 @@ test('validatePluginDir: clean dirs (full plugin; minimal v2 sidecar + v2 templa
 test('validatePluginDir: agents md/meta pairing + key checks', () => {
   const dir = mkPluginDir({
     ...VALID_FILES,
-    'agents/orphan.md': 'no sidecar\n',                                       // warn only
-    'agents/mismatch.meta.json': JSON.stringify({ key: 'other', order: 1 }),  // key != stem + missing .md
-    'agents/bad key.meta.json': JSON.stringify({ key: 'bad key', order: 1 }), // key regex
+    'agents/orphan.md': 'no sidecar\n',
+    'agents/mismatch.meta.json': JSON.stringify({ key: 'other', order: 1 }),
+    'agents/bad key.meta.json': JSON.stringify({ key: 'bad key', order: 1 }),
   });
   const v = validatePluginDir(dir);
   assert.equal(v.ok, false);
@@ -355,8 +345,6 @@ test('validatePluginDir: missing/corrupt manifest', () => {
   assert.equal(corrupt.ok, false);
   assert.match(corrupt.problems[0].message, /invalid JSON/);
 });
-
-// ── chatChannels (API 2, design §4.2) ─────────────────────────────────────────
 
 const CH = (over = {}) => ({
   id: 'main', platform: 'telegram', module: './channel/worker.mjs', ...over,
@@ -430,7 +418,6 @@ test('chatChannels: rejections (id/platform/module/ingress, both capabilities of
       assert.deepEqual(inter.manifest.chatChannels[0].capabilities, { inbound: true, outbound: true, interactive: true });
       const notInter = normalizeManifest({ name: 'p', chatChannels: [CH({ capabilities: { interactive: 'yes' } })] });
       assert.deepEqual(notInter.manifest.chatChannels[0].capabilities, { inbound: true, outbound: true }, 'only a literal true');
-      // Live status messages (discord-chat 0.5.0): only a literal true, and only on an interactive channel (edits need it).
       const live = normalizeManifest({ name: 'p', chatChannels: [CH({ capabilities: { interactive: true, liveStatus: true } })] });
       assert.deepEqual(live.manifest.chatChannels[0].capabilities, { inbound: true, outbound: true, interactive: true, liveStatus: true });
       const liveNotInter = normalizeManifest({ name: 'p', chatChannels: [CH({ capabilities: { liveStatus: true } })] });
@@ -470,8 +457,6 @@ test('validatePluginDir: chatChannels module must exist on disk', () => {
   }));
   assert.equal(ok.ok, true, JSON.stringify(ok.problems));
 });
-
-// ── models + modelSecrets (design §9.1) ──────────────────────────────────────
 
 const MODEL = (over = {}) => ({
   id: 'example-stable', label: 'DS Stable', efforts: ['medium', 'high'],
@@ -580,8 +565,6 @@ test('v1-shaped data: ERROR when the range admits API 3 or --strict, WARN otherw
   assert.ok(errs(hard).includes('agents/old.meta.json: not a meta v2 sidecar (declare "metaVersion": 2 with typed inputs/outputs); plugin API 3 no longer reads channel sidecars'));
   assert.ok(errs(hard).includes('workflows/legacy.json: not a version-2 graph template (nodes/wires); port the "steps" pipeline'));
   assert.equal(hard.ok, false);
-  // API 4 (ask forms) leaves the data contract at API 3: every range that admits
-  // API 3 or better keeps v1-shaped data a hard error.
   for (const range of ['>=4 <5', '>=3 <5']) {
     const dir = mkPluginDir({ ...files, 'worca-cc-plugin.json': JSON.stringify({ name: 'p', engines: { 'worca-cc-api': range } }) });
     assert.ok(errs(validatePluginDir(dir)).some((e) => e.includes('agents/old.meta.json')),
@@ -594,15 +577,12 @@ test('v1-shaped data: ERROR when the range admits API 3 or --strict, WARN otherw
   assert.ok(warns(soft).some((m) => m.startsWith('agents/old.meta.json: not a meta v2 sidecar')));
   assert.ok(warns(soft).some((m) => m.startsWith('workflows/legacy.json: not a version-2 graph template')));
   assert.equal(soft.ok, true);
-  // --strict is the plugin AUTHOR's gate: it promotes the data-contract warning
-  // exactly as it already promotes every manifest warning.
+
   assert.equal(validatePluginDir(legacyDir, { strict: true }).ok, false);
 
   const noEngines = mkPluginDir({ ...files, 'worca-cc-plugin.json': JSON.stringify({ name: 'p' }) });
   assert.equal(validatePluginDir(noEngines).ok, false, 'no engines constraint means "current API" -> hard error');
 
-  // An unparseable manifest fails SOFT on data: its declared API is unknowable,
-  // and the JSON error is already the only actionable line.
   const brokenManifest = mkPluginDir({ ...files, 'worca-cc-plugin.json': '{ not json' });
   const bm = validatePluginDir(brokenManifest);
   assert.equal(errs(bm).length, 1);
@@ -625,8 +605,6 @@ test('a v2 template is validated V1-V21 against the PLUGIN\'S OWN ports', () => 
 });
 
 test('a v2 template may reference built-ins and the plugin\'s own keys — never a foreign one (#421)', () => {
-  // Built-in `planner` is present on every host, so a plugin template may run it
-  // (the ports come from the built-in sidecar: task in, plan out).
   const withBuiltin = mkPluginDir({
     'worca-cc-plugin.json': JSON.stringify({ name: 'p', engines: { 'worca-cc-api': '>=3 <4' } }),
     'agents/helper.meta.json': V2_META('helper'),
@@ -646,11 +624,6 @@ test('a v2 template may reference built-ins and the plugin\'s own keys — never
   });
   assert.deepEqual(errs(validatePluginDir(withBuiltin)), []);
 
-  // A key that is neither built-in nor shipped (a user-layer agent, another
-  // plugin's) is refused. deepEqual, not includes: a foreign key SHORT-CIRCUITS
-  // the template (the `continue`), so exactly ONE clear cause is reported.
-  // Without the short-circuit the same template also fires V4/V5 for every wire
-  // touching the unknown node, and `.includes` would never notice.
   const foreign = mkPluginDir({
     'worca-cc-plugin.json': JSON.stringify({ name: 'p', engines: { 'worca-cc-api': '>=3 <4' } }),
     'agents/helper.meta.json': V2_META('helper'),
@@ -661,16 +634,12 @@ test('a v2 template may reference built-ins and the plugin\'s own keys — never
     'workflows/foreign.json: references agent key "someUserAgent" which is neither a built-in nor shipped by this plugin',
   ]);
 
-  // The built-in set is injectable, so a caller can pin what "built-in" means.
   assert.deepEqual(errs(validatePluginDir(withBuiltin, { builtinMetas: [] })), [
     'workflows/builtin.json: references agent key "planner" which is neither a built-in nor shipped by this plugin',
   ]);
 });
 
 test('the in-tree mock-source fixture is a valid API-3 plugin (strict)', () => {
-  // tools/smoke-plugin.mjs links this fixture but is NOT part of `npm test`,
-  // so without this pin the fixture could silently rot back to the v1 contract
-  // and nothing in the suite would notice.
   const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'plugins', 'mock-source');
   const v = validatePluginDir(fixture, { strict: true });
   assert.deepEqual(v.problems, [], 'the shipped fixture must validate clean');
@@ -678,13 +647,7 @@ test('the in-tree mock-source fixture is a valid API-3 plugin (strict)', () => {
   assert.equal(v.manifest.engines.worcaApi, '>=3 <4');
 });
 
-// ── C-1: agentFile is a PATH and must stay inside agents/ ────────────────────
-
 test('validatePluginDir: an agentFile that escapes agents/ is an error (C-1)', () => {
-  // scanLayer stamps agentPath = join(<layer>/agents, agentFile) and
-  // workflows.loadAgentFile reads THAT file for the system prompt AND its
-  // `tools:` frontmatter — so an unchecked agentFile loads any readable host
-  // file as an agent prompt with tool grants of its choosing.
   const escaper = mkPluginDir({
     'worca-cc-plugin.json': JSON.stringify({ name: 'p', engines: { 'worca-cc-api': '>=3 <4' } }),
     'agents/escaper.meta.json': V2_META('escaper', { agentFile: '../../../../../secret.md' }),
@@ -705,8 +668,6 @@ test('validatePluginDir: an agentFile that escapes agents/ is an error (C-1)', (
     'agents/abs.meta.json: "agentFile" must be a relative path inside agents/',
   ]);
 
-  // A traversal rule is NEVER softened by the API-1 data level: a v1 sidecar
-  // (which the metaVersion gate would only warn about) is checked first.
   const legacy = mkPluginDir({
     'worca-cc-plugin.json': JSON.stringify({ name: 'p', engines: { 'worca-cc-api': '>=1 <2' } }),
     'agents/old.meta.json': JSON.stringify({ key: 'old', agentFile: '../../secret.md', order: 900 }),
@@ -716,9 +677,6 @@ test('validatePluginDir: an agentFile that escapes agents/ is an error (C-1)', (
     'agents/old.meta.json: "agentFile" must not contain ".."',
   ]);
 
-  // …and the legitimate half stays legal: a plugin may point agentFile at any
-  // .md INSIDE agents/ (every built-in does — planner -> worca-cc-planner.md).
-  // The C-1 `swapper` divergence is fixed in the consent inventory, not here.
   const swapper = mkPluginDir({
     'worca-cc-plugin.json': JSON.stringify({ name: 'p', engines: { 'worca-cc-api': '>=3 <4' } }),
     'agents/swapper.meta.json': V2_META('swapper', { agentFile: 'real.md' }),
@@ -729,9 +687,6 @@ test('validatePluginDir: an agentFile that escapes agents/ is an error (C-1)', (
 });
 
 test('validatePluginDir: a contained agentFile with no file behind it is an error (C-1)', () => {
-  // workflows.loadAgentFile used to fall back to the BUILT-IN agents dir when the
-  // stamped agentPath was unreadable, so a sidecar naming an absent built-in file
-  // ran that built-in's prompt and tool grants while consent showed "none declared".
   const ghost = mkPluginDir({
     'worca-cc-plugin.json': JSON.stringify({ name: 'p', engines: { 'worca-cc-api': '>=3 <4' } }),
     'agents/ghost.meta.json': V2_META('ghost', { agentFile: 'worca-cc-manual-web-ui-testing.md' }),
@@ -742,8 +697,6 @@ test('validatePluginDir: a contained agentFile with no file behind it is an erro
   ]);
 });
 
-// ── MAJ-12: a gated-out sidecar must not cascade into its template ──────────
-
 const V1_MIXED = (api) => ({
   'worca-cc-plugin.json': JSON.stringify({ name: 'p', engines: { 'worca-cc-api': api } }),
   'agents/helper.meta.json': JSON.stringify({ key: 'helper', agentFile: 'helper.md', consumes: [], produces: [], order: 900 }),
@@ -752,9 +705,6 @@ const V1_MIXED = (api) => ({
 });
 
 test('a template referencing a GATED-OUT sidecar reports ONE cause at the data level (MAJ-12)', () => {
-  // The mid-migration plugin: the template is ported to a v2 graph, the sidecar
-  // is still v1. The key is NOT shipped, so it must never reach the graph
-  // validator with no ports — that is what fabricated V4/V20/V21.
   const soft = validatePluginDir(mkPluginDir(V1_MIXED('>=1 <2')));
   assert.deepEqual(errs(soft), [], 'an API-1 plugin still installs — its connector is unaffected');
   assert.ok(warns(soft).includes(
@@ -768,7 +718,6 @@ test('a template referencing a GATED-OUT sidecar reports ONE cause at the data l
   ], 'the real cause plus its consequence — no derived V4/V20/V21');
   assert.equal(hard.ok, false);
 
-  // Same short-circuit for a v2 sidecar that FAILS validateMetaV2.
   const broken = validatePluginDir(mkPluginDir({
     'worca-cc-plugin.json': JSON.stringify({ name: 'p', engines: { 'worca-cc-api': '>=3 <4' } }),
     'agents/helper.meta.json': V2_META('helper', { runnerType: 'verifier' }),
@@ -780,7 +729,6 @@ test('a template referencing a GATED-OUT sidecar reports ONE cause at the data l
     'workflows/flow.json: references agent key "helper" whose sidecar is not a valid meta v2 sidecar',
   ]);
 
-  // …and a sidecar rejected for an escaping agentFile (C-1) is ungated too.
   const escaping = validatePluginDir(mkPluginDir({
     'worca-cc-plugin.json': JSON.stringify({ name: 'p', engines: { 'worca-cc-api': '>=3 <4' } }),
     'agents/helper.meta.json': V2_META('helper', { agentFile: '../../x.md' }),
@@ -792,7 +740,6 @@ test('a template referencing a GATED-OUT sidecar reports ONE cause at the data l
     'workflows/flow.json: references agent key "helper" whose sidecar is not a valid meta v2 sidecar',
   ]);
 
-  // A key the plugin does not ship AT ALL keeps its own, different line.
   const alien = validatePluginDir(mkPluginDir({
     ...V1_MIXED('>=3 <4'),
     'workflows/flow.json': V2_GRAPH('notMine'),
@@ -808,7 +755,7 @@ test('models: cost normalized like a catalog entry; malformed cost is an error n
         name: 'p',
         models: [
           { id: 'free-one', cost: { free: true } },
-          { id: 'rated', cost: { perMtok: { output: '3', input: 0.5 } } },   // numeric strings coerced
+          { id: 'rated', cost: { perMtok: { output: '3', input: 0.5 } } },
           { id: 'free-wins', cost: { free: true, perMtok: { input: 9 } } },
           { id: 'no-override', cost: { free: false } },
           { id: 'plain' },
@@ -851,8 +798,8 @@ test('validatePluginDir: scripts/ — pairing, key = stem, meta v2 rules, file c
     ...VALID_FILES,
     'scripts/good.meta.json': SCRIPT_META('good'),
     'scripts/good.mjs': 'export default async () => ({});\n',
-    'scripts/mismatch.meta.json': SCRIPT_META('other'),                   // key != stem; other.mjs missing
-    'scripts/nofile.meta.json': SCRIPT_META('nofile'),                    // nofile.mjs absent
+    'scripts/mismatch.meta.json': SCRIPT_META('other'),
+    'scripts/nofile.meta.json': SCRIPT_META('nofile'),
     'scripts/escape.meta.json': SCRIPT_META('escape', { file: '../escape.mjs' }),
     'scripts/rb.meta.json': SCRIPT_META('rb', { runtime: 'ruby' }),
     'scripts/bad key.meta.json': SCRIPT_META('bad key'),
@@ -952,7 +899,7 @@ test('chatChannels attachmentHosts: lowercase host names, at most 8, deduped, ke
   assert.deepEqual(ok.manifest.chatChannels[0].attachmentHosts, ['cdn.discordapp.com', 'media.discordapp.net']);
   assert.equal('attachmentHosts' in normalizeManifest({ name: 'p', chatChannels: [CH()] }).manifest.chatChannels[0], false, 'absent when undeclared');
   for (const bad of [['CDN.discordapp.com'], ['https://cdn.discordapp.com'], ['cdn.discordapp.com:443'], ['localhost'],
-    ['127.0.0.1'], ['*.discordapp.com'], 'cdn.discordapp.com', Array.from({ length: 9 }, (_, i) => `h${i}.example.com`), [7]]) {
+    ['127.0.0.1'], ['10.0.0.10'], ['*.discordapp.com'], 'cdn.discordapp.com', Array.from({ length: 9 }, (_, i) => `h${i}.example.com`), [7]]) {
     const r = normalizeManifest({ name: 'p', chatChannels: [CH({ attachmentHosts: bad })] });
     assert.equal(r.ok, false, JSON.stringify(bad));
     assert.match(r.errors.join('\n'), /attachmentHosts/);

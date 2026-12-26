@@ -1,16 +1,7 @@
-// ui/public/run-plan-view.mjs — the Task tab's "Plan" (plan 03 C11, docs/runs.md "A run's record"): the plan a run was
-// given, where it came from, and the way to open the run's own copy (`extras/worca-plan-<first 8 of sha256>.md`).
-// Pure, the pattern of run-setup-view.mjs: the caller passes the state's `planRef` and opens the copy itself. No colour
-// or size of its own: the Task tab's styles, the 18px chip and the small button.
 import { planCopyName } from '../../src/shared/plan-input.mjs';
 
 const SHA256_RE = /^[0-9a-f]{64}$/;
 
-/**
- * A state's `planRef` ({ from, run?, path?, name, bytes, sha256, source? }; `source` is the run it came from as
- * resolveRerunOf reads it) as the section's words.
- * @returns {null | { name: string, where: 'run'|'file'|'text', text: string, href: string|null, copy: string }}
- */
 export function runPlanModel(planRef) {
   const ref = planRef && typeof planRef === 'object' ? planRef : null;
   if (!ref || typeof ref.sha256 !== 'string' || !SHA256_RE.test(ref.sha256)) return null;
@@ -24,7 +15,6 @@ export function runPlanModel(planRef) {
   return { name, where, text: String(src.title || src.id || ref.run), href: `#history/${src.key}/${src.id || ref.run}`, copy };
 }
 
-/** The section: a heading, one line (the chip, where it came from) and Open the plan. null when there is no plan. */
 export function renderRunPlan(doc, model, { onOpen } = {}) {
   if (!model) return null;
   const sec = doc.createElement('section');

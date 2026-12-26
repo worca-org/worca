@@ -1,4 +1,3 @@
-// test/run-presets-shared.test.mjs — what a run preset keeps of a POST /api/run body (src/shared/run-presets.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setupFromBody, checkPresetName, nodeLabel, PRESET_SETUP_KEYS, presetRunBody, bodyFollowingPreset, overlayOver, applyPresetStart } from '../src/shared/run-presets.mjs';
@@ -17,6 +16,11 @@ test('setupFromBody keeps only the whitelist and never the task', () => {
     assert.equal(Object.hasOwn(s, k), false, k);
   }
   assert.deepEqual(Object.keys(s).sort(), PRESET_SETUP_KEYS.filter((k) => k in BODY).sort());
+});
+
+test('a consent given for one start never becomes part of a preset', () => {
+  const consents = { allowUnguardedEngine: true, pastTeamCap: true, policyReason: 'release day', syncPolicy: 'last-fetch', syncOnDiverged: 'origin' };
+  for (const scope of ['project', 'global']) assert.deepEqual(setupFromBody({ engine: 'codex', ...consents }, { scope }), { engine: 'codex' });
 });
 
 test('pr is a setup key and round-trips through a preset start; a schedule keeps it when the start set it', () => {
@@ -96,10 +100,8 @@ test('applyPresetStart adds presetId and the keys an Ask card has no control for
 test('applyPresetStart never lays the preset\'s model picks under the card\'s lane', () => {
   const card = { id: QUICK.id, name: QUICK.name, workflowId: 'wf_default',
     setup: { overlay: { nodes: { n_plan: { model: 'claude-haiku-4-5', effort: 'medium', fanOut: true } }, wires: { w_review: { maxCycles: 2 } } } } };
-  // The person reset n_plan to the project's model on the card: the lane sends nothing for it.
   const reset = applyPresetStart({ workflowId: 'wf_default', prompt: 'x' }, card);
   assert.deepEqual(reset.overlay, { nodes: { n_plan: { fanOut: true } }, wires: { w_review: { maxCycles: 2 } } });
-  // A lane pick still wins over the preset's hidden keys.
   const picked = applyPresetStart({ workflowId: 'wf_default', prompt: 'x', overlay: { nodes: { n_plan: { model: 'claude-sonnet-4-6', effort: 'high', fanOut: false } } } }, card);
   assert.deepEqual(picked.overlay.nodes.n_plan, { model: 'claude-sonnet-4-6', effort: 'high', fanOut: false });
 });

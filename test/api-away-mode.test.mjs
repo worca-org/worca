@@ -1,6 +1,3 @@
-// test/api-away-mode.test.mjs
-// GET /api/away-mode: what Away mode will do, where each value comes from, what an empty field
-// falls back to, the live status and the raw layers the forms edit.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -52,7 +49,7 @@ test('GET /api/away-mode: effective config, sources, live status, raw layers, an
       assert.equal(r.body.inherited.sources.window, 'default');
     } },
     { name: 'GET /api/away-mode?projectDir= adds the project layer and says what the user layer gives', run: async () => {
-      await api('POST', '/api/settings', { nightMode: { window: '22:00-07:00', enabled: true } });   // self-contained: runs alone too
+      await api('POST', '/api/settings', { nightMode: { window: '22:00-07:00', enabled: true } });
       const dir = await projectDir();
       await api('PATCH', '/api/config', { projectDir: dir, nightMode: { graceMinutes: 45, enabled: false } });
       const r = await api('GET', `/api/away-mode?projectDir=${encodeURIComponent(dir)}`);

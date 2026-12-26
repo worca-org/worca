@@ -1,7 +1,3 @@
-// test/scheduler.test.mjs
-// The launch-ticket store and the due loop, with an injected clock and start function:
-// lifecycle, the claim race, missed slots + grace, transient retry, recurring series
-// (materialise next, overlap policies, failure streak, end), ownership, recovery.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { hostname } from 'node:os';
@@ -18,15 +14,15 @@ import {
   afterRefOf, predecessorState, previousBranchesOf, dependentsOfRun, resolveAfterRef,
   chainBaseBranchesOf, stackedPrBaseOf, markTicketFired, cancelResumeTicketsFor, runChains, CHAIN_SHIP_WINDOW_MS, skipTicket,
 } from '../src/core/scheduler.mjs';
-// Namespace read, so a missing new export fails only its own test, not the whole file.
 import * as SCHEDULER from '../src/core/scheduler.mjs';
+import * as NOTIFICATIONS from '../src/core/notifications.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { listNotifications, unreadCount, markRead, addNotification } from '../src/core/notifications.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 useTempHome(after);
 
-const T0 = Date.parse('2026-09-18T16:00:00Z'); // Friday 18:00 Berlin
+const T0 = Date.parse('2026-09-18T16:00:00Z');
 const MIN = 60_000;
 const HOUR = 3600_000;
 const DIR = '/tmp/worca-sched-proj';
@@ -35,13 +31,11 @@ const nightly = { freq: 'daily', time: '02:00', tz: 'Europe/Berlin', anchor: '20
 const okStart = (extra = {}) => async () => ({ ok: true, ...extra });
 const kinds = () => listNotifications().map((n) => n.kind).reverse();
 
-// Every test starts on empty tables; so does every row of a merged test (it calls this first).
 const clearTables = () => {
   getDb().exec('DELETE FROM scheduled_runs; DELETE FROM schedules; DELETE FROM notifications; DELETE FROM pipelines;');
 };
 beforeEach(clearTables);
 
-// A row a Resume can take on: the scheduler reads only `resume_point IS NOT NULL` (seedPipelineRow sets no point).
 const withPoint = (id) => getDb().prepare('UPDATE pipelines SET resume_point = ? WHERE id = ?').run(JSON.stringify({ version: 2 }), id);
 
 test('a one-shot ticket waits, fires once, and records its pipeline', async () => {
@@ -56,7 +50,6 @@ test('a one-shot ticket waits, fires once, and records its pipeline', async () =
   assert.deepEqual(out.fired, [t.id]);
   assert.deepEqual(started, [t.id]);
   assert.equal(getTicket(t.id).status, 'fired');
-  // A second tick never starts it again.
   const again = await runDueTickets({ now: T0 + HOUR + 40_000, start: async () => { throw new Error('must not start twice'); } });
   assert.deepEqual(again.fired, []);
 
@@ -75,6 +68,22 @@ test('the claim is exclusive: only one process starts a ticket', () => {
   assert.equal(getTicket(t.id).status, 'firing');
 });
 
+test('a ticket canceled after it was read as due does not start', async () => {
+  const [first, second] = ['First', 'Second'].map((title, i) => createTicket({ projectDir: DIR, title, runAtMs: T0 + i, request: REQ, now: T0 - HOUR }));
+  const started = [];
+  const out = await runDueTickets({ now: T0 + MIN, start: async (t) => { started.push(t.id); cancelTicket(second.id); return { ok: true }; } });
+  assert.deepEqual([started, out.fired], [[first.id], [first.id]]);
+  assert.equal(getTicket(second.id).status, 'canceled');
+});
+
+test('a due ticket that another process claimed after it was read is left to that process', async () => {
+  const [first, second] = ['First', 'Second'].map((title, i) => createTicket({ projectDir: DIR, title, runAtMs: T0 + i, request: REQ, now: T0 - HOUR }));
+  const started = [];
+  await runDueTickets({ now: T0 + MIN, start: async (t) => { started.push(t.id); claimTicket(second.id, { pid: 222, host: 'other-host' }); return { ok: true }; } });
+  assert.deepEqual(started, [first.id]);
+  assert.deepEqual([getTicket(second.id).status, getTicket(second.id).ownerPid], ['firing', 222]);
+});
+
 test('missed slots: late inside the grace window starts late, beyond it is missed', async () => {
   const late = createTicket({ projectDir: DIR, title: 'Late', runAtMs: T0, request: REQ, graceMin: 360, now: T0 - HOUR });
   const gone = createTicket({ projectDir: DIR, title: 'Gone', runAtMs: T0 - 8 * HOUR, request: REQ, graceMin: 360, now: T0 - 9 * HOUR });
@@ -84,9 +93,8 @@ test('missed slots: late inside the grace window starts late, beyond it is misse
   assert.deepEqual(out.missed.sort(), [gone.id, skip.id].sort());
   assert.equal(getTicket(gone.id).status, 'missed');
   assert.deepEqual(kinds().sort(), ['late', 'missed', 'missed']);
-  assert.equal(unreadCount(), 2); // `late` is info and arrives read
+  assert.equal(unreadCount(), 2);
 
-  // Run now on a missed ticket: it starts and the alarm resolves itself.
   assert.ok(requestRunNow(gone.id, { now: T0 + 3 * HOUR }));
   const again = await runDueTickets({ now: T0 + 3 * HOUR, start: okStart() });
   assert.deepEqual(again.fired, [gone.id]);
@@ -117,17 +125,15 @@ test('start errors: a transient one retries with backoff then fails past grace; 
       assert.equal(cur.status, 'scheduled');
       assert.equal(cur.attempts, 1);
       assert.equal(cur.retryAt, new Date(T0 + 1_000 + RETRY_BACKOFF_MIN[0] * MIN).toISOString());
-      // Not due again until the retry delay has passed.
       assert.equal(dueTickets({ now: T0 + 30_000 }).length, 0);
       out = await runDueTickets({ now: T0 + 2 * MIN, start: flaky });
       assert.deepEqual(out.retried, [t.id]);
-      // Attempt 3 would land past run_at + grace (10 min): it fails instead.
       out = await runDueTickets({ now: T0 + 8 * MIN, start: flaky });
       assert.deepEqual(out.failed, [t.id]);
       cur = getTicket(t.id);
       assert.equal(cur.status, 'failed');
       assert.match(cur.failReason, /network/);
-      assert.deepEqual(kinds(), ['retrying', 'failed']); // one "retrying" note, not one per attempt
+      assert.deepEqual(kinds(), ['retrying', 'failed']);
     } },
     { name: 'a permanent start error fails at once', run: async () => {
       clearTables();
@@ -135,7 +141,6 @@ test('start errors: a transient one retries with backoff then fails past grace; 
       const out = await runDueTickets({ now: T0, start: async () => ({ ok: false, error: 'total cost limit reached' }) });
       assert.deepEqual(out.failed, [t.id]);
       assert.equal(listNotifications()[0].kind, 'failed');
-      // a throwing start is a permanent failure too
       const t2 = createTicket({ projectDir: DIR, runAtMs: T0, request: REQ, now: T0 - HOUR });
       const out2 = await runDueTickets({ now: T0, start: async () => { throw new Error('boom'); } });
       assert.deepEqual(out2.failed, [t2.id]);
@@ -178,7 +183,7 @@ test('overlap policies skip/queue/start, reading the pipelines table when the ho
 
       const a = mk('skip'); const b = mk('queue'); const c = mk('start');
       await runDueTickets({ now: day1, start: okStart(), isLive });
-      for (const s of [a, b, c]) live.add(s.ticket.id); // night one is still running on night two
+      for (const s of [a, b, c]) live.add(s.ticket.id);
 
       const out = await runDueTickets({ now: day2, start: okStart(), isLive });
       const next = (s) => listTickets({ scheduleId: s.schedule.id, all: true }).find((t) => t.runAt === '2026-09-20T00:00:00.000Z');
@@ -188,10 +193,8 @@ test('overlap policies skip/queue/start, reading the pipelines table when the ho
       assert.equal(next(c).status, 'fired');
       assert.deepEqual(out.skipped, [next(a).id]);
       assert.ok(listNotifications().some((n) => n.kind === 'skipped' && n.severity === 'info'));
-      // the skipped series already has night three lined up
       assert.ok(listTickets({ scheduleId: a.schedule.id }).some((t) => t.runAt === '2026-09-21T00:00:00.000Z'));
 
-      // The previous run ends: the queued occurrence starts on the next tick.
       live.clear();
       const out2 = await runDueTickets({ now: day2 + 45 * MIN, start: okStart(), isLive });
       assert.deepEqual(out2.fired, [next(b).id]);
@@ -248,7 +251,6 @@ test('failure streak: three failures pause the series and resume resets it; erro
       recordOutcome(await night('22'), { status: 'done' });
       assert.equal(getSchedule(schedule.id).failureStreak, 0);
       assert.ok(kinds().includes('run_paused'));
-      // maxFailures 0 never pauses
       const never = createSchedule({ title: 'N', projectDir: DIR, request: REQ, rule: nightly, maxFailures: 0, now: T0 });
       for (const day of ['19', '20', '21', '22']) await runDueTickets({ now: Date.parse(`2026-09-${day}T00:00:05Z`), start: async () => ({ ok: false, error: 'x' }), });
       assert.equal(getSchedule(never.schedule.id).status, 'active');
@@ -261,14 +263,11 @@ test('series catch-up: at most one late occurrence after downtime, and grace is 
     { name: 'catch-up after downtime starts at most one late occurrence', run: async () => {
       clearTables();
       const { schedule } = createSchedule({ title: 'C', projectDir: DIR, request: REQ, rule: nightly, graceMin: 360, now: T0 });
-      // The server was down for four nights and comes back at 03:00 Berlin on the 23rd.
       const back = Date.parse('2026-09-23T01:00:00Z');
       const started = [];
       let out = await runDueTickets({ now: back, start: async (t) => { started.push(t.runAt); return { ok: true }; } });
-      // The pending ticket (night of the 19th) is long past its grace: missed, not replayed.
       assert.equal(out.missed.length, 1);
       assert.deepEqual(started, []);
-      // The next slot is computed from NOW, so the 20th-22nd are never replayed.
       assert.equal(getSchedule(schedule.id).nextRunAt, '2026-09-24T00:00:00.000Z');
       out = await runDueTickets({ now: back + MIN, start: okStart() });
       assert.deepEqual(out.fired, []);
@@ -277,7 +276,6 @@ test('series catch-up: at most one late occurrence after downtime, and grace is 
       clearTables();
       const hourlyish = { freq: 'daily', time: '02:00', tz: 'Europe/Berlin', anchor: '2026-09-18' };
       const { ticket } = createSchedule({ title: 'G', projectDir: DIR, request: REQ, rule: hourlyish, graceMin: 10080, now: T0 });
-      // 25 hours late: inside the 7-day grace, but past the next occurrence -> missed.
       const out = await runDueTickets({ now: Date.parse(ticket.runAt) + 25 * HOUR, start: okStart() });
       assert.equal(out.missed.length, 1);
     } },
@@ -286,7 +284,6 @@ test('series catch-up: at most one late occurrence after downtime, and grace is 
 
 test('edit, skip next, run now, pause and delete a series', async () => {
   const { schedule, ticket } = createSchedule({ title: 'E', projectDir: DIR, request: REQ, rule: nightly, now: T0 });
-  // Editing the rule REPLACES the pending occurrence.
   const edited = updateSchedule(schedule.id, { rule: { freq: 'weekly', weekdays: ['mo'], time: '06:00', tz: 'Europe/Berlin' }, overlap: 'queue' }, { now: T0 });
   assert.equal(edited.sentence, 'Every Monday at 06:00');
   assert.equal(edited.overlap, 'queue');
@@ -298,7 +295,6 @@ test('edit, skip next, run now, pause and delete a series', async () => {
   const skipped = skipNext(schedule.id, { now: T0 });
   assert.equal(skipped.nextRunAt, '2026-09-28T04:00:00.000Z');
 
-  // Run now adds ONE extra occurrence; the series does not shift.
   const extra = runScheduleNow(schedule.id, { now: T0 });
   const out = await runDueTickets({ now: T0 + 1000, start: okStart() });
   assert.deepEqual(out.fired, [extra.id]);
@@ -334,7 +330,6 @@ test('Run now is an extra run: it does not use up a series that ends after N run
   assert.equal(getTicket(extra.id).status, 'fired');
   assert.equal(getSchedule(schedule.id).runsCount, 0, 'the extra run is not one of the series');
 
-  // Both planned occurrences still run; the series ends after the second.
   await runDueTickets({ now: Date.parse(ticket.runAt) + 1000, start: okStart() });
   assert.equal(getSchedule(schedule.id).status, 'active');
   assert.equal(getSchedule(schedule.id).nextRunAt, '2026-09-20T00:00:00.000Z');
@@ -356,7 +351,6 @@ test('an occurrence started early is not planned again: the next run is the one 
   assert.equal(s.nextRunAt, '2026-09-20T00:00:00.000Z', 'not the slot that just ran');
   assert.deepEqual(listTickets({ scheduleId: schedule.id }).map((t) => t.runAt), ['2026-09-20T00:00:00.000Z']);
 
-  // Nothing fires in the started slot; the series ends after its second run.
   assert.deepEqual((await runDueTickets({ now: Date.parse(ticket.runAt) + 1000, start: okStart() })).fired, []);
   await runDueTickets({ now: Date.parse('2026-09-20T00:00:01Z'), start: okStart() });
   s = getSchedule(schedule.id);
@@ -369,17 +363,40 @@ test('a ticket owned by a live `--wait` process is left alone; a dead owner hand
   let out = await runDueTickets({ now: T0 + 1000, start: okStart(), pid: 1, pidAlive: (p) => p === 4242 });
   assert.deepEqual(out.waiting, [mine.id]);
   assert.equal(getTicket(mine.id).status, 'scheduled');
-  // the owner itself can claim and start it
   out = await runDueTickets({ now: T0 + 2000, start: okStart(), pid: 4242, onlyOwned: true, pidAlive: () => true });
   assert.deepEqual(out.fired, [mine.id]);
 
   const orphan = createTicket({ projectDir: DIR, runAtMs: T0, request: REQ, ownerPid: 4343, ownerHost: hostname(), now: T0 - HOUR });
   out = await runDueTickets({ now: T0 + 3000, start: okStart(), pid: 1, pidAlive: () => false });
   assert.deepEqual(out.fired, [orphan.id]);
-  // release is explicit too
   const r = createTicket({ projectDir: DIR, runAtMs: T0 + HOUR, request: REQ, ownerPid: 99, ownerHost: hostname(), now: T0 });
   assert.equal(releaseTicket(r.id), true);
   assert.equal(getTicket(r.id).ownerPid, null);
+});
+
+test('a ticket that waits on another host is left alone while its last touch is fresh, whatever runs here under that process id', async () => {
+  const theirs = createTicket({ projectDir: DIR, runAtMs: T0, request: REQ, ownerPid: 4242, ownerHost: 'other-host', now: T0 });
+  assert.deepEqual((await runDueTickets({ now: T0 + MIN, start: okStart(), pidAlive: () => false })).waiting, [theirs.id]);
+  assert.deepEqual((await runDueTickets({ now: T0 + 3 * MIN, start: okStart(), pidAlive: () => true })).fired, [theirs.id]);
+});
+
+test('recovery leaves a start on another host alone until its last write is old, whatever runs here under that process id', () => {
+  const theirs = createTicket({ projectDir: DIR, runAtMs: T0, request: REQ, now: T0 });
+  assert.equal(claimTicket(theirs.id, { pid: 777, host: 'other-host', now: T0 }), true);
+  assert.equal(recoverScheduler({ now: T0 + 9 * MIN, pidAlive: () => false }), 0);
+  assert.equal(getTicket(theirs.id).status, 'firing');
+  assert.equal(recoverScheduler({ now: T0 + 11 * MIN, pidAlive: () => true }), 1);
+});
+
+test('recovery leaves a start alone whose process belongs to another user', (t) => {
+  const theirs = createTicket({ projectDir: DIR, runAtMs: T0, request: REQ, now: T0 });
+  assert.equal(claimTicket(theirs.id, { pid: 777 }), true);
+  const answer = (code) => () => { throw Object.assign(new Error(code), { code }); };
+  const kill = t.mock.method(process, 'kill', answer('EPERM'));
+  assert.equal(recoverScheduler({ now: T0 + MIN }), 0);
+  assert.equal(getTicket(theirs.id).status, 'firing');
+  kill.mock.mockImplementation(answer('ESRCH'));
+  assert.equal(recoverScheduler({ now: T0 + MIN }), 1);
 });
 
 test('recovery returns a ticket stuck in firing with a dead owner; purge drops old ended rows', () => {
@@ -439,17 +456,12 @@ test('after-tickets: stored predecessor at the sentinel time, always due; update
       assert.equal(b.after, null, 'a time clears the predecessor');
       assert.equal(b.sourceFromPrevious, false, '…and the branch choice that needs one');
       assert.equal(b.runAt, new Date(T0 + 2 * HOUR).toISOString());
-      // …and the policy: a later re-chaining that says nothing about it must not inherit the old `any` —
-      // not even one sent ALONG WITH the time (PATCH { scheduledFor, afterPolicy } is such a caller): a
-      // timed ticket has no policy, so the runAtMs branch's reset must be the last word on after_policy.
       updateTicket(t.id, { runAtMs: T0 + 3 * HOUR, afterPolicy: 'any' }, { now: T0 });
       assert.equal(updateTicket(t.id, { after: { kind: 'ticket', id: 'x' } }, { now: T0 }).after.policy, 'done', 'a move to a time also reset after_policy');
       const c = updateTicket(t.id, { after: { kind: 'ticket', id: 'x' }, afterPolicy: 'any' }, { now: T0 });
       assert.equal(c.after.policy, 'any');
       assert.equal(updateTicket(t.id, { afterPolicy: 'bogus' }, { now: T0 }).after.policy, 'any', 'an unknown policy is ignored');
-      // D13: a caller that sends both has no defensible intent — refuse rather than pick one.
       assert.throws(() => updateTicket(t.id, { runAtMs: T0 + HOUR, after: { kind: 'ticket', id: 'x' } }, { now: T0 }), /runAtMs OR after/);
-      // A malformed predecessor is refused here exactly as createTicket refuses it — never swallowed as "no change".
       assert.throws(() => updateTicket(t.id, { after: { kind: 'series', id: 'x' } }, { now: T0 }), /after.kind/);
     } },
   ]);
@@ -474,11 +486,9 @@ test('predecessorState follows a ticket into its pipeline and reads the outcome 
   getDb().prepare("UPDATE pipelines SET status = 'done' WHERE id = 'p0000001'").run();
   const ok = predecessorState({ kind: 'pipeline', id: 'p0000001' }, { now: T0 });
   assert.equal(ok.state, 'ok'); assert.equal(ok.pipelineId, 'p0000001');
-  // The host's in-memory view wins over a lagging row.
   assert.equal(predecessorState({ kind: 'pipeline', id: 'p0000001' }, { now: T0, isLive: ({ pipelineId }) => pipelineId === 'p0000001' }).state, 'waiting');
   assert.equal(predecessorState({ kind: 'pipeline', id: 'zzz' }, { now: T0 }).state, 'gone');
 
-  // A fired ticket without a pipeline: fresh = still starting; stale = it never got one.
   const fired = createTicket({ projectDir: DIR, title: 'F', runAtMs: T0, request: REQ, now: T0 });
   getDb().prepare("UPDATE scheduled_runs SET status = 'fired', updated_at = ? WHERE id = ?").run(new Date(T0).toISOString(), fired.id);
   assert.equal(predecessorState({ kind: 'ticket', id: fired.id }, { now: T0 + MIN }).state, 'waiting');
@@ -486,18 +496,25 @@ test('predecessorState follows a ticket into its pipeline and reads the outcome 
   setTicketPipeline(fired.id, 'p0000001');
   assert.equal(predecessorState({ kind: 'ticket', id: fired.id }, { now: T0 + 10 * MIN }).state, 'ok', 'follows into the pipeline');
 
-  // Archive (the History delete) keeps the row but stamps archived_at and removes the branch: the
-  // predecessor is GONE under either policy, by either kind — never a `done` to start from.
   getDb().prepare("UPDATE pipelines SET archived_at = ? WHERE id = 'p0000001'").run(new Date(T0).toISOString());
   const arch = predecessorState({ kind: 'pipeline', id: 'p0000001' }, { now: T0, policy: 'any' });
   assert.equal(arch.state, 'gone'); assert.equal(arch.reason, 'was archived'); assert.equal(arch.pipelineId, 'p0000001');
   assert.equal(predecessorState({ kind: 'ticket', id: fired.id }, { now: T0 + 10 * MIN }).state, 'gone', 'the ticket follows into the archived pipeline');
 });
 
+test('a done row that changed nothing is bad under done, ok under any; a row without the record is ok', () => {
+  seedPipelineRow({ id: 'p0000077', title: 'Invites', status: 'done', branch: { source: 'main', feature: null, branchKept: false } });
+  const ref = { kind: 'pipeline', id: 'p0000077' };
+  assert.equal(predecessorState(ref, { now: T0 }).state, 'ok', 'an older row');
+  getDb().prepare("UPDATE pipelines SET outcome = ? WHERE id = 'p0000077'").run(JSON.stringify({ nothingChanged: true }));
+  const bad = predecessorState(ref, { now: T0 });
+  assert.equal(bad.state, 'bad'); assert.equal(bad.reason, 'finished without changing anything');
+  assert.equal(predecessorState(ref, { now: T0, policy: 'any' }).state, 'ok');
+});
+
 test('runningSinceOf: the run clock gives "running since" only while the run works', () => {
   const { runningSinceOf } = SCHEDULER;
   const at = T0 - 20 * MIN;
-  // 4 min already folded (a pause and resume), the clock running again since `at`: the run has worked since at - 4 min.
   assert.equal(runningSinceOf({ status: 'running', elapsed_ms: 4 * MIN, elapsed_since: at }), at - 4 * MIN);
   assert.equal(runningSinceOf({ status: 'starting', elapsed_ms: 0, elapsed_since: at }), at);
   assert.equal(runningSinceOf({ status: 'running', elapsed_ms: null, elapsed_since: String(at) }), at, 'a column read as text still counts');
@@ -519,7 +536,6 @@ test('predecessorState carries the run clock of a working predecessor, by either
   const byTicket = predecessorState({ kind: 'ticket', id: t.id }, { now: T0 });
   assert.equal(byTicket.state, 'waiting');
   assert.equal(byTicket.runningSince, since - 3 * MIN);
-  // Parked or ended: no key at all, and every gate decision reads as before.
   for (const [status, state] of [['paused', 'waiting'], ['done', 'ok'], ['error', 'bad']]) {
     getDb().prepare('UPDATE pipelines SET status = ? WHERE id = ?').run(status, 'p0000071');
     const p = predecessorState({ kind: 'pipeline', id: 'p0000071' }, { now: T0 });
@@ -554,7 +570,6 @@ test('an interrupted predecessor with a resume point keeps its dependents waitin
   assert.equal(getTicket(slice2.id).status, 'scheduled');
   assert.equal(getTicket(slice2.id).failReason, null);
 
-  // A Resume claims the row (`running`, claimForResume); the run then finishes `done` and drops its point.
   getDb().prepare("UPDATE pipelines SET status = 'running' WHERE id = 'p0000091'").run();
   out = await runDueTickets({ now: T0 + 2 * MIN, start });
   assert.deepEqual(out.waiting.sort(), [slice2.id, any.id].sort(), 'still waiting while the resumed run runs');
@@ -574,7 +589,7 @@ test('an interrupted predecessor releases its dependents once it really ends: st
   const after = (id, afterPolicy = 'done') => createTicket({ projectDir: DIR, title: `after ${id}`, request: REQ, after: { kind: 'pipeline', id }, afterPolicy, now: T0 });
   const stops = seedI('p00000a1');
   const archives = seedI('p00000a2');
-  const swept = seedI('p00000a3', false);   // sweepV1Runs / a restored archive: interrupted, resume_point NULL
+  const swept = seedI('p00000a3', false);
   const ts = after(stops), ta = after(archives), tn = after(swept), tnAny = after(swept, 'any');
 
   let out = await runDueTickets({ now: T0 + MIN, start: okStart() });
@@ -583,9 +598,7 @@ test('an interrupted predecessor releases its dependents once it really ends: st
   assert.deepEqual(out.fired, [tnAny.id], 'clarify: no resume point = ended, started under any');
   assert.equal(getTicket(tn.id).failReason, 'The run before it was interrupted.');
 
-  // Resumed, then stopped (an interrupted row itself cannot be stopped: stopPausedRun refuses it; the stop clears the point).
   getDb().prepare("UPDATE pipelines SET status = 'stopped', resume_point = NULL WHERE id = ?").run(stops);
-  // Archive keeps status and, here, a point: archived_at must still win.
   getDb().prepare('UPDATE pipelines SET archived_at = ? WHERE id = ?').run(new Date(T0).toISOString(), archives);
   out = await runDueTickets({ now: T0 + 2 * MIN, start: okStart() });
   assert.deepEqual(out.missed.sort(), [ts.id, ta.id].sort(), 'never a wait forever');
@@ -597,7 +610,7 @@ test('error and stopped keep their gate under both policies, even with a stale r
   for (const [status, reason] of [['error', 'ended with an error'], ['stopped', 'was stopped']]) {
     const id = `x-${status}`;
     seedPipelineRow({ id, title: id, status, startedAt: new Date(T0).toISOString() });
-    withPoint(id);   // only `interrupted` reads the point
+    withPoint(id);
     const done = predecessorState({ kind: 'pipeline', id }, { now: T0 });
     assert.deepEqual([done.state, done.reason], ['bad', reason], `${status} under done`);
     assert.equal(predecessorState({ kind: 'pipeline', id }, { now: T0, policy: 'any' }).state, 'ok', `${status} under any`);
@@ -617,7 +630,6 @@ test('resolveAfterRef and afterRefOf: a resumable interrupted run is accepted un
   assert.equal(afterRefOf('p00000b1').resumable, true);
   seedPipelineRow({ id: 'p00000b2', title: 'Done', status: 'done', startedAt: new Date(T0).toISOString() });
   assert.equal('resumable' in afterRefOf('p00000b2'), false, 'the key exists only on an interrupted pipeline');
-  // waitReaches is status-free: T waits on the run, so the run's resume may not wait on T.
   const t = createTicket({ projectDir: DIR, title: 'Next', request: REQ, after: on, now: T0 });
   assert.throws(() => createTicket({ projectDir: DIR, title: 'Resume', request: {}, resumePipelineId: 'p00000b1', after: { kind: 'ticket', id: t.id }, now: T0 }),
     /‘Next’ already waits for this run/);
@@ -628,7 +640,7 @@ test('previousBranchesOf: a member whose branch was dropped (unchanged) chains f
     workspaceMeta: { workspaceId: 'ws_9', branches: {
       'proj-a': { source: 'main', feature: 'worca/ws-a', branchKept: true },
       'proj-b': { source: 'dev', feature: 'worca/ws-b', branchKept: false, branchDeleted: { reason: 'unchanged', at: 'x' } },
-      'proj-c': { feature: 'worca/ws-c', branchKept: false },      // no source recorded: omitted -> member default
+      'proj-c': { feature: 'worca/ws-c', branchKept: false },
     } } });
   assert.deepEqual(previousBranchesOf('w0000009'), { sourceBranchByKey: { 'proj-a': 'worca/ws-a', 'proj-b': 'dev' } });
 });
@@ -639,7 +651,6 @@ test('previousBranchesOf: a single-project run whose branch was dropped chains f
   assert.deepEqual(previousBranchesOf('p000000d'), { sourceBranch: 'main' });
 });
 
-// Ship reads the same rule to follow a feature's branches. Imported here, so a missing export fails only this test.
 test('workBranchOf: the feature branch, or the source once the branch was dropped as unchanged', async () => {
   const { workBranchOf } = await import('../src/core/scheduler.mjs');
   assert.equal(typeof workBranchOf, 'function', 'workBranchOf is exported');
@@ -649,7 +660,6 @@ test('workBranchOf: the feature branch, or the source once the branch was droppe
 });
 
 test('afterRefOf, previousBranchesOf and dependentsOfRun read the rows', () => {
-  // projectKey stated, not inherited: the assertion below is about THIS value.
   seedPipelineRow({ id: 'p0000002', title: 'Refactor', status: 'done', projectKey: 'proj-00000001', startedAt: new Date(T0).toISOString(), branch: { source: 'main', feature: 'worca/refactor-p0000002' } });
   seedPipelineRow({ id: 'w0000001', title: 'Ws', status: 'done', target: 'workspace', workspaceKey: 'ws_1', startedAt: new Date(T0).toISOString(),
     workspaceMeta: { workspaceId: 'ws_1', branches: { 'proj-a': { source: 'main', feature: 'worca/ws-a' }, 'proj-b': { source: 'dev', feature: 'worca/ws-b' } } } });
@@ -665,7 +675,6 @@ test('afterRefOf, previousBranchesOf and dependentsOfRun read the rows', () => {
   assert.equal(tr.kind, 'ticket'); assert.equal(tr.status, 'scheduled'); assert.equal(tr.scheduleId, null);
   assert.equal(afterRefOf('missing'), null);
   assert.deepEqual(dependentsOfRun({ pipelineId: 'p0000002' }).map((d) => d.id), [t.id]);
-  // A dependent chained on the TICKET that became p0000002 is a dependent of the pipeline too (the Archive note).
   const became = createTicket({ projectDir: DIR, title: 'Became', runAtMs: T0, request: REQ, now: T0 });
   getDb().prepare("UPDATE scheduled_runs SET status = 'fired' WHERE id = ?").run(became.id);
   setTicketPipeline(became.id, 'p0000002');
@@ -697,19 +706,16 @@ test('resolveAfterRef: every refusal has its sentence (incl. cycles at any depth
       assert.equal(resolveAfterRef({ kind: 'pipeline', id: 'w0000003' }, { workspaceId: 'ws_1' }).error, '‘Ws2’ targets another workspace; this run targets ws_1');
       assert.equal(resolveAfterRef({ kind: 'pipeline', id: 'p0000005' }, opts).error, '‘Broken’ ended with an error; nothing to wait for');
       assert.equal(resolveAfterRef({ kind: 'pipeline', id: 'p0000005' }, { ...opts, policy: 'any' }).ok, true, 'any: an ended run is fine');
-      // An archived run (History's delete keeps the row, removes the branch) is gone — under either policy.
       seedPipelineRow({ id: 'p0000006', title: 'Archived', status: 'done', projectKey: projectKey(DIR), startedAt: new Date(T0).toISOString() });
       getDb().prepare("UPDATE pipelines SET archived_at = ? WHERE id = 'p0000006'").run(new Date(T0).toISOString());
       assert.equal(resolveAfterRef({ kind: 'pipeline', id: 'p0000006' }, { ...opts, policy: 'any' }).error, '‘Archived’ was archived; nothing to wait for');
       const ok = resolveAfterRef({ kind: 'pipeline', id: 'p0000003' }, opts);
       assert.deepEqual(ok, { ok: true, after: { kind: 'pipeline', id: 'p0000003', title: 'Refactor', status: 'running', pipelineId: 'p0000003' } });
       assert.equal(resolveAfterRef({ kind: 'pipeline', id: 'w0000002' }, { workspaceId: 'ws_9' }).ok, true);
-      // gone: a fired ticket whose pipeline row is not there any more.
       const gone = createTicket({ projectDir: DIR, title: 'F', runAtMs: T0, request: REQ, now: T0 });
       getDb().prepare("UPDATE scheduled_runs SET status = 'fired' WHERE id = ?").run(gone.id);
       setTicketPipeline(gone.id, 'zzzzzzzz');
       assert.equal(resolveAfterRef({ kind: 'ticket', id: gone.id }, opts).error, '‘F’ was removed; nothing to wait for');
-      // A ticket of a series cannot be waited for; a plain ticket can, by either kind word.
       const { ticket: occ } = createSchedule({ projectDir: DIR, title: 'Nightly', request: REQ, rule: nightly, now: T0 });
       assert.equal(resolveAfterRef({ kind: 'ticket', id: occ.id }, opts).error, 'after a repeating schedule is not supported; give the id of one of its runs');
       const a = createTicket({ projectDir: DIR, title: 'A', runAtMs: T0 + HOUR, request: REQ, now: T0 });
@@ -740,7 +746,7 @@ test('an after-ticket waits, then starts the tick after its predecessor finishes
   getDb().prepare("UPDATE pipelines SET status = 'done' WHERE id = 'g0000001'").run();
   out = await runDueTickets({ now: T0 + 2 * HOUR, start });
   assert.deepEqual(out.fired, [t.id]); assert.deepEqual(started, [t.id]);
-  const fired = getTicket(t.id);   // not `after`: that name is the node:test hook imported at the top of the file
+  const fired = getTicket(t.id);
   assert.equal(fired.status, 'fired');
   assert.equal(fired.runAt, new Date(T0 + 2 * HOUR).toISOString(), 'D11: due from the moment the gate opened');
   assert.ok(!kinds().includes('late'), 'never late: it was due the instant it started');
@@ -749,7 +755,6 @@ test('an after-ticket waits, then starts the tick after its predecessor finishes
 test('chainBaseBranchesOf stops at a run started from a non-adjacent branch', () => {
   seedPipelineRow({ id: 'g0000031', title: 'S2', status: 'done', branch: { source: 'main', feature: 'feat/g0000031' } });
   seedPipelineRow({ id: 'g0000032', title: 'S3', status: 'stopped', branch: { source: 'feat/g0000031', feature: 'feat/g0000032' } });
-  // Slice 4 is chained after slice 3 (dev's stored link) but started from slice 2's branch.
   seedPipelineRow({ id: 'g0000033', title: 'S4', status: 'done', branch: { source: 'feat/g0000031', feature: 'feat/g0000033' } });
   const t = createTicket({ projectDir: DIR, title: 'S4', request: REQ, after: { kind: 'pipeline', id: 'g0000032' }, sourceFromPrevious: true, now: T0 });
   getDb().prepare("UPDATE scheduled_runs SET status = 'fired', pipeline_id = 'g0000033' WHERE id = ?").run(t.id);
@@ -771,7 +776,6 @@ test('a predecessor that ends badly, is canceled, removed or archived strands it
       const n = listNotifications().find((x) => x.ticketId === strict.id);
       assert.equal(n.kind, 'missed');
       assert.equal(n.message, 'was waiting for ‘Refactor’, which ended with an error.');
-      // Run now on the missed one: forced bypasses the gate.
       requestRunNow(strict.id, { now: T0 + 2 * MIN });
       const again = await runDueTickets({ now: T0 + 2 * MIN, start: okStart() });
       assert.deepEqual(again.fired, [strict.id]);
@@ -797,7 +801,6 @@ test('a predecessor that ends badly, is canceled, removed or archived strands it
       seedPipelineRow({ id: 'g0000006', title: 'Old', status: 'running', startedAt: new Date(T0).toISOString(), branch: { source: 'main', feature: 'worca/old-g0000006' } });
       const t = createTicket({ projectDir: DIR, title: 'Next', request: REQ, after: { kind: 'pipeline', id: 'g0000006' }, sourceFromPrevious: true, now: T0 });
       assert.deepEqual((await runDueTickets({ now: T0 + MIN, start: okStart() })).waiting, [t.id]);
-      // Archive refuses a live run: it finishes first, then the row is stamped and the branch is gone.
       getDb().prepare("UPDATE pipelines SET status = 'done', archived_at = ? WHERE id = 'g0000006'").run(new Date(T0 + 2 * MIN).toISOString());
       const out = await runDueTickets({ now: T0 + 3 * MIN, start: okStart() });
       assert.deepEqual(out.missed, [t.id]); assert.deepEqual(out.fired, []);
@@ -816,7 +819,6 @@ test('a run that starts after all, after its miss was resolved, says so in the f
       const t = createTicket({ projectDir: DIR, title: 'Run 2', request: REQ, after: { kind: 'pipeline', id: 'g0000010' }, sourceFromPrevious: true, now: T0 });
       getDb().prepare("UPDATE pipelines SET status = 'interrupted' WHERE id = 'g0000010'").run();
       assert.deepEqual((await runDueTickets({ now: T0 + MIN, start: okStart() })).missed, [t.id]);
-      // The person waits on it again; the predecessor is resumed and finishes.
       updateTicket(t.id, { after: { kind: 'pipeline', id: 'g0000010' } }, { now: T0 + 2 * MIN });
       getDb().prepare("UPDATE pipelines SET status = 'running' WHERE id = 'g0000010'").run();
       assert.deepEqual((await runDueTickets({ now: T0 + 3 * MIN, start: okStart() })).waiting, [t.id]);
@@ -914,11 +916,18 @@ test('a transient start error on an opened gate retries from the gate time, not 
   assert.deepEqual(out2.fired, [t.id]);
 });
 
-// ── chainBaseBranchesOf: the PR dialog's base-branch choices along a run chain ──
+test('a ticket after another run whose start keeps failing ends as failed once its grace from the first try is over', async () => {
+  seedPipelineRow({ id: 'g0000006', title: 'R', status: 'done', startedAt: new Date(T0).toISOString() });
+  const t = createTicket({ projectDir: DIR, title: 'T', request: REQ, graceMin: 10, after: { kind: 'pipeline', id: 'g0000006' }, now: T0 });
+  const flaky = async () => ({ ok: false, transient: true, error: 'network unreachable' });
+  for (const at of [0, 2]) assert.deepEqual((await runDueTickets({ now: T0 + at * MIN, start: flaky })).retried, [t.id]);
+  assert.deepEqual((await runDueTickets({ now: T0 + 8 * MIN, start: flaky })).failed, [t.id]);
+  assert.match(getTicket(t.id).failReason, /network/);
+});
+
 const DAY = 24 * HOUR;
 const chainRun = (id, source, feature) =>
   seedPipelineRow({ id, title: id, status: 'done', startedAt: new Date(T0).toISOString(), branch: { source, feature } });
-// The ticket that started `pipelineId` after `after`, fired at T0 (so a purge 31 days later drops it).
 const chainFire = (pipelineId, after, sourceFromPrevious = true) => {
   const t = createTicket({ projectDir: DIR, title: pipelineId, request: REQ, after, sourceFromPrevious, now: T0 });
   markTicketFired(t.id, { pipelineId, now: T0 });
@@ -929,12 +938,11 @@ test('chainBaseBranchesOf: walks a from-its-branch chain root first, stops at a 
   await checkRows([
     { name: 'chainBaseBranchesOf walks a from-its-branch chain back to its root, root first', run: () => {
       clearTables();
-      // dev → nb1 → nb2 → nb3: each run started from the previous run's feature branch.
       chainRun('c0000001', 'dev', 'nb1');
       chainRun('c0000002', 'nb1', 'nb2');
       chainRun('c0000003', 'nb2', 'nb3');
       const t2 = chainFire('c0000002', { kind: 'pipeline', id: 'c0000001' });
-      chainFire('c0000003', { kind: 'ticket', id: t2.id });      // chained on the TICKET that became nb2
+      chainFire('c0000003', { kind: 'ticket', id: t2.id });
       assert.deepEqual(chainBaseBranchesOf('c0000003'), ['dev', 'nb1', 'nb2']);
       assert.deepEqual(chainBaseBranchesOf('c0000002'), ['dev', 'nb1']);
       assert.deepEqual(chainBaseBranchesOf('c0000001'), ['dev'], 'a run no ticket started is its own root');
@@ -942,14 +950,12 @@ test('chainBaseBranchesOf: walks a from-its-branch chain root first, stops at a 
     } },
     { name: 'chainBaseBranchesOf stops at a link that did not start from its predecessor\'s branch', run: () => {
       clearTables();
-      // nb2 waited for nb1 and even names nb1 as its source, but was NOT started "from its branch".
       chainRun('c0000011', 'dev', 'nb1');
       chainRun('c0000012', 'nb1', 'nb2');
       chainRun('c0000013', 'nb2', 'nb3');
       chainFire('c0000012', { kind: 'pipeline', id: 'c0000011' }, false);
       chainFire('c0000013', { kind: 'pipeline', id: 'c0000012' });
       assert.deepEqual(chainBaseBranchesOf('c0000013'), ['nb1', 'nb2']);
-      // A timed ticket (no predecessor at all) is a chain start too.
       chainRun('c0000014', 'main', 'nb4');
       markTicketFired(createTicket({ projectDir: DIR, title: 'T', runAtMs: T0, request: REQ, now: T0 }).id, { pipelineId: 'c0000014', now: T0 });
       assert.deepEqual(chainBaseBranchesOf('c0000014'), ['main']);
@@ -962,15 +968,12 @@ test('chainBaseBranchesOf: walks a from-its-branch chain root first, stops at a 
       const t2 = chainFire('c0000022', { kind: 'pipeline', id: 'c0000021' });
       chainFire('c0000023', { kind: 'ticket', id: t2.id });
       assert.deepEqual(chainBaseBranchesOf('c0000023'), ['dev', 'nb1', 'nb2']);
-      // Fired tickets are purged after TICKET_RETENTION_DAYS: with them goes the only record of the link.
       assert.equal(purgeScheduler({ now: T0 + 31 * DAY }).tickets, 2);
       assert.deepEqual(chainBaseBranchesOf('c0000023'), ['nb2']);
       assert.deepEqual(chainBaseBranchesOf('c0000022'), ['nb1']);
-      // A predecessor ticket that is gone while the dependent's ticket is still there.
       chainRun('c0000024', 'nb3', 'nb4');
       chainFire('c0000024', { kind: 'ticket', id: 'purged-ticket' });
       assert.deepEqual(chainBaseBranchesOf('c0000024'), ['nb3']);
-      // A predecessor pipeline row that is gone.
       chainRun('c0000025', 'nb4', 'nb5');
       chainFire('c0000025', { kind: 'pipeline', id: 'zzzzzzzz' });
       assert.deepEqual(chainBaseBranchesOf('c0000025'), ['nb4']);
@@ -978,24 +981,20 @@ test('chainBaseBranchesOf: walks a from-its-branch chain root first, stops at a 
     { name: 'chainBaseBranchesOf stops where the predecessor\'s feature is not this run\'s source, and survives a cycle', run: () => {
       clearTables();
       chainRun('c0000031', 'dev', 'nb1');
-      chainRun('c0000032', 'hotfix', 'nb2');                   // renamed/rebased: not nb1's branch any more
+      chainRun('c0000032', 'hotfix', 'nb2');
       chainFire('c0000032', { kind: 'pipeline', id: 'c0000031' });
       assert.deepEqual(chainBaseBranchesOf('c0000032'), ['hotfix']);
-      // A hand-made cycle (x after y, y after x) must terminate.
       chainRun('c0000033', 'ny', 'nx');
       chainRun('c0000034', 'nx', 'ny');
       chainFire('c0000033', { kind: 'pipeline', id: 'c0000034' });
       chainFire('c0000034', { kind: 'pipeline', id: 'c0000033' });
       assert.deepEqual(chainBaseBranchesOf('c0000034'), ['ny', 'nx'], 'the walk stops at the first repeated run');
-      // A run without a recorded source has nothing to offer.
       chainRun('c0000035', null, 'nb9');
       assert.deepEqual(chainBaseBranchesOf('c0000035'), []);
     } },
   ]);
 });
 
-// Slice 3 (R-arch-5): a run that took in other runs' work records `sourceFrom` (the branch it started from) beside
-// `source` (the branch it builds on now).
 test('chainBaseBranchesOf: a record with sourceFrom ends [sourceFrom, source] and walks the chain from sourceFrom', () => {
   chainRun('f0000001', 'dev', 'feat/run-7');
   seedPipelineRow({ id: 'f0000002', title: 'f0000002', status: 'done', startedAt: new Date(T0).toISOString(),
@@ -1006,7 +1005,6 @@ test('chainBaseBranchesOf: a record with sourceFrom ends [sourceFrom, source] an
   assert.deepEqual(chainBaseBranchesOf('f0000001'), ['dev'], 'without sourceFrom, as before');
 });
 
-// ── stackedPrBaseOf: the PR dialog's default base for a run started from the previous run's branch ──
 const prOf = (id, state) =>
   getDb().prepare('UPDATE pipelines SET pr_url = ?, pr_state = ? WHERE id = ?').run(`https://github.com/o/r/pull/${id}`, state, id);
 
@@ -1068,11 +1066,9 @@ test('stackedPrBaseOf: a from-its-branch run stacks on its source until the prev
   ]);
 });
 
-// ── runChains: the open "Run after" chains, root first (run progress P8) ───────
 test('runChains: lists each open chain in pre-order with member states, links only https PRs, and survives forks, cycles and purged links', async () => {
   const setPr = (id, url) => getDb().prepare('UPDATE pipelines SET pr_url = ? WHERE id = ?').run(url, id);
   const setStatus = (id, status) => getDb().prepare('UPDATE pipelines SET status = ? WHERE id = ?').run(status, id);
-  // A ticket after `after` created at `now`; fired into `pipelineId` when given, else left waiting.
   const chainTicket = (title, after, now, pipelineId = null) => {
     const t = createTicket({ projectDir: DIR, title, request: REQ, sourceFromPrevious: true, after, now });
     if (pipelineId) markTicketFired(t.id, { pipelineId, now });
@@ -1099,7 +1095,6 @@ test('runChains: lists each open chain in pre-order with member states, links on
     } },
     { name: '#1096: a timing-only Run after roots its own chain, names the run it waits for, and never stacks on it', run: () => {
       clearTables();
-      // An unrelated running run U; slice 1 only waits for it (its own base), slices 2 and 3 build on slice 1.
       chainRun('u0000001', 'dev', 'nu1');
       setStatus('u0000001', 'running');
       getDb().prepare("UPDATE pipelines SET title = 'Freeform chat' WHERE id = 'u0000001'").run();
@@ -1114,12 +1109,10 @@ test('runChains: lists each open chain in pre-order with member states, links on
       assert.deepEqual(chains[0].members.map((m) => m.after), [null, 1, 2]);
       assert.deepEqual(chains[0].members[0].waitsFor, { title: 'Freeform chat' }, 'the root still says what it waits for');
       assert.deepEqual(chains[0].members.map((m) => m.stacks), [false, true, true]);
-      // A lone timing-only ticket after a ticket: no group at all.
       clearTables();
       const a = createTicket({ projectDir: DIR, title: 'A', request: REQ, runAtMs: T0 + HOUR, now: T0 });
       createTicket({ projectDir: DIR, title: 'B', request: REQ, after: { kind: 'ticket', id: a.id }, now: T0 });
       assert.deepEqual(runChains(), []);
-      // The same link from the previous run's branch: one chain, root named by A, no waitsFor.
       clearTables();
       const a2 = createTicket({ projectDir: DIR, title: 'A', request: REQ, runAtMs: T0 + HOUR, now: T0 });
       createTicket({ projectDir: DIR, title: 'B', request: REQ, sourceFromPrevious: true, after: { kind: 'ticket', id: a2.id }, now: T0 });
@@ -1157,7 +1150,6 @@ test('runChains: lists each open chain in pre-order with member states, links on
       chainRun('p0000041', 'dev', 'nb1');
       chainRun('p0000042', 'nb1', 'nb2');
       chainRun('p0000043', 'nb1', 'nb3');
-      // The newer ticket is created first in code order but later in time.
       chainTicket('newer', { kind: 'pipeline', id: 'p0000041' }, T0 + MIN, 'p0000043');
       chainTicket('older', { kind: 'pipeline', id: 'p0000041' }, T0, 'p0000042');
       createTicket({ projectDir: DIR, title: 'tail', request: REQ, sourceFromPrevious: true, after: { kind: 'pipeline', id: 'p0000041' }, now: T0 + 2 * MIN });
@@ -1178,7 +1170,6 @@ test('runChains: lists each open chain in pre-order with member states, links on
     { name: 'isLive turns a bad-status row current; without it the same row is failed', run: () => {
       clearTables();
       chainRun('p0000051', 'dev', 'nb1');
-      // `error`, not `interrupted`: an interrupted run with a resume point is parked (current), so it no longer tests the override.
       setStatus('p0000051', 'error');
       createTicket({ projectDir: DIR, title: 'next', request: REQ, sourceFromPrevious: true, after: { kind: 'pipeline', id: 'p0000051' }, now: T0 });
       assert.equal(runChains({ isLive: (q) => q.pipelineId === 'p0000051' })[0].members[0].state, 'current');
@@ -1236,11 +1227,9 @@ test('runChains: a member with a run carries its run status, and its run clock w
   const members = () => runChains()[0].members;
   let [run, waits] = members();
   assert.deepEqual([run.state, run.runStatus, run.runningSince], ['current', 'running', T0 - 12 * MIN]);
-  // Never `status`: the Runs list reads that as a /api/run-groups member's (app.js memberRun) and drops the chain's prUrl.
   assert.equal('status' in run, false);
   assert.equal('runStatus' in waits, false, 'a waiting ticket has no run');
   assert.equal('runningSince' in waits, false);
-  // Parked: still current, its own status says so, and its clock is stopped. Stopped: failed, and the words can say so.
   for (const [status, state] of [['paused', 'current'], ['stopped', 'failed'], ['error', 'failed']]) {
     getDb().prepare('UPDATE pipelines SET status = ? WHERE id = ?').run(status, 'p0000101');
     [run] = members();
@@ -1248,7 +1237,6 @@ test('runChains: a member with a run carries its run status, and its run clock w
   }
 });
 
-// ── One ship flow (D8): runChains({ keepDone }) keeps an all-done chain listed while it still ships ──
 test('runChains({ keepDone }): an all-done chain stays listed until its PRs end or a run is archived', () => {
   chainRun('kd00000a', 'main', 'feat/kd-a');
   chainRun('kd00000b', 'feat/kd-a', 'feat/kd-b');
@@ -1268,7 +1256,7 @@ test('runChains({ keepDone }): a shared One PR ends when any row carrying it rea
   chainRun('ks00000b', 'feat/ks-a', 'feat/ks-b');
   chainFire('ks00000b', { kind: 'pipeline', id: 'ks00000a' });
   const url = 'https://github.com/o/r/pull/5';
-  persistPrState('ks00000a', { url, number: 5, state: 'OPEN' });     // a stale row: only the last run's refresh saw the merge
+  persistPrState('ks00000a', { url, number: 5, state: 'OPEN' });
   persistPrState('ks00000b', { url, number: 5, state: 'MERGED' });
   assert.equal(runChains({ keepDone: true, now: T0 }).some((c) => c.id === 'p:ks00000a'), false);
 });
@@ -1311,7 +1299,6 @@ test('runChains: a chain without a fork names the branch its first run started f
   assert.ok(chain().members.every((m) => !('prBase' in m)), 'no base read yet: no key');
   assert.equal(persistPrBase('kb00000b', 'https://github.com/o/r/pull/21', 'main'), true);
   assert.deepEqual(chain().members.map((m) => m.prBase), [undefined, 'main']);
-  // A fork: two runs start from the first run's branch, so the last run does not hold the other's work.
   chainRun('kb00000c', 'feat/kb-a', 'feat/kb-c');
   chainFire('kb00000c', { kind: 'pipeline', id: 'kb00000a' });
   assert.equal(chain().members.length, 3);
@@ -1337,8 +1324,6 @@ test('runChains: a member whose branch was dropped as unchanged (07-3 C14) keeps
   assert.equal(runChains({ keepDone: true, now: T0 }).some((x) => x.id === 'p:kd00000a'), false, 'a finished chain that cannot ship is not listed');
 });
 
-// ── scheduled resume (v44) ──────────────────────────────────────────────────
-
 test('a resume ticket stores its target on the column and in the request marker', () => {
   const t = createTicket({
     projectDir: DIR, title: 'Resume Upgrade', runAtMs: T0 + HOUR,
@@ -1352,8 +1337,6 @@ test('a resume ticket stores its target on the column and in the request marker'
   assert.equal(row.resume_pipeline_id, 'pl_1');
 });
 
-// ── a resume after another run ──────────────────────────────────────────────
-
 const RESUME_REQ = (id) => ({ prompt: '', internal: { resumePipelineId: id } });
 const resumeAfter = (pipelineId, after, extra = {}) => createTicket({
   projectDir: DIR, title: `Resume ${pipelineId}`, request: RESUME_REQ(pipelineId),
@@ -1366,7 +1349,6 @@ test('a resume ticket can wait on another run; it never starts on the previous r
   assert.equal(t.runAt, AFTER_RUN_AT);
   assert.deepEqual(t.after, { kind: 'pipeline', id: 'pl_b', policy: 'any' });
   assert.equal(t.sourceFromPrevious, false);
-  // updateTicket keeps it off too, and a resume ticket moves between a time and a predecessor.
   const u = updateTicket(t.id, { after: { kind: 'pipeline', id: 'pl_c' }, sourceFromPrevious: true }, { now: T0 });
   assert.deepEqual(u.after, { kind: 'pipeline', id: 'pl_c', policy: 'any' });
   assert.equal(u.sourceFromPrevious, false);
@@ -1421,20 +1403,16 @@ test('runDueTickets: a resume after another run waits while it runs, then resume
 });
 
 test('a resume ticket cannot wait on its own run, nor on anything that waits on it', () => {
-  // Its own pipeline, and a ticket that became (or resumes) that pipeline.
   assert.throws(() => resumeAfter('pl_a', { kind: 'pipeline', id: 'pl_a' }), /cannot resume after itself/);
   const origin = createTicket({ projectDir: DIR, title: 'A', runAtMs: T0, request: REQ, now: T0 });
   setTicketPipeline(origin.id, 'pl_a');
   assert.throws(() => resumeAfter('pl_a', { kind: 'ticket', id: origin.id }), /cannot resume after itself/);
-  // B's resume waits on A: A's resume may not wait on B (nor on B's resume ticket).
   const bResume = resumeAfter('pl_b', { kind: 'pipeline', id: 'pl_a' });
   assert.throws(() => resumeAfter('pl_a', { kind: 'pipeline', id: 'pl_b' }), /already waits for this run/);
   assert.throws(() => resumeAfter('pl_a', { kind: 'ticket', id: bResume.id }), /already waits for this run/);
-  // A new run C waits on A: A's resume may not wait on C, nor on D that waits on C.
   const c = createTicket({ projectDir: DIR, title: 'C', request: REQ, after: { kind: 'pipeline', id: 'pl_a' }, now: T0 });
   const d = createTicket({ projectDir: DIR, title: 'D', request: REQ, after: { kind: 'ticket', id: c.id }, now: T0 });
   assert.throws(() => resumeAfter('pl_a', { kind: 'ticket', id: d.id }), /already waits for this run/);
-  // Moving an existing resume ticket is checked the same way.
   const timed = createTicket({ projectDir: DIR, title: 'R', runAtMs: T0 + HOUR, request: RESUME_REQ('pl_a'), resumePipelineId: 'pl_a', now: T0 });
   assert.throws(() => updateTicket(timed.id, { after: { kind: 'pipeline', id: 'pl_b' } }, { now: T0 }), /already waits for this run/);
   assert.throws(() => updateTicket(timed.id, { after: { kind: 'pipeline', id: 'pl_a' } }, { now: T0 }), /cannot resume after itself/);
@@ -1449,7 +1427,6 @@ test('a ticket a paused run\'s resume waits on cannot be moved to wait on that r
   const r = resolveAfterRef({ kind: 'pipeline', id: 'pl_a' }, { projectDir: DIR, selfId: t.id });
   assert.equal(r.ok, false);
   assert.match(r.error, /already waits for this run/);
-  // One more link: U waits on T; T may not wait on U either, nor on a run whose resume waits on U.
   const u = createTicket({ projectDir: DIR, title: 'U', request: REQ, after: { kind: 'ticket', id: t.id }, now: T0 });
   assert.throws(() => updateTicket(t.id, { after: { kind: 'ticket', id: u.id } }, { now: T0 }), /already waits for this run/);
   assert.throws(() => updateTicket(t.id, { after: { kind: 'ticket', id: t.id } }, { now: T0 }), /is this run/);
@@ -1462,7 +1439,6 @@ test('a waiting resume ticket is a dependent of its predecessor but only waits f
   const t = resumeAfter('pl_a', { kind: 'pipeline', id: 'pl_b' });
   assert.deepEqual(dependentsOfRun({ pipelineId: 'pl_b' }).map((x) => x.id), [t.id]);
   assert.deepEqual(runChains(), [], 'a resume never starts on the run it waits for: no group with it');
-  // A run stacked on the paused one: the chain is rooted at the resume member, which names what it waits for.
   const next = createTicket({ projectDir: DIR, title: 'Next', request: REQ, sourceFromPrevious: true, after: { kind: 'pipeline', id: 'pl_a' }, now: T0 });
   const chains = runChains();
   assert.equal(chains.length, 1);
@@ -1476,7 +1452,6 @@ test('a waiting resume ticket is a dependent of its predecessor but only waits f
   assert.deepEqual(a.waitsFor, { title: 'Build' });
   assert.equal(n.ticketId, next.id);
   assert.equal(n.after, 1);
-  // Resumed by hand: the ticket is skipped and the member reads the run's own state, never `failed`.
   getDb().prepare("UPDATE pipelines SET status = 'running' WHERE id = 'pl_a'").run();
   skipTicket(t, 'it was already resumed', { now: T0 });
   assert.deepEqual(runChains()[0].members.map((m) => m.state), ['current', 'waiting']);
@@ -1540,10 +1515,9 @@ test('a same-branch predecessor: the gate waits while its merge back is pending 
   const failed = seed('sab-failed', { source: 'main', feature: 'worca-cc/h-2', worktreeDir: '/w/2', sameAsSource: true, mergeBack: { merged: false, kind: 'dirty' } });
   const tearing = seed('sab-tearing', { source: 'main', feature: 'worca-cc/h-3', worktreeDir: '/w/3', sameAsSource: true });
   const crashed = seed('sab-crashed', { source: 'main', feature: 'worca-cc/h-4', worktreeDir: '/w/4', sameAsSource: true },
-    new Date(Date.now() - 11 * 60_000).toISOString());   // its host died between `done` and teardown
+    new Date(Date.now() - 11 * 60_000).toISOString());
   const setupFailed = seed('sab-setup', { source: 'main', sync: { result: 'remote-start' }, sameAsSource: true });
   const plain = seed('sab-plain', { source: 'main', feature: 'worca-cc/p-5' });
-  // Resumable, so it gets no teardown until a resume: only a `done` run merges back.
   const interrupted = seed('sab-interrupted', { source: 'main', feature: 'worca-cc/h-6', worktreeDir: '/w/6', sameAsSource: true }, fresh, 'interrupted');
   const parked = seed('sab-parked', { source: 'main', feature: 'worca-cc/h-7', worktreeDir: '/w/7', sameAsSource: true }, fresh, 'interrupted');
   withPoint(parked);
@@ -1573,13 +1547,11 @@ test('summarizeRequest: sameAsSource only when set', () => {
 
 test('summarizeRequest carries pr only when the request has one', () => {
   assert.deepEqual(summarizeRequest({ pr: { open: 'draft' } }).pr, { open: 'draft' });
-  // Plan 08 (Δ70): a request stored with the old slices mode shows pr.open alone.
   assert.deepEqual(summarizeRequest({ pr: { open: 'ready', slices: 'one' } }).pr, { open: 'ready' });
   assert.equal('pr' in summarizeRequest({}), false);
   assert.equal('pr' in summarizeRequest({ pr: 'draft' }), false);
 });
 
-// Run sequences (plan 04 C2): a member's ticket waits under `hold`, never missed, when the run before ends badly.
 test('hold: a run before that ends with an error keeps the after-ticket scheduled, adds no notification, and names it in out.blocked', async () => {
   seedPipelineRow({ id: 'h0000001', title: 'Roles', status: 'error', startedAt: new Date(T0).toISOString() });
   const t = createTicket({ projectDir: DIR, title: 'Invites', request: REQ, after: { kind: 'pipeline', id: 'h0000001' }, afterPolicy: 'hold', sourceFromPrevious: true, now: T0 });
@@ -1592,9 +1564,7 @@ test('hold: a run before that ends with an error keeps the after-ticket schedule
   assert.equal(held.runAt, AFTER_RUN_AT, 'its row is not written');
   assert.equal(held.failReason, null);
   assert.deepEqual(listNotifications(), [], 'no notification');
-  // Asked again on every tick, the same way.
   assert.deepEqual((await runDueTickets({ now: T0 + 2 * MIN, start: okStart() })).blocked, [t.id]);
-  // Run now (forced) still goes through, as for any ticket.
   requestRunNow(t.id, { now: T0 + 3 * MIN });
   assert.deepEqual((await runDueTickets({ now: T0 + 3 * MIN, start: okStart() })).fired, [t.id]);
 });
@@ -1657,11 +1627,9 @@ test('AFTER_POLICIES stays done and any; createTicket stores hold', () => {
   const a = createTicket({ projectDir: DIR, title: 'A', runAtMs: T0 + HOUR, request: REQ, now: T0 });
   const b = createTicket({ projectDir: DIR, title: 'B', request: REQ, after: { kind: 'ticket', id: a.id }, afterPolicy: 'hold', now: T0 });
   assert.equal(getTicket(b.id).after.policy, 'hold');
-  // updateTicket stores it too, and keeps it on a re-pointing that names no policy.
   const c = createTicket({ projectDir: DIR, title: 'C', request: REQ, after: { kind: 'ticket', id: a.id }, now: T0 });
   assert.equal(updateTicket(c.id, { afterPolicy: 'hold' }, { now: T0 }).after.policy, 'hold');
   assert.equal(updateTicket(c.id, { after: { kind: 'ticket', id: b.id } }, { now: T0 }).after.policy, 'hold');
-  // An unknown policy still falls back as before.
   assert.equal(createTicket({ projectDir: DIR, title: 'D', request: REQ, after: { kind: 'ticket', id: a.id }, afterPolicy: 'nope', now: T0 }).after.policy, 'done');
 });
 
@@ -1675,8 +1643,6 @@ test('cancelForTarget leaves held member tickets to their run sequence', () => {
   assert.equal(getTicket(held.id).status, 'scheduled', 'the sequence owns it');
 });
 
-// ── runChains stoppedOnly: a plain chain that stopped (the Schedules page's One after another) ──
-// run 1 ended with an error; tickets 2 and 3 were missed by the cascade.
 function stoppedChainFixture() {
   seedPipelineRow({ id: 's0000001', title: 'First', status: 'error', startedAt: new Date(T0).toISOString(), branch: { source: 'dev', feature: 'nb1' } });
   const t2 = createTicket({ projectDir: DIR, title: 'Second', request: REQ, after: { kind: 'pipeline', id: 's0000001' }, sourceFromPrevious: true, now: T0 });
@@ -1694,7 +1660,6 @@ test('runChains stoppedOnly keeps a chain stopped by a failed run, with ticketSt
     [null, 'failed', null], [t2.id, 'failed', 'missed'], [t3.id, 'failed', 'missed'],
   ]);
   assert.deepEqual(out[0].members.map((m) => m.after), [null, 1, 2]);
-  // A stopped chain with no missed member (all canceled) is not listed.
   getDb().prepare("UPDATE scheduled_runs SET status = 'canceled'").run();
   assert.deepEqual(runChains({ stoppedOnly: true }), []);
 });
@@ -1705,8 +1670,6 @@ test('runChains without stoppedOnly still drops it, byte for byte', () => {
     assert.deepEqual(runChains({ keepDone }), [], `keepDone ${keepDone}`);
     assert.deepEqual(runChains({ keepDone, stoppedOnly: false }), []);
   }
-  // A live chain carries each member's raw ticket status too (null for a run-only member): the page counts what waits
-  // from it, never from the capped ticket list.
   seedPipelineRow({ id: 's0000009', title: 'Live', status: 'running', startedAt: new Date(T0).toISOString() });
   createTicket({ projectDir: DIR, title: 'Next', request: REQ, after: { kind: 'pipeline', id: 's0000009' }, sourceFromPrevious: true, now: T0 });
   const live = runChains();
@@ -1716,14 +1679,12 @@ test('runChains without stoppedOnly still drops it, byte for byte', () => {
 });
 
 test('a live chain is not stopped', () => {
-  // run 1 still going, ticket 2 waits, ticket 3 was missed (a hand-made mix): live wins.
   seedPipelineRow({ id: 's0000002', title: 'Going', status: 'running', startedAt: new Date(T0).toISOString() });
   const t2 = createTicket({ projectDir: DIR, title: 'Second', request: REQ, after: { kind: 'pipeline', id: 's0000002' }, sourceFromPrevious: true, now: T0 });
   const t3 = createTicket({ projectDir: DIR, title: 'Third', request: REQ, after: { kind: 'ticket', id: t2.id }, sourceFromPrevious: true, now: T0 + 1 });
   getDb().prepare("UPDATE scheduled_runs SET status = 'missed' WHERE id = ?").run(t3.id);
   assert.deepEqual(runChains({ stoppedOnly: true }), []);
   assert.equal(runChains().length, 1);
-  // isLive counts too: a done run the server still holds open is live.
   clearTables();
   seedPipelineRow({ id: 's0000003', title: 'Held', status: 'error', startedAt: new Date(T0).toISOString() });
   const t4 = createTicket({ projectDir: DIR, title: 'After', request: REQ, after: { kind: 'pipeline', id: 's0000003' }, sourceFromPrevious: true, now: T0 });
@@ -1732,7 +1693,6 @@ test('a live chain is not stopped', () => {
   assert.deepEqual(runChains({ stoppedOnly: true, isLive: (q) => q.pipelineId === 's0000003' }), []);
 });
 
-// ── PR 1923 review fixes (finding 5): a series that runs again settles its old problems ────────────────────────
 const openKinds = (o = {}) => listNotifications(o).filter((n) => n.severity === 'problem' && !n.resolvedAt).map((n) => n.kind).sort();
 
 test('a series that starts again resolves its missed and failed notices; a one-off\'s stay open', async () => {
@@ -1752,6 +1712,15 @@ test('a series that starts again resolves its missed and failed notices; a one-o
   assert.equal(listNotifications().find((n) => n.ticketId === once.id).resolvedAt, null, 'a one-off\'s notice is not the series\'');
 });
 
+test('a listener that throws on a notice does not stop its series: the next occurrence is planned', async () => {
+  const { schedule, ticket } = createSchedule({ title: 'Nightly', projectDir: DIR, request: REQ, rule: nightly, ifMissed: 'skip', now: T0 });
+  const off = NOTIFICATIONS.onNotification(() => { throw new Error('a broken listener'); });
+  let out;
+  try { out = await runDueTickets({ now: Date.parse(ticket.runAt) + HOUR, start: okStart() }); } finally { off(); }
+  assert.deepEqual([out.missed, kinds()], [[ticket.id], ['missed']]);
+  assert.equal(getSchedule(schedule.id).nextRunAt, new Date(Date.parse(ticket.runAt) + 24 * HOUR).toISOString());
+});
+
 test('a series occurrence that finishes resolves the series\' run_error notices', async () => {
   const { schedule, ticket } = createSchedule({ title: 'Nightly', projectDir: DIR, request: REQ, rule: nightly, now: T0 });
   const at = Date.parse(ticket.runAt) + 10_000;
@@ -1764,4 +1733,46 @@ test('a series occurrence that finishes resolves the series\' run_error notices'
   assert.deepEqual(openKinds({ scheduleId: schedule.id }), ['run_paused']);
   assert.equal(listNotifications({ scheduleId: schedule.id }).find((n) => n.id === err.id).resolvedAt, new Date(at + HOUR).toISOString());
   assert.equal(listNotifications().find((n) => n.ticketId === once.id).resolvedAt, null);
+});
+
+test('summarizeRequest: a login the cut runs through is masked first', () => {
+  for (const at of [250, 262, 275]) assert.doesNotMatch(summarizeRequest({ prompt: `${'x '.repeat(at / 2)}https://bot:Sup3rSecretPw@git.example.test and more ${'y'.repeat(300)}` }).prompt, /bot|Sup/);
+});
+
+async function pausedSeries() {
+  const { schedule, ticket } = createSchedule({ title: 'Nightly', projectDir: DIR, request: REQ, rule: nightly, now: T0 });
+  const at = Date.parse(ticket.runAt) + 10_000;
+  await runDueTickets({ now: at, start: okStart() });
+  seedPipelineRow({ id: 'paus0001', status: 'paused', startedAt: new Date(at).toISOString() });
+  recordOutcome(ticket.id, { status: 'paused', pipelineId: 'paus0001', reason: 'error', now: at + MIN });
+  return { schedule, ticket, at };
+}
+const rowStatusIs = (id, status) => getDb().prepare('UPDATE pipelines SET status = ? WHERE id = ?').run(status, id);
+
+test('#1659: lastResult after a paused outcome follows the run\'s row, and reading writes nothing', async () => {
+  const { schedule } = await pausedSeries();
+  const stored = () => ({ ...getDb().prepare('SELECT last_result, updated_at, failure_streak FROM schedules WHERE id = ?').get(schedule.id) });
+  const before = stored();
+  for (const [status, want] of [['paused', 'paused'], ['stopped', 'stopped'], ['done', 'completed'], ['error', 'error'], ['failed', 'error'], ['interrupted', 'paused'], ['running', 'paused']]) {
+    rowStatusIs('paus0001', status);
+    assert.equal(getSchedule(schedule.id).lastResult, want, status);
+    assert.equal(listSchedules()[0].lastResult, want, `list: ${status}`);
+  }
+  assert.deepEqual(stored(), before);
+  getDb().prepare('DELETE FROM pipelines').run();
+  assert.equal(getSchedule(schedule.id).lastResult, 'paused', 'no such run: the stored word stands');
+});
+
+test('#1659: resolveEndedPauses closes the run_paused notices of ended runs only', () => {
+  for (const [id, status] of [['r-done', 'done'], ['r-stop', 'stopped'], ['r-err', 'error'], ['r-paus', 'paused'], ['r-intr', 'interrupted'], ['r-run', 'running'], ['r-pausing', 'pausing']]) {
+    seedPipelineRow({ id, status, startedAt: new Date(T0).toISOString() });
+    addNotification({ kind: 'run_paused', pipelineId: id, projectDir: DIR, title: id, message: 'paused (drain).', now: new Date(T0) });
+  }
+  addNotification({ kind: 'run_paused', projectDir: DIR, title: 'unlinked', message: 'paused.', now: new Date(T0) });
+  addNotification({ kind: 'run_error', pipelineId: 'r-err', projectDir: DIR, title: 'r-err', message: 'ended with an error.', now: new Date(T0) });
+  assert.equal(NOTIFICATIONS.resolveEndedPauses({ now: new Date(T0 + MIN) }), 3);
+  const resolved = listNotifications().filter((n) => n.resolvedAt);
+  assert.deepEqual(resolved.map((n) => n.title).sort(), ['r-done', 'r-err', 'r-stop']);
+  assert.ok(resolved.every((n) => n.kind === 'run_paused' && n.readAt), 'resolved and read');
+  assert.equal(NOTIFICATIONS.resolveEndedPauses(), 0, 'a second call finds nothing');
 });

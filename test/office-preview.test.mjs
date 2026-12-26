@@ -1,10 +1,9 @@
-// test/office-preview.test.mjs — Office documents as PDF (src/core/office-preview.mjs): where LibreOffice is found, a
-// conversion through a fake `soffice`, the cache by content hash, one job per hash, and every refusal.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { findSoffice, officePdf, OfficePreviewError, OFFICE_LIMITS } from '../src/core/office-preview.mjs';
 import { makeFakeSoffice } from './helpers/fake-soffice.mjs';
 import { OFFICE_MAX_BYTES } from '../src/shared/artifact-kinds.mjs';
@@ -15,8 +14,7 @@ const fake = posix ? makeFakeSoffice() : null;
 const cacheDir = tmpDir('worca-office-cache-');
 after(() => { fake?.cleanup(); rmSync(cacheDir, { recursive: true, force: true }); });
 const doc = (s) => Buffer.from(`PK\u0003\u0004 ${s}`);
-// A killed process may linger as a zombie until something reaps it (a container whose pid 1 does not): count that as gone.
-const gone = (pid) => {
+const goneOrZombie = (pid) => {
   try { process.kill(pid, 0); } catch (e) { return e.code === 'ESRCH'; }
   const ps = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' });
   return ps.status === 0 && /^Z/.test(ps.stdout.trim());
@@ -87,11 +85,45 @@ test('a failing soffice is CONVERT_FAILED; a hung one is killed at the limit (TI
   await new Promise((r) => setTimeout(r, 200));
   const pid = fake.hangPid();
   assert.ok(pid, 'the hung fake started its child');
-  const alive = !gone(pid);
-  if (alive) try { process.kill(pid, 'SIGKILL'); } catch { /* raced */ }
+  const alive = !goneOrZombie(pid);
+  if (alive) try { process.kill(pid, 'SIGKILL'); } catch {}
   assert.equal(alive, false, 'the hung soffice\'s child sleep was killed with its process group');
   fake.mode(null);
   assert.equal((await officePdf(doc('after'), 'ok.ods', { bin: fake.bin, cacheDir })).cached, false, 'the queue is not stuck');
+});
+
+test('soffice gets a profile inside its own job folder, so a running desktop LibreOffice does not block it', { skip: !posix }, async () => {
+  fake.mode(null);
+  await officePdf(doc('profile'), 'p.docx', { bin: fake.bin, cacheDir });
+  const args = fake.args();
+  const job = args[args.indexOf('--outdir') + 1];
+  const profile = args.find((a) => a.startsWith('-env:UserInstallation='));
+  assert.ok(profile, 'no profile was named: soffice takes the one of the desktop');
+  assert.equal(fileURLToPath(profile.slice(profile.indexOf('=') + 1)), join(job, 'profile'));
+});
+
+test('several documents at once convert one after the other: never two soffice at a time', { skip: !posix }, async () => {
+  fake.mode(null);
+  const before = fake.log().length;
+  await Promise.all(['a', 'b', 'c'].map((n) => officePdf(doc(`queue ${n}`), `${n}.docx`, { bin: fake.bin, cacheDir })));
+  assert.deepEqual(fake.log().slice(before), ['start', 'end', 'start', 'end', 'start', 'end']);
+});
+
+test('a hung soffice and its child end with the process that started them', { skip: !posix }, async () => {
+  fake.mode('hang');
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import { existsSync, statSync } from 'node:fs';
+    import { officePdf } from ${JSON.stringify(new URL('../src/core/office-preview.mjs', import.meta.url).href)};
+    const [bin, cacheDir, pidFile] = process.argv.slice(1);
+    officePdf(Buffer.from('exit'), 'h.odt', { bin, cacheDir });
+    setInterval(() => { if (existsSync(pidFile) && statSync(pidFile).size) process.exit(0); }, 5);
+  `, fake.bin, tmpDir('worca-office-exit-'), join(fake.dir, 'hang.pid')], { encoding: 'utf8', timeout: 20_000 });
+  assert.equal(r.status, 0, r.stderr);
+  const pid = fake.hangPid();
+  let ended = goneOrZombie(pid);
+  for (const until = Date.now() + 3000; !ended && Date.now() < until; ended = goneOrZombie(pid)) await new Promise((ok) => setTimeout(ok, 10));
+  if (!ended) process.kill(pid, 'SIGKILL');
+  assert.ok(ended, 'the child of the hung soffice still ran');
 });
 
 test('soffice runs with the scrubbed env: a secret in the server\'s env never reaches it', { skip: !posix }, async () => {

@@ -1,12 +1,8 @@
-// test/models-jobs-model.test.mjs — the Jobs tab's draft, differences and save body (models-menu P6 Task 3, DESIGN
-// JOB-1…JOB-10): what /api/settings holds under today's setting ids, which draft ids differ, the one POST
-// /api/settings body built through today's two mappers, today's default words, and the tab's view model.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { jobsSaved, jobValue, jobsDirty, jobsSaveBody, jobDefaultText, buildJobs } from '../ui/public/models/jobs-model.mjs';
 import { ENGINE_NAMES, engineLabel } from '../src/shared/engine-switch.mjs';
 
-/** Frozen all the way down: buildJobs and jobsSaveBody must not write into what they are given. */
 const deepFreeze = (o) => {
   if (o && typeof o === 'object' && !Object.isFrozen(o)) { Object.freeze(o); for (const v of Object.values(o)) deepFreeze(v); }
   return o;
@@ -48,8 +44,6 @@ test('1. jobsSaved reads every source under today\'s ids', () => {
     'models.claude.memoryDefrag': { model: 'claude-haiku-4-5' },
     'models.codex.utility.overview': { model: 'gpt-6.1-sol' },
   });
-  // The other shapes GET /api/settings answers with: a null string slot, a pair with both halves null, the
-  // Codex own-run jobs outside `utility.`, Design and the interview pair.
   assert.deepEqual(jobsSaved({ titleModel: null, namingModel: { model: null, effort: null }, secondOpinionModel: { model: 'claude-opus-5', effort: null },
     utilityModels: { codex: { workspaceScan: { effort: 'low' }, memoryDefrag: { model: 'gpt-6.1-sol', effort: 'high' } } },
     designModels: { codex: { lead: { model: 'gpt-6.1-sol', effort: 'high' } } }, requirementsInterview: { effort: 'high' } }), {
@@ -70,7 +64,6 @@ test('2. dirty counts real differences only', () => {
   assert.deepEqual(jobsDirty({ 'models.claude.memoryDefrag': { model: 'claude-haiku-4-5' } }, saved), []);
   assert.deepEqual(jobsDirty({ 'models.claude.steps.reviewer': { model: 'claude-opus-5-5', effort: 'xhigh' }, 'models.claude.roles.deep': null }, saved),
     ['models.claude.roles.deep', 'models.claude.steps.reviewer']);
-  // jobValue: the draft wins when it holds the id (null = cleared), else what is saved, else null.
   assert.deepEqual(jobValue('models.claude.steps.reviewer', {}, saved), { model: 'claude-opus-5-5', effort: 'max' });
   assert.equal(jobValue('models.claude.steps.reviewer', { 'models.claude.steps.reviewer': null }, saved), null);
   assert.equal(jobValue('models.claude.steps.planner', {}, saved), null);
@@ -85,7 +78,6 @@ test('3. one body, each id under its own key', () => {
     stepModels: { codex: { implementer: { model: 'gpt-6.1-sol', effort: 'high' } } }, titleModel: '',
     designModels: { claude: { lead: { model: 'claude-opus-5-5', effort: 'xhigh' } } } });
   assert.deepEqual(jobsSaveBody({}, saved), {});
-  // An id whose draft equals what is saved is not sent again.
   assert.deepEqual(jobsSaveBody({ 'models.claude.memoryDefrag': { model: 'claude-haiku-4-5' }, 'models.claude.roles.quick': null }, saved), {});
 });
 
@@ -98,10 +90,8 @@ test('4. roles: three tiles in MODEL_ROLES order', () => {
   ]);
   assert.deepEqual(vm.roles.map((r) => r.id), ['models.claude.roles.deep', 'models.claude.roles.everyday', 'models.claude.roles.quick']);
   assert.equal(build({ ...SETTINGS, modelRoles: { claude: { deep: { model: 'claude-opus-5-5' } } } }).roles[0].effortText, 'Model default effort');
-  // A stored effort with no model (only a hand-edited settings.json holds one) still shows its effort.
   const effortOnly = build({ ...SETTINGS, modelRoles: { claude: { deep: { effort: 'high' } } } }).roles[0];
   assert.deepEqual([effortOnly.text, effortOnly.effortText, effortOnly.model], ["Each job's own default", 'high effort', null]);
-  // A tile's picker clears back to each job's own default (the prototype's words).
   assert.deepEqual(vm.roles.map((r) => r.clearLabel), Array(3).fill("Each job's own default"));
 });
 
@@ -132,7 +122,6 @@ test('5. steps fold: own rows first, the rest summed up', () => {
   assert.equal(rowOf(cursor, 'Manual tests checklist').text, "Cursor's default model");
   assert.equal(cursor.moreText, "5 use Worca's default");
 
-  // Rule 4: an own effort-only step shows what it would show without a value: its role's phrase once the role is set.
   const everyday = sectionOf(build({ ...SETTINGS, modelRoles: { claude: { everyday: { model: 'claude-haiku-4-5', effort: 'medium' } } } }), 'steps');
   const impl = rowOf(everyday, 'Implement');
   assert.deepEqual([impl.own, impl.text, impl.effort, impl.model], [true, 'From Everyday tasks · Haiku 4.5', 'high', null]);
@@ -162,7 +151,6 @@ test('6. helper jobs follow flags and today\'s default words', () => {
   assert.match(cursor.note, /^Cursor runs its helper jobs/);
   assert.equal(cursor.overrideLabel, '');
 
-  // A job that keeps a model only (no effort of its own) still runs at its role's effort when the role wins: shown.
   const quick = { ...SETTINGS, modelRoles: { claude: { quick: { model: 'claude-haiku-4-5', effort: 'high' } } } };
   const quickJobs = helpersOf(quick, { smartRunNaming: true });
   assert.deepEqual(['PR description', 'Run naming'].map((n) => [rowOf(quickJobs, n).text, rowOf(quickJobs, n).effort]),
@@ -222,14 +210,11 @@ test('9. the draft shows, counts and can be revealed', () => {
   assert.equal(rowOf(steps, 'Review'), undefined);
   assert.equal(rowOf(steps, 'Plan').own, false);
   assert.deepEqual(steps.rows.map((r) => r.name), ['Implement', 'Plan']);
-  // A revealed row has left the fold: Refine and Review follow Deep thinking, the checklist uses Worca's default.
   assert.equal(steps.moreText, "2 more follow their role · 1 uses Worca's default");
   assert.equal(build(SETTINGS, 'claude', { draft: { 'models.claude.roles.quick': { model: 'claude-haiku-4-5' } } }).dirtyText, '1 unsaved change');
-  // Every step with a value of its own: nothing left to fold.
   const allOwn = Object.fromEntries(STEPS.map((s) => [`models.claude.steps.${s.key}`, { effort: 'high' }]));
   const folded = sectionOf(build(SETTINGS, 'claude', { draft: allOwn }), 'steps');
   assert.deepEqual([folded.canFold, folded.moreText, folded.rows.length], [false, '', 5]);
-  // A change on another harness counts too.
   assert.equal(build(SETTINGS, 'claude', { draft: { 'models.codex.utility.title': { model: 'gpt-6.1-sol' } } }).dirty, 1);
 });
 
@@ -239,7 +224,6 @@ test('10. a stored model the catalogue lost stays visible', () => {
   assert.deepEqual([row.text, row.missing, row.canTest], ['gone (not in the catalog)', true, false]);
   const review = rowOf(sectionOf(build(SETTINGS), 'steps'), 'Review');
   assert.deepEqual([review.canTest, review.missing, review.model?.id], [true, false, 'claude-opus-5-5']);
-  // A role whose model is gone: its tile says so; a row following it names the id, as today's empty option does.
   const goneRole = build({ ...SETTINGS, modelRoles: { claude: { deep: { model: 'gone' } } } }, 'claude', { view: showAll('claude', 'steps') });
   assert.equal(goneRole.roles[0].text, 'gone (not in the catalog)');
   assert.equal(rowOf(sectionOf(goneRole, 'steps'), 'Plan').text, 'From Deep thinking · gone');
@@ -256,7 +240,6 @@ test('11. default harness and readiness', () => {
   assert.equal(gemini.reason, 'Gemini CLI can start runs: its CLI is installed and signed in. Note: its quota is low.');
   assert.equal(buildJobs({ ...DATA(SETTINGS), engines: null }, {}, VIEW('codex')).reason, '');
   assert.equal(build(SETTINGS, 'claude').reason, '');
-  // A configured remote backend adds whether Worca signs the harness's model calls inside its sandbox (#826).
   const boxed = (engines, engine) => buildJobs({ ...DATA(SETTINGS), engines }, {}, VIEW(engine)).reason;
   assert.equal(boxed([{ name: 'copilot', label: 'Copilot', ready: true, reason: null, sandbox: { titles: ['E2B'], ready: false, reason: 'COPILOT_GITHUB_TOKEN is not set' } }], 'copilot'),
     'Remote sandbox (E2B): COPILOT_GITHUB_TOKEN is not set.');
@@ -265,7 +248,6 @@ test('11. default harness and readiness', () => {
   assert.equal(boxed([{ name: 'codex', label: 'Codex', ready: true, reason: null }], 'codex'), '', 'no sandbox entry: the line stays as it was');
   const claude = build(SETTINGS, 'claude');
   assert.deepEqual([claude.isDefault, claude.canDefault], [true, false]);
-  // The default harness is settings.runEngine when it names one.
   const codexDefault = { ...SETTINGS, runEngine: 'codex' };
   const onCodex = build(codexDefault, 'codex');
   assert.deepEqual([onCodex.defaultEngine, onCodex.isDefault, onCodex.canDefault], ['codex', true, false]);
@@ -290,11 +272,9 @@ test('jobDefaultText: today\'s words by row', () => {
   assert.deepEqual(jobDefaultText('models.claude.memoryDefrag', opts('claude', factory)), { text: 'The default model', effort: '' }, 'no defragment factory pair: it follows Quick jobs');
   assert.deepEqual(jobDefaultText('models.claude.secondOpinion', opts('claude')), { text: 'The default model', effort: '' });
   assert.deepEqual(jobDefaultText('models.gemini.design.lead', opts('gemini')), { text: "Antigravity (AGY)'s default model", effort: '' });
-  // The id names its harness.
   assert.deepEqual(jobDefaultText('models.codex.utility.title', opts('claude')), { text: "OpenAI Codex's default model", effort: '' });
 });
 
-// --- #1450: what "Default" resolves to ----------------------------------------
 const CAT55 = deepFreeze([...CAT, { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', efforts: ['medium'] }, { id: 'claude-haiku-5-5', label: 'Haiku 5.5', efforts: ['medium'] },
   { id: 'gpt-5.6-sol', label: 'GPT-5.6 Sol', engine: 'codex' }, { id: 'gpt-6-luna', label: 'GPT-6 Luna', engine: 'codex' }]);
 const ROLE_DEFAULTS = deepFreeze({

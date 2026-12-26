@@ -1,8 +1,3 @@
-// test/api-shared-static.test.mjs
-// The /src/shared mount: every file of the shared graph core is served to the
-// browser at exactly its repo-relative path, as a module, with nosniff — and a
-// typo'd path 404s as text/plain instead of falling through to the SPA shell
-// (which the browser reports as an opaque MIME error).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -17,8 +12,7 @@ useTempHome(after);
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SHARED = path.join(ROOT, 'src/shared');
-// Only .mjs: a gitignored Finder .DS_Store (invisible to CI, common on macOS) is
-// ignored by express.static's dotfile rule and would 404 this walk's first test.
+// Why: Only .mjs: a stray Finder .DS_Store is never served and would fail the first test.
 const walk = (d, out = []) => { for (const e of readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); e.isDirectory() ? walk(p, out) : /\.mjs$/.test(e.name) && out.push(p); } return out; };
 const posix = (p) => p.split(path.sep).join('/');
 
@@ -64,7 +58,6 @@ test('a missing shared path 404s as text/plain, never the SPA shell', async () =
 });
 
 test('the mount cannot serve outside src/shared (raw, un-normalized paths)', async () => {
-  // fetch() normalizes '..' away client-side, so ask the socket directly.
   const raw = (p) => new Promise((resolve, reject) => {
     const req = http.request({ host: '127.0.0.1', port: srv.address().port, path: p, method: 'GET' }, (res) => {
       let body = '';
@@ -77,7 +70,7 @@ test('the mount cannot serve outside src/shared (raw, un-normalized paths)', asy
   });
   for (const p of ['/src/shared/../core/db.mjs', '/src/shared/%2e%2e/core/db.mjs',
     '/src/shared/graph/../../core/db.mjs',
-    '/src/shared/core/db.mjs' /* no dot-segments: what a WIDENED ROOT would serve */]) {
+    '/src/shared/core/db.mjs']) {
     const res = await raw(p);
     assert.equal(res.status, 404, p);
     assert.doesNotMatch(res.body, /node:sqlite/, `${p} must never serve a src/core module`);

@@ -1,8 +1,3 @@
-// test/ui-ask-form-renderer.test.mjs — the ask form ENGINE (ask-forms design §6):
-// seeded defaults, `when` visibility without a remount, collection through P1's
-// collectAnswer, error slots, progress, readonly, dispose, and two independent
-// mounts of the same ask (the card + the detail both hold one).
-// Pure jsdom, no fetch: every host capability is injected.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -12,7 +7,7 @@ import { checkRows } from './helpers/rows.mjs';
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
 
 const ASK = {
-  id: 'questions-x:n_impl:1-r1', askId: 'questions-x_n_impl_1-r1',   // X1: two distinct ids
+  id: 'questions-x:n_impl:1-r1', askId: 'questions-x_n_impl_1-r1',
   kind: 'form', form: 'review', version: 1, title: 'Review', surface: 'any',
   data: { summary: 'Two directions.' },
   layout: [
@@ -31,8 +26,6 @@ const ASK = {
   files: [],
 };
 
-// Task 2 ships text + textarea only; `select` renders nothing yet, so the layout
-// above exercises `when` through a value set directly on the engine.
 const mount = (ask, opts = {}) => renderAskForm(ask, { doc, ...opts });
 
 test('defaults seed the values; a labelled text input writes on typing, fires onChange and never remounts', async () => {
@@ -90,7 +83,6 @@ test('collect returns P1 values + errors; progress counts visible required field
 test('setErrors marks the field, announces through role=alert, and clears on the next edit', () => {
   const f = mount(ASK);
   f.setErrors([{ path: 'who', code: 'minLength', message: 'At least 2 characters.' }]);
-  // `notes` precedes `who` in the layout, so a bare `.af-err` would be the WRONG slot.
   const slot = f.el.querySelector('[data-field="who"] .af-err');
   assert.equal(slot.getAttribute('role'), 'alert');
   assert.equal(slot.hidden, false);

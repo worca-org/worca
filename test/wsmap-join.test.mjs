@@ -1,5 +1,3 @@
-// test/wsmap-join.test.mjs — stage 5: edges, confidence, merge by id, change order, coverage,
-// stats, enrich hook, synth brief (wsmap P1, spec §6.5).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -102,7 +100,7 @@ test('the shared fixture map: edge set, merge by id, rejected candidate, distinc
         ['worker', 'api', 'http', 'http:GET /invoices/{}', 'verified', 'survey'],
         ['worker', 'api', 'topic', 'topic:orders.created', 'heuristic', 'static'],
         ['worker', 'api', 'topic', 'topic:orders.deleted', 'heuristic', 'static'],
-        ['worker', 'lib', 'other', 'other:s3 bucket', 'inferred', 'survey'],   // M14: an other edge is keyed by its label
+        ['worker', 'lib', 'other', 'other:s3 bucket', 'inferred', 'survey'],
       ]);
       for (const e of map.edges) assert.equal(e.id, edgeId(e.from, e.to, e.kind, e.norm));
     } },
@@ -277,7 +275,6 @@ test('a static or survey call to a public host that names no member is never nor
     web: { 'src/gh.ts': 'fetch(`https://api.github.com/users/${name}`);\n' },
   });
   try {
-    // Stand-ins for P4's http-routes / http-clients: static facts, the client's target a public host.
     const http = { id: 'http-stand-in', claims: (rel) => rel.startsWith('src/'), detect: (file) => ({ facts: file.rel === 'src/routes.ts'
       ? [{ kind: 'http', dir: 'provides', key: 'GET /users/:id', file: file.rel, line: 1, match: "app.get('/users/:id'" }]
       : [{ kind: 'http', dir: 'consumes', key: 'GET https://api.github.com/users/{name}', file: file.rel, line: 1, match: 'https://api.github.com/users/', target: 'api.github.com' }] }) };
@@ -287,7 +284,6 @@ test('a static or survey call to a public host that names no member is never nor
     assert.deepEqual([c.norm, c.entry, c.toMember, c.external], ['http:GET /users/{}', null, null, true]);
     const m = await joinMap({ catalog: cat, usage: null });
     assert.deepEqual(m.edges.filter((e) => e.from === 'web'), [], 'a GitHub call is no edge to users-svc');
-    // The same call found only by the survey agent: X2 holds for survey consumes too.
     const routes = { ...http, id: 'routes-stand-in', detect: (file) => (file.rel === 'src/routes.ts' ? http.detect(file) : { facts: [] }) };
     const survey = { version: 1, members: { web: { status: 'investigated', provides: [], consumes: [
       { kind: 'http', key: 'GET https://api.github.com/users/{name}', file: 'src/gh.ts', line: 1, match: 'https://api.github.com/users/' }] } } };
@@ -307,8 +303,6 @@ test('a third-party call never merges with an internal call of the same path: th
     web: { 'src/api.ts': 'fetch(`/users/${id}`);\n', 'src/gh.ts': 'fetch(`https://api.github.com/users/${name}`);\n' },
   });
   try {
-    // P4's http-clients shape: a path-only key, the host (when there is one) in `target`. The survey
-    // re-reports the GitHub line without its host.
     const facts = {
       'src/routes.ts': [{ kind: 'http', dir: 'provides', key: 'GET /users/:id', file: 'src/routes.ts', line: 1, match: "app.get('/users/:id'" }],
       'src/api.ts': [{ kind: 'http', dir: 'consumes', key: 'GET /users/{id}', file: 'src/api.ts', line: 1, match: '/users/' }],
@@ -429,7 +423,6 @@ test('rule (b) compares a consume only with the routes it aligns with: 20 member
   assert.ok(ms < loadBudget(5000), `took ${Math.round(ms)} ms (every consume against every route: ~30 s)`);
 });
 
-// Stand-in P3/P4 detector: { memberKey: { rel: [facts] } } → static facts of the file it is handed.
 const standIn = (facts) => ({ id: 'stand-in', claims: () => true, detect: (file, ctx) => ({ facts: (facts[ctx.member.key] || {})[file.rel] || [] }) });
 const HP = (key, file, line, match, extra = {}) => ({ kind: 'http', dir: 'provides', key, file, line, match, ...extra });
 const HC = (key, file, line, match, extra = {}) => ({ kind: 'http', dir: 'consumes', key, file, line, match, ...extra });
@@ -456,7 +449,6 @@ test('a gateway that serves the norm it forwards still joins the member each hos
 });
 
 test('the host an observation names survives the merge with a host-less observation of the same line (C28)', async () => {
-  // P4 saw `get(BASE + '/health')` (target: the variable); the survey resolved BASE and wrote the host into the key.
   const survey = { version: 1, members: { web: { status: 'investigated', provides: [], consumes: [
     { kind: 'http', key: 'GET http://billing:8080/health', file: 'src/c.ts', line: 2, match: "get(BASE + '/health')" }] } } };
   const { map: m } = await mapOf({
@@ -569,9 +561,9 @@ test('a guessed target (heuristic) only breaks ties: the member that serves the 
       G('grpc', 'consumes', 'acme.users.v1.Users', 'src/c.ts', 4, 'new UsersClient(API)', { target: 'API', confidence: 'heuristic' })] },
   });
   assert.deepEqual(edgeLines(m, 'web').sort(), [
-    'api http:GET /users/{}/orders exact L3', // the real host names api (C28)
-    'users-svc grpc:acme.users.v1.Users heuristic L4', // a guessed client target: the service's owner (rule a)
-    'users-svc http:GET /users/{}/orders heuristic L1,2', // the guessed API variable: the path's owner (rules a and b)
+    'api http:GET /users/{}/orders exact L3',
+    'users-svc grpc:acme.users.v1.Users heuristic L4',
+    'users-svc http:GET /users/{}/orders heuristic L1,2',
   ]);
 });
 

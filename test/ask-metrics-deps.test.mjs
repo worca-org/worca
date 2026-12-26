@@ -1,8 +1,3 @@
-// test/ask-metrics-deps.test.mjs
-// The REAL team-metrics bundle behind the Ask tools (docs/team-metrics.md "Chat") over real
-// git: status / read / isLocalRun / flush, the bound validator over the real readers, and
-// applyMetricsChange for the two kinds that need no origin (record, workspace_home) plus a real
-// route_members over file remotes.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
@@ -17,18 +12,19 @@ useTempHome(after);
 useGitSandbox(before, after);
 after(() => rmSync(root, { recursive: true, force: true }));
 
-let projects, workspaces, sync, readTesting, config, deps, applyMetricsChange, validateMetricsChange;
+let projects, workspaces, sync, teamGit, readTesting, config, deps, applyMetricsChange, validateMetricsChange;
 before(async () => {
   projects = await import('../src/core/projects.mjs');
   workspaces = await import('../src/core/workspaces.mjs');
   sync = await import('../src/core/metrics/sync.mjs');
+  teamGit = (await import('../src/core/team-branch.mjs'))._testing;
   readTesting = (await import('../src/core/metrics/read.mjs'))._testing;
   config = await import('../src/core/config.mjs');
   ({ defaultMetricsDeps, applyMetricsChange, validateMetricsChange } = await import('../src/core/ask/metrics-deps.mjs'));
   deps = defaultMetricsDeps({ threadId: null }).metrics;
 });
 let defaultMetricsDeps;
-afterEach(() => { readTesting.reset(); sync._testing.reset(); });
+afterEach(() => { readTesting.reset(); sync._testing.reset(); teamGit.reset(); });
 
 let gw, dr, gwKey, drKey, wsId;
 
@@ -40,7 +36,6 @@ test('status + read + isLocalRun over a project that records on its own branch',
   const rows = await projects.listProjects();
   gwKey = rows.find((p) => p.name === 'gateway').key;
   drKey = rows.find((p) => p.name === 'device-registry').key;
-  // Before anything is enabled the read side refuses with the coded error the tool maps.
   await assert.rejects(deps.read({ kind: 'project', id: gwKey }), (e) => e.code === 'NOT_ENABLED');
   await assert.rejects(deps.read({ kind: 'project', id: 'nope-00000000' }), (e) => e.code === 'NOT_FOUND');
   await assert.rejects(deps.read({ kind: 'project', id: gwKey }, { range: 'week' }), RangeError);
@@ -99,7 +94,6 @@ test('route_members over file remotes: the member without a branch gets a marker
   assert.equal(r.detail, '1 routed · 0 skipped · 0 failed');
   const st = (await deps.status()).workspaces.find((w) => w.id === wsId);
   assert.deepEqual(st.members.map((m) => [m.slug, m.state, m.recordsOn]).sort(), [['device-registry', 'routed', 'gateway'], ['gateway', 'home', 'gateway']]);
-  // Clearing the home works through the same path.
   const clear = await validateMetricsChange({ kind: 'workspace_home', workspaceId: wsId, homeProjectKey: '' });
   assert.equal(clear.ok, true);
   assert.deepEqual(await applyMetricsChange(clear.card), { ok: true, detail: 'metrics home cleared' });

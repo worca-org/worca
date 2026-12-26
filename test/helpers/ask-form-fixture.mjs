@@ -1,9 +1,4 @@
-// test/helpers/ask-form-fixture.mjs — ONE kind:'form' ask covering every class in
-// widget catalog v1. Used by tools/verify-ask-forms-cdp.mjs; safe to import from a
-// test (pure data, no side effects).
 export const ASK_FORM_FIXTURE = Object.freeze({
-  // X1: `id` is the question id (colons and all, as a real one has); `askId` is the
-  // sanitized route token the /ask-files/ URL is built from.
   id: 'questions-x:n_design:1-r1', askId: 'questions-x_n_design_1-r1',
   kind: 'form', agent: 'designer', surface: 'any',
   form: 'review-mockups', version: 1, title: 'Review mockups',
@@ -41,8 +36,6 @@ export const ASK_FORM_FIXTURE = Object.freeze({
       notes: { type: 'string', maxLength: 4000 },
     },
   },
-  // X16: document order, fileRefs[i] <-> files[i]. `data.patch` is a plain string
-  // field and is deliberately ABSENT, so the diff widget renders it as content.
   fileRefs: [
     { path: 'data.images[0].file', rel: 'mockups/a.png' },
     { path: 'data.images[1].file', rel: 'mockups/b.png' },

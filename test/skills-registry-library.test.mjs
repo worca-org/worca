@@ -1,6 +1,3 @@
-// test/skills-registry-library.test.mjs — the skill library store (skills registry design §3.2): library.json
-// schema 1 and 0600, folders 0700, the lock (never nested, FIFO, busy, crashed holder), newer files refused,
-// stage commits, removal order, updates.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync, existsSync, statSync, lstatSync, chmodSync, mkdirSync, readdirSync, symlinkSync, rmSync } from 'node:fs';
@@ -21,7 +18,6 @@ const plain = (v) => JSON.parse(JSON.stringify(v));
 const libFile = () => join(skillsDir(), 'library.json');
 const disk = () => JSON.parse(readFileSync(libFile(), 'utf8'));
 const mode = (p) => statSync(p).mode & 0o777;
-/** A stage as import.mjs writes one: <stagesDir>/<16 hex>/ + <16 hex>.json. */
 function stage(fill, meta = { origin: null }) {
   const dir = join(stagesDir(), randomBytes(8).toString('hex'));
   mkdirSync(dir, { recursive: true });
@@ -96,6 +92,27 @@ test('a stage that is a link is no stage: nothing is committed through it, nothi
   writeFileSync(`${fake}.json`, JSON.stringify({ origin: null, update: 'mine' }));
   await rejects(applyUpdate('mine', fake), 400, /^not an import stage$/);
   assert.deepEqual([readdirSync(mine).sort(), existsSync(skillsDir())], [['SKILL.md', 'precious.txt'], false]);
+});
+
+const LOCKABLE = { skip: !POSIX || process.getuid?.() === 0 };
+
+test('an import that is in the library already succeeds though its stage cannot be removed', LOCKABLE, async () => {
+  const dir = stage({ 'SKILL.md': skillMd('kept'), 'ro/x.md': 'x\n' });
+  chmodSync(join(dir, 'ro'), 0o555);
+  try {
+    const e = await commitImport(dir, 'kept');
+    assert.deepEqual([disk().skills.kept, existsSync(dir)], [e, true]);
+  } finally { chmodSync(join(dir, 'ro'), 0o755); }
+});
+
+test('an update that is saved already succeeds though the old folder cannot be removed', LOCKABLE, async () => {
+  await commitImport(stage({ 'SKILL.md': skillMd('kept'), 'ro/x.md': 'x\n' }), 'kept');
+  chmodSync(join(skillsDir(), 'kept', 'ro'), 0o555);
+  const old = () => readdirSync(skillsDir()).filter((n) => n.startsWith('.outgoing-'));
+  try {
+    const e = await applyUpdate('kept', stage({ 'SKILL.md': skillMd('kept', 'New words.') }, { origin: null, update: 'kept' }));
+    assert.deepEqual([disk().skills.kept, inspectSkillDir(join(skillsDir(), 'kept')).description, old().length], [e, 'New words.', 1]);
+  } finally { for (const n of old()) chmodSync(join(skillsDir(), n, 'ro'), 0o755); }
 });
 
 test('a library.json with schema > 1: nothing is read, nothing is written', async () => {
@@ -196,7 +213,7 @@ test('removeLibrarySkill: beforeRemove first and outside the lock; a failing bef
   const removed = await removeLibrarySkill('alpha', {
     beforeRemove: async () => {
       seen.push(Object.keys(readSkillLibrary().skills), existsSync(join(skillsDir(), 'alpha')));
-      await withSkillsLock(async () => {}); // not inside the library lock
+      await withSkillsLock(async () => {});
     },
   });
   assert.deepEqual(seen, [['alpha'], true]);

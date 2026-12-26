@@ -1,5 +1,3 @@
-// test/api-project-settings.test.mjs — GET/PATCH /api/projects/:key/settings (plans/cascading-settings-design.md §5,
-// §8 test 10): round trip, 400 naming the key with nothing written, null back to inherit.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';

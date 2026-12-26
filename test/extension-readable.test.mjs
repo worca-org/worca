@@ -1,4 +1,3 @@
-// test/extension-readable.test.mjs — the reader view behind page-text.md (jsdom).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -20,4 +19,10 @@ test('caps and flags truncation', () => {
   const r = extractReadable(doc(`<p>${'word '.repeat(1000)}</p>`), { max: 100 });
   assert.ok(r.truncated);
   assert.ok(r.text.length <= 100 + 20);
+});
+test('reading a page takes nothing out of it: its forms and menus stay', () => {
+  const page = doc('<main><nav>Menu</nav><p>Text</p><form><input value="typed"><button>Send</button></form></main>');
+  const before = page.body.innerHTML;
+  assert.equal(extractReadable(page).text, 'Text');
+  assert.equal(page.body.innerHTML, before);
 });

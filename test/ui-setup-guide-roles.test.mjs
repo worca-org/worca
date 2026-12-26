@@ -1,7 +1,3 @@
-// test/ui-setup-guide-roles.test.mjs — the setup guide's fifth step, Roles (ui/public/setup-assistant/step-roles.mjs):
-// the three choices, the job rows with their model menus and effort track, and Pictures (pictures.mjs, under the three choices). Ported from the
-// old dialog's rows (test/ui-setup-assistant.test.mjs, line numbers in each name's comment) with the new markup; the
-// role menus are the shared model picker (ui/public/models/model-picker.mjs), opened from `button.sg-role-pick`.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { IMAGE_SERVICES } from '../src/shared/image-services.mjs';
@@ -14,14 +10,11 @@ const card = (h, _harness, role) => h.$(`.sg-job[data-job="${role}"]`);
 const trigger = (h, harness, role) => h.$(`button.sg-role-pick[data-value="${harness}.${role}"]`);
 const modelText = (h, harness, role) => trigger(h, harness, role).querySelector('.sg-role-model').textContent;
 const sourceText = (h, harness, role) => trigger(h, harness, role).querySelector('.sg-role-source').textContent;
-/** The choice on screen, and the words of the three. */
 const chosen = (h) => h.$('.sg-opt[data-on]')?.dataset.mode;
 const choices = (h) => h.$$('.sg-opt').map((o) => o.querySelector('.sg-opt-name').firstChild.textContent);
 const roles = (h) => h.state().answers.models.modelRoles;
 
-/** The open model menu (appended to <body>, outside the dialog). */
 const menu = (h) => h.doc.querySelector('.mdl-pick-pop');
-/** The open menu's model and choice rows: [{ label, group }] where group is the sub-group head above it ('' when none). */
 function menuRows(h) {
   const out = []; let group = '';
   for (const n of menu(h).children) {
@@ -30,7 +23,6 @@ function menuRows(h) {
   }
   return out;
 }
-/** Every model row the menu offers: the main pane, then More models when there is one (the menu is left on main). */
 async function allRows(h) {
   const rows = menuRows(h);
   const more = menu(h).querySelector('.ask-more-models');
@@ -40,7 +32,6 @@ async function allRows(h) {
   menu(h).querySelector('.ask-pane-back').click(); await h.settle();
   return [...rows, ...rest];
 }
-/** Open `anchor`'s menu and pick the row named `label` (in `group` when given), on whichever pane holds it. */
 async function pick(h, anchor, label, group) {
   await h.click(anchor);
   assert.ok(menu(h), 'the menu opened');
@@ -54,7 +45,6 @@ async function pick(h, anchor, label, group) {
   row.node.click(); await h.settle();
   assert.equal(menu(h), null, 'a pick closes the menu');
 }
-/** The effort of a job row: the track's words, the picked one ('Default' when none is), and how to pick another. */
 function effort(node) {
   const box = node.querySelector('.sg-effort');
   if (!box) return null;
@@ -106,14 +96,12 @@ test('the three choices: Worca’s picks by default; one model for everything; e
     assert.deepEqual(choices(h), ['Worca’s picks', 'One model for everything', 'Choose for each job']);
     assert.equal(chosen(h), 'worca');
     assert.deepEqual(h.$$('.sg-picks-item').map((n) => [...n.querySelectorAll('.sg-picks-role, .sg-picks-model')].map((x) => x.textContent).join('|')), ['Opus 5.5|Deep thinking', 'Haiku 5.5|Everyday tasks', 'Haiku 5.5|Quick jobs']);
-    // No effort in Worca's picks: each says the harness picks it, as the job rows' Default does.
     assert.deepEqual(h.$$('.sg-picks-item .sg-picks-effort').map((b) => `${b.textContent}|${b.title}`),
       ['Default|Claude picks the effort', 'Default|Claude picks the effort', 'Default|Claude picks the effort'].map((x) => x.replace('Claude', h.$$('.sg-picks-effort')[0].title.split(' picks')[0])));
     assert.equal(h.$$('.sg-picks-item > .sg-picks-foot > .sg-picks-effort > .ic').length, 3, 'each pick: its effort in a foot band, led by the gauge');
     assert.equal(h.$('.sg-picks-effort').getAttribute('aria-label'), 'Effort: Default');
     assert.equal(h.$('.sg-role-pick'), null, 'no menus until one is asked for');
     assert.deepEqual(roles(h).claude, picks);
-    // One model: it starts on the everyday one; the model and the effort go to every job.
     await h.rolesMode('one');
     assert.equal(chosen(h), 'one');
     assert.equal(modelText(h, 'claude', 'one'), 'Haiku 5.5');
@@ -129,7 +117,6 @@ test('the three choices: Worca’s picks by default; one model for everything; e
     assert.equal(h.$('.sg-review tr[data-step="roles"] .sg-review-value').textContent, 'Opus 5.5 at High for everything');
     await h.nav('roles');
     assert.equal(chosen(h), 'one', 'the answers say which choice it is');
-    // Each job starts from what is on screen. Worca's picks bring the picks back, and the first choice its own.
     await h.rolesMode('each');
     assert.equal(chosen(h), 'each');
     assert.equal(h.$$('.sg-job[data-job]').length, 3);
@@ -142,7 +129,6 @@ test('the three choices: Worca’s picks by default; one model for everything; e
     await h.rolesMode('each');
     assert.deepEqual(roles(h).claude, each);
   } finally { h.close(); }
-  // Cursor: no picks of Worca's and no models listed, so it decides and the other two are off, with the reason.
   const cur = await open({ entry: 'rerun', settings: { ...SETTINGS, runEngine: 'cursor' }, detect: ENGINES2(['claude', 'cursor']) });
   try {
     await cur.nav('roles');
@@ -151,7 +137,6 @@ test('the three choices: Worca’s picks by default; one model for everything; e
     assert.deepEqual(cur.$$('.sg-opt-radio').map((r) => r.disabled), [false, true, true]);
     assert.equal(cur.$('.sg-opt[data-mode="one"] .sg-opt-line').textContent, 'Worca lists no Cursor models yet. You can add them later in Models.');
   } finally { cur.close(); }
-  // Claude Code signed out: its picks cannot run yet, so nothing is saved for the roles.
   const out = await open({ entry: 'first', settings: { ...settings, claudeAuth: 'signed-out' } });
   try {
     await out.nav('roles');
@@ -162,7 +147,6 @@ test('the three choices: Worca’s picks by default; one model for everything; e
   } finally { out.close(); }
 });
 
-// :2640 UI part (#1450)
 test('job rows: Worca’s default preselected (#1450) reads Built in · Worca’s default; Let {name} decide; the empty label from roleEmptyLabel', async () => {
   const settings = { ...SETTINGS, roleDefaults: ROLE_DEFAULTS, claudeAuth: 'signed-in', modelRoles: { claude: { quick: { cliDecides: true } } } };
   const h = await open({ entry: 'first', settings });
@@ -175,24 +159,21 @@ test('job rows: Worca’s default preselected (#1450) reads Built in · Worca’
     assert.equal(sourceText(h, 'claude', 'deep'), 'Built in · Worca’s default');
     assert.equal(modelText(h, 'claude', 'quick'), 'Let Claude Code decide', 'a saved Let … decide is kept');
     assert.equal(sourceText(h, 'claude', 'quick'), 'The harness picks');
-    // Another built-in reads "Built in"; the menu offers Let Claude Code decide over Worca's default.
     await h.click(trigger(h, 'claude', 'deep'));
     assert.equal(trigger(h, 'claude', 'deep').getAttribute('aria-expanded'), 'true');
     const items = [...menu(h).querySelectorAll('.ask-model-item .ask-model-name')].map((n) => n.textContent);
     assert.deepEqual(items.slice(0, 2), ['No model set', 'Let Claude Code decide']);
-    await h.click(trigger(h, 'claude', 'deep'));   // a second press closes it
+    await h.click(trigger(h, 'claude', 'deep'));
     assert.equal(menu(h), null);
     await pick(h, trigger(h, 'claude', 'deep'), 'Haiku 5.5');
     assert.deepEqual(roles(h).claude.deep, { model: 'claude-haiku-5-5' });
     assert.equal(sourceText(h, 'claude', 'deep'), 'Built in');
-    // Clear it: the empty label is roleEmptyLabel's.
     await pick(h, trigger(h, 'claude', 'deep'), 'No model set');
     assert.equal(roles(h).claude.deep, undefined);
     assert.equal(modelText(h, 'claude', 'deep'), 'No model');
     assert.equal(sourceText(h, 'claude', 'deep'), roleEmptyLabel('claude', 'deep', { roleDefaults: ROLE_DEFAULTS, claudeAuth: 'signed-in', catalog: CATALOG }).label);
     assert.equal(sourceText(h, 'claude', 'deep'), "Worca's default (Opus 5.5)");
   } finally { h.close(); }
-  // Claude signed out: nothing is preselected and an empty role's jobs stop; Let … decide is offered and picked.
   const so = await open({ entry: 'first', settings: { ...SETTINGS, roleDefaults: ROLE_DEFAULTS, claudeAuth: 'signed-out' } });
   try {
     await so.nav('roles');
@@ -203,7 +184,6 @@ test('job rows: Worca’s default preselected (#1450) reads Built in · Worca’
     assert.deepEqual(roles(so).claude.everyday, { cliDecides: true });
     assert.equal(modelText(so, 'claude', 'everyday'), 'Let Claude Code decide');
   } finally { so.close(); }
-  // No defaults known: the harness decides, so an empty role already says it.
   const none = await open({ entry: 'rerun' });
   try {
     await none.nav('roles');
@@ -243,7 +223,6 @@ test('effort: after a model; Default clears it; the picked model\'s own efforts,
   } finally { h.close(); }
 });
 
-// :2080 (changed: the skip is on Roles, the old "Models" step)
 test('Copilot: Skip on Roles drops picked imports; a status-0 poll is tried again', async () => {
   const h = await open({ routes: { ...COPILOT_ROUTES(['throw', reply({ ok: true, login: 'jdoe' })]), '/api/setup/apply': reply({ id: 'stp_1', steps: STEPS3 }, 202) } });
   try {
@@ -271,7 +250,6 @@ test('Copilot: Skip on Roles drops picked imports; a status-0 poll is tried agai
   } finally { h.close(); }
 });
 
-// :1051 and the import part of :1170
 test('Copilot models still to import show (Copilot) in the menus; old snapshots are left out; a repeated name shows its id; a pick imports', async () => {
   const copilot = { connected: true, accountType: 'individual', login: 'jdoe' };
   const models = [
@@ -283,15 +261,13 @@ test('Copilot models still to import show (Copilot) in the menus; old snapshots 
   const h = await open({ entry: 'rerun', providers: { ...PROVIDERS, copilot },
     routes: { '/api/providers/copilot/models': reply({ models }), '/api/setup/apply': reply({ id: 'stp_1', steps: STEPS3 }, 202) } });
   try {
-    await h.nav('roles');   // Roles asks for the list itself when Models was never opened
+    await h.nav('roles');
     await h.rolesMode('each');
     assert.equal(h.log.filter((r) => r.url === '/api/providers/copilot/models').length, 1);
     await h.click(trigger(h, 'claude', 'deep'));
     const rows = await allRows(h);
     const copilotRows = rows.filter((r) => r.group === 'GitHub Copilot').map((r) => r.label);
-    // The picker names a model without its " (Copilot)" suffix (modelName): the group head says GitHub Copilot.
     assert.ok(copilotRows.includes('GPT-6 Sol'), copilotRows.join(' | '));
-    // More models lists the rest of the family under no head (one group there).
     const labels = rows.map((r) => r.label);
     assert.ok(labels.includes('GPT-5.6 · gpt-5.6-a') && labels.includes('GPT-5.6 · gpt-5.6-b'), 'a repeated name shows its id');
     assert.equal(rows.some((r) => r.label.startsWith('GPT-4o')), false, 'not in GitHub\'s picker: left out');
@@ -308,7 +284,6 @@ test('Copilot models still to import show (Copilot) in the menus; old snapshots 
   } finally { h.close(); }
 });
 
-// Chat has no row here: it follows Everyday tasks unless a model of its own is saved, which stays (Models › Jobs changes it).
 test('Chat: a saved model of its own is kept, sent nowhere, and named on Review', async () => {
   const settings = { ...SETTINGS, askModels: { claude: { model: 'claude-opus-5-5' } }, modelRoles: { claude: { everyday: { model: 'claude-haiku-5-5' } } } };
   const h = await open({ entry: 'rerun', settings, routes: { '/api/setup/apply': reply({ id: 'stp_1', steps: STEPS3 }, 202) } });
@@ -324,17 +299,14 @@ test('Chat: a saved model of its own is kept, sent nowhere, and named on Review'
   } finally { h.close(); }
 });
 
-// :2515 (the Review half is Task 10's)
 test('an unmapped team role says none of your sources offer it on Roles', async () => {
   const TEAM_FILE = { file: { found: true, ok: true, path: '~/.worca-cc/team-setup.json', hash: 'aaaa', warnings: [],
     unmapped: [{ harness: 'claude', role: 'deep', upstream: 'claude-opus-5-5', line: 'None of your sources offer it.' }],
     values: { models: { modelRoles: { claude: { quick: { model: 'claude-haiku-5-5' } } } } }, keys: ['models.modelRoles.claude.quick'] }, homes: [] };
-  // With the person's own Deep thinking model, the line says it is kept.
   const mine = await open({ entry: 'first', team: TEAM_FILE, settings: { ...SETTINGS, modelRoles: { claude: { deep: { model: 'claude-sonnet-5-5' } } } } });
   try {
     await mine.nav('roles');
     assert.deepEqual(mine.$$('.sg-role-team').map((p) => p.textContent), ['Your team named claude-opus-5-5 for Deep thinking. None of your sources offer it. Your pick is kept.']);
-    // The team filled Quick jobs: the team line, and the row's Team chip.
     const teamLine = mine.$('.sg-team-line');
     assert.ok(teamLine);
     assert.equal(teamLine.querySelector('.badge.team').textContent, 'Team');
@@ -342,7 +314,6 @@ test('an unmapped team role says none of your sources offer it on Roles', async 
     assert.equal(card(mine, 'claude', 'quick').querySelector('.badge.team').textContent, 'Team');
     assert.equal(card(mine, 'claude', 'deep').querySelector('.badge.team'), null);
   } finally { mine.close(); }
-  // Without one, nothing is "kept" (ux-2-1); a team that filled no role draws no team line.
   const team = { ...TEAM_FILE, file: { ...TEAM_FILE.file, values: { work: { uiLevel: 'advanced' } }, keys: ['work.uiLevel'] } };
   const none = await open({ entry: 'first', team });
   try {
@@ -352,7 +323,6 @@ test('an unmapped team role says none of your sources offer it on Roles', async 
   } finally { none.close(); }
 });
 
-/** A guide on Roles, where Pictures sits under the three choices. */
 async function openPictures(opts) {
   const h = await open({ entry: 'rerun', ...opts });
   await h.nav('roles');
@@ -425,7 +395,6 @@ test('Pictures on Roles: Set up opens the form; the service seg fills the preset
     assert.equal(pics().querySelector('.badge.grey'), null);
     assert.equal(h.applies().length, 0, 'Apply never writes Pictures');
     assert.equal(h.step(), 'roles');
-    // Change: the saved values, the masked key kept unless typed.
     await h.click(pics().querySelector('button.sg-pic-open'));
     assert.equal(pics().querySelector('button.sg-pic-open'), null);
     assert.equal(pics().querySelector('input.sg-pic-key').value, 'sk-…0001');
@@ -437,7 +406,6 @@ test('Pictures on Roles: Set up opens the form; the service seg fills the preset
     assert.equal(pics().querySelector('input.sg-pic-model-id').value, 'my-model');
     await h.click(pics().querySelector('button.sg-pic-save'));
     assert.equal('apiKey' in h.log.filter((r) => r.url === '/api/providers/images')[1].body, false, 'the masked key is kept');
-    // Cancel drops what was typed.
     await h.click(pics().querySelector('button.sg-pic-open'));
     await h.type(price(), '9');
     await h.click(pics().querySelector('button.sg-pic-cancel'));
@@ -445,7 +413,6 @@ test('Pictures on Roles: Set up opens the form; the service seg fills the preset
     await h.click(pics().querySelector('button.sg-pic-open'));
     assert.equal(price().value, '0.05');
   } finally { h.close(); }
-  // A failed save keeps the form open with the server's words.
   const bad = await openPictures({ routes: { '/api/providers/images': reply({ error: 'Enter a price; 0 for a free server' }, 400) } });
   try {
     await bad.click('.sg-pictures button.sg-pic-open');
@@ -454,7 +421,6 @@ test('Pictures on Roles: Set up opens the form; the service seg fills the preset
     assert.ok(bad.$('.sg-pictures .sg-pic-form'));
     assert.equal(bad.state().picturesSaved, false);
   } finally { bad.close(); }
-  // The credential broker keeps the key: the key page line, no key field.
   const br = await openPictures({ providers: { ...BROKER('set'), images: { configured: true, service: 'openai', model: 'gpt-image-2.6-flare', keyMasked: 'sk-…0001', settable: false } },
     routes: { '/api/images/test': reply({ ok: true, w: 1, h: 1, ms: 1 }) } });
   try {
@@ -479,7 +445,7 @@ test('Pictures: a second Test picture press while one is out posts nothing', asy
     assert.equal(test().textContent, 'Testing…');
     assert.equal(test().disabled, true);
     assert.equal(h.$('.sg-pictures button.sg-pic-save').disabled, true);
-    test().dispatchEvent(new h.window.Event('click'));   // a plain event reaches a disabled button too
+    test().dispatchEvent(new h.window.Event('click'));
     await h.settle();
     assert.equal(h.log.filter((r) => r.url === '/api/images/test').length, 1);
     release(); await h.settle();
@@ -492,7 +458,6 @@ test('OpenAI-compatible picks are in the role menus under their source, by their
   const h = await open({ entry: 'rerun', providers: { ...PROVIDERS, openai: { configured: true, baseUrl: 'http://localhost:11434/v1' } },
     routes: { '/api/setup/apply': reply({ id: 'stp_1', steps: STEPS3 }, 202) } });
   try {
-    // What Models › OpenAI-compatible › Find models leaves behind: the endpoint's rows and the ids picked from them.
     h.state().openaiModels = h.state().openaiKnown = [{ id: 'qwen3-coder:30b', catalogId: 'openai-qwen3-coder-30b', name: 'qwen3-coder:30b', inCatalog: false, importable: true }];
     h.state().answers.access.openaiImportModels = ['qwen3-coder:30b'];
     await h.nav('roles');
@@ -507,12 +472,10 @@ test('OpenAI-compatible picks are in the role menus under their source, by their
   } finally { h.close(); }
 });
 
-// :2515, the Review half (T10)
 test('an unmapped team role says none of your sources offer it on Review', async () => {
   const TEAM_FILE = { file: { found: true, ok: true, path: '~/.worca-cc/team-setup.json', hash: 'aaaa', warnings: [],
     unmapped: [{ harness: 'claude', role: 'deep', upstream: 'claude-opus-5-5', line: 'None of your sources offer it.' }],
     values: { work: { uiLevel: 'advanced' } }, keys: ['work.uiLevel'] }, homes: [] };
-  // With the person's own Deep thinking model, the line says it is kept.
   const mine = await open({ entry: 'first', team: TEAM_FILE, settings: { ...SETTINGS, modelRoles: { claude: { deep: { model: 'claude-sonnet-5-5' } } } } });
   try {
     await mine.nav('review');
@@ -521,7 +484,6 @@ test('an unmapped team role says none of your sources offer it on Review', async
     assert.equal(line.textContent, 'Deep thinking · claude-opus-5-5. None of your sources offer it. Your pick is kept.');
     assert.equal(mine.$$('.sg-review-unmapped').length, 1);
   } finally { mine.close(); }
-  // Without one, nothing is "kept" (ux-2-1).
   const none = await open({ entry: 'first', team: TEAM_FILE });
   try {
     await none.nav('review');
@@ -529,7 +491,6 @@ test('an unmapped team role says none of your sources offer it on Review', async
   } finally { none.close(); }
 });
 
-// T10
 test('Pick another from Ready opens the role\'s picker', async () => {
   const steps = [{ id: 'role-test.claude.deep', label: 'Deep thinking · Claude' }, { id: 'role-test.claude.everyday', label: 'Everyday tasks · Claude' }];
   const h = await open({ entry: 'rerun', deps: { finishSetup: async () => ({ missing: [] }) }, routes: { '/api/setup/apply': reply({ id: 'stp_1', steps }, 202) } });
@@ -547,8 +508,6 @@ test('Pick another from Ready opens the role\'s picker', async () => {
     const before = reads();
     await h.click('.sg-ready-role[data-role="everyday"] .sg-pick-another');
     assert.equal(h.step(), 'roles');
-    // As every way back from a finished setup (backToGuide): the answers are read again from what is saved, so Review
-    // never marks what this Apply saved as Changed again; the role's menu still opens after that read.
     assert.equal(reads(), before + 1, 'Pick another reads the saved settings again first');
     assert.ok(menu(h), 'the role\'s menu is open');
     assert.equal(trigger(h, 'claude', 'everyday').getAttribute('aria-expanded'), 'true', 'Everyday tasks\' menu, not another role\'s');
@@ -561,7 +520,6 @@ test('Pick another from Ready opens the role\'s picker', async () => {
   } finally { h.close(); }
 });
 
-// One model for everything has one menu, so Pick another opens that one; Worca's picks open the job rows.
 test('Pick another from Ready: the one menu of One model for everything; Choose for each job over Worca’s picks', async () => {
   const run = async (claude, value) => {
     const steps = [{ id: 'role-test.claude.deep', label: 'Deep thinking · Claude' }];

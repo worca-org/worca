@@ -1,9 +1,3 @@
-// test/cost-cumulative-result.test.mjs — Claude Code's `result.total_cost_usd` is the SESSION's running
-// total, not the turn's. One `claude -p` process emits a second `result` when a background-task or
-// Monitor notification re-wakes it, and a `--resume`d process restores the session's earlier cost from
-// the transcript (cost-state) into its first result. The harness books only what each figure adds to
-// the last one it saw for that session, and keeps that figure on the step so a resumed run (a new
-// harness) starts from it. Usage on a result is per turn, so a {perMtok} model prices each result as is.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
@@ -19,7 +13,6 @@ import { createClaudeNormalizer } from '../src/core/engines/claude-events.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-// settings.json lives under $HOME/.worca-cc: the {perMtok} model below must never reach the real one.
 const home = tmpDir('worca-cumulative-home-');
 const prevEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
 process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
@@ -28,7 +21,6 @@ after(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
-/** A stream-json `result` frame as the CLI prints it, wrapped the way the runner hands it on. */
 const resultFrame = (sessionId, total, usage = { input_tokens: 2, output_tokens: 4 }) =>
   ({ type: 'result', costUsd: total, raw: { type: 'result', subtype: 'success', session_id: sessionId, total_cost_usd: total, usage } });
 
@@ -47,9 +39,9 @@ test('the Claude normalizer marks a result\'s cost as the session total', () => 
 
 test('a re-woken process: results of 1.6936 then 1.9886 book 1.9886 on the step, the total and the ledger', { timeout: 60_000 }, async () => {
   const producer = async (ctx) => {
-    const sid = `sess-${ctx.executionId}`;   // every spawn has its own CLI session (the run-level baseline, Task 34)
+    const sid = `sess-${ctx.executionId}`;
     ctx.onEvent(resultFrame(sid, 1.6936));
-    ctx.onEvent({ type: 'system', raw: { type: 'system', subtype: 'init', session_id: sid, model: 'claude-sonnet-5-5' } });   // the re-wake
+    ctx.onEvent({ type: 'system', raw: { type: 'system', subtype: 'init', session_id: sid, model: 'claude-sonnet-5-5' } });
     ctx.onEvent(resultFrame(sid, 1.9886));
     const outputs = {};
     for (const p of ctx.ports?.outputs || []) outputs[p.id] = { path: ctx.outputs?.[p.id]?.path ?? null, type: p.type };
@@ -72,9 +64,9 @@ test('a re-woken process: results of 1.6936 then 1.9886 book 1.9886 on the step,
 test('a resumed session books what it adds; a new session books its whole figure', () => {
   const { orch, attr } = unitHarness('x:n_impl:1');
   const feed = (sid, total) => { for (const e of createClaudeNormalizer()(resultFrame(sid, total))) orch._onAgentEvent('implementer', e, attr); };
-  feed('sess-a', 0.4);            // first process
-  feed('sess-a', 0.7);            // `--resume sess-a` (a question round): the CLI restored 0.4
-  feed('sess-b', 0.25);           // a retry started a fresh session
+  feed('sess-a', 0.4);
+  feed('sess-a', 0.7);
+  feed('sess-b', 0.25);
   const step = orch.state.steps[0];
   assert.equal(step.costUsd, 0.95);
   assert.deepEqual(step.sessionCosts, { 'sess-a': 0.7, 'sess-b': 0.25 });
@@ -82,13 +74,12 @@ test('a resumed session books what it adds; a new session books its whole figure
 
 test('a reloaded step resumes from its kept figure', () => {
   const { orch, attr } = unitHarness('x:n_impl:1');
-  Object.assign(orch.state.steps[0], { costUsd: 1.9886, sessionCosts: { 'sess-a': 1.9886 } });   // as readPipelineForResume returns it
+  Object.assign(orch.state.steps[0], { costUsd: 1.9886, sessionCosts: { 'sess-a': 1.9886 } });
   orch._onAgentEvent('implementer', createClaudeNormalizer()(resultFrame('sess-a', 2.5))[0], attr);
   assert.equal(orch.state.steps[0].costUsd, 2.5);
 });
 
 test('a session figure below the kept one books nothing and becomes the new baseline', () => {
-  // A process killed before it wrote its cost-state leaves the CLI an older, lower total to restore.
   const { orch, attr } = unitHarness('x:n_impl:1');
   orch.state.steps[0].sessionCosts = { 'sess-a': 1.0 };
   const feed = (total) => orch._onAgentEvent('implementer', createClaudeNormalizer()(resultFrame('sess-a', total))[0], attr);
@@ -101,7 +92,7 @@ test('a session figure below the kept one books nothing and becomes the new base
 test('a {perMtok} model prices each result from its own per-turn usage', async () => {
   await addGlobalModel({ id: 'priced-cumulative', cost: { perMtok: { input: 1, output: 1 } } });
   const { orch, attr } = unitHarness('x:n_impl:1', 'priced-cumulative');
-  const turn = { input_tokens: 100_000, output_tokens: 0 };      // $0.10 a turn
+  const turn = { input_tokens: 100_000, output_tokens: 0 };
   orch._onAgentEvent('implementer', createClaudeNormalizer()(resultFrame('sess-a', 3.0, turn))[0], attr);
   orch._onAgentEvent('implementer', createClaudeNormalizer()(resultFrame('sess-a', 6.0, turn))[0], attr);
   assert.equal(orch.state.steps[0].costUsd, 0.2);

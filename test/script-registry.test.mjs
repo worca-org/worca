@@ -1,7 +1,3 @@
-// test/script-registry.test.mjs
-// Layered script registry (spec §8.1): built-in scripts/ + user ~/.worca-cc/scripts
-// + enabled plugins' current/scripts, builtin > user > plugin, and D16: a key an
-// agent holds is dropped with a warning (agents win, deterministic).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
@@ -71,12 +67,10 @@ test('D16: a script whose key an agent holds is skipped with a warning; agentKey
   assert.ok(warned.some((w) => w === '[script-registry] "reviewer" collides with an agent key; skipped'), warned.join('\n'));
   assert.deepEqual(Object.keys(loadScriptRegistry({ scriptsDir: builtin, userScriptsDir: null, includePlugins: false, agentKeys: ['echo'] })), ['reviewer']);
   assert.deepEqual(Object.keys(loadScriptRegistry({ scriptsDir: builtin, userScriptsDir: null, includePlugins: false, agentKeys: null })), ['reviewer', 'echo']);
-  // Default: the live agent registry — the built-in `reviewer` agent wins the key.
   const [live] = quiet(() => loadScriptRegistry({ scriptsDir: builtin, userScriptsDir: null, includePlugins: false }));
   assert.deepEqual(Object.keys(live), ['echo']);
 });
 
-/** Lay a plugin out the way plugin-store does (mirrors test/plugin-agent-registry.test.mjs). */
 function installFakePlugin(name, scripts, { enabled = true } = {}) {
   const versionDir = join(pluginDir(name), 'versions', 'abc1234');
   const dir = join(versionDir, 'scripts');

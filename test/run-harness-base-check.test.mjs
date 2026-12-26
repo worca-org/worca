@@ -1,6 +1,3 @@
-// Base conflicts (#620, D9): the harness checks a finished run's kept branch against its fetched base AFTER
-// teardown (so the record survives the final _persist), records `branch.resolves` for a Resolve-in-a-pipeline
-// run, does the same for a run stopped while paused, and skips a workspace scan. Mock runs, real git.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
@@ -35,7 +32,6 @@ after(() => {
 const engine = ENGINES[0];
 const okVerifier = async () => ({ status: 'ok', issues: [], review: { issues: [] }, summary: '' });
 const okProducer = async () => ({ status: 'ok', issues: [], summary: '' });
-/** feat and origin/dev both edit f.txt. */
 function conflictWorld() {
   const w = makeWorld(join(scratch, 'worlds'));
   commitOnFeat(w, 'f.txt', 'feature\n'); teammatePush(w, 'f.txt', 'upstream\n');
@@ -86,7 +82,7 @@ test('a run stopped while paused is checked after its teardown', async () => {
   assert.deepEqual(br.baseCheck.files, ['f.txt']);
 });
 
-test('a workspace scan run is never checked', async () => {
+test('a workspace scan run and a try are never checked: a try\'s branch is in Worca\'s copy of the project', async () => {
   const orch = engine.create({ projectDir: mkdtempSync(join(scratch, 'scan-')), prompt: 'x', claude: { mock: true } });
   const logs = [];
   orch.on('log', (l) => logs.push(String(l.text || '')));
@@ -95,17 +91,22 @@ test('a workspace scan run is never checked', async () => {
   orch.state.id = 'nope';
   orch.state.status = 'done';
   await orch._checkBaseAfterRun();
-  assert.ok(!logs.some((t) => /base check/.test(t)), 'nothing ran');
   orch.isWorkspace = false;
+  orch.opts.workflowTest = true;
   await orch._checkBaseAfterRun();
-  assert.ok(logs.some((t) => /base check skipped/.test(t)), 'the same harness, not a scan, does run the check');
+  assert.ok(!logs.some((t) => /base check/.test(t)), 'nothing ran');
+  orch.opts.workflowTest = false;
+  await orch._checkBaseAfterRun();
+  assert.ok(logs.some((t) => /base check skipped/.test(t)), 'the same harness, neither a scan nor a try, does run the check');
 });
 
-test('a round / resolve run carries its markers on state.branch from the start, before its worktree exists; a plain run has none', () => {
+test('a run says on state.branch from the start, before its worktree exists, which run it is a round of or resolves, and which branch it was told to use', () => {
   const key = 'k';
   const mk = (branch) => engine.create({ projectDir: scratch, prompt: 'x', auto: true, claude: { mock: true }, branch });
   const roundOf = { pipelineId: 'aaaa0001', round: 2, request: 'Resolve conflicts with dev', by: 'resolve' };
   const orch = mk({ source: 'dev', feature: 'feat', resolves: { runId: 'aaaa0001', member: key }, roundOf });
-  assert.deepEqual(orch.state.branch, { resolves: { runId: 'aaaa0001', member: key }, roundOf });
-  assert.equal(mk({ source: 'dev', feature: 'feat' }).state.branch, null);
+  assert.deepEqual(orch.state.branch, { resolves: { runId: 'aaaa0001', member: key }, roundOf, plannedFeature: 'feat', start: { source: 'dev', feature: 'feat' } });
+  assert.deepEqual(mk({ source: 'dev', feature: 'Feat X' }).state.branch, { plannedFeature: 'feat-x', start: { source: 'dev', feature: 'Feat X' } });
+  assert.deepEqual(mk({ source: 'dev' }).state.branch, { start: { source: 'dev' } }, 'no source beside it: that would read as a start that was tried');
+  assert.equal(mk({}).state.branch, null);
 });

@@ -1,11 +1,3 @@
-// test/artifacts-cost.test.mjs
-// Phase 3.6 — listPipelines reads totals from the pipelines row; when the row total
-// is 0 it falls back to a per-step SUM/COUNT (the DB-native equivalent of the old
-// step-sum). Fixtures seed DB rows via the production writers (seedPipeline ->
-// createPipeline + writeState) instead of state.json. The three legacy cases map
-// exactly: row-total 0 + step costs → SUM; non-null total → verbatim; no steps (no
-// figures anywhere) → null (blank chip). The three seeds share ONE home, each in its
-// own project; seedPipeline mints the id, so look up by the RETURNED id (A15(3)).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp } from 'node:fs/promises';
@@ -22,7 +14,7 @@ async function freshProj(prefix) {
   if (!home) {
     home = tmpDir('worca-cc-cost-home-');
     process.env.WORCA_HOME = home;
-    _resetForTests(); // reopen the DB singleton against this temp home
+    _resetForTests();
   }
   return mkdtemp(join(tmpdir(), prefix));
 }
@@ -31,7 +23,6 @@ test('listPipelines totalCostUsd: step-sum fallback, explicit total verbatim, nu
   await checkRows([
     { name: 'listPipelines derives a missing total from per-step costs (not blank)', run: async () => {
       const proj = await freshProj('worca-cc-cost-');
-      // total omitted (defaults to 0) -> the entry must SUM the steps.
       const { id } = await seedPipeline(proj, {
         title: 'demo', status: 'done', startedAt: '2026-06-01T00:00:00Z',
         steps: [
@@ -54,7 +45,6 @@ test('listPipelines totalCostUsd: step-sum fallback, explicit total verbatim, nu
     } },
     { name: 'listPipelines returns null total only when there is genuinely no cost data', run: async () => {
       const proj = await freshProj('worca-cc-cost-');
-      // No steps at all (and total 0) -> COUNT(cost_usd)=0 -> null display.
       const { id } = await seedPipeline(proj, {
         status: 'done', startedAt: '2026-06-01T00:00:00Z', steps: [],
       });

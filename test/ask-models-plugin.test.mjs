@@ -1,9 +1,3 @@
-// test/ask-models-plugin.test.mjs
-// askCatalog() against a REAL installed plugin: the fixtures in ask-models.test.mjs
-// inject listPluginModels/pluginModelSecretStatus, so this file is what proves the
-// actual wiring — plugin rows reach the chat with plugin/hasEnv/secretsMissing.
-// Sandbox mirrors test/plugin-models.test.mjs:57-73 (no useTempHome: WORCA_HOME is
-// managed by hand here).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -23,8 +17,6 @@ const prevEnv = {
   WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK,
 };
 
-/** Fixture-install: current/ as a real dir with a manifest + a lock entry.
- *  (Copied from test/plugin-models.test.mjs:31-40 — there is no shared helper.) */
 function installFixture(name, manifest, { enabled = true } = {}) {
   const cur = pluginCurrentDir(name);
   mkdirSync(cur, { recursive: true });
@@ -49,17 +41,15 @@ before(async () => {
   homeDir = tmpDir('worca-askpm-home-');
   worcaHomeDir = tmpDir('worca-askpm-whome-');
   process.env.HOME = homeDir; process.env.USERPROFILE = homeDir;
-  process.env.WORCA_HOME = worcaHomeDir;            // must precede installFixture: pluginCurrentDir() resolves under it
-  process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1'; // catalog guard: HOME is sandboxed above
+  process.env.WORCA_HOME = worcaHomeDir;
+  process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   _resetForTests();
   installFixture(PLUGIN, MANIFEST);
-  // writePluginConfig(name, configSchema, values) — schema SECOND, values THIRD
-  // (src/core/plugin-config.mjs:198). Seed ds-token only; ds-other stays unset.
   await writePluginConfig(PLUGIN, modelSecretsSchema(PLUGIN), { 'ds-token': 'sk-live' });
 });
 
 after(async () => {
-  _resetForTests();                                  // close the DB while WORCA_HOME still points at the sandbox
+  _resetForTests();
   for (const [k, v] of Object.entries(prevEnv)) {
     if (v === undefined) delete process.env[k]; else process.env[k] = v;
   }

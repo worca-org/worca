@@ -1,4 +1,3 @@
-/* ---------- inspector panels (inspector.mjs markup) ---------- */
 .ins-panel{display:flex;flex-direction:column;}
 .ins-head{padding-bottom:11px;margin-bottom:13px;border-bottom:1px solid var(--line);}
 .ins-name{font-weight:600;font-size:13px;letter-spacing:-.01em;color:var(--ink);
@@ -7,14 +6,10 @@
 .ins-body-in{display:flex;flex-direction:column;gap:13px;}
 .ins-f{display:flex;flex-direction:column;gap:6px;}
 .ins-label{font-weight:600;font-size:11px;color:var(--ink-2);}
-/* Compact restatement of the global field skin — the page metrics (13px/15px of
-   padding, 14px text) are far too heavy for a 308px rail. */
-/* Script inspector (P1b): the params textarea wears the SAME field skin as .ins-select/.ins-number. */
 .ins-panel .ins-textarea{width:100%;box-sizing:border-box;padding:8px 11px;font-size:12px;line-height:1.45;border-radius:var(--r-sm);
   background:var(--field);border:1.5px solid transparent;color:var(--ink);resize:vertical;}
 .ins-panel .ins-textarea:focus{background:var(--field-focus);border-color:var(--ink);outline:none;}
 .ins-panel .ins-caption{display:block;margin-top:-7px;color:var(--ink-3);font-size:11px;}
-/* The session panel (05 §5.1) and a member's row (§5.2). */
 .ins-steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px;}
 .ins-step{display:flex;align-items:center;gap:8px;min-height:28px;font-size:12px;}
 .ins-step .idx{flex:0 0 auto;color:var(--ink-3);font-variant-numeric:tabular-nums;}
@@ -26,7 +21,7 @@
 .ins-member{display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:12px;color:var(--ink-2);}
 .ins-member-t{flex:1 1 auto;min-width:0;}
 .ins-sess-acts{display:flex;gap:8px;}
-.ins-session .seg button:disabled{opacity:.45;cursor:default;}   /* "One conversation" until Task 66 */
+.ins-session .seg button:disabled{opacity:.45;cursor:default;}
 .ins-panel .ins-f.ins-missing .ins-label::after{content:" · required";color:var(--amber-ink);}
 .ins-panel .ins-chiprow{display:flex;gap:6px;align-items:center;}
 .ins-panel .ins-chiprow .chip.rt{font-family:var(--mono);text-transform:none;font-size:11px;padding:2px 8px;}
@@ -44,9 +39,6 @@
 .ins-panel .ins-select,.ins-panel .ins-number{width:100%;padding:8px 11px;font-size:12px;border-radius:var(--r-sm);
   background:var(--field);border:1.5px solid transparent;color:var(--ink);font-family:inherit;}
 .ins-panel .ins-select:focus,.ins-panel .ins-number:focus{background:var(--field-focus);border-color:var(--ink);outline:none;}
-/* `select{appearance:none}` (global) strips the native arrow and the product
-   draws its own with .select-wrap::after — so the rail's `select()` now wraps it in
-   .ins-select-wrap and the chevron is a token-coloured ::after (dark mode: a baked-hex data-URI cannot follow the ink). */
 .ins-panel .ins-select{padding-right:30px;}
 .ins-select-wrap{position:relative;display:block;}
 .ins-select-wrap::after{content:"";position:absolute;right:12px;top:50%;width:8px;height:8px;
@@ -66,7 +58,6 @@
 .ins-result{font:11px/1.5 var(--mono);color:var(--ink-3);overflow-wrap:anywhere;}
 .ins-result:empty{display:none;}
 .ins-sep{height:1px;background:var(--line);margin:3px 0 1px;}
-/* Port listing: the same dot vocabulary as the canvas cards, read-only. */
 .ins-zone{font-size:12px;font-weight:600;
   color:var(--ink-2);margin:0 0 7px;}
 .ins-plist{display:flex;flex-direction:column;gap:4px;}

@@ -1,4 +1,3 @@
-// test/night-decider.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { decideAsk } from '../src/core/night/decider.mjs';

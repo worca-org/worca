@@ -1,7 +1,3 @@
-// test/broker-engines.test.mjs — with the credential broker on, only Claude Code runs: another engine signs in with its
-// own credentials, which the broker can neither bill per person nor keep from the agent. One refusal
-// (broker-client.mjs brokerEngineRefusal) serves runs, GET /api/engines, Ask chats and the pickers (engine-locks.mjs);
-// the boot guard also finds Codex/Cursor keys in the env and Codex's stored sign-in.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -71,7 +67,7 @@ test('Ask catalog: no Codex rows while the broker is on, so new chats start on C
     ],
     pluginModels: () => [], secretStatus: () => [], effortless: () => new Set(),
     askPrefs: () => ({ engine: 'codex', slots: {} }), codexAvailable: () => true,
-    notInstalled: () => null,   // codex installed: CI has none
+    notInstalled: () => null,
   };
   const open = await createAskModels(deps).askCatalog();
   assert.ok(open.models.some((m) => m.id === 'gpt-5.5'), 'offered without the broker');

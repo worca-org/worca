@@ -40,13 +40,22 @@ test('a service worker that dies mid-stream errors the answer instead of ending 
     queueMicrotask(() => {
       b.postMessage({ type: 'head', ok: true });
       b.postMessage({ type: 'chunk', text: `${JSON.stringify({ type: 'delta', text: 'Hal' })}\n` });
-      queueMicrotask(() => b.disconnect());   // no `end`
+      queueMicrotask(() => b.disconnect());
     });
     return a;
   });
   let text = '';
   await assert.rejects(streamPinpoint(fetchFn, { action: 'explain', quote: 'q' }, { onDelta: (t) => { text += t; } }), /not reachable/);
   assert.equal(text, 'Hal');
+});
+test('an answer the user stops halfway ends at once', async () => {
+  const stop = new AbortController();
+  const client = { call: async () => new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('{"type":"delta","text":"Hal"}\n')); } })) };
+  const fetchFn = createPortFetch(() => { const [a, b] = portPair(); servePinpointPort(b, { client, allowed: () => true }); return a; });
+  const longAfter = new Promise((resolve) => { stop.signal.addEventListener('abort', () => setImmediate(resolve, 'still waiting')); });
+  const answer = streamPinpoint(fetchFn, { action: 'explain', quote: 'q' }, { signal: stop.signal, onDelta: () => stop.abort() });
+  assert.equal(await Promise.race([answer.catch((err) => err.name), longAfter]), 'AbortError');
+  await longAfter;
 });
 test('sanitize: only explain/alternatives, quote required, clipped', () => {
   assert.equal(sanitizePinpointBody({ action: 'disagree', quote: 'x' }, { source: 'a' }), null);

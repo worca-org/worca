@@ -1,6 +1,3 @@
-// test/design-picture-files.test.mjs — Design pictures (P2 Task B3b): the design's file of a made picture
-// (`work/assets/made/<name>.<ext>`, one per name) and the copy worca keeps of it by row id in `<design>/made/` (SPEC D10a):
-// beside versions/, outside work/, worca's alone, and read back whatever happens to the file in work/.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -60,12 +57,10 @@ test('5 readKeptPicture: a regular file of at most PICTURE_BYTES_MAX, never thro
   const at = (n) => join(madeKeptDir(D), n);
   assert.equal(readKeptPicture(D, { id: 7, ext: 'png' }), null, 'a folder');
   writeFileSync(at('8.png'), ''); truncateSync(at('8.png'), PICTURE_BYTES_MAX + 1);
-  // `=== null`: a failing row must not carry a 20 MiB `actual` into the report.
   assert.equal(readKeptPicture(D, { id: 8, ext: 'png' }) === null, true, 'one byte too many reads nothing');
   truncateSync(at('8.png'), PICTURE_BYTES_MAX);
   assert.equal(readKeptPicture(D, { id: 8, ext: 'png' }).length, PICTURE_BYTES_MAX);
   if (POSIX) { symlinkSync(at('1.png'), at('9.png')); assert.equal(readKeptPicture(D, { id: 9, ext: 'png' }), null, 'a link'); }
-  // Any failed open is null, never a throw: the bytes route answers 404, and an fs error's message carries the path.
   if (POSIX && process.getuid?.() !== 0) {
     chmodSync(at('1.png'), 0);
     try { assert.equal(readKeptPicture(D, { id: 1, ext: 'png' }), null, 'an open refused (EACCES)'); } finally { chmodSync(at('1.png'), 0o600); }
@@ -74,7 +69,6 @@ test('5 readKeptPicture: a regular file of at most PICTURE_BYTES_MAX, never thro
     assert.equal(readKeptPicture(D, bad), null, JSON.stringify(bad));
   }
 });
-/** Every folder below `dir` writable again, so the temp home can be removed. */
 function unlockAll(dir) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     if (!e.isDirectory()) continue;
@@ -84,8 +78,6 @@ function unlockAll(dir) {
 }
 test('6 savePicture: the new file stands when an old type cannot be removed: set aside, or left, and logged', { skip: !POSIX || process.getuid?.() === 0 }, () => {
   const F = 'd_0000000000c3'; ensureDesignFolders(F);
-  // hero.webp: a locked folder holding a file, which no removal empties or moves out of made/ (set aside in it).
-  // hero.jpg on macOS: an immutable file, which neither a removal nor the set-aside rename moves (left in place).
   const locked = join(madeDir(F), 'hero.webp');
   mkdirSync(locked, { recursive: true }); writeFileSync(join(locked, 'f'), 'x'); chmodSync(locked, 0o555);
   const MAC = process.platform === 'darwin'; const jpgAt = join(madeDir(F), 'hero.jpg');

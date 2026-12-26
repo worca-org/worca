@@ -1,11 +1,10 @@
-// test/tool-folder.test.mjs — the tool panel's folder reader (issue 1064): one level at a time, never out of the folder,
-// never the .git folder, text with a cap, and a folder's uncommitted changes through git-info.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, symlinkSync, rmSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { listFolder, readFolderFile, openFolderFile, workingTreeChanges, cleanRel, TOOL_FOLDER_LIMITS } from '../src/core/tool-folder.mjs';
+import { swappedWhileOpened } from './helpers/folder-flipper.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const made = [];
@@ -32,7 +31,7 @@ test('cleanRel: a clean a/b path, and refusals for climbing, absolute, NUL and .
   assert.equal(cleanRel('src//a.js'), 'src/a.js');
   assert.equal(cleanRel('./src'), 'src');
   for (const bad of ['..', 'src/../..', '/etc', 'C:/x', 'a\0b', '.git', 'src/.git/config', '.GIT/config']) {
-    if (bad === '.GIT/config' && process.platform === 'linux') continue;   // case-sensitive: a real folder named .GIT is listed
+    if (bad === '.GIT/config' && process.platform === 'linux') continue;
     assert.throws(() => cleanRel(bad), (e) => e.code === 'BAD_PATH', bad);
   }
 });
@@ -74,7 +73,7 @@ test('readFolderFile: text, binary, the cap, and the same refusals', async () =>
 
 test('readFolderFile: a multi-byte character cut by the cap is dropped, never half-decoded', async () => {
   const root = tree();
-  writeFileSync(join(root, 'u.txt'), 'a'.repeat(TOOL_FOLDER_LIMITS.maxFileBytes - 1) + 'é');   // é = 2 bytes: one fits
+  writeFileSync(join(root, 'u.txt'), 'a'.repeat(TOOL_FOLDER_LIMITS.maxFileBytes - 1) + 'é');
   const r = await readFolderFile(root, 'u.txt');
   assert.equal(r.truncated, true);
   assert.equal(r.text, 'a'.repeat(TOOL_FOLDER_LIMITS.maxFileBytes - 1));
@@ -131,4 +130,18 @@ test('openFolderFile: a handle on a file inside the folder; the same refusals as
   await assert.rejects(openFolderFile(root, 'nope.txt'), { code: 'NOT_FOUND' });
   symlinkSync('.git', join(root, 'g'));
   await assert.rejects(openFolderFile(root, 'g/config'), { code: 'BAD_PATH' }, 'a link to .git under another name');
+});
+
+test('a folder swapped for a link after the path was checked hands over nothing, text or raw', { skip: process.platform === 'win32' }, async () => {
+  const base = realpathSync(tmpDir('worca-tool-swap-'));
+  mkdirSync(join(base, 'root', 'src'), { recursive: true });
+  mkdirSync(join(base, 'vault'));
+  writeFileSync(join(base, 'root', 'src', 'a.txt'), 'IN');
+  writeFileSync(join(base, 'vault', 'a.txt'), 'SECRET');
+  const { flips } = await swappedWhileOpened({ folder: join(base, 'root', 'src'), target: join(base, 'vault') }, async () => {
+    await assert.rejects(readFolderFile(join(base, 'root'), 'src/a.txt'), { code: 'NOT_FOUND' });
+    await assert.rejects(openFolderFile(join(base, 'root'), 'src/a.txt'), { code: 'NOT_FOUND' });
+  });
+  assert.equal(flips, 2);
+  assert.equal((await readFolderFile(join(base, 'root'), 'src/a.txt')).text, 'IN');
 });

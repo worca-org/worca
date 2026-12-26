@@ -1,7 +1,3 @@
-// test/speech-assets.test.mjs
-// The in-browser speech engines' file cache (docs/speech.md): allow-listed,
-// pinned, SHA-256-checked runtime files; models pinned to a Hugging Face
-// commit; one download shared by concurrent callers; nothing else fetched.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile, readdir } from 'node:fs/promises';
@@ -24,8 +20,8 @@ test('lib: only allow-listed names; a hash mismatch is refused and leaves nothin
     const f = async (url) => { calls.push(url); return ok(body); };
     const assets = createSpeechAssets({ dir, fetch: f });
     await assert.rejects(assets.lib('evil.js'), (e) => e.status === 404);
-    await assert.rejects(assets.lib(name), /integrity check/);          // real pin ≠ these bytes
-    assert.deepEqual(await readdir(join(dir, 'lib')), []);              // no partial file left behind
+    await assert.rejects(assets.lib(name), /integrity check/);
+    assert.deepEqual(await readdir(join(dir, 'lib')), []);
     assert.equal(calls[0], SPEECH_LIBS[name].url);
     for (const spec of Object.values(SPEECH_LIBS)) assert.match(spec.sha256, /^[0-9a-f]{64}$/);
   });
@@ -59,7 +55,6 @@ test('model: allow-listed repo pinned to its commit; concurrent callers share on
     const [ra, rb] = await Promise.all([a, b]);
     assert.equal(urls.length, 1);
     assert.equal(urls[0], `https://huggingface.co/${repo}/resolve/${SPEECH_MODELS[repo]}/config.json`);
-    // The caller that started the download gets the bytes as they arrive; the other waits for the disk copy.
     assert.equal(ra.type, 'application/json');
     assert.equal(ra.length, 7);
     let streamed = '';
@@ -67,7 +62,7 @@ test('model: allow-listed repo pinned to its commit; concurrent callers share on
     assert.equal(streamed, '{"a":1}');
     assert.equal(await readFile(rb.file, 'utf8'), '{"a":1}');
     assert.equal((await assets.model(repo, 'config.json')).file, rb.file);
-    assert.equal(urls.length, 1);                                        // served from disk
+    assert.equal(urls.length, 1);
     for (const bad of ['../x', 'onnx/../../x', '.hidden', 'a//b', '/abs']) {
       await assert.rejects(assets.model(repo, bad), (e) => e.status === 404, bad);
     }
@@ -94,9 +89,9 @@ test('size counts every file; clear removes them and is refused mid-download', a
     let gated = false;
     const f = async () => { if (gated) await gate; return ok(Buffer.from('12345')); };
     const assets = createSpeechAssets({ dir, fetch: f });
-    const land = async (file) => {                   // the first caller streams: drain, then the disk copy exists
+    const land = async (file) => {
       const r = await assets.model('onnx-community/whisper-base', file);
-      if (r.body) for await (const _ of r.body) { /* drain */ }
+      if (r.body) for await (const _ of r.body) {}
       await assets.model('onnx-community/whisper-base', file);
     };
     await land('config.json');
@@ -107,7 +102,7 @@ test('size counts every file; clear removes them and is refused mid-download', a
     assert.throws(() => assets.clear(), (e) => e.status === 409);
     release();
     const r = await pending;
-    for await (const _ of r.body) { /* drain */ }
+    for await (const _ of r.body) {}
     await assets.model('onnx-community/whisper-base', 'tokenizer.json');
     assert.equal(assets.clear(), 15);
     assert.equal(assets.size(), 0);
@@ -119,7 +114,7 @@ test('downloaded(): per engine, true once a finished .onnx of its model is on di
     const assets = createSpeechAssets({ dir, fetch: async () => ok(Buffer.from('x')) });
     assert.deepEqual(assets.downloaded(), { stt: false, tts: false });
     const r = await assets.model('onnx-community/whisper-base', 'onnx/encoder_model.onnx');
-    for await (const _ of r.body) { /* drain */ }
+    for await (const _ of r.body) {}
     await assets.model('onnx-community/whisper-base', 'onnx/encoder_model.onnx');
     assert.deepEqual(assets.downloaded(), { stt: true, tts: false });
   });

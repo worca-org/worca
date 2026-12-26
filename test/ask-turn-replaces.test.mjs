@@ -1,5 +1,3 @@
-// 05-1 (C3): a proposal with `replaces` supersedes the chat's own open card — in the store, the live reply or an
-// out-of-turn ask-message, and the old card's parked comment ids. AskTurn over the REAL store (temp home).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -18,7 +16,6 @@ const toolCall = (onEvent, n, input, result) => {
   push(onEvent, { type: 'assistant', parent_tool_use_id: null, message: { id: `msg_${n}`, content: [{ type: 'tool_use', id: `toolu_${n}`, name: 'mcp__worca__propose_run', input }] } });
   push(onEvent, { type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: `toolu_${n}`, content: result }] }, tool_use_result: result });
 };
-/** A reply that calls propose_run once per input, letting each proposal's hook finish before the next call. */
 const proposeAll = (inputs, result = '{"ok":true}') => async (opts) => {
   for (const [i, input] of inputs.entries()) {
     toolCall(opts.onEvent, i + 1, input, result);
@@ -29,7 +26,6 @@ const proposeAll = (inputs, result = '{"ok":true}') => async (opts) => {
 };
 const runCard = (id, state = 'proposed', over = {}) => ({ kind: 'card', id, state, card: { target: 'project', projectKey: 'demo-00000001', brief: 'old', title: 'Old' }, ...over });
 
-/** A chat whose EARLIER reply holds `blocks`; then the user row and the streaming reply of this turn. */
 function seed(blocks = []) {
   const thread = createThread();
   const earlier = appendMessage(thread.id, { role: 'assistant', text: 'here', blocks, status: 'done' });
@@ -128,7 +124,6 @@ test('a refused replaces adds no card and flips nothing', async () => {
 test('a card started meanwhile is not superseded', async () => {
   const s = seed([runCard('card_0000beef')]);
   const { turn, outOfTurn, cleared } = makeTurn(s, {
-    // The person presses Start on the old card while the new one is checked.
     validateProposal: async (input) => {
       updateCardBlock(s.thread.id, 'card_0000beef', { state: 'started', runId: 'run-2' });
       return { ok: true, card: { target: 'project', projectKey: input.projectKey, brief: input.brief } };

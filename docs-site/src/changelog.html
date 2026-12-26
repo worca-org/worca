@@ -14,7 +14,6 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
-<!-- Shared with src/index.html: tokens, header, hero, footer. Keep the two in step. -->
   <style>
     :root {
       --bg:#ECEAE4; --card:#FFFFFF; --card-2:#F6F4EF;
@@ -60,7 +59,6 @@
 
     .wrap { width: min(1080px, calc(100% - 40px)); margin: 0 auto; }
 
-    /* header */
     .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 22px 0; }
     .brand { display: inline-flex; align-items: center; gap: 12px; }
     .brand img { height: 30px; width: auto; filter: invert(var(--logo-invert)); mix-blend-mode: var(--logo-blend); }
@@ -73,7 +71,6 @@
     }
     .chip:hover { border-color: var(--ink-3); color: var(--ink); }
 
-    /* hero */
     .hero {
       background: var(--hero-bg); border-radius: var(--r-lg); padding: clamp(36px, 6vw, 64px) clamp(24px, 5vw, 56px);
       box-shadow: var(--shadow-soft); margin-top: 8px;
@@ -100,7 +97,6 @@
     .install .c { color: var(--on-dark-2); }
     .install .p { color: var(--violet); user-select: none; }
 
-    /* cards */
     h2 { font-size: 14px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); margin: 44px 0 14px; font-family: var(--mono); }
     .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
     .card {
@@ -120,7 +116,6 @@
     .card .go { font-size: 13px; font-weight: 500; color: var(--ink-3); margin-top: 6px; }
     .card:hover .go { color: var(--ink); }
 
-    /* footer */
     footer { margin: 56px 0 40px; padding-top: 22px; border-top: 1px solid var(--line); color: var(--ink-3); font-size: 13px; display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between; }
     footer a { color: var(--ink-2); border-bottom: 1px solid var(--line); }
     footer a:hover { color: var(--ink); border-color: var(--ink-3); }

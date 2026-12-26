@@ -1,7 +1,3 @@
-// test/ui-run-hosts.test.mjs
-// P6a — the DOM half of the run monitor: the view's decor fast paths (consumer-side
-// pins of P5's contract), applyDecor, the host adapters
-// and the app.js version arms. (The artifact routes live in test/api-run-artifact.test.mjs.)
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -10,6 +6,8 @@ import { createGraphView } from '../ui/public/graph/view.mjs';
 import { manifestPortsFn, manifestTemplate } from '../src/shared/graph/manifest.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { NODE_W } from '../src/shared/graph/geometry.mjs';
+import { agentNodeIdSet, nodeLabelLookup } from '../ui/public/run-page/agent-groups.mjs';
+import { histCountsLine, isGraphRun } from '../ui/public/runs/step-model.mjs';
 
 const MANIFEST = {
   version: 2, template: { id: 'wf_t', name: 'T' },
@@ -31,7 +29,6 @@ function mountView(mode = 'monitor') {
   const view = createGraphView(host, {
     mode, doc: window.document, portsFn: manifestPortsFn(MANIFEST), agents: {},
     raf: (fn) => { fn(); return 1; },
-    // `viewport` is a FUNCTION: view.readRect() does `R = { ...viewport() }`.
     viewport: () => ({ left: 0, top: 0, width: 800, height: 400 }),
   });
   view.render(manifestTemplate(MANIFEST), {});
@@ -67,13 +64,11 @@ test('setFooter builds one band per row and bills LINES (wrapped fan squares, st
       const { view, host } = mountView();
       const card = () => host.querySelector('[data-node-id="n_a"]');
       const h0 = parseFloat(card().style.height);
-      // 17 squares wrap onto two 16-per-line rows (.f2): FOOT_H + one extra line.
       view.setFooter('n_a', [{ kind: 'fan', leds: Array(17).fill('done'), count: 32, lines: 2 }]);
       assert.equal(card().querySelector('.xfoot > .fan').className, 'fan f2');
       assert.equal(card().querySelectorAll('.xfoot .fsq > .sq').length, 17, 'squares live in the wrapping .fsq column');
       assert.equal(card().querySelector('.fan .fl').textContent, '×32');
       assert.equal(parseFloat(card().style.height), h0 + 26 + 22);
-      // A stacked exec row bills 2 lines, a two-line-label row 3 — and the classes drive the CSS grid.
       view.setFooter('n_a', [
         { kind: 'strip', leds: ['done'], summary: '2 runs · $33.43', expanded: true },
         { kind: 'exec', executionId: 'x:n_a:1', led: 'done', label: 'cycle 2 · revise', right: '20m 42s · $31.98', units: 2, stack: true, l2: false },
@@ -83,7 +78,6 @@ test('setFooter builds one band per row and bills LINES (wrapped fan squares, st
       const rows = [...card().querySelectorAll('.xrow')];
       assert.equal(rows[0].className, 'xrow is-done stack');
       assert.equal(rows[1].className, 'xrow is-done stack l2');
-      // The in-place sync path (same executionId, layout changed) must converge too.
       view.setFooter('n_a', [
         { kind: 'strip', leds: ['done'], summary: '2 runs · $33.43', expanded: true },
         { kind: 'exec', executionId: 'x:n_a:1', led: 'done', label: 'cycle 2', right: '20m 42s · $31.98', units: 1, stack: false, l2: false },
@@ -123,7 +117,6 @@ test('setNodeChrome paints --c, the gate pip and header totals, setWireBadge wri
   ]);
 });
 
-// ── applyDecor: the ONE DOM pass ─────────────────────────────────────────────
 import { decorFromState, applyDecor } from '../ui/public/graph/run-decor.mjs';
 
 const RUN = (over = {}) => ({ stepper: MANIFEST, status: 'running', steps: [], active: [],
@@ -232,8 +225,7 @@ test('applyDecor band order is fan → strip → exec → result with one pip/re
   ]);
 });
 
-// ── the host adapters ─────────────────────────────────────────────────────────
-import { mountRunGraph, STATIC_HOST_H, HINT_TEXT } from '../ui/public/graph/run-hosts.mjs';
+import { mountRunGraph, HINT_TEXT } from '../ui/public/graph/run-hosts.mjs';
 
 function mountHost(mode, w = 800, extra = {}) {
   const dom = trackDom(new JSDOM('<!doctype html><div class="run-flow-wrap"><div class="run-flow"></div></div>'));
@@ -241,8 +233,7 @@ function mountHost(mode, w = 800, extra = {}) {
   const wrap = window.document.querySelector('.run-flow-wrap');
   const host = window.document.querySelector('.run-flow');
   const m = mountRunGraph(host, { mode, doc: window.document, raf: (fn) => { fn(); return 1; },
-    // `viewport` is a FUNCTION, handed verbatim to createGraphView (view.readRect() calls it).
-    viewport: () => ({ left: 0, top: 0, width: w, height: mode === 'static' ? STATIC_HOST_H : 520 }),
+    viewport: () => ({ left: 0, top: 0, width: w, height: 520 }),
     onRowClick: (...a) => calls.push(['row', ...a]),
     onGateClick: (...a) => calls.push(['gate', ...a]),
     onResultClick: (...a) => calls.push(['result', ...a]), ...extra });
@@ -250,71 +241,20 @@ function mountHost(mode, w = 800, extra = {}) {
 }
 let calls = [];
 
-// The world's inline transform is the ONE observable the view is guaranteed to
-// write (`translate(x, y) scale(z)`); read it rather than assuming a getter.
 const xform = (world) => {
   const m = /translate\(([-\d.]+)px, ([-\d.]+)px\) scale\(([-\d.]+)\)/.exec(world.style.transform || '');
   return m ? { x: Number(m[1]), y: Number(m[2]), z: Number(m[3]) } : null;
 };
 const zoomOf = (world) => (xform(world) || { z: NaN }).z;
 const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-6, `${msg}: ${a} ≠ ${b}`);
-// A graph 2400 + NODE_W + 2×16 pad wide (nodes at x 0 and 2400) in an 800px card.
-const WIDE = { ...MANIFEST, graph: { nodes: [MANIFEST.graph.nodes[0], { ...MANIFEST.graph.nodes[1], x: 2400 }], wires: MANIFEST.graph.wires } };
-// A vertically stacked graph: the HEIGHT (not the width) decides the fit.
 const TALL = { ...MANIFEST, graph: { nodes: [MANIFEST.graph.nodes[0], { ...MANIFEST.graph.nodes[1], x: 0, y: 500 }], wires: MANIFEST.graph.wires } };
 
-test('the static host fit: centres a graph that fits at ≤1×, left-aligns and widens past the 0.3 floor, and is capped by STATIC_HOST_H', async () => {
-  await checkRows([
-    { name: 'the static host centres a graph that fits (width−32 × 300−32) at ≤ 1×, stamps its classes, reads the manifest for its headers and binds no listeners', run: async () => {
-      calls = [];
-      const { m, host, wrap, window } = mountHost('static');
-      m.update('run1', MANIFEST, decorFromState(RUN()));
-      const world = host.querySelector('.gv-world');
-      assert.ok(world, 'the world is rendered');
-      // bounds(16) into 768×268 → z clamped to 1; centred, then inset by 16.
-      const t = xform(world);
-      const b = m.view.bounds(16);
-      assert.equal(t.z, 1, 'fit never magnifies past 1×');
-      near(t.x, 16 + (768 - b.w) / 2 - b.x, 'x = 16 + (768 − b.w)/2 − b.x');
-      near(t.y, 16 + (268 - b.h) / 2 - b.y, 'y = 16 + (268 − b.h)/2 − b.y');
-      assert.equal(host.style.width, '', 'a graph that fits leaves the host at the wrap width');
-      assert.equal(host.classList.contains('gv-host'), true, 'the host drops the v1 flex box (style.css .run-flow.gv-host)');
-      assert.deepEqual([...wrap.classList], ['run-flow-wrap', 'gv-wrap', 'gv-wrap-static']);
-      assert.equal(wrap.querySelector('.rg-hint'), null, 'no hint chip on a static host');
-      // Headers come from the MANIFEST (History renders with the registry absent).
-      const head = host.querySelector('[data-node-id="n_a"] .nlabel');
-      assert.ok(head.querySelector('.ltile').classList.contains('h-violet'), 'the tile carries the manifest colour');
-      assert.equal(head.querySelector('.tt').textContent, 'Planner');
-      const before = world.style.transform;
-      host.dispatchEvent(new window.PointerEvent('pointerdown', { pointerId: 1, button: 0, clientX: 10, clientY: 10, bubbles: true }));
-      assert.equal(world.style.transform, before, 'static mode never reacts to pointers');
-    } },
-    { name: 'a graph wider than the card at the 0.3 floor is LEFT-aligned and widens the host so the wrap scrolls natively', run: async () => {
-      calls = [];
-      const { m, host } = mountHost('static');
-      m.update('run1', WIDE, decorFromState(RUN({ stepper: WIDE })));
-      const t = xform(host.querySelector('.gv-world'));
-      near(t.z, 0.3, 'the floor');
-      // sw = 2652 × 0.3 = 795.6 > 768 → host width = ceil(795.6 + 32); x = 16 − b.x·z = 16 + 16×0.3.
-      assert.equal(host.style.width, `${Math.ceil((2400 + NODE_W + 32) * 0.3 + 32)}px`);
-      near(t.x, 20.8, 'left-aligned at the 16px inset, not centred');
-    } },
-    { name: 'the static fit is capped by STATIC_HOST_H, not just by the width', run: async () => {
-      calls = [];
-      const { m, host } = mountHost('static');
-      m.update('run1', TALL, decorFromState(RUN({ stepper: TALL })));
-      const z = zoomOf(host.querySelector('.gv-world'));
-      assert.ok(z < 0.5, `a 500px-tall graph must shrink to fit 300−32px, got ${z}`);
-    } },
-  ]);
-});
-
-test('the RENDERED footers feed the fit: each extra band on the bottom card shrinks the static zoom', () => {
+test('the RENDERED footers feed the fit: each extra band on the bottom card shrinks the zoom', () => {
   const base = { stepper: TALL, status: 'running', steps: [], active: [], endReached: false,
     result: null, warnings: [], wireDeliveries: {}, tokens: {}, gate: null };
   const zoomFor = (decor) => {
     calls = [];
-    const { m, host } = mountHost('static');
+    const { m, host } = mountHost('monitor', 800, { fill: true, viewport: () => ({ left: 0, top: 0, width: 800, height: 268 }) });
     m.update('run1', TALL, decor);
     return zoomOf(host.querySelector('.gv-world'));
   };
@@ -381,15 +321,14 @@ test('nodeClicks: a card that has run opens its running (else latest) execution;
   card.dispatchEvent(key);
   assert.equal(key.defaultPrevented, true);
   assert.deepEqual(calls[1], ['row', 'x:n_a:2', 'n_a']);
-  // Settled: the latest execution.
   m.update('run1', MANIFEST, decorFromState(RUN({ status: 'done', steps: st.steps.map((s) => ({ ...s, status: 'done' })) })));
   click(card);
   assert.deepEqual(calls[2], ['row', 'x:n_a:2', 'n_a']);
 });
 
-test('nodeClicks is opt-in and monitor-only: History (no flag) and static hosts leave cards untouched', () => {
+test('nodeClicks is opt-in and monitor-only: History (no flag) and card hosts leave cards untouched', () => {
   const st = RUN({ steps: [{ key: 'x:n_a:1', executionId: 'x:n_a:1', nodeId: 'n_a', ordinal: 1, status: 'done', activeMs: 1000, costUsd: 0.1 }] });
-  for (const [mode, extra] of [['monitor', {}], ['static', { nodeClicks: true }]]) {
+  for (const [mode, extra] of [['monitor', {}], ['card', { nodeClicks: true }]]) {
     calls = [];
     const { m, host, window } = mountHost(mode, 800, extra);
     m.update('run1', MANIFEST, decorFromState(st));
@@ -416,7 +355,6 @@ test('update() re-renders only on a structural change and re-applies the decor o
   m.update('run1', MANIFEST, decorFromState(st));
   assert.equal(host.querySelector('.xsum').textContent, '1 run · $0.10', 'a new bag repaints the footer');
   assert.equal(view.stats.wireDUpdates, writes, 'still no render: statuses and footers are fast paths');
-  // A node-set change is structural: the view is rebuilt for the new manifest.
   const THREE = { ...MANIFEST, graph: { nodes: [...MANIFEST.graph.nodes, { ...MANIFEST.graph.nodes[0], id: 'n_b', key: 'reviewer', label: 'Reviewer', x: 0, y: 300 }], wires: MANIFEST.graph.wires } };
   m.update('run1', THREE, decorFromState(RUN({ stepper: THREE })));
   assert.equal(host.querySelectorAll('.gv-world .node').length, 3, 'the new node is rendered');
@@ -427,14 +365,6 @@ test('destroy() unbinds everything, gives the host back untouched, and re-arms b
   await checkRows([
     { name: 'destroy() unbinds everything and gives the host and the wrap back untouched', run: async () => {
       calls = [];
-      const { m, host, wrap, window } = mountHost('static');
-      m.update('run1', WIDE, decorFromState(RUN({ stepper: WIDE })));
-      assert.equal(host.style.width, `${Math.ceil((2400 + NODE_W + 32) * 0.3 + 32)}px`);
-      m.destroy();
-      assert.equal(host.querySelector('.gv-world'), null, 'the view is torn down');
-      assert.equal(host.style.width, '', 'the inline width is cleared');
-      assert.deepEqual([...host.classList], ['run-flow']);
-      assert.deepEqual([...wrap.classList], ['run-flow-wrap']);
       const mon = mountHost('monitor');
       mon.m.update('run1', MANIFEST, decorFromState(RUN()));
       const stage = mon.m.view.stage;
@@ -442,12 +372,12 @@ test('destroy() unbinds everything, gives the host back untouched, and re-arms b
       assert.equal(mon.wrap.querySelector('.rg-hint'), null, 'the hint chip is gone');
       assert.equal(mon.wrap.style.getPropertyValue('--run-host-h'), '', 'the host height is released');
       assert.deepEqual([...mon.wrap.classList], ['run-flow-wrap']);
-      stage.dispatchEvent(new window.PointerEvent('pointerdown', { pointerId: 9, button: 0, bubbles: true }));
-      // `buttons: 1`: onMove drops a button-less move before it can ever add .panning
-      // (D17), so without it this would pass against a live, non-destroyed nav.
-      mon.window.document.dispatchEvent(new window.PointerEvent('pointermove', { pointerId: 9, buttons: 1, clientX: 200, clientY: 200, bubbles: true }));
+      stage.dispatchEvent(new mon.window.PointerEvent('pointerdown', { pointerId: 9, button: 0, bubbles: true }));
+      mon.window.document.dispatchEvent(new mon.window.PointerEvent('pointermove', { pointerId: 9, buttons: 1, clientX: 200, clientY: 200, bubbles: true }));
       assert.equal(stage.classList.contains('panning'), false, 'the nav listeners are gone');
       assert.equal(mon.wrap.querySelector('.gv-nav'), null, 'the cluster is gone too');
+      assert.equal(mon.host.querySelector('.gv-world'), null, 'the view is torn down');
+      assert.deepEqual([...mon.host.classList], ['run-flow']);
     } },
     { name: 'destroy() re-arms bind(): a re-mounted host delegates clicks again', run: async () => {
       calls = [];
@@ -463,72 +393,31 @@ test('destroy() unbinds everything, gives the host back untouched, and re-arms b
   ]);
 });
 
-// A host whose measured width TRACKS the inline width the static fit writes —
-// what a browser really does (`.gv-stage` is `inset:0` inside `.run-flow.gv-host`,
-// so view.readRect() returns the host's own box). The constant viewport above
-// cannot see the oscillation this pins.
-function mountLiveWidthHost(w = 800) {
-  const dom = trackDom(new JSDOM('<!doctype html><div class="run-flow-wrap"><div class="run-flow"></div></div>'));
-  const { window } = dom;
-  const host = window.document.querySelector('.run-flow');
-  const m = mountRunGraph(host, { mode: 'static', doc: window.document, raf: (fn) => { fn(); return 1; },
-    viewport: () => ({ left: 0, top: 0, width: parseFloat(host.style.width) || w, height: STATIC_HOST_H }) });
-  return { window, host, m };
-}
-
-test('the static fit is idempotent: it clears its own inline width BEFORE measuring', () => {
+test('a hidden host (0×0) is never fitted, and the first paint that sees a box re-fits it', () => {
   calls = [];
-  const { m, host } = mountLiveWidthHost();
-  m.update('run1', WIDE, decorFromState(RUN({ stepper: WIDE })));
-  const w1 = host.style.width;
-  assert.equal(w1, `${Math.ceil((2400 + NODE_W + 32) * 0.3 + 32)}px`, 'the wide fixture overflows the card, so the host is widened inline');
-  const t1 = xform(host.querySelector('.gv-world'));
-  m.fit();
-  assert.equal(host.style.width, w1, 'a second fit measures the CARD, not the width it just wrote');
-  assert.deepEqual(xform(host.querySelector('.gv-world')), t1, 'so the transform is stable too');
-  m.fit();
-  assert.equal(host.style.width, w1, 'and a third');
-});
-
-test('a hidden host (0×0) is never fitted — on EITHER host — and the first paint that sees a box re-fits it', () => {
-  calls = [];
-  // `display:none` (compact density, a closed detail screen) measures 0×0 in
-  // every engine; jsdom's injected viewport says the same.
-  const hidden = (mode) => {
+  const hidden = () => {
     const dom = trackDom(new JSDOM('<!doctype html><div class="run-flow-wrap"><div class="run-flow"></div></div>'));
     const { window } = dom;
     const wrap = window.document.querySelector('.run-flow-wrap');
     const host = window.document.querySelector('.run-flow');
     const box = { width: 0 };
-    const m = mountRunGraph(host, { mode, doc: window.document, raf: (fn) => { fn(); return 1; },
-      viewport: () => ({ left: 0, top: 0, width: box.width,
-        height: box.width ? (mode === 'static' ? STATIC_HOST_H : 520) : 0 }) });
+    const m = mountRunGraph(host, { mode: 'monitor', doc: window.document, raf: (fn) => { fn(); return 1; },
+      viewport: () => ({ left: 0, top: 0, width: box.width, height: box.width ? 520 : 0 }) });
     return { window, wrap, host, m, box };
   };
 
-  const mon = hidden('monitor');
+  const mon = hidden();
   mon.m.update('run1', MANIFEST, decorFromState(RUN()));
   assert.deepEqual(xform(mon.host.querySelector('.gv-world')), { x: 0, y: 0, z: 1 },
     "a 0-width monitor host keeps the view's identity transform: no fit ran");
   assert.equal(mon.wrap.style.getPropertyValue('--run-host-h'), '', 'and its height is not pinned to the 360px floor');
   mon.box.width = 800;
-  // NOT structural (same run, same node set) and the bag is new: only the
-  // zero→non-zero transition may re-fit here.
   mon.m.update('run1', MANIFEST, decorFromState(RUN()));
   assert.equal(mon.wrap.style.getPropertyValue('--run-host-h'), '360px', 'the reveal re-fits the host');
   assert.equal(zoomOf(mon.host.querySelector('.gv-world')), 1, 'and lays the graph out for the real box');
 
-  const stat = hidden('static');
-  stat.m.update('run1', WIDE, decorFromState(RUN({ stepper: WIDE })));
-  assert.deepEqual(xform(stat.host.querySelector('.gv-world')), { x: 0, y: 0, z: 1 }, 'the static fitter bails on 0×0 too');
-  assert.equal(stat.host.style.width, '', 'and writes no inline width off a 0-width measurement');
-  stat.box.width = 800;
-  stat.m.update('run1', WIDE, decorFromState(RUN({ stepper: WIDE })));
-  assert.equal(stat.host.style.width, `${Math.ceil((2400 + NODE_W + 32) * 0.3 + 32)}px`, 'the reveal fits the card');
 });
 
-// ── app.js: version arms ────────────────────────────────────────────────────
-// jsdom boot idiom copied from test/ui-subagent-cycle-split.test.mjs (`boot()`).
 async function bootApp() {
   const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
   const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' }));
@@ -544,8 +433,6 @@ async function bootApp() {
   await new Promise((r) => setTimeout(r, 0));
   return window;
 }
-// A v2 manifest WITH the v1 shim cells a real buildGraphManifest emits (P4–P7),
-// so the v1-only helpers (manifestSig, manifestFor) see what they see live.
 const WITH_SHIM = { ...MANIFEST, steps: [
   { kind: 'preflight', nodes: [{ id: 'preflight', label: 'Preflight', sub: 'checks' }] },
   { kind: 'agents', nodes: [{ id: 'n_a', key: 'planner', uiPhase: 'plan', label: 'Planner', color: 'violet' }] },
@@ -561,48 +448,39 @@ test('label helpers (incl. nodeLabelLookup/agentNodeIdSet) read the v2 graph; a 
       np.onState(r, { status: 'running', stepper: MANIFEST, active: [{ nodeId: 'n_a', executionId: 'x:n_a:1' }],
         steps: [{ key: 'x:n_a:1', executionId: 'x:n_a:1', nodeId: 'n_a', ordinal: 1, status: 'start', activeMs: 10, startedAt: '2026-08-26T10:00:00Z' }],
         endReached: false, result: null, warnings: [], wireDeliveries: {}, gate: null });
-      assert.equal(np.isGraphRun(r), true);
+      assert.equal(isGraphRun(r), true);
       assert.deepEqual(np.activeNodes(r).map((a) => a.nodeId), ['n_a']);
       assert.equal(np.statusPill(r).text, 'Planner');
       assert.equal(np.runDotClass(r), 'violet');
       const label = np.runStepLabel(r);
       assert.deepEqual([label.n, label.m, label.name], [0, 1, 'Planner'], 'n/m are DONE agent nodes over agent nodes');
-      // `active` reaches a run model ONLY through onState (app.js's single writer),
-      // which bumps the decor generation — activeNodes reads the memoised reducer
-      // output, so poking r.active directly would still show the last generation.
       np.onState(r, { status: 'running', stepper: MANIFEST,
         active: [{ nodeId: 'n_a', executionId: 'x:n_a:1' }, { nodeId: 'n_a2', executionId: 'x:n_a2:1' }],
         steps: [{ key: 'x:n_a:1', executionId: 'x:n_a:1', nodeId: 'n_a', ordinal: 1, status: 'start', activeMs: 10, startedAt: '2026-08-26T10:00:00Z' }] });
       assert.equal(np.statusPill(r).text, '2 agents running');
       assert.equal(np.rdStateCopy(r, 'Planner'), '', 'a working run adds nothing to the chip, which already names the agents');
-      // An error pause names its cause; any OTHER reason is the orchestrator's own
-      // free text (a usage-limit line); a reasonless pause is plain "Paused" unless the deployment is
-      // shared (then "Paused by <name>" / "by you": test/ui-attribution.test.mjs).
       assert.match(np.rdStateCopy({ ...r, status: 'paused', pauseReason: 'error', pauseDetail: 'claude exited with code 1: disk full' }, 'Planner'),
         /^Paused after an error: claude exited with code 1: disk full\. Fix the cause, then Resume/);
       assert.match(np.rdStateCopy({ ...r, status: 'paused', pauseReason: "You've hit your session limit · resets 6pm" }, 'Planner'),
         /^Paused: You've hit your session limit · resets 6pm\./);
+      assert.match(np.rdStateCopy({ ...r, status: 'paused', pauseReason: 'terminated' }, 'Planner'), /^Paused when worca was stopped\. Resume continues from here\./,
+        'a reason worca gave itself never shows its code');
       assert.match(np.rdStateCopy({ ...r, status: 'paused', pauseReason: null }, 'Planner'), /^Paused\. /);
       assert.match(np.rdStateCopy({ ...r, status: 'paused', pauseReason: null, lastAction: { kind: 'pause', by: 'ada@example.com' } }, 'Planner'), /^Paused\. /, 'no viewer yet: nobody named');
-      // A run whose manifest has not arrived yet: no active agent to name, and the
-      // v1 phaseKey switch that used to name a phase is gone.
       const bare = np.makeRun({ runId: 'r2', title: 't', projectDir: '/p', status: 'running' });
-      assert.equal(np.isGraphRun(bare), false);
+      assert.equal(isGraphRun(bare), false);
       assert.equal(np.statusPill(bare).text, 'Running');
       assert.equal(np.runDotClass(bare), 'peach');
     } },
-    { name: 'nodeLabelLookup and agentNodeIdSet read a v2 manifest\'s graph.nodes (labels; agent ids only)', run: async () => {
-      const window = await bootApp();
-      const np = window.__np;
-      const label = np.nodeLabelLookup(MANIFEST);
+    { name: 'nodeLabelLookup and agentNodeIdSet read a v2 manifest\'s graph.nodes (labels; agent ids only)', run: () => {
+      const label = nodeLabelLookup(MANIFEST);
       assert.equal(label('n_a'), 'Planner');
       assert.equal(label('n_end'), 'End');
       assert.equal(label('nope'), 'nope', 'unknown ids fall back to the id');
-      assert.deepEqual([...np.agentNodeIdSet(MANIFEST)], ['n_a'], 'flow nodes are never Agents-dropdown groups');
-      // v1 manifests keep today's shim-cell readers.
+      assert.deepEqual([...agentNodeIdSet(MANIFEST)], ['n_a'], 'flow nodes are never Agents-dropdown groups');
       const v1 = { version: 1, steps: [{ kind: 'agents', nodes: [{ id: 's0_0', uiPhase: 'plan', label: 'Plan' }] }], feedbacks: [] };
-      assert.equal(np.nodeLabelLookup(v1)('s0_0'), 'Plan');
-      assert.deepEqual([...np.agentNodeIdSet(v1)], ['s0_0']);
+      assert.equal(nodeLabelLookup(v1)('s0_0'), 'Plan');
+      assert.deepEqual([...agentNodeIdSet(v1)], ['s0_0']);
     } },
     { name: 'runDotClass on a v2 run uses the PULSING dot families only', run: async () => {
       const window = await bootApp();
@@ -622,11 +500,10 @@ test('isGraphRun is false for a REAL v1 stepper object, not just for a null one'
   const window = await bootApp();
   const np = window.__np;
   const v1 = np.makeRun({ runId: 'r9', title: 't', projectDir: '/p', status: 'running' });
-  assert.equal(np.isGraphRun(v1), false, 'a null stepper is not a graph run');
-  // A truthiness check (`!!r.stepper`) passes the null case and fails THIS one.
+  assert.equal(isGraphRun(v1), false, 'a null stepper is not a graph run');
   np.onState(v1, { status: 'running', stepper: { version: 1, steps: [{ kind: 'agents', nodes: [{ id: 's0_0', uiPhase: 'plan', label: 'Plan' }] }], feedbacks: [] } });
   assert.ok(v1.stepper, 'the v1 manifest was adopted');
-  assert.equal(np.isGraphRun(v1), false, 'stepper.version 1 is NOT a graph run');
+  assert.equal(isGraphRun(v1), false, 'stepper.version 1 is NOT a graph run');
   assert.equal(np.statusPill(v1).text, 'Running', 'and a frozen v1 run names no agent');
 });
 
@@ -637,9 +514,8 @@ test('activeNodes orders in-flight executions newest-first, by executionId-only 
   np.onState(r, { status: 'running', stepper: MANIFEST,
     steps: [
       { key: 'x:n_a:1', executionId: 'x:n_a:1', nodeId: 'n_a', ordinal: 1, status: 'start', activeMs: 10, startedAt: '2026-08-26T10:00:00Z' },
-      // a composite parent's slice: the parent x:n_end:1 has NO row of its own
       { key: 'x:n_end:1:p1t1', executionId: 'x:n_end:1:p1t1', nodeId: 'n_end', kind: 'task', parentExecutionId: 'x:n_end:1', ordinal: 1, status: 'start', activeMs: 10, startedAt: '2026-08-26T10:00:09Z' },
-      { key: 'preflight', phase: 'preflight', cycle: 0, status: 'done', startedAt: '2026-08-26T10:00:20Z' },   // no executionId: never a row
+      { key: 'preflight', phase: 'preflight', cycle: 0, status: 'done', startedAt: '2026-08-26T10:00:20Z' },
     ],
     active: [{ nodeId: 'n_a', executionId: 'x:n_a:1' }, { nodeId: 'n_end', executionId: 'x:n_end:1' }],
     endReached: false, warnings: [], wireDeliveries: {}, gate: null });
@@ -656,8 +532,6 @@ test('runDecorFor is memoised per state generation and per mode: ONE reducer pas
   assert.equal(d1.mode, 'static');
   assert.equal(d1.run, r);
   assert.equal(d1.runId, 'r6');
-  // Each mode gets its OWN shallow copy: the detail's paint must not flip the
-  // card's bag to mode 'monitor' (every mounted host holds the bag it was given).
   const dm = np.runDecorFor(r, 'monitor');
   assert.notEqual(dm, d1);
   assert.equal(dm.mode, 'monitor');
@@ -669,8 +543,6 @@ test('runDecorFor is memoised per state generation and per mode: ONE reducer pas
   assert.notEqual(d2, d1, 'a state event invalidates the bag');
   np.onSubagent(r, { id: 's1', transition: 'spawn', nodeId: 'n_a', stepKey: 'x:n_a:1', status: 'running' });
   assert.notEqual(np.runDecorFor(r, 'static'), d2, 'a subagent delta invalidates it too');
-  // finishRun is a generation too: isLive(r) reads _finished/status, and the
-  // memoised bag caches live:true (marching ants, pulsing leds).
   const d3 = np.runDecorFor(r, 'monitor');
   assert.equal(d3.live, true);
   np.finishRun(r, 'error');
@@ -680,7 +552,6 @@ test('runDecorFor is memoised per state generation and per mode: ONE reducer pas
   assert.deepEqual(d4.liveWireIds, [], 'nothing marches on a finished run');
 });
 
-// ── paintGraphFor + the three hosts ─────────────────────────────────────────
 function hostPair(doc) {
   const host = doc.createElement('div'); host.className = 'run-flow';
   const wrap = doc.createElement('div'); wrap.className = 'run-flow-wrap'; wrap.appendChild(host);
@@ -704,9 +575,6 @@ test('paintGraphFor routes by stepper.version, mounts the v2 renderer once per h
   np.paintGraphFor(host, r.stepper, np.runDecorFor(r, 'monitor'), []);
   assert.equal(host.querySelector('.gv-world'), world, 'a repaint reuses the mount');
   assert.ok(host.querySelector('[data-node-id="n_a"]').classList.contains('is-active'), 'and applies the new bag');
-  // A v1 manifest in a FRESH host: the INERT frozen chip strip, never the graph.
-  // `decor` is null on every v1 call site, so the strip takes the ledger rows as
-  // paintGraphFor's 4th argument instead.
   const host2 = hostPair(doc);
   const v1 = np.makeRun({ runId: 'r2', title: 't', projectDir: '/p', status: 'running' });
   np.onState(v1, { status: 'running', stepper: V1_STEPPER });
@@ -715,7 +583,6 @@ test('paintGraphFor routes by stepper.version, mounts the v2 renderer once per h
   const strip = host2.querySelector('.run-strip');
   assert.ok(strip, 'the frozen chip strip painted');
   assert.equal(strip.querySelector('.rchip[data-id="s0_0"]').textContent, 'Plan \u00b7 1s');
-  // No stepper at all: the host is emptied, never left holding a stale paint.
   const host3 = hostPair(doc);
   np.paintGraphFor(host3, null, null, []);
   assert.equal(host3.children.length, 0);
@@ -742,7 +609,6 @@ test('the run page mounts the graph and it survives a shim-signature change', as
   const np = window.__np;
   const r = np.upsertRun({ runId: 'r1', title: 't', projectDir: '/p', status: 'running', kind: 'run', startedAt: '10:00:00', pendingQuestion: null });
   np.onState(r, { status: 'running', stepper: WITH_SHIM, active: [], steps: [] });
-  // The graph lives on Details › Workflow (the list's compact rows carry none).
   window.location.hash = 'running/r1/details/workflow';
   window.dispatchEvent(new window.Event('hashchange'));
   await new Promise((res) => setTimeout(res, 0));
@@ -751,7 +617,6 @@ test('the run page mounts the graph and it survives a shim-signature change', as
   const stage = host.querySelector('.gv-stage');
   assert.ok(stage, 'the v2 renderer mounted the graph on the run page');
   assert.equal(host.querySelector('.col'), null);
-  // A later manifest whose v1 SHIM signature differs must not disturb the mount.
   const shim2 = { ...WITH_SHIM, steps: [...WITH_SHIM.steps.slice(0, 2),
     { kind: 'agents', nodes: [{ id: 'n_x', key: 'reviewer', uiPhase: 'review', label: 'Reviewer' }] }, ...WITH_SHIM.steps.slice(2)] };
   np.onState(r, { status: 'running', stepper: shim2, active: [], steps: [] });
@@ -759,9 +624,9 @@ test('the run page mounts the graph and it survives a shim-signature change', as
   window.location.hash = '';
 });
 
-test('openRunArtifact reads the End chip through the by-id route on Running and the keyed routes on History, titling the viewer with the file name', async () => {
+test('openRunArtifact reads the End chip by the pipeline id for a going run and for a saved project or workspace run, titling the viewer with the file name', async () => {
   await checkRows([
-    { name: 'openRunArtifact reads the End chip through the by-id route on Running and the keyed routes on History', run: async () => {
+    { name: 'openRunArtifact reads the End chip by the pipeline id, whichever page or store the run is in', run: async () => {
       const window = await bootApp();
       const np = window.__np;
       const urls = [];
@@ -770,27 +635,20 @@ test('openRunArtifact reads the End chip through the by-id route on Running and 
       r.pipelineId = 'abcd1234';
       await np.openRunArtifact({ run: r, runId: 'r1' }, '/tmp/p/plan.md');
       await np.openRunArtifact({ run: { id: 'p1' }, runId: 'p1', record: { projectKey: 'proj-alpha-00000001' } }, '/tmp/p/plan.md');
-      await np.openRunArtifact({ run: { id: 'p1' }, runId: 'p1', record: { projectKey: 'workspaces/wks-a-00000001', target: 'workspace' } }, '/tmp/p/plan.md');
-      // A path with no row behind it carries no size: the popup sizes it with a HEAD on the same family's download
-      // form before it pulls the text.
+      await np.openRunArtifact({ run: { id: 'w1' }, runId: 'w1', record: { projectKey: 'workspaces/wks-a-00000001', target: 'workspace' } }, '/tmp/p/plan.md');
       assert.deepEqual(urls, [
         '/api/runs/abcd1234/artifact-raw/tmp/p/plan.md?download=1',
         '/api/runs/abcd1234/artifact?rel=%2Ftmp%2Fp%2Fplan.md',
-        '/api/history/proj-alpha-00000001/p1/artifact-raw/tmp/p/plan.md?download=1',
-        '/api/history/proj-alpha-00000001/p1/artifact?rel=%2Ftmp%2Fp%2Fplan.md',
-        '/api/workspaces/wks-a-00000001/runs/p1/artifact-raw/tmp/p/plan.md?download=1',
-        '/api/workspaces/wks-a-00000001/runs/p1/artifact?rel=%2Ftmp%2Fp%2Fplan.md',
+        '/api/runs/p1/artifact-raw/tmp/p/plan.md?download=1',
+        '/api/runs/p1/artifact?rel=%2Ftmp%2Fp%2Fplan.md',
+        '/api/runs/w1/artifact-raw/tmp/p/plan.md?download=1',
+        '/api/runs/w1/artifact?rel=%2Ftmp%2Fp%2Fplan.md',
       ]);
       assert.equal(window.document.querySelector('.apv .apv-title').textContent, 'plan.md', 'the payload lands in the popup viewer');
       assert.equal(window.document.querySelectorAll('.apv').length, 1, 'one popup: each open replaced the last');
       assert.equal(window.document.querySelector('#viewer-card').classList.contains('hidden'), true, '#viewer-card is for plain-text notices only');
     } },
     { name: 'openRunArtifact titles the raw viewer with the file, never the absolute run path', run: async () => {
-      // The text branch titles the viewer with the server's run-relative `rel`; the raw
-      // branch used the caller's `rel` verbatim, and a `.log-artifact` click carries the
-      // artifact event's ABSOLUTE path — so the same file opened from a log line was
-      // titled with the user's home directory while the Artifacts tab titled it
-      // `Artifact: deck.html`.
       const window = await bootApp();
       const np = window.__np;
       const r = np.makeRun({ runId: 'r1', title: 't', projectDir: '/p', status: 'running' });
@@ -798,7 +656,6 @@ test('openRunArtifact reads the End chip through the by-id route on Running and 
       await np.openRunArtifact({ run: r, runId: 'r1' }, '/Users/me/.worca-cc/runs/proj-00000001/run1/deck/deck.html');
       assert.equal(window.document.querySelector('.apv .apv-title').textContent, 'deck.html');
       assert.equal(window.document.querySelector('.apv .apv-title').title, 'deck.html', 'not even the tooltip carries the home directory');
-      // An already-relative rel keeps its shape in the tooltip; the heading is the file name.
       await np.openRunArtifact({ run: r, runId: 'r1' }, 'deck/deck.html');
       assert.equal(window.document.querySelector('.apv .apv-title').textContent, 'deck.html');
       assert.equal(window.document.querySelector('.apv .apv-title').title, 'deck/deck.html');
@@ -817,20 +674,15 @@ test('applyRunLogFilter assigns onto r.logFilter and repaints; focusLogExecution
   assert.equal(r.logFilter.source, '', 'the other axes are untouched');
   np.focusLogExecution({ run: r, runId: 'r1' }, 'x:n_a:2', 'n_a');
   assert.equal(r.logFilter.execution, 'x:n_a:2');
-  // The History arm never dereferences a null histDetailState (nothing is open).
   np.focusLogExecution({ run: { id: 'p1' }, runId: 'p1', record: { projectKey: 'k' } }, 'x:n_a:1', 'n_a');
-  // Open this run's detail: a footer-row click must land on a VISIBLE Logs tab.
-  // The graph is built when Details › Workflow first opens; then back to the glance.
   window.location.hash = 'running/r1/details/workflow';
   window.dispatchEvent(new window.Event('hashchange'));
   await new Promise((res) => setTimeout(res, 0));
-  const screen = window.document.querySelector('#run-detail').firstElementChild;   // the cloned #run-detail-tpl screen
+  const screen = window.document.querySelector('#run-detail').firstElementChild;
   assert.ok(screen.querySelector('.rd-graph .run-flow .gv-world'), 'the detail host mounted the graph');
   window.location.hash = 'running/r1';
   window.dispatchEvent(new window.Event('hashchange'));
   await new Promise((res) => setTimeout(res, 0));
-  // The Live log is the detail's FIRST tab (C1): park the screen on Overview so
-  // the activation is observable.
   np.detailTabsOf(screen).activate('overview');
   const sec = screen.querySelector('.rd-sec[data-sec="logs"]');
   assert.equal(sec.hidden, true, 'the Logs tab is hidden behind Overview');
@@ -872,35 +724,29 @@ test('a card click on the Workflow tab opens its log in the drawer under the gra
   assert.equal(card.getAttribute('aria-current'), 'true', 'the card it shows is marked');
   assert.equal(r.logFilter.node, '', 'the Logs tab filter is untouched');
   assert.equal(r.logFilter.execution, '');
-  // A streamed line for the target appears; one for another node does not.
   np.onLog(r, { source: 'planner', level: 'info', text: 'plan written', nodeId: 'n_a', executionId: 'x:n_a:1', ts: Date.now() });
   np.onLog(r, { source: 'other', level: 'info', text: 'still unrelated', nodeId: 'n_end', executionId: 'x:n_end:1', ts: Date.now() });
   assert.equal(shown().length, 2);
   assert.match(shown()[1], /plan written/);
-  // Another target retargets the same drawer.
   np.openStepLog(screen.querySelector('.rd-graph .run-flow'), { run: r, runId: 'r1' }, 'x:n_end:1', 'n_end');
   assert.equal(drawer.querySelector('.wf-log-title').textContent, 'End');
   assert.deepEqual(shown().map((t) => /unrelated/.test(t)), [true, true]);
   assert.equal(card.hasAttribute('aria-current'), false, 'the mark moved off the first card');
-  // Switching tabs and back keeps the drawer on its target.
   np.detailTabsOf(screen).activate('overview');
   np.detailTabsOf(screen).activate('workflow');
   const again = screen.querySelector('.rd-sec[data-sec="workflow"] .wf-log-drawer');
   assert.equal(again.hidden, false);
   assert.equal(again.querySelector('.wf-log-title').textContent, 'End');
-  // Open in Logs: the old path, narrowing the Logs tab to the drawer's target.
   again.querySelector('.wf-log-full').click();
   assert.equal(screen.querySelector('.rd-tab[data-sec="logs"]').classList.contains('active'), true);
   assert.equal(r.logFilter.node, 'n_end');
   assert.equal(r.logFilter.execution, 'x:n_end:1');
-  // Esc inside the drawer closes it, and only it: the detail screen stays open.
   np.detailTabsOf(screen).activate('workflow');
   let last = screen.querySelector('.rd-sec[data-sec="workflow"] .wf-log-drawer');
   last.querySelector('.wf-log-body').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   assert.equal(last.hidden, true);
   assert.equal(screen.dataset.mode, 'details', 'the page-level Escape did not also leave the detail');
   assert.match(window.location.hash, /^#running\/r1\/details/);
-  // × closes and clears the target.
   np.openStepLog(screen.querySelector('.rd-graph .run-flow'), { run: r, runId: 'r1' }, 'x:n_a:1', 'n_a');
   last = screen.querySelector('.rd-sec[data-sec="workflow"] .wf-log-drawer');
   assert.equal(last.hidden, false);
@@ -911,9 +757,6 @@ test('a card click on the Workflow tab opens its log in the drawer under the gra
   window.location.hash = '';
 });
 
-// ── banner / progress / gate copy / History header + Overview ────────────────
-/** Run page restyle run 07: the run's warnings and scope notices are the Progress card's row that needs you (cases 16
- *  and 17): open the run's page and read its row. */
 async function needRowOf(window, runId) {
   window.location.hash = `running/${runId}`;
   window.dispatchEvent(new window.Event('hashchange'));
@@ -934,7 +777,7 @@ test('a v2 run page: progress reads numerically, .rd-step names what runs (no st
       assert.deepEqual((({ n, m }) => [n, m])(np.runStepLabel(r)), [1, 1]);
       assert.equal(np.paintRunWarnings, undefined, 'the banner painter is gone: the row says the warnings');
       assert.equal(np.progressText(r), 'Finished', 'the P5 line supersedes the "n/m done" counter (spec 2026-10-14 P12)');
-      assert.equal(np.histCountsLine({ ...r, stepper: MANIFEST }), '1 execution · 2 loop deliveries');
+      assert.equal(histCountsLine({ ...r, stepper: MANIFEST }), '1 execution · 2 loop deliveries');
       const v1 = np.makeRun({ runId: 'r2', title: 't', projectDir: '/p', status: 'running' });
       assert.equal(np.progressText(v1), '', 'v1 runs have no progress line');
     } },
@@ -947,7 +790,6 @@ test('a v2 run page: progress reads numerically, .rd-step names what runs (no st
       const row = await needRowOf(window, 'r1');
       assert.deepEqual(needWords(row), ['warnings', DROP, ''], 'one warning, said once: no "+1 more"');
       assert.equal(row.querySelector('[data-act="details"]'), null, 'nothing more to open');
-      // The scheduler's own list, as it writes it at quiescence (scheduler.mjs): the line, then the dead ends.
       const QUIET = 'finished at quiescence: End not reached';
       const DEAD = 'dead-ended output: n_a.extra: fired with no wire';
       const q = np.upsertRun({ runId: 'r2', title: 't', projectDir: '/p', status: 'done', kind: 'run', startedAt: '10:00:00', pendingQuestion: null });
@@ -968,7 +810,6 @@ test('a v2 run page: progress reads numerically, .rd-step names what runs (no st
       np.onState(r, { status: 'running', stepper: MANIFEST, active: [], warnings: [DROP, LEGACY], steps: [], scopeNotices: notices });
       const row = await needRowOf(window, 'r1');
       assert.deepEqual(needWords(row), ['warnings', DROP, ''], 'the legacy line is no warning: only the real one, said once');
-      // A run with no warning but the legacy line: the one scope case, the notices and that line folded into one count.
       const q = np.upsertRun({ runId: 'r2', title: 't', projectDir: '/p', status: 'running', kind: 'run', startedAt: '10:00:00', pendingQuestion: null });
       np.onState(q, { status: 'running', stepper: MANIFEST, active: [], warnings: [LEGACY], steps: [], scopeNotices: notices });
       const srow = await needRowOf(window, 'r2');
@@ -1027,15 +868,13 @@ test('History: the header meta carries the End chip; the Overview draws no quies
   assert.equal(link.title, '/tmp/p/plan.md');
   link.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
   await new Promise((res) => setTimeout(res, 0));
-  assert.deepEqual(urls, ['/api/history/proj-alpha-00000001/p1/artifact-raw/tmp/p/plan.md?download=1',
-    '/api/history/proj-alpha-00000001/p1/artifact?rel=%2Ftmp%2Fp%2Fplan.md'], 'the keyed routes, through historyRunUrl (a HEAD sizes the file first)');
+  assert.deepEqual(urls, ['/api/runs/p1/artifact-raw/tmp/p/plan.md?download=1',
+    '/api/runs/p1/artifact?rel=%2Ftmp%2Fp%2Fplan.md'], 'by the run id (a HEAD sizes the file first)');
   np.paintHdHeaderMeta(screen, record, { state: { ...base, endReached: true, result: { type: 'void' } } });
   assert.equal(screen.querySelector('.hd-meta .hd-result').textContent, 'completed');
   np.paintHdHeaderMeta(screen, record, { state: { ...base, endReached: false, result: { type: 'md', path: '/tmp/p/plan.md' } } });
   assert.equal(screen.querySelector('.hd-meta .hd-result'), null, 'no chip until End binds — a recorded result on a quiescent run is not one');
   assert.equal(screen.querySelector('.hd-meta .hd-model'), null, 'D5: History never shows model/effort');
-  // Overview: the stat cards are gone (time and cost are the card's tiles), and so is the quiescence note: run page
-  // restyle run 07 says that warning in the row that needs you (test/ui-run-overview-page.test.mjs, "saved, quiescent").
   const sec = doc.createElement('div');
   const done = [{ key: 'x:n_a:1', executionId: 'x:n_a:1', nodeId: 'n_a', ordinal: 1, cycle: 1, status: 'done', activeMs: 1000 }];
   np.buildHdOverview(sec, record, { state: { ...base, endReached: false, wireDeliveries: { w1: 2 }, steps: done }, results: null });
@@ -1043,13 +882,6 @@ test('History: the header meta carries the End chip; the Overview draws no quies
   assert.equal(sec.querySelector('.hd-ov-note, .run-warn'), null, 'no note of its own');
 });
 
-// -------------------------------------------------------------------- MAJ-20
-// setFooter used to `.remove()` every .xfoot and rebuild it, so the run
-// monitor's ONE interactive footer control was destroyed on every decor
-// generation (r._decorSeq bumps on each `state`/`subagent` event). A keyboard
-// user's focus landed on <body>, and a pointerdown→pointerup straddling a
-// repaint produced no click. A dataset.sig diff cannot fix the EXPANDED node —
-// its exec rows carry a live `dur` — so the fix is element reuse.
 test('MAJ-20: a repaint with an equal-but-new decor bag reuses the footer elements and keeps focus', () => {
   const { view, host, window } = mountView();
   const st = RUN({
@@ -1062,7 +894,7 @@ test('MAJ-20: a repaint with an equal-but-new decor bag reuses the footer elemen
   const toggle1 = card.querySelector('.xtoggle');
   toggle1.focus();
   assert.equal(window.document.activeElement, toggle1, 'precondition: the toggle has focus');
-  applyDecor(view, decorFromState(st, { live: true, now: 0 }));          // a NEW bag, equal contents
+  applyDecor(view, decorFromState(st, { live: true, now: 0 }));
   assert.equal(card.querySelector('.xfoot'), foot1, '.xfoot identity preserved');
   assert.equal(card.querySelector('.xtoggle'), toggle1, '.xtoggle identity preserved');
   assert.equal(window.document.activeElement, toggle1, 'focus stayed on the toggle');
@@ -1086,7 +918,6 @@ test('MAJ-20: an expanded node keeps its rows across a repaint, updates their te
       const toggle1 = card.querySelector('.xtoggle');
       toggle1.focus();
       const right0 = rows1[1].querySelector('.xr').textContent;
-      // the SAME executions, one second later: only the live duration moved
       const later = { ...base, steps: [base.steps[0], { ...base.steps[1], activeMs: 9000 }] };
       applyDecor(view, { ...decorFromState(RUN(later), { live: false }), expanded: 'n_a' });
       const rows2 = [...card.querySelectorAll('.xrow')];
@@ -1111,7 +942,6 @@ test('MAJ-20: an expanded node keeps its rows across a repaint, updates their te
       assert.equal(rows[0], row1, 'the first row was reused, not rebuilt');
       assert.deepEqual(rows.map((r) => r.dataset.executionId), ['x:n_a:1', 'x:n_a:2'], 'appended in order');
       assert.deepEqual([...card.querySelectorAll('.xfoot > *')].map((n) => n.className.split(' ')[0]), ['xtoggle', 'xrow', 'xrow']);
-      // collapse: the rows go, the toggle stays the same element
       const toggle = card.querySelector('.xtoggle');
       applyDecor(view, { ...decorFromState(RUN(two), { live: false }), expanded: null });
       assert.equal(card.querySelectorAll('.xrow').length, 0);
@@ -1121,12 +951,6 @@ test('MAJ-20: an expanded node keeps its rows across a repaint, updates their te
   ]);
 });
 
-// buildLogLine stamps `data-kind` on a `.log-artifact` anchor, but the delegated
-// click handler passed only the path — so openRunArtifact fell through to the
-// extension table. For an artifact with NO extension, viewerKindFor's kind-based
-// fallback (plan/review -> markdown, result -> diff) could never fire from a log
-// line, and the same file rendered as plain text there while the Artifacts tab,
-// which does pass the kind, rendered it correctly.
 test('a log-line artifact click carries its kind, so an extension-less plan renders as markdown', async () => {
   const window = await bootApp();
   const np = window.__np;
@@ -1136,28 +960,21 @@ test('a log-line artifact click carries its kind, so an extension-less plan rend
   const r = np.makeRun({ runId: 'r1', title: 't', projectDir: '/p', status: 'running' });
   r.pipelineId = 'abcd1234';
   await np.openRunArtifact({ run: r, runId: 'r1' }, 'PLAN', 'plan');
-  // renderArtifact stamps the RESOLVED view as a `kind-*` class; that is the
-  // property under test. (Whether the markdown then renders to HTML depends on the
-  // injected marked/DOMPurify seam, which is a different test's subject.)
   const host = window.document.querySelector('.artifact-view');
   assert.ok(host, 'a typed viewer mounted');
   assert.ok(host.classList.contains('kind-markdown'),
     `resolved as markdown, not text: ${[...host.classList].join(' ')}`);
 
-  // ...and with no kind to go on, the extension table still decides, as before.
   await np.openRunArtifact({ run: r, runId: 'r1' }, 'PLAN');
   const bare = window.document.querySelector('.artifact-view');
   assert.ok(bare.classList.contains('kind-text'), [...bare.classList].join(' '));
 });
 
-// ── the focus host (the glance's Live view) ───────────────────────────────────
 import { focusNodeIds } from '../ui/public/graph/run-hosts.mjs';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
-// Four agents in a row, 300px apart: far wider than a 600px panel at 1×.
 const LINE = {
   version: 2, template: { id: 'wf_line', name: 'Line' },
   graph: {
@@ -1172,18 +989,18 @@ const running = (...ids) => ({
   active: ids.map((id) => ({ nodeId: id, executionId: `x:${id}:1` })),
 });
 
-function mountFocus(w = 600, h = 400) {
+function mountLine(w = 600, h = 400) {
   const dom = trackDom(new JSDOM('<!doctype html><div class="run-flow-wrap"><div class="run-flow"></div></div>'));
   const { window } = dom;
   const wrap = window.document.querySelector('.run-flow-wrap');
   const host = window.document.querySelector('.run-flow');
-  const m = mountRunGraph(host, { mode: 'focus', doc: window.document, raf: (fn) => { fn(); return 1; },
+  const m = mountRunGraph(host, { mode: 'monitor', doc: window.document, raf: (fn) => { fn(); return 1; },
     viewport: () => ({ left: 0, top: 0, width: w, height: h }) });
   return { window, wrap, host, m };
 }
 
 test('view.bounds(pad, ids) measures only the named nodes', () => {
-  const { m } = mountFocus();
+  const { m } = mountLine();
   m.update('run1', LINE, decorFromState(lineRun()));
   const all = m.view.bounds(0);
   const one = m.view.bounds(0, ['n_c']);
@@ -1208,9 +1025,6 @@ test('focusNodeIds: running steps first, then a paused or stopped step, then the
   assert.deepEqual(focusNodeIds(between), [], 'nothing to follow yet → the whole graph');
 });
 
-// The label row above a run card names the model the step RAN with: the manifest cell's
-// `model` (the run's resolved pick — project node selection > team default > authored),
-// never the template's authored `config.model`, and through the catalog label like the composer.
 test('a run card labels the run-resolved model (manifest cell), mapped through the catalog, with the full name as a tooltip', () => {
   const CATALOG = { 'claude-opus-5-5': 'Opus 5.5', 'example-stable': 'example-stable-max' };
   const ran = { ...MANIFEST, graph: { ...MANIFEST.graph, nodes: [
@@ -1223,19 +1037,16 @@ test('a run card labels the run-resolved model (manifest cell), mapped through t
   assert.equal(lm.textContent, 'Opus 5.5', 'the resolved model, not the authored example-stable');
   assert.equal(lm.title, 'Opus 5.5', 'an ellipsised model keeps its full name as a tooltip');
 
-  // A manifest cell with no resolved model falls back to the authored config, still through the catalog.
   const authored = { ...ran, graph: { ...ran.graph, nodes: [{ ...ran.graph.nodes[0], model: '' }, ran.graph.nodes[1]] } };
   const h2 = mountHost('monitor', 800, { modelLabel: (id) => CATALOG[id] || id });
   h2.m.update('run2', authored, decorFromState(RUN({ stepper: authored })));
   assert.equal(h2.host.querySelector('[data-node-id="n_a"] .nlabel .lm').textContent, 'example-stable-max');
 
-  // No catalog handed in: the raw resolved id.
   const h3 = mountHost('monitor');
   h3.m.update('run3', ran, decorFromState(RUN({ stepper: ran })));
   assert.equal(h3.host.querySelector('[data-node-id="n_a"] .nlabel .lm').textContent, 'claude-opus-5-5');
 });
 
-// ── Chat P3: the `card` host (the chat run card's graph well) ───────────────
 import { CARD_ZOOM, CARD_ZOOM_NARROW, CARD_ZOOM_MIN, CARD_MIN_H, CARD_MAX_H, CARD_PAD, CARD_FOLLOW_IDLE_MS, FOCUS_PAD } from '../ui/public/graph/run-hosts.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
@@ -1271,7 +1082,7 @@ test('card host: the Workflows rendering in a chat-card well — width-led zoom 
     } },
     { name: '#959: a graph that fits above the 0.3 floor is drawn whole — fitted, centred, no node past the well', run: async () => {
       calls = [];
-      const { m, host } = mountHost('card', 400);          // LINE: 400 / b.w ≈ 0.34, above the floor
+      const { m, host } = mountHost('card', 400);
       m.update('run1', LINE, decorFromState(lineRun(running('n_c'))));
       const t = xform(host.querySelector('.gv-world'));
       const b = m.view.bounds(CARD_PAD);
@@ -1334,7 +1145,6 @@ test('card host: a plain wheel stays the chat\'s scroll, shift/horizontal wheel 
   const f = m.view.bounds(FOCUS_PAD, ['n_d']);
   const b = m.view.bounds(CARD_PAD);
   near(xform(world()).x, Math.max(150 - (b.x * CARD_ZOOM_MIN + b.w * CARD_ZOOM_MIN), 75 - (f.x + f.w / 2) * CARD_ZOOM_MIN), 'follows n_d again, clamped at the end');
-  // a drag pan pauses the follow too (the nav's onTransform stamps it)
   stage.dispatchEvent(new window.PointerEvent('pointerdown', { pointerId: 1, button: 0, clientX: 100, clientY: 40, bubbles: true }));
   window.document.dispatchEvent(new window.PointerEvent('pointermove', { pointerId: 1, buttons: 1, clientX: 160, clientY: 40, bubbles: true }));
   window.document.dispatchEvent(new window.PointerEvent('pointerup', { pointerId: 1, clientX: 160, clientY: 40, bubbles: true }));
@@ -1351,23 +1161,23 @@ test('card host: a move seen while the user was looking around is followed once 
   const world = () => host.querySelector('.gv-world');
   m.update('run1', LINE, decorFromState(lineRun(running('n_a'))));
   const pan = new window.WheelEvent('wheel', { deltaY: 300, shiftKey: true, bubbles: true, cancelable: true });
-  m.view.stage.dispatchEvent(pan);                         // the user pans away
+  m.view.stage.dispatchEvent(pan);
   const looked = xform(world()).x;
   clock.t += 1000;
   const bagC = decorFromState(lineRun(running('n_c')));
-  m.update('run1', LINE, bagC);                           // the run moves on inside the idle window
+  m.update('run1', LINE, bagC);
   near(xform(world()).x, looked, 'no follow while the user is looking');
   clock.t += CARD_FOLLOW_IDLE_MS;
-  m.update('run1', LINE, bagC);                           // the SAME bag: nothing moved since
+  m.update('run1', LINE, bagC);
   const f = m.view.bounds(FOCUS_PAD, ['n_c']);
   near(xform(world()).x, 75 - (f.x + f.w / 2) * CARD_ZOOM_MIN, 'the camera catches up with n_c');
   clock.t += 1000;
   m.update('run1', LINE, bagC);
   near(xform(world()).x, 75 - (f.x + f.w / 2) * CARD_ZOOM_MIN, 'and then holds (the pending follow was spent)');
-  m.view.stage.dispatchEvent(new window.WheelEvent('wheel', { deltaY: -200, shiftKey: true, bubbles: true, cancelable: true }));   // the user looks around again
+  m.view.stage.dispatchEvent(new window.WheelEvent('wheel', { deltaY: -200, shiftKey: true, bubbles: true, cancelable: true }));
   const again = xform(world()).x;
   clock.t += CARD_FOLLOW_IDLE_MS + 1000;
-  m.update('run1', LINE, bagC);                           // nothing moved since
+  m.update('run1', LINE, bagC);
   near(xform(world()).x, again, 'nothing pending: the camera stays where the user left it');
 });
 
@@ -1387,7 +1197,7 @@ test('card host: the gate pip reports out, and destroy() gives the wrap back (cl
 
 test('card host: a user pan never takes the graph out of the well, and a graph that fits stays centred', () => {
   calls = [];
-  const { m, host, window } = mountHost('card', 150);      // #959: LINE overflows a 150px well at the floor
+  const { m, host, window } = mountHost('card', 150);
   m.update('run1', LINE, decorFromState(lineRun(running('n_a'))));
   const stage = m.view.stage;
   const b = m.view.bounds(CARD_PAD);
@@ -1453,7 +1263,7 @@ test('card host: the footer strips are no tab stops either — the card binds no
   const stops = () => [...host.querySelectorAll('button, a[href], [tabindex]')].filter((n) => n.getAttribute('tabindex') !== '-1');
   assert.ok(host.querySelector('.xtoggle'), 'the run has a footer strip');
   assert.deepEqual(stops(), []);
-  m.repaint();                                     // a repaint (the card's relayout, a mode change) rebuilds the footers
+  m.repaint();
   assert.deepEqual(stops(), []);
 });
 
@@ -1470,10 +1280,8 @@ test('card host: a ⌘/ctrl+wheel zoom (the nav) keeps a graph that fits centred
     near(t.x, (r.width - b.w * t.z) / 2 - b.x * t.z, `${msg}: x centred`);
     near(t.y, (r.height - b.h * t.z) / 2 - b.y * t.z, `${msg}: y centred`);
   };
-  // zoomAbout keeps the pointer's point fixed: about a corner both axes leave the centre ...
   m.view.stage.dispatchEvent(new window.WheelEvent('wheel', { deltaY: 400, ctrlKey: true, clientX: 650, clientY: 20, bubbles: true, cancelable: true }));
   centred('about the top-right corner');
-  // ... about the middle of the right edge only x does
   m.view.stage.dispatchEvent(new window.WheelEvent('wheel', { deltaY: 400, ctrlKey: true, clientX: 650, clientY: m.view.readRect().height / 2, bubbles: true, cancelable: true }));
   centred('about the right edge');
 });
@@ -1485,7 +1293,7 @@ test('card host: a node\'s footer toggle (its second execution) is no tab stop e
   m.update('run1', MANIFEST, decorFromState(RUN({ steps: [
     { key: 'x:n_a:1', executionId: 'x:n_a:1', nodeId: 'n_a', ordinal: 1, kind: 'cycle', status: 'done', activeMs: 1000, costUsd: 0.1, trigger: { wireIds: [], freshPorts: ['task'] } },
     { key: 'x:n_a:2', executionId: 'x:n_a:2', nodeId: 'n_a', ordinal: 2, kind: 'cycle', status: 'start', activeMs: 0, costUsd: 0, trigger: { wireIds: ['w1'], freshPorts: [] } }],
-  active: [{ nodeId: 'n_a', executionId: 'x:n_a:2' }] })));                 // a second cycle: a non-structural update
+  active: [{ nodeId: 'n_a', executionId: 'x:n_a:2' }] })));
   const toggle = host.querySelector('.xtoggle');
   assert.ok(toggle, 'precondition: the footer strip is painted');
   assert.equal(toggle.getAttribute('tabindex'), '-1');
@@ -1520,11 +1328,165 @@ test('a `fill` monitor host (the chat run card\'s Expand overlay) fits into its 
   near(t.y, want.y, 'y: centred in the whole box');
   assert.equal(wrap.style.getPropertyValue('--run-host-h'), '', 'the overlay owns its height');
   assert.ok(wrap.querySelector(':scope > .gv-nav'), 'the zoom cluster is the run monitor\'s');
-  // The plain monitor host clamps the same box at DETAIL_MAX_H: a different, smaller fit.
   const mon = mountHost('monitor', 1000, { viewport: () => ({ left: 0, top: 0, width: 1000, height: H }) });
   mon.m.update('run1', TALLER, decorFromState(RUN({ stepper: TALLER })));
   assert.equal(mon.wrap.style.getPropertyValue('--run-host-h'), `${DETAIL_MAX_H}px`);
   assert.ok(zoomOf(mon.host.querySelector('.gv-world')) < t.z, 'precondition: the clamp would shrink it');
   m.destroy();
   mon.m.destroy();
+});
+
+import { createAgentsTab, LIVE_AGENTS, SAVED_AGENTS } from '../ui/public/run-page/agents-tab.mjs';
+import { createLiveLog } from '../ui/public/run-page/live-log.mjs';
+import { createRunPages } from '../ui/public/run-page/page-adapter.mjs';
+import { createSessionsTab } from '../ui/public/run-page/sessions-tab.mjs';
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const emptyDoc = (html = '') => trackDom(new JSDOM(`<!doctype html><body>${html}</body>`, { url: 'http://localhost:4317/' })).window.document;
+
+test('the Agents tab: a saved run counts the sub-agents of a card, a live one names its cycle and asks for live figures', () => {
+  const doc = emptyDoc('<section></section>');
+  const sec = doc.querySelector('section');
+  const asked = [];
+  const render = createAgentsTab({ stepModelByNode: () => ({}), stepModelPillHtml: () => '', paintTelemetry: (host, id, opts) => asked.push([id, opts.live]) });
+  const model = { stepper: MANIFEST, telemetryId: 'p1', runEngine: 'claude',
+    steps: [{ nodeId: 'n_a', cycle: 2, status: 'start' }],
+    subAgents: [{ id: 's1', nodeId: 'n_a', cycle: 2, label: 'look around', status: 'running' }] };
+  render(sec, model, SAVED_AGENTS);
+  assert.equal(sec.querySelector('.hd-ag-meta').textContent, '1 sub-agent');
+  render(sec, model, LIVE_AGENTS);
+  assert.equal(sec.querySelector('.rd-ag-meta').textContent, 'cycle 2');
+  assert.deepEqual(asked, [['p1', false], ['p1', true]]);
+});
+
+test('the Sessions tab: a step\'s log button follows the page\'s Logs tab, and a rebuilt tab answers a click once', async () => {
+  const doc = emptyDoc('<section></section>');
+  const turn = { turnId: 't:s1:1', executionId: 'x:n_a:1', nodeId: 'n_a', attempt: 1, memberAgentId: 'T1', startedAt: '2026-10-28T10:42:01.000Z', durationMs: 1000, tokens: {}, memberUsd: 1, hostOverheadUsd: 0, costSource: 'harness', verdict: 'none' };
+  const session = { sid: 's1', label: 'Build', mode: 'subagents', engine: 'claude', status: 'closed', turns: 1, turnRows: [turn], history: [], reconcile: { ok: true, mismatches: [] } };
+  const before = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ sessions: [session] }) });
+  try {
+    const opened = [];
+    const tab = createSessionsTab({ openLog: (ctx, executionId, nodeId) => opened.push([executionId, nodeId]), openDetailsTab: () => {}, isLive: () => true, isOver: () => false,
+      traysOf: () => null, liveCtx: (run) => ({ run }), currentRecord: (rec) => rec });
+    const saved = async (id, artifacts) => {
+      const sec = doc.body.appendChild(doc.createElement('section'));
+      tab.buildSaved(sec, { id }, { artifacts, state: { status: 'done', stepper: null, steps: [] } });
+      await tick(); await tick();
+      assert.ok(sec.querySelector('.rs-turns'), 'the session is drawn');
+      return sec.querySelector('button[data-log-exec]');
+    };
+    assert.equal((await saved('with-log', [{ kind: 'live-log' }])).dataset.minLevel, 'expert', 'the level of the saved page\'s Logs tab');
+    assert.equal(await saved('no-log', []), null, 'no saved log, no Logs tab, no button');
+    const sec = doc.querySelector('section');
+    const ctx = { run: { pipelineId: 'live-1', stepper: null, steps: [], status: 'running' } };
+    tab.buildLive(sec, ctx);
+    tab.buildLive(sec, ctx);
+    await tick(); await tick();
+    const log = sec.querySelector('button[data-log-exec]');
+    assert.equal(log.dataset.minLevel, 'advanced', 'the level of the live page\'s Logs tab');
+    log.click();
+    assert.deepEqual(opened, [['x:n_a:1', 'n_a']]);
+  } finally { globalThis.fetch = before; }
+});
+
+function liveLogRig(logLines, source) {
+  const doc = emptyDoc('<section></section>');
+  const sec = doc.querySelector('section');
+  const make = (html) => { const n = doc.createElement('div'); n.innerHTML = html; return n.firstElementChild; };
+  const log = createLiveLog({
+    buildBar: () => make('<div><select class="log-f log-f-source"></select><select class="log-f log-f-level"></select><select class="log-f log-f-step"></select><select class="log-f log-f-cycle"></select><input class="log-search"></div>'),
+    buildSwitch: () => make('<span class="switch autoscroll" role="switch"></span>'),
+    appendLogRec: (host, rec) => { const line = doc.createElement('p'); line.textContent = rec.text; host.appendChild(line); return null; },
+    trimLogDom: () => {}, copyLog: () => {}, pinToBottom: () => {}, openSection: () => sec,
+  });
+  const r = { runId: 'r1', logLines, autoscroll: true,
+    logFilter: { source, level: '', step: '', node: '', execution: '', cycle: '', search: '', session: '', sessionMembers: [] } };
+  const shown = () => [...sec.querySelectorAll('.log p')].map((n) => n.textContent);
+  return { log, sec, r, shown };
+}
+const logLine = (source, text) => ({ source, level: 'info', text, stepIndex: 0, cycle: 1, ts: 1 });
+
+test('the live log: a new line the filter hides stays out of the pane, and a rebuilt tab flips the switch once', () => {
+  const { log, sec, r, shown } = liveLogRig([logLine('planner', 'plan'), logLine('reviewer', 'review')], 'planner');
+  log.build(sec, { run: r });
+  log.build(sec, { run: r });
+  assert.deepEqual(shown(), ['plan']);
+  for (const rec of [logLine('reviewer', 'hidden'), logLine('planner', 'shown')]) { r.logLines.push(rec); log.append(sec, r); }
+  assert.deepEqual(shown(), ['plan', 'shown']);
+  sec.querySelector('.switch.autoscroll').click();
+  assert.equal(r.autoscroll, false, 'one click, one flip');
+});
+
+test('the live log: a picked source that is gone from the log no longer hides the lines that are left', () => {
+  const { log, sec, r, shown } = liveLogRig([logLine('planner', 'plan'), logLine('reviewer', 'review')], 'planner');
+  log.build(sec, { run: r });
+  r.logLines.shift();
+  r.logLines.push(logLine('coder', 'code'));
+  log.append(sec, r);
+  assert.equal(sec.querySelector('.log-f-source').value, '');
+  assert.deepEqual(shown(), ['review', 'code']);
+});
+
+test('the page adapters: nothing opens below the Logs tab\'s level, a log that arrives late fills no other step\'s drawer, and the same tab is not opened twice', async () => {
+  const doc = emptyDoc('<div class="screen"><section class="rd-sec" data-sec="workflow"><div class="gv"></div></section></div>');
+  const win = doc.defaultView;
+  const screen = doc.querySelector('.screen');
+  const sec = doc.querySelector('section');
+  const logsCell = { tab: { level: 'advanced' }, sec: { scrollIntoView: () => {} } };
+  const tabs = { cells: new Map([['workflow', { sec, tab: {} }], ['logs', logsCell]]), activate: () => {} };
+  const modes = []; const fills = []; const reads = [];
+  const face = { open: () => {}, setLive: () => {}, body: doc.createElement('div') };
+  const record = { id: 'p1', projectKey: 'proj-1' };
+  const pages = createRunPages({
+    drawer: { mount: (host) => { host.__drawer = face; return face; }, fill: (host, recs, filter) => fills.push([recs.map((x) => x.text), filter.node]), append: () => {} },
+    tabsOf: () => tabs, liveState: () => ({ runId: 'r1', screen }), liveCtx: (r) => ({ run: r }), isOver: () => false,
+    setLiveFilter: (r, patch) => Object.assign(r.logFilter, patch), setLiveMode: (host, mode, tab) => { modes.push([mode, tab]); host.dataset.mode = mode; }, liveHash: (mode, tab) => `running/r1/${mode}/${tab}`,
+    savedState: () => ({ screen, record, id: 'p1', key: 'proj-1', data: { state: { steps: [] } } }), savedLogUrl: () => '/log', setSavedMode: () => {}, savedHash: () => 'history/proj-1/p1/details/logs',
+  });
+  const r = { runId: 'r1', stepper: null, steps: [], logLines: [{ text: 'line' }], logFilter: {} };
+  const graph = doc.querySelector('.gv');
+  const root = doc.documentElement;
+  const before = [globalThis.document, globalThis.fetch];
+  globalThis.document = doc;
+  globalThis.fetch = () => new Promise((resolve) => reads.push(resolve));
+  try {
+    pages.mountLiveDrawer(sec, r);
+    root.dataset.level = 'simple';
+    pages.openStepLog(graph, { run: r }, 'x:n_a:1', 'n_a');
+    assert.deepEqual([r.logDrawer, fills], [undefined, []], 'below the Logs tab\'s level');
+    root.dataset.level = 'advanced';
+    pages.openStepLog(graph, { run: r }, 'x:n_a:1', 'n_a');
+    assert.deepEqual(fills, [[['line'], 'n_a']]);
+
+    pages.focusLogExecution({ run: r }, 'x:n_a:1', 'n_a');
+    pages.focusLogExecution({ run: r }, 'x:n_a:2', 'n_a');
+    assert.deepEqual(modes, [['details', 'logs']]);
+    assert.equal(win.location.hash, '#running/r1/details/logs');
+    assert.equal(r.logFilter.execution, 'x:n_a:2');
+
+    fills.length = 0;
+    sec.__drawer = null;
+    pages.openSavedCard(screen, { node: 'n_a', label: 'First' }, () => {});
+    pages.openSavedCard(screen, { node: 'n_end', label: 'Second' }, () => {});
+    for (const answer of reads) answer({ ok: true, status: 200, text: async () => '{"text":"saved line"}\n' });
+    for (let i = 0; i < 6; i++) await tick();
+    assert.deepEqual(fills, [[['saved line'], 'n_end']], 'only the step the drawer shows now');
+  } finally { [globalThis.document, globalThis.fetch] = before; }
+});
+
+test('a live workspace run: its Diff tab asks where the files can be opened by the workspace, not by a folder', async () => {
+  const window = await bootApp();
+  const np = window.__np;
+  const urls = [];
+  globalThis.fetch = window.fetch = (u) => { urls.push(String(u)); return Promise.resolve({ ok: true, status: 200, json: async () => ({ patch: '', files: [], actions: [] }) }); };
+  const r = np.upsertRun({ runId: 'w1', title: 't', projectDir: '/p', workspaceId: 'wks-a-00000001', kind: 'workspace-run', status: 'running', startedAt: '10:00:00', pendingQuestion: null });
+  np.onState(r, { id: 'pw1', status: 'running', stepper: MANIFEST, active: [], steps: [] });
+  window.location.hash = 'running/w1/details/diff';
+  window.dispatchEvent(new window.Event('hashchange'));
+  for (let i = 0; i < 6; i++) await tick();
+  const scoped = urls.filter((u) => u.startsWith('/api/runs/pw1/actions'));
+  assert.ok(scoped.length, `the tab asked: ${urls.join(' ')}`);
+  for (const u of scoped) assert.equal(new URL(u, 'http://x').search, '?workspaceId=wks-a-00000001');
+  window.location.hash = '';
 });

@@ -1,5 +1,3 @@
-// test/marketplace-setup-fields.test.mjs — P4 (CONTRACT §3.6): the shared Set up fields. One section per task source /
-// chat channel / model secrets; secrets never prefilled; a stored secret is "Set · Replace"; Required; More options; profiles.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

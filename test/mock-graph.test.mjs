@@ -1,23 +1,3 @@
-// test/mock-graph.test.mjs
-// The offline MOCK chain, audited as a whole.
-//
-// The chain is: sidecar `mockRole` -> clarifier runnerType -> a node whose output
-// feeds an `expands` input -> a declared verdict -> the generic producer
-// (`resolveMockRole`, executor.mjs), and every link of it must land on a `case` the
-// writer switch in `runMock` actually handles. The unit-level chain is pinned in
-// graph-executor.test.mjs; what this file adds is the two things a unit test cannot
-// see:
-//   1. the STRUCTURAL audit — the writer switch's case labels and the
-//      MOCK_WRITER_ROLES export are the same set, and the 14 builtin sidecars pin
-//      roles that already exist in it;
-//   2. the BEHAVIOURAL audit — real graphs run to completion offline. An ALL-CUSTOM
-//      graph reaches its End card with agents the engine has never heard of, and a
-//      verifier that writes no verdict passes loudly. Every seed graph and the graph
-//      default terminating under the mock is pinned by the seed-traces goldens.
-//
-// GENERICITY: the all-custom case is the load-bearing one. Every key in it is a user
-// sidecar, so if any part of the chain ever keys off a builtin agent name, that test
-// goes red first.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, readFileSync, readdirSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -39,10 +19,6 @@ const scratch = [];
 const tmp = (p) => { const d = tmpDir(p); scratch.push(d); return d; };
 after(() => { for (const d of scratch) rmSync(d, { recursive: true, force: true }); });
 
-// ── 1. structural audit: the switch, the export, the builtin sidecars ────────
-
-/** The `case` labels of runMock's writer switch, read straight off the source — the
- *  only way to prove the export has not drifted from the switch it mirrors. */
 function writerSwitchRoles() {
   const src = readFileSync(join(REPO, 'src/core/engines/mock.mjs'), 'utf8');
   const start = src.indexOf('switch (role) {');
@@ -76,11 +52,6 @@ test('the 14 builtins pin roles the switch handles', () => {
     assert.notEqual(role, null, `${key} pins an explicit mockRole`);
     assert.ok(MOCK_WRITER_ROLES.has(role), `${key} -> ${role} is a handled writer role`);
   }
-  // Nothing in the switch is orphaned either: what the builtins do not claim is
-  // now only agent-gen (the presentation sidecars pin generic-producer/-verifier
-  // and the two new deck roles, and architect pins c4-architect, so those are all claimed), and code-review and
-  // requirements-review, which a role slice reaches through ROLE_REVIEW_TARGETS (src/shared/graph/role-review-step.mjs;
-  // the old Shaper's requirements reviewer agent left in 08-12a).
   const unclaimed = [...MOCK_WRITER_ROLES].filter((r) => !Object.values(pinned).includes(r));
   assert.deepEqual(unclaimed.sort(), ['agent-gen', 'code-review', 'requirements-review'],
     'the switch carries no case the chain can never reach');
@@ -95,8 +66,6 @@ test('memoryDirsFromPrompt: reads the scope dirs out of a REAL memory pointer bl
   assert.deepEqual(memoryDirsFromPrompt(sys), ['/abs/m/global', '/abs/m/project'], 'the block is contiguous; the blank line ends it');
   assert.deepEqual(memoryDirsFromPrompt('no block here'), []);
   assert.deepEqual(memoryDirsFromPrompt(`## Worca memory\nintro\nGlobal — C:\\Users\\me\\.worca-cc\\p\\memory\\global:\n- (nothing yet)\n`), ['C:\\Users\\me\\.worca-cc\\p\\memory\\global'], 'a Windows dir keeps its drive colon');
-  // The label is the model's project NAME: it may contain the separator itself. The renderer's
-  // separator is the LAST one on the line, so the label pattern must be greedy.
   const odd = renderMemoryBlock([{ label: 'Project My — App', dir: '/abs/m/project' }]);
   assert.deepEqual(memoryDirsFromPrompt(`TOOLS\n\n${odd.trim()}\n`), ['/abs/m/project'], 'a project name containing the separator keeps the whole dir');
 });
@@ -132,7 +101,7 @@ test('memory-defrag mock: the "nothing to merge" boundary is ONE file — two fi
     const dir = join(mount, 'global');
     mkdirSync(dir, { recursive: true });
     for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
-    mkdirSync(join(dir, 'notes.md'), { recursive: true });        // a DIRECTORY named like a file: never read
+    mkdirSync(join(dir, 'notes.md'), { recursive: true });
     const index = renderMemoryBlock([{ label: 'Global', dir }]);
     const res = await runClaude({ cwd: mount, mock: true, permissionMode: 'acceptEdits', systemPrompt: `TOOLS\n\n${index}`,
       prompt: `Defragment.\n\nMOCK_ROLE: memory-defrag\nMOCK_OUT: ${out}` });
@@ -150,8 +119,6 @@ test('memory-defrag mock: the "nothing to merge" boundary is ONE file — two fi
   assert.equal(two.after['b.md'], '', 'exactly two files is still a merge, not "nothing to merge"');
   assert.ok(two.after['a.md'].includes('Rule B.'));
 });
-
-// ── 2. behavioural audit: whole graphs, offline ──────────────────────────────
 
 const clarifyAnswer = (a) => (a.kind === 'gate'
   ? 'continue'
@@ -239,11 +206,6 @@ test('an ALL-CUSTOM graph completes offline through the generic chain alone', { 
   assert.ok(r.execSeq.some((s) => s.startsWith('n_end')), 'End executed');
 });
 
-// ── 3. the verdict half of the chain: what a mock that writes NO verdict costs ──
-// A verifier that exits 0 without writing its JSON is indistinguishable from an
-// approval, and on every shipped seed the clean side is wired straight to End.
-// Silence is not approval (E1): the execution fails with VERDICT_MISSING (the orchestrator's
-// failure policy pauses on it). `config.verdictOptional` keeps the v1 pass, loudly.
 test('a verifier whose mock writes no verdict fails the node; verdictOptional keeps the loud v1 pass', { timeout: 60000 }, async () => {
   const SILENT = {
     maker: {
@@ -251,9 +213,6 @@ test('a verifier whose mock writes no verdict fails the node; verdictOptional ke
       inputs: [{ id: 'task', type: 'md', required: true }],
       outputs: [{ id: 'plan', type: 'md', when: 'always', filename: 'maker-plan.md', store: 'run' }],
     },
-    // Declares a verdict, but its mock role is a PRODUCER: the offline writer emits
-    // the md and never the JSON — the exact shape of a verifier that ran out of
-    // context before writing its review file.
     silent: {
       displayName: 'Silent', runnerType: 'verifier', promptHints: '', mockRole: 'generic-producer',
       inputs: [{ id: 'plan', type: 'md', required: true }],

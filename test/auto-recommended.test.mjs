@@ -1,4 +1,3 @@
-// test/auto-recommended.test.mjs
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -9,8 +8,6 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-// settings.json is read from $HOME/.worca-cc: a developer's own night settings must not
-// change what --yes answers here.
 let home; const prev = {};
 before(async () => {
   home = tmpDir('worca-auto-rec-');
@@ -46,7 +43,6 @@ test('autoChoice/autoAnswerPayload: the --yes answer per kind; a non-option reco
       assert.deepEqual(autoAnswerPayload({ kind: 'recovery' }), { decision: 'pause' });
       assert.deepEqual(autoAnswerPayload({ kind: 'workflow', workflow: { name: 'wf' } }), { decision: 'accept', name: 'wf', nodes: {} });
       assert.deepEqual(autoAnswerPayload({ kind: 'gate' }), { decision: 'continue' });
-      // 08-9: no run raises a care or prototype ask any more; --yes answers them as any other kind.
       assert.deepEqual(autoAnswerPayload({ kind: 'care', care: { pick: { position: 'lean' } } }), { decision: 'continue' });
       assert.deepEqual(autoAnswerPayload({ kind: 'prototype', prototype: { moment: 'built' } }), { decision: 'continue' });
     } },

@@ -1,5 +1,3 @@
-// test/api-workspace-settings.test.mjs — GET/PATCH /api/workspaces/:id/settings: the workspace layer of "open a PR when a
-// run finishes" (pr.open), with the team policy's workspaceRuns block over its fields, and nothing written on a refusal.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';

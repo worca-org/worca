@@ -1,16 +1,13 @@
-// test/stats-view.test.mjs — pure jsdom tests for the Statistics-view renderers.
-// No app.js boot: every renderer takes `doc` explicitly and returns detached DOM.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import {
-  BUDGET_WARN_AT, renderKpiRow,
+  renderKpiRow,
   costPauseWords, fmtResetAt, renderStatsBody,
   renderGroupsCard, groupsToCsv, statsQuery, renderStatsView,
   renderSpendChart, renderPeopleCard,
 } from '../ui/public/stats-view.mjs';
-import { checkRows } from './helpers/rows.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
@@ -50,9 +47,6 @@ test('renderKpiRow: 6 tiles, caveat tooltip, fractions, subs', () => {
 });
 
 test('renderKpiRow: the Spent meter only when the selected range IS the budget reset window', () => {
-  // MODEL.range 'week' + BUDGET.resetPeriod 'weekly' are aligned (metered above).
-  // Any mismatch compares a range-scoped spend to a window-scoped limit, so the
-  // ratio — and "resets in…" — are nonsense: drop the meter, name the window.
   const all = renderKpiRow({ ...MODEL, range: 'all' }, { doc }).querySelectorAll('.stat-tile')[0];
   assert.equal(all.querySelector('.stat-meter'), null, 'all-time spend vs a weekly cap is not a ratio');
   assert.match(all.querySelector('.stat-value').textContent, /\$12\.34/, 'the value still follows the range');
@@ -79,8 +73,6 @@ test('renderKpiRow: a payload without the new fields renders zeros, not a throw'
   assert.match(tiles[3].querySelector('.stat-sub').textContent, /no sessions in this period/);
 });
 
-// Run page restyle plan 2 (C4): the row that needs you says a cost pause in these words (run 08: no banner is left to
-// compare them with). The reset moment is local time, so it is built with the view's own formatter.
 test('costPauseWords: the pipeline reasons in words, the figures formatted', () => {
   assert.deepEqual(costPauseWords({ pauseReason: 'cost_pipeline', pipelineId: 'pl_1', totalCostUsd: 25.13 }, { budget: { ...BUDGET, pipelineLimitUsd: 25 } }), {
     title: 'Pipeline cost limit reached',
@@ -184,8 +176,7 @@ test('renderGroupsCard: one row per group, muted none/ask rows, a total, export 
   assert.equal(rows.length, 3);
   assert.ok(rows[1].classList.contains('groups-row-none'));
   assert.ok(rows[2].classList.contains('groups-row-ask'));
-  // cells: 0 label · 1 spend · 2 share · 3 runs · 4 finished · 5 stopped · 6 failed · 7 PRs merged
-  assert.equal(rows[2].cells[2].textContent, '18%');      // 0.75 / 4.25
+  assert.equal(rows[2].cells[2].textContent, '18%');
   assert.equal(rows[2].cells[3].textContent, '—');
   assert.equal(rows[0].cells[3].textContent, '2');
   const foot = card.querySelector('tfoot tr');
@@ -201,7 +192,6 @@ test('people and groups tables are the shared table inside a table-wrap', () => 
     const table = card.querySelector('table');
     assert.ok(table.classList.contains('table'), card.querySelector('h2').textContent);
     assert.ok(table.parentElement.classList.contains('table-wrap'));
-    // Stacked on phones the thead is clipped: each value cell names its column, the row's name leads.
     for (const td of table.querySelectorAll('td')) {
       if (!td.textContent.trim()) continue;
       assert.ok(td.classList.contains('table-main') || td.dataset.label, `${card.querySelector('h2').textContent}: "${td.textContent}" is labelled`);

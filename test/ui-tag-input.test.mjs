@@ -1,4 +1,3 @@
-// test/ui-tag-input.test.mjs — the run-tag chip field (#718): suggestions, commit, refusal, removal, dirty.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -46,6 +45,7 @@ test('Enter commits a normalised chip and never submits; Tab commits only valid 
   assert.equal(f.input.value, '');
   assert.deepEqual(seen, [['client:acme']]);
   assert.equal(f.t.dirty(), true);
+  assert.equal(f.type('').defaultPrevented, true, 'Enter in the empty field does not submit either: that would start a run');
   assert.equal(f.type('team:web', 'Tab').defaultPrevented, true);
   assert.deepEqual(f.t.get(), ['client:acme', 'team:web']);
   assert.equal(f.type('client:', 'Tab').defaultPrevented, false, 'an invalid entry never traps focus');
@@ -149,18 +149,15 @@ test('dimension slots: edits() holds only the touched keys, a cleared slot inclu
   const client = doc.querySelector('.tag-dim-slot[data-key="client"] .tag-dim-input');
   client.value = ''; client.dispatchEvent(new window.Event('input'));
   assert.deepEqual([...s.edits()], [['client', '']], 'an explicit empty counts as touched');
-  // The next project fills client and cc: the cleared client stays empty, the untouched cc takes the new fill.
   const next = slots(DIMS, { value: ['cc:4420', 'client:acme'], edits: s.edits() });
   assert.deepEqual(next.s.get(), ['cc:4420']);
   assert.equal(next.s.dirty(), true);
   assert.deepEqual([...next.s.edits()], [['client', '']]);
-  // An untouched auto-filled slot does not travel: the next project without a cc leaves it empty.
   const third = slots(DIMS, { value: [], edits: next.s.edits() });
   assert.deepEqual(third.s.get(), []);
   const typed = third.doc.querySelector('.tag-dim-slot[data-key="client"] .tag-dim-input');
   typed.value = 'initech'; typed.dispatchEvent(new third.window.Event('input'));
   assert.deepEqual(slots(DIMS, { value: ['cc:4410'], edits: third.s.edits() }).s.get(), ['cc:4410', 'client:initech']);
-  // A target without a client slot holds the edit, and the next target with one gets it back.
   const noClient = slots([DIMS[0]], { value: [], edits: third.s.edits() }).s;
   assert.deepEqual(noClient.get(), []);
   assert.deepEqual(slots(DIMS, { value: ['client:acme'], edits: noClient.edits() }).s.get(), ['client:initech']);
@@ -261,7 +258,7 @@ test('dimension editor: set() paints rows with their Default; setLocked disables
 });
 
 test('write mode: free text or a bare key is not committed — the message shows and the text stays (Enter and Tab)', () => {
-  const f = field({ value: ['urgent'] });           // a stored bare key on the run still shows as a chip
+  const f = field({ value: ['urgent'] });
   assert.deepEqual(f.chips(), ['urgent']);
   f.type('hello world');
   assert.equal(f.hint(), '"hello world": a tag is key:value, for example client:acme');

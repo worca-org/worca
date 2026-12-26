@@ -1,9 +1,6 @@
-// test/ui-ask-side-css.test.mjs — Ask worca beside the page (Task 7): the side column's rules in the REAL style.css —
-// it pushes in flow, covers the main column at 1080px, fills the width under the bar at 760px, honours reduced motion,
-// moves the toasts only while it pushes, and spends tokens only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cssRules } from './helpers/css-rules.mjs';
+import { cssRules, zIndexOf } from './helpers/css-rules.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 
 const css = readStyleCss();
@@ -28,7 +25,8 @@ test('the column pushes in flow beside main.main; the row holds them', () => {
 
 test('tier rules: over the main column at 1080px, full width under the bar at 760px; the grip only where it pushes', () => {
   const over = rule('.ask-side', '@media (max-width:1080px)');
-  assert.deepEqual(['position', 'inset', 'width', 'z-index'].map((p) => decl(over, p)), ['absolute', '0 0 0 auto', '100%', '38']);
+  assert.deepEqual(['position', 'inset', 'width'].map((p) => decl(over, p)), ['absolute', '0 0 0 auto', '100%']);
+  assert.equal(zIndexOf(decl(over, 'z-index')), 38);
   assert.equal(decl(rule('.ask-side-grip', '@media (max-width:1080px)'), 'display'), 'none');
   const phone = rule('.ask-side', '@media (max-width:760px)');
   assert.deepEqual(['position', 'top', 'left', 'right', 'bottom'].map((p) => decl(phone, p)), ['fixed', '48px', 'auto', '0', '0'], 'anchored right: it grows from the right edge like the other tiers');
@@ -130,7 +128,6 @@ test('no hex, rgb or hsl colours in the new rules', () => {
   for (const r of mine) assert.doesNotMatch(r.body, /#[0-9a-f]{3,8}\b|\brgba?\(|\bhsla?\(/i, r.sel);
 });
 
-// Task 8: the menu toggle while the column folds the menu (app.js sets body.ask-side-rail).
 test('the menu toggle is out of the way while the column folds the menu', () => {
   assert.equal(decl(rule('body.ask-side-rail .side-toggle'), 'display'), 'none');
 });

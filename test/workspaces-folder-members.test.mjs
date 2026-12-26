@@ -1,4 +1,3 @@
-// test/workspaces-folder-members.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -47,8 +46,8 @@ test('git on: registered Folder projects join; the stored kind rides the read; a
       const ws = await createWorkspace({ name: 'Grow', projectPaths: [g, f2] });
       assert.equal((await addWorkspaceMembers(ws.id, [f1])).projectPaths.length, 3);
     } },
-    { name: 'git on: a Folder member only has to exist for a scan', run: () => {
-      assert.deepEqual(scanMemberProblems([g, f1]), []);
+    { name: 'git on: a Folder member only has to exist for a scan', run: async () => {
+      assert.deepEqual(await scanMemberProblems([g, f1]), []);
     } },
     { name: 'git on: a registered Git project that lost its .git is refused as not a git repository', run: async () => {
       const lost = repo();
@@ -65,7 +64,6 @@ test('#693: a git-mode member inside another repository is refused, registered (
   const sub = join(outer, 'svc'); mkdirSync(sub);
   await assert.rejects(() => createWorkspace({ name: 'Nested', projectPaths: [g, sub] }),
     (e) => e.code === 'BAD_REQUEST' && /^member .*svc is inside the git repository at /.test(e.message));
-  // A Git row registered at the sub-folder before registration refused it (what 1.10.0 could store).
   const legacy = join(outer, 'legacy'); mkdirSync(legacy);
   getDb().prepare("INSERT INTO projects (key, name, path, created_at, vcs) VALUES ('legacy-0000a693', 'legacy693', ?, ?, 'git')").run(legacy, new Date().toISOString());
   await assert.rejects(() => createWorkspace({ name: 'Legacy', projectPaths: [g, legacy] }),
@@ -76,7 +74,7 @@ test('no git on this machine: Folder and orphan Git projects join; an unregister
   const f1 = folder('c'); const f2 = folder('d'); const orphan = repo(); const loose = repo();
   await addProject({ name: 'Notes C', path: f1 });
   await addProject({ name: 'Notes D', path: f2 });
-  await addProject({ name: 'Orphan', path: orphan });            // stored kind Git: it has .git
+  await addProject({ name: 'Orphan', path: orphan });
   await withNoGit(t);
   await checkRows([
     { name: 'git off: two Folder projects make a workspace', run: async () => {
@@ -97,9 +95,9 @@ test('no git on this machine: Folder and orphan Git projects join; an unregister
         (e) => e.code === 'BAD_REQUEST' && e.message === `member path is not a registered project: ${loose}`);
       assert.equal((await addWorkspaceMembers(ws.id, [f1])).projectPaths.length, 3);
     } },
-    { name: 'git off: a scan only checks that each member exists', run: () => {
+    { name: 'git off: a scan only checks that each member exists', run: async () => {
       const missing = join(f1, 'gone');
-      assert.deepEqual(scanMemberProblems([f1, orphan, missing]), [`${missing} does not exist`]);
+      assert.deepEqual(await scanMemberProblems([f1, orphan, missing]), [`${missing} does not exist`]);
     } },
   ]);
 });

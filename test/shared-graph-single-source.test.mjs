@@ -23,14 +23,12 @@ test('ui/public/graph/model.mjs re-exports the SHARED functions — same identit
   assert.equal(uiModel.normalizeTemplate, template.normalizeTemplate);
   assert.equal(uiModel.newNode, template.newNode);
   assert.equal(uiModel.nodeSize, geometry.nodeSize);
-  // The router is the ONE wire-shape generator (view, ghost, thumbnail, hit test).
   assert.equal(uiModel.routeWire, route.routeWire);
   assert.equal(uiModel.routeAll, route.routeAll);
   assert.equal(uiModel.separateRoutes, route.separateRoutes);
   assert.equal(uiModel.routePathD, route.routePathD);
   assert.equal(uiModel.routeMid, route.routeMid);
   assert.equal(uiModel.hitRoute, route.hitRoute);
-  // The bezier wire shape (curves.mjs) is shared too — paint, ghost and hit read the same samples.
   assert.equal(uiModel.wireCurve, curves.wireCurve);
   assert.equal(uiModel.ghostCurve, curves.ghostCurve);
   assert.equal(uiModel.classifyLoops, loops.classifyLoops);
@@ -38,11 +36,8 @@ test('ui/public/graph/model.mjs re-exports the SHARED functions — same identit
   assert.equal(uiModel.thumbnailSvg, thumbnail.thumbnailSvg);
   assert.equal(uiModel.indexByKey, agentMeta.indexByKey);
   assert.equal(uiModel.manifestPortsFn, manifest.manifestPortsFn);
-  // The flow layout/router (auto-proposal hosts) is shared too — never a UI copy.
   assert.equal(uiModel.flowLayout, flow.flowLayout);
   assert.equal(uiModel.routeFlow, flow.routeFlow);
-  // C-2: the icon allowlist is shared by the run monitor (manifest cells) and the
-  // composer canvas (view.mjs safeAgentIcon) — one function, never a second copy.
   assert.equal(typeof manifest.sanitizeIcon, 'function', 'manifest exports sanitizeIcon');
   assert.equal(uiModel.sanitizeIcon, manifest.sanitizeIcon);
 });

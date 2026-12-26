@@ -1,12 +1,9 @@
-// test/git-info-remotes.test.mjs
-// Fork support in git-info: remote URL parsing, `git remote -v` listing, and the
-// argv shapes for same-repo vs cross-repo PRs (push / create / recover / view).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   parseRemoteUrl, remoteRepoSlug, sameRepo, listRemotes, listRemoteBranches, prBaseBranch, prHeadRef,
   pushBranch, createPr, ghRepoAccess, ghForkRepo, prMergeable, findPrForBranch, prLifecycleState, prProviderFor, prHostsAvailable, anyPrHost,
-  markPrReady, closePr, lookupPrForBranch, _testing as gitInfo, branchPushedTo, withRefSnapshot } from '../src/core/git-info.mjs';
+  lookupPrForBranch, _testing as gitInfo, branchPushedTo, withRefSnapshot } from '../src/core/git-info.mjs';
 import { _testing as hostLimits } from '../src/core/host-rate-limit.mjs';
 import { prBaseRemote } from '../src/core/git-sync.mjs';
 import { forgeOf, forgeOfPrUrl, prNumberFromUrl, prIdentity, parsePrRef, prRefMatches, sshUrlHost } from '../src/core/forge.mjs';
@@ -14,13 +11,11 @@ import * as azurePr from '../src/core/pr/azure.mjs';
 import * as bitbucketPr from '../src/core/pr/bitbucket.mjs';
 import { execFileSync } from 'node:child_process';
 import { rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { checkRows } from './helpers/rows.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const NO_ADO = { WORCA_ADO_TOKEN: undefined, WORCA_ADO_READ_TOKEN: undefined, WORCA_ADO_WRITE_TOKEN: undefined, AZURE_DEVOPS_EXT_PAT: undefined, WORCA_BB_TOKEN: undefined, WORCA_BB_READ_TOKEN: undefined, WORCA_BB_WRITE_TOKEN: undefined, WORCA_BB_SERVER_HOSTS: undefined, WORCA_BB_SERVER_TOKEN: undefined, WORCA_BB_SERVER_READ_TOKEN: undefined, WORCA_BB_SERVER_WRITE_TOKEN: undefined };
-/** Every ambient variable that opens a D6/D7/D20 host-lookup gate: Azure credentials, push-as-person, App mode. */
 const CLOSED_GATES = { ...NO_ADO, WORCA_GH_AS_PERSON: undefined, WORCA_BROKER_URL: undefined,
   WORCA_GH_APP_ID: undefined, WORCA_GH_APP_KEY_FILE: undefined, WORCA_GH_APP_KEY_B64: undefined };
 
@@ -41,7 +36,6 @@ test('remote URL helpers: parseRemoteUrl forms/nulls, remoteRepoSlug, sameRepo, 
       assert.deepEqual(parseRemoteUrl('git@github.com:/o/r.git'), { host: 'github.com', owner: 'o', repo: 'r' }, 'scp-style with an absolute path');
       assert.deepEqual(parseRemoteUrl('github.com:o/r'), { host: 'github.com', owner: 'o', repo: 'r' }, 'scp-style without a user');
       assert.deepEqual(parseRemoteUrl('git://GitHub.com/o/r.git/'), { host: 'github.com', owner: 'o', repo: 'r' });
-      // GitHub's SSH-over-443 alias names the same repo; gh's --repo only accepts the real host.
       assert.deepEqual(parseRemoteUrl('ssh://git@ssh.github.com:443/o/r.git'), { host: 'github.com', owner: 'o', repo: 'r' });
       assert.equal(remoteRepoSlug(parseRemoteUrl('ssh://git@ssh.github.com:443/o/r.git')), 'o/r');
       assert.ok(sameRepo(parseRemoteUrl('ssh://git@ssh.github.com:443/o/r.git'), parseRemoteUrl('https://github.com/o/r')));
@@ -135,7 +129,6 @@ test('listRemotes: parses git remote -v (push URL wins); empty output and git fa
 });
 
 test('listRemotes: an ~/.ssh/config Host alias names the real host (ssh -G); never spawned for a known host', async () => {
-  /** A runner answering `git remote -v` with `lines` and `ssh -G` from `hostnames` (alias → HostName); records ssh calls. */
   const scripted = (lines, hostnames = {}, sshCalls = []) => (cmd, args) => {
     if (cmd === 'ssh') {
       sshCalls.push(args);
@@ -273,9 +266,9 @@ test('listRemoteBranches: groups local refs by remote (longest prefix), drops HE
           'refs/remotes/origin/dev',
           'refs/remotes/origin/feat/x',
           'refs/remotes/origin/main',
-          'refs/remotes/team/fork/main',          // a remote whose NAME holds a slash: longest prefix wins
+          'refs/remotes/team/fork/main',
           'refs/remotes/team/other',
-          'refs/remotes/gone/main',               // a remote that is not in the list any more
+          'refs/remotes/gone/main',
           '',
         ].join('\n'));
       });
@@ -300,7 +293,7 @@ test('prBaseBranch: a remote-tracking source names its branch on the remote; loc
     git('init', '-q', '-b', 'main');
     git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init');
     for (const ref of ['origin/dev', 'origin/feat/x', 'origin/origin/kept', 'origin/kept', 'team/fork/main']) git('update-ref', `refs/remotes/${ref}`, 'HEAD');
-    git('branch', 'origin/kept');                     // a real local branch that only LOOKS like a remote ref
+    git('branch', 'origin/kept');
     const names = ['origin', 'team', 'team/fork'];
     await checkRows([
       { name: 'origin/dev (no local branch, refs/remotes/origin/dev) -> dev', run: async () => assert.equal(await prBaseBranch(dir, 'origin/dev', names), 'dev') },
@@ -456,7 +449,7 @@ test('findPrForBranch with a persisted url: view wins; unreadable/empty/CLOSED f
     } },
     { name: 'findPrForBranch falls back to the branch search when the url cannot be read or is empty', run: async () => {
       const seen = [];
-      let viewOut = null;                       // null → the view call fails
+      let viewOut = null;
       gitInfo.setRunner((cmd, args) => {
         seen.push([cmd, ...args]);
         if (args[1] === 'view') return viewOut === null ? fail('GraphQL: Could not resolve to a PullRequest') : okOut(viewOut);
@@ -465,7 +458,7 @@ test('findPrForBranch with a persisted url: view wins; unreadable/empty/CLOSED f
       const pr = await findPrForBranch({ projectDir: '/repo', head: 'feat/x', prUrl: 'https://github.com/o/r/pull/999' });
       assert.deepEqual(pr, { state: 'OPEN', url: 'https://github.com/o/r/pull/3', number: 3, isDraft: false, mergeable: 'UNKNOWN' });
       assert.deepEqual(seen[1].slice(0, 5), ['gh', 'pr', 'list', '--head', 'feat/x'], 'the list keeps the BARE branch (owner:branch returns nothing from gh pr list)');
-      viewOut = '';                              // ok exit, empty stdout (what a catch-all stub answers)
+      viewOut = '';
       assert.deepEqual(await findPrForBranch({ projectDir: '/repo', head: 'feat/x', prUrl: 'https://github.com/o/r/pull/999' }),
         { state: 'OPEN', url: 'https://github.com/o/r/pull/3', number: 3, isDraft: false, mergeable: 'UNKNOWN' });
     } },
@@ -477,10 +470,8 @@ test('findPrForBranch with a persisted url: view wins; unreadable/empty/CLOSED f
         if (args[1] === 'view') return okOut(JSON.stringify({ number: 9, state: 'CLOSED', url: 'https://github.com/up/repo/pull/9' }));
         return okOut(JSON.stringify(listRows));
       });
-      // Nothing newer for the branch → null (button offered again), and the list WAS consulted.
       assert.equal(await findPrForBranch({ projectDir: '/repo', head: 'feat/x', prUrl: 'https://github.com/up/repo/pull/9' }), null);
       assert.equal(seen[1][2], 'list');
-      // A newer OPEN PR for the same branch wins over the stale closed url.
       listRows = [{ number: 12, state: 'OPEN', url: 'https://github.com/up/repo/pull/12' }];
       assert.deepEqual(await findPrForBranch({ projectDir: '/repo', head: 'feat/x', prUrl: 'https://github.com/up/repo/pull/9' }),
         { state: 'OPEN', url: 'https://github.com/up/repo/pull/12', number: 12, isDraft: false, mergeable: 'UNKNOWN' });
@@ -491,7 +482,6 @@ test('findPrForBranch with a persisted url: view wins; unreadable/empty/CLOSED f
         ? okOut(JSON.stringify({ number: 9, state: 'CLOSED', url: 'https://github.com/up/repo/pull/9' }))
         : okOut(JSON.stringify(listRows))));
       const opts = { projectDir: '/repo', head: 'feat/x', prUrl: 'https://github.com/up/repo/pull/9', includeClosed: true };
-      // A fork PR lives in the upstream repo: the cwd's branch search cannot see it.
       assert.deepEqual(await findPrForBranch(opts),
         { state: 'CLOSED', url: 'https://github.com/up/repo/pull/9', number: 9, isDraft: false, mergeable: 'UNKNOWN' });
       listRows = [{ number: 12, state: 'OPEN', url: 'https://github.com/up/repo/pull/12' }];
@@ -580,7 +570,7 @@ test('PR functions dispatch Azure URLs/remotes to the Azure provider; everything
       assert.equal(await prMergeable({ projectDir: '/r', head: 'feat', prUrl: url }), 'MERGEABLE');
       assert.deepEqual(await findPrForBranch({ projectDir: '/r', head: 'feat', prUrl: url }),
         { state: 'MERGED', url, number: 9, isDraft: false, mergeable: 'MERGEABLE' });
-      assert.equal((await findPrForBranch({ projectDir: '/r', head: 'feat' })).number, 4);   // forge learned from the remotes
+      assert.equal((await findPrForBranch({ projectDir: '/r', head: 'feat' })).number, 4);
       assert.equal(await prMergeable({ projectDir: '/r', head: 'feat' }), 'CONFLICTING');
     });
     assert.ok(calls.every((c) => c.startsWith('git ')), calls.join('\n'));
@@ -602,7 +592,7 @@ test('Azure includeClosed: the abandoned PR behind the url is the last resort, a
       assert.deepEqual(await findPrForBranch(opts), { state: 'CLOSED', url, number: 9, isDraft: true, mergeable: 'UNKNOWN' });
       assert.equal(await findPrForBranch({ ...opts, includeClosed: false }), null, 'every other caller reads no PR');
       branchPrs = [{ pullRequestId: 7, status: 'abandoned' }];
-      const byRemote = { projectDir: '/r', head: 'feat', includeClosed: true };   // no stored url: the base remote's repo
+      const byRemote = { projectDir: '/r', head: 'feat', includeClosed: true };
       assert.deepEqual(await findPrForBranch(byRemote),
         { state: 'CLOSED', url: 'https://dev.azure.com/acme/Shop/_git/api/pullrequest/7', number: 7, isDraft: false, mergeable: 'UNKNOWN' });
       assert.equal(await findPrForBranch({ ...byRemote, includeClosed: false }), null);
@@ -657,9 +647,7 @@ test('prProviderFor / prHostsAvailable / anyPrHost', async () => {
     assert.deepEqual(await provider.available(), { ok: true });
     assert.equal(await anyPrHost(), true);
   });
-  // Fix 6: the host allowlist is part of "configured" — a token alone must not light the host up.
   await withEnv({ ...NO_ADO, WORCA_BB_SERVER_TOKEN: 't' }, async () => {
-    // Without the allowlist the host is not a Server at all: it falls back to the default gh provider.
     assert.equal(prProviderFor({ host: 'bbs.example.com', owner: 'PROJ', repo: 'api' }).forge, 'github');
     assert.deepEqual(await prHostsAvailable(), { github: false, azure: false, bitbucket: false, 'bitbucket-server': false });
     assert.equal(await anyPrHost(), false);
@@ -722,21 +710,6 @@ test('ghForkRepo: POST /forks, then waits until the fork answers; times out with
   ]));
 });
 
-test('markPrReady and closePr: gh argv; an already-ready PR counts as ready; a missing URL is refused', () => withEnv(CLOSED_GATES, async () => {
-  const seen = [];
-  gitInfo.setRunner((cmd, args) => { seen.push([cmd, ...args]); return okOut(''); });
-  assert.deepEqual(await markPrReady({ prUrl: 'https://github.com/o/r/pull/5' }), { ok: true });
-  assert.deepEqual(await closePr({ prUrl: 'https://github.com/o/r/pull/5', comment: 'Shipped as one pull request: https://github.com/o/r/pull/9' }), { ok: true });
-  assert.deepEqual(seen[0], ['gh', 'pr', 'ready', 'https://github.com/o/r/pull/5']);
-  assert.deepEqual(seen[1], ['gh', 'pr', 'close', 'https://github.com/o/r/pull/5', '--comment', 'Shipped as one pull request: https://github.com/o/r/pull/9']);
-  gitInfo.setRunner(() => fail('pull request #5 is not a draft'));
-  assert.deepEqual(await markPrReady({ prUrl: 'https://github.com/o/r/pull/5' }), { ok: true });
-  gitInfo.setRunner(() => fail('could not close'));
-  assert.deepEqual(await closePr({ prUrl: 'https://github.com/o/r/pull/5' }), { ok: false, error: 'could not close' });
-  assert.equal((await markPrReady({})).ok, false);
-  assert.equal((await closePr({})).ok, false);
-}));
-
 test('Bitbucket base remote: createPr, mergeable and findPrForBranch go over REST, never gh', () => withEnv({ ...NO_ADO, WORCA_BB_TOKEN: 'bbtok' }, async () => {
   const calls = [];
   gitInfo.setRunner((cmd, args) => { calls.push([cmd, ...args].join(' ')); return cmd === 'git' && args[0] === 'remote'
@@ -746,12 +719,10 @@ test('Bitbucket base remote: createPr, mergeable and findPrForBranch go over RES
     urls.push(`${init.method || 'GET'} ${new URL(url).pathname}`);
     const ok = (b) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => b });
     if (/\/pullrequests\/4\/conflicts\?/.test(url)) return ok({ values: [] });
-    // #4 as Bitbucket answers it: abbreviated commits.
     const pr4 = { id: 4, state: 'OPEN', source: { branch: { name: 'feat' }, commit: { hash: 'a1b2c3d4e5f6' }, repository: { full_name: 'acme/api' } },
       destination: { branch: { name: 'main' }, commit: { hash: '0f9e8d7c6b5a' } } };
     if (/\/pullrequests\/4$/.test(url)) return ok(pr4);
     if ((init.method || 'GET') === 'POST') return { ...ok({ id: 4 }), status: 201 };
-    // createPr's open-PR lookup (state=OPEN&pagelen=50) finds none; findPrForBranch's all-states listing finds #4.
     return ok({ values: /\?state=OPEN&pagelen=50&/.test(url) ? [] : [pr4] });
   });
   try {
@@ -809,13 +780,10 @@ test('prRefMatches: number via pr_number or URL tail; slug owner/repo incl. Azur
   assert.equal(prRefMatches(parsePrRef('12'), null), false);
 });
 
-// ── Azure DevOps and Bitbucket failures are failures, never "no PR" (#1727) ──
-
 const BB_PR = 'https://bitbucket.org/acme/api/pull-requests/12';
 const ADO_PR = 'https://dev.azure.com/acme/Shop/_git/api/pullrequest/9';
 const hostRes = (status, body, headers = {}) => ({ status, ok: status >= 200 && status < 300,
   headers: { get: (k) => headers[k.toLowerCase()] ?? null }, json: async () => body, text: async () => JSON.stringify(body) });
-/** Run `fn` with host limit windows in a temp dir and a clock the test moves. */
 async function withLimits(fn) {
   const dir = tmpDir('worca-remotes-limits-');
   let at = Date.parse('2026-11-15T12:00:00Z');
@@ -897,7 +865,7 @@ test('branchPushedTo: inside a listing scope it answers from the one ref read, t
     for (const n of names) plain.push([n, await branchPushedTo(dir, n)]);
     const scoped = await withRefSnapshot(async () => {
       await branchPushedTo(dir, 'feat');
-      git('update-ref', 'refs/remotes/origin/later', 'HEAD');   // after the scope's one read
+      git('update-ref', 'refs/remotes/origin/later', 'HEAD');
       assert.equal(await branchPushedTo(dir, 'later'), null, 'the scope answers from its one read');
       const rows = [];
       for (const n of names) rows.push([n, await branchPushedTo(dir, n)]);
@@ -911,7 +879,6 @@ test('branchPushedTo: inside a listing scope it answers from the one ref read, t
 });
 
 test('prBaseRemote: the remote whose FETCH URL is the pull request\'s repository', async () => {
-  /** `git remote -v` for [name, fetchUrl, pushUrl?] rows; `ssh -G` answers from `hostnames`. */
   const remotes = (rows, hostnames = {}) => gitInfo.setRunner((cmd, args) => {
     if (cmd === 'ssh') { const host = args[args.length - 1]; return okOut(`hostname ${hostnames[host] ?? host}\n`); }
     return okOut(rows.map(([n, f, p = f]) => `${n}\t${f} (fetch)\n${n}\t${p} (push)\n`).join(''));

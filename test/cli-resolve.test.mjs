@@ -1,6 +1,3 @@
-// test/cli-resolve.test.mjs — the shared engine-CLI resolver (src/core/cli-resolve.mjs):
-// a Windows npm `.cmd` shim becomes a spawnable program (native .exe or `node <script>`),
-// never a shell. Everything is injected (platform/PATH/fs), so no Windows host is needed.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -143,12 +140,12 @@ test('m. memo: a second uninjected call does no probing; a PATH change re-probes
     process.env.PATH = empty;
     assert.equal(resolveCliBin('zzmemo', GENERIC_CLI).source, 'as-is');
     process.env.PATH = dir;
-    assert.equal(resolveCliBin('zzmemo', GENERIC_CLI).source, 'node');   // as-is was not cached
+    assert.equal(resolveCliBin('zzmemo', GENERIC_CLI).source, 'node');
     assert.equal(reads, 1);
     assert.equal(resolveCliBin('zzmemo', GENERIC_CLI).source, 'node');
-    assert.equal(reads, 1);                                              // served from the memo
+    assert.equal(reads, 1);
     process.env.PATH = empty;
-    assert.equal(resolveCliBin('zzmemo', GENERIC_CLI).source, 'as-is');  // another PATH, another key
+    assert.equal(resolveCliBin('zzmemo', GENERIC_CLI).source, 'as-is');
   } finally {
     Object.defineProperty(process, 'platform', savedPlatform); process.env.PATH = savedPath;
     rmSync(dir, { recursive: true, force: true }); rmSync(empty, { recursive: true, force: true });
@@ -202,7 +199,7 @@ test('p. memo: a resolution whose target vanished is dropped and probed again', 
     process.env.PATH = dir;
     assert.equal(resolveCliBin('zzstale', GENERIC_CLI).source, 'node');
     rmSync(join(dir, 'x', 'z.js'));
-    assert.equal(resolveCliBin('zzstale', GENERIC_CLI).source, 'as-is');   // stale entry not served
+    assert.equal(resolveCliBin('zzstale', GENERIC_CLI).source, 'as-is');
     assert.equal(reads, 2);
   } finally {
     Object.defineProperty(process, 'platform', savedPlatform); process.env.PATH = savedPath;

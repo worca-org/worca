@@ -1,5 +1,3 @@
-// test/requirements-view-speed.test.mjs — the Requirements page asks for what it needs at once, not one call after another
-// (jsdom, a fake API whose answers are held until the test lets them go). No server, no tracker.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -13,11 +11,8 @@ const settle = async () => { for (let i = 0; i < 12; i += 1) await tick(); };
 after(() => window.close());
 const { createRequirementsView } = await import('../ui/public/requirements-view.mjs');
 
-/** A held answer: `gate.release()` lets it go. */
 const gate = () => { let release; const p = new Promise((r) => { release = r; }); return { p, release }; };
 
-/** Routes: `METHOD url` → a value, a function (body) → value, or { hold: gate, value } (answers after the gate is released).
- *  `calls` records every request in the order it started. */
 function fakeApi(routes) {
   const calls = [];
   globalThis.fetch = async (url, opts = {}) => {
@@ -117,7 +112,6 @@ test('a live repaint keeps the projects and workspaces it has; a project change 
   m.view.destroy();
 });
 
-// ---- From a ticket…: the sources answer is asked for with the form, and the dialog reuses it ----
 const IMP = '/api/requirements/import/project/shop-1';
 const CONN = { plugin: 'jira-source', sourceId: 'jira', profile: 'acme' };
 const SOURCES = { sources: [{ plugin: 'jira-source', sourceId: 'jira', name: 'Jira', profiles: [{ id: 'acme', label: 'acme.atlassian.net (Cloud)' }] }], defaultConnection: CONN, defaultProject: null };
@@ -142,10 +136,10 @@ test('From a ticket…: the sources answer is asked for while the feature list i
 test('From a ticket…: with the projects already known it is asked for at the start of the paint, with the list, before the form is drawn', async () => {
   const calls = fakeApi(IMPORT_ROUTES());
   const m = make();
-  await m.view.show('');         // the list screen read the projects; New feature has not asked about tickets yet
+  await m.view.show('');
   await settle();
   calls.length = 0;
-  void m.view.show('new');       // no tick yet: only what the paint starts before its first wait
+  void m.view.show('new');
   assert.deepEqual(calls.map((c) => `${c.method} ${c.url}`).sort(), [`GET ${IMP}`, 'GET /api/requirements'].sort());
   await settle();
   m.view.destroy();
@@ -215,7 +209,6 @@ test('From a ticket…: a failed sources call is not kept either', async () => {
   m.view.destroy();
 });
 
-// ---- the pick dialog: with All projects the search does not wait for the project list ----
 const T1 = { key: 'SHOP-1', title: 'First', url: 'https://acme.test/browse/SHOP-1', type: 'Story', status: 'To do', updatedOn: '25 Oct', linkedTo: null };
 const openPick = async (routes) => {
   const calls = fakeApi(routes);
@@ -263,7 +256,6 @@ test('the pick dialog on All projects: a failed project list shows its error and
   m.view.destroy();
 });
 
-// ---- stale answers: a superseded read or an older paint never overwrites a newer one; a plugin change drops the import answer ----
 test('a projects read that was superseded by a change frame does not overwrite the newer list when it answers late', async () => {
   const held = gate();
   let n = 0;
@@ -273,12 +265,12 @@ test('a projects read that was superseded by a change frame does not overwrite t
     return { projects: [{ key: 'new-1', name: 'new project' }] };
   }, 'GET /api/workspaces': { workspaces: [] }, 'GET /api/requirements': LIST });
   const m = make();
-  void m.view.show('');          // read 1, held
+  void m.view.show('');
   await settle();
-  m.view.targetsChanged();       // a projects-changed frame
-  await m.view.changed(undefined, undefined);   // paint 2: read 2 answers at once
+  m.view.targetsChanged();
+  await m.view.changed(undefined, undefined);
   await settle();
-  held.release();                // read 1 answers late
+  held.release();
   await settle();
   await m.view.show('new');
   await settle();
@@ -296,12 +288,12 @@ test("an older New feature paint whose list answers last does not overwrite the 
     return { ...LIST, interview: { label: 'New model', effort: 'high' } };
   } });
   const m = make();
-  void m.view.show('new');       // paint 1: the form is drawn, its list (Old model) is held
+  void m.view.show('new');
   await settle();
-  await m.view.show('new');      // paint 2: its list (New model) answers at once
+  await m.view.show('new');
   await settle();
   assert.match(m.host.querySelector('#req-new-files-privacy').textContent, /New model/);
-  held.release();                // paint 1's list answers last
+  held.release();
   await settle();
   assert.match(m.host.querySelector('#req-new-files-privacy').textContent, /New model/, 'the late answer did not overwrite');
   assert.doesNotMatch(m.host.textContent, /Old model/);

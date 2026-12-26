@@ -1,7 +1,3 @@
-// test/helpers/wsmap-stored.mjs
-// A hand-built workspace map (spec §5.7) + synthesis (§5.8) for the storage / API / finalize
-// tests: `from` uses `to` over three kinds, each edge with a display that appears nowhere
-// else, so a test can tell from the description alone whether an edge was rendered.
 import { edgeId } from '../../src/shared/workspace-map/ids.mjs';
 
 export const DISPLAYS = Object.freeze({
@@ -10,11 +6,6 @@ export const DISPLAYS = Object.freeze({
   pkg: '@zz/shared-auth',
 });
 
-/**
- * @param {{keys:string[], names?:string[], name?:string, runId?:string, drop?:string[], graph?:object}} opts
- *   keys: two member keys (keys[0] uses keys[1]); drop: kinds to leave out (a re-scan that lost an edge)
- * @returns {{map:object, synthesis:object, ids:{http:string, topic:string, pkg:string}}}
- */
 export function sampleMap({ keys, names = keys, name = 'Shop', runId = 'run00001', drop = [], graph = null }) {
   const [from, to] = keys;
   const specs = [

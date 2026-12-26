@@ -64,6 +64,10 @@ disabled until each one is fixed:
   Below Advanced, where that tab is hidden, the card says to delete the preset from the **⋯** menu
   beside Preset, or to switch to Advanced to edit its scope.
 
+A source branch that is not in the project's list of branches any more stays in the form as *release/2 (not found)*, at
+every interface level. Pick another one: the start is refused when neither the project nor its remote has that branch.
+In a workspace, such a project starts from its default branch instead.
+
 The server checks again when the run starts (`POST /api/run` with `presetId`) and refuses a
 broken setup with 409 `preset-broken`, naming the same items.
 

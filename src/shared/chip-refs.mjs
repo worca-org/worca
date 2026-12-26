@@ -1,16 +1,9 @@
-// src/shared/chip-refs.mjs
-// Chat answer chips (ui/public/ask-ref-chips.mjs): which links and which text in an assistant answer name a GitHub
-// pull request or issue, an Azure DevOps pull request or work item, a worca run or a chat, and the ONE key string
-// the browser sends to POST /api/ask/refs/resolve and the server re-parses (parseRefKey) before it looks anything
-// up. Bare refs that name no repo or organization (`PR #777`, `AB#123`) are never refs: a chat has no fixed project.
-// Pure: no I/O, browser-importable.
 import { parseAzurePrUrl } from './azure-remote.mjs';
 
-/** Refs one resolve request may carry (the route answers 400 above it; the browser sends chunks of this size). */
 export const REFS_MAX = 50;
 
-const NUM = '[1-9]\\d{0,8}';                                          // <= 999,999,999: a GraphQL Int and an ADO id
-const OWNER = '[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}';    // GitHub's login rule: no leading, trailing or double hyphen
+const NUM = '[1-9]\\d{0,8}';
+const OWNER = '[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}';
 const REPO = '[A-Za-z0-9._-]{1,100}';
 const PIPELINE_ID = '[0-9a-f]{8}';
 const LIVE_ID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -21,8 +14,6 @@ const VS_HOST_RE = /^([a-z0-9][a-z0-9-]*)\.visualstudio\.com$/i;
 const PIPELINE_RE = new RegExp(`^${PIPELINE_ID}$`);
 const LIVE_RE = new RegExp(`^${LIVE_ID}$`);
 const CHAT_RE = /^ask_[0-9a-f]{8}$/;
-// Text refs. `gh` never follows a path, a URL or an address character; `run` (a bare History id) never sits inside a
-// longer hex string, an id such as ask_… or proj-…, a path, or a file name. The server confirms every run candidate.
 const TEXT_RE = new RegExp([
   `(?<gh>(?<![\\w./@-])(?<owner>${OWNER})/(?<repo>${REPO})#(?<num>${NUM})(?![\\w#-]))`,
   '(?<chat>(?<![\\w-])ask_[0-9a-f]{8}(?![\\w-]))',
@@ -38,8 +29,6 @@ const KEY_RES = {
 
 const dec = (x) => { try { return decodeURIComponent(x); } catch { return null; } };
 const enc = encodeURIComponent;
-// An ADO project name, decoded: printable, at most 64 characters (Azure's own limit), never a path. (Char codes, not a
-// regex class of escapes: an editor that turns the escapes into raw control bytes makes git treat the file as binary.)
 const okProject = (p) => typeof p === 'string' && p.length > 0 && p.length <= 64
   && [...p].every((c) => c.charCodeAt(0) > 31 && c.charCodeAt(0) !== 127 && c !== '/' && c !== '\\');
 
@@ -72,7 +61,6 @@ function hashRef(href) {
   if (!m) return null;
   const segs = m[2].split('/');
   if (m[1] === 'chat') return segs.length === 1 && CHAT_RE.test(segs[0]) ? { kind: 'chat', key: `chat:${segs[0]}`, id: segs[0], url: href } : null;
-  // #history/<projectKey>/<id>[/details/<tab>], #history/workspaces/<wsId>/<id>[/…], #running/<app run id>[/details/<tab>]
   const at = m[1] === 'running' ? 0 : segs[0] === 'workspaces' ? 2 : 1;
   const id = segs[at] || '';
   const tail = segs.slice(at + 1);
@@ -81,7 +69,6 @@ function hashRef(href) {
   return { kind: 'run', key: `run:${id}`, id, url: href };
 }
 
-/** What an answer link's href names, or null: { kind:'gh'|'adopr'|'adowi'|'run'|'chat', key, label?, url, … }. */
 export function refFromHref(href) {
   const s = String(href || '').trim();
   if (s.startsWith('#')) return hashRef(s);
@@ -96,8 +83,6 @@ export function refFromHref(href) {
   return adoWorkItem(s);
 }
 
-/** The refs in one text node's text: [{ start, end, ref }] in order. `owner/repo#N` is a GitHub issue or PR (the
- *  lookup tells which); `ask_<8 hex>` a chat; 8 hex a run CANDIDATE (`kind:'run', candidate:true`). */
 export function refsInText(text) {
   const out = [];
   for (const m of String(text || '').matchAll(TEXT_RE)) {
@@ -110,11 +95,10 @@ export function refsInText(text) {
   return out;
 }
 
-/** The server's half: a key from the browser → { kind, … } | null. Strict: only what refFromHref/refsInText mint. */
 export function parseRefKey(key) {
   if (typeof key !== 'string' || key.length > 300) return null;
   const kind = key.slice(0, key.indexOf(':'));
-  const re = Object.hasOwn(KEY_RES, kind) ? KEY_RES[kind] : null;   // `constructor:x` names no kind
+  const re = Object.hasOwn(KEY_RES, kind) ? KEY_RES[kind] : null;
   const m = re ? re.exec(key) : null;
   if (!m) return null;
   if (kind === 'gh') return { kind, key, owner: m[1], repo: m[2], number: Number(m[3]) };

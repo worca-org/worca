@@ -1,5 +1,3 @@
-// test/office-lite-sheet.test.mjs — the simplified preview's spreadsheet readers (ui/public/artifacts/office-sheet.mjs):
-// visible sheets in order, shown values (D12's number formats, fixed to en-US), the 1,000 × 100 cut, ODS repeats.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';

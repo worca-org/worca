@@ -1,7 +1,3 @@
-// test/ui-chat-run-card-feed.test.mjs — what keeps a run's line in the chat fed (chat flow plan C18): the run store's
-// frames, the panel's one-second tick, the server's reads of a run this tab gets no frames for and of a finished run's
-// facts (chat/run-source.mjs), through the line's card (chat/run-line-row.mjs buildRunLineCard) and its registration as
-// the chat's `progress` card (registerChatRunLine); and the panel keeping the line's focused button across a repaint.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -41,7 +37,6 @@ function fakeStore() {
     poke(runId, type = 'state') { for (const fn of [...subs]) fn(runId, type); },
   };
 }
-/** The cards' ctx over a fetch that answers `handler(url)`; `hold()` makes the next reads wait for `release()`. */
 function env(handler = null) {
   const dom = trackDom(new JSDOM('<!doctype html><html><body></body></html>'));
   const fetches = [];
@@ -59,7 +54,6 @@ function env(handler = null) {
     hold() { let release; gate = { promise: new Promise((r) => { release = r; }) }; gate.release = release; },
     async release() { const g = gate; gate = null; g.release(); await settle(); } };
 }
-/** One line card, built and on the page. */
 function line(e, block, { store = fakeStore(), controls = {}, now } = {}) {
   const built = buildRunLineCard(block, e.ctx, { controls, runStore: store, ...(now ? { now } : {}) });
   e.doc.body.appendChild(built.el);
@@ -367,8 +361,6 @@ test('S9: the line\'s button the user is in keeps the focus when ask-panel repai
   const field = card.querySelector('.rpc-line-act');
   assert.ok(field, 'View run');
   let seq = 1;
-  // #958: the card's own message comes again with a fresh notice: its tail re-renders and re-appends the cached card
-  // inside its row, a real move.
   const newRow = async () => {
     seq += 1;
     ctx.panel.pushServerFrame({ type: 'ask-message', threadId: TID,
@@ -436,7 +428,7 @@ test('S9: the line\'s button the user is in keeps the focus when ask-panel repai
     { name: 'Chrome\'s blur while ask-panel moves the card (focusout, no relatedTarget, the button still connected) does not end the watch', run: async () => {
       ctx.doc.activeElement.blur();
       field.focus();
-      field.dispatchEvent(new ctx.window.FocusEvent('focusout', { bubbles: true, relatedTarget: null }));   // jsdom fires none on a move
+      field.dispatchEvent(new ctx.window.FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
       await newRow();
       assert.equal(ctx.doc.activeElement, field);
     } },

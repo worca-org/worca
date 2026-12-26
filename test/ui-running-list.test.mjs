@@ -1,11 +1,3 @@
-// test/ui-running-list.test.mjs — which live runs the Runs list contains, and the
-// Needs-you group that replaced the "waiting on your answers" banner above it. Row
-// anatomy is not this suite's business (see test/ui-running-card.test.mjs);
-// membership is.
-//
-// boot() is a deliberate local copy of test/ui-running-order.test.mjs:14-50 and
-// go() of test/ui-history-routing.test.mjs:93-96; live() is copied from
-// test/ui-pipeline-tabs.test.mjs:38-41. The suites do not import each other.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -14,7 +6,6 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath  = fileURLToPath(new URL('../ui/public/app.js',   import.meta.url));
@@ -23,7 +14,7 @@ const PROJECT = '/tmp/proj';
 async function boot() {
   const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' }));
   const { window } = dom;
-  window.Element.prototype.scrollIntoView = function () {};   // jsdom has no layout
+  window.Element.prototype.scrollIntoView = function () {};
   let lastWs = null;
   window.WebSocket = class {
     constructor() { this.readyState = 1; this._l = {}; lastWs = this; }
@@ -44,10 +35,9 @@ async function boot() {
     try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window; globalThis.document = window.document;
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);  // cache-bust: fresh module each test
-  await new Promise((r) => setTimeout(r, 0));                    // let loadProjects/loadConfig settle
+  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
+  await new Promise((r) => setTimeout(r, 0));
   const np = window.__np;
-  // WS is created at import time (connectWS()) → lastWs is set now.
   const recv = (obj) => lastWs._l.message.forEach((fn) => fn({ data: JSON.stringify(obj) }));
   const selectProject = () => {
     const s = window.document.querySelector('#projectSelect');
@@ -70,7 +60,6 @@ const live = (runId, extra = {}) => ({
 
 const QUESTION = { id: 'q1', kind: 'clarify', questions: [{ question: 'which db?', options: ['pg'] }] };
 
-// Live rows in their project groups (a Needs-you run is repeated above them: rule 6).
 const rowIds = (window) =>
   [...window.document.querySelectorAll('#runs-list .runs-row[data-kind="live"]')].map((c) => c.dataset.runId);
 const needsIds = (window) =>
@@ -91,7 +80,6 @@ test('workspace scans and agent generations are not listed as runs', async () =>
     'only kind run | workspace-run render — the live rows are pipelines only');
 });
 
-// One boot: each hello re-lists the runs (upsert), then question-resolved frames.
 test('Needs you: absent while nothing waits; leads the list with its count; runs leave it as their questions resolve and stay in their project groups', async () => {
   const { window, recv, tick } = await boot();
   go(window, 'runs');

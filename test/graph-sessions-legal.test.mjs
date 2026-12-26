@@ -1,4 +1,3 @@
-// test/graph-sessions-legal.test.mjs — "consecutive", the candidates menu, prune and remint (04 §2.5 table), the notes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sessionLegal, sessionCandidates, pruneSessions, remintSessions, consecutiveIssue, isMemberDispatch, sessionNotes, sessionsOf } from '../src/shared/graph/sessions.mjs';
@@ -63,8 +62,6 @@ test('sessionCandidates for Implementation: next first, then previous, each in s
 });
 
 test('sessionCandidates walks through and/or/combine cards only: a combine joins Plan to Implementation, a script does not', () => {
-  // wf_quick-fix with Plan's plan reaching Implementation through a combine that only Plan feeds, then through a shell
-  // script instead.
   const viaCombine = seed('wf_quick-fix');
   viaCombine.nodes.push({ id: 'n_comb', kind: 'combine', x: 500, y: 198, config: { arity: 2 } });
   viaCombine.wires.find((w) => w.id === 'w2').to = { node: 'n_comb', port: 'in1' };

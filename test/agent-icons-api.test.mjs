@@ -1,4 +1,3 @@
-// test/agent-icons-api.test.mjs — /api/agent-icons: the one installation-wide custom icon store.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile, writeFile, mkdir } from 'node:fs/promises';
@@ -21,7 +20,7 @@ before(async () => {
   prevProxies = process.env.WORCA_IDENTITY_TRUSTED_PROXIES;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_IDENTITY_HEADER = 'x-test-user';
-  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';   // the in-process server's callers are loopback
+  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';
   const mod = await import('../ui/server.mjs');
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -40,7 +39,6 @@ const list = async (user) => (await (await fetch(`${base}/api/agent-icons`, { he
 const add = (body, user) => fetch(`${base}/api/agent-icons`, { method: 'POST', headers: { ...JSONH, ...as(user) }, body: JSON.stringify(body) });
 const remove = (id, user) => fetch(`${base}/api/agent-icons/${encodeURIComponent(id)}`, { method: 'DELETE', headers: as(user) });
 
-// ── fixtures: PNG / APNG builders (CRC-correct) ───────────────────────────────
 const enc = (s) => new TextEncoder().encode(s);
 const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
   let c = n;
@@ -223,13 +221,19 @@ test('removal never touches an agent that uses the icon; usedBy counts those age
   await fetch(`${base}/api/agents/iconUser`, { method: 'DELETE' });
 });
 
-test('a corrupt index.json reads as an empty gallery, and the next add repairs it', async () => {
+test('a corrupt index.json reads as an empty gallery; an add is refused with the reason and leaves the file, and works once it is moved away', async () => {
   const dir = join(homeDir, '.worca-cc', 'agent-icons');
   await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, 'index.json'), '{ not json');
+  const file = join(dir, 'index.json');
+  await writeFile(file, '{ not json');
   const r = await fetch(`${base}/api/agent-icons`);
   assert.equal(r.status, 200);
   assert.deepEqual((await r.json()).icons, []);
+  const refused = await add({ name: 'After', markup: ring(2) });
+  assert.equal(refused.status, 409);
+  assert.match((await refused.json()).error, /index\.json is not valid JSON.*correct the file, or move it away/);
+  assert.equal(await readFile(file, 'utf8'), '{ not json');
+  await rm(file);
   assert.equal((await add({ name: 'After', markup: ring(2) })).status, 201);
   assert.equal((await list()).length, 1);
 });

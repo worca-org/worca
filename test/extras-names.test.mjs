@@ -107,7 +107,7 @@ test('reserved names are not cut', () => {
 });
 
 test('one grapheme longer than a name: cut by code point, never empty, . or .., unique and unchanged by a second pass', () => {
-  const big = `a${'\u0301'.repeat(200)}`;   // one grapheme, 401 bytes
+  const big = `a${'\u0301'.repeat(200)}`;
   const marks = (k) => `a${'\u0301'.repeat(k)}`;
   assert.deepEqual(uniqueExtrasNames([big]), [marks(127)]);
   assert.deepEqual(uniqueExtrasNames([`${big}.txt`]), [`${marks(125)}.txt`]);

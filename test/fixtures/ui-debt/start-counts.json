@@ -3,7 +3,7 @@
  "start": {
   "_root": {
    "outside": 0,
-   "local": 36
+   "local": 35
   },
   "actions": {
    "outside": 14,
@@ -103,7 +103,7 @@
   },
   "shell": {
    "outside": 161,
-   "local": 81
+   "local": 82
   },
   "statistics": {
    "outside": 0,
@@ -137,7 +137,7 @@
  "counts": {
   "_root": {
    "outside": 0,
-   "local": 36
+   "local": 35
   },
   "actions": {
    "outside": 14,
@@ -149,11 +149,11 @@
   },
   "chat": {
    "outside": 48,
-   "local": 649
+   "local": 638
   },
   "design": {
-   "outside": 47,
-   "local": 69
+   "outside": 46,
+   "local": 57
   },
   "feature-flags": {
    "outside": 14,
@@ -176,7 +176,7 @@
    "local": 5
   },
   "history": {
-   "outside": 29,
+   "outside": 27,
    "local": 186
   },
   "how-it-works": {
@@ -185,7 +185,7 @@
   },
   "marketplace": {
    "outside": 41,
-   "local": 96
+   "local": 92
   },
   "mcp-servers": {
    "outside": 1,
@@ -205,7 +205,7 @@
   },
   "projects": {
    "outside": 6,
-   "local": 55
+   "local": 36
   },
   "requirements": {
    "outside": 40,
@@ -216,8 +216,8 @@
    "local": 5
   },
   "runs": {
-   "outside": 66,
-   "local": 447
+   "outside": 61,
+   "local": 438
   },
   "scripts": {
    "outside": 6,
@@ -233,7 +233,7 @@
   },
   "shell": {
    "outside": 20,
-   "local": 75
+   "local": 76
   },
   "statistics": {
    "outside": 0,
@@ -249,11 +249,11 @@
   },
   "terminal": {
    "outside": 12,
-   "local": 140
+   "local": 132
   },
   "ui-levels": {
    "outside": 0,
-   "local": 47
+   "local": 41
   },
   "workflows": {
    "outside": 88,

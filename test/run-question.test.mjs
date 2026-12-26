@@ -1,5 +1,3 @@
-// test/run-question.test.mjs — a run's question as its own chat card (plan 06, C5): which links get one, the step's
-// label, the heading in today's words, the line "You answered", and where an answer leaves the card. Pure.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -21,7 +19,6 @@ test('the type and the words', () => {
 test('runQuestionsAsCards: every followed run asks on cards (chat flow D16): card, sequence, track and any other origin', () => {
   for (const origin of ['card', 'sequence', 'track', 'feature', 'fix', 'x', undefined, null]) assert.equal(runQuestionsAsCards({ origin }), true, String(origin));
   assert.equal(runQuestionsAsCards({ origin: 'card', card: { title: 'Plan', brief: 'x' } }), true);
-  // 08-6: the old Shaper's card.shape / card.nudge arm is gone; such a card's run asks through cards like any other.
   assert.equal(runQuestionsAsCards({ origin: 'card', card: { shape: { lead: 'you' } } }), true);
   assert.equal(runQuestionsAsCards({ origin: 'card', card: { nudge: { size: 'large' } } }), true);
   assert.equal(runQuestionsAsCards({ origin: 'sequence', card: { shape: true } }), true);
@@ -63,7 +60,6 @@ test('youAnsweredText: the page\'s two lines', () => {
   assert.equal(youAnsweredText({ kind: 'questions', questions: [{ id: 'i' }] },
     { answers: [{ id: 'i', question: 'How long is an invite good for?', choice: '1 day, only the sender can resend' }] }, 'Split'),
   'How long is an invite good for? 1 day, only the sender can resend');
-  // An answer that names no question text takes the question's own.
   assert.equal(youAnsweredText(one, { answers: [{ id: 'q', choice: 'Yes' }] }, 'Split'), 'Write these four plans? Yes');
   const two = { kind: 'questions', questions: [{ id: 'a' }, { id: 'b' }] };
   assert.equal(youAnsweredText(two, { answers: [{ id: 'a', question: 'Which?', choice: 'A' }, { id: 'b', question: 'When?', choice: '' }, { id: 'c', question: 'Why?', choice: 'C' }] }, 'Split'),
@@ -78,7 +74,6 @@ test('youAnsweredText: the page\'s two lines', () => {
   assert.equal(youAnsweredText({ kind: 'form', title: 'Billing details' }, { values: {} }, 'Split'), 'Billing details · sent');
   assert.equal(youAnsweredText({ kind: 'form' }, { values: {} }, 'Split'), 'Split needs your input · sent');
   assert.equal(youAnsweredText({ kind: 'workflow' }, { approved: true }, 'Split'), 'Review the workflow · answered');
-  // 600 characters clip to 400 ending "…"; a question clips to 200 and a choice to 120.
   const long = { kind: 'questions', questions: [] };
   const out = youAnsweredText(long, { answers: [1, 2, 3].map((i) => ({ id: `q${i}`, question: `${i}`.repeat(250), choice: 'c'.repeat(150) })) }, 'Split');
   assert.equal(out.length, 400);

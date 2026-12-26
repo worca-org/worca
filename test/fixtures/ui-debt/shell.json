@@ -24,6 +24,9 @@
   ".sidebar.collapsed .gs-pill-host > button": ["height: 32px", "padding: 0"],
   ".sidebar.collapsed .nav > button": ["height: 32px", "padding: 0"]
  },
+ "ui/public/shell/modals.mjs": {
+  "inline style": ["font-family: var(--mono)"]
+ },
  "ui/public/shell/responsive-nav.css": {
   ".topnav-act": ["padding: 0 8px"]
  },

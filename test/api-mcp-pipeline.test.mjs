@@ -1,13 +1,9 @@
-// test/api-mcp-pipeline.test.mjs — MCP registry design §6.2, §12: POST /api/mcp/preview, the
-// `mcpOptOut` of POST /api/run (validation, unknown memberships dropped, schedules replay it) and
-// of GET /api/policy/notes. App imported (no port bind), real fetch, WORCA_MOCK=1, temp WORCA_HOME,
-// a registry built through the real store API.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 import { rm, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { useTempHome } from './helpers/temp-home.mjs';
+import { useTempHomeUntilRunsStop } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { withGw } from './helpers/with-env.mjs';
@@ -16,9 +12,9 @@ import { createWorkspace } from '../src/core/workspaces.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { addManualServer, createSet, putMember, deleteMember, setProjectAssignment } from '../src/core/mcp/store.mjs';
 
-const home = useTempHome(after);
 let srv, base, runs, dir, key, billing;
-const tempDirs = [];   // workspace members, removed once the runs on them have stopped
+const home = useTempHomeUntilRunsStop(after, () => runs);
+const tempDirs = [];
 const JSONH = { 'Content-Type': 'application/json' };
 const post = (p, b) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH, body: JSON.stringify(b) });
 const inFuture = (ms) => new Date(Date.now() + ms).toISOString();
@@ -26,7 +22,7 @@ const inFuture = (ms) => new Date(Date.now() + ms).toISOString();
 before(async () => {
   process.env.WORCA_MOCK = '1';
   const mod = await import('../ui/server.mjs');
-  runs = mod.runs;
+  runs = mod._testing.ctx.runs;
   srv = appServer(mod.app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -43,14 +39,10 @@ before(async () => {
   });
   billing = await createSet('Billing');
   await putMember(billing.id, 'manual:pg', { enabled: true, values: {}, secrets: { password: 'pg-secret-value-1' } }, { def: pg });
-  await putMember(billing.id, 'manual:sentry', { enabled: true, values: {} }, { def: sentry });   // token not set
+  await putMember(billing.id, 'manual:sentry', { enabled: true, values: {} }, { def: sentry });
   await setProjectAssignment(key, { sets: [billing.id], includeGeneral: false });
 });
 after(async () => {
-  // The mock runs these tests start keep going in the background (worktree, branch, mock steps):
-  // stop each and wait for it to unwind, or its git writes race the rm below (ENOTEMPTY on .git/logs).
-  for (const e of runs?.values() ?? []) { try { e.orch.stop(); } catch { /* already over */ } }
-  await Promise.all([...(runs?.values() ?? [])].map((e) => e.launch?.catch(() => {})));
   if (srv) await new Promise((r) => srv.close(r));
   delete process.env.WORCA_MOCK;
   await Promise.all([dir, ...tempDirs].map((d) => rm(d, { recursive: true, force: true })));
@@ -119,11 +111,19 @@ test('POST /api/run: mcpOptOut is shape-checked, unknown memberships are dropped
   assert.deepEqual(runs.get(plain.runId).orch.mcpOptOut, [], 'a body without it opts out of nothing');
 });
 
+test('a registry that cannot be read keeps every opt-out as it was sent: no server the person turned off starts', async () => {
+  const { _testing: { ctx } } = await import('../ui/server.mjs');
+  const sent = [`${billing.id}|manual:pg`, 'gone|manual:pg'];
+  const target = { kind: 'project', key, name: 'mcp-api', rank: 0 };
+  assert.deepEqual(await ctx.knownMcpOptOut(sent, target), [`${billing.id}|manual:pg`]);
+  assert.deepEqual(await ctx.knownMcpOptOut(sent, { ...target, get key() { throw new Error('the registry is locked'); } }), sent);
+});
+
 test('schedules store mcpOptOut with the request and the firing drops memberships unknown by then', async () => {
   const r = await post('/api/run', { projectDir: dir, prompt: 'later', mock: true, scheduledFor: inFuture(3600_000), mcpOptOut: [`${billing.id}|manual:pg`, `${billing.id}|manual:sentry`] });
   assert.equal(r.status, 202);
   const { runId } = await r.json();
-  await deleteMember(billing.id, 'manual:sentry');                                    // gone before it fires
+  await deleteMember(billing.id, 'manual:sentry');
   const now = await post(`/api/schedules/${runId}/run-now`, {});
   assert.equal(now.status, 200);
   assert.deepEqual(runs.get(runId).orch.mcpOptOut, [`${billing.id}|manual:pg`]);
@@ -136,7 +136,7 @@ test('POST /api/run on a workspace: mcpOptOut reaches the run (unknown dropped) 
   const r = await post('/api/run', { workspaceId: ws.id, prompt: 'x', mock: true, mcpOptOut: [`${billing.id}|manual:pg`, 'gone|manual:pg'] });
   assert.equal(r.status, 200, await r.clone().text());
   assert.deepEqual(runs.get((await r.json()).runId).orch.mcpOptOut, [`${billing.id}|manual:pg`]);
-  const s = await post('/api/run', { workspaceId: ws.id, prompt: 'later', mock: true, scheduledFor: inFuture(3600_000), mcpOptOut: [`${billing.id}|manual:pg`, 'gone|manual:pg'] });   // stored as sent, dropped at fire
+  const s = await post('/api/run', { workspaceId: ws.id, prompt: 'later', mock: true, scheduledFor: inFuture(3600_000), mcpOptOut: [`${billing.id}|manual:pg`, 'gone|manual:pg'] });
   assert.equal(s.status, 202, await s.clone().text());
   const { runId } = await s.json();
   assert.equal((await post(`/api/schedules/${runId}/run-now`, {})).status, 200);

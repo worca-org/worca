@@ -4,7 +4,6 @@ import { makeWorkspace, runDetector, assertEvidence } from './helpers/wsmap-fixt
 import detector from '../src/core/workspace-map/detectors/deploy-compose.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
-// The web repo runs its own service plus images of its peers for local dev.
 const WEB_COMPOSE = `x-common-env: &common
   LOG_LEVEL: info
   AUTH_URL: http://auth:9000/oauth/token
@@ -32,7 +31,6 @@ services:
   db:
     image: postgres:16
 `;
-// A deploy repo orchestrating everything: build contexts point into sibling members.
 const DEPLOY_COMPOSE = `services:
   billing:
     build:
@@ -55,7 +53,6 @@ before(async () => {
     web: { 'docker-compose.yml': WEB_COMPOSE, 'e2e/compose.test.yaml': 'services:\n  web:\n    build: ..\n    environment:\n      API: http://billing:8080\n  billing:\n    build: ./stubs/billing\n' },
     'billing-api': { 'Dockerfile': 'FROM scratch\n' },
     deploy: { 'stacks/dev/compose.yaml': DEPLOY_COMPOSE.replace(/\n/g, '\r\n') },
-    // A service repo's dev stack: its own service, a local database image and a stub of a peer, built from sub-directories.
     stubbed: {
       'docker-compose.yml': 'services:\n  app:\n    build: .\n    depends_on: [db, billing]\n  db:\n    build: ./docker/db\n  billing:\n    build: ./stubs/billing\n  ledger-mock:\n    build:\n      context: ./mocks/ledger-mock\n',
       'docs/compose.yml': 'services:\n  demo:\n    build: ..\n    depends_on: [billing]\n',
@@ -141,7 +138,6 @@ test('deploy-compose: a service named like another member is that member\'s (a d
     cart: { 'README.md': '# cart\n' },
     billing: { 'README.md': '# billing\n' },
     'billing-api': { 'README.md': '# billing-api\n' },
-    // billing-api's own stack names its service `billing` (a `billing` member exists): still billing-api's, never aliased `billing`.
     'billing-api': { 'compose.yaml': 'services:\n  billing:\n    build: .\n    image: ghcr.io/acme/billing-api:dev\n    environment:\n      - LEDGER_URL=http://ledger:7000/x\n' },
     deploy: {
       'compose.yaml': 'services:\n  cart:\n    build:\n      context: ./\n      dockerfile: src/cart/Dockerfile\n    environment:\n      - LEDGER_URL=http://ledger:7000/api\n  billing:\n    image: ghcr.io/acme/billing-api:1\n  proxy:\n    build: .\n    depends_on: [cart]\n',
@@ -165,9 +161,7 @@ test('deploy-compose: a service built from the member root with its own Dockerfi
     web: { 'README.md': '# web\n' },
     api: { 'README.md': '# api\n' },
     'fraud-detection': { 'README.md': '# fraud-detection\n' },
-    // a Django repo whose own services are named `web` and `api` while members `web` and `api` exist
     orders: { 'docker-compose.yml': 'services:\n  web:\n    build: .\n    environment:\n      PAYMENTS_URL: http://payments:8080/api/charge\n  api:\n    build:\n      context: .\n      dockerfile: docker/Dockerfile\n    depends_on: [db]\n' },
-    // a deploy repo interpolating each service's dockerfile from its .env (opentelemetry-demo; the variable need not name the service)
     deploy: { 'compose.yaml': 'services:\n  fraud-detection:\n    build:\n      context: ./\n      dockerfile: ${FRAUD_DOCKERFILE}\n    environment:\n      - LEDGER_URL=http://ledger:7000/api\n', '.env': 'FRAUD_DOCKERFILE=./src/fraud-detection/Dockerfile\n' },
   });
   try {

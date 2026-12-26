@@ -1,19 +1,13 @@
-// test/api-run-engine-default.test.mjs — POST /api/run without an engine starts on the resolved default; an explicit
-// engine wins; GET /api/run-defaults; the runEngine settings key (plans/cascading-settings-design.md §4.2, §5).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { useTempHome } from './helpers/temp-home.mjs';
+import { useTempHomeUntilRunsStop } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
-import { stopAndSettle } from './helpers/stop-and-settle.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// after hooks run FIFO: every run's launch (preflight's pip3 probes write into the sandbox HOME) settles
-// before useTempHome swaps WORCA_HOME and before the file's own after() deletes HOME.
-after(() => runs && stopAndSettle(runs));
-useTempHome(after);
 let sandboxHome, srv, base, runs, projectDir, writeProjectSettings;
+useTempHomeUntilRunsStop(after, () => runs);
 const prevEnv = {};
 const JSONH = { 'Content-Type': 'application/json' };
 const post = (p, b) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH, body: JSON.stringify(b ?? {}) });
@@ -36,7 +30,7 @@ before(async () => {
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   process.env.WORCA_MOCK = '1';
   const mod = await import('../ui/server.mjs');
-  ({ runs } = mod);
+  ({ _testing: { ctx: { runs } } } = mod);
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -125,7 +119,7 @@ test('GET /api/engines: each engine\'s readiness from its own preflight; ?rechec
 test('GET /api/engines/:name/setup: a chat engine only; a CLI not found is said with no spawn; mock has every engine', async () => {
   assert.equal((await get('/api/engines/cursor/setup')).status, 404, 'Cursor has no chat');
   assert.equal((await get('/api/engines/nope/setup')).status, 404);
-  const mock = await get('/api/engines/codex/setup?recheck=1');   // past the readiness an earlier test left in the cache
+  const mock = await get('/api/engines/codex/setup?recheck=1');
   assert.equal(mock.status, 200);
   assert.deepEqual([mock.body.installed, mock.body.ready], [true, true], 'mock: every engine there and ready');
   const saved = { WORCA_MOCK: process.env.WORCA_MOCK, WORCA_GOOSE_BIN: process.env.WORCA_GOOSE_BIN };

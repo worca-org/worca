@@ -1,9 +1,3 @@
-// test/agents-meta.test.mjs
-// Guards the "drop two files to add an agent" invariant documented in
-// docs/ADDING-AGENTS.md: every agents/<key>.meta.json names a runnable
-// runnerType and (when agentFile is set) points at a real prompt .md, and
-// every agents/*.md prompt is claimed by exactly one meta sidecar. If this
-// ever fails, an agent was added without its pair — see docs/ADDING-AGENTS.md.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
@@ -28,7 +22,6 @@ async function listAgents() {
   const names = await readdir(AGENTS_DIR);
   return {
     metas: names.filter((n) => n.endsWith('.meta.json')),
-    // Only prompt markdown — never count a .meta.json as a prompt.
     prompts: names.filter((n) => n.endsWith('.md') && !n.endsWith('.meta.json')),
   };
 }
@@ -53,7 +46,7 @@ test('agents/*.md prompts and meta.agentFile sidecars pair one-to-one', async ()
       const present = new Set(prompts);
       const registry = loadAgentRegistry(AGENTS_DIR);
       for (const meta of Object.values(registry)) {
-        if (meta.agentFile == null) continue; // palette-only agents may omit a prompt
+        if (meta.agentFile == null) continue;
         assert.ok(
           present.has(meta.agentFile),
           `meta "${meta.key}" names agentFile "${meta.agentFile}" but that file is missing in agents/`,
@@ -71,7 +64,6 @@ test('every shipped sidecar: required fields, runnable runnerType, v2 typed port
       for (const file of metas) {
         const raw = await readFile(join(AGENTS_DIR, file), 'utf8');
         const meta = JSON.parse(raw);
-        // key must match the filename stem (agents/<key>.meta.json).
         assert.equal(`${meta.key}.meta.json`, file, `meta.key must equal the file stem for ${file}`);
         for (const field of ['key', 'displayName', 'description', 'color', 'icon', 'runnerType', 'order']) {
           assert.ok(meta[field] != null && meta[field] !== '', `${file}: missing "${field}"`);
@@ -139,7 +131,7 @@ test('every shipped sidecar: required fields, runnable runnerType, v2 typed port
       const files = (await readdir(AGENTS_DIR)).filter((x) => x.endsWith('.meta.json'));
       for (const f of files) {
         const m = JSON.parse(await readFile(join(AGENTS_DIR, f), 'utf8'));
-        if (m.requiresSkills === undefined) continue; // optional: absent is fine
+        if (m.requiresSkills === undefined) continue;
         assert.ok(Array.isArray(m.requiresSkills), `${f}: requiresSkills must be an array when present`);
         for (const s of m.requiresSkills) {
           assert.equal(typeof s, 'string', `${f}: requiresSkills entries must be strings`);
@@ -181,7 +173,6 @@ test('M4: workspace scanner and reviewer are paired and workspace-only (registry
         assert.ok(registry[key].agentFile, `${key} names an agentFile`);
         assert.ok(prompts.includes(registry[key].agentFile), `${key} prompt .md exists`);
       }
-      // The pair files exist by their canonical names.
       assert.ok(prompts.includes('worca-cc-workspace-scanner.md'));
       assert.ok(prompts.includes('worca-cc-workspace-reviewer.md'));
     } },
@@ -193,8 +184,6 @@ test('M4: workspace scanner and reviewer are paired and workspace-only (registry
 });
 
 test('the shipped defragmenter is a memory agent: no Bash, no Skill, no MultiEdit anywhere in its spawn', async () => {
-  // effectiveAllowedTools UNIONS the .md frontmatter onto the base set, so the `tools:` line can
-  // only ADD: the sidecar's sideEffect is the only thing that keeps Bash away from this agent.
   const meta = JSON.parse(await readFile(join(AGENTS_DIR, 'memoryDefragmenter.meta.json'), 'utf8'));
   assert.equal(meta.sideEffect, 'memory', 'the sidecar is what selects MEMORY_TOOLS');
   const body = await readFile(join(AGENTS_DIR, 'worca-cc-memory-defragmenter.md'), 'utf8');

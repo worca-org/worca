@@ -161,7 +161,8 @@ stop, so do not keep forge logins there while you test. Also:
   `CLAUDE_CONFIG_DIR` changes which Claude Code settings Worca reads your sign-in and guards from.
 - Worca turns off `autoAllowBashIfSandboxed` in a try that does not load your settings. This is checked in the settings
   Worca hands Claude Code, not yet in a run on Linux or macOS.
-- A project's `CLAUDE.md` can still import files outside the project, as in a normal run.
+- A project's `CLAUDE.md` can still import files outside the project, as in a normal run. On a server whose agents run
+  as another user it cannot.
 - A file Worca stages for a try stays in the temp folder until the next start if Worca is killed.
 - Worca reads project settings the way Claude Code 2.1.318 does; a later Claude Code may read them differently.
 - A review loop set to carry on with `onExhausted: 'clean'` is not noticed as out of rounds.

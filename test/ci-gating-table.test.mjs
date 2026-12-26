@@ -1,10 +1,3 @@
-// test/ci-gating-table.test.mjs — which workflows gate merges into dev, and the rules those hold to.
-// CONTRIBUTING.md's "### Checks that gate merges" table classifies every file in .github/workflows/
-// once: gating (with its required check, a real job name) or not (with the reason). The gating ones
-// (ci.yml, parity-docker.yml, firefox-e2e.yml) must start on every PR into dev with no path filter,
-// and cancel superseded PR runs only, so a dev push run is never cancelled (a red mark on dev).
-// Both problem functions are pure and return one string per problem, like gateProblems in
-// test/tools-test-runner.test.mjs; each rule is proven on a mutated copy of a clean real file.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -17,8 +10,6 @@ const GATING = {
   'firefox-e2e.yml': 'Firefox e2e (Playwright Firefox, branch and split tree)',
   'parity-docker.yml': 'parity (tree against the CI image)',
 };
-// The ticket rule: a required check that judges the PR description, not the code, so the trigger and
-// cancellation rules below (GATING only) do not apply to it. The no-issue label is its bypass.
 const TICKET = { 'pr-context.yml': 'Linked issue' };
 const UNGATED = ['docker-image.yml', 'docker-rebuild.yml', 'label-by-author.yml', 'quarantine.yml', 'refresh-test-timings.yml', 'release-npm-app.yml', 'worca-metrics-pr-events.yml'];
 const PR_ONLY = "${{ github.event_name == 'pull_request' }}";
@@ -95,7 +86,6 @@ export function gatingWorkflowProblems(doc, { prefix, ciGroup }) {
   return problems;
 }
 
-// ── the real tree ────────────────────────────────────────────────────────────────────────────
 const WF = new URL('../.github/workflows/', import.meta.url);
 const workflowFiles = () => readdirSync(WF).filter((f) => /\.ya?ml$/.test(f)).sort();
 const wfDoc = (f) => YAML.parse(readFileSync(new URL(f, WF), 'utf8'));
@@ -109,7 +99,6 @@ const ciGroup = () => {
 const prefixOf = (f) => `${f.replace(/\.ya?ml$/, '')}-`;
 const hasProblem = (problems, re, what) => assert.ok(problems.some((p) => re.test(p)), `${what}: ${JSON.stringify(problems)}`);
 
-// Each mutation is checked against a clean real file, so a rule can't "pass" on an unrelated problem.
 const mutatedWf = (file, fn, prefix = prefixOf(file)) => {
   const base = wfDoc(file);
   const opts = { prefix: prefixOf(file), ciGroup: ciGroup() };
@@ -129,7 +118,6 @@ const mutatedTable = (fn) => {
   return tableProblems(m.rows, m.files, m.docs);
 };
 
-// ── the table ────────────────────────────────────────────────────────────────────────────────
 test('gating table: every workflow file is listed once and the real tree has no problem', () => {
   assert.deepEqual(tableProblems(realRows(), workflowFiles(), docs()), []);
 });
@@ -187,7 +175,6 @@ test('gating table: a malformed table throws', () => {
   assert.throws(() => parseGatingTable('# no table here\n'), { message: 'gating table: no "### Checks that gate merges" section in CONTRIBUTING.md' });
 });
 
-// ── the gating workflows' triggers and cancellation ────────────────────────────────────────────
 test('gating workflows: each of the 3 real workflows has no trigger or cancellation problem', () => {
   const g = ciGroup();
   for (const f of Object.keys(GATING)) assert.deepEqual(gatingWorkflowProblems(wfDoc(f), { prefix: prefixOf(f), ciGroup: g }), [], f);

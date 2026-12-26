@@ -1,7 +1,7 @@
-// test/ask-command-policy.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkAskCommand, askCommandEnv } from '../src/core/ask/command-policy.mjs';
+import { ASK_DENY_RULES } from '../src/core/ask/deny-rules.mjs';
 
 const ctx = { cwd: '/w/proj', home: '/Users/me/.worca-cc', userHome: '/Users/me', hostPid: 4242, serverPort: 4317 };
 
@@ -16,7 +16,7 @@ test('a run worktree under the worca home: paths inside the session folder pass'
     'rm -rf /Users/me/.worca-cc/runs/abc/repos/p/dist', 'cd "/Users/me/.worca-cc/runs/abc/repos/p" && npm test', 'npm test'])
     assert.equal(checkAskCommand(c, run), null, c);
   assert.match(checkAskCommand('cat /Users/me/.worca-cc/settings.json', run), /protected/);
-  assert.match(checkAskCommand('ls /Users/me/.worca-cc/runs/abc/repos/p-other', run), /protected/);   // a sibling, not the folder
+  assert.match(checkAskCommand('ls /Users/me/.worca-cc/runs/abc/repos/p-other', run), /protected/);
 });
 
 test('refuses newlines and over-long commands', () => {
@@ -34,6 +34,16 @@ test('worca and credential paths', () => {
     'cat .env.local', 'ls ~/.claude', 'cat /proc/1/environ', 'cat /Users/me/.worca-cc/logs/x', 'cat ~/.config/gh/hosts.yml',
     'cat ~/.claude.json', 'cat $HOME/.npmrc', 'ls /Users/me/.docker', 'cd ~ && cat .claude/settings.json', 'cd && ls .kube'])
     assert.match(checkAskCommand(c, ctx), /protected/, c);
+});
+
+const WORCA_HOME_ONLY = '//**/chat-marks.key';
+const UNREADABLE = ASK_DENY_RULES.filter((r) => r.startsWith('Read(')).map((r) => r.slice('Read('.length, -1))
+  .filter((p) => p !== WORCA_HOME_ONLY).map((p) => p.replace(/\*\*$/, 'x').replace(/\*$/, '.key'));
+
+test('a path that the file tools may not read is refused in a command too', () => {
+  for (const p of UNREADABLE.map((x) => x.replace('//**/', '/srv/data/').replace(/^\/\//, '/')))
+    assert.match(checkAskCommand(`cat ${p}`, { ...ctx, home: null }) ?? '', /protected/, p);
+  assert.match(checkAskCommand('cat ~/.worca-cc/chat-marks.key', ctx), /protected/);
 });
 
 test('quoted paths are still paths', () => {
@@ -134,7 +144,7 @@ test('Windows: the session folder in every form (C:\\, C:/, /c/, any case, quote
 test('Windows: rm -r outside the folder, in any form, is refused (unknown = outside)', () => {
   for (const c of ['rm -rf C:/Users/me/other', 'rm -rf /c/Users/me', 'rm -rf /c/Users/me/proj2', 'rm -rf ..\\other', 'rm -rf /tmp/x',
     'rm -rf /Users/me/proj/dist', 'cd /tmp && rm -rf x', 'cd /c/Users && rm -rf me/proj-old', 'rm -rf D:\\data', 'rm -rf D:/c/Users/me/proj',
-    'C:\\Git\\usr\\bin\\rm.exe -rf C:\\x', 'rm -rf /', 'rm -rf "C:\\Users\\me\\other"', 'bash -c "rm -rf \\"C:\\Users\\me\\other\\""'])
+    'cd /users/me/proj && rm -rf dist', 'C:\\Git\\usr\\bin\\rm.exe -rf C:\\x', 'rm -rf /', 'rm -rf "C:\\Users\\me\\other"', 'bash -c "rm -rf \\"C:\\Users\\me\\other\\""'])
     assert.match(checkAskCommand(c, W), /rm -r outside/, c);
 });
 
@@ -146,6 +156,24 @@ test('Windows: protected paths with backslashes, MSYS form and any case', () => 
   const custom = { ...W, home: 'D:\\wh' };
   for (const c of ['cat /d/wh/settings.json', 'cat D:/WH/x', 'cat d:\\wh\\x']) assert.match(checkAskCommand(c, custom), /protected/, c);
   assert.equal(checkAskCommand('cat .claude\\rules\\x.md', W), null, 'a project\'s own .claude is an ordinary folder');
+});
+
+test('Windows: every protected path is refused in capitals and behind a backslash', () => {
+  for (const p of UNREADABLE.filter((x) => /^(?:\/\/\*\*|~)\//.test(x))) {
+    const path = p.replace('//**/', 'D:/data/').replace('~', W.userHome).replaceAll('/', '\\').toUpperCase();
+    assert.match(checkAskCommand(`type ${path}`, W) ?? '', /protected/, path);
+  }
+});
+
+test('a chat opened in the home folder may not read .claude by its bare name', () => {
+  for (const cwd of [ctx.userHome, `${ctx.userHome}/`])
+    assert.match(checkAskCommand('cat .claude/.credentials.json', { ...ctx, cwd }) ?? '', /protected/, cwd);
+  assert.match(checkAskCommand('type .claude\\.credentials.json', { ...W, cwd: 'c:/users/ME' }) ?? '', /protected/);
+});
+
+test('Windows: a chat opened on a drive root may not read the protected paths of that drive', () => {
+  for (const cwd of ['C:\\', 'C:/'])
+    assert.match(checkAskCommand('type C:\\Users\\me\\.claude\\.credentials.json', { ...W, cwd }) ?? '', /protected/, cwd);
 });
 
 test('Windows: a run folder under the worca home passes; its sibling does not', () => {
@@ -184,7 +212,6 @@ test('every worca secrets export form is refused', () => {
   for (const c of ['worca secrets export', 'npx worca secrets export', 'npx @worca/app secrets export',
     'npm exec worca -- secrets export', 'bash -c "worca secrets export"', 'echo $(npx @worca/app secrets export)'])
     assert.equal(checkAskCommand(c, ctx), EXPORT_MSG, c);
-  // The CLI path lies outside the home, so the protected-path check does not fire first.
   assert.equal(checkAskCommand('node /opt/worca/src/cli/worca-cc.mjs secrets export', { ...ctx, home: '/srv/worca' }), EXPORT_MSG);
 });
 
@@ -252,7 +279,6 @@ test('D15: harmless lines that only mention security … export or worca-vault a
 test('D15: the keychain reads and the vault files stay refused', () => {
   for (const c of ['security find-generic-password', '/usr/bin/security find-generic-password -w', 'sh -c "security dump-keychain"',
     'security export', 'sudo /usr/bin/security export',
-    // Behind VAR=x prefixes and wrappers the old command-position anchor missed.
     'FOO=1 security export -k login.keychain', 'caffeinate security export', 'nice -n 5 security export', 'timeout 5 security export',
     'arch -arm64 security export', '/usr/bin/env -i security export'])
     assert.equal(checkAskCommand(c, ctx), KEYCHAIN_MSG, c);
@@ -260,7 +286,6 @@ test('D15: the keychain reads and the vault files stay refused', () => {
     assert.match(checkAskCommand(c, ctx), /protected path/, c);
 });
 
-// ── defence in depth over the secret vault (docs/chat.md "Known limits of the command guard") ──
 const UNSURE_MSG = /builds part of itself when it runs/;
 
 test('WORCA_HOST_PID and the keychain and secrets patterns are matched on the unquoted, normalised copy too', () => {
@@ -277,7 +302,7 @@ test('a command that builds itself at run time and names the key store tools or 
     'bash -c "$0 secrets ack" worca', 'v=lookup; secret-tool $v service worca',
     'python3 -c "import keyring"', 'node -e "require(process.argv[1])" keyring', 'echo `security` > /dev/null',
     'w=worca-cc; $w secrets reset', 'sh -c "${T} security"'])
-    assert.notEqual(checkAskCommand(c, ctx), null, c);   // refused; #1645's path check may answer first
+    assert.notEqual(checkAskCommand(c, ctx), null, c);
   assert.equal(checkAskCommand('eval "worca se""crets ack"', ctx), ACK_MSG, 'the specific refusal comes first');
 });
 
@@ -298,8 +323,7 @@ test('an unsure command naming Worca\'s CLI in any of SECRETS_VERB_RE\'s spellin
   for (const c of ['x=ack; node /opt/app/src/cli/worca-cc.mjs secrets $x', String.raw`x=ack; node C:\app\src\cli\worca-cc.mjs secrets $x`,
     'x=ack; npx @worca/app secrets $x', 'x=ack; npx @worca/app@2.1.0 secrets $x', 'v=$(echo ack); worca-cc.mjs secrets $v',
     'eval "$X @worca/app secrets"'])
-    assert.notEqual(checkAskCommand(c, ctx), null, c);   // refused; #1645's path check may answer first
-  // Only the vault guard sees these: no secrets word, no path, only the CLI token or a key store tool in an unsure command.
+    assert.notEqual(checkAskCommand(c, ctx), null, c);
   for (const c of ['x=reset; node /opt/app/src/cli/worca-cc.mjs $x', 'x=y; npx @worca/app@2.1.0 $x', 'v=lookup; secret-tool $v service x', 'python3 -c "import keyring"'])
     assert.match(checkAskCommand(c, ctx) || '', UNSURE_MSG, c);
   for (const c of ['cd /w/proj/worca/src && echo $(pwd)', 'ls $HOME/worca-cc-notes', 'echo $(date) > worca.log'])

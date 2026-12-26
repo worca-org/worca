@@ -1,5 +1,3 @@
-
-/* Composer chat (wfc-): a 40px pill that grows UPWARD into frosted glass (mockup chat.css). */
 .wfc{display:flex;align-items:flex-end;}
 .wfc-shell{--wfc-w:440px;position:relative;width:min(var(--wfc-w),var(--wfc-avail,calc(100vw - 80px)));display:grid;grid-template-rows:0fr 0fr auto;
   background:var(--panel);border:1px solid var(--line);border-radius:var(--r-sm);transition:width .24s,grid-template-rows .24s;}
@@ -33,14 +31,10 @@
 .wfc-msg{font-size:12px;line-height:1.5;color:var(--ink);}
 .wfc-u{align-self:flex-end;max-width:82%;padding:6px 11px;border-radius:var(--r-sm) var(--r-sm) var(--r-sm) var(--r-sm);background:var(--field);border:1px solid var(--line);}
 .wfc-a{display:flex;flex-direction:column;gap:6px;}
-/* The worca orb (dot-orb.mjs) in the input row and in Ask's live row (.ask-orb): drawn in the canvas's own colour, so it
-   follows the theme. */
 .dot-orb{display:block;flex:none;color:var(--ink);}
 .wfc-text{color:var(--ink);}
 .wfc-tool{display:flex;gap:6px;align-items:center;font-size:11px;color:var(--ink-2);}
 .wfc-tool.is-error{color:var(--red-ink);}
-/* What the running reply does, right above the orb (chat-dock.mjs paintLive), in the Ask panel's shimmer: a line over the
-   input row while open; collapsed, a chip floating over the pill with its text above the orb. */
 .wfc-act{height:28px;box-sizing:border-box;display:flex;align-items:center;min-width:0;padding:6px 12px 0 10px;font-size:12px;color:var(--ink-3);
   white-space:nowrap;overflow:hidden;animation:wfcActIn .18s ease-out;}
 .wfc-act[hidden]{display:none;}
@@ -90,9 +84,6 @@
 :is(.wfc-ibtn,.wfc-scope,.wfc-link,.wfc-chip-btn):focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
 .gv-world .node.wfc-enter{animation:wfcEnter .32s var(--ease, ease-out) both;}
 @keyframes wfcEnter{from{opacity:0;}to{opacity:1;}}
-/* Attachments (chat-dock.mjs: Ask's chips, drop overlay and pills in dock form). The chips and their note show only in
-   the open chat; collapsed, the paperclip carries their count. The file input is [hidden], so the house input rules
-   never reach it; every new button states its own focus ring. */
 .wfc-foot{display:flex;flex-direction:column;min-width:0;}
 .wfc-files{display:flex;flex-wrap:wrap;gap:6px;max-height:68px;overflow-y:auto;padding:8px 10px 0;}
 .wfc-file{display:inline-flex;align-items:center;gap:6px;flex:none;height:26px;max-width:220px;padding:0 3px 0 8px;box-sizing:border-box;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--field);color:var(--ink-2);font:500 11px/1 var(--mono);}

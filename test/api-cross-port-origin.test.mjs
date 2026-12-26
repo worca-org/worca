@@ -1,8 +1,3 @@
-// test/api-cross-port-origin.test.mjs
-// G10: the Origin check compared hostnames only, so a page on another localhost port (any dev server,
-// or one an agent starts) could open /ws and read every run's live stream, and send body-less POSTs.
-// A browser Origin must now name this server exactly (host and port); callers that send no Origin
-// (the CLI, curl, an editor extension in Node) are unchanged.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -49,7 +44,6 @@ const request = (method, path, headers = {}) => new Promise((resolve, reject) =>
   req.end();
 });
 
-/** 'hello' when the socket opened and got its first frame, else the refusal's status. */
 const wsResult = (origin) => new Promise((resolve) => {
   const headers = { host: `localhost:${port}`, ...(origin ? { origin } : {}) };
   const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers });

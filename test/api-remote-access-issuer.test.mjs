@@ -1,13 +1,10 @@
-// test/api-remote-access-issuer.test.mjs
-// ui/server.mjs behind a gate with its own identity issuer (W1, W4, W7), configured the way the
-// hosted platform configures an instance: exact host, WORCA_IDENTITY_ISSUER / _JWKS_URL /
-// _AUDIENCE. The JWKS endpoint is a patched global fetch, so no network.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { WebSocket } from 'ws';
 
 import { useTempHome } from './helpers/temp-home.mjs';
+import { WS_TOKEN_EXPIRED, closeAtTokenExpiry } from '../ui/server/token-expiry.mjs';
 import { ISSUER, JWKS_URL, INSTANCE_HOST, makeIssuerKey, signIssuerJwt, jwksFetch } from './helpers/issuer-jwt.mjs';
 
 useTempHome(after);
@@ -22,13 +19,12 @@ const ENV = {
   WORCA_IDENTITY_JWKS_URL: JWKS_URL,
   WORCA_IDENTITY_AUDIENCE: INSTANCE_HOST,
 };
-let srv, port, mod;
+let srv, port;
 
 before(async () => {
   Object.assign(process.env, ENV);
   globalThis.fetch = (url, opts) => (String(url) === JWKS_URL ? fakeJwks(url) : realFetch(url, opts));
-  mod = await import('../ui/server.mjs');
-  srv = mod.server;
+  srv = (await import('../ui/server.mjs')).server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   port = srv.address().port;
 });
@@ -108,13 +104,12 @@ test('W7: the server closes the socket with 4001 when its token expires', async 
   assert.ok(ws);
   const started = Date.now();
   const code = await new Promise((resolve) => ws.on('close', (c) => resolve(c)));
-  assert.equal(code, mod.WS_TOKEN_EXPIRED);
+  assert.equal(code, WS_TOKEN_EXPIRED);
   assert.equal(code, 4001);
   assert.ok(Date.now() - started < 4000, 'closed around the expiry, not later');
 });
 
 test('W7: closeAtTokenExpiry ignores identities without an issuer token (Access, local)', () => {
-  const { closeAtTokenExpiry } = mod._testing;
   const fake = { close() { throw new Error('must not close'); }, once() {} };
   assert.equal(closeAtTokenExpiry(fake, { email: 'a@b.c', sub: 'x' }), null, 'Access identity');
   assert.equal(closeAtTokenExpiry(fake, { local: true }), null);

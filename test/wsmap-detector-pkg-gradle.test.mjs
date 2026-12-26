@@ -54,10 +54,8 @@ before(async () => {
       'build.gradle.kts': 'group = "com.acme"\n',
       'build-logic/settings.gradle.kts': 'rootProject.name = "build-logic"\ninclude(":conventions")\n',
     },
-    // A Gradle plugin repo: its TestKit fixture build lives under src/test/resources.
     nested: { 'backend/settings.gradle': "rootProject.name = 'app'\n", 'backend/build.gradle': "group = 'com.acme'\n" },
     varargs: { 'build.gradle': "dependencies {\n    implementation 'com.acme:one:1.0',\n        'com.acme:two:1.0', \"com.acme:three:1.0\"\n    runtimeOnly 'com.acme:four:1', 'com.acme:five:1'\n    implementation 'com.acme:six:1', { transitive = false }\n}\n" },
-    // nowinandroid-style: the root build declares no group; the included build-logic/ build does.
     incl: {
       'settings.gradle.kts': 'rootProject.name = "incl-app"\ninclude(":app")\nincludeBuild("build-logic")\n',
       'app/build.gradle.kts': 'plugins { id("acme.convention") }\n',

@@ -1,76 +1,53 @@
-// src/core/recoverable-error.mjs
 import { isValidTimeZone, zonedParts, zonedToUtc } from '../shared/schedule/recurrence.mjs';
+import { LIMIT_RESUME_MARGIN_MS, untilText } from '../shared/limit-text.mjs';
 
-// Single source of truth for "is this pipeline error recoverable, and which class".
-// Recoverable errors are user/transient-fixable (re-auth, wait, top up, retry),
-// NOT bugs. The orchestrator uses the class to drive a retry gate; a null result
-// means "fail as today". Classification reads the thrown message because the real
-// runner (src/core/claude-runner.mjs) folds the underlying headless cause — incl.
-// the 401 auth string captured from the terminal result(is_error:true) event —
-// into its reject text: `claude exited with code N: <cause>` (claude-runner.mjs:298).
-//
-// CAVEAT (accepted, see YAGNI): detection is message-based unless the producer
-// stamped `errorClass` (claude-runner does, on the non-zero-exit path only —
-// spawn-failure errors stay unstamped and keep message-sniff classification), so
-// a genuine bug whose message happens to contain a recoverable keyword (e.g. an
-// app error literally mentioning "network" or "quota") will be classed
-// recoverable and retried. Structured error-code detection is out of scope.
-//
-// @param {Error|string|unknown} err
-// @returns {'auth'|'model'|'usage_limit'|'rate_limit'|'quota'|'network'|'session_host'|null}
+export { LIMIT_RESUME_MARGIN_MS, untilText };
+
 export function classifyError(err) {
-  // A producer that saw MORE evidence than the message carries stamps the
-  // verdict directly: claude-runner classifies the FULL stderr stream line-by-
-  // line, then tail-caps the message. Re-sniffing the capped message here could
-  // only lose an early marker (or mint a fake one at the slice boundary), so a
-  // stamp — including an explicit null — is authoritative.
   if (err && typeof err === 'object' && err.errorClass !== undefined) return err.errorClass;
   const msg = String((err && err.message) || err || '');
-  // The credential broker's refusals (a missing or rejected key, a dead token, nobody to
-  // bill) arrive as a 403 the CLI prints as "Failed to authenticate. API Error: 403
-  // worca-broker: …" — no 401, no authentication_error left in the text. Same class.
   if (BROKER_AUTH_RE.test(msg)) return 'auth';
-  // OpenRouter's daily allowance of `:free` requests is spent: only its daily reset clears
-  // it, so it pauses like the session limit below instead of retrying as a 429.
   if (FREE_DAILY_RE.test(msg)) return 'usage_limit';
-  // "Failed to authenticate. API Error: 403 …" is how the CLI reports an endpoint's 403 (it drops
-  // authentication_error from the text); a 401 is retried by the CLI and arrives as the 401 wording.
-  if (/\b401\b|invalid authentication|authentication_error|failed to authenticate|please run .*login|not logged in/i.test(msg)) return 'auth';
-  // The model id itself is the problem — refused by the endpoint it was sent to,
-  // or named by a catalog-miss error. The remedy is a different model id, never
-  // a retry. The stderr notice `[claude-code:unrecognized_model]` is deliberately
-  // NOT classified here: the runner treats it as a benign notice
-  // (claude-runner BENIGN_STDERR_PATTERNS) — it fires on every spawn whose id the
-  // CLI does not know, and never states the cause. The phrases are specific
-  // CLI/API wordings so an ordinary message that merely mentions a model stays
-  // unclassified.
-  if (/no access to this model|isn't described by this version's model catalog|model not found/i.test(msg)) return 'model';
-  // Session/usage caps that only clear after a multi-hour reset (the CLI prints
-  // "You've hit your session limit · resets 6pm"). Distinct from rate_limit (a
-  // few-second 429/overloaded burst) because retrying is futile — the orchestrator
-  // PAUSES on this class instead of burning the retry budget. Kept narrow enough
-  // not to swallow the generic "usage limit reached" billing case (-> quota).
-  if (/\bsession limit\b|hit your[^.]*\blimit\b|reached your[^.]*\blimit\b|\blimit\b[^.]*\bresets?\b/i.test(msg)) return 'usage_limit';
-  if (/\b429\b|\b529\b|rate.?limit|overloaded/i.test(msg)) return 'rate_limit';
-  if (/credit balance|usage limit|quota|insufficient_quota|billing/i.test(msg)) return 'quota';
-  if (/ECONNRESET|ETIMEDOUT|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|EPIPE|socket hang up|fetch failed|network|connection (refused|reset|closed|error)|closed mid-response|response above may be incomplete|\btimed?[ -]?out\b|\btimeout\b|\b500\b|Internal Server Error/i.test(msg)) return 'network';
+  return classifyEngineError(msg, CLAUDE_ERRORS);
+}
+
+const CLAUDE_ERRORS = Object.freeze({
+  auth: /\b401\b|invalid authentication|authentication_error|failed to authenticate|please run .*login|not logged in/i,
+  model: /no access to this model|isn't described by this version's model catalog|model not found/i,
+  usageLimit: /\bsession limit\b|hit your[^.]*\blimit\b|reached your[^.]*\blimit\b|\blimit\b[^.]*\bresets?\b/i,
+  quota: /usage limit/i,
+  network: /closed mid-response|response above may be incomplete/i,
+});
+
+const RATE_LIMIT_RE = /\b429\b|\b529\b|rate.?limit|too many requests|overloaded/i;
+const QUOTA_RE = /credit balance|quota|billing|payment required/i;
+const EMPTY_CODE_RE = /insufficient_quota/i;
+const EMPTY_WORDS_RE = /exceeded your current quota/i;
+const LIMIT_WINDOW_RE = /quota exceeded for|quota.?metric|retry(?:ing)? in\b|rate[- ]limits\b|RESOURCE_EXHAUSTED|generativelanguage|per.?(?:minute|day)/i;
+const accountEmpty = (text) => EMPTY_CODE_RE.test(text) || (EMPTY_WORDS_RE.test(text) && !LIMIT_WINDOW_RE.test(text));
+const NETWORK_RE = /ECONNRESET|ETIMEDOUT|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|EPIPE|socket hang up|fetch failed|network|connection (refused|reset|closed|error)|\btimed?[ -]?out\b|\btimeout\b|BodyTimeoutError|HeadersTimeoutError|UND_ERR_(?:BODY|HEADERS)_TIMEOUT|\b50[0234]\b|Internal Server Error|Bad Gateway|Service Unavailable|Gateway Timeout/i;
+
+export function classifyEngineError(msg, { auth, model, modelFirst = false, usageLimit, rateLimit, quota, network } = {}) {
+  const text = String(msg ?? '');
+  const hit = (re) => !!re && re.test(text);
+  if (modelFirst && hit(model)) return 'model';
+  if (hit(auth)) return 'auth';
+  if (!modelFirst && hit(model)) return 'model';
+  if (hit(usageLimit)) return 'usage_limit';
+  if (accountEmpty(text)) return 'quota';
+  if (hit(RATE_LIMIT_RE) || hit(rateLimit)) return 'rate_limit';
+  if (hit(QUOTA_RE) || hit(quota)) return 'quota';
+  if (hit(NETWORK_RE) || hit(network)) return 'network';
   return null;
 }
 
-// OpenRouter's `:free` models run on a donated provider pool that every OpenRouter
-// user shares: its 429 ("temporarily rate-limited upstream", limit_source
-// upstream_provider_shared_pool) arrives for a single request, whatever worca's
-// max-concurrent setting. Still class rate_limit (a retry can clear it); only the
-// final pause message changes, so it names the real cause and the real fixes.
 const SHARED_POOL_RE = /rate-limited upstream|upstream_provider_shared_pool/i;
 
-/** Whether a rate-limit error came from a provider's shared (free) pool. */
 export function isSharedPoolRateLimit(err) {
   const msg = String((err && typeof err === 'object' ? err.message : err) ?? '');
   return SHARED_POOL_RE.test(msg);
 }
 
-/** The fix text a rate-limit pause carries ('' when there is nothing specific to say). */
 export function rateLimitHint(err) {
   if (!isSharedPoolRateLimit(err)) return '';
   return "the provider's shared free pool is saturated; every user of this free model shares it, " +
@@ -78,20 +55,14 @@ export function rateLimitHint(err) {
     '(BYOK) on the provider, or give the model a fallback model list';
 }
 
-// OpenRouter's daily allowance for `:free` models (1000 requests a day on an account that
-// bought $10 of credit, 50 below): its 429 names the limit ("Rate limit exceeded:
-// free-models-per-day-high-balance", limit_source openrouter_free_tier_daily) and clears
-// only at the daily reset, 00:00 UTC. The bridge adds "resets <ISO>" when OpenRouter says.
 const FREE_DAILY_RE = /openrouter_free_tier_daily|free-models-per-day/i;
 const FREE_DAILY_RESET_RE = /resets (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)/;
 
-/** Whether an error is OpenRouter's spent daily allowance of free-model requests. */
 export function isFreeDailyLimit(err) {
   const msg = String((err && typeof err === 'object' ? err.message : err) ?? '');
   return FREE_DAILY_RE.test(msg);
 }
 
-/** When the free-model allowance comes back (ms): the reset the error names, else the next 00:00 UTC. */
 export function freeDailyResetAt(err, now = Date.now()) {
   const msg = String((err && typeof err === 'object' ? err.message : err) ?? '');
   const m = FREE_DAILY_RESET_RE.exec(msg);
@@ -101,14 +72,9 @@ export function freeDailyResetAt(err, now = Date.now()) {
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
 }
 
-/** D4: the resume runs this long after the limit resets (clocks differ; limits reset on the minute). */
-export const LIMIT_RESUME_MARGIN_MS = 5 * 60_000;
 const LIMIT_RESET_MAX_AHEAD_MS = 8 * 24 * 3_600_000;
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];   // Monday = 0, as recurrence.mjs
-// "resets 6pm", "resets at 5pm", "it resets 6pm", "resets Mon 9am", "resets Oct 12, 3pm",
-// "Try again at 6pm", "try again at 3:05 PM", "try again at 15:47", "try again at Dec 13th, 2026 12:08 AM"
-// — each with an optional "(Area/City)".
+const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 const LIMIT_AT_RE = new RegExp(
   String.raw`\b(?:resets?|try again)\s+(?:at\s+)?`
   + String.raw`(?:(mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+(?:at\s+)?`
@@ -116,8 +82,6 @@ const LIMIT_AT_RE = new RegExp(
   + String.raw`(\d{1,2})(?::(\d{2}))?\s*([ap])?\.?(?:m\b\.?)?(?![\d:])`
   + String.raw`(?:\s*\(([A-Za-z_]+(?:\/[A-Za-z0-9_+\-]+)+)\))?`,
   'i');
-// "try again in 2 hours 13 minutes", "try again in 3 days 1 hour", "resets in 45 minutes",
-// "Resets in 3h0m7s" (Antigravity CLI), "refresh in 1 day, 15 hours" (Antigravity usage).
 const LIMIT_IN_RE = /\b(?:try again|resets?|refresh(?:es)?)\s+in\s+((?:\d+\s*(?:days?|hours?|hrs?|minutes?|mins?|seconds?|secs?|[dhms])(?![a-z])[\s,]*(?:and\s+)?)+)/i;
 const LIMIT_ISO_RE = /\b(?:resets?|try again)\s+(?:at\s+)?(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))/i;
 
@@ -126,13 +90,6 @@ function serverTimeZone() {
   catch { return 'UTC'; }
 }
 
-/**
- * D1/D2: when a plan's usage limit comes back (epoch ms), read from the limit message — or null
- * when it names no readable time, names an impossible one, or one outside (now, now + 8 days].
- * Pure; never throws. A trailing "(Area/City)" zone wins over `tz` (the server's zone by default).
- */
-/** #1450: whether a usage limit is one model family's ("You've hit your Fable limit") or the whole connection's.
- *  @returns {'model'|'connection'} */
 export function limitScopeOf(detail) {
   const s = String(detail ?? '');
   return /hit your (fable|mythos|opus|sonnet|haiku)\b[^.]*\blimit|exhausted your quota on this model/i.test(s) ? 'model' : 'connection';
@@ -167,7 +124,7 @@ export function limitResetAt(err, { now = Date.now(), tz = serverTimeZone() } = 
       if (hh < 1 || hh > 12) return null;
       hh = (hh % 12) + (ap.toLowerCase() === 'p' ? 12 : 0);
     } else {
-      if (minStr == null || hh > 23) return null;   // a bare "resets 6" is ambiguous
+      if (minStr == null || hh > 23) return null;
     }
     const zoneTz = zone && isValidTimeZone(zone) ? zone : tz;
     const today = zonedParts(now, zoneTz);
@@ -177,12 +134,12 @@ export function limitResetAt(err, { now = Date.now(), tz = serverTimeZone() } = 
       const years = yearStr ? [Number(yearStr)] : [today.y, today.y + 1];
       for (const y of years) {
         const t = zonedToUtc({ y, m: mo, d, hh, mm }, zoneTz);
-        if (zonedParts(t, zoneTz).d !== d) return null;          // "Feb 30"
+        if (zonedParts(t, zoneTz).d !== d) return null;
         if (t > now) return within(t);
       }
       return null;
     }
-    const base = Date.UTC(today.y, today.m - 1, today.d);        // civil-day arithmetic in UTC
+    const base = Date.UTC(today.y, today.m - 1, today.d);
     let add = 0;
     let step = 1;
     if (wd) {
@@ -201,18 +158,6 @@ export function limitResetAt(err, { now = Date.now(), tz = serverTimeZone() } = 
   }
 }
 
-/** "3h 12m" / "12m" / "under a minute". Pure. */
-export function untilText(ms) {
-  const min = Math.floor(Math.max(0, ms) / 60_000);
-  if (min < 1) return 'under a minute';
-  const h = Math.floor(min / 60);
-  return h ? `${h}h ${min % 60}m` : `${min}m`;
-}
-
-/**
- * The pause text for a spent free-model allowance ('' for any other error): what ran out,
- * when it comes back, and the two ways on. `used`/`limit` when a key reading has them.
- */
 export function freeDailyHint(err, { now = Date.now(), used = null, limit = null } = {}) {
   if (!isFreeDailyLimit(err)) return '';
   const at = freeDailyResetAt(err, now);
@@ -222,22 +167,14 @@ export function freeDailyHint(err, { now = Date.now(), used = null, limit = null
     'Resume after the reset, or switch this step to a paid model';
 }
 
-// The credential broker (src/broker/) answers in the provider's own error envelope
-// with a `worca-broker:` message, so its refusals already land in the right class:
-// a missing/rejected key or a dead token is `auth` (401), a spent budget is `quota`
-// (its message says "quota reached"), a busy slot is `rate_limit` (429). Only the
-// pause text differs: it says what to do, which is never "sign in to Claude Code".
 const BROKER_RE = /worca-broker:/i;
-/** The broker's credential refusals (classifyError reads them as `auth`). */
 const BROKER_AUTH_RE = /worca-broker: (?:no .+ for \S+|your .+ was rejected|.+ key for \S+: |token expired or revoked|no token|this action has no signed-in person|cannot get a token)/i;
 
-/** Whether an error came from the credential broker. */
 export function isBrokerError(err) {
   const msg = String((err && typeof err === 'object' ? err.message : err) ?? '');
   return BROKER_RE.test(msg);
 }
 
-/** The fix text a pause caused by the broker carries ('' for any other error). */
 export function brokerHint(err, cls = classifyError(err)) {
   if (!isBrokerError(err)) return '';
   if (cls === 'auth') return 'the credential broker refused this spawn: add or replace the key on the key page (Settings › My credentials links to it), then resume';
@@ -245,13 +182,8 @@ export function brokerHint(err, cls = classifyError(err)) {
   return '';
 }
 
-// Precedence for folding per-line classes into the one whole-text class — the
-// SAME order as the regex chain above. First-match-wins there equals
-// strongest-class-wins here, because every per-line match (the patterns are
-// unanchored) is also a whole-text match.
 const CLASS_ORDER = ['auth', 'model', 'usage_limit', 'rate_limit', 'quota', 'network'];
 
-/** Fold two classification results, keeping the higher-precedence class. */
 export function strongestClass(a, b) {
   if (!a) return b ?? null;
   if (!b) return a;

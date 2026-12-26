@@ -1,5 +1,3 @@
-// test/run-pr-changed-frame.test.mjs — every time a run's PR (or a workspace member's) is recorded or changes state,
-// the server sends one `run-pr-changed` frame naming the pipeline and member, so an open chat Overview can refetch.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';

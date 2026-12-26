@@ -1,4 +1,3 @@
-// test/attach-files.test.mjs — the browser's attachment rules, shared by the Ask panel and the Workflows chat dock.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -63,6 +62,8 @@ test('checkAttachment: Ask\'s checks in Ask\'s order, with its messages; a same-
 test('bytesToBase64 matches Buffer across its 32 KB chunks', () => {
   const bytes = new Uint8Array(70_000).map((_, i) => (i * 31) % 256);
   assert.equal(bytesToBase64(bytes), Buffer.from(bytes).toString('base64'));
+  const large = new Uint8Array(1_000_000);
+  assert.equal(bytesToBase64(large), Buffer.from(large).toString('base64'), 'a file of 1 MB');
   assert.equal(bytesToBase64(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), (s) => btoa(s)), 'iVBORw==');
 });
 
@@ -90,8 +91,11 @@ test('createPasteNamer: generic clipboard names get unique pasted-<n> names; rea
 });
 
 test('the Ask panel takes its attachment rules from attach-files.mjs (one copy of the tables and checks)', () => {
-  const src = readFileSync(new URL('../ui/public/ask-panel.mjs', import.meta.url), 'utf8');
+  let src = readFileSync(new URL('../ui/public/ask-panel.mjs', import.meta.url), 'utf8');
   assert.match(src, /\} from '\.\/attach-files\.mjs';/);
+  for (const part of ['scroll-pin', 'mcp-picker', 'scope-menu', 'model-menu', 'queue', 'stream', 'transcript']) {
+    src += readFileSync(new URL(`../ui/public/chat/${part}.mjs`, import.meta.url), 'utf8');
+  }
   assert.doesNotMatch(src, /ASK_ATTACH_EXT|ASK_ATTACH_BINARY|ASK_MAX_(TEXT|BINARY|MESSAGE)_BYTES|lastPasteStamp|attachRefusal/);
 });
 test("A8: the Requirements page's limits and messages through `limits`; Ask's defaults unchanged", () => {

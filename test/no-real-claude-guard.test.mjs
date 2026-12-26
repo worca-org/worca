@@ -1,10 +1,3 @@
-// test/no-real-claude-guard.test.mjs
-// The PATH guard that keeps `npm test` hermetic: package.json prepends
-// test/helpers/no-real-claude to PATH, so any bare `claude` lookup (a caller that
-// forgot claude:{mock}/claude:{bin}/WORCA_MOCK/WORCA_CLAUDE_BIN) hits the shim
-// instead of the developer's real Claude Code binary. 2026-08-30: the title kickoff
-// did exactly that 157x per suite run — real haiku calls, ~/.claude.json bloat and
-// 4.4 GB of stranded ~/.claude.json.tmp.* files.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

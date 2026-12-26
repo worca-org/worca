@@ -1,32 +1,18 @@
-// test/ui-running-card.test.mjs — a live run's ROW in the Runs list: a link built by
-// ui/public/runs-list.mjs beside the one status dot (status-dot.mjs, from the run model), the title and its one
-// status line, and a click that opens the run in the pane
-// (#running/<id>). The run card it replaced (header avatar, meta line, branch chip,
-// Pause/Resume/Stop cluster, waiting strip) is gone (D14): Pause/Stop/Resume live in
-// the pane's bar (test/ui-running-detail.test.mjs, test/ui-running-stop-modal.test.mjs,
-// test/ui-running-resume.test.mjs) and a waiting run is listed under Needs you.
-//
-// helloRunning() is copied from test/ui-question.test.mjs. showRunning() is test/helpers/run-page-boot.mjs's: the bare
-// list with nothing selected (a bare #runs would otherwise reopen the remembered run, D6).
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { runPageOn } from './helpers/run-page-boot.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 
-// One app for the file (test/helpers/shared-app-boot.mjs). jsdom has no rAF; the run page defers its scroll-to-question
-// by a frame (paintRdQuestions). Same shim as test/ui-sidebar-counts.test.mjs, set before app.js loads.
 const app = useSharedApp({ before, beforeEach, after }, {
   setup: (window) => {
     window.requestAnimationFrame = (fn) => setTimeout(fn, 0);
     globalThis.requestAnimationFrame = window.requestAnimationFrame;
   },
 });
-// The run-page ctx: dispatch, go, showRunning (the bare list with nothing selected), settle, calls, wsBox.
 const boot = runPageOn(app);
 
 const RUN_ID = 'run-aaa';
 
-// A bare HH:MM:SS start is today's clock (makeRun), so the subline's time is stable.
 function helloRunning(ctx, extra = {}, more = []) {
   ctx.wsBox.ws.dispatch('open', {});
   ctx.dispatch({
@@ -38,10 +24,8 @@ function helloRunning(ctx, extra = {}, more = []) {
   });
 }
 
-// The run's row: each run is listed once (runs redesign §3.1).
 const rowOf = (ctx, runId = RUN_ID) =>
   ctx.window.document.querySelector(`#runs-list a.runs-row[data-run-id="${runId}"]`);
-// A row's one status mark: the ring (data-form), or the dot's "?" / "!" for Needs you and Failed (data-state).
 const markOf = (row) => row.closest('.runs-item').querySelector(':scope > .runs-pick > :is(.status-ring, .status-dot)');
 const RING_FORM = { ready: 'finished' };
 
@@ -58,8 +42,6 @@ test('the status mark per run state, and Needs you holds the question, the pause
     run('s-stopped', { status: 'running' }),
     run('s-error', { status: 'running' }),
   ]);
-  // A run that ends LIVE lingers in the list until it is opened; hello-seeded
-  // terminal runs never list (ui-pipeline-tabs: seed-on-first-hello).
   ctx.dispatch({ type: 'done', runId: 's-interrupted', status: 'interrupted' });
   ctx.dispatch({ type: 'done', runId: 's-done', status: 'done' });
   ctx.dispatch({ type: 'done', runId: 's-stopped', status: 'stopped' });
@@ -67,7 +49,6 @@ test('the status mark per run state, and Needs you holds the question, the pause
   ctx.showRunning();
   await ctx.settle();
 
-  // A running run with no manifest yet reads Starting (run-model.mjs: no step rows, nothing active).
   const cases = [
     [RUN_ID,          'starting'],
     ['s-starting',    'starting'],
@@ -88,7 +69,6 @@ test('the status mark per run state, and Needs you holds the question, the pause
     else assert.equal(mark.dataset.form, RING_FORM[state] || state, `${id}: the ${state} ring`);
     assert.equal(row.dataset.state, state);
   }
-  // Needs you (D5): the question, the pause and the unread failure; not pausing/interrupted.
   const needs = [...ctx.window.document.querySelectorAll('#runs-list .runs-sec[data-section="needs"] a.runs-row')].map((a) => a.dataset.runId);
   assert.deepEqual(needs, ['s-ask', 's-paused', 's-error']);
 });

@@ -1,10 +1,3 @@
-// test/design-build-watch.test.mjs
-// Design P8 Task 4: on an engine without token streaming (`live: 'watch'`) the disk is the only source of
-// `design-file` frames (L8.5, L8.23): the agent stream lands nothing, the build re-reads at every tool result and
-// agent exit, lands only the current plan's sections (L8.24), and closes the watcher before dist and before the row
-// leaves an open status. Claude opens none (L8.6). The mock ignores the engine, so a codex design still sends
-// Claude-shaped events: "no design-delta" holds only because the watch row drops them.
-
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -22,7 +15,6 @@ const mockRun = (o) => runClaude({ ...o, mock: true });
 const isBuilder = (o, id) => o.cwd.endsWith(`${sep}sections${sep}${id}`);
 const abortError = () => Object.assign(new Error('aborted'), { name: 'AbortError' });
 
-/** `deps.createWorkWatcher` around the real one, counting opened, closed and the build's rescans. */
 function countingWatcher() {
   const n = { opened: 0, closed: 0, rescans: 0 };
   const make = (opts) => {
@@ -40,8 +32,6 @@ function countingWatcher() {
   return { n, make };
 }
 
-/** Waits on `gate`, rejecting AbortError once `signal` aborts; a ref'd 10 s bound (a fake settling only on abort
- *  cancels the rest of the file on Node 22). */
 function hold(signal, gate) {
   return new Promise((resolve, reject) => {
     const bound = setTimeout(() => reject(new Error('hung')), 10_000);
@@ -52,7 +42,6 @@ function hold(signal, gate) {
   });
 }
 
-/** The landing checks every watch-row build passes. */
 function assertWatchFrames(frames) {
   const files = framesOf(frames, 'design-file');
   assert.ok(files.some((f) => f.path === 'sections/hero/index.html' && f.text.includes('data-section="hero"')), 'hero lands from the disk');
@@ -102,7 +91,7 @@ test('a tool result and an agent exit re-read; stop closes it', async (t) => {
       if (!isBuilder(o, 'hero')) return mockRun(o);
       writeFileSync(join(o.cwd, 'index.html'), '<section data-section="hero"><h2>Held</h2></section>');
       const before = n.rescans;
-      o.onEvent({ type: 'toolResult', parentId: 'toolu_sub', meta: null, results: [] });   // a sub-agent's: no re-read
+      o.onEvent({ type: 'toolResult', parentId: 'toolu_sub', meta: null, results: [] });
       o.onEvent({ type: 'toolResult', parentId: null, meta: null, results: [{ toolUseId: 't1', isError: false, text: 'ok', content: 'ok' }] });
       atResult = n.rescans - before;
       holding = true;
@@ -165,7 +154,6 @@ test('only the plan\'s sections land', async () => {
 test('_onWatchLand: a gone lands only for a path this build landed; leftovers and repeats never land', async () => {
   const design = newDesign({ engine: 'codex' });
   assert.equal((await newBuild(design).build.run()).status, 'done');
-  // A change round, not started: its records hold the plan's sections and it has not settled.
   const { build, frames } = newBuild(design, { kind: 'change', sections: ['hero'], brief: 'Change the hero' });
   const work = designWorkDir(design.id);
   const files = () => framesOf(frames, 'design-file').map((f) => [f.path, f.text]);
@@ -215,7 +203,6 @@ test('a removed section\'s watch goes before its folder, a re-added one\'s befor
   assert.deepEqual(await removal.build.run(), { status: 'done', reason: null });
   assert.deepEqual(drops, [['features', true]], 'dropped while the folder is still there');
   assert.equal(existsSync(features), false);
-  // A leftover the removal could not take (a Windows handle): the same id comes back.
   mkdirSync(features);
   writeFileSync(join(features, 'index.html'), '<section data-section="features"><p>STALE</p></section>');
   drops.length = 0;

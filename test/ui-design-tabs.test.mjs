@@ -1,5 +1,3 @@
-// test/ui-design-tabs.test.mjs — one Design tab per design (ui/public/design/design-tabs.mjs): which tab a design shows
-// in, and the tabs of designs that left the chat or were renamed. A fake panel and tab model.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createDesignTabs } from '../ui/public/design/design-tabs.mjs';
@@ -10,10 +8,8 @@ const T = 'ask_0000000a';
 const A = 'd_00000000000a';
 const B = 'd_00000000000b';
 const C = 'd_00000000000c';
-/** A close for another window's delete: the keyboard focus stays where the person is typing. */
 const NO_FOCUS = { focus: false };
 const chat = (id = T) => ({ type: 'chat', id });
-/** A fake panel recording what it is asked, over a fake model holding `tabs`. */
 function rig(tabs, { front = null, state, memory = null } = {}) {
   const calls = [];
   const model = { tabs: () => tabs.map((t) => ({ ...t })), active: (view) => (view === 'chat' && tabs.find((t) => t.id === front)) || null };

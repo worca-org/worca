@@ -1,9 +1,3 @@
-// test/plugin-agent-registry.test.mjs
-// Registry layer 3 (spec §9.1): enabled plugins' current/agents merge AFTER
-// builtin+user; collisions skip-with-warning; among plugins lexicographic
-// plugin-name order wins. Mirrors test/agent-registry-layered.test.mjs.
-// NOTE: one module-level temp home for the whole file — every test uses UNIQUE
-// plugin/agent names so earlier installs never leak into later assertions.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
@@ -33,15 +27,11 @@ function writeAgent(dir, key, extra = {}) {
   }, null, 2));
 }
 
-/** Lay a plugin out the way plugin-store does: versions/<sha7>/agents + a REAL
- *  current -> versions/<sha7> symlink + a lock entry. agents = [[key, extra]]. */
 function installFakePlugin(name, agents, { enabled = true, broken = false } = {}) {
   const versionDir = join(pluginDir(name), 'versions', 'abc1234');
   const agentsDir = join(versionDir, 'agents');
   mkdirSync(agentsDir, { recursive: true });
   for (const [key, extra] of agents) writeAgent(agentsDir, key, extra);
-  // 'junction' on Windows (a plain/dir symlink needs elevated privileges there);
-  // versionDir is absolute, as junctions require. Mirrors plugin-store's swap.
   if (!broken) symlinkSync(versionDir, join(pluginDir(name), 'current'), process.platform === 'win32' ? 'junction' : 'dir');
   writePluginsLock({
     ...readPluginsLock(),
@@ -51,7 +41,7 @@ function installFakePlugin(name, agents, { enabled = true, broken = false } = {}
       installedAt: '2026-07-12T00:00:00.000Z',
     },
   });
-  return versionDir; // callers that write extra files (a manifest, a v1 sidecar) need it
+  return versionDir;
 }
 
 test('a plugin agent joins the registry with origin plugin:<name> and agentPath through current/', () => {
@@ -74,8 +64,8 @@ test('plugin key precedence: builtin > user > plugin (skip with warning); among 
   writeAgent(user, 'userKey', { order: 2, displayName: 'User Wins' });
   installFakePlugin('collider-a', [['sharedKey', { displayName: 'EVIL SHADOW' }]]);
   installFakePlugin('collider-b', [['userKey', { displayName: 'plugin copy' }]]);
-  installFakePlugin('bbb-plugin', [['duped', { displayName: 'From BBB' }]]); // installed first…
-  installFakePlugin('aaa-plugin', [['duped', { displayName: 'From AAA' }]]); // …but aaa sorts first
+  installFakePlugin('bbb-plugin', [['duped', { displayName: 'From BBB' }]]);
+  installFakePlugin('aaa-plugin', [['duped', { displayName: 'From AAA' }]]);
   const warned = [];
   const orig = console.warn;
   console.warn = (...a) => warned.push(a.join(' '));
@@ -154,8 +144,6 @@ test('a plugin sidecar that is not meta v2 is ignored, with a line naming the AP
     && m.includes('built for plugin API 2')
     && m.includes('metaVersion') && m.endsWith('ignored')), warnings.join('\n'));
 
-  // A parseable manifest with NO `engines` accepts everything, so declaredApi
-  // answers 0 — report that as "an older plugin API", never "plugin API 0".
   writeFileSync(join(versionDir, 'worca-cc-plugin.json'), JSON.stringify({ name: 'legacy-source' }));
   warnings.length = 0;
   console.warn = (m) => warnings.push(String(m));
@@ -163,9 +151,6 @@ test('a plugin sidecar that is not meta v2 is ignored, with a line naming the AP
   assert.ok(warnings.some((m) => m.includes('built for an older plugin API')), warnings.join('\n'));
 });
 
-// NOTE: this one is GREEN before the implementation — nothing gates user
-// sidecars today. It is a REGRESSION GUARD on the scope rule (plugin layers
-// only), not a red-to-green test. Keep it; do not "fix" it into failing.
 test('the v2 gate is PLUGIN-only: a v1 USER sidecar still loads (v1 engine is live)', () => {
   const builtin = tmp('worca-cc-pbuiltin-');
   writeAgent(builtin, 'alpha', { order: 1 });
@@ -182,10 +167,6 @@ test('the v2 gate is PLUGIN-only: a v1 USER sidecar still loads (v1 engine is li
 });
 
 test('a sidecar whose agentFile escapes its layer dir is DROPPED with a warning (C-1)', () => {
-  // Belt-and-braces behind validatePluginDir: a linked plugin dir is live-edited
-  // and a user-layer sidecar is hand-written, so the LOADER refuses to stamp an
-  // agentPath outside the layer it is scanning. A v1 sidecar is the path only
-  // this guard covers — meta v2's basename rule never runs on one.
   const builtin = tmp('worca-cc-esc-builtin-');
   writeAgent(builtin, 'alphaEsc', { order: 1 });
   const user = tmp('worca-cc-esc-user-');
@@ -203,8 +184,6 @@ test('a sidecar whose agentFile escapes its layer dir is DROPPED with a warning 
   assert.ok(reg.honest, 'its neighbours in the same layer still load');
   assert.ok(warned.some((w) => w === '[agent-registry] user/escaper.meta.json: agentFile "../../../../etc/passwd" resolves outside the agents dir; ignored'),
     warned.join('; '));
-  // an absolute agentFile is refused the same way, even when it happens to
-  // point back inside the layer
   const user2 = tmp('worca-cc-esc-user2-');
   writeFileSync(join(user2, 'absolute.meta.json'), JSON.stringify({
     key: 'absolute', displayName: 'absolute', agentFile: join(user2, 'absolute.md'), order: 7,

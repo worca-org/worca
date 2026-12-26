@@ -1,5 +1,3 @@
-// test/ui-group-card.test.mjs — the group page's card (ui/public/group-card.mjs): headline, help, stats, the line and
-// the action row, for every board-4 state (jsdom, fixtures of test/fixtures/group-card-states.mjs).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -30,7 +28,6 @@ function mount(key, { cost = '$14.90', facts = null } = {}) {
       words: gc.action ? { cancel: labels['seq-cancel'], skip: labels['seq-skip'], retry: labels['seq-retry'], ...(stop && stop.waiting === 0 ? { endHere: labels['seq-skip'] } : {}) } : null });
     paintGroupCard(card, gc, { cost, onAction: (v) => calls.model.push(v), head,
       paintHead: (acts, slot, h) => {
-        // app.js paintPrCta draws the slot's control; a stand-in with the same label and verb.
         const c = h.cta;
         slot.hidden = !c;
         if (c) {
@@ -70,7 +67,7 @@ test('every board-4 state: headline, sub, help, action title and help, the butto
     ['stopped', 'Run 3 was stopped', '2 runs wait', 'Stopped at 11:40, in Plan.', 'Runs 4 and 5 wait for your call', '', ['Cancel runs 4 and 5', 'Skip run 3', 'Retry run 3'], ['Retry run 3']],
     ['last-failed', 'Run 5 failed', 'the last run', 'Review Implementation still found 2 blocking issues after 3 rounds.', 'Run it again?',
       'Retry starts run 5 again from the branch of run 4.', ['End here', 'Retry run 5'], ['Retry run 5']],
-    ['paused', 'Paused at run 3', '', 'The usage limit was reached. Run 3 goes on by itself at 13:40.', 'Goes on at 13:40', '', ['Resume now'], ['Resume now']],
+    ['paused', 'Paused at run 3', '', 'The usage limit was reached. It resets at 13:40.', 'Paused', '', ['Resume now'], ['Resume now']],
     ['ready', 'Ready to ship', '5 runs done', '', 'No pull request yet', 'The work of all five runs is on the branch of run 5.', ['Create PR'], ['Create PR']],
     ['in-review', 'In review', '5 runs done', '', 'PR #1812 into dev', 'Checks passing · Watch is on', ['View PR'], []],
     ['merged', 'Merged', '5 runs done', '', 'PR #1812 merged into dev', '', ['View PR'], []],

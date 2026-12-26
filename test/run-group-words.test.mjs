@@ -1,7 +1,6 @@
-// test/run-group-words.test.mjs — the words of the group card, its action row, the member list and the line of runs
-// (src/shared/run-group-words.mjs), pinned for every board-4 state through test/fixtures/group-card-states.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { clockTime } from '../src/shared/format.mjs';
 import { groupModel } from '../src/shared/run-model.mjs';
 import { groupCard, groupHeadline, groupReviewReason, groupClock, groupTime, runsWord, countWord, runsLineLabels, runsLineOf, stageLineOf, memberLine } from '../src/shared/run-group-words.mjs';
 import { RUN_STATE_ROWS } from './helpers/run-states.mjs';
@@ -50,13 +49,10 @@ test('board 4: a run failed, a run was stopped, the last run failed', () => {
     labels: { 'seq-skip': 'End here', 'seq-retry': 'Retry run 5' } });
 });
 
-// Rows built the way app.js memberRun / runsGroupItem send them: a History member's run carries status, pr and elapsedMs
-// only (no durationMs, errorSummary, stoppedAt on a live-less member, and no group pr).
 const histRun = (status, extra = {}) => ({ status, pr: null, ...extra });
 const hist = (kind, runs, over = {}) => groupRow({ id: 'g_h', groupKind: kind, title: 'T', groupName: 'worca', cost: null,
   members: runs.map((run, i) => ({ position: i + 1, title: `R${i + 1}`, pipelineId: `p${i + 1}`, run })), ...over }, { now: NOW });
 
-// A stop by the reviewer reads as the reviewer's, with its reason; a person's stop above stays as it was.
 const reviewed = (key, reason) => { const s = S(key); return { ...s, row: { ...s.row, stop: { ...s.row.stop, by: 'reviewer', reviewReason: reason } } }; };
 
 test('a long reviewer reason: the help holds 500 characters ending "…", groupReviewReason gives the whole reason', () => {
@@ -92,6 +88,16 @@ test('a group of plain runs whose stopped member carries reviewStop reads as the
   assert.equal(groupHeadline(hist('chain', [histRun('done'), histRun('stopped')])).headline, 'Run 2 was stopped');
 });
 
+test('a time that brings its own full stop ends the sentence', () => {
+  const pm = () => '06:00 p.m.';
+  const help = (key, more = {}) => { const s = S(key); return groupCard({ ...s.row, ...more }, { now: s.now, facts: s.facts, at: pm }).help; };
+  assert.equal(help('one-stopped'), 'Stopped at 06:00 p.m. No run is queued after it.');
+  assert.equal(help('paused'), 'The usage limit was reached. It resets at 06:00 p.m.');
+  const stop = { position: 1, title: 'R1', reason: 'stopped', waiting: 1, alsoSkips: [] };
+  const row = hist('sequence', [histRun('stopped', { stoppedAt: NOW }), histRun('')], { stop });
+  assert.deepEqual([pm, () => '18:00'].map((at) => groupCard(row, { now: NOW, at }).help), ['Stopped at 06:00 p.m.', 'Stopped at 18:00.']);
+});
+
 test('one run waiting reads "waits for your call", several read "wait"', () => {
   const one = S('stopped');
   const row = { ...one.row, stop: { ...one.row.stop, waiting: 1, alsoSkips: [] }, members: one.row.members.slice(0, 4) };
@@ -101,8 +107,18 @@ test('one run waiting reads "waits for your call", several read "wait"', () => {
 
 test('board 4: paused, ready, in review, merged', () => {
   const p = card('paused');
-  assert.deepEqual([p.headline, p.help], ['Paused at run 3', 'The usage limit was reached. Run 3 goes on by itself at 13:40.']);
-  assert.deepEqual(act(p), { title: 'Goes on at 13:40', help: '', verbs: ['resume'], labels: { resume: 'Resume now' } });
+  assert.deepEqual([p.headline, p.help], ['Paused at run 3', 'The usage limit was reached. It resets at 13:40.']);
+  const paused = { title: 'Paused', help: '', verbs: ['resume'], labels: { resume: 'Resume now' } };
+  assert.deepEqual(act(p), paused);
+  const { row, facts } = S('paused');
+  const resumes = (resumesAt, now = NOW) => groupCard({ ...row, members: row.members.map((m) => (m.position === 3 ? { ...m, resumesAt } : m)) }, { now, facts, at });
+  const planned = resumes(new Date(NOW + 105 * 60e3).toISOString());
+  assert.equal(planned.help, 'The usage limit was reached. Run 3 resumes automatically at 13:45.');
+  assert.deepEqual(act(planned), { ...paused, title: 'Resumes at 13:45' });
+  assert.equal(resumes(new Date(NOW - 60e3).toISOString()).help, 'The usage limit was reached. It resets at 13:40.');
+  const over = groupCard(row, { now: NOW + 100 * 60e3, facts, at, when: (iso) => `Thu, ${at(iso)}` });
+  assert.equal(over.help, 'The usage limit was reached. It reset at Thu, 13:40.');
+  assert.deepEqual(act(over), paused);
   const r = card('ready');
   assert.deepEqual([r.headline, r.sub, r.line.tone], ['Ready to ship', '5 runs done', 'done']);
   assert.deepEqual(act(r), { title: 'No pull request yet', help: 'The work of all five runs is on the branch of run 5.', verbs: ['ship'], labels: { ship: 'Create PR' } });
@@ -121,11 +137,9 @@ test('a stack landed by its last run\'s PR: Merged, the PR and the branch it wen
   const c = groupCard(row, { now: NOW, at });
   assert.deepEqual([c.headline, c.sub, c.tone, c.line.tone], ['Merged', '2 runs done', 'merged', 'merged']);
   assert.deepEqual(act(c), { title: 'PR #1899 merged into feat/chat-flow', help: 'It held the work of both runs.', verbs: ['open-pr'], labels: { 'open-pr': 'View PR' } });
-  // A growing sequence's one build run: nothing to add about "all runs".
   const grown = stack([{ position: 1, title: 'Plan', pipelineId: 'p1', plans: true, run: done }, { position: 2, title: 'B', pipelineId: 'p2', run: { ...done, pr } }],
     { grow: { state: 'done', plans: 1 } });
   assert.deepEqual([groupCard(grown, { now: NOW, at }).headline, act(groupCard(grown, { now: NOW, at })).help], ['Merged', '']);
-  // Without the start branch (not a stack) the row reads as before.
   const plain = groupRow({ id: 'g', groupKind: 'user', title: 'T', members: [{ position: 1, title: 'A', pipelineId: 'p1', run: done }, { position: 2, title: 'B', pipelineId: 'p2', run: { ...done, pr } }] }, { now: NOW });
   assert.equal(groupCard(plain, { now: NOW, at }).headline, 'Ready to ship');
 });
@@ -286,12 +300,19 @@ test('M5: the states the boards do not show: not started, starting, waiting to s
     { position: 2, title: 'R2', ticketId: 't2', run: { ticket: { status: 'scheduled', after: { index: 1 } } } }] }, { now: NOW });
   const w = groupCard(wait, { now: NOW });
   assert.deepEqual(act(w), { title: 'Waiting to start', help: 'starts after run 1', verbs: ['start-now', 'cancel'], labels: { 'start-now': 'Start now', cancel: 'Cancel' } });
+  const runAt = '2026-10-18T13:45:00Z';
+  const timed = groupRow({ id: 'g', groupKind: 'chain', title: 'T', cost: null, members: [{ position: 1, title: 'R1', ticketId: 't1', run: { ticket: { status: 'scheduled', runAt } } }] }, { now: NOW });
+  const said = groupCard(timed, { now: NOW, at: () => '1:45 PM' });
+  assert.deepEqual([said.sub, said.action.help], ['starts 1:45 PM', 'starts 1:45 PM']);
+  assert.equal(groupCard(timed, { now: NOW }).sub, `starts ${clockTime(runAt, { now: NOW })}`);
+  assert.equal(groupHeadline(timed).sub, `starts ${clockTime(runAt, { now: NOW })}`);
+  const held = groupRow({ id: 'g', groupKind: 'chain', title: 'T', cost: null, members: [{ position: 1, title: 'R1', ticketId: 't1', run: { ticket: { status: 'scheduled', runAt, held: true } } }] }, { now: NOW });
+  assert.equal(groupCard(held, { now: NOW, at: () => '1:45 PM' }).sub, '', 'a held ticket starts at no time');
   const unk = hist('chain', [histRun('done', { prUnknown: true }), histRun('done', { prUnknown: true })]);
   unk.model = { ...unk.model, prUnknown: true };
   assert.deepEqual([groupHeadline(unk).headline, groupHeadline(unk).sub, groupCard(unk, { now: NOW }).action], ['PR status unknown', '2 runs done', null]);
 });
 
-// A ready sequence's "work is on the branch of run K" names the last run that kept a branch; skipped runs are not counted.
 const seqRow = (members, opens = null) => groupRow({ id: 'seq_1', groupKind: 'sequence', title: 'T', ...(opens ? { opens } : {}),
   members: members.map((o, i) => ({ position: i + 1, title: `Run ${i + 1}`, pipelineId: `p${i + 1}`, kind: 'hist', run: { status: 'done' }, ...o })) }, { now: NOW });
 
@@ -333,4 +354,34 @@ test('groupPrWords: 2 in review, 3 merged', async () => {
   const { groupPrWords } = await import('../src/shared/run-group-words.mjs');
   assert.equal(groupPrWords(2, false), '2 pull requests in review');
   assert.equal(groupPrWords(3, true), '3 pull requests merged');
+});
+
+test('a member that changed nothing: headline and help', () => {
+  const run = (state) => RUN_STATE_ROWS.find((x) => x.state === state).run;
+  const row = groupRow({ id: 'g', groupKind: 'sequence', title: 'T', cost: null, stop: { position: 2, title: 'R2', reason: 'no-changes', waiting: 0, alsoSkips: [] },
+    members: [{ position: 1, title: 'R1', pipelineId: 'p1', run: run('ready') }, { position: 2, title: 'R2', pipelineId: 'p2', run: run('failed') }] }, { now: NOW });
+  const c = groupCard(row, { now: NOW, at });
+  assert.deepEqual([c.headline, c.help, c.tone], ['Run 2 changed nothing', 'Nothing was committed. No run is queued after it.', 'stopped']);
+});
+
+test('a sequence whose LAST run delivered nothing reads stopped at it; Skip makes it Ready to ship; empty sets stay Nothing to ship', () => {
+  const run = (state) => RUN_STATE_ROWS.find((x) => x.state === state).run;
+  const mk = (n, over = {}) => groupRow({ id: 'g', groupKind: 'sequence', title: 'T', cost: null,
+    stop: { position: n, title: `R${n}`, reason: 'no-changes', waiting: 0, alsoSkips: [] },
+    members: Array.from({ length: n }, (_, i) => ({ position: i + 1, title: `R${i + 1}`, pipelineId: `p${i + 1}`, canPr: true,
+      run: i === n - 1 ? { ...run('ready'), nothingChanged: true } : run('ready') })), ...over }, { now: NOW });
+  const row = mk(2);
+  assert.deepEqual(groupHeadline(row, { now: NOW }), { headline: 'Run 2 changed nothing', sub: 'the last run' });
+  const c = groupCard(row, { now: NOW, at });
+  assert.equal(c.tone, 'stopped');
+  assert.equal(c.help, 'Nothing was committed. No run is queued after it.');
+  assert.equal(c.action.title, 'Run it again?');
+  assert.deepEqual(c.action.verbs, ['seq-skip', 'seq-retry']);
+  assert.deepEqual([c.action.labels['seq-skip'], c.action.labels['seq-retry']], ['End here', 'Retry run 2']);
+  assert.equal(c.action.verbs.includes('ship'), false);
+  assert.deepEqual(groupHeadline(mk(1), { now: NOW }), { headline: 'Run 1 changed nothing', sub: '' });
+  const skipped = groupRow({ id: 'g', groupKind: 'sequence', title: 'T', cost: null, stop: null,
+    members: [{ position: 1, title: 'R1', pipelineId: 'p1', canPr: true, run: run('ready') },
+      { position: 2, title: 'R2', pipelineId: 'p2', canPr: true, skipped: true, run: { ...run('ready'), nothingChanged: true } }] }, { now: NOW });
+  assert.equal(groupCard(skipped, { now: NOW, at }).headline, 'Ready to ship');
 });

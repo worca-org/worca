@@ -1,6 +1,3 @@
-// test/provider-signin.test.mjs
-// src/core/provider-signin.mjs — "signed in to a model provider" means ANY provider, so a Copilot-only
-// install reaches Runner. Every source is injected; nothing here reads settings or spawns a CLI.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { anyProviderSignedIn } from '../src/core/provider-signin.mjs';

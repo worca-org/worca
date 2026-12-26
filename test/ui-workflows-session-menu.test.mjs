@@ -1,9 +1,8 @@
-// test/ui-workflows-session-menu.test.mjs — the toolbar entry point, behind the Labs flag.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FLAGS, registryProblems } from '../src/shared/flags/registry.mjs';
 import { SESSION_SUBAGENTS_VERIFIED } from '../src/shared/engine-switch.mjs';
-import * as sessionsMod from '../src/shared/graph/sessions.mjs';   // a namespace: SESSION_SHARED_SELECTABLE lands in Step 3
+import * as sessionsMod from '../src/shared/graph/sessions.mjs';
 import { bootShell, loopFixture } from './helpers/workflows-shell.mjs';
 
 const click = (el) => el.dispatchEvent(new el.ownerDocument.defaultView.MouseEvent('click', { bubbles: true }));
@@ -27,7 +26,7 @@ test('flag on: the One session button lists the legal next step, then member act
   assert.equal(b.dataset.flag, 'sessionGroups');
   assert.match(b.textContent, /One session/);
   click(b);
-  assert.deepEqual(rows(s.doc), [['Plan', false]]);          // n_rev ("Plan"), side "next"
+  assert.deepEqual(rows(s.doc), [['Plan', false]]);
   click(s.doc.querySelector('.wfv-menu-item'));
   assert.ok(s.c.template().nodes.find((n) => n.id === 'n_rev').config.session);
   s.c.select({ kind: 'node', id: 'n_agent' });
@@ -41,11 +40,9 @@ test('flag off: no button (C14)', async () => {
   assert.equal(s.doc.querySelector('[data-tb="session"]'), null);
 });
 
-// ── corrections: every branch the plan pins has its own case ──
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const key = (doc, k, mods = {}) => doc.dispatchEvent(new doc.defaultView.KeyboardEvent('keydown', { key: k, bubbles: true, ...mods }));
 const tb = (s, k) => s.doc.querySelector(`[data-tb="${k}"]`);
-/** n_task → n_a → n_b → n_c → n_end: three Plan steps in a chain. */
 function chain() {
   const t = loopFixture();
   t.nodes = t.nodes.filter((n) => n.id === 'n_task' || n.id === 'n_end');
@@ -79,7 +76,7 @@ test('flag off: ⌘G creates nothing and stays the browser\'s; flag on: ⌘G wit
   assert.equal(press(off.doc, { metaKey: true, shiftKey: true }), false, 'and ⇧⌘G its Find previous');
   assert.equal(off.c.template().nodes.find((n) => n.id === 'n_agent').config.session, undefined);
   const s = await bootShell({ template: loopFixture(), flags: 'sessionGroups' });
-  s.c.select({ kind: 'node', id: 'n_rev' });                     // its only neighbour is the previous step
+  s.c.select({ kind: 'node', id: 'n_rev' });
   assert.equal(press(s.doc, { metaKey: true }), true, 'flag on: the canvas owns ⌘G');
   assert.deepEqual(rows(s.doc), [['Plan', false]]);
   assert.equal(s.doc.querySelector('.wfv-menu-hint').textContent, 'previous');
@@ -94,7 +91,6 @@ test('the session toolbar: label, How, Main agent, Effort, Ungroup, More; One co
   assert.equal(bar.getAttribute('aria-label'), 'Session settings');
   assert.equal(bar.querySelector('.k').textContent, 'One session · 2 steps');
   assert.deepEqual([...bar.querySelectorAll('[data-tb]')].map((b) => b.dataset.tb), ['sessMode', 'sessModel', 'sessEffort', 'sessUngroup', 'more']);
-  // Compare to the shipped gate, never pin it (gate-pins rule: Task 53 flips it); no sub-agents promised while it is shut.
   assert.match(tb(s, 'sessMode').textContent, SESSION_SUBAGENTS_VERIFIED.claude === true ? /How Sub-agents/ : /How Separate sessions/);
   click(tb(s, 'sessMode'));
   const shared = [...s.doc.querySelectorAll('.wfv-menu-item')].find((b) => b.textContent.includes('One conversation'));
@@ -134,7 +130,7 @@ test('Split shows while V27 fires, and keeps the longest consecutive run', async
   const sid = s.c.sessions.join('n_b', 'n_c').sid;
   s.c.select({ kind: 'session', id: sid });
   assert.equal(tb(s, 'sessSplit'), null, 'consecutive: no Split');
-  s.c.sessions.leave('n_b');                                     // n_a and n_c are no longer wired together
+  s.c.sessions.leave('n_b');
   await tick();
   assert.equal(tb(s, 'sessSplit').getAttribute('aria-label'), null, 'its visible word is its name (WCAG 2.5.3); the title explains');
   click(tb(s, 'sessSplit'));
@@ -154,7 +150,6 @@ test('the view reads the Labs flag per render when the host passes no sessionsOn
   doc.documentElement.dataset.flags = 'sessionGroups';
   view.render(t, {});
   assert.equal(host.querySelector('.gv-sess-head .st').textContent, 'One session · Claude Code · 2 sub-agents');
-  // A Labs flip shows on the next render; a drag frame in between keeps the words and the chips in step.
   delete doc.documentElement.dataset.flags;
   view.moveNodes(['n_task']);
   assert.equal(host.querySelector('.gv-sess-head .st').textContent, 'One session · Claude Code · 2 sub-agents');

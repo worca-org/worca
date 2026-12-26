@@ -1,10 +1,3 @@
-// src/core/workspace-map/join.mjs
-// Stage 5 (spec §6.5): code does the matching bookkeeping (D1). Verifies the usage pass's
-// citations (D4), turns consumes / uses / candidates / relations into edges with a confidence,
-// merges duplicates by stable edge id, computes the change order, coverage and stats, and runs
-// the optional graphify enrichment (P7). Candidates the usage pass REJECTED never become edges.
-// Never throws.
-
 import { LIMITS, MAP_VERSION } from '../../shared/workspace-map/limits.mjs';
 import { CONFIDENCE, KINDS, KIND_LABELS, checkUsage, confidenceRank, storedCheckError } from '../../shared/workspace-map/schema.mjs';
 import { cutQuery, normBody, normKey, pathSuffixMatch, topicMatches } from '../../shared/workspace-map/keys.mjs';
@@ -18,7 +11,6 @@ import { isTestPath } from './files.mjs';
 import { displayOf, one, routeIndex } from './catalog.mjs';
 
 const byStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-/** Separates the parts of a pair key: no member key holds a NUL. */
 const SEP = String.fromCharCode(0);
 const msg = (err) => redactSecrets(String((err && err.message) || err || 'unknown error')).slice(0, 300);
 const SOURCE_ORDER = Object.freeze(['static', 'candidate', 'usage', 'survey']);
@@ -26,19 +18,12 @@ const DISTINCTIVE = Object.freeze(['topic', 'pkg', 'service']);
 const ERRORS_MAX = 50;
 const ev = (x) => ({ file: x.file, line: x.line, match: x.match });
 const txt = (v) => (typeof v === 'string' ? v : '');
-/** A verified use / relation by place, then every field an edge copies (C31). */
 const byPlace = (a, b) => byStr(txt(a.file), txt(b.file)) || (a.line - b.line || 0) || byStr(txt(a.entry ?? a.to), txt(b.entry ?? b.to))
   || byStr(txt(a.kind), txt(b.kind)) || byStr(txt(a.key), txt(b.key)) || byStr(txt(a.match), txt(b.match)) || byStr(txt(a.detail), txt(b.detail)) || byStr(txt(a.label), txt(b.label));
-/** A member-relative POSIX path as the file layer lists it ('./src//a.ts' → 'src/a.ts'). */
 const canon = (f) => String(f).split('/').filter((s) => s && s !== '.').join('/');
-/** An edge is never more confident than the STATIC facts on either end: a `heuristic` consume or
- *  provide fact (a detector that guessed) caps it at 'heuristic'. */
 const capAt = (confidence, ...factConfidences) =>
   (factConfidences.includes('heuristic') && confidenceRank(confidence) < confidenceRank('heuristic') ? 'heuristic' : confidence);
 
-/** Rule (a): `exact` needs a STATIC fact on both ends (spec §5.7), and a survey observation of the same
- *  consume gives `verified` on its own — so merging it with a capped static fact never weakens the edge
- *  (C8). → { confidence, sources } */
 function ruleA(c, e) {
   const provStatic = !Array.isArray(e.sources) || e.sources.includes('static');
   const viaStatic = c.source === 'static' ? capAt(provStatic ? 'exact' : 'verified', c.confidence, e.confidence) : null;
@@ -65,15 +50,9 @@ const httpParts = (norm) => {
   return { method: body.slice(0, i), path: body.slice(i + 1) };
 };
 
-/** M14: an entry only the survey provided carries a norm an agent worded (a re-scan may word it anew). */
 const surveyKeyed = (e) => Array.isArray(e.sources) && !e.sources.includes('static');
-/** M14: an `other` edge is keyed by the label the Map tab shows, when it has one — never by the longer
- *  description an agent rewords from scan to scan. */
 const labelNorm = (f) => (txt(f.label).trim() ? normKey('other', f.label) : null);
 
-/** Collects edges keyed by id: the strongest confidence wins, sources and evidence union. `agentKeyed`
- *  (M14): an agent chose the norm, so a re-scan may give the same relation a new id — only when every
- *  rule that made the edge keyed it that way. */
 function edgeSink(limits) {
   const edges = new Map();
   const unionEv = (a, b) => {
@@ -109,12 +88,6 @@ function edgeSink(limits) {
   };
 }
 
-
-/** spec §6.5. usage may be null/garbage. enrich: optional async (map, {catalog}) => map (P7
- *  plugs graphify in; errors inside enrich are caught and recorded in map.errors). overrides (M15):
- *  the workspace's overrides a re-scan froze at run start (null on a first scan) — the stored change
- *  order and cycles follow the live edges, so they are the order the synth brief shows; map.edges
- *  keeps every scanned edge. Never throws. */
 export async function joinMap({ catalog, usage, runId = null, now = () => new Date(), enrich = null, limits = LIMITS, overrides = null } = {}) {
   const map = emptyMap(catalog?.workspace?.name, runId, now);
   try {
@@ -127,7 +100,6 @@ export async function joinMap({ catalog, usage, runId = null, now = () => new Da
     const dirOf = new Map(members.map((m) => [m.key, m.dir]));
     const entries = (Array.isArray(cat.entries) ? cat.entries : []).filter((e) => e && typeof e.id === 'string' && dirOf.has(e.member));
     const entryById = new Map(entries.map((e) => [e.id, e]));
-    // A null item in a corrupt catalog.json never costs the whole map its edges.
     const listOf = (o, k) => (o && typeof o === 'object' && Object.hasOwn(o, k) && Array.isArray(o[k]) ? o[k].filter((x) => x && typeof x === 'object') : []);
     const consumes = (k) => listOf(cat.consumes, k);
     const candidates = (k) => listOf(cat.candidates, k);
@@ -135,19 +107,15 @@ export async function joinMap({ catalog, usage, runId = null, now = () => new Da
     let factsRejected = Array.isArray(cat.rejected) ? cat.rejected.length : 0;
     let testFacts = 0;
 
-    // Step 1: the usage pass, checked then verified line by line.
     const usageDoc = usage && typeof usage === 'object' ? usage : null;
     if (!usageDoc) map.errors.push('usage: missing or not a JSON object');
     const checked = checkUsage(usageDoc, { memberKeys: keys, entryIds: new Set(entryById.keys()) });
-    // Persisted (map_json): never the agent-written value a message echoes, and redacted (D21).
     if (usageDoc) for (const e of checked.errors) if (map.errors.length < ERRORS_MAX) map.errors.push(`usage ${storedCheckError(e)}`);
     const cache = createFileCache();
     const status = new Map();
     const uses = new Map();
     const others = new Map();
     const rejectedCands = new Map();
-    // M9: a schema file extract judged a client's copy (the usage brief lists it as unresolved) is no evidence of a
-    // use: a use or relation citing it is rejected, like a survey fact (catalog step 1). Paths compare case-folded.
     const copiesBy = new Map(members.map((m) => [m.key, new Set((Array.isArray(m.unresolved) ? m.unresolved : [])
       .filter((x) => x && x.kind === 'graphql' && x.reason === 'client copy of a GraphQL schema' && typeof x.file === 'string').map((x) => x.file.toLowerCase()))]));
     const cited = (k, v) => v.ok && copiesBy.get(k).has(v.fact.file.toLowerCase());
@@ -159,20 +127,16 @@ export async function joinMap({ catalog, usage, runId = null, now = () => new Da
       for (const x of u?.uses || []) {
         if (entryById.get(x.entry).member === k) continue;
         const v = await verifyFact(dirOf.get(k), x, { cache });
-        // §5.1: a use cited from test code never makes an edge; it is counted (only a verified citation has a file).
         if (v.ok && isTestPath(v.fact.file)) { testFacts += 1; continue; }
-        // D21: a use of an HTTP entry cites no query, as a static call does not.
         if (v.ok && entryById.get(x.entry).kind === 'http') v.fact.match = cutQuery(v.fact.match);
         if (v.ok && !cited(k, v)) ok.push(v.fact);
         else { factsRejected += 1; rejectedBy.set(k, rejectedBy.get(k) + 1); }
       }
-      // C31: the agent's order never picks an edge's detail, label or evidence order — place does.
       uses.set(k, ok.sort(byPlace));
       const rel = [];
       for (const x of u?.other || []) {
         const v = await verifyFact(dirOf.get(k), x, { cache });
         if (v.ok && isTestPath(v.fact.file)) { testFacts += 1; continue; }
-        // D21: an HTTP relation keyed by a full URL keeps no query in its key (the edge's display) or its citation.
         if (v.ok && v.fact.kind === 'http') { v.fact.key = cutQuery(v.fact.key); v.fact.match = cutQuery(v.fact.match); }
         if (v.ok && !cited(k, v)) rel.push(v.fact);
         else { factsRejected += 1; rejectedBy.set(k, rejectedBy.get(k) + 1); }
@@ -180,17 +144,10 @@ export async function joinMap({ catalog, usage, runId = null, now = () => new Da
       others.set(k, rel.sort(byPlace));
     }
 
-    // Step 2: edges, strongest rule first.
     const sink = edgeSink(limits);
     const httpEntries = entries.filter((e) => e.kind === 'http').map((e) => ({ e, parts: httpParts(e.norm) }));
-    // Rule (b) compares a consume only with the routes pathSuffixMatch can accept (routeIndex: never
-    // consumes × routes, even when every route shares a `/api/v1` prefix).
     const nearHttp = routeIndex(httpEntries, (h) => h.parts.path);
     const topicEntries = entries.filter((e) => e.kind === 'topic');
-    // …and a topic consume without a wildcard segment only with the topic of its exact name (topicMatches is
-    // equality then); a pattern only with the topics that hold its most selective literal segment at the same
-    // index before any `#` / `>` — of the same segment count when it has neither (topicMatches needs both), so
-    // `acme.<x>.*` never compares with every `acme.` topic.
     const segsOf = (t) => t.split(/[.:]/);
     const topicAt = new Map();
     const topicIs = new Map();
@@ -216,7 +173,6 @@ export async function joinMap({ catalog, usage, runId = null, now = () => new Da
     };
     for (const k of keys) {
       const ownNorms = new Set(entries.filter((e) => e.member === k).map((e) => e.norm));
-      // C22 modulo a `*` method: `request('/api/users/' + id)` (method unknown) meets the member's own GET route.
       const ownPaths = new Map();
       for (const e of entries) if (e.member === k && e.kind === 'http') { const p = httpParts(e.norm); if (!ownPaths.has(p.path)) ownPaths.set(p.path, []); ownPaths.get(p.path).push(p.method); }
       const ownRoute = (a) => { const ms = ownPaths.get(a.path); return !!ms && (a.method === '*' || ms.includes('*') || ms.includes(a.method)); };
@@ -226,16 +182,10 @@ export async function joinMap({ catalog, usage, runId = null, now = () => new Da
         const staticSrc = c.source === 'static';
         const e = c.entry ? entryById.get(c.entry) : null;
         if (e && e.member !== k) {
-          // (a) exact norm (static) — or a survey consume the catalog resolved (verified).
           sink.add({ from: k, to: e.member, kind: e.kind, norm: e.norm, display: e.display, detail: c.detail,
             ...ruleA(c, e), agentKeyed: surveyKeyed(e), evidenceFrom: fromEv, evidenceTo: e.evidence });
           continue;
         }
-        // (b) static fuzzy: path suffix / topic glob, only when it lands in ONE member, or in the member the
-        //     host names (then exact, like the alias resolution below: more evidence never weakens an edge).
-        //     Never for a norm this member provides itself (C22, a `*` method included), for a third-party call
-        //     (X2: the catalog marked a call to an unclaimed public host `external`), nor for a call to the
-        //     member's own host (`self`, C28). An http call whose host names a member lands only there (C28).
         if (staticSrc && (c.kind === 'http' || c.kind === 'topic') && !ownNorms.has(c.norm) && !c.external && !c.self
           && !(c.kind === 'http' && ownRoute(httpParts(c.norm)))) {
           const a = c.kind === 'http' ? httpParts(c.norm) : null;
@@ -256,32 +206,27 @@ export async function joinMap({ catalog, usage, runId = null, now = () => new Da
           }
         }
         if (c.toMember && c.toMember !== k && dirOf.has(c.toMember)) {
-          // static alias resolution (exact) or a survey consume naming its target (inferred; the agent worded its key).
           sink.add({ from: k, to: c.toMember, kind: c.kind, norm: (c.kind === 'other' && labelNorm(c)) || c.norm, display: displayOf(c.kind, c.key, c.label), label: c.label ?? null,
             detail: c.detail, confidence: staticSrc ? capAt('exact', c.confidence) : 'inferred', sources: [staticSrc ? 'static' : 'survey'], agentKeyed: !staticSrc,
             evidenceFrom: fromEv, evidenceTo: [] });
         }
       }
-      // (c) usage uses — verified.
       const candAt = new Set(candidates(k).map((c) => `${c.entry}|${c.file}|${c.line}`));
       for (const u of uses.get(k)) {
         const e = entryById.get(u.entry);
         sink.add({ from: k, to: e.member, kind: e.kind, norm: e.norm, display: e.display, detail: u.detail ?? null, confidence: capAt('verified', e.confidence),
           sources: candAt.has(`${u.entry}|${u.file}|${u.line}`) ? ['candidate', 'usage'] : ['usage'], agentKeyed: surveyKeyed(e), evidenceFrom: [ev(u)], evidenceTo: e.evidence });
       }
-      // (d) distinctive candidates stand in ONLY when the usage pass failed for this member —
-      //     and a candidate it rejected never becomes an edge.
       if (status.get(k) === 'failed') {
         for (const c of candidates(k)) {
           const e = entryById.get(c.entry);
           if (!e || e.member === k || !DISTINCTIVE.includes(e.kind)) continue;
-          if (e.kind === 'pkg' && c.via !== 'import') continue; // a bare package-name literal ('config') is not distinctive
+          if (e.kind === 'pkg' && c.via !== 'import') continue;
           if (rejectedCands.get(k).has(`${c.entry}|${c.file}|${c.line}`)) continue;
           sink.add({ from: k, to: e.member, kind: e.kind, norm: e.norm, display: e.display, confidence: 'heuristic',
             sources: ['candidate'], agentKeyed: surveyKeyed(e), evidenceFrom: [ev(c)], evidenceTo: e.evidence });
         }
       }
-      // (e) relations to named members outside the catalog — inferred.
       for (const o of others.get(k)) {
         const keyed = normKey(o.kind, o.key);
         const kind = keyed ? o.kind : 'other';
@@ -291,13 +236,11 @@ export async function joinMap({ catalog, usage, runId = null, now = () => new Da
     }
     map.edges = sink.list();
 
-    // Step 3: change order. Step 5: members + coverage, stats.
     const { order, cycles } = changeOrder(keys, liveEdges(map.edges, overrides));
     map.order = order;
     map.cycles = cycles;
     map.members = members.map((m) => ({
       key: m.key, name: m.name || m.key, role: m.role ?? null, roleSource: m.role ? (m.roleSource === 'survey' ? 'survey' : 'static') : null,
-      // M1: the file a static role was copied from — 'readme' | 'manifest', else null (render.mjs roleQuoteLabel).
       roleFrom: m.role && m.roleSource !== 'survey' && (m.roleFrom === 'readme' || m.roleFrom === 'manifest') ? m.roleFrom : null,
       aliases: Array.isArray(m.aliases) ? m.aliases : [], stack: Array.isArray(m.stack) ? m.stack : [],
       coverage: {
@@ -327,7 +270,6 @@ export async function joinMap({ catalog, usage, runId = null, now = () => new Da
   } catch (err) {
     map.errors.push(`join: ${msg(err)}`);
   }
-  // Step 4: graphify enrichment (P7) — optional, isolated.
   if (typeof enrich === 'function') {
     try {
       const next = await enrich(map, { catalog });
@@ -339,25 +281,14 @@ export async function joinMap({ catalog, usage, runId = null, now = () => new Da
   return map;
 }
 
-/** The stored map a partial re-scan (wf_workspace_resynth) froze into its run folder: the run harness
- *  writes it, the workspaceMapResynth card reads it. */
 export const STORED_MAP_FILE = 'stored-map.json';
 
-/** synth-brief.md FIRST LINES exactly:
- *    # Workspace synthesis brief
- *    <!-- worca:map=<abs workspace-map.json> -->
- *    <!-- worca:check=<checker command line> -->
- *  then members (key, name, role or "(missing)"), pair summaries, order, cycles, coverage gaps.
- *  overrides (M15): the pairs and the edge count are the live edges (liveEdges) — what the description
- *  will list; the order and cycles are map.order / map.cycles, which joinMap computed over the same.
- *  ≤ SYNTH_BRIEF_MAX_BYTES. */
 export function synthBrief(map, { mapPath, checkerCmd, limits = LIMITS, overrides = null } = {}) {
   const m = map && typeof map === 'object' ? map : {};
   const arr = (v) => (Array.isArray(v) ? v : []);
   const isObj = (v) => v !== null && typeof v === 'object';
   const members = arr(m.members).filter(isObj);
   const edges = liveEdges(arr(m.edges), overrides);
-  // M1: a role copied from the member's own files is quoted with its source, as in the description.
   const quoted = (x) => (one(x.role) && roleQuoteLabel(x) ? quoteRole(roleQuoteLabel(x), one(x.role)) : null);
   const head = ['# Workspace synthesis brief', `<!-- worca:map=${mapPath} -->`, `<!-- worca:check=${checkerCmd} -->`, '',
     `Workspace "${one(m.workspace?.name)}": ${members.length} member projects, ${edges.length} edges. Full map: \`${mapPath}\`.`, '',
@@ -371,7 +302,6 @@ export function synthBrief(map, { mapPath, checkerCmd, limits = LIMITS, override
   }
   const pairLines = [...pairs.values()].map((p) => {
     const kinds = new Map();
-    // D21: a manual edge's display is a person's text, stored as typed (the description redacts it on render).
     for (const e of p.edges) { if (!kinds.has(e.kind)) kinds.set(e.kind, []); kinds.get(e.kind).push(e.state === 'manual' ? redactSecrets(txt(e.display)) : e.display); }
     const parts = [...kinds].map(([k, ds]) => `${(Object.hasOwn(KIND_LABELS, k) && KIND_LABELS[k]) || k} ${ds.length} (${ds.slice(0, 3).join(', ')}${ds.length > 3 ? ', …' : ''})`);
     const conf = [...CONFIDENCE.map((c) => [c, p.edges.filter((e) => e.confidence === c).length]), ['manual', p.edges.filter((e) => e.state === 'manual').length]]

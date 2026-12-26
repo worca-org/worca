@@ -1,8 +1,3 @@
-// test/ui-marketplace-marketplaces-first-read.test.mjs
-// The test of test/ui-marketplace-marketplaces.test.mjs about the Marketplaces page BEFORE its first good read: the
-// app keeps a page it once painted, so with one app boot per file this test lives in its own file, where the page has
-// not been read yet (test/helpers/shared-app-boot.mjs, C5). Its server stub is the original file's, from
-// test/helpers/mk-marketplaces-fixtures.mjs.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';

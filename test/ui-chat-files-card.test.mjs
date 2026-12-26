@@ -123,7 +123,6 @@ test('files card: an Office copy previews as office (the viewer frames its PDF f
 test('Open in panel (issue 1064): each row and tile has it; a click reaches openInPanel and never the viewer; none without the dep', () => {
   registerBuiltinFileRenderers();
   const got = [];
-  // D1: an absent linksInPanel dep counts as on; this row pins the off-mode icon, so it says off.
   const { opened, ctx } = ctxOf({ openInPanel: (o) => got.push(o), linksInPanel: () => false });
   const { el } = buildFilesCard({ id: 'card_00000009', state: 'shown', card: { type: 'files', items: ITEMS } }, ctx);
   ctx.doc.body.append(el);
@@ -136,7 +135,6 @@ test('Open in panel (issue 1064): each row and tile has it; a click reaches open
   assert.equal(buildFilesCard({ id: 'card_0000000a', state: 'shown', card: { type: 'files', items: ITEMS } }, none.ctx).el.querySelector('.ask-filescard-panel'), null);
 });
 
-// ── chat file cards open in a tab (issue 1064 Overview §3.7): kind × setting, main click and small icon ───────────────
 const MD = { attId: 'att_0000000m', name: 'plan.md', kind: 'markdown', mime: 'text/markdown', bytes: 50 };
 function matrix(on) {
   const panel = [];

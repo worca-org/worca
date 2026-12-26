@@ -4,14 +4,10 @@ import { validateGraph, formatIssue, shellWarningIssue, CANVAS_WARNING_CODES } f
 import { portsFnFor } from '../src/shared/graph/ports.mjs';
 import { loadBudget } from './helpers/load-budget.mjs';
 
-// Inline fixture registry (the REAL sidecars arrive in test/helpers/graph-ports.mjs
-// at Task 10 Step 4 and are exercised by the seed drift guard, Task 13).
 const REG = {
   planner: { key: 'planner', inputs: [{ id: 'task', type: 'md', required: true },
       { id: 'answers', type: 'json', required: false }, { id: 'revise', type: 'md', required: false, loop: true }],
     outputs: [{ id: 'plan', type: 'md', when: 'always' }] },
-  // `fix` is required AND loop: that combination is what makes V9's loop
-  // exemption (and V11's, and V18's (d)) load-bearing instead of vacuous.
   impl: { key: 'impl', inputs: [{ id: 'fix', type: 'md', required: true, loop: true },
       { id: 'task', type: 'json', required: false, expands: true }, { id: 'plan', type: 'md', required: true }],
     outputs: [{ id: 'done', type: 'void', when: 'always' }] },
@@ -20,7 +16,7 @@ const REG = {
     outputs: [{ id: 'review', type: 'md', when: 'blocking' }, { id: 'pass', type: 'void', when: 'clean' }] },
   clarify: { key: 'clarify', inputs: [{ id: 'task', type: 'md', required: true }],
     outputs: [{ id: 'answers', type: 'json', when: 'always' }] },
-  legacy: { key: 'legacy' },                                     // known but not ported
+  legacy: { key: 'legacy' },
   hidden: { key: 'hidden', placeable: false, inputs: [], outputs: [{ id: 'out', type: 'md', when: 'always' }] },
 };
 const SCRIPTS = {
@@ -50,7 +46,6 @@ const S = (id, key, config = {}) => ({ id, kind: 'script', key, x: 0, y: 0, conf
 const F = (id, kind, config = {}) => ({ id, kind, x: 0, y: 0, config });
 const W = (id, fn, fp, tn, tp, config) => ({ id, from: { node: fn, port: fp }, to: { node: tn, port: tp },
   ...(config ? { config } : {}) });
-// task -> planner -> impl -> reviewer -{blocking}-> impl.fix (a loop), reviewer.pass -> end
 const ok = () => ({
   id: 'wf_t', name: 'T', version: 2, domain: 'coding',
   nodes: [F('n_task', 'task'), A('n_plan', 'planner'), A('n_impl', 'impl'), A('n_rev', 'reviewer'), F('n_end', 'end')],
@@ -79,9 +74,6 @@ test('V1 shape + limits', () => {
 });
 
 test('V1 REJECTS malformed nodes/wires entries instead of silently filtering them', () => {
-  // A non-object entry used to be dropped by buildContext and validate clean, so
-  // the row was written and every consumer that does NOT filter (Ask's
-  // shapeWorkflow, the layout, the thumbnail) crashed on it afterwards.
   const t = { ...ok(), nodes: [null, ...ok().nodes, 7], wires: [...ok().wires, 'junk'] };
   const r = V(t);
   const v1 = r.errors.filter((e) => e.code === 'V1').map((e) => e.message);
@@ -92,15 +84,11 @@ test('V1 REJECTS malformed nodes/wires entries instead of silently filtering the
 });
 
 test('a node with a non-string id is never indexed, so an endpoint-less wire cannot resolve through it', () => {
-  // `nodes:[{}], wires:[{}]` indexed the node under the key `undefined`, so
-  // `nodeById.has(w?.from?.node)` said true and the next dereference threw —
-  // POST /api/workflows answered 500 instead of the validator's 422.
   const bare = V({ version: 2, nodes: [{}], wires: [{}] });
   assert.equal(bare.ok, false);
   assert.ok(bare.errors.some((e) => e.code === 'V2' && /must match/.test(e.message)));
   assert.ok(bare.errors.some((e) => e.code === 'V5' && /starts at unknown node/.test(e.message)));
   assert.ok(bare.errors.some((e) => e.code === 'V5' && /ends at unknown node/.test(e.message)));
-  // Half-wires, both directions (the throws at validate.mjs:87 and :173).
   const noFrom = V({ ...ok(), wires: [...ok().wires, { id: 'w9', to: { node: 'n_impl', port: 'plan' } }] });
   assert.ok(noFrom.errors.some((e) => e.code === 'V5' && /wire 'w9' starts at unknown node/.test(e.message)));
   const noTo = V({ ...ok(), wires: [...ok().wires, { id: 'w9', from: { node: 'n_plan', port: 'plan' } }] });
@@ -142,16 +130,8 @@ test('V5 endpoints and declared ports', () => {
   const msgs = V(b).errors.filter((e) => e.code === 'V5').map((e) => e.message);
   assert.ok(msgs.some((m) => /'n_plan\.nope' is not a declared output/.test(m)));
   assert.ok(msgs.some((m) => /'n_impl\.nope2' is not a declared input/.test(m)));
-  // The port halves run ONLY where the meta RESOLVED: an unknown key is V4's
-  // one error, and re-reporting every wire hanging off it would bury the cause.
-  // (Drop the `metaOf(...)` guards and this goes red with a V5 port message.)
   const gk = ok(); gk.nodes.push(A('n_ghost', 'ghost'));
   gk.wires.push(W('w9', 'n_ghost', 'out', 'n_impl', 'await'));
-  // INBOUND wire into the unknown-key node too: exercises V5's `metaOf(toId) &&` guard
-  // on its own (without it, dropping only the toId half of the guard survives).
-  // `n_task` — the fixture's ONE task node (fan-out from `task` is legal). A typo
-  // here (the v2 text said `n_ts`) is a real V5 `starts at unknown node` error and
-  // turns this assertion red on a CORRECT validator.
   gk.wires.push({ id: 'w_ghost_in', from: { node: 'n_task', port: 'task' }, to: { node: 'n_ghost', port: 'nope' } });
   assert.deepEqual(V(gk).errors.filter((e) => e.code === 'V5'), [],
     'an unknown key yields V4 only, never a V5 port message');
@@ -174,9 +154,6 @@ test('V7 every input takes at most ONE wire — agent, await, inK and end.result
   assert.ok(V(g).errors.some((e) => e.code === 'V7' && /n_impl\.await/.test(e.message)));
   const s = ok(); s.wires.push(W('w9', 'n_plan', 'plan', 'n_end', 'result'));
   assert.ok(V(s).errors.some((e) => e.code === 'V7' && /n_end\.result/.test(e.message)));
-  // Counted over ALL wires, with NO dependency on meta resolution: stacking two
-  // wires on an input is wrong even when the key is unknown. (Restrict the rule
-  // to `liveWires` and this goes red — neither wire resolves a port.)
   const gh = ok(); gh.nodes.push(A('n_ghost', 'ghost'));
   gh.wires.push(W('w9', 'n_plan', 'plan', 'n_ghost', 'in'), W('w10', 'n_rev', 'pass', 'n_ghost', 'in'));
   assert.ok(V(gh).errors.some((e) => e.code === 'V7' && /n_ghost\.in/.test(e.message)),
@@ -190,8 +167,6 @@ test('V8 per-wire types, any inputs, and the or valve resolution', () => {
     /^wire 'w8' type mismatch: json -> md \(n_cl\.answers -> n_impl\.plan\)$/);
   const anyOk = ok(); anyOk.wires.push(W('w7', 'n_plan', 'plan', 'n_impl', 'await'));
   assert.equal(V(anyOk).errors.filter((e) => e.code === 'V8').length, 0, 'an any input accepts md');
-  // or.out resolves to md from its inbound review wire, so or.out -> impl.fix is legal
-  // and or.out -> a json input is not.
   const o = ok();
   o.nodes.push(F('n_or', 'or', { arity: 2 }), A('n_cl', 'clarify'));
   o.wires = [...o.wires.filter((w) => w.id !== 'w5'),
@@ -206,14 +181,9 @@ test('V8 per-wire types, any inputs, and the or valve resolution', () => {
 test('V9 required non-loop AGENT inputs must be wired; loop inputs and flow cards exempt', () => {
   const t = ok(); t.wires = t.wires.filter((w) => w.id !== 'w2');
   assert.match(V(t).errors.find((e) => e.code === 'V9').message, /^required input 'n_impl\.plan' is unwired$/);
-  // `impl.fix` is required AND loop — unwire it and V9 must stay silent (the
-  // valve is optional by construction). Delete the loop exemption -> red.
   const noValve = ok(); noValve.wires = noValve.wires.filter((w) => w.id !== 'w5');
   assert.equal(V(noValve).errors.filter((e) => e.code === 'V9').length, 0,
     'a REQUIRED loop input that is unwired never reports');
-  // Flow cards are V12/V21's, never V9's, even though P1 marks `inK` and
-  // `result` required:true — drop the `n.kind !== 'agent'` guard and the
-  // unwired `in2` below reports TWICE.
   const card = ok(); card.nodes.push(F('n_and', 'and', { arity: 2 }));
   card.wires.push(W('w7', 'n_plan', 'plan', 'n_and', 'in1'), W('w8', 'n_and', 'out', 'n_impl', 'await'));
   assert.deepEqual(V(card).errors.filter((e) => e.code === 'V9'), [], 'V9 is the agent-input rule');
@@ -224,14 +194,12 @@ test('V9 required non-loop AGENT inputs must be wired; loop inputs and flow card
 test('V10 a cycle needs a blocking-source edge', () => {
   const t = ok();
   t.wires = t.wires.map((w) => (w.id === 'w5'
-    ? W('w5', 'n_rev', 'pass', 'n_impl', 'fix') : w));       // clean source: no loop wire left
+    ? W('w5', 'n_rev', 'pass', 'n_impl', 'fix') : w));
   assert.match(V(t).errors.find((e) => e.code === 'V10').message,
     /^cycle without a blocking-source edge: n_impl, n_rev \(wires w4, w5\)$/);
 });
 
 test('V10 every cycle must cross a loop wire, not just its component (2.4)', () => {
-  // review.review -> OR -> impl.fix is budgeted; review.pass -> note -> OR is not: the clean path
-  // impl -> review -> note -> OR -> impl is a second cycle with no budget at all.
   const t = ok();
   t.nodes.push(A('n_note', 'planner'), F('n_or', 'or', { arity: 2 }));
   t.wires = t.wires.filter((w) => w.id !== 'w5' && w.id !== 'w6').concat([
@@ -247,17 +215,20 @@ test('V10 every cycle must cross a loop wire, not just its component (2.4)', () 
   assert.deepEqual(V(ok()).errors.filter((e) => e.code === 'V10'), [], 'one budgeted loop is fine');
 });
 
+test('V10 a node wired to itself is a cycle: with an output that always comes it is refused', () => {
+  const t = ok();
+  t.wires.push(W('w7', 'n_plan', 'plan', 'n_plan', 'revise'));
+  assert.deepEqual(V(t).errors.filter((e) => e.code === 'V10').map((e) => e.message),
+    ['cycle without a blocking-source edge: n_plan (wires w7)']);
+});
+
 test('V11 deadlock freedom', () => {
-  // planner.task and reviewer.plan each fed from INSIDE the cycle => nothing can start.
   const t = ok();
   t.wires = [W('w1', 'n_task', 'task', 'n_impl', 'plan'), W('w2', 'n_plan', 'plan', 'n_rev', 'plan'),
     W('w3', 'n_rev', 'review', 'n_plan', 'task', { maxCycles: 3 }), W('w4', 'n_rev', 'pass', 'n_end', 'result')];
   assert.match(V(t).errors.find((e) => e.code === 'V11').message,
     /^deadlock: no node in cycle n_plan, n_rev can start; every member's required inputs come from inside the cycle$/);
   assert.equal(V(ok()).errors.filter((e) => e.code === 'V11').length, 0);
-  // A member whose meta did NOT resolve is assumed startable — V4 already names
-  // it, and piling a deadlock on top would bury the real cause. (Flip the
-  // `if (!metaOf(id)) return true` branch to `false` and this goes red.)
   const uc = ok(); uc.nodes.push(A('n_x', 'ghost'));
   uc.wires = [...uc.wires.filter((w) => w.id !== 'w1'),
     W('w1', 'n_task', 'task', 'n_impl', 'await'),
@@ -269,8 +240,6 @@ test('V11 deadlock freedom', () => {
 test('V12 arity bounds, unwired inK and or homogeneity', () => {
   const a = ok(); a.nodes.push(F('n_and', 'and', { arity: 1 }));
   assert.match(V(a).errors.find((e) => e.code === 'V12').message, /needs an integer arity/);
-  // The UPPER bound matters too: gatePorts clamps to MAX_PORTS_PER_SIDE, so an
-  // unbounded rule would store `arity: 99` and render only in1..in8.
   const big = ok(); big.nodes.push(F('n_and', 'and', { arity: 99 }));
   assert.match(V(big).errors.find((e) => e.code === 'V12').message,
     /^and node 'n_and' needs an integer arity between 2 and 8 \(got 99\)$/);
@@ -278,7 +247,7 @@ test('V12 arity bounds, unwired inK and or homogeneity', () => {
   u.wires.push(W('w7', 'n_plan', 'plan', 'n_and', 'in1'), W('w8', 'n_and', 'out', 'n_impl', 'await'));
   assert.match(V(u).errors.find((e) => e.code === 'V12').message,
     /^and node 'n_and' has unwired input 'in2'; every inK must be wired$/);
-  const d = ok(); d.nodes.push(F('n_or', 'or'));               // no explicit arity => 2, legal
+  const d = ok(); d.nodes.push(F('n_or', 'or'));
   assert.equal(V(d).errors.filter((e) => e.code === 'V12' && /arity/.test(e.message)).length, 0);
 });
 
@@ -310,9 +279,6 @@ test('V15 unreachable node warns', () => {
   const o = ok(); o.nodes.push(A('n_orphan', 'clarify'));
   o.wires.push(W('w7', 'n_orphan', 'answers', 'n_plan', 'answers'));
   assert.match(V(o).warnings.find((w) => w.code === 'V15').message, /^node 'n_orphan' is unreachable from any entry$/);
-  // Entries are nodes whose meta RESOLVED and that declare zero inputs. An
-  // unknown key reports zero (unresolvable) inputs, so without the metaOf guard
-  // it would promote itself to an entry and stop warning.
   const ux = ok(); ux.nodes.push(A('n_x', 'ghost'), A('n_far', 'clarify'));
   ux.wires.push(W('w7', 'n_x', 'out', 'n_far', 'task'));
   assert.deepEqual(V(ux).warnings.filter((w) => w.code === 'V15').map((w) => w.nodeId).sort(),
@@ -341,31 +307,20 @@ test('V17 unknown config keys warn per kind and are preserved', () => {
 });
 
 test('V18 pair count and its four exemptions', () => {
-  const t = ok();                                             // impl: plan (always md) + task json unwired
+  const t = ok();
   t.nodes.push(A('n_cl', 'clarify'));
   t.wires.push(W('w7', 'n_task', 'task', 'n_cl', 'task'), W('w8', 'n_cl', 'answers', 'n_impl', 'task'));
   assert.match(V(t).warnings.find((w) => w.code === 'V18').message,
     /^agent node 'n_impl' has 2 always-sourced payload inputs without awaitAll; it may double-fire on re-runs \(enable Await-all or insert an AND card\)$/);
   const off = { ...t, nodes: t.nodes.map((n) => (n.id === 'n_impl' ? A('n_impl', 'impl', { awaitAll: true }) : n)) };
   assert.equal(V(off).warnings.filter((w) => w.code === 'V18').length, 0);
-  // (a) task-sourced, (b) void, (c) await, (d) loop are all exempt: the base graph
-  // wires plan+done into the reviewer and plan+fix into the implementer and stays clean.
   assert.equal(V(ok()).warnings.filter((w) => w.code === 'V18').length, 0);
-  // (a) a TASK-sourced payload never double-fires — the task card fires once by
-  // construction. n_two has TWO always-sourced payload inputs, one of them from
-  // the task node; delete the exemption and it counts 2 and warns.
   const ts = ok(); ts.nodes.push(A('n_two', 'impl'), A('n_cl2', 'clarify'));
   ts.wires.push(W('w7', 'n_task', 'task', 'n_cl2', 'task'), W('w8', 'n_cl2', 'answers', 'n_two', 'task'),
     W('w9', 'n_task', 'task', 'n_two', 'plan'));
   assert.deepEqual(V(ts).warnings.filter((w) => w.code === 'V18'), [], 'a task source is exempt (a)');
-  // (c) the synthesized await is payload-less AND `any`-typed, so (b) misses it.
-  // plan + await both come from n_plan (always): with the AWAIT_PORT_ID skip
-  // removed n_impl counts 2 and warns.
   const aw = ok(); aw.wires.push(W('w7', 'n_plan', 'plan', 'n_impl', 'await'));
   assert.deepEqual(V(aw).warnings.filter((w) => w.code === 'V18'), [], 'the await gate is exempt (c)');
-  // (d) a wired LOOP input is exempt even when its source is `always` — that is
-  // exactly `or.out -> impl.fix`, and without (d) every double-loop seed would
-  // warn forever.
   const lp = ok(); lp.nodes.push(F('n_or', 'or', { arity: 2 }), A('n_r2', 'reviewer'));
   lp.wires = [...lp.wires.filter((w) => w.id !== 'w5'),
     W('w5', 'n_rev', 'review', 'n_or', 'in1', { maxCycles: 3 }),
@@ -385,14 +340,9 @@ test('V19 blocking receivers, with the OR/AND/End/await exemptions', () => {
     W('w9', 'n_or', 'out', 'n_impl', 'fix'), W('w10', 'n_r2', 'pass', 'n_impl', 'await')];
   assert.deepEqual(V(o).warnings.filter((w) => w.code === 'V19'), []);
   assert.deepEqual(V(o).errors, [], JSON.stringify(V(o).errors));
-  // End's `result` is a flow-control sink: a blocking output wired straight into
-  // it is the "stop here on a rejection" shape, not a mis-wire. Delete the
-  // `end`/`result` exemption and this goes red.
   const er = ok();
   er.wires = er.wires.map((w) => (w.id === 'w6' ? W('w6', 'n_rev', 'review', 'n_end', 'result') : w));
   assert.deepEqual(V(er).warnings.filter((w) => w.code === 'V19'), [], "End's result is exempt");
-  // So is an agent's synthesized `await` gate — the canonical "hold until the
-  // reviewer rejected" barrier. Delete that exemption and this goes red.
   const ag = ok(); ag.wires.push(W('w7', 'n_rev', 'review', 'n_impl', 'await'));
   assert.deepEqual(V(ag).warnings.filter((w) => w.code === 'V19'), [], "an agent's await gate is exempt");
 });
@@ -420,11 +370,6 @@ test('formatIssue names the offending node or wire', () => {
   assert.equal(formatIssue(null), '?: ');
 });
 
-// MAJ-2: buildContext (port resolution + classifyLoops -> condensationTopo,
-// O(n^2)) used to run on the RAW input and the ceilings were only consulted
-// afterwards inside V1, so an oversized POST blocked the event loop for seconds
-// and then answered with an N+3-entry error array. The ceilings now short-circuit
-// BEFORE any context is built, and the issue list is capped at that one V1.
 test('MAJ-2: an over-limit graph short-circuits to a single V1 error', () => {
   const over = { ...ok(), nodes: [...ok().nodes, ...Array.from({ length: 3 }, (_, i) => A(`x${i}`, 'clarify'))] };
   const r = V(over, { limits: { maxNodes: 4, maxWires: 99 } });
@@ -442,6 +387,13 @@ test('MAJ-2: an over-limit graph short-circuits to a single V1 error', () => {
   assert.deepEqual(rw.warnings, []);
 });
 
+test('a graph over the limit is refused before the ports of any node are looked up', () => {
+  let asked = 0;
+  const r = validateGraph(ok(), (node) => { asked += 1; return portsFn(node); }, { limits: { maxNodes: 4 } });
+  assert.deepEqual(codes(r.errors), ['V1']);
+  assert.equal(asked, 0);
+});
+
 test('MAJ-2: the issue list stays O(1) no matter how big the input is', () => {
   const nodes = Array.from({ length: 500 }, (_, i) => A(`x${i}`, 'clarify'));
   const r = V({ ...ok(), nodes }, { limits: { maxNodes: 80, maxWires: 200 } });
@@ -454,10 +406,7 @@ test('MAJ-2: the issue list stays O(1) no matter how big the input is', () => {
 });
 
 test('MAJ-2: a graph exactly AT the ceilings still runs the whole rule table', () => {
-  // 5 nodes / 6 wires — the ceilings are met, not exceeded, so nothing is skipped.
   assert.equal(V(ok(), { limits: { maxNodes: 5, maxWires: 6 } }).ok, true);
-  // ...and the other rules still fire on a same-size graph that is illegal for a
-  // NON-limit reason: a dangling wire endpoint is V5, which only the full pass finds.
   const dangling = { ...ok(), wires: [...ok().wires.slice(0, 5), W('w6', 'n_rev', 'pass', 'n_missing', 'result')] };
   const r = V(dangling, { limits: { maxNodes: 5, maxWires: 6 } });
   assert.equal(r.ok, false);
@@ -465,10 +414,6 @@ test('MAJ-2: a graph exactly AT the ceilings still runs the whole rule table', (
   assert.ok(r.errors.length > 1, `the full table ran: ${JSON.stringify(codes(r.errors))}`);
 });
 
-/** task -> planner -> impl -> runTests(script) -{blocking}-> impl.fix; runTests.pass -> reviewer.done; reviewer.pass -> end.
- *  BOTH of ok()'s wires the script replaces go: w4 (impl.done -> rev.done) AND w5 (rev.review -> impl.fix). Keeping w5
- *  would stack two wires on `n_impl.fix` — V7, "every input accepts at most one" (v2 R2). rev.review stays unwired,
- *  which no rule objects to; impl.fix is fed by the script's blocking arm alone. */
 const gate = (scriptConfig = { params: { cmd: 'npm test' } }) => {
   const t = ok();
   t.nodes.push(S('n_tests', 'runTests', scriptConfig));
@@ -500,7 +445,7 @@ test('V4 for scripts: unknown key, config ports missing (incomplete) vs invalid,
 });
 
 test('V9/V16/V18/V19 treat a script like any keyed card', () => {
-  const t = gate(); t.wires = t.wires.filter((w) => w.id !== 'w8');       // required plan input unwired
+  const t = gate(); t.wires = t.wires.filter((w) => w.id !== 'w8');
   const v9 = V(t).errors.find((e) => e.code === 'V9');
   assert.equal(v9.message, "required input 'n_tests.plan' is unwired");
   assert.equal(v9.incomplete, true);
@@ -509,16 +454,11 @@ test('V9/V16/V18/V19 treat a script like any keyed card', () => {
   assert.equal(V(a).warnings.filter((w) => w.code === 'V16').length, 0, 'two wired non-loop inputs: awaitAll is not a no-op');
   const single = gate({ params: { cmd: 'x' }, awaitAll: true }); single.wires = single.wires.filter((w) => w.id !== 'w8');
   assert.ok(V(single).warnings.some((w) => w.code === 'V16' && /node 'n_tests' sets awaitAll/.test(w.message)));
-  // V19: a blocking output into a script's await is a flow-control sink, exempt. The target must sit OUTSIDE every
-  // cycle — inside one the wire is a loop wire and V19's loop-input exemption returns before the KEYED_KINDS line
-  // runs (v2 R2: v1's version passed with or without the change). n_audit is a second script card fed by the planner
-  // with nothing wired out of it, so `n_rev.review -> n_audit.await` closes no cycle.
   const aw = gate();
   aw.nodes.push(S('n_audit', 'runTests', { params: { cmd: 'npm audit' } }));
   aw.wires.push(W('w11', 'n_plan', 'plan', 'n_audit', 'plan'), W('w12', 'n_rev', 'review', 'n_audit', 'await'));
   assert.deepEqual(V(aw).errors, [], JSON.stringify(V(aw).errors));
   assert.equal(V(aw).warnings.filter((w) => w.code === 'V19').length, 0, 'await on a script is exempt like await on an agent');
-  // The control: the same blocking output into the script's PAYLOAD input still warns.
   const pay = gate();
   pay.nodes.push(S('n_audit', 'runTests', { params: { cmd: 'npm audit' } }));
   pay.wires.push(W('w12', 'n_rev', 'review', 'n_audit', 'plan'));
@@ -573,7 +513,6 @@ test('V17/V22: paramsPort is a known key, legal only where a wire has something 
   const own = portsFnFor(REG, { ...SCRIPTS, runTests: { ...SCRIPTS.runTests, inputs: [...SCRIPTS.runTests.inputs, { id: 'params', type: 'json', required: false }] } });
   assert.deepEqual(v22(on, own), ["script node 'n_tests' enables paramsPort but script \"runTests\" already declares an input named 'params'"]);
 
-  // A json producer wired into the port: legal with the toggle, a dangling endpoint without it.
   const wired = (config) => { const t = gate(config); t.nodes.push(A('n_cl', 'clarify'));
     t.wires.push(W('w20', 'n_task', 'task', 'n_cl', 'task'), W('w21', 'n_cl', 'answers', 'n_tests', 'params')); return t; };
   assert.deepEqual(V(wired({ params: { cmd: 'x' }, paramsPort: true })).errors.filter((e) => e.wireId === 'w21'), []);
@@ -582,7 +521,6 @@ test('V17/V22: paramsPort is a known key, legal only where a wire has something 
   mdWire.wires.push(W('w22', 'n_plan', 'plan', 'n_tests', 'params'));
   assert.ok(V(mdWire).errors.some((e) => e.wireId === 'w22'), 'an md output cannot drive the json params port');
 
-  // Required params: a wirable one may arrive on the wire; a command never can.
   const req = portsFnFor(REG, { ...SCRIPTS, runTests: { ...SCRIPTS.runTests,
     params: [{ id: 'passAt', type: 'number', required: true }, { id: 'cmd', type: 'command', required: true }] } });
   assert.deepEqual(v22(gate({ params: { cmd: 'x' }, paramsPort: true }), req), ["script node 'n_tests' is missing required param 'passAt'"], 'toggle on but nothing wired: still missing');
@@ -617,7 +555,6 @@ test('V23 engine safety config: timeLimitMinutes / idleLimitMinutes (E4) and ver
       assert.match(errs[0].message, new RegExp(`node 'n_plan' config\\.${k}`));
       assert.equal(errs[0].nodeId, 'n_plan');
     }
-    // No maximum (decision d-1): 1441 and more are accepted.
     for (const good of [0.5, 30, 1440, 1441, 100000]) assert.deepEqual(v23(withPlan({ [k]: good })), [], `${k} ${good}`);
   }
   assert.equal(v23(withPlan({ verdictOptional: 'yes' })).length, 1);
@@ -693,7 +630,6 @@ test('V33 shell warnings: one warning per script node, counted across its comman
 });
 
 test('V33 lints a command text once per validation, however many nodes share it', () => {
-  // A large default copied onto many cards: one lint pass, not one per card (review of #1471).
   const BIG = 'if [ -f x ]; then\n  echo "hi $(date)"\nfi\n'.repeat(10000) + 'fi\n';
   const t = ok();
   for (let i = 0; i < 60; i += 1) t.nodes.push(S(`n_sh${i}`, 'shellLike', { params: { command: BIG } }));

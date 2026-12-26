@@ -1,5 +1,3 @@
-// test/requirements-attach-target-change.test.mjs — New run's project choice as one guarded change: Cancel leaves the target,
-// the select and the features untouched; Remove applies the change and drops the features.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createProjectChange } from '../ui/public/requirements-attach/target-change.mjs';
@@ -33,7 +31,7 @@ test('Cancel from the Workspace target changes nothing: not the target, not the 
 
 test('Cancel restores the last APPLIED project, whatever the select shows', async () => {
   const { page, store, change } = rig({ applied: '/p/one', answer: 'cancel' });
-  page.select = '/p/zzz';   // code set the select without applying it
+  page.select = '/p/zzz';
   assert.equal(await change('/p/two'), 'cancelled');
   assert.equal(page.select, '/p/one');
   assert.equal(store.get().items.length, 1);

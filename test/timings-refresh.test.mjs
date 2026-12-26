@@ -1,6 +1,3 @@
-// tools/timings-refresh.mjs and .github/workflows/refresh-test-timings.yml: the weekly "Refresh test timings" run. It
-// picks the newest green dev push run that has every timing artifact, merges it, and opens or updates one PR with a
-// GitHub App token. No test here reaches the network or a real repository: `gh` and `git` are stubs on PATH.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -17,7 +14,6 @@ const TOOL = join(ROOT, 'tools', 'timings-refresh.mjs');
 const WORKFLOW = '.github/workflows/refresh-test-timings.yml';
 const rmOpts = { recursive: true, force: true, maxRetries: 10, retryDelay: 50 };
 const posix = { skip: process.platform === 'win32' && 'the stub gh and git are POSIX shell scripts' };
-// Imported per test, so a missing module fails each case on its own instead of the whole file.
 const T = () => import('../tools/timings-refresh.mjs');
 
 const MESSAGE = 'Refresh test timings needs the GitHub App secrets: see the CI gate admin checklist step 2';
@@ -38,7 +34,6 @@ const ghRun = (id, extra = {}) => ({
 const artifacts = ({ without = [], expired = [] } = {}) => [...ARTIFACTS.filter((n) => !without.includes(n)), 'test-failures-1-fast-24-1']
   .map((name) => ({ name, expired: expired.includes(name) }));
 const job = (name, end, extra = {}) => ({ name, conclusion: 'success', started_at: '2026-11-20T10:00:00Z', completed_at: end, ...extra });
-// Node 24's eight shards end 95 s apart; the other Node legs and the slow tier end far outside that.
 const shardJobs = (lastEnd = '2026-11-20T10:07:35Z') => [
   job('fast tests (Node 24, 1/8)', '2026-11-20T10:06:00Z'),
   job('fast tests (Node 24, 2/8)', lastEnd),
@@ -52,8 +47,6 @@ const shardJobs = (lastEnd = '2026-11-20T10:07:35Z') => [
   job('fast tests (Node 26, 1/8)', '2026-11-20T10:30:00Z'),
   job('slow tests (1/2)', '2026-11-20T10:40:00Z'),
 ];
-
-// ── stub gh / git / node ────────────────────────────────────────────────────────────────────
 
 const STUB = `
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
@@ -104,7 +97,6 @@ if (tool === 'gh') {
 }
 `;
 
-/** A temp folder with stub `gh` and `git` (and, when asked, `node`) first on PATH; every call is logged. */
 function withStubs(config, fn, { node = false } = {}) {
   const dir = tmpDir('worca-cc-timings-refresh-');
   try {
@@ -120,7 +112,7 @@ function withStubs(config, fn, { node = false } = {}) {
     writeFileSync(join(dir, 'log'), '');
     const env = {
       PATH: bin + delimiter + process.env.PATH, HOME: dir, STUB_CONFIG: join(dir, 'config.json'), STUB_LOG: join(dir, 'log'),
-      GIT_DIR: join(dir, 'no-repo'), // even a git that slipped past the stub finds no repository to push from
+      GIT_DIR: join(dir, 'no-repo'),
       GITHUB_OUTPUT: join(dir, 'output'), GITHUB_ENV: join(dir, 'env'), RUNNER_TEMP: dir, GITHUB_REPOSITORY: 'o/r',
     };
     writeFileSync(env.GITHUB_OUTPUT, '');
@@ -134,8 +126,6 @@ function withStubs(config, fn, { node = false } = {}) {
 
 const cli = (args, env = { PATH: process.env.PATH }, cwd = ROOT) =>
   spawnSync(process.execPath, [TOOL, ...args], { cwd, encoding: 'utf8', timeout: 60_000, env });
-
-// ── checkSecrets ────────────────────────────────────────────────────────────────────────────
 
 test('checkSecrets: both set returns ok; one empty or whitespace returns ok false, names it, and the message starts with SECRETS_MESSAGE', async () => {
   const { checkSecrets, SECRETS_MESSAGE } = await T();
@@ -168,8 +158,6 @@ test('check-secrets CLI with both secrets exits 0; an unknown subcommand exits 2
   const bad = cli(['frobnicate']);
   assert.equal(bad.status, 2, bad.stdout + bad.stderr);
 });
-
-// ── the source run ──────────────────────────────────────────────────────────────────────────
 
 test('expectedTimingArtifacts on the real ci.yml returns the 10 names fast-1..8, slow-1..2', async () => {
   const { expectedTimingArtifacts } = await T();
@@ -257,7 +245,6 @@ test('pick with no refresh PR merged yet writes postMerge null', posix, () => wi
   }));
 
 test('pick finds the post-merge run beyond the 30 runs it picks the source from: the oldest green dev push run since the merge', posix, () => {
-  // 40 green runs a day apart, newest first; the refresh merged before the 35th newest.
   const runs = Array.from({ length: 40 }, (_, i) => ghRun(1000 - i, { createdAt: new Date(Date.parse('2026-11-26T10:00:00Z') - i * 86_400_000).toISOString() }));
   return withStubs({ runs, artifacts: { 1000: artifacts() }, merged: [{ mergedAt: runs[34].createdAt }], jobs: { 966: shardJobs() } }, ({ dir, env }) => {
     const r = cli(['pick', '--dir', join(dir, 'timings', 'artifacts')], env);
@@ -297,8 +284,6 @@ test('pick exits 2 on a gh error', posix, () => withStubs({ ghDown: true }, ({ d
   assert.ok(calls('gh').length > 0);
 }));
 
-// ── the PR body ─────────────────────────────────────────────────────────────────────────────
-
 test('postMergeRun returns the oldest green dev push run created at or after mergedAt, and null for a null mergedAt', async () => {
   const { postMergeRun } = await T();
   const at = (d) => `2026-11-${d}T10:00:00Z`;
@@ -334,7 +319,6 @@ test('pushFailureMessage names the Workflows cause only for stderr with "refusin
     const message = pushFailureMessage(stderr);
     assert.ok(message.includes(stderr), message);
     assert.ok(message.includes(HINT), message);
-    // git's own text names `workflows` permission, so look at what the tool added to it.
     assert.equal(/Workflows permission/.test(message.replace(stderr, '')), workflows, message);
   }
 });
@@ -346,7 +330,6 @@ test('prBody lists the run link, the counts, the untimed count and the post-merg
   const diff = { added: 763, removed: 29, retimed: 41 };
   const after = ghRun(555);
   const body = (postMerge) => prBody({ run: source, diff, untimed: 17, postMerge });
-  // The last shard ends `s` seconds after the first (10:06:00).
   const spread = (s) => shardSpread(shardJobs(new Date(Date.parse('2026-11-20T10:06:00Z') + s * 1000).toISOString()), 4);
 
   const within = body({ run: after, spread: spread(95) });
@@ -379,7 +362,7 @@ test('body writes the PR body with the source run link and the count of fast and
   const dir = tmpDir('worca-cc-timings-body-');
   try {
     const tier = [...tierFiles(ROOT, 'fast').files, ...tierFiles(ROOT, 'slow').files];
-    const after = Object.fromEntries(tier.slice(3).map((f) => [f, 1])); // three tier files stay untimed
+    const after = Object.fromEntries(tier.slice(3).map((f) => [f, 1]));
     const f = (n) => join(dir, n);
     writeFileSync(f('source.json'), JSON.stringify({ id: 700, url: url(700), headSha: ghRun(700).headSha, postMerge: null }));
     writeFileSync(f('before.json'), '{}');
@@ -392,8 +375,6 @@ test('body writes the PR body with the source run link and the count of fast and
     assert.ok(text.includes('no refresh PR merged yet'), text);
   } finally { rmSync(dir, rmOpts); }
 });
-
-// ── push ────────────────────────────────────────────────────────────────────────────────────
 
 const PUSH = ['push', '--force', 'origin', 'HEAD:refs/heads/timings-refresh'];
 
@@ -443,8 +424,6 @@ test('a refusal with no open same-repo PR deletes and re-pushes without closing 
   });
 });
 
-// ── the workflow ────────────────────────────────────────────────────────────────────────────
-
 const wf = () => readYaml(WORKFLOW);
 const steps = () => wf().jobs.refresh.steps;
 const runOf = (s) => String(s.run || '');
@@ -459,7 +438,6 @@ const tokenStep = () => {
   return s;
 };
 
-/** Run one step's script the way the runner does (bash -e), against the stubs, with ${{ }} expressions filled in. */
 function runStep(step, { env, cwd, secrets = '' }) {
   const fill = (v) => String(v).replace(/\$\{\{\s*(.*?)\s*\}\}/g, (_, e) => {
     if (e.startsWith('secrets.')) return secrets;
@@ -475,7 +453,6 @@ function runStep(step, { env, cwd, secrets = '' }) {
 
 const COMMIT = /\bgit\b.*\scommit\s/;
 
-/** A working folder as the job has it before its write steps: the merged timings and the picked run. */
 function jobFolder(dir) {
   for (const d of ['test', '.test-timings']) mkdirSync(join(dir, d), { recursive: true });
   for (const f of [join(dir, 'test', 'timings.json'), join(dir, 'before.json')]) writeFileSync(f, '{}\n');
@@ -609,7 +586,6 @@ test('workflow: the commit holds test/timings.json only and names its source run
   });
 });
 
-/** The PR step's `gh pr create|edit` calls with the given open PR (`node tools/… body` is stubbed out). */
 function prCalls(openPr, openPrs) {
   const step = stepWith('gh pr create');
   assert.ok(runOf(step).includes('gh pr edit'), 'one step edits or creates');
@@ -640,7 +616,6 @@ test('workflow: a git error from git diff --quiet fails the step instead of read
     assert.doesNotMatch(readFileSync(env.GITHUB_OUTPUT, 'utf8'), /changed=/);
   }));
 
-// R-ops-3's example: each week the open "Refresh test timings" PR gets a new commit with the new timings.
 test('each week the open "Refresh test timings" PR is updated in place: a push to its one branch and an edit, never a second PR', posix, () => {
   assert.match(wf().on.schedule[0].cron, /^\d+ \d+ \* \* [0-6]$/, 'weekly');
   withStubs({}, ({ dir, env, calls }) => {
@@ -656,7 +631,6 @@ test('each week the open "Refresh test timings" PR is updated in place: a push t
   assert.ok(args.includes('--body-file'), args.join(' '));
 });
 
-// R-ops-6's example: the refresh PR opened at 03:00 gets all three required checks with nobody pushing to it.
 test('the PR the 03:00 run opens starts all three required checks by itself: opened with the App token into dev, where each gating workflow runs on every pull request', posix, () => {
   assert.match(wf().on.schedule[0].cron, /^0 3 /);
   const made = prCalls(undefined);

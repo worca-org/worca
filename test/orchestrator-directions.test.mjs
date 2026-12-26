@@ -1,18 +1,12 @@
-// test/orchestrator-directions.test.mjs
-// Phase 3: deterministic delivery + agent-side consumption. A direction posted
-// before a step is primed onto that step's ctx (phases.directionsPromptBlock),
-// the agent's consumption record is reconciled into a `direction:applied` log
-// line, and the done summary counts the directions nobody claimed.
-// Harness mirrors test/orchestrator-questions.test.mjs (a real saved v2 graph,
-// the real scheduler, one injected `producer`).
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile } from 'node:fs/promises';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
-import { createOrchestrator } from '../src/core/orchestrator.mjs';
+import { createOrchestrator, GraphOrchestrator } from '../src/core/orchestrator.mjs';
 import { writeGraphWorkflow } from '../src/core/workflows.mjs';
-import { appendConsumption, appendDirection } from '../src/core/directions.mjs';
+import { appendConsumption, appendDirection, readDirections } from '../src/core/directions.mjs';
+import { outsOf } from './helpers/orchestrator-runners.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -32,13 +26,6 @@ after(async () => {
   await rm(sandboxHome, { recursive: true, force: true });
 });
 
-function outsOf(ctx) {
-  const o = {};
-  for (const p of ctx.ports.outputs || []) o[p.id] = { path: ctx.outputs?.[p.id]?.path ?? null, type: p.type };
-  return o;
-}
-
-/** task -> planner -> implementer -> End (two producer agents in a line). */
 const G = {
   id: 'wf_dir_line', name: 'Directions line', domain: 'coding',
   nodes: [
@@ -67,7 +54,7 @@ test('a direction posted before a step is in that step\'s prompt; consumption is
     if (ctx.nodeId === 'n_a') posted = await orch.direct('cut the roadmap section', 'test');
     if (ctx.nodeId === 'n_b') {
       await appendConsumption(orch.pipeline.dir, { id: posted.id, consumedBy: ctx.executionId || 'x:n_b:1' });
-      late = await orch.direct('make the accent darker', 'test');   // consumed by nobody
+      late = await orch.direct('make the accent darker', 'test');
     }
     return { outputs: outsOf(ctx), verdict: null, summary: 'x' };
   };
@@ -89,11 +76,6 @@ test('a direction posted before a step is in that step\'s prompt; consumption is
   assert.deepEqual(st.directions, { posted: 2, applied: 1, pending: [{ id: late.id, text: 'make the accent darker' }] });
 });
 
-// The inbox summary was computed only on the `done` paths. A direction is
-// deliberately accepted for a PAUSED run (resume replays it) — so a run that is
-// then stopped, errors, or is never resumed left state.directions null, and
-// renderDone, formatRunSummary and the audit line all reported nothing. The one
-// user who needed telling was the one who posted the direction.
 test('a stopped run still reports the directions nobody read', { timeout: 120000 }, async () => {
   const dir = gitDir('dir-stop');
   let orchRef = null;
@@ -113,4 +95,60 @@ test('a stopped run still reports the directions nobody read', { timeout: 120000
   const st = orch.getState();
   assert.ok(st.directions, 'a terminal run always summarises its inbox');
   assert.ok(Array.isArray(st.directions.pending));
+});
+
+test('a direction posted during step one is delivered to step two, once, and logged before it is applied', { timeout: 60000 }, async () => {
+  await writeGraphWorkflow(G);
+  let orch, posted;
+  const producer = async (ctx) => {
+    for (const p of ctx.ports.outputs || []) {
+      const path = ctx.outputs?.[p.id]?.path;
+      if (path && p.type !== 'void') await writeFile(path, `# ${p.id}\n`, 'utf8');
+    }
+    if (ctx.nodeId === 'n_a') {
+      assert.equal(ctx.onDirectionsDelivered, undefined, 'nothing pending: no callback');
+      posted = await orch.direct('cut the roadmap section', 'test');
+    }
+    if (ctx.nodeId === 'n_b') {
+      assert.equal(typeof ctx.onDirectionsDelivered, 'function');
+      ctx.onDirectionsDelivered();
+      ctx.onDirectionsDelivered();
+      await appendConsumption(orch.pipeline.dir, { id: posted.id, consumedBy: ctx.executionId });
+    }
+    return { outputs: outsOf(ctx), verdict: null, summary: 'x' };
+  };
+  orch = createOrchestrator({
+    projectDir: gitDir('dir-deliver'), workflowId: G.id, prompt: 'deck', auto: true,
+    claude: { mock: true }, runners: { producer },
+  });
+  const logs = [];
+  orch.on('log', (e) => { if (e.source === 'directions') logs.push(e.text); });
+  const res = await orch.run();
+  assert.equal(res.status, 'done', res.error);
+
+  const parsed = await readDirections(orch.pipeline.dir);
+  assert.equal(parsed.malformed, 0);
+  const dels = parsed.deliveries.get(posted.id);
+  assert.equal(dels.length, 1);
+  assert.match(dels[0].to, /^x:n_b:/);
+  const at = (re) => logs.findIndex((t) => re.test(t));
+  assert.ok(at(/^direction:posted/) >= 0 && at(/^direction:posted/) < at(/^direction:delivered/));
+  assert.ok(at(/^direction:delivered/) < at(/^direction:applied/));
+  assert.deepEqual(orch.getState().directions, { posted: 1, applied: 1, pending: [] });
+});
+
+test('priming the same execution twice records one delivery per direction, a new execution records its own', async () => {
+  const dir = tmpDir('worca-dir-resume-');
+  const posted = await appendDirection(dir, { text: 'cut the roadmap section', source: 'ui' });
+  const fake = { pipeline: { dir }, _log() {} };
+  const prime = async (executionId) => {
+    const ctx = { executionId, nodeId: 'n_b', ordinal: 1 };
+    await GraphOrchestrator.prototype._primeDirections.call(fake, ctx);
+    await ctx.onDirectionsDelivered();
+  };
+  await prime('x:n_b:1');
+  await prime('x:n_b:1');
+  assert.deepEqual((await readDirections(dir)).deliveries.get(posted.id).map((d) => d.to), ['x:n_b:1']);
+  await prime('x:n_b:2');
+  assert.deepEqual((await readDirections(dir)).deliveries.get(posted.id).map((d) => d.to), ['x:n_b:1', 'x:n_b:2']);
 });

@@ -1,7 +1,3 @@
-// ui/public/project-git.mjs — Use git (a Folder project → Git in place) and Link remote (a Git project without
-// origin): which one a project offers, and the dialog's words. Pure; POST /api/projects/:key/git-init does the work.
-
-/** 'init' for a Folder project, 'link' for a Git project whose loaded sync block has no remote, else null. */
 export function gitActionFor(p, block, loaded) {
   if (!p || !p.key || !p.exists) return null;
   if (p.vcs === 'none') return 'init';
@@ -20,7 +16,6 @@ export const GIT_DIALOG = Object.freeze({
   }),
 });
 
-/** The Projects list's message after a successful Use git / Link remote. */
 export function gitDoneMessage(action, name, remote) {
   if (action === 'link') return `Linked “${name}” to ${remote}.`;
   return remote ? `“${name}” now uses git, linked to ${remote}.` : `“${name}” now uses git.`;

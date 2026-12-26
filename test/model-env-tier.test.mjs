@@ -1,8 +1,3 @@
-// test/model-env-tier.test.mjs
-// #422: an endpoint-routed model env carries Claude Code's internal tier keys
-// (ANTHROPIC_DEFAULT_{HAIKU,SONNET,OPUS,FABLE}_MODEL + ANTHROPIC_SMALL_FAST_MODEL)
-// pointed at the entry's own wire id, so the CLI's session-title / alias /
-// probe calls never fall back to a first-party id the endpoint does not serve.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -107,7 +102,6 @@ test('resolveModelEnv: an endpoint-routed GLOBAL entry carries the tier keys; a 
   await addGlobalModel({ id: 'Routed-Model', env: { ANTHROPIC_BASE_URL: 'https://gw/v1', ANTHROPIC_AUTH_TOKEN: 'tok' } });
   await addGlobalModel({ id: 'unrouted-model', env: { ANTHROPIC_AUTH_TOKEN: 'tok' } });
   await addGlobalModel({ id: 'wire-model', env: { ANTHROPIC_BASE_URL: 'https://gw/v1', ANTHROPIC_MODEL: 'gw-wire', ANTHROPIC_DEFAULT_SONNET_MODEL: 'gw-sonnet' } });
-  // case-insensitive lookup, but the synthesized id is the entry's CANONICAL spelling
   assert.deepEqual(resolveModelEnv('routed-model'), {
     ANTHROPIC_BASE_URL: 'https://gw/v1', ANTHROPIC_AUTH_TOKEN: 'tok', ...allTier('Routed-Model'), ...modesOff(),
   });

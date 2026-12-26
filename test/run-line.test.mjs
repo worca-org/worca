@@ -1,6 +1,3 @@
-// test/run-line.test.mjs — the run page's one-line status bar, as a model (src/shared/run-line.mjs): each step's
-// state and round, the bubble's step, who sent work back to whom, the task cells, the headline, the footer and the
-// sentence a screen reader hears. Cut from the real ledger of run 0d95162d and from hand graphs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { lineSteps, runLine } from '../src/shared/run-line.mjs';
@@ -20,7 +17,6 @@ const deepFreeze = (o) => {
   }
   return o;
 };
-/** Promo video: Promo: explore (1) and Promo: voices (2, a script) side by side, Promo: voice (4) behind voices. */
 const promo = (specs, active) => ({ stepper: shipped('wf_promo_video'), status: 'running', steps: ledger(specs), active });
 
 test('fixtures: the pipeline ledger and its cuts', () => {
@@ -64,7 +60,6 @@ test('lineSteps: label, kind, colour, icon and fans from the manifest alone', ()
     { wireId: 'w8', from: 'n_reviewer', fromPort: 'review', to: 'n_implementer', senders: [3], targets: [2], maxCycles: 3 },
   ]);
 
-  // An expands input with no wire into it does not fan out (wf_default's Implementation).
   const def = lineSteps(shipped('wf_default'));
   assert.equal(def.steps.find((s) => s.id === 'n_impl').fans, false);
 
@@ -84,7 +79,6 @@ test('lineSteps: label, kind, colour, icon and fans from the manifest alone', ()
   assert.deepEqual([h.steps[1].kind, h.steps[1].fam, h.steps[1].label], ['script', 'amber', 'deckPdf']);
   assert.deepEqual(h.spans.map((s) => s.maxCycles), [3, 3, 3], 'no, null or a zero maxCycles reads as the default');
 
-  // An expands input fed by a wire whose far end names no node does not fan out.
   const ghost = nested().stepper;
   ghost.graph.wires.find((w) => w.id === 'w4').from.node = 'n_ghost';
   assert.equal(lineSteps(ghost).steps.find((s) => s.id === 'n_impl').fans, false);
@@ -112,19 +106,16 @@ test('the line has every field, and each step every field', () => {
 
 test('state by the latest run', () => {
   const two = (specs, over = {}) => line({ stepper: chain(2), status: 'running', active: [], steps: ledger(specs), ...over });
-  // An error in an earlier run does not stick (run-decor's statusOf would keep it).
   assert.deepEqual(states(two([{ node: 'n_s1', status: 'error' }, { node: 'n_s1' }, { node: 'n_s2', status: 'start' }],
     { active: act('x:n_s2:1') })), ['done', 'running']);
   assert.deepEqual(states(two([{ node: 'n_s1' }, { node: 'n_s1', status: 'error' }], { status: 'error' })),
     ['failed', 'todo']);
-  // A fanned-out run is one execution: an error in one slice fails the step, whatever the slices after it did.
   const slices = line(at(pipeline(), 'x:n_implementer:1:p1t3', { status: 'error', active: [] }));
   assert.equal(slices.steps[2].state, 'stopped', 'a start row in an ended run');
   const p = pipeline();
   p.steps.find((r) => r.executionId === 'x:n_implementer:1:p1t2').status = 'error';
   assert.equal(line(at(p, 'x:n_implementer:1:p1t3', { row: 'done', status: 'error', active: [] })).steps[2].state, 'failed');
   assert.equal(line(at(p, 'x:n_implementer:2', { row: 'done' })).steps[2].state, 'done', 'the next run is the latest');
-  // Paused and stopped rows; a start row in a paused, an interrupted, an ended and a live run.
   assert.deepEqual(states(two([{ node: 'n_s1', status: 'paused' }, { node: 'n_s2', status: 'stopped' }],
     { status: 'stopped' })), ['paused', 'stopped']);
   assert.deepEqual(states(two([{ node: 'n_s1' }, { node: 'n_s2', status: 'start' }], { status: 'paused' })),
@@ -134,10 +125,8 @@ test('state by the latest run', () => {
   assert.deepEqual(states(two([{ node: 'n_s1' }, { node: 'n_s2', status: 'start' }], { status: 'error' })),
     ['done', 'stopped']);
   assert.deepEqual(states(two([{ node: 'n_s1' }, { node: 'n_s2', status: 'start' }])), ['done', 'running']);
-  // In flight while paused is not running: its rows decide (the composite parent stays listed in `active`).
   assert.equal(line(at(pipeline(), 'x:n_implementer:1:p1t2', { status: 'paused' })).steps[2].state, 'paused');
   assert.deepEqual(states(two([{ node: 'n_s1' }], { status: 'paused', active: act('x:n_s2:1') })), ['done', 'todo']);
-  // A paused slice wins over a stopped one in the same run.
   const mixed = line(at(pipeline(), 'x:n_implementer:1:p1t2', { row: 'stopped', status: 'stopped', active: [] }));
   assert.equal(mixed.steps[2].state, 'stopped');
   const pausedSlice = pipeline();
@@ -150,14 +139,11 @@ test('state by the latest run', () => {
     ['done', 'paused']);
   assert.deepEqual(states(two([{ node: 'n_s1' }, { node: 'n_s2', status: 'start' }], { status: 'stopped' })),
     ['done', 'stopped']);
-  // A finished row still listed in `active` is not in flight, whichever way it finished.
   for (const [row, state] of [['error', 'failed'], ['stopped', 'stopped'], ['paused', 'paused']]) {
     assert.equal(line(at(pipeline(), 'x:n_implementer:2', { row })).steps[2].state, state, row);
   }
-  // No rows: skipped once the run is done, else todo.
   assert.deepEqual(states(two([{ node: 'n_s1' }], { status: 'done' })), ['done', 'skipped']);
   assert.deepEqual(states(two([{ node: 'n_s1' }], { status: 'stopped' })), ['done', 'todo']);
-  // Rounds: the highest ordinal over the step's rows (slices carry their parent's), 0 when never started.
   assert.deepEqual(rounds(line(moment(7))), [2, 1, 3, 3]);
   assert.deepEqual(rounds(line(moment(1))), [1, 0, 0, 0]);
   const cycleOnly = pipeline();
@@ -192,11 +178,9 @@ test('asking', () => {
     pendingQuestion: { kind: 'gate', nodeId: 'n_reviewer', wireId: 'w8' } }));
   assert.equal(gate.cur, 3);
   assert.equal(gate.steps[3].state, 'asking');
-  // An ask naming an OR card: the first step reached walking in, depth-first in wire order (w8 before w9).
   const or = line(at(nested(), 'x:n_or:1', { row: 'done', active: [], pendingQuestion: { kind: 'gate', nodeId: 'n_or' } }));
   assert.equal(or.cur, 4);
   assert.equal(or.steps[4].state, 'asking');
-  // Through a helper card: End is fed by the OR's step only through an AND card.
   const and = chain(2);
   and.graph.nodes.push({ id: 'n_and', kind: 'and', label: 'AND', x: 0, y: 0 });
   and.graph.wires.find((w) => w.to.node === 'n_end').to.node = 'n_and';
@@ -205,7 +189,6 @@ test('asking', () => {
     pendingQuestion: { kind: 'clarify', nodeId: 'n_end' } });
   assert.equal(viaAnd.cur, 1);
   assert.equal(viaAnd.steps[1].state, 'asking');
-  // A helper-card cycle (OR ↔ AND) is walked once, each card once, then on to the step behind it.
   const cyc = chain(2);
   cyc.graph.nodes.push({ id: 'n_or', kind: 'or', label: 'OR', x: 0, y: 200 },
     { id: 'n_and', kind: 'and', label: 'AND', x: 0, y: 300 });
@@ -215,22 +198,18 @@ test('asking', () => {
   const viaCycle = line({ stepper: cyc, status: 'running', steps: ledger([{ node: 'n_s1' }, { node: 'n_s2' }]), active: [],
     pendingQuestion: { kind: 'gate', nodeId: 'n_or' } });
   assert.deepEqual([viaCycle.cur, viaCycle.steps[0].state], [0, 'asking']);
-  // The fix asks a question: the step that sent the work back still waits under the line.
   const fixAsks = line(at(pipeline(), 'x:n_implementer:2', { pendingQuestion: { kind: 'clarify', nodeId: 'n_implementer',
     questions: [{ id: 'q1' }] } }));
   assert.deepEqual([fixAsks.tone, fixAsks.cur, fixAsks.parked], ['asking', 2, [{ j: 3, t: 2, wireId: 'w8' }]]);
-  // No node id (a workflow, recovery or care ask): no asking step.
   const wf = line({ ...moment(1), pendingQuestion: { kind: 'workflow' } });
   assert.equal(wf.tone, 'asking');
   assert.equal(wf.cur, 0);
   assert.equal(wf.steps[0].state, 'running');
-  // A question left on an ended run asks nothing.
   const ended = line({ ...moment(7), pendingQuestion: { kind: 'clarify', nodeId: 'n_reviewer' } });
   assert.equal(ended.tone, 'done');
   assert.equal(ended.steps[3].state, 'done');
 });
 
-// Shaper slice 8 (G11): an answer held for another run's turn is no open question.
 test('held: the asked step reads paused, and the held words are the headline and the sentence', () => {
   const HELD = 'Answered · continues after run 7';
   const run = { ...moment(4), pendingQuestion: { kind: 'gate', nodeId: 'n_reviewer' } };
@@ -243,7 +222,6 @@ test('held: the asked step reads paused, and the held words are the headline and
   assert.equal(held.say, `Step 4 of 4: Review Implementation, ${HELD}`);
   assert.notEqual(held.sayKey, asking.sayKey);
   assert.notEqual(held.sayKey, line(run, { held: 'Answered · continues after Auth setup' }).sayKey, 'the reader\'s wording moves the sentence');
-  // Read only while the run asks; an empty word leaves the line as it was.
   assert.deepEqual(line(moment(3), { held: HELD }), line(moment(3)));
   assert.deepEqual(line(run, { held: '' }), asking);
 });
@@ -254,12 +232,9 @@ test('paused, failed, stopped', () => {
   const both = line({ ...promo([{ node: 'n_setup' }, { node: 'n_explore', status: 'paused' },
     { node: 'n_voices', status: 'paused' }], []), status: 'paused' });
   assert.equal(both.cur, 1, 'the leftmost paused step');
-  // The failed bubble sits on the step of the last error row, not the leftmost failed step.
   const failed = line({ ...promo([{ node: 'n_setup' }, { node: 'n_explore', status: 'error' },
     { node: 'n_voices', status: 'error' }], []), status: 'error' });
   assert.deepEqual([failed.tone, failed.cur], ['failed', 2]);
-  // A step beside the failed one can finish after the error row (the scheduler lets it end): the bubble stays on the
-  // failed step.
   const late = line({ ...promo([{ node: 'n_setup' }, { node: 'n_explore', status: 'error' }, { node: 'n_voices' }], []),
     status: 'error' });
   assert.deepEqual([late.tone, late.cur, late.headline.title], ['failed', 1, 'Failed at Promo: explore']);
@@ -268,15 +243,12 @@ test('paused, failed, stopped', () => {
   const stopped = line({ stepper: chain(3), status: 'stopped', active: [], steps: ledger([{ node: 'n_s1' },
     { node: 'n_s2', status: 'paused' }, { node: 'n_s3', status: 'stopped' }]) });
   assert.deepEqual([stopped.tone, stopped.cur], ['stopped', 1], 'the leftmost stopped or paused step');
-  // An ended run parks nothing: Review Implementation sent the work back, yet nothing waits under the line.
   const ended = line(at(pipeline(), 'x:n_implementer:2', { row: 'stopped', status: 'stopped', active: [] }));
   assert.deepEqual([ended.tone, ended.cur, ended.parked, ended.arrow], ['stopped', 2, [], null]);
   assert.equal(ended.steps[3].waits, false);
-  // A `starting` tone with rows has no bubble.
   const starting = line(moment(3), { model: { state: 'starting', line: 'Starting' } });
   assert.deepEqual([starting.tone, starting.cur, starting.also, starting.full], ['starting', -1, [], false]);
   assert.equal(starting.steps[2].state, 'running');
-  // Between two steps a live run keeps its bubble on the newest row's step.
   const between = line(at(pipeline(), 'x:n_decomposer:1', { row: 'done', active: [] }));
   assert.deepEqual([between.tone, between.cur, between.steps[1].state], ['running', 1, 'done']);
 });
@@ -299,14 +271,12 @@ test('tone and finished', () => {
   const full = line(done({ pr: PR }));
   assert.deepEqual([full.also, full.parked, full.arrow, full.chip], [[], [], null, null]);
   assert.deepEqual(states(full), ['done', 'done', 'done', 'done']);
-  // A junk model reads as runModel(run); a known one is used as given.
   for (const model of ['x', { state: 'nope' }, {}, null]) {
     assert.deepEqual(tone(moment(1), { model }), ['running', false, 0], JSON.stringify(model));
   }
   assert.deepEqual(tone(moment(1), { model: { state: 'merged' } }), ['merged', true, -1]);
   assert.deepEqual(tone(moment(1), { model: { state: 'needs-you', prNeeds: true } }), ['review', true, -1]);
   assert.deepEqual(tone(moment(1), { model: runModel(moment(1)) }), ['running', false, 0]);
-  // A finished run with a step that never ran.
   const skipped = line({ stepper: chain(3), status: 'done', endReached: true, active: [],
     steps: ledger([{ node: 'n_s1' }, { node: 'n_s3' }]) });
   assert.deepEqual(states(skipped), ['done', 'skipped', 'done']);
@@ -333,16 +303,13 @@ test('no steps, one step, junk', () => {
   const defrag = line({ stepper: shipped('wf_memory_defrag'), status: 'running', steps: ledger([{ node: 'n_defrag',
     status: 'start' }]), active: act('x:n_defrag:1') });
   assert.deepEqual([defrag.steps.length, defrag.cur, defrag.steps[0].state], [1, 0, 'running']);
-  // Rows saved before triggers: rounds, no send-backs.
   const old = pipeline();
   for (const r of old.steps) delete r.trigger;
   const oldLine = line(at(old, 'x:n_implementer:3'));
   assert.deepEqual([oldLine.steps[2].round, oldLine.parked, oldLine.arrow], [3, [], null]);
-  // A row with no nodeId or no executionId is not a row.
   const holes = moment(5);
   holes.steps.push({ executionId: 'x:n_reviewer:9', status: 'error' }, { nodeId: 'n_reviewer', status: 'error' }, null, 'x');
   assert.equal(line(holes).steps[3].state, 'done');
-  // Junk in every field.
   for (const over of [{ steps: 'x' }, { steps: {} }, { active: 'x' }, { active: {} }, { active: [null, 'x', {}] },
     { progressFacts: 'x' }, { progressFacts: { tasks: 'x', reviews: 'x' } }, { tokens: 'x' }, { wireDeliveries: 'x' },
     { progressFacts: { tasks: { n_implementer: Infinity } } }, { progressFacts: { tasks: { n_implementer: 1e12 } } },
@@ -352,7 +319,6 @@ test('no steps, one step, junk', () => {
   }
   assert.equal(line(at(pipeline(), 'x:n_implementer:1:p1t2', { progressFacts: { tasks: { n_implementer: 1e12 } } }))
     .steps[2].tasks.cells.length, 10000, 'a junk task count draws a bounded line');
-  // A count or a phase size that is not a whole number reads as its whole part.
   for (const count of [8.5, '8.5']) {
     assert.deepEqual(line(at(pipeline(), 'x:n_implementer:1:p1t2', { progressFacts: { tasks: { n_implementer: count } } }))
       .steps[2].tasks, { total: 8, done: 1, cells: ['done', 'now', 'todo', 'todo', 'todo', 'todo', 'todo', 'todo'] },
@@ -365,7 +331,6 @@ test('no steps, one step, junk', () => {
   later.steps.find((r) => r.executionId === 'x:n_implementer:1:p2t1').taskTotal = 1.5;
   assert.deepEqual(line(at(later, 'x:n_implementer:1:p2t1')).steps[2].tasks,
     { total: 4, done: 3, cells: ['done', 'done', 'done', 'now'] });
-  // A slice with no phase ordinal has no phase before it; two spellings of one ordinal are not before each other.
   const noOrd = pipeline();
   delete noOrd.steps.find((r) => r.executionId === 'x:n_implementer:1:p2t1').phaseOrdinal;
   assert.deepEqual(line(at(noOrd, 'x:n_implementer:1:p2t1')).steps[2].tasks.cells, ['now', 'done', 'done', 'todo']);
@@ -436,7 +401,6 @@ test('the real ledger, moment by moment', () => {
   const done = line(moment(7));
   assert.deepEqual([done.full, done.cur], [true, -1]);
   assert.ok(done.steps.every((s) => s.state === 'done'));
-  // Rows saved before triggers: the round alone, so the chip never says last.
   const old = pipeline();
   for (const r of old.steps) delete r.trigger;
   assert.deepEqual(line(at(old, 'x:n_implementer:3')).chip, { n: 3, last: false });
@@ -458,7 +422,6 @@ test('the frame between a review and its fix', () => {
     assert.equal(l.steps[3].state, 'done');
     assert.deepEqual([l.also, l.parked, l.arrow], [[], [], null]);
   }
-  // The OR card's row is the delivery: the fix is listed in `active` before its own row exists.
   const l = line(at(nested(), 'x:n_or:1', { row: 'done', active: act('x:n_impl:2') }));
   assert.deepEqual([l.cur, l.steps[3].round, l.steps[3].state], [3, 2, 'running']);
   assert.deepEqual(l.parked, [{ j: 5, t: 3, wireId: 'w9' }]);
@@ -474,7 +437,6 @@ test('a direct loop wire, the target listed before its row', () => {
   assert.deepEqual([on.cur, on.steps[2].round], [2, 2]);
   assert.deepEqual(on.parked, [{ j: 3, t: 2, wireId: 'w8' }]);
   assert.deepEqual(on.arrow, { j: 3, t: 2, wireId: 'w8', issues: null, last: false });
-  // The fix has not begun: the fan-out before it draws no cells, the chip shows alone (C8), as on the next frame.
   assert.equal(on.steps[2].tasks, null);
   assert.equal(on.steps[2].text, 'Implementation · running, round 2');
   assert.equal(on.say, 'Step 3 of 4: Implementation, running, round 2. Sent back by Review Implementation. Waiting under '
@@ -489,9 +451,7 @@ test('a direct loop wire, the target listed before its row', () => {
   delete noStart.steps.find((r) => r.executionId === 'x:n_reviewer:1').startedAt;
   assert.deepEqual(line(at(noStart, 'x:n_reviewer:1', { row: 'done', active: act('x:n_implementer:2'),
     ...fired(since + 30000) })).parked, [], 'no startedAt: no delivery');
-  // The fix's row exists: the row is the delivery, the token is not needed.
   assert.deepEqual(line(at(p, 'x:n_implementer:2')).parked, [{ j: 3, t: 2, wireId: 'w8' }]);
-  // A slice carries its parent's id: a fanned-out parent with slices is not row-less, so no gap delivery.
   const fanned = { stepper: p.stepper, steps: ledger([{ node: 'n_refiner' }, { node: 'n_decomposer' }, { node: 'n_reviewer' },
     { node: 'n_implementer', executionId: 'x:n_implementer:1:p1t1', kind: 'task', parentExecutionId: 'x:n_implementer:1',
       taskId: 'p1t1', phaseOrdinal: 1, taskIndex: 1, taskTotal: 1 }]) };
@@ -550,7 +510,6 @@ test('two senders through one OR card in one pass', () => {
     n_ra: { pass: 1, blocking: 2 }, n_rb: { pass: 1, blocking: 1 } } } }));
   assert.deepEqual(l.parked, [{ j: 1, t: 0, wireId: 'w4' }, { j: 2, t: 0, wireId: 'w5' }]);
   assert.deepEqual(l.arrow, { j: 2, t: 0, wireId: 'w5', issues: 3, last: false });
-  // Only the steps tied at that row count: a stale fact of the other sender is left out.
   const one = line(at({ stepper, steps }, 'x:n_impl:2', { progressFacts: { reviews: {
     n_ra: { pass: 2, blocking: 2 }, n_rb: { pass: 1, blocking: 1 } } } }));
   assert.equal(one.arrow.issues, 1);
@@ -576,8 +535,6 @@ test('after "another" the next round is the last again', () => {
     spent: false });
 });
 
-/** Presentation: Deck Review's send-back (w14 through the OR) fixed and reviewed again, every step through Deck
- *  Export run, then Deck Export's send-back (w19, allows 2) with Deck Builder's third round in flight. */
 const presentation = () => ({ stepper: shipped('wf_presentation'), steps: ledger([
   { node: 'n_clarify', wires: ['w1'] }, { node: 'n_outputs', wires: ['w26'] }, { node: 'n_narr', wires: ['w2', 'w3'] },
   { node: 'n_system', wires: ['w4'] }, { node: 'n_build', wires: ['w5', 'w6', 'w37'] }, { node: 'n_audit', wires: ['w8'] },
@@ -598,8 +555,6 @@ test('the arrow\'s own wire decides "· last"', () => {
   assert.deepEqual([loop('w14').used, loop('w14').spent], [1, false]);
   assert.deepEqual([loop('w19').used, loop('w19').spent], [1, true]);
 
-  // The other order: Deck Export's send-back fixed first (w19 spent), then Deck Review's (w14, 1 of 3). The arrow is
-  // Deck Review's, so round 3 is not the last, though a spent span also ends on Deck Builder.
   const swapped = { stepper: shipped('wf_presentation'), steps: ledger([
     { node: 'n_clarify', wires: ['w1'] }, { node: 'n_outputs', wires: ['w26'] }, { node: 'n_narr', wires: ['w2', 'w3'] },
     { node: 'n_system', wires: ['w4'] }, { node: 'n_build', wires: ['w5', 'w6', 'w37'] }, { node: 'n_audit', wires: ['w8'] },
@@ -627,35 +582,28 @@ test('the real ledger, moment by moment: tasks', () => {
   assert.deepEqual(bare, { total: 3, done: 1, cells: ['done', 'now', 'todo'] }, 'without the fact: the phases seen');
   assert.deepEqual(line(moment(3)).steps[2].tasks, { total: 8, done: 2,
     cells: cells(['done', 2], ['now', 1], ['todo', 5]) });
-  // A later phase sits after the earlier phases' tasks; a failed slice is a fail cell.
   const p = pipeline();
   p.steps.find((r) => r.executionId === 'x:n_implementer:1:p2t1').status = 'error';
   assert.deepEqual(line(at(p, 'x:n_implementer:1:p4t1')).steps[2].tasks, { total: 6, done: 4,
     cells: ['done', 'done', 'done', 'fail', 'done', 'now'] });
-  // Phases seen out of order still sit by their ordinals.
   const swapped = pipeline();
   const p2 = swapped.steps.findIndex((r) => r.executionId === 'x:n_implementer:1:p2t1');
   swapped.steps.splice(swapped.steps.findIndex((r) => r.executionId === 'x:n_implementer:1:p1t1'), 0,
     ...swapped.steps.splice(p2, 1));
   assert.deepEqual(line(at(swapped, 'x:n_implementer:1:p1t3')).steps[2].tasks,
     { total: 4, done: 3, cells: ['done', 'done', 'now', 'done'] });
-  // A re-run slice counts once, by its last row.
   const again = pipeline();
   const i = again.steps.findIndex((r) => r.executionId === 'x:n_implementer:1:p1t2');
   again.steps.splice(i + 1, 0, { ...again.steps[i], status: 'error' });
   assert.deepEqual(line(at(again, 'x:n_implementer:1:p1t3', { row: 'done' })).steps[2].tasks,
     { total: 3, done: 2, cells: ['done', 'fail', 'done'] });
-  // The decomposition's fact counts only for its own step, and a slice outside the cells is left out.
   const odd = pipeline();
   odd.steps.find((r) => r.executionId === 'x:n_implementer:1:p1t2').taskIndex = 9;
   assert.deepEqual(line(at(odd, 'x:n_implementer:1:p1t2', { progressFacts: { tasks: { n_reviewer: 8 } } })).steps[2].tasks,
     { total: 3, done: 1, cells: ['done', 'todo', 'todo'] });
-  // Slices with no phase size: one cell per slice seen.
   const sizeless = pipeline();
   for (const r of sizeless.steps) delete r.taskTotal;
   assert.deepEqual(line(at(sizeless, 'x:n_implementer:1:p1t2')).steps[2].tasks, { total: 2, done: 1, cells: ['done', 'now'] });
-  // Linear in phases: 40 000 one-task phases, each slice placed once (placing each by re-summing the phases before it
-  // took about 3 s of CPU, the linear placement about 70 ms).
   const many = { stepper: pipeline().stepper, steps: ledger([{ node: 'n_refiner' }, { node: 'n_decomposer' },
     ...Array.from({ length: 40000 }, (_, k) => ({ node: 'n_implementer', executionId: `x:n_implementer:1:p${k + 1}t1`,
       kind: 'task', parentExecutionId: 'x:n_implementer:1', taskId: `p${k + 1}t1`, phaseOrdinal: k + 1, taskIndex: 1,
@@ -666,12 +614,10 @@ test('the real ledger, moment by moment: tasks', () => {
   const spent = process.cpuUsage(cpu);
   assert.deepEqual([big.total, big.done, big.cells[9999]], [10000, 39999, 'done']);
   assert.ok((spent.user + spent.system) / 1000 < 700, `${(spent.user + spent.system) / 1000} ms of CPU`);
-  // Every slice done; the fix rounds after it fan out no more; a step that does not fan out has none.
   assert.deepEqual(line(at(pipeline(), 'x:n_reviewer:1')).steps[2].tasks, { total: 8, done: 8, cells: cells(['done', 8]) });
   assert.equal(line(at(pipeline(), 'x:n_implementer:2')).steps[2].tasks, null);
   assert.equal(line(at(pipeline(), 'x:n_implementer:3')).steps[2].tasks, null);
   assert.ok(line(moment(3)).steps.every((s, j) => j === 2 || s.tasks === null));
-  // Slices of a step that does not fan out (a role review) draw no cells.
   const plain = pipeline();
   plain.stepper.graph.wires = plain.stepper.graph.wires.filter((w) => w.id !== 'w3');
   assert.equal(line(at(plain, 'x:n_implementer:1:p1t2')).steps[2].tasks, null);
@@ -686,7 +632,6 @@ test('headline: a live run', () => {
   assert.equal(words(line(deciding, { model: { state: 'working', line: 'Working' } })), 'Choosing the workflow');
   assert.equal(words(line({ ...deciding, pendingQuestion: { kind: 'workflow' } })), 'Waiting for you · review the workflow',
     'the choice asks: asking wins');
-  // Starting: the model's own line.
   assert.equal(words(line({ stepper: chain(2), steps: [], status: 'running' })), 'Starting');
   const waiting = line({ stepper: chain(2), steps: [] }, { model: { state: 'waiting', line: 'Waiting · starts 21:00' } });
   assert.deepEqual(waiting.headline, { title: 'Waiting', sub: 'starts 21:00', href: '' });
@@ -694,14 +639,12 @@ test('headline: a live run', () => {
     'Round 2 · Starting · now');
   assert.equal(words(line({ stepper: chain(2), steps: [] }, { model: { state: 'starting', line: '' } })), 'Starting');
   assert.equal(words(line({ stepper: chain(2), steps: [], status: 'running' }, { model: { state: 'working' } })), 'Starting');
-  // Fixing.
   assert.equal(words(line(moment(5))), 'Fixing · 2 issues from Review Implementation');
   assert.equal(words(line(at(pipeline(), 'x:n_implementer:2'))), 'Fixing · sent back by Review Implementation');
   assert.equal(words(line(at(pipeline(), 'x:n_implementer:2', { progressFacts: { reviews: { n_reviewer: { pass: 1,
     blocking: 0 } } } }))), 'Fixing · sent back by Review Implementation');
   assert.equal(words(line(at(nested(), 'x:n_impl:2', { progressFacts: { reviews: { n_verify: { pass: 1, blocking: 1 } } } }))),
     'Fixing · 1 issue from Verifier');
-  // Tasks: from two tasks up, the task after the finished ones.
   assert.equal(words(line(moment(3))), 'Building · task 3 of 8');
   assert.equal(words(line(at(pipeline(), 'x:n_implementer:1:p1t1'))), 'Building · task 1 of 3');
   assert.equal(words(line(at(pipeline(), 'x:n_implementer:1:p6t1', { row: 'done',
@@ -710,7 +653,6 @@ test('headline: a live run', () => {
     { node: 'n_implementer', executionId: 'x:n_implementer:1:p1t1', kind: 'task', parentExecutionId: 'x:n_implementer:1',
       taskId: 'p1t1', phaseOrdinal: 1, taskIndex: 1, taskTotal: 1 }]) };
   assert.equal(words(line(at(one, 'x:n_implementer:1:p1t1'))), 'Building · Implementation', 'one task names no task');
-  // Side by side, a round, the stage, no stage.
   assert.equal(words(line(promo([{ node: 'n_setup' }, { node: 'n_explore', status: 'start' },
     { node: 'n_voices', status: 'start' }], act('x:n_explore:1', 'x:n_voices:1')))), 'Promo: explore · 2 steps at once');
   assert.equal(words(line(moment(6))), 'Reviewing · round 2');
@@ -719,14 +661,12 @@ test('headline: a live run', () => {
   assert.equal(words(line(moment(2))), 'Building · Decompose');
   assert.equal(words(line(moment(4))), 'Reviewing · Review Implementation');
   assert.equal(words(line(at(presentation(), 'x:n_build:1'))), 'Deck Builder · step 5 of 11');
-  // Asking.
   const ask = (pq) => words(line({ ...moment(4), pendingQuestion: pq }));
   assert.equal(ask({ kind: 'clarify', nodeId: 'n_reviewer', questions: [{ id: 'a' }, { id: 'b' }] }),
     'Waiting for your answer · 2 questions');
   assert.equal(ask({ kind: 'clarify', nodeId: 'n_reviewer', questions: [{ id: 'a' }] }), 'Waiting for your answer · 1 question');
   assert.equal(ask({ kind: 'gate', nodeId: 'n_reviewer', wireId: 'w8' }), 'Waiting for you · a decision');
   assert.equal(ask({ kind: 'clarify', nodeId: 'n_reviewer', questions: [] }), 'Waiting for you · answer a question');
-  // Paused, failed, stopped.
   const facts = { progressFacts: { tasks: { n_implementer: 8 } } };
   assert.equal(words(line(at(pipeline(), 'x:n_implementer:1:p1t1', { row: 'paused', status: 'paused', active: [], ...facts }))),
     'Paused at Implementation · task 1 of 8');
@@ -767,7 +707,6 @@ test('headline: a finished run', () => {
   const conflicting = { pr: { ...PR, mergeable: 'CONFLICTING' } };
   assert.deepEqual(fin(conflicting, end('conflicts', { line: 'Needs you · conflicts with dev', base: 'main' })).headline,
     { title: 'Conflicts with dev', sub: 'acme/app#5', href: PR.url });
-  // Fallbacks only: a run with conflicts always has its pull request.
   assert.equal(words(fin(conflicting, end('conflicts', { line: 'Needs you · conflicts with dev', pr: null }))), 'Conflicts with dev');
   assert.equal(words(fin(conflicting, end('conflicts', { prBase: '', pr: null }))), 'Conflicts with the base branch');
   const watch = fin({ pr: PR, watch: { status: 'needs-person', reason: 'cap', fixRuns: 2 } },
@@ -784,7 +723,6 @@ test('headline: a finished run', () => {
   assert.equal(words(fin({ pr: PR }, end('watch-stopped', { line: 'Needs you · Watch stopped' }))), 'Watch stopped',
     'a fallback only (a stopped watch is always there): no reason in the model line');
   assert.equal(fin({}, end('not-merged-back', { line: 'Needs you' })).headline.title, 'Needs you', 'a lone "Needs you"');
-  // No end: Finished, with the count words.
   assert.equal(words(line(moment(7))), 'Finished · all 4 steps passed');
   assert.equal(words(line(moment(7), { end: 'x' })), 'Finished · all 4 steps passed');
   assert.equal(words(fin({ pr: PR }, null)), 'Finished', 'only a done tone counts the steps');
@@ -815,7 +753,6 @@ test('footer, text and sentence', () => {
   assert.deepEqual(line({ stepper: pipeline().stepper, steps: [], status: 'stopped', active: [] }).foot,
     { prev: '', word: 'Not reached:', next: 'Refine Plan' });
 
-  // Each step's text.
   assert.deepEqual(m5.steps.map((s) => s.text), ['Refine Plan · done', 'Decompose · done',
     'Implementation · running, round 2',
     'Review Implementation · sent it back to Implementation, runs again after the fix']);
@@ -836,13 +773,11 @@ test('footer, text and sentence', () => {
   const skipped = line({ stepper: chain(3), status: 'done', endReached: true, active: [],
     steps: ledger([{ node: 'n_s1' }, { node: 'n_s3' }]) });
   assert.equal(skipped.steps[1].text, 'Step 2 · not run');
-  // A running step beside the bubble never says last.
   const beside = at(pipeline(), 'x:n_implementer:3', { active: act('x:n_implementer:3', 'x:n_decomposer:2') });
   const besideLine = line(beside);
   assert.deepEqual([besideLine.cur, besideLine.also], [1, [2]]);
   assert.equal(besideLine.steps[2].text, 'Implementation · running, round 3');
 
-  // The sentence.
   assert.equal(m5.say, 'Step 3 of 4: Implementation, running, round 2. Sent back by Review Implementation. Waiting '
     + 'under the line: Review Implementation');
   assert.equal(line(moment(3)).say, 'Step 3 of 4: Implementation, running, task 3 of 8');
@@ -865,7 +800,6 @@ test('footer, text and sentence', () => {
   assert.equal(line({ stepper: chain(2), steps: [], status: 'running' }).say, 'Starting');
   assert.equal(line({ stepper: pipeline().stepper, steps: [], status: 'paused', active: [] }).say, 'Paused');
 
-  // The key the painter compares before it speaks.
   assert.equal(m5.sayKey, 'n_implementer|running|2|n_reviewer|0');
   assert.notEqual(line(moment(6)).sayKey, m5.sayKey);
   assert.equal(line(moment(5)).sayKey, m5.sayKey);
@@ -874,7 +808,6 @@ test('footer, text and sentence', () => {
 });
 
 test('guards no happy path pins', () => {
-  // The two-sender graph: Implementation, Review A and Review B side by side, both looping through one OR card.
   const twoReviews = () => ({ version: 2, graph: {
     nodes: [{ id: 'n_task', kind: 'task', label: 'Task', x: 0, y: 0 },
       { id: 'n_impl', kind: 'agent', label: 'Implementation', x: 200, y: 0 },
@@ -888,30 +821,24 @@ test('guards no happy path pins', () => {
       { id: 'w5', from: { node: 'n_rb', port: 'review' }, to: { node: 'n_or', port: 'in2' }, loop: true, maxCycles: 3 },
       { id: 'w6', from: { node: 'n_or', port: 'out' }, to: { node: 'n_impl', port: 'fix' } }],
   } });
-  // The gap is for a target that is a step: an OR card listed before its row delivers nothing yet.
   const orFirst = { stepper: twoReviews(), steps: ledger([{ node: 'n_impl' }, { node: 'n_ra' }, { node: 'n_rb', status: 'start' }]) };
   const raStart = Date.parse(orFirst.steps[1].startedAt);
   const orLine = line(at(orFirst, 'x:n_rb:1', { active: act('x:n_rb:1', 'x:n_or:1'),
     tokens: { 'n_ra.review': { seq: 2, firedAt: raStart + 30000 } } }));
   assert.deepEqual([orLine.cur, orLine.parked], [2, []]);
-  // A step in flight never waits, even listed before its row: both reviews start in one pass after the fix.
   const onePass = { stepper: twoReviews(), steps: ledger([{ node: 'n_impl' }, { node: 'n_ra' }, { node: 'n_rb' },
     { node: 'n_or', wires: ['w4', 'w5'] }, { node: 'n_impl', wires: ['w6'] }]) };
   const pass = line(at(onePass, 'x:n_impl:2', { row: 'done', active: act('x:n_ra:2', 'x:n_rb:2') }));
   assert.deepEqual([pass.cur, pass.also, pass.parked, pass.arrow], [1, [2], [], null]);
-  // The bubble's step never waits, even when it is not in flight (a question names it).
   const asks = line(at(nested(), 'x:n_or:1', { row: 'done', active: [],
     pendingQuestion: { kind: 'gate', nodeId: 'n_verify', issues: [] } }));
   assert.deepEqual([asks.cur, asks.parked, asks.steps[5].waits], [5, [], false]);
-  // A send-back into a step left of the bubble draws no arrow: the arrow ends on the bubble's step.
   const left = line(at(nested(), 'x:n_impl:2', { active: act('x:n_impl:2', 'x:n_planrev:2') }));
   assert.deepEqual([left.cur, left.parked, left.arrow], [1, [{ j: 5, t: 3, wireId: 'w9' }], null]);
   assert.equal(left.headline.title, 'Planning');
-  // The fix finished and the review has not started: the sender still waits, the arrow is gone.
   const fixed = line(at(pipeline(), 'x:n_implementer:2', { row: 'done', active: [] }));
   assert.deepEqual([fixed.cur, fixed.parked, fixed.arrow], [2, [{ j: 3, t: 2, wireId: 'w8' }], null]);
   assert.equal(words(fixed), 'Building · round 2');
-  // One OR feeding the sender itself and a step left of it: a sender among the targets parks nothing.
   const selfToo = chain(2);
   selfToo.graph.nodes.push({ id: 'n_or', kind: 'or', label: 'OR', x: 0, y: 200 });
   selfToo.graph.wires.push({ id: 'w8', from: { node: 'n_s2', port: 'review' }, to: { node: 'n_or', port: 'in1' }, loop: true },
@@ -921,7 +848,6 @@ test('guards no happy path pins', () => {
   const self = line(at({ stepper: selfToo, steps: ledger([{ node: 'n_s1' }, { node: 'n_s2' }, { node: 'n_or', wires: ['w8'] },
     { node: 'n_s1', wires: ['w9'] }]) }, 'x:n_s1:2'));
   assert.deepEqual([self.cur, self.parked], [0, []]);
-  // One OR feeding two steps left of the sender: the entry names the leftmost target.
   const both = chain(3);
   both.graph.nodes.push({ id: 'n_or', kind: 'or', label: 'OR', x: 0, y: 200 });
   both.graph.wires.push({ id: 'w8', from: { node: 'n_s3', port: 'review' }, to: { node: 'n_or', port: 'in1' }, loop: true },
@@ -930,7 +856,6 @@ test('guards no happy path pins', () => {
   const leftmost = line(at({ stepper: both, steps: ledger([{ node: 'n_s1' }, { node: 'n_s2' }, { node: 'n_s3' },
     { node: 'n_or', wires: ['w8'] }, { node: 'n_s1', wires: ['w10'] }]) }, 'x:n_s1:2'));
   assert.deepEqual(leftmost.parked, [{ j: 2, t: 0, wireId: 'w8' }]);
-  // Two loop wires of one sender delivered by one OR row: the first in wire order names the entry.
   const twoWires = chain(2);
   twoWires.graph.nodes.push({ id: 'n_or', kind: 'or', label: 'OR', x: 0, y: 200 });
   twoWires.graph.wires.push({ id: 'w8', from: { node: 'n_s2', port: 'review' }, to: { node: 'n_or', port: 'in1' }, loop: true },
@@ -939,16 +864,22 @@ test('guards no happy path pins', () => {
   const tie = line(at({ stepper: twoWires, steps: ledger([{ node: 'n_s1' }, { node: 'n_s2' },
     { node: 'n_or', wires: ['w8', 'w9'] }, { node: 'n_s1', wires: ['w10'] }]) }, 'x:n_s1:2'));
   assert.deepEqual(tie.parked, [{ j: 1, t: 0, wireId: 'w8' }]);
-  // "· last" belongs to the bubble's step alone; a step running beside it says only its own round.
   const beside = line(at(presentation(), 'x:n_build:3', { active: act('x:n_build:3', 'x:n_pdf:2') }));
   assert.deepEqual([beside.cur, beside.also, beside.chip], [4, [7], { n: 3, last: true }]);
   assert.equal(beside.steps[4].text, 'Deck Builder · running, round 3, last allowed round');
   assert.equal(beside.steps[7].text, 'Deck PDF · running, round 2');
-  // A link only with a pull request reference to show.
   assert.deepEqual(line({ ...moment(7), pr: { ...PR, state: 'MERGED' } }, { end: { key: 'merged', line: 'Merged',
     base: 'dev', prBase: 'dev', pr: { ref: '', href: PR.url }, pushed: '' } }).headline,
   { title: 'Merged into dev', sub: '', href: '' });
-  // The count words leave out steps never reached (a page's own model on a run that stopped short).
   assert.equal(words(line({ stepper: chain(3), status: 'stopped', active: [], steps: ledger([{ node: 'n_s1' }]) },
     { model: { state: 'ready', line: 'Ready to ship' } })), 'Finished · 1 of 3 steps ran');
+});
+
+test('done head: a flagged run reads Done / Nothing changed; a dropped branch keeps the step count', () => {
+  const l = line(moment(7), { end: { key: 'done', line: 'Done · Nothing changed' } });
+  assert.deepEqual(l.headline, { title: 'Done', sub: 'Nothing changed', href: '' });
+  assert.equal(l.say, 'Done. Nothing changed');
+  const d = line(moment(7), { end: { key: 'done', line: 'Done' } });
+  assert.equal(d.headline.sub, 'all 4 steps passed');
+  assert.equal(d.say, 'Done. All 4 steps passed');
 });

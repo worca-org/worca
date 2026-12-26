@@ -1,23 +1,4 @@
-// tools/kit/registry.mjs — the one description of the UI library (docs/design-system.md › Components): plain data,
-// JSON-safe, no imports. The look checks (look-rules.mjs) read it to know which classes are library classes; the
-// kit and the jig are drawn from it. Each component carries the names a check needs (id, kind, css, class names) and
-// what the kit draws: its purpose, sizes and states, a template (`example`, with {class} {attrs} {label} {icon:NAME}) or
-// fixed markup (`examples`), its builder, its guests and the selectors it adds to the button audit.
-//
-// `css` names the owner part files, relative to ui/public like parts.json. Until the base rules move into
-// design-system/, some owners are still feature files.
-// A class that does not start with one of its component's base names is "scoped" (describe.mjs): it counts as the
-// component's only in a compound that also holds a base class, so `.acc.green` is not a Badge.
-// A guest is a feature class or id (`#id`) that an owner file still names, with the reason; it is not a library class.
-// `builder` is a function in ui/public that makes the component, or null while none exists. `audit.controls` / `audit.stray` are the component's selectors in BUTTON_SPEC.controls and
-// STRAY_SPEC.allow (tools/button-audit.mjs); CONTROL_EXCEPTIONS holds the feature-specific rest, and
-// test/ui-registry.test.mjs requires the two together to equal those lists.
-// The button's shapes and tones carry the numbers the button audit checks (tools/button-audit.mjs BUTTON_SPEC; a test
-// requires them to agree): `.btn-pill` is 40px with a 999px corner and the 13px body size, the soft and accent tones weigh 600.
-
-/** `[name, class]` pairs → `{ name, class }` entries; an empty class is the default. */
 const pick = (pairs) => pairs.map(([name, cls = '']) => ({ name, class: cls }));
-/** One reason for several guests. */
 const guests = (why, ...classes) => classes.map((cls) => ({ class: cls, why }));
 const audit = (controls = [], stray = []) => ({ controls, stray });
 
@@ -95,8 +76,8 @@ export const COMPONENTS = Object.freeze([
     purpose: 'The box and rows of every menu: the run menu, flyouts, composer pickers and split-button menus.',
     css: ['design-system/buttons-component.css'], base: ['menu'], elements: [],
     variants: [], sizes: [], shapes: [], tones: [],
-    states: [{ name: 'danger', class: 'is-danger' }], parts: ['menu-item', 'menu-sep', 'menu-h'],
-    guests: [], // nav-fly, ask-pop and wfv-menu are named only in a comment of buttons-component.css: not guests
+    states: [{ name: 'danger', class: 'is-danger' }], parts: ['menu-item', 'menu-sep', 'menu-h', 'pop'],
+    guests: [],
     hooks: [],
     example: null,
     examples: [{ name: 'rows', html: '<div class="menu" role="menu"><div class="menu-h">Run</div><button class="menu-item" role="menuitem">Open</button><div class="menu-sep"></div><button class="menu-item is-danger" role="menuitem">Delete</button></div>' }],
@@ -110,7 +91,7 @@ export const COMPONENTS = Object.freeze([
     variants: [], sizes: [], shapes: [], tones: [],
     states: [{ name: 'selected', class: 'on', attrs: ['aria-selected'] }], parts: ['tab-more'],
     guests: [],
-    hooks: ['hd-tab', 'pd-tab'], // reach the DOM through initDetailTabs({ tabClass }), which a scan cannot see
+    hooks: ['hd-tab', 'pd-tab'],
     example: null,
     examples: [{ name: 'tab list', html: '<div class="tabs" role="tablist"><button class="tab on" role="tab" aria-selected="true">Overview</button><button class="tab" role="tab" aria-selected="false">Log</button></div>' }],
     builder: null, audit: audit(['.tab', '[role="tab"]', '.hd-tab', '.pd-tab'], ['.tab', '[role="tab"]']),
@@ -119,7 +100,6 @@ export const COMPONENTS = Object.freeze([
     id: 'segmented-control', name: 'Segmented control', kind: 'control',
     purpose: 'One --field container of 28px buttons, the selected one on --surface.',
     css: ['design-system/tabs.css'], base: ['seg'], elements: [],
-    // `.seg-sm` has no rule in any stylesheet (dropped from the sizes in Step 2a): markup still carries it, harmlessly.
     variants: [], sizes: pick([['medium']]), shapes: [], tones: [],
     states: [{ name: 'selected', class: 'on', attrs: ['aria-pressed', 'aria-checked'] }], parts: [], guests: [], hooks: [],
     example: null,
@@ -145,7 +125,7 @@ export const COMPONENTS = Object.freeze([
     variants: [], sizes: [], shapes: [], tones: [], states: [], parts: ['opt-name', 'opt-sub'],
     guests: [
       ...guests('native-control.css draws its checkbox, radio or toggle row', 'fanout-toggle', 'switch-row', 'radio', 'check', 'radio-card', 'confirm-checkbox', 'confirm-choices', 'chip-select', 'danger'),
-      ...guests('native-control.css names the form or list that holds the native control, to place it', 'ask-md', 'wiz-proj-list', 'confirm-field', '#engine-hint', '#engine-default-hint', '#exec-env-hint', '#exec-env-local-note', '#engineAllowRow'),
+      ...guests('native-control.css names the form or list that holds the native control, to place it', 'ask-md', 'confirm-field', '#engine-hint', '#engine-default-hint', '#exec-env-hint', '#exec-env-local-note', '#engineAllowRow'),
     ],
     hooks: [],
     example: null,
@@ -373,6 +353,20 @@ export const COMPONENTS = Object.freeze([
     builder: null, audit: audit(),
   },
   {
+    id: 'syntax', name: 'Highlighted code', kind: 'text',
+    purpose: 'The colours of highlighted code: highlight.js writes the classes, the --hd-syntax-* tokens fill them.',
+    css: ['design-system/syntax.css'],
+    base: ['comment', 'quote', 'punctuation', 'keyword', 'operator', 'meta', 'deletion', 'type', 'built_in', 'attr', 'attribute', 'selector-class',
+      'selector-id', 'selector-tag', 'string', 'regexp', 'addition', 'number', 'literal', 'symbol', 'bullet', 'variable', 'template-variable',
+      'title', 'section', 'name'].map((n) => `hljs-${n}`), elements: [],
+    variants: [], sizes: [], shapes: [], tones: [], states: [], parts: [],
+    guests: guests('syntax.css names the feature that shows the code: the colours apply inside it only', 'code-editor', 'hd-diff-pane', 'apv-code'),
+    hooks: [],
+    example: null,
+    examples: [{ name: 'a line of code', html: '<pre class="apv-code"><span class="hljs-keyword">const</span> <span class="hljs-title">runs</span> = <span class="hljs-number">3</span>; <span class="hljs-comment">// today</span></pre>' }],
+    builder: null, audit: audit(),
+  },
+  {
     id: 'form-message', name: 'Form message', kind: 'text',
     purpose: 'The line under a form, and a card\'s alert, that says an action worked, failed or needs care.',
     css: ['design-system/buttons-component.css', 'design-system/action-feedback.css'], base: ['form-msg', 'card-alert', 'field-error'], elements: [],
@@ -389,10 +383,8 @@ export const COMPONENTS = Object.freeze([
   },
 ]);
 
-/** Headings under the guide's "Components" that are feature-owned or composed, so none is silently missing here. */
 export const PATTERNS = Object.freeze([
   ['PR controls', 'a composed row of Buttons and a menu'],
-  ['Stat tiles', 'a feature builder of --field tiles; no page hosts it'],
   ['Usage rings', 'the avatar\'s drawing, owned by the usage view'],
   ['Card head', 'the first line of a Card, composed of Titles and Buttons'],
   ['Run header', 'the run page\'s head, a composition of status dot, titles and buttons'],
@@ -423,19 +415,13 @@ export const PATTERNS = Object.freeze([
   ['Model picker (columns)', 'owned by the models feature'],
 ].map(([heading, why]) => Object.freeze({ heading, why })));
 
-const GENERIC = 'a feature control that draws its own box: audited as a control, not as a §1.2 button';
-/** One reason, several selectors, one verdict each for the controls list and the stray allow list. */
+const GENERIC = 'a feature control that draws its own box: audited as a control, not as a .btn';
 const except = (control, stray, why, ...selectors) => selectors.map((selector) => ({ selector, control, stray, why }));
 
-/**
- * The feature-specific part of BUTTON_SPEC.controls and STRAY_SPEC.allow (tools/button-audit.mjs): `control` excuses a
- * button from the one-button-style rules, `stray` lets it stand without `.btn`. The library components' own selectors are
- * their `audit` lists. Every entry has a reason; a test requires each class it names to still exist.
- */
 export const CONTROL_EXCEPTIONS = Object.freeze([
   ...except(true, false, 'the sidebar rows: navigation between pages, not actions', '.nav button'),
   ...except(true, true, 'an option row of a listbox or picker a feature builds', '[role="option"]'),
-  ...except(true, false, 'a chip a person presses is drawn as a chip (Chips and badges, Filter chip), not as a §1.2 button', '[class*="chip"]'),
+  ...except(true, false, 'a chip a person presses is drawn as a chip (Chips and badges, Filter chip), not as a .btn', '[class*="chip"]'),
   ...except(true, false, 'the Actions page tiles: cards a person opens', '.act-tile'),
   ...except(true, false, 'the first-run doors: large cards a person opens', '.ob-door'),
   ...except(false, true, 'the first-run doors: large cards a person opens', 'button.ob-door'),

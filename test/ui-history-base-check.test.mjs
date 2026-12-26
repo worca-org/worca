@@ -1,10 +1,3 @@
-// Base conflicts (#620) on the saved run page: one line per branch with the stored check against its
-// base ("Conflicts in N files" + the files), and Re-check / Update branch / Resolve in a pipeline / Resolve in
-// a terminal. The status line shows at every UI level; the buttons are advanced-level, like Publish branch.
-// Results and refusals land in the member's own `.hd-base-msg` line (D19).
-// Issue 1692: a single run's facts and buttons are the card's ("Where the work is": the route's lines, the head's
-// button group); the list here (`.hd-base-check`, in the card) is what a workspace run and a card with no route show.
-// The tests at the end of the file cover the card.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { settle, go, click, ok, fail, deliverRows, ROW, DETAIL, KEY, detailOn, historyFetch } from './helpers/history-detail-boot.mjs';
@@ -15,8 +8,6 @@ import { assertRunIcon, assertNoRunIcon } from './helpers/run-icon.mjs';
 const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: historyFetch() });
 const openDetailPage = detailOn(app).detail;
 
-// Each boot opens a run of its own: app.js keeps a run's base-check result lines (hdBaseMsgs) until another run opens,
-// and the one shared app outlives the tests. The row and the detail of ROW are that run's.
 let runs = 0;
 const bootDetail = async ({ rows = [ROW], detail = DETAIL, arms = null } = {}) => {
   const id = `fcec${String(++runs).padStart(4, '0')}`;
@@ -25,7 +16,6 @@ const bootDetail = async ({ rows = [ROW], detail = DETAIL, arms = null } = {}) =
     arms: (url, opts, box) => (arms && arms(url, opts, box)) || (url.endsWith(`/api/history/${KEY}/${id}`) ? ok(box.detail) : null) });
   return Object.assign(ctx, { id, own });
 };
-// openDetail and deliverRows of history-detail-boot, for the boot's own run
 const openDetail = async (ctx) => { go(ctx.window, `history/${KEY}/${ctx.id}`); await settle(ctx.window); };
 const deliver = (ctx, rows) => deliverRows(ctx, rows.map(ctx.own));
 
@@ -35,7 +25,6 @@ const CLEAN = { status: 'clean', base: 'feat/log-ux', behind: 2, fileCount: 0, f
 const UP = { status: 'up-to-date', base: 'feat/log-ux', behind: 0, at: AT };
 const withCheck = (rec, over = {}) => ({ ...DETAIL, state: { ...DETAIL.state, ...over, branch: { ...DETAIL.state.branch, baseCheck: rec } } });
 
-/** Boot the detail with `rec` stored; `answer(action, body)` fakes the POST routes. Records each POST. */
 async function bootBase(rec, { answer = () => ok({ ok: true }), detail = withCheck(rec), rows = [ROW], more = () => null, prep = null } = {}) {
   const posts = [];
   const ctx = await bootDetail({ rows, detail, arms: (url, opts, box) => {
@@ -62,7 +51,7 @@ const btn = (li, cls) => li.querySelector(`.${cls}`);
 const shown = (el) => !!el && !el.hidden;
 
 test('conflicts: the pill, the files and both Resolve buttons; no Update branch', async () => {
-  const ctx = await bootBase({ ...CONFLICTS, at: now(-3 * 60_000) });   // stamped now: AT ages while a loaded suite runs
+  const ctx = await bootBase({ ...CONFLICTS, at: now(-3 * 60_000) });
   assert.equal(box(ctx).hidden, false);
   const [li] = items(ctx);
   assert.equal(items(ctx).length, 1);
@@ -152,7 +141,7 @@ test('after Update branch the publish button repaints: a refused push offers Pus
       return ok({ ok: true, members: [{ memberKey: null, branch: 'worca-cc/log-ux-fcec04e8', remote: 'origin', state: publishState }] });
     }
     if (/\/update-branch\?/.test(url)) {
-      publishState = 'moved';                                // merged locally; the push was refused
+      publishState = 'moved';
       return ok({ ok: true, baseCheck: UP, push: { pushed: false, remote: 'origin', error: 'rejected (fetch first)' } });
     }
     if (url.endsWith('/api/terminal')) return ok({ enabled: false, sessions: [] });
@@ -200,7 +189,6 @@ test('a newer row summary refresh keeps the loaded conflicting-file list', async
 });
 
 test('Resolve in a pipeline goes to the new run', async () => {
-  // the server announces the new run (run-created), as it does before it answers: every app here has had its hello
   const ctx = await bootBase(CONFLICTS, { answer: () => {
     app.recv({ type: 'run-created', runId: 'run-uuid-1', title: 'Resolve conflicts', projectDir: '/tmp/proj', kind: 'run', status: 'starting', startedAt: new Date().toISOString() });
     return ok({ ok: true, runId: 'run-uuid-1' });
@@ -250,12 +238,10 @@ test('auto check on open: a branch never checked is checked once, quietly, and r
   const [li] = items(ctx);
   assert.equal(li.querySelector('.hd-base-pill').textContent, 'Conflicts in 2 files');
   assert.equal(li.querySelector('.hd-base-msg'), null, 'no result line for an automatic check');
-  await deliver(ctx, [ROW]);                          // a repaint of the same open does not check again
+  await deliver(ctx, [ROW]);
   assert.equal(ctx.posts.length, 1);
 });
 
-// 07-3 C14 reach: a single run that changed nothing keeps its feature name, but its branch was dropped at teardown
-// (as a workspace member's is): there is no branch to check.
 test('a run whose branch was dropped as unchanged: no line and no automatic check', async () => {
   const detail = { ...DETAIL, state: { ...DETAIL.state, branch: { ...DETAIL.state.branch, baseCheck: null, branchKept: false,
     branchDeleted: { reason: 'unchanged', at: AT } } } };
@@ -265,7 +251,6 @@ test('a run whose branch was dropped as unchanged: no line and no automatic chec
   assert.equal(items(ctx).length, 0);
 });
 
-// The run of the open pipeline is known to this tab: a live or still-finishing run is never asked about its base.
 const runFrames = (status, extra = {}) => (ctx) => {
   app.recv({ type: 'run-created', runId: `run-${ctx.id}`, title: 'r', projectDir: '/tmp/proj', kind: 'run', status: 'starting', startedAt: new Date().toISOString() });
   app.recv({ type: 'state', runId: `run-${ctx.id}`, id: ctx.id, status, ...extra });
@@ -347,11 +332,9 @@ test('a running run shows no block', async () => {
   assert.equal(box(ctx).hidden, true);
 });
 
-// ---- Ship it's base line (the dialog that opens the PR) agrees with the detail and with the branch now ----
-const REMOTES = { ok: true, remotes: [{ name: 'origin', fetchUrl: 'u', pushUrl: 'u', host: 'github.com', owner: 'me', repo: 'repo', slug: 'me/repo' }],
+const REMOTES = { ok: true, remotes: [{ name: 'origin', host: 'github.com', owner: 'me', repo: 'repo', slug: 'me/repo' }],
   defaults: { pushRemote: 'origin', baseRemote: 'origin' }, remembered: null,
   chain: ['feat/log-ux'], defaultBase: 'feat/log-ux', branches: { origin: ['feat/log-ux', 'main'] } };
-/** bootBase with Create PR reachable: gh available, no PR yet, the remotes the dialog loads. */
 function bootShipBase(rec, { rowCheck = null, branch = {}, answer } = {}) {
   const detail = { ...DETAIL, state: { ...DETAIL.state, branch: { ...DETAIL.state.branch, baseCheck: rec, ...branch } } };
   const rows = [{ ...ROW, pr: null, ...(rowCheck ? { baseCheck: rowCheck } : {}) }];
@@ -376,7 +359,7 @@ test('an automatic check that answers after Update branch never brings the old "
   let release = null;
   const ctx = await bootShipBase({ ...CLEAN, at: now(-10 * 60_000) }, { answer: (action) => {
     if (action === 'update-branch') return ok({ ok: true, baseCheck: { ...UP, at: now() }, push: { pushed: true, remote: 'origin' } });
-    const started = now(-1000);                            // it started before the merge, so it reads "clean"
+    const started = now(-1000);
     return new Promise((r) => { release = () => r({ ok: true, status: 200, json: async () => ({ ok: true,
       members: [{ projectKey: KEY, baseCheck: { ...CLEAN, at: started } }], settled: {} }) }); });
   } });
@@ -400,7 +383,7 @@ test('Ship it reads the newer of the detail and the History row: a row up to dat
 
 test('Ship it re-checks quietly when the stored check predates the branch\'s last push', async () => {
   const published = { remote: 'origin', sha: 'c2', at: now(-60_000), by: null };
-  const answers = [fail(500, { error: 'boom' }), checked({ ...UP, at: now() })];   // the detail's own try fails
+  const answers = [fail(500, { error: 'boom' }), checked({ ...UP, at: now() })];
   const ctx = await bootShipBase({ ...CLEAN, headSha: 'c1' }, { branch: { published }, answer: () => answers.shift() });
   assert.deepEqual(ctx.posts.map((x) => [x.action, x.body]), [['base-check', { auto: true }]], 'the detail checks it on open');
   const line = await openShip(ctx);
@@ -419,14 +402,12 @@ test('Ship it keeps a check made after the last push, even of a head with local 
 
 test('Ship it keeps a current check: the line shows for a recent "clean" check of the branch as pushed', async () => {
   const published = { remote: 'origin', sha: 'c1', at: now(-60_000), by: null };
-  const ctx = await bootShipBase({ ...CLEAN, headSha: 'c1', at: now(-3 * 60_000) }, { branch: { published } });   // stamped now: AT ages while a loaded suite runs
+  const ctx = await bootShipBase({ ...CLEAN, headSha: 'c1', at: now(-3 * 60_000) }, { branch: { published } });
   const line = await openShip(ctx);
   assert.equal(ctx.posts.length, 0);
   assert.equal(line.hidden, false);
   assert.match(line.textContent, /^feat\/log-ux is 2 commits ahead, merges cleanly \(checked 3 min ago\)\. Update branch first/);
 });
-
-// --- issue 1692: a single run's branch facts and buttons live in "Where the work is" -----------------------------
 
 const glance = (ctx) => doc(ctx).querySelector('#hist-detail .hd-glance');
 const route = (ctx) => glance(ctx).querySelector('.rd-route');
@@ -450,16 +431,12 @@ test('1692 conflicts, no pull request: the lines on the branch row; the row that
   const ctx = await bootBase({ ...CONFLICTS, at: now(-3 * 60_000) }, { more: publishArm('published'),
     answer: (action) => (action === 'resolve-terminal' ? ok({ ok: true, session: { id: 's1' }, conflicts: ['a.js', 'b.js'] }) : ok({ ok: true })) });
   const row = current(ctx);
-  // Run page restyle run 07 (S16): Create PR steps aside and Fix conflicts is the row's; Try it stays in the header's
-  // group, so the route row holds no button.
   assert.equal(row.className, 'rd-route-row is-problem');
-  // Run page restyle run 08 (C8): the branch line's parts, the first capitalised.
   assert.equal(row.querySelector('.rd-route-second').firstChild.textContent, 'Changes done');
   assert.match(row.querySelector('.rd-route-second').textContent, /^Changes done · published to origin/);
   assert.deepEqual(lines(row), ['Conflicts in 2 files', 'a.js', 'b.js']);
   assert.match(row.querySelector('.rd-route-check').title, /checked 3 min ago/);
   assert.deepEqual(headIds(ctx), [], 'Create PR steps aside; Fix conflicts is the row\'s');
-  // Run page restyle 10 (C6): Try it is the header group's, and it stays beside the conflicts: the branch holds the work.
   const group = doc(ctx).querySelector('#hist-detail .hd-header .rd-bar-end > .rd-bar-result');
   assert.equal(group.hidden, false, 'the header group keeps Try it');
   assert.deepEqual([...group.querySelectorAll('[data-head]')].map((b) => b.dataset.head), ['try']);
@@ -470,8 +447,6 @@ test('1692 conflicts, no pull request: the lines on the branch row; the row that
   assert.equal(need.dataset.need, 'conflicts');
   const rowActs = [...need.querySelectorAll('[data-act]')].map((b) => b.dataset.act);
   assert.deepEqual(rowActs, ['base-pipeline', 'base-pipeline-more']);
-  // The state line says the run's state; the conflicts are the row that needs you's (run 07). Run page restyle 10: the
-  // head's own buttons are none, so the head row is bare.
   const line = doc(ctx).querySelector('#hist-detail .hd-header > .run-state-line');
   assert.equal(line.dataset.text, 'Ready to ship · not in feat/log-ux yet');
   assert.equal(glance(ctx).querySelector('.rd-sheet-head').classList.contains('is-bare'), true, 'its hidden group is home: no button in the head row');
@@ -482,7 +457,6 @@ test('1692 conflicts, no pull request: the lines on the branch row; the row that
   click(ctx.window, menu[0]);
   await settle(ctx.window, 6);
   assert.deepEqual(ctx.posts.map((p) => [p.action, p.body]), [['resolve-terminal', { cols: 100, rows: 30 }]]);
-  // The terminal's answer is a line of the same row, and Re-check joins the group.
   assert.ok(lines(current(ctx)).includes('Merge started: 2 conflicting file(s). Commit it in the terminal, then Re-check.'));
   assert.ok(headIds(ctx).includes('base-recheck'));
 });

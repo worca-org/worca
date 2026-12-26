@@ -1,6 +1,3 @@
-// validateRunSequence (plan 05, C15, README S19): several plans in a row, checked as one proposal. Each member is
-// checked by validateProposal with the shared settings; a `fromRun` reads the run's plan index (03-4), and the plans
-// Sweep left open become the card's amber line (D17, WF23).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRunSequenceValidator, SEQUENCE_PROPOSAL_ERRORS } from '../src/core/ask/sequence-proposal.mjs';
@@ -9,7 +6,6 @@ import { GRAPH_SHAPER_WORKFLOW } from '../src/core/graph/shaper-workflow.mjs';
 import { PROPOSAL_ERRORS } from '../src/core/ask/proposal.mjs';
 
 const RUN = 'a1b2c3d4';
-/** design-spec.md WF25's index as readPlanIndex answers it. */
 const INDEX = (open = []) => ({
   ok: true, runId: RUN, runTitle: 'Plan the Team accounts', task: 'Team accounts: roles, invites, billing.',
   plans: [
@@ -21,7 +17,6 @@ const INDEX = (open = []) => ({
   sweep: { changed: [], open: [] },
 });
 
-/** A stand-in for validateProposal: the card a project proposal gets, built from the input it was handed. */
 function fakeValidator({ fail = null, folder = false, warning = null, named = null } = {}) {
   const calls = [];
   const validateProposal = async (inp, opts) => {
@@ -46,14 +41,12 @@ function fakeValidator({ fail = null, folder = false, warning = null, named = nu
   return { validateProposal, calls };
 }
 
-/** Chat flow C16: a planning workflow (it writes the plan index) under a neutral id, and the start's workflow gate. */
 const PLANNING = { ...GRAPH_SHAPER_WORKFLOW, id: 'wf_planning', name: 'Plan the work' };
 const RUNNABLE = { wf_build_plan: GRAPH_BUILD_PLAN_WORKFLOW, wf_planning: PLANNING };
 async function assertRunnable(id) {
   if (RUNNABLE[id]) return RUNNABLE[id];
   throw Object.assign(new Error(`The workflow "${id}" no longer exists. Pick another one.`), { code: 'NOT_FOUND' });
 }
-/** The validators' planning dep (C13 / C16): only the planning template writes plans; plans first is possible. */
 const PLANNING_DEP = { leaves: (tpl) => tpl === PLANNING, possible: async () => true };
 
 function make({ index = INDEX(), validator = fakeValidator(), planning = null, assertRunnableWorkflow = assertRunnable } = {}) {
@@ -78,7 +71,6 @@ const OPTS = { cardId: 'card_0000aaaa', attachments: [], timeZone: 'UTC', nowMs:
 test('every error of C15, word for word', async () => {
   const { validateRunSequence } = make();
   const errs = async (input) => { const r = await validateRunSequence({ projectKey: 'acme', ...input }, OPTS); assert.equal(r.ok, false); return r.errors; };
-  // Chat flow C16: exactly one of the three sources (the old sentence's pin moves to the plansFirst rows below).
   assert.deepEqual(await errs({ fromRun: RUN, plans: PLANS }), ['Give one of plansFirst, fromRun or plans.']);
   assert.deepEqual(await errs({}), ['Give one of plansFirst, fromRun or plans.']);
   assert.deepEqual(await errs({ plans: [PLANS[0]] }), ['One plan is one run. Use propose_run with plan.']);
@@ -93,7 +85,6 @@ test('every error of C15, word for word', async () => {
     assert.deepEqual(await errs({ plans: PLANS, [k]: 'x' }), ['A run sequence starts now: drop when, every and after.'], k);
   }
   assert.deepEqual(await errs({ plans: PLANS, pr: { mode: 'each' } }), ['pr.mode must be "one" or "stacked"']);
-  // A Folder project is a project validateProposal accepts: the sequence refuses it (one Git project only, Q8).
   const folder = make({ validator: fakeValidator({ folder: true }) });
   assert.deepEqual((await folder.validateRunSequence({ projectKey: 'acme', plans: PLANS }, OPTS)).errors, ['A run sequence needs one Git project.']);
   assert.equal(SEQUENCE_PROPOSAL_ERRORS.target, 'A run sequence needs one Git project.');
@@ -106,14 +97,12 @@ test('fromRun reads the index: four members in order with dependsOn [], [1], [1]
   assert.deepEqual(reads, [RUN]);
   assert.deepEqual(r.card.members.map((m) => [m.position, m.title, m.dependsOn]), [
     [1, 'Roles and permissions', []], [2, 'Invites', [1]], [3, 'Billing data', [1]], [4, 'Billing page', [3]]]);
-  // Each member is checked with its own plan (the run's file) and the shared settings, and keeps the card's plan.
   assert.deepEqual(calls.map((c) => c.inp.plan), [1, 2, 3, 4].map((i) => ({ artifact: { run: RUN, path: INDEX().plans[i - 1].file }, files: i === 4 ? ['team-accounts.fig'] : [] })));
   assert.ok(calls.every((c) => c.inp.projectKey === 'acme' && c.inp.workflowId === 'wf_build_plan' && c.opts === OPTS));
   assert.deepEqual(r.card.members[3].plan, { from: 'run', name: 'p3t1-plan.md', run: RUN, runTitle: 'Plan the Team accounts', path: 'p3t1-plan.md', files: ['team-accounts.fig'] });
   assert.equal(r.card.members[0].brief, undefined);
   assert.equal(r.card.title, 'Team accounts: roles, invites, billing.', 'the index task, when the input names no title');
   assert.equal(r.card.fromRun, RUN);
-  // A refusal of the index passes through as it is.
   const gone = make({ index: { ok: false, error: `Run ${RUN} left no plan index (plans.json).` } });
   assert.deepEqual((await gone.validateRunSequence({ projectKey: 'acme', fromRun: RUN }, OPTS)).errors, [`Run ${RUN} left no plan index (plans.json).`]);
 });
@@ -143,7 +132,6 @@ test('the card has the named values (S19) and steps [Decomposer, Implementer, Re
       { position: 2, title: 'Invites', plan: { from: 'file', name: 'x.md', path: 'docs/invites.md', files: [] }, dependsOn: [1], workflowId: 'wf_x' },
     ],
   });
-  // Nothing named: no value keys, the PR left to the project, one PR at the end, and a title from the members.
   const plain = await make().validateRunSequence({ projectKey: 'acme', plans: [...PLANS, { title: 'Billing', brief: 'b' }] }, OPTS);
   assert.equal(plain.card.title, 'Roles and 2 more');
   assert.deepEqual(plain.card.pr, { open: null, mode: 'one' });
@@ -192,7 +180,6 @@ test('M9: member titles are one line within the door\'s 120 characters; a blank 
   const { validateRunSequence: v2 } = make({ validator: fakeValidator() });
   assert.deepEqual((await v2({ projectKey: 'acme', plans: [PLANS[0], { title: { x: 1 }, brief: 'b' }] }, OPTS)).errors, ['plans[2]: title must be a string']);
   assert.deepEqual((await v2({ projectKey: 'acme', title: ['x'], plans: PLANS }, OPTS)).errors, ['title must be a string']);
-  // A plan index title of 150 characters (C10 allows 200) fits the door's rule.
   const idx = INDEX();
   idx.plans[0] = { ...idx.plans[0], title: 'P'.repeat(150) };
   const { validateRunSequence: v3 } = make({ index: idx });
@@ -234,8 +221,6 @@ test('chat flow C3: confirm is read and refused with propose_run\'s words; it re
   }
 });
 
-// ── Chat flow C16: plans first. One planning run, checked like any run; the build workflow, the plans it leaves and the
-// count (C13) are the sequence's own checks. ──
 const LARGE = { parts: 4, areas: 3, unknowns: 'some', risk: 'low' };
 const BRIEF = 'Team accounts: roles, invites, billing.';
 const PF = (over = {}) => ({ projectKey: 'acme', title: 'Team accounts', workflowId: 'wf_build_plan',
@@ -258,13 +243,11 @@ test('plansFirst makes a card with plansFirst and its one planning member, check
     members: [{ position: 1, title: 'Plan: Team accounts', brief: BRIEF, dependsOn: [], workflowId: 'wf_planning' }],
   });
   for (const k of ['size', 'confirm', 'fromRun']) assert.ok(!(k in r.card), k);
-  // No title: the card and its member take the member's own checked title; never an empty member list.
   const untitled = await make({ validator: fakeValidator({ fail: () => null }), planning: PLANNING_DEP })
     .validateRunSequence(PF({ title: undefined }), OPTS);
   assert.equal(untitled.ok, true, JSON.stringify(untitled.errors));
   assert.equal(untitled.card.members.length, 1);
   assert.ok(untitled.card.title && untitled.card.members[0].title, 'never blank');
-  // pr.mode one is accepted as it is.
   assert.equal((await make({ planning: PLANNING_DEP }).validateRunSequence(PF({ pr: { mode: 'one' } }), OPTS)).card.pr.mode, 'one');
 });
 
@@ -305,10 +288,8 @@ test('a planning brief over the limit is refused as a run\'s is', async () => {
   assert.deepEqual(r, { ok: false, errors: [`plansFirst: ${PROPOSAL_ERRORS.briefTooLong}`] });
   assert.equal(v.calls[0].inp.brief, long, 'the brief reaches the run check as it was given');
   assert.deepEqual(v.runnable, [], 'nothing past the member is asked');
-  // A member refusal of any kind reads the same way (a project, a guardrail set, a branch).
   const proj = make({ validator: fakeValidator({ fail: () => 'unknown projectKey "nope"' }), planning: PLANNING_DEP });
   assert.deepEqual((await proj.validateRunSequence(PF({ projectKey: 'nope' }), OPTS)).errors, ['plansFirst: unknown projectKey "nope"']);
-  // A Folder project is refused as every sequence is.
   const folder = make({ validator: fakeValidator({ folder: true }), planning: PLANNING_DEP });
   assert.deepEqual((await folder.validateRunSequence(PF(), OPTS)).errors, ['A run sequence needs one Git project.']);
 });
@@ -319,7 +300,6 @@ test('a build workflow that cannot run is refused as a member\'s is; one that ta
   assert.deepEqual(gone.runnable, ['wf_nope']);
   const archived = make({ planning: PLANNING_DEP, assertRunnableWorkflow: async () => { throw Object.assign(new Error('workflow "wf_old" was archived'), { code: 'ARCHIVED' }); } });
   assert.deepEqual((await archived.validateRunSequence(PF({ workflowId: 'wf_old' }), OPTS)).errors, ['workflow "wf_old" was archived']);
-  // The planning workflow as the build: it takes no plan.
   const noPlan = make({ planning: PLANNING_DEP });
   const { RUN_PLAN_ERRORS } = await import('../src/shared/plan-input.mjs');
   assert.deepEqual((await noPlan.validateRunSequence(PF({ workflowId: 'wf_planning' }), OPTS)).errors, [RUN_PLAN_ERRORS.workflowPlans('Plan the work')]);
@@ -329,11 +309,9 @@ test('a planning workflow that leaves no plans is refused with its sentence', as
   const v = make({ planning: PLANNING_DEP });
   const r = await v.validateRunSequence(PF({ plansFirst: { workflowId: 'wf_build_plan', brief: BRIEF } }), OPTS);
   assert.deepEqual(r.errors, ['The workflow "Build a plan" leaves no plan index (plans.json), so nothing can be built from it.']);
-  // A planning dep that throws reads as "leaves none": a card that could not build is never shown.
   const boom = make({ planning: { leaves: () => { throw new Error('boom'); }, possible: async () => true } });
   assert.deepEqual((await boom.validateRunSequence(PF(), OPTS)).errors,
     ['The workflow "Plan the work" leaves no plan index (plans.json), so nothing can be built from it.']);
-  // Without the dep (a validator a test builds) the check is off.
   assert.equal((await make().validateRunSequence(PF({ plansFirst: { workflowId: 'wf_build_plan', brief: BRIEF } }), OPTS)).ok, true);
 });
 
@@ -349,7 +327,6 @@ test('chat flow C13: a small count is refused with its sentence; size.person pla
   assert.equal((await v.validateRunSequence(PF({ size: { ...SMALL, person: 'run' } }), OPTS)).ok, false, 'run is not plan');
   assert.equal((await v.validateRunSequence(PF(), OPTS)).ok, true, 'a large count passes');
   assert.equal((await make().validateRunSequence(PF({ size: SMALL }), OPTS)).ok, true, 'no dep, no gate');
-  // A size on plans or fromRun is read (its shape refused) and never gated.
   assert.equal((await v.validateRunSequence({ projectKey: 'acme', plans: PLANS, size: SMALL }, OPTS)).ok, true);
   assert.deepEqual((await v.validateRunSequence({ projectKey: 'acme', plans: PLANS, size: { parts: 1 } }, OPTS)).errors,
     ['size needs parts (1 to 20), areas (1 to 12), unknowns (none, some, many) and risk (low, high).']);

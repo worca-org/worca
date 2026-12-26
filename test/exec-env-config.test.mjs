@@ -1,13 +1,15 @@
-// test/exec-env-config.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import os from 'node:os';
 import { join } from 'node:path';
 import { selectExecEnv, ExecEnvLostError, ExecEnvSyncError, isExecEnvFatal, isSandboxGone, isSandboxUnreachable } from '../src/core/exec-env/index.mjs';
 import { shq, shellJoin, mkdirsScript } from '../src/core/exec-env/shell.mjs';
 import { e2bPreflight, modelCredential, sandboxEnv, sandboxMcpConfig, redactKey, e2bConnection } from '../src/core/exec-env/e2b-config.mjs';
 import { RemoteExecEnv } from '../src/core/exec-env/remote-env.mjs';
+import { remoteModelRoute } from '../src/core/exec-env/relay-route.mjs';
 import { remotePreflight, remoteRefusesDefault, instanceTag, INSTANCE_ID_FILE } from '../src/core/exec-env/policy.mjs';
 import { REMOTE_ENGINES } from '../src/shared/exec-env.mjs';
 import { ENGINES, ENGINE_NAMES } from '../src/shared/engine-switch.mjs';
@@ -30,7 +32,6 @@ test('preflight: a clean e2b claude single-project run passes', () => {
 });
 
 test('an engine without sandbox support in the catalog (gemini, qwen, goose, opencode) is refused at run start: it runs locally only for now', () => {
-  // The catalog flag decides, never a name list: REMOTE_ENGINES is exactly the catalog's sandbox engines.
   assert.deepEqual(REMOTE_ENGINES, ENGINE_NAMES.filter((e) => ENGINES[e].sandbox));
   for (const engine of ['gemini', 'qwen', 'goose', 'opencode']) {
     assert.equal(ENGINES[engine].sandbox, false, engine);
@@ -125,6 +126,15 @@ test('the instance tag is stored in worca home: stable across calls and hostname
   assert.equal(instanceTag(home), 'abcdef012345', 'the stored id, whatever the hostname is now');
 });
 
+test('two machines with the same worca home path get different instance tags: a sweep of one leaves the sandboxes of the other', (t) => {
+  const home = tmpDir('worca-instance-'); scratch.push(home);
+  let host;
+  t.mock.method(os, 'hostname', () => host); syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  const firstTagOn = (name) => { host = name; rmSync(join(home, INSTANCE_ID_FILE), { force: true }); return instanceTag(home); };
+  assert.notEqual(firstTagOn('one'), firstTagOn('two'));
+});
+
 test('modelCredential prefers the OAuth token', () => {
   assert.deepEqual(modelCredential({ CLAUDE_CODE_OAUTH_TOKEN: 'o', ANTHROPIC_API_KEY: 'k' }), { CLAUDE_CODE_OAUTH_TOKEN: 'o' });
   assert.deepEqual(modelCredential({ ANTHROPIC_API_KEY: 'k' }), { ANTHROPIC_API_KEY: 'k' });
@@ -165,6 +175,16 @@ test('sandboxEnv: a secret-named var in lower or mixed case is dropped too; keep
   const env = { ANTHROPIC_gateway_key: 'a', CLAUDE_my_api_key: 'b', MCP_Server_Token: 'c', my_api_key: 'd', CLAUDE_CODE_MAX_OUTPUT_TOKENS: '1' };
   assert.deepEqual(sandboxEnv(env), { CLAUDE_CODE_MAX_OUTPUT_TOKENS: '1' });
   assert.deepEqual(sandboxEnv(env, { keep: ['my_api_key'] }), { CLAUDE_CODE_MAX_OUTPUT_TOKENS: '1', my_api_key: 'd' });
+});
+
+test('a variable named like a password or a credential is a secret too: not in a sandbox, and refused in a relayed model\'s settings', () => {
+  const secret = { MCP_DB_PASSWORD: 'a', MCP_DB_PASS: 'b', MCP_DB_PASSWD: 'c', CLAUDE_X_CREDENTIALS: 'd', mcp_x_credential: 'e' };
+  const plain = { CLAUDE_CODE_MAX_OUTPUT_TOKENS: '9', MCP_GIT_ASKPASS: '/bin/ask' };
+  assert.deepEqual(sandboxEnv({ ...secret, ...plain }), plain);
+  assert.deepEqual(sandboxEnv({ MCP_DB_PASSWORD: 'a' }, { keep: ['MCP_DB_PASSWORD'] }), { MCP_DB_PASSWORD: 'a' }, 'a key the run declared still passes');
+  const route = (modelEnv) => remoteModelRoute({ modelEnv, serverEnv: { CLAUDE_CODE_OAUTH_TOKEN: 'o' }, label: 'E2B sandbox' });
+  for (const k of Object.keys(secret)) assert.throws(() => route({ [k]: 's' }), (e) => e.errorClass === 'config' && e.message.includes(`${k} holds a secret`), k);
+  assert.ok(route(plain).signed);
 });
 
 test('sandboxEnv: the model credential, base URL and custom headers never enter a sandbox, not even through keep', () => {
@@ -248,7 +268,7 @@ test('mkdirsScript tolerates a concurrent run creating the same parents', { skip
   const root = tmpDir('worca-mkdirs-'); scratch.push(root);
   const { execFile } = await import('node:child_process');
   const run = (leaf) => new Promise((res, rej) => execFile('bash', ['-c', mkdirsScript([join(root, 'p', 'q', leaf)])], (e) => (e ? rej(e) : res())));
-  await Promise.all(Array.from({ length: 8 }, (_, i) => run(`x${i}`)));   // two parallel spawns staging prompts
+  await Promise.all(Array.from({ length: 8 }, (_, i) => run(`x${i}`)));
   assert.ok(statSync(join(root, 'p', 'q', 'x7')).isDirectory());
 });
 
@@ -288,7 +308,6 @@ test('sandboxEnv per engine: its own config keys only, never a credential or end
   assert.deepEqual(Object.keys(sbxEnv(host, { engine: 'cursor' })).sort(), ['CURSOR_MODEL', 'LANG']);
   assert.deepEqual(Object.keys(sbxEnv(host, { engine: 'claude' })).sort(), ['LANG', 'MCP_TIMEOUT']);
   assert.deepEqual(sbxEnv(host), sbxEnv(host, { engine: 'claude' }), 'the default is claude');
-  // Exact names, no prefix family (G14): copilot's allow-list wideners stay on this machine, even for another engine.
   for (const engine of REMOTE_ENGINES) {
     const out = sbxEnv(host, { engine });
     for (const k of ['COPILOT_ALLOW_ALL', 'COPILOT_ASSISTED_APPROVAL', 'CODEX_SANDBOX', 'CURSOR_FORCE']) assert.equal(out[k], undefined, `${engine}: ${k}`);
@@ -308,7 +327,6 @@ test('engineCredential: the credential worca signs each engine`s calls with, fro
   assert.match(engineCredential('claude', {}).problem, /Neither CLAUDE_CODE_OAUTH_TOKEN nor ANTHROPIC_API_KEY/);
   assert.deepEqual(engineCredential('codex', { CODEX_API_KEY: 'c', OPENAI_API_KEY: 'o' }), { value: 'c', source: 'CODEX_API_KEY' });
   assert.deepEqual(engineCredential('codex', { OPENAI_API_KEY: ' o\n' }), { value: 'o', source: 'OPENAI_API_KEY' });
-  // A ChatGPT sign-in (auth.json, with its refresh token) is never copied in nor relayed: an API key only.
   assert.match(engineCredential('codex', { CODEX_HOME: '/h/cx' }).problem, /CODEX_API_KEY or OPENAI_API_KEY.*ChatGPT sign-in \(codex login\) cannot be used in a sandbox/);
   assert.deepEqual(engineCredential('copilot', { COPILOT_GITHUB_TOKEN: PAT }), { value: PAT, source: 'COPILOT_GITHUB_TOKEN' });
   assert.deepEqual(engineCredential('copilot', { COPILOT_GITHUB_TOKEN: ` ${PAT}\n` }).value, PAT, 'the checked (trimmed) value is the one used');
@@ -320,8 +338,6 @@ test('engineCredential: the credential worca signs each engine`s calls with, fro
   }
   assert.deepEqual(engineCredential('cursor', { CURSOR_API_KEY: 'k' }), { value: 'k', source: 'CURSOR_API_KEY' });
   assert.match(engineCredential('cursor', {}).problem, /CURSOR_API_KEY is not set/);
-  // Read from each engine's relay row, never an engine-name branch: an engine with no row has no credential, and every
-  // engine a sandbox runs has one.
   assert.match(engineCredential('gemini', { GEMINI_API_KEY: 'g' }).problem, /the gemini engine cannot run in a remote sandbox/);
   for (const e of REMOTE_ENGINES) assert.doesNotMatch(engineCredential(e, {}).problem, /cannot run in a remote sandbox/, e);
 });
@@ -330,26 +346,21 @@ test('preflight checks the credential the relay signs the run engine`s calls wit
   const base = { E2B_API_KEY: 'e2b_1234567890abcdef', E2B_API_URL: 'http://localhost:3000' };
   assert.deepEqual(pre({ engine: 'codex', env: { ...base, OPENAI_API_KEY: 'k' } }).errors, []);
   assert.match(pre({ engine: 'codex', env: base }).errors.join(), /Codex in a sandbox needs CODEX_API_KEY or OPENAI_API_KEY/);
-  // A codex run whose every model is on its own endpoint (the harness's _codexNeedsSignIn) needs no OpenAI key.
   assert.deepEqual(pre({ engine: 'codex', env: base, needsSignIn: false }).errors, []);
   assert.deepEqual(pre({ engine: 'copilot', env: { ...base, COPILOT_GITHUB_TOKEN: `github_pat_${'x'.repeat(30)}` } }).errors, []);
   assert.match(pre({ engine: 'copilot', env: { ...base, COPILOT_GITHUB_TOKEN: `ghp_${'x'.repeat(36)}` } }).errors.join(), /classic token \(ghp_\).*fine-grained/);
   assert.match(pre({ engine: 'copilot', env: base }).errors.join(), /COPILOT_GITHUB_TOKEN is not set/);
   assert.deepEqual(pre({ engine: 'cursor', env: { ...base, CURSOR_API_KEY: 'k' } }).errors, []);
   assert.match(pre({ engine: 'cursor', env: base }).errors.join(), /CURSOR_API_KEY is not set/);
-  // No Claude credential is asked of another engine, and none of another engine's of Claude.
   assert.equal(pre({ engine: 'cursor', env: { ...base, CURSOR_API_KEY: 'k' } }).errors.some((e) => /CLAUDE_CODE_OAUTH_TOKEN/.test(e)), false);
   assert.deepEqual(pre({ engine: 'claude', env: { ...base, CLAUDE_CODE_OAUTH_TOKEN: 'o' } }).errors, []);
-  // The broker holds Claude's keys: none asked of the server then.
   assert.deepEqual(pre({ engine: 'claude', env: base, brokerOn: true }).errors, []);
-  // Mock skips every credential check, as before.
   assert.deepEqual(pre({ engine: 'copilot', mock: true, env: {} }).errors, []);
-  // An engine no sandbox runs: one refusal (remotePreflight's), no credential noise.
   assert.equal(pre({ engine: 'gemini', env: base }).errors.length, 1);
 });
 
 test('propose_run\'s execEnv and the chat rules name the engines a sandbox runs from the catalog (REMOTE_ENGINES), never a copied list', async () => {
-  const { createAskTools } = await import('../src/core/ask/tools.mjs');
+  const { createAskTools } = await import('./helpers/ask-tools.mjs');
   const { ASK_LIMITS } = await import('../src/core/ask/limits.mjs');
   const { ASK_SYSTEM_RULES } = await import('../src/core/ask/prompt.mjs');
   const { REMOTE_ENGINES: remote } = await import('../src/shared/exec-env.mjs');
@@ -361,7 +372,6 @@ test('propose_run\'s execEnv and the chat rules name the engines a sandbox runs 
   assert.ok(String(ASK_SYSTEM_RULES).includes(`A sandbox takes runs of one git project only, on ${words}: no workspace`));
 });
 
-// ── sandbox egress (plan Task 13): Sandbox.create gets `network` only for an `allow` project ──
 test('e2b create: no network option unless one is given; a given one reaches Sandbox.create as it is', async () => {
   const { createFakeE2b } = await import('../src/core/exec-env/e2b-fake.mjs');
   const { e2bClient } = await import('../src/core/exec-env/backends/e2b.mjs');

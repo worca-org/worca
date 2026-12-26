@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildSystemPrompt, _runOptsForTests as runOpts } from '../src/core/phases.mjs';
-import { buildClaudeArgs, memoryDirsFromPrompt } from '../src/core/claude-runner.mjs';
+import { buildClaudeArgs, memoryDirsFromPrompt, planClaudeInvocation } from '../src/core/claude-runner.mjs';
 
 const BLOCK = '## Worca memory\nintro\nGlobal — /m/global:\n';
 
@@ -12,7 +12,6 @@ test('buildSystemPrompt: the memory block sits after the workspace block and bef
   assert.ok(at('TOOL') < at('## Workspace Context'));
   assert.ok(at('## Workspace Context') < at('## Worca memory'));
   assert.ok(at('## Worca memory') < at('BODY'));
-  // workspaceContextBlock ends with one newline of its own and the joiner adds two.
   assert.equal(sp, 'TOOL\n\n## Workspace Context\n\nA workspace.\n\nMember projects: A.\n\n\n' + BLOCK.trim() + '\n\nBODY');
 });
 
@@ -27,20 +26,16 @@ test('runOpts: ctx.memoryBlock becomes appendSubagentSystemPrompt and ctx.memory
   const empty = runOpts({ ...base, memoryBlock: '', memoryMount: null }, { role: 'planner', prompt: 'p', systemPrompt: 's', allowedTools: ['Read'] });
   assert.equal(empty.appendSubagentSystemPrompt, undefined);
   assert.equal(empty.addDirs, undefined);
-  // The argv end-to-end: the dir rides --add-dir, last.
   const argv = buildClaudeArgs({ ...withBlock, permissionMode: 'acceptEdits' });
   assert.deepEqual(argv.slice(-2), ['--add-dir', '/p/pipe/memory']);
 });
 
-// The agent bodies as shipped; the three that hold the knowledge carry a `## Worca memory` section.
 import { readFileSync } from 'node:fs';
 
 const agentBody = (file) => readFileSync(new URL(`../agents/${file}`, import.meta.url), 'utf8');
 
 const MEMORY_AGENTS = ['worca-cc-implementer.md', 'worca-cc-code-reviewer.md', 'worca-cc-planner.md'];
 
-// The defragmenter's sidecar directive lands in its TASK prompt, beside the body's own location
-// sentence. Both must name the writable copy: the rules copy under the cwd refuses every write.
 test('the defragmenter directive points at the writable copy outside the checkout, never at the rules copy', () => {
   const meta = JSON.parse(agentBody('memoryDefragmenter.meta.json'));
   const directive = meta.inputs.find((i) => i.id === 'task').directive;
@@ -50,13 +45,9 @@ test('the defragmenter directive points at the writable copy outside the checkou
   assert.match(directive, /never write there/, 'and the agent is told not to write to it');
 });
 
-// §15: the block reaches Task-tool sub-agents by exact byte, or not at all.
 import { renderMemoryBlock } from '../src/core/memory-store.mjs';
 
 test('an agent body that carries its own `## Worca memory` heading never confuses memoryDirsFromPrompt', () => {
-  // The three knowledge-holding bodies now repeat the heading. memoryDirsFromPrompt takes the
-  // FIRST occurrence, and buildSystemPrompt always puts the real block ahead of the body — so the
-  // mount still resolves; with memory off, the body's prose simply yields no dirs.
   const block = renderMemoryBlock([{ label: 'Global', dir: '/m/global' }, { label: 'Project worca-cc', dir: '/m/project' }]);
   for (const file of MEMORY_AGENTS) {
     const body = agentBody(file);
@@ -71,4 +62,25 @@ test('buildClaudeArgs: the block rides --append-subagent-system-prompt by exact 
   assert.equal(args[args.indexOf('--append-subagent-system-prompt') + 1], BLOCK);
   assert.deepEqual(buildClaudeArgs(base), buildClaudeArgs({ ...base, appendSubagentSystemPrompt: undefined }));
   assert.ok(!buildClaudeArgs(base).includes('--append-subagent-system-prompt'));
+});
+
+test('runOpts: the memory block is staged to a file only when the CLI can read it', () => {
+  const base = { projectDir: '/w', claudeOpts: {}, node: { key: 'planner', tools: [] } };
+  const call = { role: 'planner', prompt: 'p', systemPrompt: 's', allowedTools: ['Read'] };
+  const withFlag = runOpts({ ...base, memoryBlock: BLOCK, subagentPromptFile: true }, call);
+  assert.equal(withFlag.subagentPromptFile, true);
+  const without = runOpts({ ...base, memoryBlock: BLOCK }, call);
+  assert.equal('subagentPromptFile' in without, false, 'a ctx without the capability carries no field: every other run is unchanged');
+  const smallPlan = planClaudeInvocation({ ...without, permissionMode: 'acceptEdits' }, { dir: '/stage' });
+  assert.equal(smallPlan.staged, false);
+  assert.ok(smallPlan.args.includes('--append-subagent-system-prompt'));
+  assert.ok(!smallPlan.args.includes('--append-subagent-system-prompt-file'));
+  const BIG = 'x'.repeat(40_000);
+  const opts = runOpts({ ...base, memoryBlock: BIG, subagentPromptFile: true }, call);
+  const plan = planClaudeInvocation({ ...opts }, { dir: '/stage' });
+  assert.equal(plan.staged, true);
+  assert.ok(plan.args.includes('--append-subagent-system-prompt-file'));
+  assert.ok(!plan.args.includes('--append-subagent-system-prompt'));
+  const filed = plan.files.find((f) => f.path.endsWith('subagent-system-prompt.md'));
+  assert.equal(filed.content, BIG, 'the block rides the file byte-for-byte');
 });

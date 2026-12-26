@@ -1,8 +1,3 @@
-// test/design-export.test.mjs — Design P6 Task 2: the export stem (one safe name on every OS), the standalone page
-// (no bridge, local refs inlined, what was left out comes back), the zip of dist/ (one top folder, forward slashes,
-// UTF-8 names, links skipped, the writer awaited, an abort stops it), the finished-round rule and the problems header.
-// Design P7 Task 12: `exportHtml` is async; a deck goes through the kit's bundler, whose failures and a missing kit file
-// are 422 refusals.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -16,7 +11,7 @@ import { checkRows } from './helpers/rows.mjs';
 import { PLAN, SHELL, seedDone } from './helpers/design-export-seed.mjs';
 import { designWorkDir, distDir } from '../src/core/design/paths.mjs';
 import { assembleDesign, BRIDGE_MARKER } from '../src/core/design/assemble.mjs';
-import { exportHtml, zipDist, requireExportable, ExportRefusal, encodeProblems, listDistFiles, printDeckPdf } from '../src/core/design/export.mjs';
+import { exportHtml, zipDist, requireExportable, ExportRefusal, encodeProblems, listDistFiles, printDeckPdf, snapshotDist } from '../src/core/design/export.mjs';
 import { createDesign, updateDesign } from '../src/core/design/store.mjs';
 import { thumbStillCss } from '../src/core/design/kinds.mjs';
 import { createThumbs, thumbUrl } from '../src/core/design/thumb.mjs';
@@ -24,7 +19,6 @@ import { exportStem } from '../src/shared/design-names.mjs';
 
 useTempHome(after);
 const DECK = { v: 1, kind: 'pitch', title: 'T', canvas: { w: 1920, h: 1080 }, notes: '', sections: [{ id: 's1', job: 'One', brief: 'b', parts: ['html'] }] };
-/** A done pitch: its kit staged (empty files, as design-export-pdf's `deck()`), `dist/` assembled. */
 function seedPitch() {
   const d = createDesign({ kind: 'pitch', title: 'Seed deck' }, { by: 'local' }); const w = designWorkDir(d.id);
   const put = (rel, t) => { mkdirSync(dirname(join(w, rel)), { recursive: true }); writeFileSync(join(w, rel), t); };
@@ -34,7 +28,6 @@ function seedPitch() {
   assembleDesign({ workDir: w, plan: DECK, mode: 'dist' });
   return updateDesign(d.id, { status: 'done' });
 }
-/** Runs `fn` with console.error captured; returns what it logged. */
 async function logged(fn) {
   const lines = []; const was = console.error; console.error = (...a) => { lines.push(a.join(' ')); };
   try { await fn(); } finally { console.error = was; }
@@ -87,6 +80,16 @@ test('zip: waits for the writer and stops on abort', async () => {
 test('zip skips links', { skip: process.platform === 'win32' ? 'POSIX' : false }, async () => {
   const d = seedDone(); symlinkSync('/etc/hosts', join(distDir(d.id), 'assets', 'x.txt'));
   assert.equal('ship-radar/assets/x.txt' in await unzip(d), false);
+});
+test('a round that replaces dist/ right after the export took its copy does not reach the copy', () => {
+  const dist = distDir(seedDone({ 'assets/x.txt': 'old' }).id);
+  const files = listDistFiles(dist);
+  const snap = snapshotDist(dist);
+  try {
+    rmSync(dist, { recursive: true });
+    assert.deepEqual(listDistFiles(snap.dir), files);
+    assert.equal(readFileSync(join(snap.dir, 'assets', 'x.txt'), 'utf8'), 'old');
+  } finally { snap.cleanup?.(); }
 });
 test('requireExportable: only a finished round', () => {
   const d = seedDone();

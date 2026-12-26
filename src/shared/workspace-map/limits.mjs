@@ -1,10 +1,3 @@
-// src/shared/workspace-map/limits.mjs
-// Every size, time and count ceiling of the workspace interconnection map, in ONE frozen table
-// (spec §9). Pure and import-free: the server (extract, catalog, join, graph merge) and the
-// browser read the same numbers.
-
-/** Version of every workspace-map JSON document (extract, survey, catalog, usage, map, synthesis,
- *  overrides). */
 export const MAP_VERSION = 1;
 
 export const LIMITS = Object.freeze({

@@ -1,13 +1,4 @@
-// src/core/graph/architecture-workflow.mjs
-// The shipped Architecture (C4) workflow. Seeded by schema V55 as a v2 row (INSERT OR IGNORE), so a
-// user who edits or deletes it keeps their choice; refreshed on later bumps only while the stored
-// shape is one worca shipped (ARCHITECTURE_SHIPPED_FINGERPRINTS), exactly like the Presentation seed.
-//
-//   Task ─┬─▶ c4Discover ──found──▶ architectSetup ──answers──▶ architect ──model──▶ c4Check ──checked──▶ c4Render ─▶ End
-//         │        └──────────────────found─────────────────────▲    ▲ fix (≤2) ◀── review ┘
-//         └───────────────────────────task──────────────────────┘
 import { deepFreeze } from './builtin-workflows.mjs';
-import { presentationGraphFingerprint } from './presentation-workflow.mjs';
 
 export const ARCHITECTURE_WORKFLOW_ID = 'wf_architecture_c4';
 
@@ -22,8 +13,6 @@ export const GRAPH_ARCHITECTURE_WORKFLOW = deepFreeze({
     { id: 'n_task', kind: 'task', x: 40, y: 200, config: {} },
     { id: 'n_discover', kind: 'script', key: 'c4Discover', x: 300, y: 200, config: {} },
     { id: 'n_setup', kind: 'agent', key: 'architectSetup', x: 560, y: 200, config: {} },
-    // awaitAll: the first run waits for the task, the setup answers AND discovery; a fix cycle
-    // re-fires on the `fix` loop token alone.
     { id: 'n_architect', kind: 'agent', key: 'architect', x: 840, y: 200, config: { awaitAll: true } },
     { id: 'n_check', kind: 'script', key: 'c4Check', x: 1120, y: 200, config: {} },
     { id: 'n_render', kind: 'script', key: 'c4Render', x: 1400, y: 200, config: {} },
@@ -43,10 +32,4 @@ export const GRAPH_ARCHITECTURE_WORKFLOW = deepFreeze({
   ],
 });
 
-/** Same structural fingerprint as the Presentation seed: sorted node ids + sorted wire ids. */
-export const architectureGraphFingerprint = presentationGraphFingerprint;
-
-/** Every shape this workflow has been SHIPPED as before the current one, newest last. Empty: the
- *  first shape is the constant above. When the shape changes, append the OUTGOING fingerprint here
- *  and bump SCHEMA_VERSION (the procedure is the one presentation-workflow.mjs documents). */
 export const ARCHITECTURE_SHIPPED_FINGERPRINTS = Object.freeze([]);

@@ -1,4 +1,3 @@
-// test/marketplace-installed-model.test.mjs — what the Installed tab shows, as data (board 3.1, 3.4).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -142,7 +141,6 @@ test('usedByRow / usedByNote: model selections as drawn (board 3.4); other refer
   const sel = (id, count) => ({ kind: 'model-selection', contributionKind: 'models', contribution: id, label: id, count, href: '#models' });
   assert.deepEqual(usedByRow(sel('example-stable', 2)), { kind: 'models', title: 'example-stable', meta: 'Model · 2 pipeline selections', href: '#models' });
   assert.equal(usedByRow(sel('example-stable-fast', 1)).meta, 'Model · 1 pipeline selection');
-  // SM11: one row shape per kind (P1 pluginReferences, sorted by kind, label, contribution).
   assert.deepEqual(usedByRow({ kind: 'workflow', contributionKind: 'agents', contribution: 'triager', label: 'Docs Flow', count: 1, href: '#workflows/wf_docs' }),
     { kind: 'agents', title: 'triager', meta: 'Agent · in Docs Flow', href: '#workflows/wf_docs' });
   assert.deepEqual(usedByRow({ kind: 'active-workflow', contributionKind: 'workflows', contribution: 'Release notes', label: 'gateway', count: 1, href: '#new' }),

@@ -1,8 +1,3 @@
-// test/api-credentials.test.mjs
-// ui/server.mjs with the credential broker on, several people signed in through
-// Cloudflare Access (plans/credential-broker-design.html §6.6, §7.2): /api/credentials
-// reports the signed-in person's slots (never a key), and a person with no key is
-// refused before a run or an Ask turn starts.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -93,7 +88,6 @@ test('/api/credentials: the signed-in person\'s own slots, the key page, the mod
   const slot = ada.body.slots.find((s) => s.id === 'anthropic');
   assert.deepEqual([slot.state, slot.suffix], ['set', '1a2b']);
   assert.ok(!JSON.stringify(ada.body).includes(KEY));
-  // Every catalog model maps to its slot (the picker badges).
   assert.deepEqual(ada.body.models['claude-sonnet-5'], { slot: 'anthropic' });
   const bob = await call('GET', '/api/credentials', 'bob@example.com');
   assert.equal(bob.body.slots.find((s) => s.id === 'anthropic').state, 'missing');
@@ -120,8 +114,6 @@ test('a workflow of script cards only is not refused for a missing key, even wit
       { id: 'w1', from: { node: 'n_task', port: 'task' }, to: { node: 'n_sh', port: 'in' } },
       { id: 'w2', from: { node: 'n_sh', port: 'log' }, to: { node: 'n_end', port: 'result' } }],
   });
-  // Bob has no key: the script-only workflow gets past the key check (the bogus project then
-  // refuses it for its own reason), while the same request on an agent workflow does not.
   const scripts = await call('POST', '/api/run', 'bob@example.com', { projectDir: '/definitely/not/a/project', prompt: 'do it', model: 'claude-sonnet-5', workflowId: 'wf_shell_only' });
   assert.notEqual(scripts.body?.code, 'credential-missing', JSON.stringify(scripts.body));
   const agents = await call('POST', '/api/run', 'bob@example.com', { projectDir: '/definitely/not/a/project', prompt: 'do it', model: 'claude-sonnet-5', workflowId: 'wf_default' });

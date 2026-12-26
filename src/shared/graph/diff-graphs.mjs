@@ -1,9 +1,3 @@
-// src/shared/graph/diff-graphs.mjs
-// What changed between two workflow graphs, in plain words for the Versions page, the Save version dialog and the
-// version comparison (plans/workflow-tests-plan.md D10). Pure and browser-safe: no node: imports (shared-graph-purity).
-// Layout (x, y, canvas) never counts as a change.
-
-/** Deterministic JSON: object keys sorted at every depth; undefined → null. */
 export function canon(v) {
   if (Array.isArray(v)) return `[${v.map(canon).join(',')}]`;
   if (v && typeof v === 'object') {
@@ -12,15 +6,11 @@ export function canon(v) {
   return JSON.stringify(v === undefined ? null : v);
 }
 
-/** A config as both sides compare it: keys holding null/undefined dropped; nothing left (or not an object) → null.
- *  So `config: {}`, a missing config and `{ model: null }` are the same (graphShape and diffGraphs agree). */
 export function cleanConfig(c) {
   if (!c || typeof c !== 'object' || Array.isArray(c)) return null;
   const kept = Object.entries(c).filter(([, v]) => v !== undefined && v !== null);
   return kept.length ? Object.fromEntries(kept) : null;
 }
-/** A wire's settings. The stored graph keeps them in `wire.config` (maxCycles, onExhausted: composer.mjs, canvas-ops.mjs);
- *  a manifest-shaped wire carries `maxCycles` at the top level. config wins; the top level is the fallback. */
 export function wireConfig(w) {
   const top = w && w.maxCycles !== undefined && w.maxCycles !== null ? { maxCycles: w.maxCycles } : {};
   return cleanConfig({ ...top, ...(cleanConfig(w && w.config) || {}) });
@@ -30,7 +20,6 @@ const list = (a) => (Array.isArray(a) ? a.filter((x) => x && typeof x === 'objec
 const byId = (a) => new Map(list(a).map((x) => [x.id, x]));
 const plainLabel = (n) => (n && (n.key || n.kind)) || 'step';
 const ends = (w) => canon({ from: w.from ?? null, to: w.to ?? null });
-// Plain words for the other node settings (F27, U-T13). Any key not listed reads "settings changed".
 export const CONFIG_KEY_WORDS = {
   promptHints: 'instructions changed',
   params: 'script settings changed',
@@ -42,13 +31,6 @@ export const CONFIG_KEY_WORDS = {
 const OTHER_WORDS = 'settings changed';
 const shown = (v) => (v === undefined || v === null || v === '' ? 'default' : String(v));
 
-/**
- * @param {{name?: string, nodes?: Array, wires?: Array}} before
- * @param {{name?: string, nodes?: Array, wires?: Array}} after
- * @param {{labelOf?: (node: object) => string, modelLabel?: (id: string) => string|null}} [opts]
- *  `modelLabel(id)` is the model catalog's label for an id (null/absent: the id is shown as it is).
- * @returns {Array<{kind: string, nodeId?: string, text: string}>}
- */
 export function diffGraphs(before, after, { labelOf = plainLabel, modelLabel = null } = {}) {
   const out = [];
   const modelShown = (v) => (v === undefined || v === null || v === '' ? 'inherit' : (typeof modelLabel === 'function' && modelLabel(String(v))) || String(v));
@@ -87,7 +69,6 @@ export function diffGraphs(before, after, { labelOf = plainLabel, modelLabel = n
     if (!prev || ends(prev) !== ends(w)) { rewired = true; continue; }
     const pa = wireConfig(prev) || {};
     const pb = wireConfig(w) || {};
-    // A loop is named after the step that redoes the work; into a join node (or, …) it is named after the sender.
     const isStep = (n) => n && (n.kind === 'agent' || n.kind === 'script');
     const to = b.get(w.to?.node);
     const from = b.get(w.from?.node);

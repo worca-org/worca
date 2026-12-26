@@ -1,5 +1,3 @@
-// test/ui-workflow-test-scope-checks.test.mjs — workflow tests 3b, Task 11: the project checks in the check dialog (board 33) and
-// their rows in one example side by side (board 36), with the command's "Failed:" line (P45).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -105,10 +103,17 @@ test('board 36: the scope rows with folders and patterns in code; the command\'s
   assert.equal(under.firstChild.textContent, 'Changes only files under src/ and test/');
   assert.deepEqual(texts(byLabel('Leaves these files unchanged'), '.wft-res'), ['Met', 'Met']);
   assert.deepEqual(texts(byLabel('Leaves these files unchanged').firstChild, '.code'), ['test/fixtures/**']);
-  assert.deepEqual(texts(byLabel('Changes at most 6 files'), '.wft-res'), ['3 files · met', '4 files · met']);   // final review UI 7: hidden words
+  assert.deepEqual(texts(byLabel('Changes at most 6 files'), '.wft-res'), ['3 files · met', '4 files · met']);
   const why = root.querySelector('.wft-why-cmd');
   assert.equal(why.querySelector('span').textContent.startsWith('Not met for v3 draft: the command ended with an error.'), true);
   const failed = why.querySelector('.wft-failed-line');
   assert.equal(failed.textContent, 'Failed: test/billing/invoice-totals.test.mjs · "rounds three lines of 0.125 to 0.38"; "invoice totals > adds lines"; "x" and 2 more');
   assert.deepEqual(texts(failed, '.code'), ['test/billing/invoice-totals.test.mjs']);
+});
+
+test('a text check that reads a project file keeps that file when it is saved while no project is picked', async () => {
+  const { doc, saved } = dialog({ project: false, check: { id: 'c_1', kind: 'mentions', text: '200 invoices', file: 'CHANGELOG.md' } });
+  click(byText(doc, '.mk-dialog button', 'Save check'));
+  await tick();
+  assert.deepEqual(saved, [{ id: 'c_1', kind: 'mentions', text: '200 invoices', file: 'CHANGELOG.md' }]);
 });

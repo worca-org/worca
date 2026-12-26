@@ -1,7 +1,3 @@
-// Plan 03 C4 / C2 (03-1b): a run given a plan keeps it in its record. `pipelines.plan_ref` names the plan, the copy in
-// `extras/` is indexed as kind `plan` (not `extra`), `rowToState` hands it back with the source run's title, archive
-// removes the copy with the run folder (never a store `plans/` file of the same name), and `readPlanCopy` finds the
-// copy among the run's attached files.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, rmdir, symlink, writeFile } from 'node:fs/promises';
@@ -23,11 +19,10 @@ const dirs = [];
 after(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true, maxRetries: 10 }); });
 
 const SHA = 'ab12cd34' + '0'.repeat(56);
-const COPY = planCopyName(SHA);   // worca-plan-ab12cd34.md
+const COPY = planCopyName(SHA);
 const PLAN = '# Billing page\n\n1. Add the route.\n';
 const kinds = (id) => getDb().prepare('SELECT kind, rel_path FROM artifacts WHERE pipeline_id = ? ORDER BY rel_path').all(id).map((r) => ({ ...r }));
 
-/** A project, and a staged plan copy plus one other attached file, as the doors stage them (C2 stageRunPlan). */
 async function staged() {
   const projectDir = gitDir('run-plan-record');
   const scratch = await mkdtemp(join(tmpdir(), 'worca-run-plan-record-stage-'));
@@ -113,7 +108,6 @@ test('readPlanCopy: finds the copy among the extras by its name; a missing copy 
   await assert.rejects(readPlanCopy({ planRef }, extras), { message: missing }, 'listed, but gone from disk');
   await mkdir(extras[1].path);
   await assert.rejects(readPlanCopy({ planRef }, extras), { message: missing }, 'not a regular file');
-  // The run folder is agent-writable: a link planted at the copy's name is no copy, and its target is never read.
   await rmdir(extras[1].path);
   const secret = join(scratch, 'secret.txt');
   await writeFile(secret, '# not for the agent\n');
@@ -143,7 +137,6 @@ test('createPipeline: an extra named like a plan file is renamed; the plan\'s fi
   dirs.push(other);
   await writeFile(join(other, 'spec.md'), 'UPLOADED');
   const ref = { from: 'text', name: 'plan.md', bytes: 4, sha256: SHA };
-  // The plan's files sit beside the copy; the upload comes from elsewhere and is listed first.
   const p = await createPipeline(projectDir, { prompt: '', extras: [join(other, 'spec.md'), spec, copy], planRef: ref });
   assert.equal(await readFile(join(p.dir, 'extras', 'spec.md'), 'utf8'), 'the spec\n');
   assert.equal(await readFile(join(p.dir, 'extras', 'spec-2.md'), 'utf8'), 'UPLOADED');

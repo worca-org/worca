@@ -1,4 +1,3 @@
-// test/failure-policy-session-host.test.mjs — a misbehaving main agent is retried on the same host, then parks the run.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveFailure, RECOVERY_MAX_AUTO_ATTEMPTS } from '../src/core/failure-policy.mjs';

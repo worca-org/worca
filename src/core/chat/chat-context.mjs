@@ -1,14 +1,12 @@
-// src/core/chat/chat-context.mjs
-// Per-chat persisted state, ported from pre-1.0 integrations/chat_context.js.
-// Keys are "platform:chatId"; state is {active_project, mute_until,
-// muted_messages}. Atomic tmp+rename writes. Default storage lives at
-// worcaHome()/chat-context.json (callers may inject a path for tests).
-
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
+import { isObj } from '../../shared/is.mjs';
+import { writeJsonAtomic } from '../json-atomic.mjs';
+import { readJsonToChange } from '../json-store.mjs';
 import { worcaHome } from '../projects.mjs';
 
 const SCHEMA_VERSION = 1;
+
+const HOLDS = { holds: (v) => isObj(v.chats ?? {}) };
 
 const DEFAULT_CHAT_STATE = {
   active_project: null,
@@ -20,20 +18,25 @@ export function chatContextFile() {
   return join(worcaHome(), 'chat-context.json');
 }
 
-/**
- * @param {string} [filePath] absolute path (defaults to worcaHome()/chat-context.json)
- * @returns {{ get, set, isMuted, incrementMuted }}
- */
 export function createChatContext(filePath = chatContextFile()) {
-  const data = load(filePath);
+  let data = null;
+
+  function stored() {
+    const raw = readJsonToChange(filePath, HOLDS);
+    return raw.chats ? raw : { schema_version: SCHEMA_VERSION, chats: {} };
+  }
 
   function get(chatKey) {
-    return { ...DEFAULT_CHAT_STATE, ...data.chats[chatKey] };
+    try { data ??= stored(); } catch {}
+    return { ...DEFAULT_CHAT_STATE, ...data?.chats[chatKey] };
   }
 
   function set(chatKey, patch) {
-    data.chats[chatKey] = { ...DEFAULT_CHAT_STATE, ...data.chats[chatKey], ...patch };
-    save(filePath, data);
+    const now = stored();
+    const chat = { ...DEFAULT_CHAT_STATE, ...now.chats[chatKey] };
+    const next = { ...now, chats: { ...now.chats, [chatKey]: { ...chat, ...(typeof patch === 'function' ? patch(chat) : patch) } } };
+    writeJsonAtomic(filePath, next);
+    data = next;
   }
 
   function isMuted(chatKey) {
@@ -43,24 +46,8 @@ export function createChatContext(filePath = chatContextFile()) {
   }
 
   function incrementMuted(chatKey) {
-    const current = get(chatKey);
-    set(chatKey, { muted_messages: current.muted_messages + 1 });
+    set(chatKey, (chat) => ({ muted_messages: chat.muted_messages + 1 }));
   }
 
   return { get, set, isMuted, incrementMuted };
-}
-
-function load(filePath) {
-  try {
-    const raw = JSON.parse(readFileSync(filePath, 'utf8'));
-    if (raw && typeof raw === 'object' && raw.chats && typeof raw.chats === 'object') return raw;
-  } catch { /* missing or invalid — start fresh */ }
-  return { schema_version: SCHEMA_VERSION, chats: {} };
-}
-
-function save(filePath, data) {
-  mkdirSync(dirname(filePath), { recursive: true });
-  const tmp = `${filePath}.tmp`;
-  writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
-  renameSync(tmp, filePath);
 }

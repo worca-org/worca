@@ -1,8 +1,3 @@
-// ui/public/tool-overview-sources.mjs — the sections of the tool panel's Overview (issue 1064, plan §3.10): a chat's
-// Environment, Context, Runs, Pull requests, Artifacts and Background; a run's and a project's short lists. Every
-// source is a dep (app.js builds them, one line each), so jsdom tests drive this without app.js. The live parts come
-// from what the browser already has (the run store, the chat panel's meters and command cards, the running Actions);
-// the rest from one GET /api/ask/threads/:id/overview per mount (GET /api/ask/runs/:id for a run), shared by its sections.
 import { runModel } from '../../src/shared/run-model.mjs';
 import { runCostLabel } from '../../src/shared/engine-switch.mjs';
 import { refFromHref } from '../../src/shared/chip-refs.mjs';
@@ -23,7 +18,6 @@ const REFETCH_MS = 400;
 const RECENT = 10;
 
 const nowOf = (deps) => (typeof deps.now === 'function' ? deps.now() : Date.now());
-/** A home folder shown as `~` (the Environment's project row). */
 const tilde = (p) => (typeof p === 'string' ? p.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, '~') : '');
 const pillOf = (state) => { const p = ITEM_PILL[state]; return p ? { tone: p[0], text: p[1] } : null; };
 const prIcon = (state) => (state === 'merged' ? 'merge' : state === 'closed' ? 'pull-request-closed' : state === 'draft' ? 'pull-request-draft' : 'pull-request');
@@ -33,10 +27,6 @@ const prStateOf = (pr) => {
 };
 const since = (deps, iso) => { const t = Date.parse(iso || ''); return Number.isFinite(t) ? Math.max(0, nowOf(deps) - t) : 0; };
 
-/**
- * One fetch shared by a mount's sections: `get(signal)` answers the in-flight promise; `refetchSoon()` debounces a new
- * one (400 ms) and tells the sections that redraw from it; `value` is the last answer (sync readers: Background).
- */
 function sharedFetch(url, deps) {
   let promise = null;
   let timer = null;
@@ -55,7 +45,7 @@ function sharedFetch(url, deps) {
           .then(() => deps.fetch(url, signal ? { signal } : undefined))
           .then((r) => { if (!r || !r.ok) throw new Error(`overview: ${r ? r.status : 'no answer'}`); return r.json(); })
           .then((body) => {
-            if (my === gen) { api.value = body; for (const fn of [...onValue]) { try { fn(); } catch { /* a section's own trouble */ } } }
+            if (my === gen) { api.value = body; for (const fn of [...onValue]) { try { fn(); } catch {} } }
             return body;
           });
         promise.catch(() => {});
@@ -70,10 +60,9 @@ function sharedFetch(url, deps) {
         if (!subs || (signal && signal.aborted)) return;
         promise = null;
         api.get();
-        for (const fn of [...onRefetch]) { try { fn(); } catch { /* a section's own trouble */ } }
+        for (const fn of [...onRefetch]) { try { fn(); } catch {} }
       }, REFETCH_MS);
     },
-    /** A section's live hookup: `redraw` after a refetch (and on every answer with `value: true`). → unsubscribe. */
     hook(redraw, { value = false } = {}) {
       subs += 1;
       const set = value ? onValue : onRefetch;
@@ -83,9 +72,8 @@ function sharedFetch(url, deps) {
   };
   return api;
 }
-const all = (...unsubs) => () => { for (const u of unsubs) { try { if (typeof u === 'function') u(); } catch { /* already gone */ } } };
+const all = (...unsubs) => () => { for (const u of unsubs) { try { if (typeof u === 'function') u(); } catch {} } };
 
-// ── rows shared by the scopes ──────────────────────────────────────────────────────────────────────────
 function actionRow(s, deps) {
   return { key: `act:${s.instanceId}`, icon: s.kind === 'service' ? 'globe' : 'play', text: s.label || s.actionId || 'Action',
     meta: formatUptime(since(deps, s.startedAt)), title: s.runTitle ? `${s.label || s.actionId} · ${s.runTitle}` : undefined,
@@ -96,26 +84,18 @@ function prRow(pr, title, upgrade = null) {
   const state = upgrade && upgrade.state ? String(upgrade.state).toLowerCase() : pr.state;
   const ref = pr.label ? null : refFromHref(pr.url);
   const meta = (upgrade && upgrade.title) || title || '';
-  // A mentioned run's PR (the server's `source: 'mentioned'`): listed after the chat's own, said and drawn quieter.
   const mentioned = pr.source === 'mentioned';
   return { key: `pr:${pr.url}`, icon: prIcon(state), text: pr.label || ref?.label || pr.url, meta: mentioned ? `Mentioned${meta ? ` · ${meta}` : ''}` : meta,
     pill: pillOf(state), href: pr.url, title: mentioned ? `${pr.url} · a PR of a run this chat mentioned` : pr.url, ...(mentioned ? { quiet: true } : {}) };
 }
 
-/** More auto-fix runs than this under one run fold into one "N auto-fixes" line. */
 export const FIX_ROWS_MAX = 2;
 const MENTION_WHY = { link: 'Followed by this chat', followed: 'The run this chat follows', reply: 'Named in a reply', fix: 'Its PR auto-fix reported here' };
-/** A run's saved status and phase as one meta text; the live store wins (R2). */
 function liveOf(rs, r) { return rs ? (rs.byPipeline(r.pipelineId) || (r.runId ? rs.get(r.runId) : null)) : null; }
 function statusText(snap, r) {
   const pill = runPill(snap || { status: r.status, source: 'rest' });
   return !snap && r.status === 'running' && r.phase && r.phase !== r.status ? `${pill.text} · ${r.phase}` : pill.text;
 }
-/**
- * A chat's run row opens its run on the Runs page (C14): `deps.openRun`, the run cards' opener, with the ids and the
- * project or workspace key (the live run's, else the saved History address's), so a saved run opens before History
- * lists it. Without that dep the row goes to the run's page (`route`).
- */
 function openChatRun(deps, threadId, r, snap, route) {
   if (typeof deps.openRun !== 'function') { deps.go(route); return; }
   const saved = /^#history\/(workspaces\/)?([^/]+)\//.exec(r.href || '');
@@ -123,10 +103,6 @@ function openChatRun(deps, threadId, r, snap, route) {
   const projectKey = snap?.projectKey || (saved && !saved[1] ? saved[2] : null);
   deps.openRun({ runId: snap?.runId || r.runId, pipelineId: r.pipelineId, ...(workspaceId ? { workspaceId } : projectKey ? { projectKey } : {}) }, { threadId });
 }
-/**
- * A run's auto-fix runs as child rows (↳ dot, "Auto-fix N", status/phase, its OWN cost when `cost`), or one
- * "N auto-fixes" line past FIX_ROWS_MAX. `known` collects the run ids a live poke redraws.
- */
 function fixRows(parent, deps, known, { threadId, cost }) {
   const list = Array.isArray(parent.fixes) ? parent.fixes : [];
   if (!list.length) return [];
@@ -151,9 +127,6 @@ function fixRows(parent, deps, known, { threadId, cost }) {
   });
 }
 
-// ── a chat ─────────────────────────────────────────────────────────────────────────────────────────────
-/** The chat Overview's sections (D6-D9): Environment, Context, Runs (then its quiet Mentioned group), Pull requests,
- *  Artifacts, Background. */
 export function chatOverviewSections(threadId, deps) {
   const ap = deps.askPanel;
   const data = sharedFetch(`/api/ask/threads/${encodeURIComponent(threadId)}/overview`, deps);
@@ -177,7 +150,7 @@ export function chatOverviewSections(threadId, deps) {
       try {
         const f = (await data.get(signal))?.environment?.followedRun;
         if (f && f.branch) out.push({ key: 'branch', icon: 'git', text: f.branch, meta: f.title || '', title: `Branch of ${f.title || f.pipelineId}` });
-      } catch { /* the rows above stay */ }
+      } catch {}
       return out;
     },
     subscribe: (redraw) => all(data.hook(redraw), watch(['thread'], redraw)),
@@ -201,7 +174,7 @@ export function chatOverviewSections(threadId, deps) {
       const s = snapshot();
       if (!s) return;
       renderContextDetails(host.ownerDocument, host, s, ap.contextActions, { menu: false });
-      if (!refreshed) { refreshed = true; try { ap.contextActions.refresh(); } catch { /* the list stays */ } }
+      if (!refreshed) { refreshed = true; try { ap.contextActions.refresh(); } catch {} }
     },
     subscribe: (redraw) => watch(['context', 'thread'], redraw),
   };
@@ -214,13 +187,12 @@ export function chatOverviewSections(threadId, deps) {
       known.clear();
       const rs = deps.runStore;
       return list.flatMap((r) => {
-        // The live store wins over the saved facts at draw time (R2: a fetch that lands after a poke never undoes it).
         const snap = liveOf(rs, r);
         known.add(r.runId);
         if (snap?.runId) known.add(snap.runId);
         const pill = runPill(snap || { status: r.status, source: 'rest' });
         const cost = snap ? snap.costUsd : r.costUsd;
-        const costText = runCostLabel(r.runEngine, cost, fmtUsd, r.runEngines);   // "cost unknown" on an engine that reports none
+        const costText = runCostLabel(r.runEngine, cost, fmtUsd, r.runEngines);
         const ident = { runId: r.runId, pipelineId: r.pipelineId };
         return [{ key: `run:${r.pipelineId}`, icon: 'run', dot: runModel(snap?.run || { status: r.status, title: r.title }),
           text: snap?.title || r.title, meta: [pill.text, costText].filter(Boolean).join(' · '), title: r.branch ? `Branch ${r.branch}` : undefined,
@@ -232,14 +204,12 @@ export function chatOverviewSections(threadId, deps) {
       const rs = deps.runStore;
       const unStore = rs && typeof rs.subscribe === 'function' ? rs.subscribe((runId, type) => {
         if (type === 'done') data.refetchSoon();
-        if (known.has(runId)) redraw();          // a live status: drawn from the store, no fetch
+        if (known.has(runId)) redraw();
       }) : null;
       return all(data.hook(redraw), unStore, watch(['links'], () => data.refetchSoon()));
     },
   };
 
-  // Mentioned (at the end of Runs): the runs the chat followed, tracked or named but did not start. Quiet, collapsed by
-  // default with a count; status, no cost; a mentioned run's auto-fixes under it.
   const knownMentioned = new Set();
   const mentioned = {
     id: 'mentioned', label: 'Mentioned', collapsed: true, quiet: true,
@@ -265,7 +235,7 @@ export function chatOverviewSections(threadId, deps) {
     },
   };
 
-  const upgrades = new Map();   // refKey → { state, title } from the chip lookup
+  const upgrades = new Map();
   let resolving = null;
   let redrawPrs = null;
   const prs = {
@@ -278,13 +248,12 @@ export function chatOverviewSections(threadId, deps) {
           let any = false;
           for (const [k, v] of Object.entries(map || {})) if (v && typeof v === 'object') { upgrades.set(k, v); any = true; }
           if (any && redrawPrs) redrawPrs();
-        }, () => { /* a failed lookup keeps the stored states */ });
+        }, () => {});
       }
       return list.map((p) => prRow(p, p.title, p.refKey ? upgrades.get(p.refKey) : null));
     },
     subscribe(redraw) {
       redrawPrs = redraw;
-      // A run's PR was recorded or changed state (the server's run-pr-changed frame): refetch when it is one of this chat's.
       const mine = (pid) => { const v = data.value; if (!v) return true; const ids = new Set(); for (const r of [...(v.runs || []), ...(v.mentioned || [])]) { ids.add(r.pipelineId); for (const f of r.fixes || []) ids.add(f.pipelineId); } return ids.has(pid); };
       const unPr = typeof deps.onRunPr === 'function' ? deps.onRunPr((pid) => { if (mine(pid)) data.refetchSoon(); }) : null;
       return all(data.hook(() => { resolving = null; redraw(); }), unPr, () => { redrawPrs = null; });
@@ -298,7 +267,7 @@ export function chatOverviewSections(threadId, deps) {
       const items = list.filter((a) => a.source === 'shown').map((a) => ({ attId: a.attId, name: a.name, bytes: a.bytes, kind: a.kind, mime: a.mime }));
       return list.map((a) => {
         const meta = [formatBytes(a.bytes), ago(a.at, nowOf(deps))].filter(Boolean).join(' · ');
-        if (a.source === 'design') {   // a design the chat holds or named: it opens as its design chat
+        if (a.source === 'design') {
           const kind = a.kind && Object.hasOwn(DESIGN_KIND_LABELS, a.kind) ? DESIGN_KIND_LABELS[a.kind] : 'Design';
           return { key: `design:${a.designId}`, icon: 'design', text: a.name, meta: [kind, ago(a.at, nowOf(deps))].filter(Boolean).join(' · '),
             title: `${kind}: open the design`, ...(typeof deps.openDesign === 'function' ? { open: () => deps.openDesign(a.designId) } : {}) };
@@ -310,8 +279,6 @@ export function chatOverviewSections(threadId, deps) {
         const item = items[index];
         return { key: `att:${a.attId}`, icon: 'file', text: a.name, meta, title: 'Shown in the chat',
           open: () => {
-            // The Overview sits in the panel and reads no setting (clarify answer 2): a non-image opens the chat copy in a
-            // Files tab, an image or svg the pop-up, exactly as the files card does with the setting on.
             const action = fileCardAction({ preview: filePreviewOf(item), enabled: true });
             if (action === 'panel') deps.openInPanel({ threadId, item });
             else deps.openFiles({ threadId, items, index });
@@ -343,8 +310,6 @@ export function chatOverviewSections(threadId, deps) {
   return [environment, context, runs, mentioned, prs, artifacts, background];
 }
 
-// ── a run ──────────────────────────────────────────────────────────────────────────────────────────────
-/** A run's Overview (D10): Environment (status, branch, project, checkout), Pull request, Artifacts, Background. */
 export function runOverviewSections(scope, deps) {
   const pid = scope.id;
   const data = sharedFetch(`/api/ask/runs/${encodeURIComponent(pid)}`, deps);
@@ -399,8 +364,6 @@ export function runOverviewSections(scope, deps) {
   return [environment, pr, artifacts, background];
 }
 
-// ── a project ──────────────────────────────────────────────────────────────────────────────────────────
-/** A project page's Overview (D10): its recent runs (live first, then History; at most 10) and their pull requests. */
 export function projectOverviewSections(projectKey, deps) {
   const recent = () => {
     const out = [];
@@ -438,7 +401,6 @@ export function projectOverviewSections(projectKey, deps) {
   return [runs, prs];
 }
 
-/** The view's sections: a chat side → the chat's; a run side → the run's; a project page → the project's; else null. */
 export function overviewSourceFor(view, deps) {
   if (!view) return null;
   if (view.side && view.side.type === 'chat') return chatOverviewSections(view.side.id, deps);

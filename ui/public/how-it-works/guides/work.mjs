@@ -1,8 +1,3 @@
-// "How it works" copy for the work areas: Chat, Design, Runs, New run, Schedules, Statistics and
-// Team metrics. Static data only: no imports, no state, no DOM. area-guides.mjs freezes and serves it.
-// Every `controls` row names a label the copy mentions and the source file that draws it, so the
-// copy test can keep the words in step with the page.
-
 export const WORK_GUIDES = {
   chat: {
     title: 'How Chat works',
@@ -106,10 +101,10 @@ export const WORK_GUIDES = {
     ],
     controls: [
       { label: 'No project', file: 'ui/public/new-run/new.html' },
-      { label: 'Auto', file: 'ui/public/app.js', find: "name: 'Auto'" },
+      { label: 'Auto', file: 'src/shared/workflow-capabilities.mjs', find: "AUTO_WORKFLOW_NAME = 'Auto'" },
       { label: 'Human in the loop', file: 'ui/public/new-run/new.html' },
-      { label: 'Accept & run', file: 'ui/public/app.js' },
-      { label: 'Cancel run', file: 'ui/public/app.js' },
+      { label: 'Accept & run', file: 'ui/public/runs/question-panel.mjs' },
+      { label: 'Cancel run', file: 'ui/public/runs/question-panel.mjs' },
       { label: 'Start run', file: 'ui/public/new-run/new.html' },
     ],
   },

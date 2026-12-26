@@ -1,4 +1,3 @@
-// test/ui-subagent-cycle-split.test.mjs — dropdown groups split per cycle.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -7,7 +6,6 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 const PROJECT = '/tmp/proj';
@@ -32,7 +30,6 @@ async function boot() {
 const SEP = '|';
 const STEPPER = { version: 1, steps: [
   { kind: 'agents', nodes: [{ id: 's0_0', uiPhase: 'plan', label: 'Plan' }] },
-  // cycles:true here is decorative — the suffix is decided by cyclesPerNode(records), not this flag.
   { kind: 'agents', nodes: [{ id: 's1_0', uiPhase: 'refine', label: 'Refine Plan', cycles: true }] },
 ], feedbacks: [] };
 
@@ -64,8 +61,6 @@ test('cycleAwareLabel adds "· cycle N" only for multi-cycle nodes and falls bac
     } },
     { name: 'cycleAwareLabel falls back to uiPhase when the stepper lacks the nodeId', run: async () => {
       const subs = [{ id: 'x', nodeId: 's1_0', uiPhase: 'refine', cycle: 1, status: 'running' }];
-      // A FROZEN v1 manifest (the only kind that still carries uiPhase). There is no
-      // built-in legacy default any more: manifestFor(null) is an EMPTY manifest.
       const v1 = { version: 1, feedbacks: [], steps: [
         { kind: 'agents', nodes: [{ id: 'refine', uiPhase: 'refine', label: 'Refine' }] },
       ] };
@@ -77,9 +72,6 @@ test('cycleAwareLabel adds "· cycle N" only for multi-cycle nodes and falls bac
   ]);
 });
 
-
-// ── P6b: groups keyed by executionId on v2 records; v1 keys byte-identical ──
-
 const V2 = { version: 2, template: { id: 'w', name: 'W' }, graph: { nodes: [
   { id: 'n_impl', kind: 'agent', key: 'implementer', label: 'Implementer', color: 'blue', x: 0, y: 0, ports: { inputs: [], outputs: [], await: true } },
   { id: 'n_or', kind: 'or', key: null, label: 'OR', x: 0, y: 0, ports: { inputs: [], outputs: [], await: false } }], wires: [] } };
@@ -90,7 +82,6 @@ test('subsByNodeCycleArrays keys by the execution id (executionId, or a v2 x: st
     { id: 'a', nodeId: 'n_impl', cycle: 2, executionId: 'x:n_impl:2:p1t3', status: 'finished' },
     { id: 'b', nodeId: 'n_impl', cycle: 2, executionId: 'x:n_impl:2:p1t4', status: 'running' },
     { id: 'c', nodeId: 'n_impl', cycle: 2, status: 'finished' },
-    // What the harness actually emits on v2: stepKey === executionId, no executionId field.
     { id: 'd', nodeId: 'n_impl', cycle: 2, stepKey: 'x:n_impl:2', status: 'finished' },
   ]);
   assert.deepEqual(Object.keys(g).sort(), ['n_impl|2', 'n_impl|x:n_impl:2', 'n_impl|x:n_impl:2:p1t3', 'n_impl|x:n_impl:2:p1t4']);

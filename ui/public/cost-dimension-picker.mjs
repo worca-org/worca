@@ -1,29 +1,18 @@
-// ui/public/cost-dimension-picker.mjs — the Cost report's searchable picker (Allocate by, then by, Add filter).
-// One per document, placed like the label picker (placeFlyout). Options: [{ id, label, group?, hint? }]. Typing
-// filters by label or id; Enter picks the first visible row; Esc or a press outside closes and refocuses the anchor
-// (`anchor` may be a function that re-queries the button, since the report repaints it).
 import { placeFlyout } from './side-flyout.mjs';
 import { filterDimensionOptions } from '../../src/shared/cost/allocation.mjs';
+import { h } from './dom.mjs';
 
 export const PICKER_GROUPS = Object.freeze({ policy: 'Policy keys', builtin: 'Built-in', other: 'Other keys' });
-const open = new WeakMap();   // doc → { el, close }
+const open = new WeakMap();
 const FOCUSABLE = 'button, a[href], input, select, textarea, summary, label, [contenteditable], [tabindex]';
-
-function h(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
 
 export function closeDimensionPicker(doc) { open.get(doc)?.close(); }
 
-/** @returns {{ el: HTMLElement, close(): void }} */
 export function openDimensionPicker({ doc = globalThis.document, anchor, options, selected = null, title,
   placeholder = 'Search keys', empty = 'No matching keys.', noneLabel = null, onPick, onClose = () => {} }) {
   closeDimensionPicker(doc);
   const anchorEl = () => (typeof anchor === 'function' ? anchor() : anchor);
-  const el = h(doc, 'div', 'cr-picker');
+  const el = h(doc, 'div', 'menu pop cr-picker');
   el.setAttribute('role', 'dialog');
   el.setAttribute('aria-label', title);
   const search = h(doc, 'input', 'input cr-pick-search');
@@ -67,16 +56,12 @@ export function openDimensionPicker({ doc = globalThis.document, anchor, options
     if (refocus) anchorEl()?.focus();
     onClose();
   }
-  // The press's default mousedown action blurs the refocused anchor again: hold it back unless the press lands on a
-  // control that should take the focus itself.
   function outside(e) {
     if (el.contains(e.target) || anchorEl()?.contains(e.target)) return;
     close();
     doc.addEventListener('mousedown', keepFocus, { capture: true, once: true });
   }
   function keepFocus(e) { if (!e.target.closest?.(FOCUSABLE)) e.preventDefault(); }
-  // onPick repaints the report, which replaces the anchor button: refocus AFTER it, through anchorEl() (it re-queries),
-  // and not when onPick opened a follow-up picker (Add filter's value step) that holds the focus now.
   function pick(b) {
     const o = b._opt;
     close(false);

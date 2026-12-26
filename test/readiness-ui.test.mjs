@@ -1,329 +1,311 @@
-// test/readiness-ui.test.mjs — the agent-readiness wiring in ui/public/app.js: chips in the projects
-// list, the breakdown flyout, the ignore list (flyout link + project settings card) and the
-// readiness-changed WebSocket frame. app.js is a browser monolith that cannot be imported under node,
-// so — like ui-id-consistency.test.mjs — these read its source for the contract each piece must keep.
-import { describe, it } from 'node:test';
+import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { JSDOM } from 'jsdom';
+import { useDomRelease } from './helpers/jsdom-release.mjs';
+import { installAppDom } from './helpers/app-dom.mjs';
+import { checkRows } from './helpers/rows.mjs';
+import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-const app = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
+const trackDom = useDomRelease(afterEach);
+const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
+const REPORT = readFileSync(new URL('./fixtures/readiness-report-not-ready.json', import.meta.url), 'utf8');
+const KEY = 'alpha-00000001';
+const SETTINGS = `projects/${KEY}/settings`;
+const summary = (r) => ({ level: r.level, failingCount: r.counts.mustFix + r.counts.shouldFix, ...r.counts });
+const clone = (o) => JSON.parse(JSON.stringify(o));
 
-/** Source of `function <name>(…) {…}` up to the next top-level `}` line. */
-function fnSource(name) {
-  const m = new RegExp(`^(?:async )?function ${name}\\(`, 'm').exec(app);
-  assert.ok(m, `function ${name} exists in app.js`);
-  const end = app.indexOf('\n}\n', m.index);
-  return app.slice(m.index, end + 3);
+function reportWith({ checks = {}, engines = {}, ...top } = {}) {
+  const report = Object.assign(JSON.parse(REPORT), top);
+  for (const [id, o] of Object.entries(checks)) Object.assign(report.checks.find((c) => c.id === id), o);
+  for (const [name, o] of Object.entries(engines)) Object.assign(report.engines[name], o);
+  return report;
 }
-
-describe('readiness UI: chips in the projects list', () => {
-  it('imports the chip renderer statically', () => {
-    assert.match(app, /import \{ renderReadinessChip, readinessAddedToast, readinessMenuModel, renderLevelLabel, LEVEL_WORDS \} from '\.\/readiness-chip\.mjs';/);
-  });
-
-  it('turns a readiness-added frame into the one-time toast', () => {
-    assert.match(app, /msg\.type === 'readiness-added'[\s\S]{0,200}readinessAddedToast\(msg/);
-    assert.match(app, /notify\(toast\)/);
-  });
-
-  it('renderProjectsList paints the chips after the list is built', () => {
-    assert.match(fnSource('renderProjectsList'), /paintReadinessChips\(\)/);
-  });
-
-  it('paintReadinessChips renders from the project summary into the title line, after the name', () => {
-    const src = fnSource('paintReadinessChips');
-    assert.match(src, /renderReadinessChip\(/);
-    assert.match(src, /\.pl-rd-slot/);
-    assert.doesNotMatch(src, /\.pl-sync/, 'not the sync column: it wraps under the sync bar and hides with it');
-  });
-
-  it('the title line of a keyed row holds the name, then the chip slot', () => {
-    const src = fnSource('buildProjectRow');
-    assert.match(src, /className = 'pl-title'/);
-    assert.match(src, /className = 'pl-rd-slot'/);
-    assert.match(src, /title\.append\(name, rdSlot\)/);
-    assert.match(src, /main\.append\(title, path\)/);
-  });
-
-  it('the header chip is the trigger of one createFlyout popup', () => {
-    assert.match(fnSource('newReadinessChip'), /createFlyout\(/);
-  });
-
-  it('the row chip is status only: a click on it opens the project page like the rest of the row', () => {
-    assert.doesNotMatch(app, /closest\('\.pl-rd'\)/, 'the row click handler no longer skips the chip');
-    assert.doesNotMatch(fnSource('paintReadinessChips'), /newReadinessChip\(/);
-  });
+const twoTools = () => reportWith({
+  checks: { 'deps.lockfile': { status: 'fail', title: 'A lockfile', fix: 'Commit the lockfile.' }, 'commands.lint': { status: 'ignored', title: 'A lint command' } },
+  engines: { codex: { used: true, setting: 'used', level: 'ready', detected: true, detectedReason: 'AGENTS.md', reasons: [{ kind: 'setting', text: 'set in Settings' }] } },
 });
 
-describe('readiness UI: popover v2', () => {
-  it('a hash navigation (Back, a link) closes an open popover: it lives on <body>, outside every view', () => {
-    assert.match(app, /addEventListener\('hashchange', closeReadinessPopovers\)/);
-    assert.match(fnSource('closeReadinessPopovers'), /rec\.fly\.isOpen\(\)\) rec\.fly\.close\(\)/);
-  });
-  it('Change in Settings scrolls to the card once the card has filled, not before', () => {
-    assert.match(fnSource('openReadinessSettings'), /readinessScrollTo = key/);
-    assert.match(fnSource('fillReadinessCard'), /readinessScrollTo === key[\s\S]{0,200}scrollIntoView/);
-  });
-  it('opens below the chip', () => {
-    assert.match(fnSource('newReadinessChip'), /mode: 'below'/);
-  });
-  it('scrolling the page closes it (it is fixed, the chip scrolls away): the list chip on .main, the header chip on its page', () => {
-    assert.match(fnSource('newReadinessChip'), /closeOn = document\.querySelector\('\.main'\)/);
-    assert.match(fnSource('newReadinessChip'), /createFlyout\(\{[^}]*closeOn,/);
-    assert.match(fnSource('paintReadinessHeadChip'), /newReadinessChip\(key, fresh, \{ closeOn: screen \}\)/);
-  });
-  it('builds from the pure model and never from innerHTML', () => {
-    const src = fnSource('buildReadinessMenu');
-    assert.match(src, /readinessMenuModel\(/);
-    assert.doesNotMatch(src, /innerHTML/);
-  });
-  it('has a fixed head, a scrolling body and a fixed foot', () => {
-    const src = fnSource('buildReadinessMenu');
-    for (const cls of ['rp-head', 'rp-body', 'rp-foot']) assert.match(src, new RegExp(cls));
-  });
-  it('offers "Not used here" with an Undo toast that restores the previous value', () => {
-    const src = fnSource('buildReadinessMenu');
-    assert.match(src, /Not used here/);
-    assert.match(src, /setReadinessTool\(key, t\.name, 'unused'\)/);
-    assert.match(src, /label: 'Undo'/);
-    assert.match(src, /setReadinessTool\(key, t\.name, prev\)/);
-  });
-  it('the run engine gets no button and no extra hint: its "(runs use it)" reason says it', () => {
-    const src = fnSource('buildReadinessMenu');
-    assert.doesNotMatch(src, /rp-hint/);
-    assert.match(src, /if \(!t\.runs\)/);
-  });
-  it('the not-judged line is plain text; the foot keeps the one Settings link', () => {
-    const src = fnSource('buildReadinessMenu');
-    assert.match(src, /Not judged: /);
-    assert.doesNotMatch(src, /Change in Settings/);
-    assert.match(src, /el\('a', '', 'Settings'\)/);
-    assert.match(src, /openReadinessSettings\(key\)/);
-  });
-  it('the head has no pass count: the passed box says it once', () => {
-    assert.doesNotMatch(fnSource('buildReadinessMenu'), /rp-count/);
-  });
-  it('the popover buttons are design-system buttons, and none is a menuitem', () => {
-    const src = fnSource('buildReadinessMenu');
-    assert.match(src, /'btn btn-sm btn-quiet rp-act'/);
-    assert.match(src, /'btn btn-sm btn-quiet rp-ign', 'Ignore'/);
-    assert.match(src, /'btn btn-sm btn-quiet rp-ign', 'Stop ignoring'/);
-    assert.doesNotMatch(src, /menuitem/);
-  });
-  it('ignored checks can be restored from the popover', () => {
-    assert.match(fnSource('buildReadinessMenu'), /Stop ignoring/);
-  });
-  it('no middle dot in any readiness copy', () => {
-    for (const name of ['buildReadinessMenu', 'fillReadinessCard']) assert.doesNotMatch(fnSource(name), /·/);
-  });
-  it('setReadinessTool writes the whole map and returns the previous value', () => {
-    const src = fnSource('setReadinessTool');
-    assert.match(src, /'readiness\.tools'/);
-    assert.match(src, /return prev/);
-  });
+async function boot(server) {
+  const { window } = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4321/' }));
+  const { wsBox } = installAppDom(window);
+  window.requestAnimationFrame = (fn) => setTimeout(fn, 0);
+  const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+  Object.assign(server, { own: server.own || {}, patches: [], reads: [] });
+  window.fetch = async (url, opts = {}) => {
+    const u = String(url);
+    if (u.includes(`/api/projects/${KEY}/readiness`)) {
+      server.reads.push(u);
+      if (server.held) await server.held;
+      return ok({ readiness: clone(server.report) });
+    }
+    if (u.includes(`/api/projects/${KEY}/settings`)) {
+      if (opts.method !== 'PATCH') return ok({ own: clone(server.own), effective: {} });
+      const body = JSON.parse(opts.body);
+      server.patches.push(body);
+      if (server.patchFails) return { ok: false, status: 500, json: async () => ({ error: 'disk full' }) };
+      for (const [k, v] of Object.entries(body)) { if (v === null) delete server.own[k]; else server.own[k] = v; }
+      return ok({ ok: true });
+    }
+    if (u.includes('/api/projects')) return ok({ projects: [{ name: 'alpha', path: '/p/alpha', exists: true, key: KEY, readiness: summary(server.report) }] });
+    if (u.includes('/api/history')) return ok({ pipelines: [], ghAvailable: false });
+    return ok({ config: { steps: {}, customModels: [] }, models: [], efforts: [], branches: [], workspaces: [], agents: [], channels: [] });
+  };
+  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator', 'requestAnimationFrame']) {
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
+  }
+  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
+  const doc = window.document;
+  const settle = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0)); };
+  const app = {
+    window, doc, settle,
+    async go(hash) { window.location.hash = hash; await settle(); },
+    async click(node) { node.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })); await settle(); },
+    async changed() { wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'readiness-changed', action: KEY }) }); await settle(); },
+    chip: () => doc.querySelector('#proj-detail .pd-rd-slot .pl-rd'),
+    pop: () => [...doc.querySelectorAll('.readiness-pop')].find((m) => !m.hidden) || null,
+    async report() { if (!app.pop()) await app.click(app.chip()); return app.pop(); },
+    button: (host, words) => [...host.querySelectorAll('button')].find((b) => b.textContent === words),
+    card: () => doc.querySelector(`.readiness-settings-card[data-key="${KEY}"]`),
+    tool: (label) => [...app.card().querySelectorAll('.rs-row')].find((r) => r.querySelector('.rs-name').textContent === label),
+    toasts: () => [...doc.querySelectorAll('#toasts > .toast')],
+  };
+  await settle();
+  return app;
+}
+const texts = (nodes) => [...nodes].map((n) => n.textContent);
+
+test('the projects list: the chip sits in the title line after the name, and a change repaints it with its count', async () => {
+  const server = { report: twoTools() };
+  const app = await boot(server);
+  await app.go('projects');
+  const row = () => app.doc.querySelector(`#projects-list .pl-item[data-key="${KEY}"]`);
+  const chip = row().querySelector('.pl-rd');
+  assert.ok(chip, 'the list paints the chip with its rows');
+  assert.deepEqual([...row().querySelector('.pl-title').children].map((n) => n.className), ['pl-name', 'pl-rd-slot']);
+  assert.equal(chip.parentNode.className, 'pl-rd-slot');
+  assert.equal(row().querySelector('.pl-title').nextElementSibling.className, 'proj-path', 'the path is under the title line');
+
+  server.report = reportWith({ level: 'partial', counts: { mustFix: 0, shouldFix: 2, passed: 5, applicable: 9 } });
+  await app.changed();
+  const now = row().querySelector('.pl-rd');
+  assert.equal(now.textContent, 'Partly ready2', 'the level of the new report and its open problems');
+  assert.equal(now.title, '2 should fix. 5 of 9 checks pass.');
 });
 
-describe('readiness UI: ignore list and recheck', () => {
-  it('ignoring a check PATCHes the project settings with the extended readiness.ignore list', () => {
-    const src = fnSource('setReadinessIgnore');
-    assert.match(src, /\/settings`/);
-    assert.match(src, /method: 'PATCH'/);
-    assert.match(src, /'readiness\.ignore'/);
-  });
-
-  it('recheck re-evaluates past the cache', () => {
-    assert.match(fnSource('fetchReadinessReport'), /refresh=1/);
-    assert.match(fnSource('buildReadinessMenu'), /Recheck[\s\S]{0,300}refresh: true/);
-  });
-
-  it('an error toast uses the err tone', () => {
-    assert.match(fnSource('buildReadinessMenu'), /tone: 'err'/);
-  });
+test('no fact twice in the popover', async () => {
+  const report = reportWith();
+  assert.ok(report.engines.claude.reasons.some((r) => r.kind === 'run-engine'), 'the run engine is used');
+  const app = await boot({ report });
+  await app.go(`projects/${KEY}`);
+  const pop = await app.report();
+  assert.ok(pop, 'the popover is open');
+  assert.equal(pop.querySelector('.rp-hint'), null);
+  assert.equal(pop.querySelector('.rp-count'), null);
+  assert.equal(pop.querySelectorAll('a[href$="/settings"]').length, 1);
 });
 
-describe('readiness UI: project settings card', () => {
-  it('buildPdSettings appends the Agent Readiness card', () => {
-    assert.match(fnSource('buildPdSettings'), /buildReadinessSettingsCard\(/);
-  });
-
-  it('the card toggles each check through readiness.ignore with a switch', () => {
-    assert.match(fnSource('buildReadinessSettingsCard'), /readiness-settings-card/);
-    const src = fnSource('fillReadinessCard');
-    assert.match(src, /'Agent readiness'/);
-    assert.match(src, /type = 'checkbox'/);
-    assert.match(src, /setReadinessIgnore\(/);
-  });
+test('the popover: level chips are .badge, a failing check leads with .issue-sev, the boxes are .disclosure with icons', async () => {
+  const report = reportWith({ checks: {
+    'deps.lockfile': { status: 'fail', fix: 'Commit the lockfile.' },
+    'commands.build': { status: 'fail', fix: 'Add a build script.' },
+    'commands.lint': { status: 'ignored' },
+  } });
+  report.checks.push({ id: 'x.blocker', scope: 'repository', status: 'fail', severity: 'blocker', title: 'A blocker', fix: 'Fix it.' });
+  const app = await boot({ report });
+  await app.go(`projects/${KEY}`);
+  assert.ok(app.chip().classList.contains('badge'), 'the header chip is the shared chip');
+  const pop = await app.report();
+  assert.ok(pop, 'the popover is open');
+  const labels = [...pop.querySelectorAll('.rd-lbl')];
+  assert.ok(labels.length > 0 && labels.every((l) => l.classList.contains('badge')), 'level labels are .badge');
+  const rows = [...pop.querySelectorAll('.rp-chk')];
+  assert.equal(rows.length, 3, 'one failing repository check per severity');
+  const SEV = { 'Must fix': 'sev-critical', 'Should fix': 'sev-minor', Advice: 'sev-suggestion' };
+  for (const row of rows) {
+    const sev = row.querySelectorAll('.issue-sev');
+    assert.equal(sev.length, 1, 'one severity chip per failing check');
+    assert.ok(row.classList.contains(SEV[sev[0].textContent]), `${sev[0].textContent} tints the chip through ${SEV[sev[0].textContent]}`);
+  }
+  const boxes = [...pop.querySelectorAll('details.rp-more')];
+  assert.equal(boxes.length, 2, 'the passed and the ignored box');
+  for (const d of boxes) {
+    assert.ok(d.classList.contains('disclosure'), 'the box is the shared .disclosure');
+    assert.ok(d.querySelector(':scope > summary > .ic.rp-lead > svg'), 'the box leads with an icons.mjs icon');
+  }
+  assert.ok(boxes[0].querySelector('summary .rp-lead.is-check'), 'the passed box leads with the check icon');
+  assert.ok(boxes[1].querySelector('summary .rp-lead.is-none'), 'the ignored box leads with the none icon');
+  assert.equal(pop.querySelector('.rp-sevdot, .rp-chev, .rp-tick, .rp-gdot'), null, 'no hand-drawn marks');
 });
 
-describe('readiness UI: settings card v2', () => {
-  it('one three-way control per tool', () => {
-    const src = fnSource('fillReadinessCard');
-    assert.match(src, /seg seg-sm/);
-    for (const w of ["'Detect'", "'Used'", "'Not used'"]) assert.ok(src.includes(w), w);
-    assert.match(src, /aria-pressed/);
-  });
-  it('says what Detect finds and whether the tool is judged; the run engine\'s line says only how it is judged', () => {
-    const src = fnSource('fillReadinessCard');
-    assert.match(src, /Detect finds: /);
-    assert.match(src, /Detect finds nothing/);
-    assert.match(src, /Not judged\./);
-    assert.match(src, /textContent: runs \? judged : `\$\{finds\}\. \$\{judged\}`/);
-  });
-  it('the run engine cannot be set to Not used, and the disabled button says why in its tooltip', () => {
-    const src = fnSource('fillReadinessCard');
-    assert.match(src, /Runs use this tool, so it is always judged\. To stop, change the Run engine setting\./);
-    assert.match(src, /b\.disabled = true; b\.title = 'Runs use this tool';/);
-  });
-  it('View report is a design-system button', () => {
-    assert.match(fnSource('fillReadinessCard'), /className: 'btn btn-sm btn-quiet rs-view'/);
-  });
-  it('a choice writes through setReadinessTool', () => {
-    assert.match(fnSource('fillReadinessCard'), /setReadinessTool\(key, name, v\)/);
-  });
-  it('the chosen button is marked on, like every .seg', () => {
-    assert.match(fnSource('fillReadinessCard'), /classList\.toggle\('on', e\.setting === v\)/);
-  });
-  it('the card can take focus when Settings is opened from the popover', () => {
-    assert.match(fnSource('buildReadinessSettingsCard'), /tabIndex = -1/);
-  });
-});
-
-describe('readiness UI: WebSocket frame', () => {
-  it('readiness-changed refetches the project report and repaints', () => {
-    const i = app.indexOf("msg.type === 'readiness-changed'");
-    assert.ok(i > 0, 'handled in handleServerMessage');
-    const block = app.slice(i, i + 900);
-    assert.match(block, /refreshReadiness\(/);
-    assert.match(block, /return;/);
-  });
-
-  it('readiness-changed also repaints an open popover or a settings card outside the Projects page', () => {
-    const i = app.indexOf("msg.type === 'readiness-changed'");
-    const block = app.slice(i, i + 600);
-    assert.match(block, /readiness-settings-card/);
-    assert.doesNotMatch(block, /currentView\(\) === 'projects'\) void refreshReadiness/);
-  });
-
-  it('a refreshed report becomes the row summary with its counts', () => {
-    assert.match(fnSource('applyReadinessReport'), /summaryOfClient\(report\)/);
-    assert.match(app, /const summaryOfClient = \(r\) => \(\{ level: r\.level, failingCount: r\.counts\.mustFix \+ r\.counts\.shouldFix, \.\.\.r\.counts \}\);/);
-  });
-});
-
-describe('readiness UI: repaint keeps the reader\'s place', () => {
-  it('a repaint keeps which boxes are open and the body scroll (spec 5)', () => {
-    const src = fnSource('paintReadinessMenu');
-    assert.match(src, /\.rp-more/);
-    assert.match(src, /scrollTop/);
-    assert.match(src, /\.open = true/);
-  });
-});
-
-describe('readiness UI: one fact once (jsdom)', () => {
-  it('no fact twice in the popover', async () => {
-    const { JSDOM } = await import('jsdom');
-    const { pathToFileURL, fileURLToPath } = await import('node:url');
-    const { readIndexHtml } = await import('../src/core/read-index-html.mjs');
-    const report = JSON.parse(readFileSync(new URL('./fixtures/readiness-report-not-ready.json', import.meta.url), 'utf8'));
-    assert.ok(report.engines.claude.reasons.some((r) => r.kind === 'run-engine'), 'the run engine is used');
-    const KEY = 'alpha-00000001';
-    const dom = new JSDOM(readIndexHtml(), { url: 'http://localhost:4321/' });
-    const { window } = dom;
-    try {
-      window.Element.prototype.scrollIntoView = function () {};
-      window.WebSocket = class { addEventListener() {} send() {} close() {} };
-      window.requestAnimationFrame = (fn) => setTimeout(fn, 0);
-      const ok = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
-      const summary = { level: report.level, failingCount: report.counts.mustFix + report.counts.shouldFix, ...report.counts };
-      window.fetch = (url) => {
-        const u = String(url);
-        if (u.includes(`/api/projects/${KEY}/readiness`)) return ok({ readiness: report });
-        if (u.includes(`/api/projects/${KEY}/settings`)) return ok({ own: {}, effective: {} });
-        if (u.includes('/api/projects')) return ok({ projects: [{ name: 'alpha', path: '/p/alpha', exists: true, key: KEY, readiness: summary }] });
-        if (u.includes('/api/history')) return ok({ pipelines: [], ghAvailable: false });
-        return ok({ config: { steps: {}, customModels: [] }, models: [], efforts: [], branches: [], workspaces: [], agents: [], channels: [] });
-      };
-      for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator', 'requestAnimationFrame']) {
-        try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
+test('the popover: where it opens, what closes it, what a repaint keeps, and the way to the Settings card', async () => {
+  const server = { report: twoTools() };
+  const app = await boot(server);
+  const { window, doc } = app;
+  await app.go(`projects/${KEY}`);
+  await checkRows([
+    { name: 'it opens below the chip, left edges in line', run: async () => {
+      app.chip().getBoundingClientRect = () => ({ left: 300, right: 420, top: 100, bottom: 124, width: 120, height: 24 });
+      const pop = await app.report();
+      assert.deepEqual([pop.style.left, pop.style.top], ['300px', '130px']);
+      assert.deepEqual([...pop.children].map((n) => n.className), ['rp-head', 'rp-body', 'rp-foot'], 'a fixed head, a scrolling body, a fixed foot');
+    } },
+    { name: 'a repaint while it is open shows the new report and keeps the open box and the scroll', run: async () => {
+      const pop = await app.report();
+      pop.querySelector('.rp-more').open = true;
+      pop.querySelector('.rp-body').scrollTop = 40;
+      server.report = twoTools();
+      server.report.checks.find((c) => c.id === 'deps.lockfile').title = 'A lockfile, committed';
+      await app.changed();
+      assert.equal(app.pop(), pop, 'the same popover, still open');
+      assert.equal(pop.querySelector('.rp-chk-t').textContent, 'A lockfile, committed');
+      assert.deepEqual([...pop.querySelectorAll('.rp-more')].map((d) => d.open), [true, false]);
+      assert.equal(pop.querySelector('.rp-body').scrollTop, 40);
+    } },
+    { name: 'a scroll of the project page closes it: it is fixed, the chip scrolls away', run: async () => {
+      await app.report();
+      app.chip().closest('#proj-detail > *').dispatchEvent(new window.Event('scroll'));
+      assert.equal(app.pop(), null);
+    } },
+    { name: 'a hash navigation closes it: it lives on <body>, outside every view', run: async () => {
+      await app.report();
+      await app.go('projects');
+      assert.equal(app.pop(), null);
+    } },
+    { name: 'Settings goes to the card only once the card has filled', run: async () => {
+      await app.go(`projects/${KEY}`);
+      const pop = await app.report();
+      const scrolled = [];
+      const scrollIntoView = window.Element.prototype.scrollIntoView;
+      window.Element.prototype.scrollIntoView = function () { scrolled.push(this); };
+      let release;
+      const settings = window.fetch;
+      const held = new Promise((r) => { release = r; });
+      window.fetch = globalThis.fetch = async (u, o) => { if (String(u).endsWith('/settings') && (o?.method || 'GET') === 'GET') await held; return settings(u, o); };
+      try {
+        await app.click([...pop.querySelectorAll('.rp-foot a')].find((a) => a.textContent === 'Settings'));
+        assert.equal(window.location.hash, `#${SETTINGS}`);
+        assert.equal(app.pop(), null, 'the popover closed');
+        assert.equal(app.card().querySelector('.rs-row'), null, 'the card has no rows yet');
+        assert.ok(!scrolled.includes(app.card()), 'so the page does not move yet');
+        release();
+        await app.settle();
+        assert.ok(app.card().querySelector('.rs-row'), 'the card has filled');
+        assert.ok(scrolled.includes(app.card()));
+        assert.equal(doc.activeElement, app.card());
+      } finally {
+        release();
+        window.fetch = globalThis.fetch = settings;
+        window.Element.prototype.scrollIntoView = scrollIntoView;
       }
-      const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
-      await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-      const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0)); };
-      window.location.hash = `projects/${KEY}`;
-      await settle();
-      window.document.querySelector('#proj-detail .pd-rd-slot .pl-rd').dispatchEvent(new window.MouseEvent('click', { bubbles: true, detail: 1 }));
-      await settle();
-      const pop = [...window.document.querySelectorAll('.readiness-pop')].find((m) => !m.hidden);
-      assert.ok(pop, 'the popover is open');
-      assert.equal(pop.querySelector('.rp-hint'), null);
-      assert.equal(pop.querySelector('.rp-count'), null);
-      assert.equal(pop.querySelectorAll('a[href$="/settings"]').length, 1);
-    } finally { window.close(); }
-  });
+    } },
+    { name: 'one popover per project, however often its page opens', run: () => {
+      assert.equal(doc.querySelectorAll('.readiness-pop').length, 1);
+    } },
+  ]);
 });
 
-describe('readiness UI: the popover is built from the shared pieces (jsdom)', () => {
-  it('level chips are .badge, a failing check leads with .issue-sev, the boxes are .disclosure with icons', async () => {
-    const { JSDOM } = await import('jsdom');
-    const { pathToFileURL, fileURLToPath } = await import('node:url');
-    const { readIndexHtml } = await import('../src/core/read-index-html.mjs');
-    const report = JSON.parse(readFileSync(new URL('./fixtures/readiness-report-not-ready.json', import.meta.url), 'utf8'));
-    // One failing repository check per severity, and one ignored, so every mark is drawn.
-    const set = (id, o) => Object.assign(report.checks.find((c) => c.id === id), o);
-    set('deps.lockfile', { status: 'fail', fix: 'Commit the lockfile.' });
-    set('commands.build', { status: 'fail', fix: 'Add a build script.' });
-    set('commands.lint', { status: 'ignored' });
-    report.checks.push({ id: 'x.blocker', scope: 'repository', status: 'fail', severity: 'blocker', title: 'A blocker', fix: 'Fix it.' });
-    const KEY = 'alpha-00000001';
-    const dom = new JSDOM(readIndexHtml(), { url: 'http://localhost:4321/' });
-    const { window } = dom;
-    try {
-      window.Element.prototype.scrollIntoView = function () {};
-      window.WebSocket = class { addEventListener() {} send() {} close() {} };
-      window.requestAnimationFrame = (fn) => setTimeout(fn, 0);
-      const ok = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
-      const summary = { level: report.level, failingCount: report.counts.mustFix + report.counts.shouldFix, ...report.counts };
-      window.fetch = (url) => {
-        const u = String(url);
-        if (u.includes(`/api/projects/${KEY}/readiness`)) return ok({ readiness: report });
-        if (u.includes(`/api/projects/${KEY}/settings`)) return ok({ own: {}, effective: {} });
-        if (u.includes('/api/projects')) return ok({ projects: [{ name: 'alpha', path: '/p/alpha', exists: true, key: KEY, readiness: summary }] });
-        if (u.includes('/api/history')) return ok({ pipelines: [], ghAvailable: false });
-        return ok({ config: { steps: {}, customModels: [] }, models: [], efforts: [], branches: [], workspaces: [], agents: [], channels: [] });
-      };
-      for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator', 'requestAnimationFrame']) {
-        try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
+test('the popover: its words are text, and its buttons write the project settings', async () => {
+  const server = { report: twoTools(), own: { 'readiness.tools': { cursor: 'used', codex: 'used' }, 'readiness.ignore': ['commands.lint', 'gone.check'] } };
+  const markup = '<img src=x>';
+  Object.assign(server.report.checks.find((c) => c.id === 'deps.lockfile'), { title: `A lockfile ${markup}`, detail: `none ${markup}`, fix: `Commit it ${markup}` });
+  Object.assign(server.report.checks.find((c) => c.id === 'git.repo'), { title: `A repository ${markup}`, detail: `found ${markup}` });
+  const app = await boot(server);
+  await app.go(`projects/${KEY}`);
+  const pop = await app.report();
+  const tool = (label) => [...pop.querySelectorAll('.rp-tool')].find((r) => r.querySelector('.rp-tool-n').textContent.startsWith(label));
+  const patched = async (act) => { server.patches.length = 0; server.reads.length = 0; await act(); return server.patches; };
+  await checkRows([
+    { name: 'markup in a report is text', run: () => {
+      assert.equal(pop.querySelector('img'), null);
+      assert.equal(pop.textContent.split(markup).length - 1, 5, 'every one of the five strings is shown as sent');
+    } },
+    { name: 'the run engine has its reason and no button; another used tool can be marked as not used', run: () => {
+      assert.match(tool('Claude Code').textContent, /\(runs use it\)/);
+      assert.equal(tool('Claude Code').querySelector('button'), null);
+      assert.equal(app.button(tool('OpenAI Codex'), 'Not used here').className, 'btn btn-sm btn-quiet rp-act');
+    } },
+    { name: 'the tools that are not judged are one plain line', run: () => {
+      const line = pop.querySelector('.rp-notjudged');
+      assert.equal(line.textContent, 'Not judged: GitHub Copilot, Cursor.');
+      assert.equal(line.children.length, 0, 'no link of its own: the foot has the one Settings link');
+      assert.deepEqual(texts(pop.querySelectorAll('a')), ['Settings']);
+    } },
+    { name: 'Ignore and Stop ignoring are small quiet buttons, nothing is a menu item, no copy uses a middle dot', run: () => {
+      for (const words of ['Ignore', 'Stop ignoring']) assert.equal(app.button(pop, words).className, 'btn btn-sm btn-quiet rp-ign', words);
+      assert.equal(pop.querySelector('[role^="menuitem"]'), null);
+      assert.doesNotMatch(pop.textContent, /·/);
+    } },
+    { name: '"Not used here" changes that tool only, and Undo puts its earlier choice back', run: async () => {
+      assert.deepEqual(await patched(() => app.click(app.button(tool('OpenAI Codex'), 'Not used here'))), [{ 'readiness.tools': { cursor: 'used', codex: 'unused' } }]);
+      const toast = app.toasts().find((t) => t.textContent.includes('OpenAI Codex marked as not used'));
+      assert.ok(toast, 'a toast says so');
+      assert.deepEqual(await patched(() => app.click(app.button(toast, 'Undo'))), [{ 'readiness.tools': { cursor: 'used', codex: 'used' } }]);
+      assert.equal(server.reads.length, 1, 'and the report is read again');
+    } },
+    { name: 'Ignore adds the check to the list, keeps the other ids and evaluates again', run: async () => {
+      assert.deepEqual(await patched(() => app.click(app.button(pop, 'Ignore'))), [{ 'readiness.ignore': ['commands.lint', 'gone.check', 'deps.lockfile'] }]);
+      assert.match(server.reads.at(-1), /\?refresh=1$/);
+    } },
+    { name: 'Stop ignoring takes the check off the list', run: async () => {
+      assert.deepEqual(await patched(() => app.click(app.button(pop, 'Stop ignoring'))), [{ 'readiness.ignore': ['gone.check', 'deps.lockfile'] }]);
+      assert.match(server.reads.at(-1), /\?refresh=1$/);
+    } },
+    { name: 'Recheck evaluates past the server cache and writes nothing', run: async () => {
+      assert.deepEqual(await patched(() => app.click(app.button(pop, 'Recheck'))), []);
+      assert.deepEqual(server.reads.map((u) => u.replace(/.*\/readiness/, '')), ['?refresh=1']);
+    } },
+    { name: 'a failed write is an error toast, and the button works again', run: async () => {
+      server.patchFails = true;
+      await app.click(app.button(tool('OpenAI Codex'), 'Not used here'));
+      const toast = app.toasts().find((t) => t.textContent.includes('Could not save. OpenAI Codex is still judged.'));
+      assert.ok(toast, 'a toast says so');
+      assert.ok(toast.classList.contains('err'), toast.className);
+      assert.equal(app.button(tool('OpenAI Codex'), 'Not used here').disabled, false);
+    } },
+  ]);
+});
+
+test('the Settings card: one Detect, Used, Not used control per tool, with what Detect finds and how the tool is judged', async () => {
+  const server = { report: twoTools() };
+  const app = await boot(server);
+  await app.go(SETTINGS);
+  const seg = (label) => [...app.tool(label).querySelectorAll('.seg.seg-sm > button')];
+  await checkRows([
+    { name: 'its title, its View report button and no middle dot in its copy', run: () => {
+      assert.equal(app.card().querySelector('h3').textContent, 'Agent readiness');
+      assert.equal(app.button(app.card(), 'View report').className, 'btn btn-sm btn-quiet rs-view');
+      assert.doesNotMatch(app.card().textContent, /·/);
+    } },
+    { name: 'the chosen button is pressed and marked on', run: () => {
+      for (const [label, chosen] of [['Claude Code', 'Detect'], ['OpenAI Codex', 'Used'], ['Cursor', 'Detect']]) {
+        assert.deepEqual(texts(seg(label)), ['Detect', 'Used', 'Not used'], label);
+        assert.deepEqual(texts(seg(label).filter((b) => b.getAttribute('aria-pressed') === 'true')), [chosen], label);
+        assert.deepEqual(texts(seg(label).filter((b) => b.classList.contains('on'))), [chosen], label);
       }
-      const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
-      await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-      const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0)); };
-      window.location.hash = `projects/${KEY}`;
-      await settle();
-      const chip = window.document.querySelector('#proj-detail .pd-rd-slot .pl-rd');
-      assert.ok(chip.classList.contains('badge'), 'the header chip is the shared chip');
-      chip.dispatchEvent(new window.MouseEvent('click', { bubbles: true, detail: 1 }));
-      await settle();
-      const pop = [...window.document.querySelectorAll('.readiness-pop')].find((m) => !m.hidden);
-      assert.ok(pop, 'the popover is open');
-      const labels = [...pop.querySelectorAll('.rd-lbl')];
-      assert.ok(labels.length > 0 && labels.every((l) => l.classList.contains('badge')), 'level labels are .badge');
-      const rows = [...pop.querySelectorAll('.rp-chk')];
-      assert.equal(rows.length, 3, 'one failing repository check per severity');
-      const SEV = { 'Must fix': 'sev-critical', 'Should fix': 'sev-minor', Advice: 'sev-suggestion' };
-      for (const row of rows) {
-        const sev = row.querySelectorAll('.issue-sev');
-        assert.equal(sev.length, 1, 'one severity chip per failing check');
-        assert.ok(row.classList.contains(SEV[sev[0].textContent]), `${sev[0].textContent} tints the chip through ${SEV[sev[0].textContent]}`);
-      }
-      const boxes = [...pop.querySelectorAll('details.rp-more')];
-      assert.equal(boxes.length, 2, 'the passed and the ignored box');
-      for (const d of boxes) {
-        assert.ok(d.classList.contains('disclosure'), 'the box is the shared .disclosure');
-        assert.ok(d.querySelector(':scope > summary > .ic.rp-lead > svg'), 'the box leads with an icons.mjs icon');
-      }
-      assert.ok(boxes[0].querySelector('summary .rp-lead.is-check'), 'the passed box leads with the check icon');
-      assert.ok(boxes[1].querySelector('summary .rp-lead.is-none'), 'the ignored box leads with the none icon');
-      assert.equal(pop.querySelector('.rp-sevdot, .rp-chev, .rp-tick, .rp-gdot'), null, 'no hand-drawn marks');
-    } finally { window.close(); }
-  });
+    } },
+    { name: 'the line says what Detect finds and whether the tool is judged; the run engine\'s says only how it is judged', run: () => {
+      const line = (label) => app.tool(label).querySelector('.rs-find').textContent;
+      assert.deepEqual([line('OpenAI Codex'), line('Cursor'), line('Claude Code')],
+        ['Detect finds: AGENTS.md. Judged: Ready.', 'Detect finds nothing. Not judged.', 'Judged: Not ready.']);
+    } },
+    { name: 'the run engine cannot be set to Not used, and says why', run: () => {
+      const off = seg('Claude Code').filter((b) => b.disabled);
+      assert.deepEqual([texts(off), off[0]?.title], [['Not used'], 'Runs use this tool']);
+      assert.equal(app.tool('Claude Code').querySelector('.rs-note').textContent, 'Runs use this tool, so it is always judged. To stop, change the Run engine setting.');
+      assert.ok(seg('OpenAI Codex').every((b) => !b.disabled));
+      assert.equal(app.tool('OpenAI Codex').querySelector('.rs-note'), null);
+    } },
+    { name: 'a choice writes the tool map; Detect takes the tool off it', run: async () => {
+      await app.click(app.button(app.tool('Cursor'), 'Used'));
+      await app.click(app.button(app.tool('OpenAI Codex'), 'Detect'));
+      assert.deepEqual(server.patches, [{ 'readiness.tools': { cursor: 'used' } }, { 'readiness.tools': { cursor: 'used' } }]);
+    } },
+    { name: 'a readiness change fills the card again', run: async () => {
+      server.report.engines.cursor.detectedReason = '.cursor/rules';
+      await app.changed();
+      assert.equal(app.tool('Cursor').querySelector('.rs-find').textContent, 'Detect finds: .cursor/rules. Not judged.');
+    } },
+  ]);
 });

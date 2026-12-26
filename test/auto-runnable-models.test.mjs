@@ -1,8 +1,3 @@
-// test/auto-runnable-models.test.mjs
-// Auto must only design with models this install can RUN. On a host where Claude Code is
-// signed out (a hosted worca that reaches models only through OpenRouter), a first-party id the
-// classifier picks — or the "default model" a stage without one falls back to — dies at its
-// first spawn with "Not logged in" (worca-01, 2026-09-26: planner/reviewer on claude-opus-5).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { autoModelsFor } from '../src/core/auto/runnable.mjs';
@@ -14,7 +9,7 @@ const CATALOG = [
   { id: 'claude-opus-5', efforts: ['high'] },
   { id: 'claude-sonnet-5', efforts: ['medium'] },
   { id: 'openrouter-nemotron', efforts: ['medium'], bridged: 'openai' },
-  { id: 'gateway-model', efforts: ['medium'] },                       // an env-routed entry (ANTHROPIC_BASE_URL)
+  { id: 'gateway-model', efforts: ['medium'] },
   { id: 'copilot-gpt', efforts: ['medium'], bridged: 'copilot', needsSignIn: true },
 ];
 const routed = (id) => id === 'openrouter-nemotron' || id === 'gateway-model' || id === 'copilot-gpt';

@@ -1,6 +1,3 @@
-// src/core/chat/conversations.mjs — v85/v86 freeform chat store: platform thread ↔ Ask thread bindings, opaque control
-// refs, delivered message parts, and handled platform event ids. Pure SQL over core/db.mjs; no network, no clock
-// beyond the injected `now`. Loads in the server and in the Ask MCP child (tool-deps reads conversationForThread).
 import { randomBytes } from 'node:crypto';
 import { getDb, prepare, tx } from '../db.mjs';
 
@@ -43,7 +40,6 @@ export function findConversation({ plugin, channelId, chatId }) {
   return r ? rowToConversation(r) : null;
 }
 
-/** The active binding of an Ask thread, or null (the MCP child calls this per tool list). */
 export function conversationForThread(askThreadId) {
   if (typeof askThreadId !== 'string' || !askThreadId) return null;
   getDb();
@@ -51,9 +47,6 @@ export function conversationForThread(askThreadId) {
   return r ? rowToConversation(r) : null;
 }
 
-/** Where each of these Ask threads came from: Map threadId -> { plugin, channelId, platform } for threads a chat
- *  integration opened; app chats are absent. The current binding wins; a thread a New conversation left behind keeps
- *  its origin through its delivered rows (chat_deliveries still name the conversation after the rebind). */
 export function chatOrigins(threadIds) {
   const ids = [...new Set((threadIds || []).filter((id) => typeof id === 'string' && id))];
   const out = new Map();
@@ -79,7 +72,6 @@ export function listActiveConversations({ plugin = null, channelId = null } = {}
   return rows.map(rowToConversation);
 }
 
-/** New conversation: the same platform thread moves to a fresh Ask thread; old controls die with the old binding. */
 export function rebindConversation(id, { askThreadId }, { now = Date.now() } = {}) {
   return tx(() => {
     prepare('UPDATE chat_conversations SET ask_thread_id = ?, updated_at = ? WHERE id = ?').run(askThreadId, iso(now), id);
@@ -88,13 +80,6 @@ export function rebindConversation(id, { askThreadId }, { now = Date.now() } = {
   });
 }
 
-export function setHeaderMessage(id, messageId) {
-  getDb();
-  prepare('UPDATE chat_conversations SET header_message_id = ? WHERE id = ?').run(messageId, id);
-}
-
-/** Any successful header scope pick (v86): the header never offers New conversation again for this conversation. Its
- *  live refs are spent in the same transaction, so a click on an older header answers "no longer valid". Idempotent. */
 export function retireNewConversation(id, { now = Date.now() } = {}) {
   return tx(() => {
     prepare('UPDATE chat_conversations SET header_new_off = 1 WHERE id = ?').run(id);
@@ -102,11 +87,6 @@ export function retireNewConversation(id, { now = Date.now() } = {}) {
   });
 }
 
-// ── controls ────────────────────────────────────────────────────────────────
-
-/** Mint one opaque ref. action: 'start' | 'dismiss' | 'choice' | 'text' (card controls, single use), 'changes'
- *  (card control, REUSABLE: a change request leaves the proposal open, D8) or 'header:scope' | 'header:new' |
- *  'header:stop' (reusable, survive restarts because the op is stored here). */
 export function issueControl({ conversationId, cardId = null, action, issuedState = null, ownerUserId, singleUse = true, ttlMs = CARD_CONTROL_TTL_MS }, { now = Date.now() } = {}) {
   getDb();
   const ref = newControlRef();
@@ -123,7 +103,6 @@ export function getControl(ref) {
     expiresAt: r.expires_at, usedAt: r.used_at ?? null } : null;
 }
 
-/** Atomic single-use claim: true for exactly one caller. Reusable controls always claim. */
 export function claimControl(ref, { now = Date.now() } = {}) {
   getDb();
   const c = getControl(ref);
@@ -132,25 +111,20 @@ export function claimControl(ref, { now = Date.now() } = {}) {
   return prepare('UPDATE chat_controls SET used_at = ? WHERE ref = ? AND used_at IS NULL').run(iso(now), ref).changes === 1;
 }
 
-/** A refused apply gives the control back so the person can retry. */
 export function releaseControl(ref) {
   getDb();
   prepare('UPDATE chat_controls SET used_at = NULL WHERE ref = ? AND single_use = 1').run(ref);
 }
 
-/** The header is about to be re-issued: its older reusable refs are spent (a click on an old header answers stale). */
 export function retireHeaderControls(conversationId, { now = Date.now() } = {}) {
   getDb();
   prepare("UPDATE chat_controls SET used_at = ? WHERE conversation_id = ? AND action LIKE 'header:%' AND used_at IS NULL").run(iso(now), conversationId);
 }
 
-/** The card left its issued state: every control of that card is spent. */
 export function retireCardControls(conversationId, cardId, { now = Date.now() } = {}) {
   getDb();
   prepare('UPDATE chat_controls SET used_at = ? WHERE conversation_id = ? AND card_id = ? AND used_at IS NULL').run(iso(now), conversationId, cardId);
 }
-
-// ── deliveries ──────────────────────────────────────────────────────────────
 
 export function deliveredParts(conversationId, askMessageId) {
   getDb();
@@ -167,11 +141,6 @@ export function recordDelivery({ conversationId, askMessageId, part, platformMes
     .run(conversationId, askMessageId, part, platformMessageId, shownState, iso(now));
 }
 
-// ── live status messages (discord-chat 0.5.0) ─────────────────────────────────
-// A turn's "working" message lives in chat_deliveries as part 'status' (no schema change): ask_message_id is
-// 'pending:<platform id>' until the turn's reply row is known, then that row's id. A row that is still here after a
-// restart is a status message left saying "working" (the bridge's sweep finishes it).
-
 const STATUS_PART = 'status';
 const PENDING = 'pending:';
 
@@ -181,14 +150,12 @@ export function recordStatus({ conversationId, platformMessageId }, { now = Date
     VALUES (?, ?, ?, ?, 'working', ?)`).run(conversationId, PENDING + platformMessageId, STATUS_PART, platformMessageId, iso(now));
 }
 
-/** The status message now waits for this reply row. */
 export function bindStatus(conversationId, platformMessageId, askMessageId) {
   getDb();
   prepare('UPDATE chat_deliveries SET ask_message_id = ? WHERE conversation_id = ? AND part = ? AND platform_message_id = ?')
     .run(askMessageId, conversationId, STATUS_PART, platformMessageId);
 }
 
-/** Every status message of a conversation still marked working, oldest first. */
 export function listStatuses(conversationId) {
   getDb();
   return prepare('SELECT ask_message_id, platform_message_id, delivered_at FROM chat_deliveries WHERE conversation_id = ? AND part = ? ORDER BY delivered_at, platform_message_id')
@@ -201,10 +168,6 @@ export function clearStatus(conversationId, platformMessageId) {
   prepare('DELETE FROM chat_deliveries WHERE conversation_id = ? AND part = ? AND platform_message_id = ?').run(conversationId, STATUS_PART, platformMessageId);
 }
 
-// ── inbound dedup ───────────────────────────────────────────────────────────
-
-/** Drop dead rows: event ids older than SEEN_TTL_MS, expired controls, and controls used more than a day ago (a
- *  click on a pruned ref finds no row and answers "no longer valid", exactly like a used one). */
 export function pruneChatRows({ now = Date.now() } = {}) {
   getDb();
   prepare('DELETE FROM chat_inbound_seen WHERE seen_at < ?').run(iso(now - SEEN_TTL_MS));
@@ -212,9 +175,8 @@ export function pruneChatRows({ now = Date.now() } = {}) {
     .run(iso(now), iso(now - USED_CONTROL_KEEP_MS));
 }
 
-/** true the FIRST time an event id is seen for this channel; prunes dead rows first. */
 export function markSeen({ plugin, channelId, eventId }, { now = Date.now() } = {}) {
-  if (typeof eventId !== 'string' || !eventId) return true;   // no id = cannot dedup, never drop
+  if (typeof eventId !== 'string' || !eventId) return true;
   pruneChatRows({ now });
   return prepare('INSERT OR IGNORE INTO chat_inbound_seen (plugin, channel_id, event_id, seen_at) VALUES (?, ?, ?, ?)')
     .run(plugin, channelId, eventId, iso(now)).changes === 1;

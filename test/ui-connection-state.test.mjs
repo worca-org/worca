@@ -1,4 +1,3 @@
-// test/ui-connection-state.test.mjs — runs redesign §5a.2: one "server unreachable" state and its one banner.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

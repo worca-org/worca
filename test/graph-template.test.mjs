@@ -88,7 +88,6 @@ test('canWire: a legal drop; same node, unknown port and already-connected refus
 });
 
 test('canWire: a self-loop is legal ONLY from a blocking output into a loop input', () => {
-  // The seeded refiner: `revise` (when:'blocking') feeds its own `revise` (loop:true).
   const pf = portsFnFor({ ...REG, refiner: { key: 'refiner', verdict: { filename: 'r{cycle}.json' },
     inputs: [{ id: 'plan', type: 'md', required: true }, { id: 'revise', type: 'md', required: false, loop: true }],
     outputs: [{ id: 'plan', type: 'md', when: 'clean' }, { id: 'revise', type: 'md', when: 'blocking' },

@@ -1,6 +1,3 @@
-
-/* Smart run naming (Labs, flag smartRunNaming): the Suggested chip, the ↻ / × buttons inside the title and branch
-   inputs, the branch type select. The violet chip is the permitted Labs use (docs/design-system.md). */
 .sn-adorn{position:relative}
 .sn-adorn .input{padding-right:64px}
 .sn-actions{position:absolute;right:6px;top:50%;transform:translateY(-50%);display:inline-flex;gap:4px}

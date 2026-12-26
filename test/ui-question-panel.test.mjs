@@ -1,6 +1,3 @@
-// test/ui-question-panel.test.mjs — the clarify/gate/recovery panel on the run page
-// (#running/<id>): its in-flight busy guards (no double POST) and the "N of M answered"
-// counter in the clarify footer.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { runPageOn, runPanel, openRunPanel } from './helpers/run-page-boot.mjs';
@@ -8,10 +5,6 @@ import { useSharedApp } from './helpers/shared-app-boot.mjs';
 
 const app = useSharedApp({ before, beforeEach, after });
 const boot = runPageOn(app);
-
-// ---------------------------------------------------------------------------
-// Behaviour: the panel on the run page
-// ---------------------------------------------------------------------------
 
 const RUN_ID = 'run-qp-1';
 const click = (ctx, el) => el.dispatchEvent(new ctx.window.Event('click', { bubbles: true }));
@@ -36,10 +29,6 @@ test('setPanelBusy covers every control while an answer is in flight', async () 
   assert.equal(panel.querySelector('.qfree').disabled, true, 'free text is disabled');
 });
 
-// setPanelBusy only covers the panel mounted AT THE INSTANT it runs. postAnswer
-// keeps r.pendingQuestion on a 200 (resume is confirmed by a later frame), so a
-// run page opened mid-answer builds a fresh, fully enabled panel — whose Submit
-// hits postAnswer's `if (r._answering) return;` and dies silently.
 test('a panel built while an answer is in flight comes up busy, not dead', async () => {
   const ctx = await boot();
   const first = await openRunPanel(ctx, { runId: RUN_ID, question: CLARIFY });
@@ -48,8 +37,6 @@ test('a panel built while an answer is in flight comes up busy, not dead', async
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(answers(ctx).length, 1, 'the first panel posted');
 
-  // Leave the run page and come back — paintRdQuestions mints the panel afresh.
-  // Leave through another view: side by side a bare #runs would reopen this run (rule 1).
   ctx.go('new');
   await ctx.settle();
   ctx.go(`running/${RUN_ID}`);
@@ -63,14 +50,11 @@ test('a panel built while an answer is in flight comes up busy, not dead', async
   assert.equal(go.textContent, 'Resuming…', 'and reads the in-flight affordance');
   assert.equal(panel.querySelector('.qopt').disabled, true, 'its options are disabled too');
 
-  // And clicking it changes nothing — no second POST, no silent dead button.
   click(ctx, go);
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(answers(ctx).length, 1, 'still exactly one POST');
 });
 
-// setPanelBusy relabels only the answer button it marks (data-qpanel-submit): the recovery panel's Retry is
-// btn-primary too, and keeps its text. (M5: the plain plan approval left with the old Shaper's step card.)
 test('a busy recovery panel keeps its Retry label', async () => {
   const ctx = await boot();
   const panel = await openRunPanel(ctx, { runId: RUN_ID, question: { id: 'rec-1', kind: 'recovery', recovery: { cls: 'transient', message: 'boom' } } });
@@ -82,7 +66,6 @@ test('a busy recovery panel keeps its Retry label', async () => {
   assert.equal(retry.textContent, 'Retry', 'Retry is not relabelled');
 });
 
-// A refused answer (409) shows the server's reason on the panel itself, as the step cards' "Not sent" line does.
 const NOT_TAKEN = 'the answer was not taken: the question is no longer pending or the answer does not fit it';
 const answerStub = (statuses) => {
   let n = 0;
@@ -143,4 +126,44 @@ test('the not-taken line goes when the next answer is sent and when the question
   ctx.dispatch({ type: 'question', runId: 'run-qp-2', ...CLARIFY, id: 'clarify-3' });
   await ctx.settle();
   assert.equal(notTaken(runPanel(ctx)).length, 0, 'a new question rebuilds the panel without the line');
+});
+
+test('a question that comes while the answer to an earlier one is still on its way can be answered', async () => {
+  const ctx = await boot({ fetchHandler: (url) => (url.includes('/api/answer') ? new Promise(() => {}) : null) });
+  await pickAndSubmit(ctx, await openRunPanel(ctx, { runId: RUN_ID, question: CLARIFY }));
+  ctx.dispatch({ type: 'question', runId: RUN_ID, ...CLARIFY, id: 'clarify-2' });
+  await ctx.settle();
+  await pickAndSubmit(ctx, runPanel(ctx));
+  assert.deepEqual(answers(ctx).map((c) => JSON.parse(c.opts.body).id), ['clarify-1', 'clarify-2']);
+});
+
+function chatCard(t, ctx) {
+  const { chatRunControls } = ctx.window.__np;
+  const host = ctx.window.document.createElement('div');
+  host.innerHTML = '<div class="qpanel hidden"></div>';
+  ctx.window.document.body.append(host);
+  t.after(() => { chatRunControls.releaseQuestion(host); host.remove(); });
+  const paint = () => chatRunControls.paintQuestion({ runId: RUN_ID }, host);
+  paint();
+  assert.ok(host.querySelector('.qopt'), 'the chat card draws the question');
+  return { host, paint };
+}
+
+test('a question asked again under the same id right after it was resolved is drawn again in its chat card', async (t) => {
+  const ctx = await boot();
+  await openRunPanel(ctx, { runId: RUN_ID, question: CLARIFY });
+  const { host, paint } = chatCard(t, ctx);
+  ctx.dispatch({ type: 'question-resolved', runId: RUN_ID, id: CLARIFY.id });
+  ctx.dispatch({ type: 'question', runId: RUN_ID, ...CLARIFY });
+  paint();
+  assert.equal(host.querySelector('.qpanel').classList.contains('hidden'), false);
+  assert.equal(host.querySelectorAll('.qopt').length, 2);
+});
+
+test('with two panels open on one question, Submit sends the answers picked in the panel it was pressed in', async (t) => {
+  const ctx = await boot();
+  const panel = await openRunPanel(ctx, { runId: RUN_ID, question: CLARIFY });
+  chatCard(t, ctx);
+  await pickAndSubmit(ctx, panel);
+  assert.deepEqual(answers(ctx).map((c) => JSON.parse(c.opts.body).payload.answers[0].choice), ['Redis']);
 });

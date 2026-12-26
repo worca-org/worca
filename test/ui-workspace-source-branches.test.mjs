@@ -1,14 +1,13 @@
-// test/ui-workspace-source-branches.test.mjs — per-project source-branch dropdowns
-// in the New-pipeline workspace mode (render + HEAD default + submit map).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { held } from './helpers/fake-host.mjs';
+import { settle, waitFor } from './helpers/wait.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -21,17 +20,19 @@ const WORKSPACES = [
 const PROJECTS = [{ name: 'svc-iam', path: '/a/svc-iam', exists: true }, { name: 'svc-ui', path: '/a/svc-ui', exists: true }];
 const BRANCHES = {
   '/a/svc-iam': { branches: ['main', 'develop'], current: 'develop' },
-  '/a/svc-ui': { branches: ['main', 'release'], current: 'main' },
+  '/a/svc-ui': { branches: ['main', 'release'], current: 'main', remote: { name: 'origin', branches: ['main'] },
+    sync: { base: 'main', remote: 'origin', state: 'behind', behind: 2 } },
 };
 
-async function boot({ posted } = {}) {
+async function boot({ posted, projects = async () => PROJECTS, local = {} } = {}) {
   const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' }));
   const { window } = dom;
   window.Element.prototype.scrollIntoView = function () {};
+  for (const [k, v] of Object.entries(local)) window.localStorage.setItem(k, v);
   window.WebSocket = class { constructor() { this.readyState = 1; } send() {} close() {} addEventListener() {} };
   window.fetch = (url, opts) => {
     const u = String(url);
-    if (u.includes('/api/projects')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: PROJECTS }) });
+    if (u.includes('/api/projects')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: await projects() }) });
     if (u.includes('/api/workspaces')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ workspaces: WORKSPACES }) });
     if (u.includes('/api/branches')) {
       const dir = decodeURIComponent(new URL(u, 'http://x').searchParams.get('projectDir') || '');
@@ -70,10 +71,8 @@ test('per-member dropdowns are keyed by projectKey and default to each HEAD; swi
       const selects = [...doc.querySelectorAll('#ws-source-branches select.ws-src-select')];
       assert.equal(selects[0].dataset.projectKey, 'svc-iam-aaaa1111');
       assert.equal(selects[1].dataset.projectKey, 'svc-ui-bbbb2222');
-      // HEAD pre-selected (svc-iam → develop, svc-ui → main).
       assert.equal(selects[0].value, 'develop');
       assert.equal(selects[1].value, 'main');
-      // The list also offers an explicit "auto" placeholder (empty value) first.
       assert.equal(selects[0].options[0].value, '');
     } },
     { name: 'switching back to project mode restores the single dropdown and clears per-project list', run: async () => {
@@ -94,7 +93,6 @@ test('submit sends sourceBranchByKey keyed by projectKey (empties omitted, no sc
   await checkRows([
     { name: 'submit sends sourceBranchByKey keyed by projectKey; omits empties; no scalar sourceBranch', run: async () => {
       const selects = [...doc.querySelectorAll('#ws-source-branches select.ws-src-select')];
-      // svc-iam: choose an explicit branch; svc-ui: leave on the "auto" placeholder (value '').
       selects[0].value = 'main'; selects[0].dispatchEvent(new window.Event('change', { bubbles: true }));
       selects[1].value = ''; selects[1].dispatchEvent(new window.Event('change', { bubbles: true }));
 
@@ -111,7 +109,6 @@ test('submit sends sourceBranchByKey keyed by projectKey (empties omitted, no sc
     } },
     { name: 'submit with all dropdowns on auto sends no sourceBranchByKey', run: async () => {
       const n = posted.length;
-      // svc-iam defaults to HEAD 'develop', svc-ui to 'main' — reset both to the empty "auto".
       for (const s of doc.querySelectorAll('#ws-source-branches select.ws-src-select')) {
         s.value = ''; s.dispatchEvent(new window.Event('change', { bubbles: true }));
       }
@@ -122,4 +119,21 @@ test('submit sends sourceBranchByKey keyed by projectKey (empties omitted, no sc
       assert.equal('sourceBranchByKey' in posted[n], false, 'omit the map entirely when nothing chosen');
     } },
   ]);
+});
+
+test('a reload on a workspace whose list of projects comes last: only the members have a row, and each keeps what it says', async () => {
+  const [projects, release] = held(PROJECTS);
+  const window = await boot({ projects, local: { 'worca-cc.runTarget': 'workspace', 'worca-cc.lastWorkspace': 'wks-alpha-00000001', 'worca-cc.lastProject': 'svc-ui' } });
+  const doc = window.document;
+  const outcomes = () => [...doc.querySelectorAll('#ws-source-branches .bt-outcome')].map((c) => c.textContent);
+  await waitFor(() => /Gets 2 new commits/.test(outcomes()[1] || ''));
+  const before = outcomes();
+  release();
+  await waitFor(() => doc.querySelector('#projectSelect').value === '/a/svc-ui');
+  await settle(window, 10);
+  assert.equal(doc.querySelector('#bt-project-row').hidden, true, 'the row of a single project stays away');
+  assert.deepEqual(outcomes(), before);
+  click(window, doc.querySelector('#target-seg button[data-target="project"]'));
+  await waitFor(() => doc.querySelector('#sourceBranch').value === 'main');
+  assert.equal(doc.querySelector('#bt-project-row').hidden, false);
 });

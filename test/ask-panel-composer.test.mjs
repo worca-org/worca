@@ -1,6 +1,3 @@
-// test/ask-panel-composer.test.mjs — composer, attachments, send/stop
-// (spec §10.6, §7.3 client mirror). jsdom has no DataTransfer — files are
-// injected with defineProperty(input,'files') (probed working under jsdom 29).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -60,12 +57,10 @@ test('ask-panel-composer: attach → chip; send posts base64 attachments and the
   assert.equal(bodies[0].text, 'summarize the notes');
   assert.equal(bodies[0].model, 'claude-opus-5-5');
   assert.equal(bodies[0].effort, 'high');
-  // P4: No project declares itself (no page target); the browser's zone rides along for scheduled runs
   assert.deepEqual(bodies[0].context, { view: 'new', pinned: false, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
   assert.equal(bodies[0].attachments.length, 1);
   assert.equal(bodies[0].attachments[0].name, 'notes.md');
   assert.equal(bodies[0].attachments[0].dataBase64, Buffer.from('hello world').toString('base64'));
-  // 202 aftermath: optimistic user row, cleared composer, header untouched, stored thread
   ctx.flush();
   assert.match(ctx.doc.querySelector('.ask-msg-user').textContent, /summarize the notes/);
   assert.equal(ctx.doc.querySelector('textarea.ask-input').value, '');
@@ -152,7 +147,6 @@ test('ask-panel-composer: accepted kinds — png (thumbnail chip), pdf, .html/.h
       injectFiles(ctx, [new ctx.window.File([new Uint8Array(100 * 1024 * 1024 + 1)], 'big.png', { type: 'image/png' })]);
       await ctx.tick(); await ctx.tick();
       assert.match(ctx.doc.querySelector('.ask-composer-msg').textContent, /attachment over 104857600 bytes: big\.png/);
-      // the file input has no accept filter
       assert.equal(ctx.doc.querySelector('.ask-composer input[type="file"]').hasAttribute('accept'), false);
     } },
     { name: 'ask-panel-composer: .html and .htm are accepted as text attachments; the file input has no accept filter', run: async () => {
@@ -263,8 +257,6 @@ test('ask-panel-composer: the user echo replaces the optimistic row (no duplicat
       assert.equal(ctx.doc.querySelectorAll('.ask-msg-user').length, 1, 'upsert by id, not append');
     } },
     { name: 'ask-panel-composer (#398): the 202 attachment rows give the echo its ids — thumbnail now, and earlier uploads never block a new one', run: async () => {
-    // #398: the sender's own tab must show the thumbnail right away — the 202 body
-    // carries the store-minted id, and no later frame re-sends the row.
       const calls = {
         messages: () => ({ ok: true, status: 202, json: async () => ({ userMessageId: 'askm_u0000001', assistantMessageId: MID,
           attachments: [{ id: 'att_00000001', name: 'shot.png', bytes: 24 * 1024 * 1024, kind: 'image', mime: 'image/png' }] }) }),
@@ -280,8 +272,6 @@ test('ask-panel-composer: the user echo replaces the optimistic row (no duplicat
       const img = ctx.doc.querySelector('.ask-msg-user img.ask-attachment-thumb');
       assert.ok(img, 'the echo renders the thumbnail without waiting for a broadcast or reload');
       assert.ok(img.src.endsWith(`/api/ask/threads/${TID}/attachments/att_00000001`));
-      // the cap is per message, not per thread: the 24 MB already sent does not
-      // count against the next message's files
       injectFiles(ctx, [new ctx.window.File(['still not a png'], 'more.png', { type: 'image/png' })]);
       await ctx.tick(); await ctx.tick();
       assert.equal(ctx.doc.querySelectorAll('.ask-chip').length, 1, 'the new file is accepted');
@@ -292,8 +282,6 @@ test('ask-panel-composer: the user echo replaces the optimistic row (no duplicat
 test('ask-panel-composer: the composer clears when the echo of its own send lands, not only at the 202', async () => {
   await checkRows([
     { name: 'ask-panel-composer: the echo carrying this send\'s sendId clears the composer while the 202 is still out; text typed after it survives the 202', run: async () => {
-      // The server broadcasts the user row, then assembles the prompt before it answers 202 (seconds on Windows):
-      // the bubble must not sit beside the same text still in the composer.
       const bodies = [];
       let answer;
       const calls = { messages: (url, opts) => { bodies.push(JSON.parse(opts.body)); return new Promise((r) => { answer = r; }); } };
@@ -342,11 +330,9 @@ test('ask-panel-composer: the composer clears when the echo of its own send land
   ]);
 });
 
-// ---- the queue (messages sent while a reply runs), ArrowUp history ------------------------------------------------
 const START = (uid = 'askm_u0000001') => ({ type: 'ask-start', userMessageId: uid, model: 'm', effort: 'high', startedAt: 't' });
 const DONE = (status = 'done') => ({ type: 'ask-done', text: 'ok', blocks: [], usage: null, costUsd: 0, durationMs: 5, model: 'm', status, threadTotals: {} });
 
-/** A panel with one sent message and its turn streaming. `posted` collects every /messages body. */
 async function streamingPanel({ messages } = {}) {
   const posted = [];
   let n = 0;
@@ -461,7 +447,7 @@ test('ask-panel-composer: queue edit — the pencil edits in place; Enter saves 
   ctx.panel.setQuote({ text: 'the quoted line' });
   await typeAndEnter(ctx, input, 'third');
   await typeAndEnter(ctx, input, 'fourth');
-  const card = cards(ctx)[1];                                                   // 'third', in the middle
+  const card = cards(ctx)[1];
   assert.equal(pen(card).getAttribute('aria-label'), 'Edit queued message 2');
   pen(card).click();
   const ta = editField(ctx);
@@ -514,7 +500,7 @@ test('ask-panel-composer: queue edit — saving empty text removes the item like
   const { ctx, input } = await streamingPanel();
   await typeAndEnter(ctx, input, 'second');
   await typeAndEnter(ctx, input, 'third');
-  pen(cards(ctx)[0]).click();                                                   // 'third'
+  pen(cards(ctx)[0]).click();
   typeInto(ctx, editField(ctx), '   ');
   key(ctx.window, editField(ctx), 'Enter');
   assert.deepEqual(cards(ctx).map((c) => c.querySelector('.ask-queue-text').textContent), ['second']);
@@ -526,7 +512,7 @@ test('ask-panel-composer: queue edit — the first item does not drain while edi
   const { ctx, input, posted, push } = await streamingPanel();
   await typeAndEnter(ctx, input, 'second');
   await typeAndEnter(ctx, input, 'third');
-  pen(cards(ctx)[1]).click();                                                   // 'second', the next to send
+  pen(cards(ctx)[1]).click();
   push(DONE());
   await settle(ctx);
   assert.equal(posted.length, 1, 'the edited item waits');
@@ -554,10 +540,10 @@ test('ask-panel-composer: queue edit — the item being sent cannot be edited; a
   await typeAndEnter(ctx, input, 'second');
   await typeAndEnter(ctx, input, 'third');
   await typeAndEnter(ctx, input, 'fourth');
-  cards(ctx)[1].querySelector('.ask-queue-x').click();                         // 'third' goes: focus to a neighbour
+  cards(ctx)[1].querySelector('.ask-queue-x').click();
   const second = cards(ctx)[1];
   assert.equal(ctx.doc.activeElement, second.querySelector('.ask-queue-text'));
-  push(DONE());                                                                 // drains 'second': its POST hangs
+  push(DONE());
   await settle(ctx);
   assert.ok(second.classList.contains('is-sending'));
   assert.equal(pen(second).disabled, true, 'no edit while sending');
@@ -586,12 +572,12 @@ test('ask-panel-composer: queue — a repaint keeps the cards it already shows (
   assert.equal(second.classList.contains('is-entering'), false, 'a kept card does not replay the entry animation');
   assert.ok(now[0].classList.contains('is-entering'));
   const third = now[1];
-  third.querySelector('.ask-queue-x').click();                                  // remove the middle one
+  third.querySelector('.ask-queue-x').click();
   now = cards(ctx);
   assert.equal(now.length, 2);
   assert.equal(now[1], second, 'removing a card keeps the others');
   assert.equal(ctx.doc.activeElement, now[1].querySelector('.ask-queue-text'), 'focus moves to a neighbour card');
-  push(DONE());                                                                 // drain: the oldest shows as sending
+  push(DONE());
   assert.equal(cards(ctx)[1], second);
   assert.ok(second.classList.contains('is-sending'), 'the same card flips to sending');
   assert.equal(second.querySelector('.ask-queue-x').disabled, true);
@@ -620,10 +606,10 @@ test('ask-panel-composer: queue — an item drained while the reply already fini
   const { ctx, input, push } = await streamingPanel({ messages });
   await typeAndEnter(ctx, input, 'second');
   await typeAndEnter(ctx, input, 'third');
-  push(DONE());                                                                 // drains 'second': its POST hangs
+  push(DONE());
   await settle(ctx);
   assert.equal(posted.length, 2);
-  push(START('askm_u0000002'), 'askm_00000002');                                 // its turn runs and ends first
+  push(START('askm_u0000002'), 'askm_00000002');
   push(DONE(), 'askm_00000002');
   release();
   await settle(ctx); await settle(ctx);
@@ -648,6 +634,25 @@ test('ask-panel-composer: queue — an item snapshots its attachments and quote;
   assert.match(body.text, /^> the quoted line\n\nabout this$/);
 });
 
+test('text typed while a queued message goes out stays: neither its echo nor its answer clears it', async () => {
+  let drained = null;
+  const { ctx, input, push } = await streamingPanel({ messages: (url, opts) => {
+    const body = JSON.parse(opts.body);
+    return body.text === 'first' ? taken202() : new Promise((r) => { drained = { body, answer: () => r(reply(202, { userMessageId: 'askm_u0000002', assistantMessageId: 'askm_00000002' })) }; });
+  } });
+  await typeAndEnter(ctx, input, 'second');
+  push(DONE());
+  await settle(ctx);
+  typeIn(ctx, 'typed meanwhile');
+  const { sendId } = drained.body;
+  ctx.panel.pushServerFrame({ type: 'ask-message', threadId: TID, ...(sendId ? { sendId } : {}), message: { id: 'askm_u0000002', threadId: TID, seq: 3, role: 'user', text: 'second', blocks: [], status: null, createdAt: 't' } });
+  ctx.flush();
+  assert.equal(shown(ctx), 'typed meanwhile', 'the echo');
+  drained.answer();
+  await settle(ctx);
+  assert.deepEqual([shown(ctx), savedTexts(ctx)], ['typed meanwhile', { [TID]: 'typed meanwhile' }], 'the answer');
+});
+
 test('ask-panel-composer: queue — a 409 "turn in flight" on a drained send keeps the item first for the next done', async () => {
   const posted = [];
   let n = 0;
@@ -663,7 +668,6 @@ test('ask-panel-composer: queue — a 409 "turn in flight" on a drained send kee
   await settle(ctx);
   assert.equal(cards(ctx).length, 1, 'the 409 kept the item');
   assert.equal(ctx.doc.querySelector('[data-ask-queue-resume]').hidden, true, 'not paused: it waits for the next finish');
-  // The event turn that won the race streams and finishes in this chat.
   push(START('askm_uevent01'), 'askm_event001');
   push(DONE(), 'askm_event001');
   await settle(ctx);
@@ -683,9 +687,8 @@ test('ask-panel-composer: Send shows next to Stop only while the input has text 
   assert.equal(ctx.doc.querySelector('[data-ask-stop]').hidden, false);
 });
 
-/** A panel whose chat already holds three sent messages: each send's 202 adds the local user row; each turn finishes. */
 async function panelWithHistory() {
-  const { ctx, input, push } = await streamingPanel();           // 'first' sent, its turn streaming
+  const { ctx, input, push } = await streamingPanel();
   push(DONE());
   await ctx.tick();
   let i = 1;
@@ -701,8 +704,8 @@ async function panelWithHistory() {
 }
 
 test('ask-panel-composer: ArrowUp walks back through this chat\'s sent messages, ArrowDown forward, then the draft returns; Escape restores the draft', async () => {
-  const { ctx, input } = await panelWithHistory();               // sent: 'first', 'two', 'three'
-  input.value = 'draft'; input.selectionStart = input.selectionEnd = 0;                // caret at the very start
+  const { ctx, input } = await panelWithHistory();
+  input.value = 'draft'; input.selectionStart = input.selectionEnd = 0;
   let e = key(ctx.window, input, 'ArrowUp');
   assert.equal(e.defaultPrevented, true);
   assert.equal(input.value, 'three');
@@ -712,7 +715,7 @@ test('ask-panel-composer: ArrowUp walks back through this chat\'s sent messages,
   key(ctx.window, input, 'ArrowDown'); assert.equal(input.value, 'two');
   key(ctx.window, input, 'ArrowDown'); key(ctx.window, input, 'ArrowDown');
   assert.equal(input.value, 'draft', 'past the newest: the draft');
-  input.selectionStart = input.selectionEnd = 0;                                       // (a native ArrowUp puts it there)
+  input.selectionStart = input.selectionEnd = 0;
   key(ctx.window, input, 'ArrowUp'); key(ctx.window, input, 'ArrowUp');
   e = key(ctx.window, input, 'Escape');
   assert.equal(e.defaultPrevented, true);
@@ -724,10 +727,10 @@ test('ask-panel-composer: ArrowUp walks back through this chat\'s sent messages,
 
 test('ask-panel-composer: arrows are not hijacked mid multi-line text, nor ArrowDown when not walking history', async () => {
   const { ctx, input } = await panelWithHistory();
-  input.value = 'line one\nline two'; input.selectionStart = input.selectionEnd = 14;   // caret on line two
+  input.value = 'line one\nline two'; input.selectionStart = input.selectionEnd = 14;
   assert.equal(key(ctx.window, input, 'ArrowUp').defaultPrevented, false);
   assert.equal(input.value, 'line one\nline two');
-  input.selectionStart = input.selectionEnd = 3;                                      // first line
+  input.selectionStart = input.selectionEnd = 3;
   assert.equal(key(ctx.window, input, 'ArrowDown').defaultPrevented, false, 'ArrowDown never starts a walk');
   assert.equal(key(ctx.window, input, 'ArrowUp', { shiftKey: true }).defaultPrevented, false, 'Shift+ArrowUp selects');
   assert.equal(key(ctx.window, input, 'Escape').defaultPrevented, false, 'Escape outside a walk is untouched');
@@ -736,12 +739,12 @@ test('ask-panel-composer: arrows are not hijacked mid multi-line text, nor Arrow
 test('ask-panel-composer: ArrowUp in a draft with no typed newline moves the caret (it may wrap), unless the caret is at the start', async () => {
   const { ctx, input } = await panelWithHistory();
   const long = 'a long single paragraph that wraps over several visual lines in the narrow dock '.repeat(3).trim();
-  for (const at of [40, long.length]) {                                                // mid-paragraph, and the end
+  for (const at of [40, long.length]) {
     input.value = long; input.selectionStart = input.selectionEnd = at;
     assert.equal(key(ctx.window, input, 'ArrowUp').defaultPrevented, false, `caret at ${at}: native caret move`);
     assert.equal(input.value, long, `caret at ${at}: the draft is untouched`);
   }
-  input.selectionStart = 0; input.selectionEnd = 5;                                    // a selection from the start
+  input.selectionStart = 0; input.selectionEnd = 5;
   assert.equal(key(ctx.window, input, 'ArrowUp').defaultPrevented, false);
   input.selectionStart = input.selectionEnd = 0;
   assert.equal(key(ctx.window, input, 'ArrowUp').defaultPrevented, true, 'at the start: the walk begins');
@@ -750,7 +753,6 @@ test('ask-panel-composer: ArrowUp in a draft with no typed newline moves the car
   assert.equal(input.value, long, 'Escape brings the draft back');
 });
 
-// ---- one draft per chat (text, files, quote), saved for a reload -----------------------------------------------------
 const CHAT_A = 'ask_0000000a';
 const CHAT_B = 'ask_0000000b';
 const reply = (status, body = {}) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
@@ -769,11 +771,6 @@ const pressSend = async (ctx) => { ctx.doc.querySelector('[data-ask-send]').clic
 const savedTexts = (ctx) => Object.fromEntries(Object.entries(JSON.parse(ctx.storage.getItem('worca-cc.ask.drafts') || '{}')).map(([k, v]) => [k, v.text]));
 const attachFile = async (ctx, name) => { injectFiles(ctx, [mkFile(ctx, name, 'x')]); await idle(ctx); };
 
-/**
- * A panel over two stored chats (CHAT_A, CHAT_B) and the chat a first send creates (TID), opened on `open`
- * (`{ threadId }`; null = a bare open). `hold(method, url)` may answer a promise the call waits on;
- * `messages(url, body)` and `load(id)` replace the message POST's and a chat load's answers.
- */
 async function draftRig({ open = { threadId: CHAT_A }, hold, messages, load, storage, deps } = {}) {
   const posted = [];
   const ctx = makePanel({ storage, deps, fetchHandler: async (url, opts) => {
@@ -792,7 +789,6 @@ async function draftRig({ open = { threadId: CHAT_A }, hold, messages, load, sto
   await idle(ctx);
   return Object.assign(ctx, { posted });
 }
-/** Holds the first call matching `method url` until the returned gate opens. */
 const holding = (method, url) => {
   const g = gate();
   let used = false;
@@ -954,6 +950,20 @@ test('a switch while the chat is created keeps the draft in New chat', async () 
   assert.equal(shown(ctx), 'first message');
 });
 
+test('a chat picked while New chat is created stays the open one, also before it has loaded', async () => {
+  const create = holding('POST', '/api/ask/threads');
+  const loadA = holding('GET', `/api/ask/threads/${CHAT_A}`);
+  const ctx = await draftRig({ open: { threadId: null }, hold: (m, u) => create.hold(m, u) || loadA.hold(m, u) });
+  typeIn(ctx, 'first message');
+  await pressSend(ctx);
+  await goTo(ctx, CHAT_A);
+  create.open();
+  await idle(ctx);
+  loadA.open();
+  await idle(ctx);
+  assert.deepEqual([ctx.posted, ctx.panel.threadId(), savedTexts(ctx)], [[], CHAT_A, { new: 'first message' }]);
+});
+
 const POST_A = `/api/ask/threads/${CHAT_A}/messages`;
 
 test('a switch during the send does not keep the sent text as that chat\'s draft', async () => {
@@ -1072,6 +1082,47 @@ test('text typed into the sent chat after the switch is kept', async () => {
   assert.equal(shown(ctx), 'and the next one');
 });
 
+test('text typed after coming back to a chat survives the late answer to the message sent before', async () => {
+  const post = holding('POST', POST_A);
+  const ctx = await draftRig({ hold: post.hold });
+  typeIn(ctx, 'send me');
+  await pressSend(ctx);
+  await goTo(ctx, CHAT_B);
+  await goTo(ctx, CHAT_A);
+  typeIn(ctx, 'and the next one');
+  post.open();
+  await idle(ctx);
+  assert.deepEqual([shown(ctx), savedTexts(ctx)], ['and the next one', { [CHAT_A]: 'and the next one' }]);
+});
+
+test('a "turn in flight" refusal that lands in the next chat queues nothing there and keeps the draft of the chat it was for', async () => {
+  const post = holding('POST', POST_A);
+  const ctx = await draftRig({ messages: () => reply(409, { error: 'turn in flight' }), hold: post.hold });
+  typeIn(ctx, 'send me');
+  await pressSend(ctx);
+  await goTo(ctx, CHAT_B);
+  post.open();
+  await idle(ctx);
+  assert.deepEqual([cards(ctx).length, savedTexts(ctx)], [0, { [CHAT_A]: 'send me' }]);
+});
+
+test('a queued message the server took leaves its queue, also when its chat was left before the answer', async () => {
+  const post = holding('POST', POST_A);
+  let busy = { messageId: MID };
+  const ctx = await draftRig({ hold: post.hold, load: (id) => reply(200, { thread: chatRow(id), messages: [], attachments: [], runLinks: [], inFlight: id === CHAT_A ? busy : null }) });
+  typeIn(ctx, 'wait your turn');
+  await pressSend(ctx);
+  assert.equal(cards(ctx).length, 1, 'precondition: queued');
+  busy = null;
+  for (const f of stampFrames([START(), DONE()], { threadId: CHAT_A, messageId: MID })) ctx.panel.pushServerFrame(f);
+  await idle(ctx);
+  await goTo(ctx, CHAT_B);
+  post.open();
+  await idle(ctx);
+  await goTo(ctx, CHAT_A);
+  assert.deepEqual([ctx.posted.map((p) => p.body.text), cards(ctx).length], [['wait your turn'], 0]);
+});
+
 test('a "turn in flight" refusal that lands while the next chat loads queues for the sender and leaves the incoming draft', async () => {
   const post = holding('POST', POST_A);
   const loadB = holding('GET', `/api/ask/threads/${CHAT_B}`);
@@ -1109,6 +1160,46 @@ test('a switch while an add-on decides: the incoming chat keeps its draft and ge
     assert.equal(shown(ctx), 'for B');
     assert.deepEqual(savedTexts(ctx), answer ? { [CHAT_B]: 'for B' } : { [CHAT_A]: 'for A', [CHAT_B]: 'for B' });
   } })));
+});
+
+test('nothing is sent to the chat being left when the person came back before a slow add-on decided', async (t) => {
+  t.after(() => _resetChatExtensions());
+  const decide = gate();
+  registerComposerAddon({ id: 'slow', mount: () => ({ beforeSend: async () => { await decide.wait; return false; } }) });
+  const loadA = holding('GET', `/api/ask/threads/${CHAT_A}`);
+  let holdA = false;
+  const ctx = await draftRig({ hold: (m, u) => (holdA ? loadA.hold(m, u) : undefined) });
+  typeIn(ctx, 'for A');
+  await pressSend(ctx);
+  await goTo(ctx, CHAT_B);
+  holdA = true;
+  await goTo(ctx, CHAT_A);
+  decide.open();
+  await idle(ctx);
+  assert.deepEqual([ctx.posted, shown(ctx)], [[], 'for A']);
+});
+
+test('an add-on is asked with the quote and the text, and a taken message takes its quote along', async (t) => {
+  t.after(() => _resetChatExtensions());
+  const asked = [];
+  registerComposerAddon({ id: 'take', mount: () => ({ beforeSend: (text) => { asked.push(text); return true; } }) });
+  const ctx = await draftRig();
+  ctx.panel.setQuote({ text: 'the quoted line' });
+  typeIn(ctx, 'a direction');
+  await pressSend(ctx);
+  assert.deepEqual([asked, quoteShown(ctx)], [['> the quoted line\n\na direction'], null]);
+});
+
+test('an add-on is asked about a queued message once, when it is typed, not again when the queue sends it', async (t) => {
+  t.after(() => _resetChatExtensions());
+  const asked = [];
+  registerComposerAddon({ id: 'second-time', mount: () => ({ beforeSend: (text) => { asked.push(text); return asked.length > 2; } }) });
+  const { ctx, input, posted, push } = await streamingPanel();
+  await typeAndEnter(ctx, input, 'second');
+  typeIn(ctx, 'typed meanwhile');
+  push(DONE());
+  await settle(ctx);
+  assert.deepEqual([asked, posted.map((b) => b.text), shown(ctx)], [['first', 'second'], ['first', 'second'], 'typed meanwhile']);
 });
 
 test('an add-on that takes the send, a voice transcript and sendQuoted update the stored draft', async (t) => {
@@ -1164,14 +1255,15 @@ test('a first open adds what was written to the hidden composer to the stored dr
   } })));
 });
 
-test('a first open with only a file added before it keeps the stored text', async () => {
+test('a first open keeps a file and a quote added before it, and the stored text', async () => {
   const before = await draftRig({ open: { threadId: null } });
   typeIn(before, 'typed before the reload');
   const ctx = makePanel({ storage: before.storage, fetchHandler: () => reply(200) });
   await attachFile(ctx, 'early.md');
+  ctx.panel.setQuote({ text: 'quoted early' });
   ctx.panel.open();
   await idle(ctx);
-  assert.deepEqual([shown(ctx), fileNames(ctx)], ['typed before the reload', ['early.md']]);
+  assert.deepEqual([shown(ctx), fileNames(ctx), quoteShown(ctx)], ['typed before the reload', ['early.md'], 'quoted early']);
   assert.deepEqual(savedTexts(ctx), { new: 'typed before the reload' });
 });
 
@@ -1258,6 +1350,22 @@ test('a history walk never leaves a stale draft behind', async () => {
       await goTo(ctx, CHAT_B);
       await goTo(ctx, CHAT_A);
       assert.equal(shown(ctx), 'earlier message\nand this');
+    } },
+    { name: 'a recalled message that is edited is the draft', run: async () => {
+      const ctx = await walking();
+      typeIn(ctx, 'earlier message, reworded');
+      await goTo(ctx, CHAT_B);
+      await goTo(ctx, CHAT_A);
+      assert.equal(shown(ctx), 'earlier message, reworded');
+    } },
+    { name: 'dictated words end the walk: what shows is the draft', run: async () => {
+      let hooks = null;
+      const ctx = await walking({ deps: { createVoice: (h) => { hooks = h; return { active: () => false, start() {}, stop() {}, preload() {}, destroy() {} }; } } });
+      ctx.doc.querySelector('[data-ask-mic]').click();
+      hooks.onTranscript('and spoken words', { autoSend: false });
+      await goTo(ctx, CHAT_B);
+      await goTo(ctx, CHAT_A);
+      assert.equal(shown(ctx), 'earlier message and spoken words');
     } },
     { name: 'no walk starts while the next chat loads', run: async () => {
       const loadB = holding('GET', `/api/ask/threads/${CHAT_B}`);

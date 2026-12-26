@@ -1,11 +1,9 @@
-// src/core/actions/stack.mjs — a workspace stack: ordered steps over members' own actions.
 import { instanceIdFor } from './registry.mjs';
 
 const TERMINAL = new Set(['exited', 'failed', 'stopped']);
 
 export async function runStack({ runId, stack, aliases, registry, resolveStep, onState = () => {}, isCancelled = () => false }) {
-  const vars = {};                                 // 'alias.NAME' -> port, grows step by step
-  // D26: `instances` = ids THIS stack started (owned); a service that was already running is reused, not owned.
+  const vars = {};
   const state = { stackId: stack.id, runId, status: 'starting', step: 0, error: null, instances: [] };
   const snapshot = () => ({ ...state, instances: [...state.instances] });
   const fail = async (error) => {
@@ -13,12 +11,10 @@ export async function runStack({ runId, stack, aliases, registry, resolveStep, o
     if (stack.kind === 'service') for (const id of state.instances.slice().reverse()) await registry.stop(id);
     return snapshot();
   };
-  // Stop pressed mid-start: the route already stopped what was started. Stop anything started since, then end.
   const cancelled = async () => {
     for (const id of state.instances.slice().reverse()) await registry.stop(id);
     state.status = 'stopped'; onState(snapshot()); return snapshot();
   };
-  // A Stop during a step's wait must not leave that step running until its ready timeout (up to 65 s).
   const CANCELLED = Symbol('cancelled');
   const orCancel = (p) => new Promise((resolve) => {
     let settled = false;
@@ -30,8 +26,6 @@ export async function runStack({ runId, stack, aliases, registry, resolveStep, o
   for (const [i, st] of stack.steps.entries()) {
     if (isCancelled()) return cancelled();
     state.step = i + 1; onState(snapshot());
-    // resolveStep may be async: the server's version awaits the member's setup (D25/D29), which can take
-    // minutes (npm ci). A Stop during that wait ends the stack at once; the setup itself keeps going.
     const resolved = await orCancel(Promise.resolve().then(() => resolveStep(st)));
     if (resolved === CANCELLED) return cancelled();
     const { worktreeDir, branch, action, error } = resolved || {};
@@ -69,7 +63,6 @@ export async function runStack({ runId, stack, aliases, registry, resolveStep, o
   return snapshot();
 }
 
-/** D26: stop exactly what the stack started, newest first. `stackState` is the object runStack reported. */
 export async function stopStack(registry, stackState) {
   for (const id of (stackState?.instances || []).slice().reverse()) await registry.stop(id);
 }

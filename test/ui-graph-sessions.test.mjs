@@ -1,13 +1,15 @@
-// test/ui-graph-sessions.test.mjs — trays sit behind wires and cards, carry their header and chip, and never move a route.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { boot, loopFixture, portsFn, AGENTS } from './helpers/graph-view-fixture.mjs';
+import { realPortsFn } from './helpers/graph-ports.mjs';
+import { SEED_TEMPLATES } from '../src/core/graph/seed-templates.mjs';
+import { autoLayout } from '../src/shared/graph/layout.mjs';
 
 const viewPath = new URL('../ui/public/graph/view.mjs', import.meta.url).href;
 const S = 's_aaaaaaaa';
-const OPEN = { sessionVerified: { claude: true }, sessionsOn: true };   // view options: the open gate, and the Labs flag as on
+const OPEN = { sessionVerified: { claude: true }, sessionsOn: true };
 function grouped() {
-  const t = loopFixture();                                      // n_agent and n_rev are wired n_agent.plan → n_rev.task
+  const t = loopFixture();
   for (const id of ['n_agent', 'n_rev']) t.nodes.find((n) => n.id === id).config.session = S;
   return t;
 }
@@ -58,7 +60,6 @@ test('sessionRects matches the pure geometry; bounds() contains every tray', asy
   assert.equal(tray.style.width, `${r.w}px`);
   const b = view.bounds();
   assert.ok(b.y <= r.y && b.x <= r.x && b.x + b.w >= r.x + r.w && b.y + b.h >= r.y + r.h);
-  // The view hands sessionRects the rendered model, its sizes and its routes (the internal wires' too).
   const { sessionRects } = await import('../src/shared/graph/sessions.mjs');
   const t = grouped();
   view.render(t, {});
@@ -101,7 +102,6 @@ test('moveNodes re-routes once; setSessionChrome is a class/text toggle', async 
   assert.ok(tray.classList.contains('is-active'));
   assert.equal(tray.querySelector('.sr').textContent, 'turn 5 · 6m 12s · $2.41');
   assert.equal(tray.querySelector('.gv-sess-head').getAttribute('role'), 'group');
-  // Task 56's applyDecor is self-clearing: `right: null` (below expert) clears, `text: null` puts the painted words back.
   view.setSessionChrome(S, { status: 'stopped', text: null, right: null, aria: 'One session: Plan, Plan. stopped' });
   assert.ok(tray.classList.contains('is-stopped') && !tray.classList.contains('is-active'));
   assert.equal(tray.querySelector('.sr').textContent, '');
@@ -113,10 +113,6 @@ test('moveNodes re-routes once; setSessionChrome is a class/text toggle', async 
   assert.equal(tray.querySelector('.st').textContent, 'One session · Claude Code: separate sessions', 'a key left out keeps its value');
 });
 
-// ── corrections: every branch the plan pins has its own case ──
-const { realPortsFn } = await import('./helpers/graph-ports.mjs');
-const { SEED_TEMPLATES } = await import('../src/core/graph/seed-templates.mjs');
-const { autoLayout } = await import('../src/shared/graph/layout.mjs');
 const crosses = (pts, r) => pts.some((p, i) => i > 0 && p.y === pts[i - 1].y && p.y > r.y && p.y < r.y + r.h
   && Math.max(p.x, pts[i - 1].x) > r.x && Math.min(p.x, pts[i - 1].x) < r.x + r.w);
 
@@ -279,7 +275,6 @@ test('a run decor\'s fallback: false wins over a painted fallback: solid, the ch
   const tray = host.querySelector('.gv-sess');
   assert.ok(tray.classList.contains('fallback'), 'the flag is off: the paint falls back');
   assert.equal(view.nodeEl('n_agent').querySelector('.nsess'), null);
-  // The run did run them as sub-agents (Task 57: "once a decor exists, its fallback wins"); a decor sets its words too.
   view.setSessionChrome(S, { fallback: false, text: 'One session · Claude · 2 sub-agents' });
   assert.equal(tray.classList.contains('fallback'), false);
   assert.equal(view.nodeEl('n_agent').querySelector('.nsess .t').textContent, 'sub-agent', 'the chips follow the run');

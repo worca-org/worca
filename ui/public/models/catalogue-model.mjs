@@ -1,7 +1,3 @@
-// ui/public/models/catalogue-model.mjs — the Catalogue tab's view model (models-menu P4, DESIGN CAT-1…CAT-11). Pure:
-// no DOM. buildCatalogue turns the GET /api/models body (with `uses`, `hiddenBuiltins`, `testable`), the Providers
-// payload and the page's view state (search, filters, folds, open row) into harness groups, one sub-group per way of
-// reaching models, and rows; catalogue-view.mjs draws them and app.js keeps the state.
 import { harnessesOf, connectionOf, SIGNIN_LABELS, PROVIDER_LABELS } from '../../../src/shared/connections.mjs';
 import { MODEL_ENGINE_NAMES, engineLabel, isBetaEngine } from '../../../src/shared/engine-switch.mjs';
 import { providerRowOf, TRANSLATED_APIS } from '../bridge-view.mjs';
@@ -13,20 +9,13 @@ import { vendorOf, CONNECTION_SUFFIX_RE } from './brand-marks.mjs';
 
 export const CATALOGUE_VIEW_DEFAULT = Object.freeze({ query: '', filter: 'all', source: 'any', fold: Object.freeze({}), open: null });
 
-/** Whether a harness group is folded: the person's own choice (`fold[engine]`), else every harness but the default for
- *  new runs (`runEngine`, null reads as Claude Code) starts folded. The page's toggle flips this same answer. */
 export function catalogueFolded(fold, engine, runEngine) {
   const own = fold && typeof fold === 'object' ? fold[engine] : undefined;
   return !!(own ?? engine !== (runEngine || 'claude'));
 }
 
-/** The built-in lists and the harness each one runs on: the lists carry no `engine`, and untagged every row would
- *  land in Claude Code. */
 const BUILTIN_LISTS = Object.freeze([['predefined', 'claude'], ['codex', 'codex'], ['copilot', 'copilot']]);
 
-/** [list, source, engine] in composeCatalog's precedence (src/core/config.mjs): yours > plugin > a Claude built-in >
- *  team; a Codex or Copilot built-in also loses to a team twin; project models last. The first list holding an id
- *  gives its one row. Project models run on the Claude sign-in. */
 const LAYERS = Object.freeze([
   ['models', 'yours', null], ['plugin', 'plugin', null], ['predefined', 'builtin', 'claude'], ['policy', 'team', null],
   ['codex', 'builtin', 'codex'], ['copilot', 'builtin', 'copilot'], ['legacy', 'project', 'claude'],
@@ -34,15 +23,12 @@ const LAYERS = Object.freeze([
 
 const CHIPS = Object.freeze({ plugin: 'Plugin', team: 'Team', project: 'Project' });
 
-/** Sub-groups of added models in CAT-6's order; the built-in sub-group comes after them. */
 const SUB_ORDER = Object.freeze(['signin', 'env', 'copilot', 'openrouter', 'openai', 'anthropic']);
 const PROVIDER_SUBS = Object.freeze(['copilot', 'openrouter', 'openai', 'anthropic']);
 const PROVIDER_NAMES = Object.freeze({ ...PROVIDER_LABELS, openrouter: 'OpenRouter' });
 
 const VENDOR_PREFIX_RE = /^[^:/]+:\s+(?=\S)/;
 
-/** A label without the suffix an import added (" (Copilot)", " (OpenRouter)", " (OpenAI-compatible)": the connection,
- *  which the sub-header names; a server's own name such as " (Ollama)" stays) and, when `upstream.model` holds a `/`, without OpenRouter's leading "<Vendor>: " (CAT-10). */
 export function displayName(model) {
   const m = model || {};
   const name = String(m.label || m.id || '').replace(CONNECTION_SUFFIX_RE, '');
@@ -53,14 +39,12 @@ const listOf = (list) => (Array.isArray(list) ? list : []).filter((m) => m && ty
 const secretUnset = (m) => Array.isArray(m.secrets) && m.secrets.some((s) => s && !s.set);
 const signinName = (engine) => SIGNIN_LABELS[engine] || `${engineLabel(engine)} sign-in`;
 
-/** The sub-group an added model sits in: its harness's sign-in, a custom endpoint, or the Providers row of its key. */
 function subKeyOf(m, providers) {
   const c = connectionOf(m);
   if (c.kind === 'signin' || c.kind === 'env') return c.kind;
   return providerRowOf(m, providers) || c.provider;
 }
 
-/** Every catalogue model once, by lower-cased id, with what the groups need to know about it. */
 function catalogueRows(data, providers) {
   const builtinIds = new Set(BUILTIN_LISTS.flatMap(([list]) => listOf(data[list]).map((m) => m.id.toLowerCase())));
   const uses = data.uses && typeof data.uses === 'object' ? data.uses : {};
@@ -81,7 +65,6 @@ function catalogueRows(data, providers) {
         m, lc, source,
         chip: source === 'yours' ? (builtinIds.has(lc) ? 'Overrides built-in' : null) : CHIPS[source] || null,
         harnesses: harnessesOf(m),
-        // A built-in is a sign-in row too (connectionOf): route it to the built-in sub-group first.
         key: source === 'builtin' ? 'builtin' : subKeyOf(m, providers),
         hidden: source === 'builtin' && !!hidden[engine],
         used,
@@ -95,7 +78,6 @@ function catalogueRows(data, providers) {
   return { rows, imported };
 }
 
-/** Does a row survive the search, the filter and the source? */
 function matcher(view) {
   const q = String(view.query || '').trim().toLowerCase();
   return (r) => {
@@ -108,46 +90,29 @@ function matcher(view) {
   };
 }
 
-/** The built-in sub-group's note while its harness hides them (CAT-8). k = matching ones while finding, else used ones. */
 function hiddenNote(finding, k) {
   if (finding) return k === 1 ? '1 matching built-in model is hidden.' : `${k} matching built-in models are hidden.`;
   const tail = k === 0 ? '' : k === 1 ? ' 1 of them is still used by jobs and keeps working.' : ` ${k} of them are still used by jobs and keep working.`;
   return `Hidden from every model picker.${tail}`;
 }
 
-/** The harness's state, and whether it can become the default for new runs. `engines` null claims nothing. */
 function harnessFacts(data, engine) {
   const engines = Array.isArray(data.engines) ? data.engines : null;
   const row = engines ? engines.find((e) => e && e.name === engine) || null : null;
   const ready = !engines || !!row?.ready;
   const isDefault = (data.runEngine || 'claude') === engine;
   const lock = (Array.isArray(data.engineLocks) ? data.engineLocks : []).find((l) => l && l.name === engine);
-  // Not ready says why in short (Not installed, Not signed in, Locked, …: harness-state.mjs).
   const word = notReadyWord(row, { locked: !!lock });
   return {
     state: engines ? (ready ? { tone: 'ok', text: 'Ready' } : { tone: 'off', text: word }) : null,
     isDefault,
     canDefault: !isDefault && ready && !lock,
-    // A broker-locked harness also reports not ready: the lock says why.
     defaultHint: isDefault ? '' : lock ? String(lock.reason || '') : !ready ? word : '',
   };
 }
 
-/**
- * data = the GET /api/models body with `providers` REPLACED by the GET /api/providers payload (a plain object = known;
- *        null or an array = unknown), plus { legacy, projectName, engines: [{name, ready}]|null, runEngine,
- *        engineLocks: [{name, reason}], justImported: string[]|null }
- * view = { query, filter: 'all'|'used'|'setup'|'imported', source: 'any'|'yours'|'plugin'|'team'|'project',
- *          fold: { [engine]: boolean }, open: string|null }
- * → { count, chips: { all, used, setup, imported (null when justImported is null) }, groups, noMatch }
- * Group = { engine, name, beta, state, isDefault, canDefault, defaultHint, nBuilt, customText, hiddenText, emptyText, open, subs }
- *         (emptyText: '' unless the harness has no models and is listed only because it is ready)
- * Sub   = { key, name, builtIn, count (a number, or 'N hidden'), state, fixRow, hide: { on, ariaLabel }|null, note, rows }
- * Row   = { id, name, source, chip, mark: { kind, key }, plugin, used, usedText, state, selected }
- */
 export function buildCatalogue(data, view) {
   const d = data || {};
-  // A field the caller leaves out or sends as undefined keeps its default.
   const v = Object.fromEntries(Object.entries(CATALOGUE_VIEW_DEFAULT).map(([k, def]) => [k, (view || {})[k] ?? def]));
   const providers = d.providers;
   const known = !!providers && typeof providers === 'object' && !Array.isArray(providers);
@@ -171,11 +136,6 @@ export function buildCatalogue(data, view) {
     return { key, name, builtIn: false, count: 0, state, fixRow: state && state.fix ? key : null, hide: null, note: '', rows: [], ...extra };
   };
 
-  // A harness with no models is listed only while its readiness row says ready (its CLI runs here): one that ships no
-  // built-in list (OpenCode, …) then shows before its first model. Never while a search or filter narrows the list.
-  // A harness whose row says not ready is left out while it holds only unused built-ins, as the model picker leaves it
-  // out (model-columns.mjs harnessTree): kept when it is the default, holds a model of the person's, a used one, or
-  // while a search or filter looks for one. No row (readiness not read yet): nothing is known and it is listed.
   const rowOf = (engine) => (Array.isArray(d.engines) ? d.engines.find((e) => e && e.name === engine) : null);
   const defaultEngine = d.runEngine || 'claude';
   const groups = [];
@@ -211,6 +171,14 @@ export function buildCatalogue(data, view) {
     if (finding && !(nBuilt + nCustom + (hid ? hit.length : 0))) continue;
 
     const folded = catalogueFolded(fold, engine, defaultEngine);
+    const agyMerge = engine === 'gemini' && Array.isArray(d.agyVariants) && d.agyVariants.length
+      ? d.agyVariants.map((g) => {
+        const variants = Array.isArray(g.variants) ? g.variants.length : 0;
+        const efforts = Array.isArray(g.effortsAfter) ? g.effortsAfter : Array.isArray(g.efforts) ? g.efforts : [];
+        return { base: g.base, name: g.name || g.base, count: variants + (g.baseExists ? 1 : 0), variants, baseExists: g.baseExists === true,
+          uses: g.uses || 0, efforts: [...efforts], loses: g.loses || '' };
+      })
+      : null;
     groups.push({
       engine, name: engineLabel(engine), beta: isBetaEngine(engine), ...harnessFacts(d, engine),
       nBuilt,
@@ -219,6 +187,7 @@ export function buildCatalogue(data, view) {
       emptyText: members.length ? '' : `No ${engineLabel(engine)} models yet. Add one with Add model.`,
       open: finding || !folded,
       subs,
+      ...(agyMerge ? { agyMerge } : {}),
     });
   }
 
@@ -231,11 +200,10 @@ export function buildCatalogue(data, view) {
       imported: imported ? listed.filter((r) => r.imported).length : null,
     },
     groups,
-    noMatch: finding && groups.length === 0,   // CAT-5: only while a search or filter narrows the list
+    noMatch: finding && groups.length === 0,
   };
 }
 
-/** What each source may do in the panel (PAN-3); Test also needs the row's own `testable`. */
 const SOURCE_ACTIONS = Object.freeze({
   yours: Object.freeze({ test: true, edit: true, duplicate: true, del: true }),
   plugin: Object.freeze({ test: true, copy: true }),
@@ -244,13 +212,11 @@ const SOURCE_ACTIONS = Object.freeze({
   builtin: Object.freeze({ test: true }),
 });
 
-/** A use's kind as the panel's "Used by" list words it (PAN-6). */
 const USE_KINDS = Object.freeze({
   role: 'Role', step: 'Step', helper: 'Helper job', design: 'Design', 'project-step': 'Project step', 'project-node': 'Workflow node',
 });
 const PROJECT_USES = Object.freeze(['project-step', 'project-node']);
 
-/** The Source fact's words: the source, then the plugin, the policy home or the project it came from. */
 function sourceText(r, d) {
   const [word, from] = r.source === 'yours' ? ['Yours', '']
     : r.source === 'plugin' ? ['Plugin', r.m.plugin]
@@ -260,7 +226,6 @@ function sourceText(r, d) {
   return typeof from === 'string' && from ? `${word} ${from}` : word;
 }
 
-/** PAN-4's facts in order; a fact with no value is left out. `first` = the first harness of the row. */
 function panelFacts(r, d, first) {
   const m = r.m;
   const facts = [{ k: 'ID', v: m.id, mono: true, copy: true }];
@@ -268,8 +233,6 @@ function panelFacts(r, d, first) {
   add('Sends as', typeof m.upstream?.model === 'string' ? m.upstream.model : '', { mono: true });
   add('Runs on', r.harnesses.map((e) => engineLabel(e)).join(', '), first ? { mark: { kind: 'harness', key: first } } : {});
   const kind = connectionOf(m).kind;
-  // A built-in is a sign-in row (it carries its list's engine): the fact names that sign-in, never the built-in
-  // sub-group ("Built in · …").
   if (kind === 'signin') add('Sign-in', first ? signinName(first) : '');
   else if (kind === 'env') add('Endpoint', 'Custom endpoint');
   else add('Provider', PROVIDER_NAMES[r.key] || r.key, { mark: { kind: 'provider', key: r.key } });
@@ -281,8 +244,6 @@ function panelFacts(r, d, first) {
   return facts;
 }
 
-/** PAN-5 for a translated model (an upstream API in bridge-view.mjs's TRANSLATED_APIS, not Codex); [] for every other model. No
- *  context window is stored, so there is no "Context" row. */
 function panelLimits(m) {
   const up = m.upstream;
   if (!up || typeof up !== 'object' || m.engine === 'codex' || !TRANSLATED_APIS.includes(up.api)) return [];
@@ -296,7 +257,6 @@ function panelLimits(m) {
   return limits;
 }
 
-/** PAN-6: { label, kindText, engine, kind } per use of the row (uses are keyed by the lower-cased id). */
 function panelUses(d, lc) {
   const raw = d.uses && typeof d.uses === 'object' ? d.uses[lc] : null;
   return (Array.isArray(raw) ? raw : []).filter((u) => u && typeof u === 'object').map((u) => {
@@ -308,16 +268,6 @@ function panelUses(d, lc) {
   });
 }
 
-/**
- * The side panel's content for one id (case-insensitive), or null for an unknown id. `data` is buildCatalogue's.
- * → { id, name, source, mark, plugin, state: { tone, text }|null,
- *     actions: { test: { shown, disabled, title }, edit, duplicate, del, copy, promote, delLabel },
- *     facts: [{ k, v, mono?, copy?, mark?: { kind, key } }], secrets: [{ key, set }], limits: [{ k, v }],
- *     uses: [{ label, kindText, engine }] }
- * state (PAN-2): the row's own need, else its provider sub-group's need, else its first harness's state (null while
- * the engines are unknown). Test's reason, the first that holds: a plugin secret not set, a sign-in or provider
- * still to set up, the first harness not ready.
- */
 export function buildModelPanel(data, id) {
   const d = data || {};
   if (typeof id !== 'string' || !id) return null;

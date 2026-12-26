@@ -1,4 +1,3 @@
-// test/ui-sidebar-counts.test.mjs
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -8,14 +7,11 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const appPath = join(__dirname, '../ui/public/app.js');
 
-// Inbound-frame WS stub: captures the socket so a test can deliver a server broadcast
-// to the live app.js handler (mirrors test/ui-history-pr-phase.test.mjs).
 function makeWsStub(wsBox) {
   return class {
     constructor() { this.readyState = 1; this._l = {}; wsBox.ws = this; }
@@ -28,7 +24,7 @@ function makeWsStub(wsBox) {
 
 async function boot({ counts = { pipelines: 0, projects: 0, workspaces: 0 }, hash = '' } = {}) {
   const calls = [];
-  const box = { counts };                                 // mutable so a test can change the server's reply
+  const box = { counts };
   const dom = trackDom(new JSDOM(readIndexHtml(), { url: `http://localhost:4321/#${hash}` }));
   const { window } = dom;
   const wsBox = {};
@@ -45,7 +41,7 @@ async function boot({ counts = { pipelines: 0, projects: 0, workspaces: 0 }, has
     return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [], branches: [], workspaces: [], agents: [], channels: [] }) });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator', 'requestAnimationFrame']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* ignore */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window; globalThis.document = window.document;
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
@@ -55,8 +51,6 @@ async function boot({ counts = { pipelines: 0, projects: 0, workspaces: 0 }, has
   return { window, wsBox, calls, box };
 }
 
-// Only Runs and Schedules carry a number in the main menu; every other entry is a
-// bare label, whatever /api/counts reports.
 const navButton = (doc, nav) => doc.querySelector(`.nav button[data-nav="${nav}"]`);
 
 test('boot paints Runs + Schedules from /api/counts (no number on Projects/Workspaces), and a projects-changed broadcast re-reads /api/counts', async () => {
@@ -78,7 +72,7 @@ test('boot paints Runs + Schedules from /api/counts (no number on Projects/Works
       }
     } },
     { name: 'a projects-changed broadcast re-reads /api/counts without adding a number to Projects', run: async () => {
-      box.counts = { pipelines: 0, projects: 2, workspaces: 0 };   // server now reports 2
+      box.counts = { pipelines: 0, projects: 2, workspaces: 0 };
       const before = calls.filter((u) => u.includes('/api/counts')).length;
       wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'projects-changed', action: 'created' }) });
       await new Promise((r) => setTimeout(r, 5));

@@ -1,7 +1,3 @@
-// test/automations-workspace-api.test.mjs — workspace Git event automations over HTTP: a workspace's rules and
-// switches (its members' repositories, the workspace limits), the project tab's "the workspace wins" note, and a
-// GitHub webhook for an issue in a member repository starting a real mock WORKSPACE run (the member project's own
-// rule for the same event starts nothing).
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -37,7 +33,7 @@ before(async () => {
   const { projectKey } = await import('../src/core/store.mjs');
   for (const [name, dir] of [['autws-a', repoA], ['autws-b', repoB], ['autws-none', lone]]) {
     await addProject({ name, path: dir });
-    writeSyncPrefs(projectKey(dir), { beforeRun: false });   // the remotes are not reachable here
+    writeSyncPrefs(projectKey(dir), { beforeRun: false });
   }
   const { createWorkspace } = await import('../src/core/workspaces.mjs');
   ws = await createWorkspace({ name: 'Shop', projectPaths: [repoA, repoB] });
@@ -50,7 +46,7 @@ before(async () => {
 });
 
 after(async () => {
-  await stopAndSettle(server.runs, () => true).catch(() => {});
+  await stopAndSettle(server._testing.ctx.runs, () => true).catch(() => {});
   if (srv) await new Promise((r) => srv.close(r));
   gitInfo.reset();
   for (const d of [repoA, repoB, lone]) await rm(d, { recursive: true, force: true });
@@ -74,10 +70,8 @@ test('a workspace\'s rules: its members\' repositories, the workspace limits, it
   const { rule } = await c.json();
   assert.deepEqual([rule.scope, rule.workspaceId, rule.projectKey, rule.repo], ['workspace', ws.id, `workspaces/${ws.id}`, null]);
   assert.deepEqual(rule.limits, { dailyRuns: 5, maxCostUsd: 15, maxConcurrent: 1 });
-  // A partial change keeps the workspace defaults for the rest.
   const p = await call('PATCH', `/api/automations/rules/${rule.id}`, { limits: { dailyRuns: 3 } });
   assert.deepEqual((await p.json()).rule.limits, { dailyRuns: 3, maxCostUsd: 15, maxConcurrent: 1 });
-  // A value outside its range is refused, never silently replaced by the default; the auto-handle rule is editable too.
   const bad = await call('PATCH', `/api/automations/rules/${rule.id}`, { limits: { dailyRuns: 500 } });
   assert.equal(bad.status, 400);
   assert.match((await bad.json()).error, /Runs per day must be between 1 and 200/);
@@ -94,7 +88,6 @@ test('a workspace\'s rules: its members\' repositories, the workspace limits, it
   const sw = (await (await call('GET', `/api/automations?workspaceId=${ws.id}`)).json()).rules.find((r) => r.origin === 'auto-handle');
   const edited = await call('PATCH', `/api/automations/rules/${sw.id}`, { limits: { dailyRuns: '2', maxCostUsd: '7.5', maxConcurrent: '2' } });
   assert.deepEqual((await edited.json()).rule.limits, { dailyRuns: 2, maxCostUsd: 7.5, maxConcurrent: 2 });
-  // The overview lists the workspace's rules under its key.
   const all = await (await call('GET', '/api/automations')).json();
   assert.ok(all.rules.every((r) => r.projectKey === `workspaces/${ws.id}`));
 });
@@ -127,7 +120,7 @@ test('an issue in a member repository starts one workspace run; the member proje
   const issue = { number: 7, html_url: 'https://github.com/o/b/issues/7', title: 'Checkout crashes', body: 'Steps…', state: 'open',
     user: { login: 'alice' }, author_association: 'COLLABORATOR', labels: [], created_at: at, updated_at: at };
   const { automations } = server._testing;
-  const { runs } = server;
+  const { _testing: { ctx: { runs } } } = server;
   assert.equal(await automations.handleWebhook('issues', { action: 'opened', repository: { full_name: 'o/b' }, issue }), 1);
   const { events } = await (await call('GET', `/api/automations?workspaceId=${ws.id}`)).json();
   assert.equal(events.length, 1);
@@ -140,7 +133,6 @@ test('an issue in a member repository starts one workspace run; the member proje
   assert.equal(entry.workspaceId, ws.id);
   assert.equal(entry.kind, 'workspace-run');
   assert.equal(entry.startedBy, 'github:alice');
-  // The run row carries the issue as its source once the pipeline exists.
   const t0 = Date.now();
   while (!entry.pipelineId && Date.now() - t0 < 20_000) await new Promise((r) => setTimeout(r, 50));
   let row = null;
@@ -175,5 +167,5 @@ test('over a limit an issue waits in the queue (listed oldest first) and Remove 
   const after = await (await call('GET', `/api/automations?workspaceId=${ws.id}`)).json();
   assert.deepEqual(after.queue.map((e) => e.number), [22]);
   const live = g.events.find((e) => e.number === 21) || (await (await call('GET', `/api/automations?workspaceId=${ws.id}`)).json()).events.find((e) => e.number === 21);
-  await stopAndSettle(server.runs, (e) => e === server.runs.get(live.runId));
+  await stopAndSettle(server._testing.ctx.runs, (e) => e === server._testing.ctx.runs.get(live.runId));
 });

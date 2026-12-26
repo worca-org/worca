@@ -1,18 +1,13 @@
-// test/config.test.mjs
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 
-import { readConfig, setStep, resolveStepModels } from '../src/core/config.mjs';
-import { AGENT_STEPS } from '../src/core/config.mjs';
+import { agentSteps, readConfig, setStep, resolveStepModels } from '../src/core/config.mjs';
 import { loadAgentRegistry, registryToSteps } from '../src/core/agent-registry.mjs';
 import { _resetForTests } from '../src/core/db.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// node:sqlite migration: config now lives in the DB. Each test isolates the DB
-// under a throwaway WORCA_HOME and resets the singleton so the next getDb()
-// reopens against it (mirrors config-db.test.mjs).
 const homes = [];
 const dirs = [];
 async function freshHome() {
@@ -48,7 +43,7 @@ test('resolveStepModels with no global model fills an empty role with Worca\'s d
   assert.deepEqual(r.implementer, { model: 'claude-sonnet-5-5', effort: undefined });
 });
 
-test('fanOut defaults ON in the registry, registryToSteps and AGENT_STEPS', async () => {
+test('fanOut defaults ON in the registry, registryToSteps and agentSteps()', async () => {
   await checkRows([
     { name: 'registry surfaces fanOut: every agent role defaults ON, decomposer included', run: async () => {
       const reg = loadAgentRegistry();
@@ -58,14 +53,13 @@ test('fanOut defaults ON in the registry, registryToSteps and AGENT_STEPS', asyn
       assert.equal(reg.reviewer.fanOut, true);
       assert.equal(reg.decomposer.fanOut, true, 'the splitter fans out too');
     } },
-    { name: 'registryToSteps / AGENT_STEPS carry the per-agent fanOut default', run: async () => {
+    { name: 'registryToSteps / agentSteps() carry the per-agent fanOut default', run: async () => {
       const steps = registryToSteps(loadAgentRegistry());
       const planner = steps.find((s) => s.key === 'planner');
       const refiner = steps.find((s) => s.key === 'refiner');
       assert.equal(planner.fanOut, true);
       assert.equal(refiner.fanOut, true);
-      // AGENT_STEPS (config.mjs) is derived from registryToSteps, so it carries it too.
-      assert.equal(AGENT_STEPS.find((s) => s.key === 'planner').fanOut, true);
+      assert.equal(agentSteps().find((s) => s.key === 'planner').fanOut, true);
     } },
   ]);
 });
@@ -76,9 +70,6 @@ test('setStep with only fanOut=false on an otherwise-empty step still persists',
   assert.deepEqual((await readConfig(p)).steps.reviewer, { fanOut: false });
 });
 
-// An explicit null is the third state the New-Pipeline accordion needs: not
-// "leave it alone" (undefined) and not "store false" (boolean), but "drop the
-// override so this row inherits its default again" (newpipeline-ux-design.md §4.5).
 test('setStep: null CLEARS a toggle, undefined preserves it, false stores false', async () => {
   const p = await freshProject();
   await setStep(p, 'planner', { fanOut: true, askQuestions: true });
@@ -90,7 +81,6 @@ test('setStep: null CLEARS a toggle, undefined preserves it, false stores false'
   await setStep(p, 'planner', { askQuestions: false });
   assert.deepEqual((await readConfig(p)).steps.planner, { askQuestions: false }, 'false is a stored value, not a clear');
 
-  // Clearing the last thing on a step removes the step entry entirely.
   await setStep(p, 'planner', { askQuestions: null });
   assert.equal((await readConfig(p)).steps.planner, undefined);
 });

@@ -1,4 +1,3 @@
-// src/core/actions/ports.mjs — free-port allocation for `auto` port variables.
 import net from 'node:net';
 
 export const DEFAULT_PORT_RANGE = Object.freeze({ low: 4400, high: 4499 });
@@ -13,7 +12,6 @@ export function parsePortRange(s = {}, { strict = false } = {}) {
   return { low, high };
 }
 
-// An address family this host does not have (no IPv6 in many containers) cannot hold the port.
 const NO_SUCH_ADDRESS = new Set(['EADDRNOTAVAIL', 'EAFNOSUPPORT']);
 
 function bindOnce(port, host) {
@@ -26,13 +24,6 @@ function bindOnce(port, host) {
   });
 }
 
-/**
- * True when `port` is free right now. The issue asks for a loopback bind. That is not enough:
- * - Most dev servers listen on the wildcard address.
- * - Vite and Storybook bind `localhost`, which is `::1` on macOS with Node ≥ 17.
- * Under SO_REUSEADDR (Node's POSIX default) a bind to one address can succeed while another
- * address holds the port. So IPv4 loopback, IPv6 loopback and the wildcard are all probed.
- */
 export async function probePort(port) {
   return (await bindOnce(port, '127.0.0.1')) && (await bindOnce(port, '::1')) && (await bindOnce(port, null));
 }

@@ -1,5 +1,3 @@
-// test/server-started-by-source.test.mjs — pipelines.started_by_source: which identity source named the
-// starter (decides `HASH@shared` in the team metrics record). Set where startedBy is resolved, never from an HTTP body.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -23,7 +21,7 @@ async function untilRecorded(runId, ms = 30000) {
   throw new Error(`run ${runId} never got a pipeline row`);
 }
 async function stopRun(entry) {
-  try { entry.orch.stop(); } catch { /* already over */ }
+  try { entry.orch.stop(); } catch {}
   for (let i = 0; i < 400 && !settled.has(String(runs.get(entry.id)?.status || '')); i++) await new Promise((r) => setTimeout(r, 50));
 }
 const post = (p, b, headers = {}) => fetch(`${base}${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(b) });
@@ -37,7 +35,7 @@ before(async () => {
   process.env.WORCA_IDENTITY_HEADER = 'X-Forwarded-Email';
   process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';
   mod = await import('../ui/server.mjs');
-  ({ runs } = mod);
+  ({ _testing: { ctx: { runs } } } = mod);
   ({ readPipeline } = await import('../src/core/artifacts.mjs'));
   srv = appServer(mod.app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -78,7 +76,7 @@ test('invokeStartRun: no source stays NULL; a ticket keeps the source stored wit
   const dir = gitDir('src-invoke');
   const body = { projectDir: dir, prompt: 'x', mock: true, humanInLoop: false };
   const go = async (b, internal, opts) => {
-    const out = await mod.invokeStartRun(b, internal, opts);
+    const out = await mod._testing.ctx.invokeStartRun(b, internal, opts);
     assert.equal(out.status, 200, JSON.stringify(out.body));
     const entry = await untilRecorded(out.body.runId);
     const source = await sourceOf(dir, entry);

@@ -1,4 +1,3 @@
-// test/workflows-memory-defrag.test.mjs — the reserved Memory defragment workflow (agent-memory-design.md §7.2).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -35,7 +34,6 @@ test('wf_memory_defrag: the deep-frozen constant (one agent node, report → res
       assert.ok(!(await listWorkflows()).some((t) => t.id === 'wf_memory_defrag'));
       const saved = await writeGraphWorkflow({ id: 'wf_memory_defrag', name: 'Mine', nodes: [], wires: [] });
       assert.equal(saved.id, 'wf_mine', 'an explicit reserved id falls back to the slug of the name');
-      // slugify maps "_" to "-": no NAME can slug onto wf_memory_defrag, so the RESERVED_NAME arm never fires for it.
       const slugged = await writeGraphWorkflow({ name: 'memory defrag', nodes: [], wires: [] });
       assert.equal(slugged.id, 'wf_memory-defrag');
       assert.equal(await deleteWorkflow('wf_memory_defrag'), false);
@@ -53,9 +51,6 @@ test('runnable: assertRunnableWorkflow validates the graph against the shipped r
   assert.equal(resolved.nodes.n_defrag.model, 'claude-haiku-5-5', 'no factory pick: the Quick jobs step\'s Worca default');
 });
 
-// Defence in depth, exactly as test/workflows-auto-id.test.mjs pins for wf_auto: no legitimate path
-// can mint the row, so force one in with raw SQL — without it the listWorkflows filter and the
-// deleteWorkflow guard would be VACUOUS.
 test('a rogue wf_memory_defrag ROW is hidden by listWorkflows, undeletable, and never wins over the constant', async () => {
   getDb().prepare(
     `INSERT INTO workflows (id, name, domain, version, steps, feedbacks, graph, created_at, updated_at)
@@ -82,8 +77,6 @@ test('Auto never mints the id; the Ask catalog lists the built-ins default first
 });
 
 test('the composer treats every graph built-in as read-only (Save is Save-a-copy)', async () => {
-  // The composer keeps its OWN twin of the reserved set (a Set, not the core Array): without a
-  // pin, shrinking it back to just wf_default would let the UI overwrite the shipped built-in.
   const composer = await import('../ui/public/graph/composer.mjs');
   assert.deepEqual([...composer.RESERVED_WORKFLOW_IDS].sort(), ['wf_default', 'wf_lean_build', 'wf_memory_defrag']);
   assert.equal(composer.isReservedWorkflowId('wf_memory_defrag'), true);
@@ -91,8 +84,6 @@ test('the composer treats every graph built-in as read-only (Save is Save-a-copy
   assert.equal(composer.isReservedWorkflowId('wf_memory-defrag'), false);
 });
 
-// Settings › Memory: the defragment pair is resolveGraph's TOP layer for model + effort — above the
-// project's own node pick, the team default and the template's Sonnet 5 — and absent, nothing moves.
 test('resolveGraph agentPair: the pair beats the project\'s node pick and carries its own effort; absent, the layers are unchanged', async () => {
   const { gitDir } = await import('./helpers/git-dir.mjs');
   const { setNodeModel } = await import('../src/core/config.mjs');

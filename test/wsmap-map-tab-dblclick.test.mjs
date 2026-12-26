@@ -1,11 +1,3 @@
-// test/wsmap-map-tab-dblclick.test.mjs — a double-click on a Map-tab action sends ONE request.
-// The first click's answer (and the workspaces-changed{map} frame the server emits BEFORE it answers)
-// repaints the tab within tens of milliseconds, so the second click of a double-click lands on a
-// fresh, enabled button in the same place — a different verdict (Confirm -> Reject), another row's
-// Delete or verdict (a cleared stale review's row is gone, the next row slides up), the Add edge
-// button of a cleared form, or a Regenerate that failed. The second click of a mouse double-click
-// (detail 2) is ignored on every action; keyboard presses (detail 0) are separate intents and keep
-// working, and a second Enter never sends the opposite verdict.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -16,7 +8,6 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -26,7 +17,6 @@ const AT = '2026-09-25T11:00:00.000Z';
 const X_HTTP = edgeId('web', 'billing-api', 'http', 'http:GET /invoices/{}');
 const X_PKG = edgeId('billing-api', 'shared-lib', 'pkg', 'pkg:npm:shared-lib');
 const X_WL = edgeId('web', 'shared-lib', 'pkg', 'pkg:npm:shared-lib');
-// A rejected review whose edge the last scan no longer found (a stale review): it sorts right above X_HTTP.
 const X_GONE = edgeId('web', 'billing-api', 'http', 'http:GET /invoices');
 const M_A = manualEdgeId('web', 'shared-lib', 'other', 'bucket A', '2026-09-25T12:00:00.000Z');
 const M_B = manualEdgeId('web', 'shared-lib', 'other', 'bucket B', '2026-09-25T12:00:01.000Z');
@@ -48,9 +38,7 @@ const MAP = {
   ],
   order: [['shared-lib'], ['billing-api'], ['web']], cycles: [], graph: { mode: 'none', file: null, nodes: 0, bridges: 0 }, stats: {}, errors: [],
 };
-// The GET /map payload P5 serves: the stored overrides doc, and effectiveEdges over it.
 const withOverrides = (overrides, origin = 'generated') => ({ map: MAP, synthesis: null, descriptionOrigin: origin, overrides, edges: effectiveEdges(MAP, overrides) });
-/** A payload from the states of scanned edges, stale reviews (rejections of edges the map no longer has) and manual edges. */
 const payloadOf = ({ states = {}, stale = [], manual = [], origin = 'generated' } = {}) => {
   const edges = {};
   for (const e of MAP.edges) if (states[e.id]) edges[e.id] = { state: states[e.id], from: e.from, to: e.to, kind: e.kind, display: e.display, at: AT };
@@ -67,14 +55,11 @@ class WSStub {
 }
 const ok = (body, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body });
 
-/** P5's order for every mutation: the handler emits workspaces-changed{map} BEFORE it answers. */
 function answer(s, next, body, status = 200) {
   s.payload = next;
   WSStub.last.deliver({ type: 'workspaces-changed', action: 'map' });
   return ok(body, status);
 }
-/** The override routes as P5 serves them: PUT sets or clears a state, DELETE removes a manual edge
- *  (404 when it is gone), POST /edges adds one; POST /render fails (500) when `renderFails`. */
 function serverRoute(u, opts, s, { renderFails = false, addFails = false } = {}) {
   const ov = s.payload.overrides;
   const origin = s.payload.descriptionOrigin;
@@ -90,7 +75,6 @@ function serverRoute(u, opts, s, { renderFails = false, addFails = false } = {})
   if (!m) return null;
   const id = decodeURIComponent(m[1]);
   if (opts.method === 'PUT') {
-    // P5's setWorkspaceEdgeState: the effective edge, else the stored review of an edge the map no longer has.
     const target = effectiveEdges(MAP, ov).find((e) => e.id === id) || (ov.edges[id] ? { id, ...ov.edges[id] } : null);
     if (!target) return ok({ error: 'edge not found' }, 404);
     return answer(s, withOverrides(setEdgeState(ov, target, JSON.parse(opts.body).state, AT), origin), { ok: true });
@@ -134,15 +118,11 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 8) => { for (let i = 0; i < n; i++) await tick(); };
 const mapSec = (doc) => doc.querySelector('#ws-detail .pd-sec[data-sec="map"]');
 const rows = (doc) => [...mapSec(doc).querySelectorAll('.wm-row')].map((r) => `${r.dataset.edge}:${r.querySelector('.wm-state').textContent}`);
-/** A mouse click; `detail` = the click count a browser reports (2 = the second click of a double-click, 0 = a keyboard press). */
 const clickN = (window, node, detail) => node.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, detail }));
-/** Every mutation sent: "PUT <edge> <body>", "DELETE <edge>", "POST /edges <body>", "POST /render <body>". */
 const mutations = (server) => server.calls.filter((c) => /^(PUT|DELETE|POST) /.test(c))
   .map((c) => c.replace(`/api/workspaces/${ID}/map`, '').replace(/^(PUT|DELETE) \/edges\//, '$1 '));
-/** "The same place on screen" in jsdom: the same row index and action index (a row action), or the same single button. */
 const slot = (doc, sel) => (typeof sel === 'function' ? sel(doc) : mapSec(doc).querySelector(sel));
 const rowAction = (rowIdx, actIdx) => (doc) => mapSec(doc).querySelectorAll('.wm-row')[rowIdx].querySelectorAll('.wm-actions button')[actIdx];
-/** Click, let the answer and the frame repaint the tab, click whatever now sits in the same place (detail 2). */
 async function doubleClick(window, doc, sel) {
   clickN(window, slot(doc, sel), 1);
   await settle();
@@ -243,7 +223,7 @@ test('keyboard: Enter twice on Confirm (detail 0) sends two presses, and the sec
   b.focus();
   clickN(window, b, 0);
   await settle();
-  clickN(window, doc.activeElement, 0);   // the keyboard stays on the row: Clear, never Reject
+  clickN(window, doc.activeElement, 0);
   await settle();
   assert.deepEqual(mutations(server), [`PUT ${X_HTTP} {"state":"confirmed"}`, `PUT ${X_HTTP} {"state":null}`]);
 });

@@ -1,8 +1,3 @@
-// test/marketplace-publish-flow.test.mjs
-// Export → Worca plugin → Marketplace (#717): the orchestrator against REAL git and local bare
-// repositories (the hosted URLs are mapped to them through the `transport` dep). The forge — push
-// access, fork, pull request — is scripted. A real git is needed because the subject is the commit,
-// the push and the force-with-lease behaviour; an in-process stub of git would test nothing.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -13,15 +8,17 @@ import { join, dirname } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { useGitSandbox } from './helpers/metrics-git.mjs';
 import { createV2Agent } from './helpers/export-fixtures.mjs';
+import { keyShaped } from './helpers/key-shaped.mjs';
 import { writeGraphWorkflow } from '../src/core/workflows.mjs';
 import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { writeMarketplaces } from '../src/core/marketplaces.mjs';
 import { stripHostCredentials } from '../src/core/host-credentials.mjs';
 import { exportWorkflowToMarketplace, _testing } from '../src/core/marketplace-publish.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 useTempHome(after);
-useGitSandbox(before, after);                                // empty global git config → commits as Worca
+useGitSandbox(before, after);
 const execFileP = promisify(execFile);
 const dirs = [];
 const tmp = async (p) => { const d = tmpDir(p); dirs.push(d); return d; };
@@ -31,11 +28,10 @@ afterEach(() => _testing.reset());
 const git = async (cwd, ...args) => (await execFileP('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd })).stdout.trim();
 const HOSTED = 'https://github.com/acme/market.git';
 const FORK = 'https://github.com/me/market.git';
-const ADO = 'https://dev.azure.com/org/proj/_git/market';      // publishTargetOf's rebuilt Azure clone URL
+const ADO = 'https://dev.azure.com/org/proj/_git/market';
 const BRANCH = 'worca/plugin/shared-flow';
 let workflowId, agentMd;
 
-/** Write `files` ({relPath: text}); keys starting with `__` are fixture options, never files. */
 async function writeTree(root, files) {
   for (const [rel, text] of Object.entries(files)) {
     if (rel.startsWith('__')) continue;
@@ -43,8 +39,6 @@ async function writeTree(root, files) {
     await writeFile(join(root, rel), text);
   }
 }
-/** A bare "hosted" marketplace on `main` (+ a bare fork of it). `files.__plugins` = the index's list;
- *  `symlinks` = {relPath: absoluteTarget} committed as mode-120000 entries (a hostile marketplace). */
 async function makeMarket({ index = true, files = {}, symlinks = {} } = {}) {
   const src = await tmp('mkt-src-');
   await git(src, 'init', '-q', '-b', 'main');
@@ -64,7 +58,6 @@ async function makeMarket({ index = true, files = {}, symlinks = {} } = {}) {
 const remoteTip = async (bare, ref = BRANCH) => (await git(bare, 'ls-remote', bare, `refs/heads/${ref}`)).split(/\s+/)[0] || '';
 const showAt = (bare, ref, path) => git(bare, 'show', `${ref}:${path}`);
 
-/** Scripted forge + transport to the local bares. `prs` simulates the open PRs by head. */
 function stub({ bare, fork, canPush = true, prs = new Map(), over = {} }) {
   const calls = { createPr: [], editPrBody: [], fork: 0 };
   _testing.setDeps({
@@ -87,14 +80,11 @@ function stub({ bare, fork, canPush = true, prs = new Map(), over = {} }) {
 }
 
 before(async () => {
-  delete process.env.WORCA_CLONE_ALLOW;                    // an operator's ambient allowlist must not steer the tests (D17)
-  // createV2Agent returns only the key (test/helpers/export-fixtures.mjs:92); the .md path is the
-  // registry's agentPath — the same file exportWorkflowPlugin copies (workflow-export.mjs:1140).
+  delete process.env.WORCA_CLONE_ALLOW;
   const key = await createV2Agent({ key: 'sharedAgent', displayName: 'Shared Agent', description: 'a user agent to bundle',
     runnerType: 'producer', order: 50, markdown: '---\nname: sharedAgent\n---\n# Shared Agent\n' });
-  agentMd = loadAgentRegistry()[key].agentPath;           // edited between exports below
+  agentMd = loadAgentRegistry()[key].agentPath;
   assert.ok(agentMd, 'the fixture agent has an agentPath');
-  // Same hand-built graph as test/workflow-export-plugin.test.mjs:53-66 (V2 node ids /^n_[a-z0-9]+$/).
   const tpl = await writeGraphWorkflow({ name: 'Shared Flow', domain: 'coding',
     nodes: [{ id: 'n_task', kind: 'task', x: 0, y: 100, config: {} },
       { id: 'n_plan', kind: 'agent', key: 'planner', x: 120, y: 100, config: {} },
@@ -162,8 +152,8 @@ test('after merge: unchanged → "unchanged", no PR; changed → 0.1.0 → 0.1.1
   const prs = new Map();
   stub({ bare, fork, prs });
   await exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme' });
-  await git(bare, 'update-ref', 'refs/heads/main', await remoteTip(bare));     // "merge" (fast-forward)
-  prs.clear();                                                                  // the PR is merged, not open
+  await git(bare, 'update-ref', 'refs/heads/main', await remoteTip(bare));
+  prs.clear();
   let calls = stub({ bare, fork, prs });
   const none = await exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme' });
   assert.equal(none.status, 'unchanged');
@@ -239,7 +229,6 @@ test('a plugin the marketplace lists in another folder is updated there in place
 
 test('name clash / failed validation / discovery missing / ignored files → nothing is pushed, the error says why', async () => {
   const cases = [
-    // a marketplace that IS one plugin (no index, the manifest at its root): exporting into the root would rewrite the repository
     { name: 'same name at the repository root', index: false, files: { 'worca-cc-plugin.json': '{"name":"shared-flow","version":"1.0.0"}\n' }, code: 'CONFLICT', re: /already lives at the repository root/ },
     { name: 'folder holds another plugin', files: { __plugins: [], 'plugins/shared-flow/worca-cc-plugin.json': '{"name":"other","version":"1.0.0"}\n' }, code: 'CONFLICT', re: /holds plugin "other"/ },
     { name: 'shipped script case fails', files: {}, over: { runCases: async () => ({ scripts: [{ key: 's', cases: [{ caseId: 'c1', name: 'c1', pass: false, diffs: ['exit 1 ≠ 0'] }] }], passed: 0, failed: 1, unchecked: 0, stopped: false, problems: [] }) }, code: 'VALIDATION_FAILED', re: /script cases failed/ },
@@ -304,7 +293,6 @@ test('a credential in a plugin file → VALIDATION_FAILED naming the file, never
   const original = await readFile(agentMd, 'utf8');
   const live = 'live-push-credential-0123456789abcdef';
   try {
-    // 1. a token shape
     await writeFile(agentMd, `${original}\nexport GH_TOKEN=ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ012345\n`);
     let { bare, fork } = await makeMarket();
     let calls = stub({ bare, fork });
@@ -313,21 +301,75 @@ test('a credential in a plugin file → VALIDATION_FAILED naming the file, never
         && /token-shaped/.test(e.message) && !/ghp_/.test(e.message));
     assert.equal(await remoteTip(bare), '');
     assert.equal(calls.createPr.length, 0);
-    // 2. the exact value of the credential this export uses (no known shape)
     await writeFile(agentMd, `${original}\nsecret: ${live}\n`);
-    ({ bare, fork } = await makeMarket());
-    calls = stub({ bare, fork, over: { gitEnv: async () => ({ env: { ...stripHostCredentials(process.env), WORCA_GIT_TOKEN: live }, error: null }) } });
-    await assert.rejects(exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme' }),
-      (e) => e.code === 'VALIDATION_FAILED' && /a credential this Worca uses/.test(e.message) && !e.message.includes(live));
-    assert.equal(await remoteTip(bare), '');
+    for (const holder of ['read', 'write']) {
+      ({ bare, fork } = await makeMarket());
+      calls = stub({ bare, fork, over: { gitEnv: async (role) => ({ env: { ...stripHostCredentials(process.env), ...(role === holder && { WORCA_GIT_TOKEN: live }) }, error: null }) } });
+      await assert.rejects(exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme' }),
+        (e) => e.code === 'VALIDATION_FAILED' && /a credential this Worca uses/.test(e.message) && !e.message.includes(live), `the token of the ${holder} access alone`);
+      assert.equal(await remoteTip(bare), '', holder);
+    }
   } finally {
     await writeFile(agentMd, original);
   }
 });
 
+test('a credential in a plugin file whose name is not ASCII is found as well: nothing is pushed', async () => {
+  const { bare, fork } = await makeMarket();
+  stub({ bare, fork, over: { runCases: async (dir) => {
+    await writeFile(join(dir, 'agents', 'na\u00efve.md'), keyShaped().join('\n'));
+    return { scripts: [], passed: 0, failed: 0, unchecked: 0, stopped: false, problems: [] };
+  } } });
+  await assert.rejects(exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme' }),
+    (e) => e.code === 'VALIDATION_FAILED' && /agents\/na\S+ve\.md holds a private key/.test(e.message));
+  assert.equal(await remoteTip(bare), '');
+});
+
+test('what someone else pushed to the plugin\'s branch while Worca was about to push stays: the export fails instead of writing over it', async () => {
+  const { bare, fork } = await makeMarket();
+  const theirs = await git(bare, 'commit-tree', '-m', 'theirs', 'main^{tree}');
+  const realGit = _testing.defaultGit;
+  const calls = stub({ bare, fork, over: { git: async (cwd, args, o) => {
+    if (args[0] === 'push') await git(bare, 'update-ref', `refs/heads/${BRANCH}`, theirs);
+    return realGit(cwd, args, o);
+  } } });
+  await assert.rejects(exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme' }), { code: 'PUSH_FAILED' });
+  assert.equal(await remoteTip(bare), theirs);
+  assert.equal(calls.createPr.length, 0);
+});
+
+test('an export started where GIT_DIR names another repository (a git hook, CI) goes to the marketplace and leaves that repository as it was', async () => {
+  const own = await tmp('mkt-own-');
+  await git(own, 'init', '-q', '-b', 'main');
+  await git(own, 'commit', '-q', '--allow-empty', '-m', 'mine');
+  const stateOfOwn = async () => [await git(own, 'log', '--all', '--format=%H %D'), await git(own, 'status', '--porcelain')];
+  const before = await stateOfOwn();
+  const { bare, fork } = await makeMarket();
+  stub({ bare, fork });
+  const r = await withEnv({ GIT_DIR: join(own, '.git') }, () => exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme' }).catch((e) => e));
+  assert.deepEqual(await stateOfOwn(), before);
+  assert.equal(r.status, 'opened', r.message);
+  assert.notEqual(await remoteTip(bare), '');
+});
+
+test('an export works for a person whose git signs every commit and push: Worca signs neither, so nothing asks for a passphrase', async () => {
+  const config = join(await tmp('mkt-signs-'), 'gitconfig');
+  await writeFile(config, '[commit]\n\tgpgSign = true\n[push]\n\tgpgSign = true\n[gpg]\n\tprogram = false\n');
+  const { bare, fork } = await makeMarket();
+  stub({ bare, fork });
+  const r = await withEnv({ GIT_CONFIG_GLOBAL: config }, () => exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme' }));
+  assert.equal(r.status, 'opened');
+});
+
+test('a committed link that differs from "plugins" only in letter case leads no file of the export out of the clone', RESPELLED, async () => {
+  const out = await tmp('mkt-outside-');
+  const { bare, fork } = await makeMarket({ symlinks: { Plugins: out } });
+  stub({ bare, fork });
+  await exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme' }).catch(() => {});
+  assert.deepEqual(await readdir(out), []);
+});
+
 test('Azure DevOps marketplace without push access → FORK_FAILED, nothing pushed', async () => {
-  // Production's path: Azure access is always unknown (DEFAULT_DEPS.access → canPush:null), the push
-  // is refused with a 403 (TF401027), and the fork fallback refuses for Azure (D5).
   const { bare, fork } = await makeMarket();
   const realGit = _testing.defaultGit;
   const calls = stub({ bare, fork, canPush: null, over: {
@@ -345,7 +387,8 @@ test('Azure DevOps marketplace without push access → FORK_FAILED, nothing push
 test('dry run: files, index change and PR body — no fork, no push, no PR', async () => {
   const { bare, fork } = await makeMarket();
   const calls = stub({ bare, fork, canPush: false });
-  const r = await exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme', dryRun: true });
+  const r = await withEnv({ GIT_INDEX_FILE: join(await tmp('mkt-hook-'), 'nowhere', 'index') },
+    () => exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme', dryRun: true }));
   assert.equal(r.status, 'dry-run');
   assert.equal(r.pushTo, 'fork');
   assert.ok(r.files.created.includes('plugins/shared-flow/worca-cc-plugin.json'));
@@ -383,7 +426,6 @@ test('D17: use reaches the plugin build — version 1 bundles the agent the draf
     nodes: [node('n_task', 'task', null, 0), node('n_plan', 'agent', 'planner', 120), node('n_shared', 'agent', 'sharedAgent', 240), node('n_end', 'end', null, 360)],
     wires: [w('w1', 'n_task', 'task', 'n_plan', 'task'), w('w2', 'n_plan', 'plan', 'n_shared', 'task'), w('w3', 'n_shared', 'out', 'n_end', 'result')] });
   await createVersion(v1.id);
-  // The draft drops the user agent and is renamed: the plugin (its name, its PR branch) stays the workflow's.
   await writeGraphWorkflow({ id: v1.id, name: 'Renamed Flow', domain: 'coding',
     nodes: [node('n_task', 'task', null, 0), node('n_plan', 'agent', 'planner', 120), node('n_end', 'end', null, 360)],
     wires: [w('w1', 'n_task', 'task', 'n_plan', 'task'), w('w2', 'n_plan', 'plan', 'n_end', 'result')] });

@@ -1,4 +1,3 @@
-// test/allowed-tools.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -8,20 +7,15 @@ import { _resetForTests } from '../src/core/db.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// Declared ONCE for the whole module — both the unit and integration tests reuse it.
 const BASE = ['Read', 'Write', 'Edit', 'Bash', 'Grep', 'Glob', 'Skill'];
 const WEBUI_BROWSER_TOOL = 'mcp__plugin_playwright_playwright__browser_navigate';
-
-// ── unit: the pure helper ──────────────────────────────────────────────────────
 
 test('effectiveAllowedTools: union in base order, de-duped, blanks ignored, base never mutated', async () => {
   await checkRows([
     { name: 'union: declared MCP tools are appended to the base list', run: async () => {
       const declared = ['Read', 'Bash', WEBUI_BROWSER_TOOL];
       const out = effectiveAllowedTools(BASE, declared);
-      // Base preserved (so the agent can still Write its verdict JSON)…
       assert.ok(out.includes('Write'), 'keeps base Write');
-      // …and the browser tool is granted.
       assert.ok(out.includes(WEBUI_BROWSER_TOOL), 'adds browser tool');
     } },
     { name: 'dedup: a tool in both base and frontmatter appears once, base order first', run: async () => {
@@ -67,17 +61,13 @@ test('effectiveAllowedTools fanOut: adds Task+Agent once, off by default', async
   ]);
 });
 
-// ── integration: frontmatter → resolveGraph node.tools → effectiveAllowedTools ──
-
 test('resolved manualWebUiTesting node + base union grants browser tools AND keeps Write', async () => {
   const home = tmpDir('worca-cc-home-');
   const proj = tmpDir('worca-cc-proj-');
   const prevHome = process.env.WORCA_HOME;
-  process.env.WORCA_HOME = home;            // the template store lives under WORCA_HOME (lazy read)
-  _resetForTests();                           // the store hits the DB workflows table; reopen at THIS home
+  process.env.WORCA_HOME = home;
+  _resetForTests();
   try {
-    // Minimal registry; agentFile names resolve against the REAL repo agents/ dir
-    // because resolveGraph's 4th arg defaults to DEFAULT_AGENTS_DIR.
     const REGISTRY = {
       planner: {
         key: 'planner', runnerType: 'producer', agentFile: 'worca-cc-planner.md',
@@ -101,18 +91,17 @@ test('resolved manualWebUiTesting node + base union grants browser tools AND kee
       ],
       wires: [],
     });
-    const resolved = await resolveGraph(proj, 'wf_webui', REGISTRY);   // agentsDir defaults to repo agents/
+    const resolved = await resolveGraph(proj, 'wf_webui', REGISTRY);
     const web = resolved.nodes.n_web;
     assert.ok(web.tools.includes(WEBUI_BROWSER_TOOL), 'frontmatter browser tool reached the node');
-    // Guard against frontmatter drift: the agent declares 14 browser_* tools.
     const browserTools = web.tools.filter((t) => t.startsWith('mcp__plugin_playwright_playwright__browser_'));
     assert.equal(browserTools.length, 14, 'all 14 declared browser tools reached the node');
 
-    const allowed = effectiveAllowedTools(BASE, web.tools);   // what runOpts now passes to runClaude
+    const allowed = effectiveAllowedTools(BASE, web.tools);
     assert.ok(allowed.includes(WEBUI_BROWSER_TOOL), 'browser tool is on the allow-list');
     assert.ok(allowed.includes('Write'), 'still allowed to write its verdict JSON');
   } finally {
-    _resetForTests();                         // next file reopens clean
+    _resetForTests();
     if (prevHome === undefined) delete process.env.WORCA_HOME;
     else process.env.WORCA_HOME = prevHome;
     await rm(home, { recursive: true, force: true });

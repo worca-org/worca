@@ -1,6 +1,3 @@
-// test/ask-skills.test.mjs — Ask Worca's side of the skills registry (spec §4.4) over injected readers: one skills
-// resolve per turn or preview (General ∪ the targets in play, the chat's choices, cap 12, Team input from the policy
-// cache), the host gate. The resolver itself is faked: its own rules are tested with it (P3).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, writeFileSync } from 'node:fs';
@@ -35,7 +32,7 @@ test('resolveAskSkills: surface ask, cap 12, the chat\'s choices, Team skills in
   const deps = { ...readers([{ projectKey: 'shop-00000002' }]),
     cachedSkillTeamFor: async (target) => { teamCalls.push(target); return target.projectKey === 'billing-00000001' ? { home: 'acme/platform', required: [{ plugin: 'acme', skill: 'deploy-checklist' }] } : null; },
     resolveSkillRegistry: async (opts) => { calls.push(opts); return SKILLS(); } };
-  const off = { sets: ['shop'], members: ['billing|skill:library:db-migrations'] };   // a set switched off reaches the resolver too
+  const off = { sets: ['shop'], members: ['billing|skill:library:db-migrations'] };
   const { targets, result } = await resolveAskSkills({ ctx: { pinned: true, projectKey: 'billing-00000001' }, threadId: 'ask_00000001', off }, deps);
   assert.deepEqual(targets.map((t) => [t.key, t.route]), [['billing-00000001', 'pinned'], ['shop-00000002', 'worktree']]);
   assert.deepEqual(result, { ...SKILLS(), blocked: null });

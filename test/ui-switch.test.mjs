@@ -1,9 +1,9 @@
-// test/ui-switch.test.mjs — ui/public/switch.mjs: the checkbox driver of the one switch (docs/design-system.md › Switch).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { makeSwitch } from '../ui/public/switch.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
+import { styleRules } from './helpers/css-rules.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
 
@@ -43,6 +43,13 @@ test('makeSwitch: no visible label names the input through aria-label', () => {
   assert.equal(row.querySelector('.switch-label'), null);
 });
 
+test('the row of a switch holds its unseen checkbox in place, so a click on the switch never scrolls the page to it', () => {
+  const css = styleRules().filter((r) => /\.sw(?:itch)?-/.test(r.sel)).map((r) => `${r.sel}{${r.body}}`).join('\n');
+  const page = new JSDOM(`<!doctype html><style>${css}</style><body></body>`).window;
+  const { row, input } = makeSwitch(page.document, { label: 'Fan-out' });
+  page.document.body.append(row);
+  assert.deepEqual([input, row].map((n) => page.getComputedStyle(n).position), ['absolute', 'relative']);
+});
 
 test('index.html: every static switch track sits inside a label whose control is its own input, so a click on the track toggles it', () => {
   const page = new JSDOM(readIndexHtml()).window.document;

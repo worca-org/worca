@@ -1,6 +1,3 @@
-// test/secrets-crash-point.test.mjs — the migration's test-only crash hook: it SIGKILLs only under the node:test
-// runner marker AND with WORCA_TEST_SECRETS_CRASH naming exactly `point@store` for the store the run set; production
-// (no marker) ignores the variable.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

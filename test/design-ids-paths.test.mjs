@@ -1,7 +1,6 @@
-// test/design-ids-paths.test.mjs — Design ids, section-id rules and the C-1 library layout (P1 Task 2).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
@@ -10,7 +9,7 @@ import {
   newDesignId, newBuildId, newAgentId, sectionIdProblem, isSectionId,
 } from '../src/core/design/ids.mjs';
 import {
-  designDir, designWorkDir, distDir, versionsDir, versionDir, sectionDir, asksDir, kitDir, attDir, crewFile,
+  designDir, designRoot, designWorkDir, distDir, versionsDir, versionDir, sectionDir, asksDir, kitDir, attDir, crewFile,
   ensureDesignFolders, leadWriteDirs, builderWriteDirs,
 } from '../src/core/design/paths.mjs';
 
@@ -39,7 +38,6 @@ test('paths: C-1 layout under <home>/design, and a bad id never reaches the disk
   assert.equal(crewFile(ID), join(designWorkDir(ID), '.crew.json'));
   assert.equal(versionDir(ID, 3), join(designDir(ID), 'versions', '3'));
   assert.deepEqual([distDir(ID), versionsDir(ID)], [join(designDir(ID), 'dist'), join(designDir(ID), 'versions')]);
-  // Both anchors: a URL id reaches deleteDesign's rmSync(recursive) only through designDir.
   for (const bad of ['../x', 'd_0123', 'D_0123456789AB', '', null, `../${ID}`, `${ID}/../../x`, `${ID}c`, `x${ID}`, `${ID}\n`]) {
     assert.throws(() => designDir(bad), (e) => e instanceof DesignError && e.code === 'BAD_REQUEST', String(bad));
   }
@@ -62,4 +60,11 @@ test('ensureDesignFolders: makes the folders, is idempotent, makes no builds fol
   ensureDesignFolders(ID);
   assert.ok(existsSync(join(designWorkDir(ID), 'plan.json')));
   assert.equal(existsSync(join(designDir(ID), 'builds')), false);
+});
+
+test('the folder of all designs stays open to a hosted agent, another user of the machine; a design\'s own folder is closed', { skip: process.platform === 'win32' ? 'POSIX modes' : false }, () => {
+  rmSync(designRoot(), { recursive: true, force: true });
+  const umask = process.umask(0o022);
+  try { ensureDesignFolders(ID); } finally { process.umask(umask); }
+  assert.deepEqual([designRoot(), designDir(ID)].map((p) => statSync(p).mode & 0o777), [0o755, 0o700]);
 });

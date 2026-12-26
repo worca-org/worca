@@ -91,7 +91,7 @@ import { existsSync } from 'node:fs';
 import { after } from 'node:test';
 import {
   listMemory, listMemoryDir, readMemory, writeMemory, removeMemory,
-  snapshotScope, listSnapshots, restoreSnapshot, readScopeState, bumpScopeState, hashText,
+  snapshotScope, listSnapshots, readPastNotes, restoreSnapshot, readScopeState, bumpScopeState, hashText,
 } from '../src/core/memory-store.mjs';
 
 const CAPS = { softBytesPerFile: 8192, hardBytesPerFile: 200, maxFilesPerScope: 50, hookMaxChars: 160 };
@@ -148,6 +148,26 @@ test('readMemory / removeMemory', async () => {
   const snaps = await listSnapshots(r, projectScope('k'));
   assert.deepEqual(snaps.map((s) => s.id), ['20260909-120000-ask-t1']);
   assert.deepEqual(snaps[0].files, ['conv.md']);
+});
+
+test('snapshots: two sources in one second are listed in the order they wrote, and a past note says whose changes made it past', async () => {
+  const r = await root();
+  const put = (name, body, source, now = NOW) => writeMemory(r, GLOBAL_SCOPE, name, body, { source, now, caps: CAPS });
+  await put('db', 'one', 'user');
+  await put('db', 'two', 'user');
+  await put('db', 'three', 'ask:t');
+  await put('db', 'four', 'user');
+  await put('db', 'five', 'ask:t');
+  const ids = (await listSnapshots(r, GLOBAL_SCOPE)).map((s) => s.id.slice('yyyymmdd-hhmmss-'.length));
+  assert.deepEqual(ids, ['user', 'ask-t', 'user-02', 'ask-t-02']);
+  const past = async (source) => Object.fromEntries((await readPastNotes(r, GLOBAL_SCOPE, { source })).map((n) => [n.body.trim(), n.by]));
+  assert.deepEqual(await past('ask:t'), { four: true, three: false, two: false, one: false }, 'every change since has to be the chat\'s own');
+  assert.deepEqual(await past('user'), { four: false, three: false, two: false, one: false });
+  await put('other', 'x', 'user', '2026-09-09T11:00:00.000Z');
+  await put('other', 'y', 'user', '2026-09-09T12:00:00.000Z');
+  assert.equal((await past('ask:t')).four, true);
+  await removeMemory(r, GLOBAL_SCOPE, 'db', { source: 'user', now: '2026-09-09T13:00:00.000Z' });
+  assert.deepEqual([(await past('ask:t')).five, (await past('ask:t')).four], [false, false]);
 });
 
 test('snapshots: ring keeps the newest `keep`, same-second labels get a zero-padded suffix, restore replaces the scope', async () => {
@@ -230,10 +250,8 @@ test('writeMemory: a NEW file past caps.maxFilesPerScope is EFULL; an existing f
   assert.deepEqual((await listMemory(r, GLOBAL_SCOPE)).map((e) => e.name), ['a', 'b'], 'nothing written, no snapshot taken');
   assert.equal((await listSnapshots(r, GLOBAL_SCOPE)).length, 1, 'only the snapshot b took (a was the first write)');
   assert.equal((await writeMemory(r, GLOBAL_SCOPE, 'a', 'A2.\n', { source: 'user', now: NOW, caps })).created, false, 'an overwrite is never "full"');
-  await writeMemory(r, GLOBAL_SCOPE, 'c', 'C.\n', { source: 'user', now: NOW });   // no caps at all: the P1 contract
+  await writeMemory(r, GLOBAL_SCOPE, 'c', 'C.\n', { source: 'user', now: NOW });
   assert.equal((await listMemory(r, GLOBAL_SCOPE)).length, 3);
-  // A junk-named `.md` is not one of the files the scope SERVES (listMemoryDir skips it), so it
-  // must not count toward the cap either — the count comes from assertNoCaseTwin's own walk.
   const r2 = await root();
   await mkdir(scopeDir(r2, GLOBAL_SCOPE), { recursive: true });
   await writeFile(join(scopeDir(r2, GLOBAL_SCOPE), 'bad name.md'), 'junk\n');
@@ -247,7 +265,6 @@ test('writers refuse a scope dir whose realpath leaves the store root (EESCAPE);
   const outside = tmpDir('worca-mem-outside-');
   roots.push(outside);
   await mkdir(join(r, 'projects'), { recursive: true });
-  // A junction needs no privilege on Windows and IS the Windows escape vector (realpath resolves it).
   await symlink(outside, join(r, 'projects', 'evil-00000001'), process.platform === 'win32' ? 'junction' : 'dir');
   const scope = projectScope('evil-00000001');
   await assert.rejects(() => writeMemory(r, scope, 'x', 'X.\n', { source: 'user', now: NOW }), (e) => e.code === 'EESCAPE' && /outside the memory store/.test(e.message));
@@ -255,14 +272,12 @@ test('writers refuse a scope dir whose realpath leaves the store root (EESCAPE);
   await writeFile(join(outside, 'x.md'), 'planted\n');
   await assert.rejects(() => removeMemory(r, scope, 'x', { source: 'user', now: NOW }), (e) => e.code === 'EESCAPE');
   assert.ok(existsSync(join(outside, 'x.md')), 'removeMemory never unlinked through the link');
-  // A REAL snapshot dir, so the ENOSCOPE lookup passes and the EESCAPE arm is the one under test.
   const snapDir = join(r, '.history', 'projects', 'evil-00000001', '20260909-100000-user');
   await mkdir(snapDir, { recursive: true });
   await writeFile(join(snapDir, 'x.md'), 'snap\n');
   await assert.rejects(() => restoreSnapshot(r, scope, '20260909-100000-user', { source: 'user', now: NOW }), (e) => e.code === 'EESCAPE');
   assert.equal(await readFile(join(outside, 'x.md'), 'utf8'), 'planted\n', 'the link target was not restored over');
   assert.equal((await listSnapshots(r, scope)).length, 1, 'the guard runs BEFORE the pre-restore snapshot: nothing was copied OUT of the link target either');
-  // The ordinary case still writes — tmpdir() on macOS is itself an alias (/var → /private/var).
   const ok = await writeMemory(r, GLOBAL_SCOPE, 'fine', 'F.\n', { source: 'user', now: NOW });
   assert.equal(ok.created, true);
 });
@@ -287,8 +302,6 @@ test('renderMemoryBlock: parser contract (heading, one intro line, one dir line 
       assert.equal(renderMemoryBlock(sections), a, 'byte-stable');
       assert.equal(MEMORY_BLOCK_HEADING, '## Worca memory');
       assert.ok(!MEMORY_BLOCK_INTRO.includes('\n'), 'one line: memoryDirsFromPrompt stops at the first blank line');
-      // The write policy (trigger + categories + anti-list + budget) costs bytes on EVERY agent
-      // spawn, so the bound is generous enough for it and no more: still a pointer, not a page.
       assert.ok(Buffer.byteLength(a, 'utf8') < 2250, `a pointer, not an index (measured with short test dirs): ${Buffer.byteLength(a, 'utf8')}`);
       assert.match(MEMORY_BLOCK_INTRO, /A limit of the current run or its workflow .* is not a project convention: never write it as a note\./, 'the write rules say a run or workflow limit is not a note');
       assert.match(MEMORY_BLOCK_INTRO, /The directories below hold the WRITABLE copy/, 'the dir lines are where to write');
@@ -298,9 +311,6 @@ test('renderMemoryBlock: parser contract (heading, one intro line, one dir line 
       assert.equal(renderMemoryBlock([]), `${MEMORY_BLOCK_HEADING}\n${MEMORY_BLOCK_INTRO}\n`);
     } },
     { name: 'renderMemoryBlock: heading + exactly ONE intro line + one dir line per scope, nothing else (the parser contract)', run: () => {
-      // claude-runner.mjs#memoryDirsFromPrompt walks the lines AFTER the heading until the first
-      // blank one and matches `^(?:Global|Project .*) — (.+):$`. An intro that grew a second line —
-      // or a policy line that looks like a scope line — would silently break the defragment mount.
       const sections = [{ label: 'Global', dir: '/m/global' }, { label: 'Project worca-cc', dir: '/m/project' }];
       const lines = renderMemoryBlock(sections).split('\n');
       assert.equal(lines.at(-1), '', 'one trailing newline');
@@ -346,7 +356,6 @@ test('writeMemory / removeMemory expectHash: a compare-and-swap checked after th
   const scope = projectScope('demo-00000002');
   await writeMemory(r, scope, 'cas', 'v1\n', { source: 'user', now: NOW, caps: CAPS });
   const read = await readMemory(r, scope, 'cas');
-  // Another process writes between the caller's read and its write: the snapshot hook is the slow point in between.
   const edit = () => writeMemory(r, scope, 'cas', 'their edit\n', { source: 'user', now: NOW, caps: CAPS, snapshot: false });
   await assert.rejects(writeMemory(r, scope, 'cas', 'follow\n', { source: 'team', now: NOW, caps: CAPS, snapshot: edit, expectHash: hashText(read.text) }), { code: 'ESTALE' });
   assert.match((await readMemory(r, scope, 'cas')).body, /their edit/);
@@ -358,6 +367,13 @@ test('writeMemory / removeMemory expectHash: a compare-and-swap checked after th
   assert.equal(await removeMemory(r, scope, 'cas', { source: 'team', now: NOW, snapshot: false, expectHash: hashText(now.text) }), true);
 });
 
+test('writeMemory: a write refused because the note changed takes no snapshot, so it pushes no older one out', async () => {
+  const r = await root();
+  await writeMemory(r, GLOBAL_SCOPE, 'cas', 'v1\n', { source: 'user', now: NOW, caps: CAPS });
+  await assert.rejects(writeMemory(r, GLOBAL_SCOPE, 'cas', 'v2\n', { source: 'user', now: NOW, caps: CAPS, expectHash: hashText('an older text') }), { code: 'ESTALE' });
+  assert.deepEqual(await listSnapshots(r, GLOBAL_SCOPE), []);
+});
+
 test('renderMemoryBlock: a team folder adds ONE sentence to the ONE intro line; dir lines and the parser are unchanged', () => {
   const sections = [{ label: 'Global', dir: '/m/global' }, { label: 'Project shop', dir: '/m/project' }];
   const plain = renderMemoryBlock(sections);
@@ -365,7 +381,6 @@ test('renderMemoryBlock: a team folder adds ONE sentence to the ONE intro line; 
   assert.equal(team.split('\n').length, plain.split('\n').length);
   assert.ok(team.split('\n')[1].endsWith(memoryBlockTeamSentence('/w/.claude/rules/worca/team')));
   assert.match(team, /Teammates' shared notes \(team memory\) also load as rules, from \/w\/\.claude\/rules\/worca\/team/);
-  // The intro sends the built-in Explore and Plan sub-agents (they load no rules) to "the directories below" only.
   assert.match(team, /from \/w\/\.claude\/rules\/worca\/team \(an Explore or Plan sub-agent reads them there\);/, 'those sub-agents are told where the team notes are');
   assert.deepEqual(memoryDirsFromPrompt(team), ['/m/global', '/m/project'], 'the mock parser still reads the dir lines only');
   assert.equal(renderMemoryBlock(sections, { teamDir: null }), plain, 'no team folder: byte-identical (the < 2250-byte pin holds)');
@@ -375,8 +390,6 @@ test('renderMemoryBlock: a team folder adds ONE sentence to the ONE intro line; 
 import { MEMORY_BLOCK_INTRO_READ, MEMORY_BLOCK_INTRO_LOCAL, MEMORY_BLOCK_INTRO_READ_LOCAL } from '../src/core/memory-store.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// Text L (an ordinary local run): the run's writes reach the store with no approval, so the intro says so, counts the
-// budget per run, points at the run's earlier notes, and sends a file-reading agent to the read-only copy.
 test('renderMemoryBlock local: text L on Claude Code and on Codex, with and without a team folder; P and F unchanged', async () => {
   const sections = [{ label: 'Global', dir: '/m/global' }, { label: 'Project worca-cc', dir: '/m/project' }];
   const SCOPE_LINE = /^(?:Global|Project .*) — (.+):$/;
@@ -413,7 +426,6 @@ test('renderMemoryBlock local: text L on Claude Code and on Codex, with and with
       assert.deepEqual(body.slice(2).map((l) => SCOPE_LINE.exec(l)?.[1]), ['/m/global', '/m/project']);
       assert.deepEqual(memoryDirsFromPrompt(block), ['/m/global', '/m/project']);
       assert.equal(renderMemoryBlock(sections, { engine, local: true, direct: true }), block, 'with local, direct changes nothing');
-      // Deliberate: L is about 2 170 bytes, above P's < 2100 pin; its own bound, on renders without a team folder.
       assert.ok(Buffer.byteLength(block, 'utf8') < 2450, `text L stays a pointer, not an index (short test dirs): ${Buffer.byteLength(block, 'utf8')}`);
     } })),
     ...engines.map(({ engine, intro, never, place }) => ({ name: `${engine}: L says the store gets the notes with no approval, counts the budget per run and names the read-only copy as the place to read`, run: () => {

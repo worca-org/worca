@@ -1,15 +1,9 @@
-// ui/public/chat/pr-watch-words.mjs — Watch PR in the chat, as words: the pull-request link's watch tooltip
-// (GET /api/pr/watch, ui/server.mjs watchView), a stopped watch on the run card (Shaper s5) and a legacy PR fix-run
-// card's outcome (src/core/pr-watch.mjs fixOutcome).
-// Pure: no DOM, no fetch.
 import { baseNotFetchedText } from '../../../src/shared/run-model.mjs';
+import { MAX_FIX_RUNS } from '../../../src/shared/run-limits.mjs';
 
-/** src/core/pr-watch.mjs MAX_FIX_RUNS — that module reads the database, so the browser keeps its own copy; a test pins
- *  the two equal. */
-export const PR_WATCH_MAX_FIX_RUNS = 3;
 const ACTIVE = new Set(['starting', 'fixing', 'publishing']);
 const REASONS = Object.freeze({
-  cap: `gave up after ${PR_WATCH_MAX_FIX_RUNS} fix runs`,
+  cap: `gave up after ${MAX_FIX_RUNS} fix runs`,
   'fix-failed': 'the fix run failed',
   'fix-interrupted': 'the fix run was interrupted',
   'no-change': 'the fix run changed nothing',
@@ -23,25 +17,22 @@ const REASONS = Object.freeze({
   'branch-mismatch': "the pull request's branch is not the run's",
   'remote-missing': 'the branch is gone from the remote',
   'checkout-busy': 'the branch is checked out elsewhere',
+  'checkout-foreign_holder': 'the branch is checked out in a folder that is not a run\'s local copy',
   diverged: 'the branch diverged from the remote',
   'fast-forward-failed': 'the branch could not be fast-forwarded',
   'origin-gone': 'the run that opened it is gone',
-  // A fix is due but cannot start yet: the watch stays on (status `watching`) and says what holds it.
   'waiting-checkout': "the run's local copy is in use (an open terminal or a running action)",
   'waiting-run': 'a run is using the branch',
 });
 
-/** True for a watch whose fix is due but held by a busy checkout or branch (src/core/pr-watch.mjs waitOn). */
 export function prWatchWaiting(view) {
   return !!view && view.status === 'watching' && String(view.reason || '').startsWith('waiting-');
 }
 
-/** A watch reason code as words; one this table does not know (`checkout-<code>`) reads with its dashes as spaces. */
 export function prWatchReasonText(reason) {
   return baseNotFetchedText(reason) || REASONS[reason] || String(reason || 'unknown').replace(/-/g, ' ');
 }
 
-/** Shaper s5 (D23): the PR link's tooltip — the watch as a detail, never a line under the card. */
 export function prWatchTooltip(number, view) {
   const head = `PR #${number}`;
   if (!view || typeof view !== 'object') return head;
@@ -53,29 +44,24 @@ export function prWatchTooltip(number, view) {
 const STILL = Object.freeze({ checks: 'checks still failing', comments: 'review comments still open',
   changes: 'changes still requested', conflict: 'conflicts still there', behind: 'still behind the base' });
 
-/** Shaper s5 (D23): a stopped watch on the run card, from stoppedWatchFact and the last fix round's kinds; null while
- *  it still watches. */
 export function watchStoppedText(watch, kinds = []) {
   if (!watch || watch.status !== 'needs-person') return null;
   if (watch.reason === 'cap') {
     const still = (kinds || []).map((k) => STILL[k]).filter(Boolean);
-    return `Watch stopped · ${watch.fixRuns || PR_WATCH_MAX_FIX_RUNS} fix runs${still.length ? `, ${still.join(' and ')}` : ''}`;
+    return `Watch stopped · ${watch.fixRuns || MAX_FIX_RUNS} fix runs${still.length ? `, ${still.join(' and ')}` : ''}`;
   }
   return `Watch stopped · ${prWatchReasonText(watch.reason)}`;
 }
 
-/** A watch waiting on a busy checkout or branch on the run card; null otherwise. */
 export function watchWaitingText(watch) {
   return prWatchWaiting(watch) ? `Watch waiting · ${prWatchReasonText(watch.reason)}` : null;
 }
 
-/** A PR fix-run card's outcome (card.fix.outcome) → { text, tone: 'ok'|'bad'|'none' }, or null while the watcher still
- *  has the run. */
 export function fixOutcomeText(outcome) {
   const o = outcome && typeof outcome === 'object' ? outcome : null;
   if (!o) return null;
   if (o.kind === 'pushed') {
-    const stop = o.stopped === 'cap' ? ` · gave up after ${o.fixRuns || PR_WATCH_MAX_FIX_RUNS} fix runs`
+    const stop = o.stopped === 'cap' ? ` · gave up after ${o.fixRuns || MAX_FIX_RUNS} fix runs`
       : o.stopped ? ` · watch stopped: ${prWatchReasonText(o.stopped)}` : '';
     return { text: `Pushed the fix${o.sha ? ` (${o.sha})` : ''}${stop}`, tone: 'ok' };
   }

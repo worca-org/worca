@@ -1,9 +1,8 @@
-// test/ui-script-wizard.test.mjs — the two steps' pixels (script-wizard plan S1, S9, S11, S16, S20): pure renderers, jsdom.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import {
-  renderRuntimeStep, renderWorkspace, renderInterfacePanel, collectScriptDraft, EDITOR_LANGUAGE, IFACE_HINTS,
+  renderTile, renderWorkspace, renderInterfacePanel, collectScriptDraft,
 } from '../ui/public/script-wizard.mjs';
 import { iconSvgOf } from '../src/shared/graph/script-icons.mjs';
 import { inferInterface, mergeInterface } from '../src/shared/graph/script-infer.mjs';
@@ -29,10 +28,20 @@ const USER = { meta: USER_META, source: SCRIPT_EXAMPLES.node.source, sourceWin32
   sourceTruncated: false, cases: [], userCases: [], casesWritable: true };
 const rowsFor = (data) => mergeInterface({ inferred: inferInterface(data.source, data.meta.runtime), saved: data.meta });
 
+test('the tile draws the picked icon of the set, a safe one of the person, and the plain glyph for the rest', () => {
+  const shown = (icon) => renderTile({ doc, icon }).querySelector('.tile > svg');
+  for (const [icon, name, holds] of [[iconSvgOf('funnel'), 'funnel', 'path'], ['<circle cx="12" cy="12" r="4"/>', 'custom', 'circle'], ['', 'glyph', '*']]) {
+    const svg = shown(icon);
+    assert.equal(svg.dataset.iconName, name);
+    assert.ok(svg.querySelector(holds), `${name} has its drawing`);
+    assert.deepEqual([svg.getAttribute('width'), svg.getAttribute('stroke-width')], ['22', '1.8']);
+  }
+  assert.equal(shown('<circle cx="12" cy="12" r="4" onload="x()"/><script>1</script>').querySelector('script, [onload]'), null);
+});
+
 test('read-only: every control disabled, no Save, no Load example, no runtime change, the path and Copy', () => {
   const data = { ...USER, meta: { ...USER_META, origin: 'builtin' } };
   const root = renderWorkspace(data, { doc, runtimes: RUNTIMES, rows: rowsFor(data), verdict: true, readOnly: true, highlight: async (t) => t });
-  // the code editor's textarea is READ-ONLY (createCodeEditor's own rule), not disabled: it stays scrollable and selectable
   for (const c of qa(root, 'input:not([type="hidden"]),textarea:not(.code-editor-ta),.sw,.ico,.tchip,[data-routing]')) assert.equal(c.disabled, true, c.outerHTML.slice(0, 60));
   assert.equal(q(root, '.code-editor-ta').readOnly, true);
   assert.equal(q(root, '.script-save'), null);
@@ -60,10 +69,8 @@ test('collectScriptDraft (node): the POST body — identity, minted and saved fi
   assert.equal(d.meta.command, null);
   assert.equal(d.source, SCRIPT_EXAMPLES.node.source);
   assert.equal(d.sourceWin32, '');
-  // a panel painted WITHOUT the saved filename (a new script) mints one from the key
   q(root, '.wz-iface').replaceWith(renderInterfacePanel({ doc, runtime: 'node', key: 'diffGate', rows, verdict: true }));
   assert.deepEqual(collectScriptDraft(root).meta.verdict, { filename: 'diffGate-cycle{cycle}.json' });
-  // drop the stale row from the DOM (what the controller does on ×): the draft no longer carries it
   q(root, '.wz-prow[data-id="done"]').remove();
   assert.deepEqual(collectScriptDraft(root).meta.inputs.map((p) => p.id), ['plan', 'diff']);
   dispose(root);
@@ -103,4 +110,42 @@ test('collectScriptDraft (config): ports:"config" and the defaultPorts pass thro
   assert.deepEqual(d.meta.verdict, { filename: 'shell-cycle{cycle}.json' });
   assert.deepEqual(d.meta.params, [{ id: 'command', type: 'command', required: true }]);
   dispose(root);
+});
+
+const shellDraft = (meta, { source = '', sourceWin32 = '', ...shown } = {}, typed = {}) => {
+  const data = { meta: { ...blankScriptMeta('shell'), key: 'lint', displayName: 'Lint', ...meta }, source, sourceWin32 };
+  const root = renderWorkspace(data, { doc, runtimes: RUNTIMES, rows: rowsFor(data), highlight: async (t) => t, ...shown });
+  for (const [name, value] of Object.entries(typed)) q(root, `[data-field="${name}"]`).value = value;
+  const draft = collectScriptDraft(root);
+  dispose(root);
+  return draft;
+};
+
+test('a command that differs per system: Save after an edit of the shown one keeps the command of the other systems', () => {
+  const command = { default: 'npm run lint', win32: 'npm.cmd run lint' };
+  const d = shellDraft({ command, file: null }, { srcMode: 'command' }, { 'meta:command': 'npm run lint:all' });
+  assert.deepEqual(d.meta.command, { default: 'npm run lint:all', win32: 'npm.cmd run lint' });
+});
+
+test('the sh program and the Windows program are both saved, whichever of the two the editor shows', () => {
+  const both = { source: 'npm run lint', sourceWin32: 'npm.cmd run lint' };
+  for (const srcTab of ['default', 'win32']) {
+    const { source, sourceWin32 } = shellDraft({}, { ...both, srcMode: 'file', srcTab });
+    assert.deepEqual({ source, sourceWin32 }, both, srcTab);
+  }
+});
+
+test('an exit code box that is empty or ends with a comma adds no exit code 0', () => {
+  const codes = (clean, blocking) => shellDraft({}, {}, { 'meta:exitCodesClean': clean, 'meta:exitCodesBlocking': blocking }).meta.exitCodes;
+  assert.deepEqual([codes('0', ''), codes('0', '1, 2,')], [{ clean: [0], blocking: [] }, { clean: [0], blocking: [1, 2] }]);
+});
+
+test('a cleared Timeout or Order box goes back to 10 minutes and 50, not to zero', () => {
+  const { timeoutMs, order } = shellDraft({ timeoutMs: 90000, order: 7 }, {}, { 'meta:timeoutSec': '', 'meta:order': '' }).meta;
+  assert.deepEqual([timeoutMs, order], [600000, 50]);
+});
+
+test('what a script has no more is sent as null and not left out, so that Save clears the saved value', () => {
+  const { ports, defaultPorts, verdict, exitCodes, command } = shellDraft({}, { srcMode: 'file' }, { 'meta:exitCodesClean': '', 'meta:exitCodesBlocking': '' }).meta;
+  assert.deepEqual({ ports, defaultPorts, verdict, exitCodes, command }, { ports: null, defaultPorts: null, verdict: null, exitCodes: null, command: null });
 });

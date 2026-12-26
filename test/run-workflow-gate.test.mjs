@@ -2,7 +2,6 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 import { spawnSync } from 'node:child_process';
-import { rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -10,22 +9,19 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { getDb, prepare } from '../src/core/db.mjs';
 import { writeGraphWorkflow } from '../src/core/workflows.mjs';
 import { checkRows } from './helpers/rows.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { rmEvenIfStillWrittenTo, tmpDir } from './helpers/tmp.mjs';
 
-// Boot preamble lifted VERBATIM from test/api-workflows.test.mjs:1-36 (only the
-// mkdtemp prefix differs).
 useTempHome(after);
 
 let homeDir, srv, base, prevHome;
 const CLI = resolve(fileURLToPath(import.meta.url), '..', '..', 'src', 'cli', 'worca-cc.mjs');
 
 before(async () => {
-  // Redirect the global ~/.worca-cc (workflow store) into a sandbox.
   homeDir = tmpDir('worca-cc-rungate-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
-  process.env.WORCA_MOCK = '1'; // keep /api/run offline
-  const { app } = await import('../ui/server.mjs'); // imported => no port bind
+  process.env.WORCA_MOCK = '1';
+  const { app } = await import('../ui/server.mjs');
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -35,17 +31,9 @@ after(async () => {
   if (srv) await new Promise((r) => srv.close(r));
   if (prevHome === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prevHome;
   delete process.env.WORCA_MOCK;
-  // Retried, like every other home/sandbox rm in the suite (test/helpers/temp-home.mjs):
-  // under full-suite load a just-closed sqlite handle or a git hook still being written
-  // makes the bare rmdir fail ENOTEMPTY, and CI does not re-run a failed step.
-  await rm(homeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  await rmEvenIfStillWrittenTo(homeDir);
 });
 
-// The MINIMAL RUNNABLE graph. `nodes: [], wires: []` used to be enough here, but
-// assertRunnableWorkflow now re-validates the template against the live registry
-// (MAJ-15) and an empty graph fails V1/V20/V21 — it could never have run anyway
-// (no task card, no End card). This file's subject is the id gate, so the fixtures
-// carry the smallest graph that passes the shape rules.
 const MINIMAL = {
   nodes: [{ id: 'n_task', kind: 'task', x: 0, y: 0, config: {} },
     { id: 'n_end', kind: 'end', x: 300, y: 0, config: {} }],
@@ -58,17 +46,13 @@ const api = async (method, path, body) => {
   return { status: res.status, body: await res.json().catch(() => null) };
 };
 
-// A run needs its OWN project dir + `mock: true` — the recipe of
-// test/api-workflows.test.mjs:173-210. NEVER pass `homeDir`: the store and the
-// pipeline dirs would nest inside the project, and this file's `after` removes
-// homeDir while the orchestrator may still be writing into it.
 const projects = [];
 const runDir = async () => {
   const d = tmpDir('worca-cc-run-');
   projects.push(d);
   return d;
 };
-after(() => Promise.all(projects.map((d) => rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }))));
+after(() => Promise.all(projects.map(rmEvenIfStillWrittenTo)));
 
 test('POST /api/run workflow gate: a graph row dispatches (200); unknown id 400, archived id 400 with the archive message', async () => {
   await checkRows([
@@ -95,17 +79,11 @@ test('POST /api/run workflow gate: a graph row dispatches (200); unknown id 400,
   ]);
 });
 
-// The CLI arm. Without this the whole `if (flags.workflow) { … }` block can be
-// deleted and every other suite stays green (measured). The child inherits
-// process.env, so useTempHome's WORCA_HOME reaches it and it sees the same rows.
 test('the CLI --workflow gate: an archived row exits 2, a graph row RUNS', async () => {
   await writeGraphWorkflow({ id: 'wf_cligraph', name: 'CG', ...MINIMAL });
   await writeGraphWorkflow({ id: 'wf_cliarch', name: 'CA', ...MINIMAL });
   getDb();
   prepare('UPDATE workflows SET archived_at = ? WHERE id = ?').run('2026-08-27T00:00:00Z', 'wf_cliarch');
-  // NOTE: the `run` SUBCOMMAND is the preset start (`worca run --preset`, src/cli/run-preset.mjs),
-  // which goes through the server; a bare invocation IS the in-process run path.
-  // Recipe copied from test/cli-branch-flags.test.mjs:52-56.
   const project = await runDir();
   const run = (id) => spawnSync(process.execPath,
     [CLI, '--project', project, '--prompt', 'x', '--mock', '--yes', '--workflow', id],

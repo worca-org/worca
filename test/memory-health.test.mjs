@@ -1,11 +1,10 @@
-// test/memory-health.test.mjs — memoryHealth (pure, agent-memory-design.md §8) + memoryScopeReport (fs).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   memoryHealth, memoryScopeReport, GLOBAL_SCOPE, projectScope, scopeDir,
-  writeMemory, bumpScopeState, readScopeState, renderDefragBrief, DEFRAG_BRIEF_HEADING, alwaysOnTotals,
+  writeMemory, bumpScopeState, renderDefragBrief, DEFRAG_BRIEF_HEADING, alwaysOnTotals,
 } from '../src/core/memory-store.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -41,15 +40,11 @@ test('due: each trigger alone, with its exact reason', () => {
   assert.deepEqual(r(one, { ...STATE, writesSinceDefrag: 4 }).reasons, ['4 memory writes since the last defragment (due at 4)']);
   assert.equal(r(one, { ...STATE, writesSinceDefrag: 4 }).level, 'due');
   assert.deepEqual(r([file('a', 1), file('b', 1), file('c', 1), file('d', 1), file('e', 1)]).reasons, ['5 files in this scope (due at 5)']);
-  // budget = 10 × 100 = 1000 bytes; 60 % = 600
   assert.deepEqual(r([file('a', 100), file('b', 100), file('c', 100), file('d', 100), file('e', 100), file('f', 100)]).reasons.filter((s) => /budget/.test(s)), ["60% of the scope's byte budget in use (due at 60%)"]);
-  // The threshold is compared on integers (spec §8's `≥`), never on a rounded percentage —
-  // 595/1000 is 59.5 %, which Math.round would turn into a 60 % "due".
   assert.deepEqual(r([file('a', 595)]).reasons.filter((s) => /budget/.test(s)), [], '59.5% of the budget is not 60%');
   assert.deepEqual(r([file('a', 649)]).reasons.filter((s) => /budget/.test(s)), ["64% of the scope's byte budget in use (due at 60%)"], 'the displayed share is floored, never rounded up');
   assert.deepEqual(r([file('big', 150)]).reasons, ['1 file over the 100-byte soft cap: big.md']);
   assert.deepEqual(r([file('a', 10, { hasFrontmatter: false })]).reasons, ['1 file without frontmatter — added by hand? worca still serves them; a defragment rewrites them: a.md']);
-  // Native rules: every file WITHOUT `paths` loads into every agent's context at launch.
   assert.deepEqual(r([file('a', 200), file('b', 100)]).reasons.filter((s) => /every agent/.test(s)),
     ["300 bytes of memory load into the context of every agent that mounts this scope (2 files without paths; due at 300)"]);
   assert.deepEqual(r([file('a', 200), file('b', 100, { paths: ['src/**'] })]).reasons.filter((s) => /every agent/.test(s)), [],
@@ -149,7 +144,6 @@ test('memoryScopeReport: entries + state + health from disk', async () => {
   assert.deepEqual(fresh, { scope: 'global', entries: [], state: { writesSinceDefrag: 0, lastWriteAt: null, lastDefragAt: null, lastDefragRunId: null, failedWrites: 0, lastFailedAt: null, lastFailedRunId: null }, health: fresh.health });
   assert.equal(fresh.health.level, 'fresh');
   assert.equal(fresh.health.alwaysOnBytes, 0);
-  // A 160-char hook: the index line must overflow a 450-byte cap even on a short tmpdir (Linux CI).
   await writeMemory(r, GLOBAL_SCOPE, 'a', `---\nname: a\ndescription: ${'h'.repeat(160)}\n---\nA.\n`, { source: 'user', now: NOW, caps });
   await bumpScopeState(r, GLOBAL_SCOPE, { writesSinceDefrag: 4 });
   const due = await memoryScopeReport(r, GLOBAL_SCOPE, caps);
@@ -158,7 +152,6 @@ test('memoryScopeReport: entries + state + health from disk', async () => {
   assert.equal(due.state.writesSinceDefrag, 4);
   assert.equal(due.health.level, 'due');
   assert.deepEqual(due.health.reasons, ['4 memory writes since the last defragment (due at 4)']);
-  // A project scope reports under its own key; a junk file is reported through onError, never thrown.
   const pk = projectScope('demo-00000001');
   await mkdir(scopeDir(r, pk), { recursive: true });
   await writeFile(join(scopeDir(r, pk), 'bad name.md'), 'x\n');
@@ -169,7 +162,6 @@ test('memoryScopeReport: entries + state + health from disk', async () => {
   assert.equal(p.health.level, 'fresh');
 });
 
-// ── the defragmenter's brief: the health the run was started for, handed to the agent ──
 test('renderDefragBrief: every reason is a bullet, the always-on budget carries both figures, the block is byte-stable', () => {
   const h = memoryHealth([file('a', 90), file('b', 90), file('c', 90), file('d', 90), file('scoped', 90, { paths: ['src/**'] })], { ...STATE, writesSinceDefrag: 4, lastWriteAt: NOW }, CAPS);
   assert.equal(h.level, 'due');
@@ -183,7 +175,6 @@ test('renderDefragBrief: every reason is a bullet, the always-on budget carries 
   assert.equal(renderDefragBrief(h, CAPS), brief);
 });
 
-// ── always-on bytes are judged across scopes, roles count as scoped, the prompt prefers roles/paths ──
 test('alwaysOnTotals: sums path-less and role-less notes over global, project and team', () => {
   const t = alwaysOnTotals({
     global: [file('g1', 100), file('g2', 50, { roles: ['implementer'] })],

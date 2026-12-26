@@ -1,6 +1,3 @@
-// test/sound-services.test.mjs — Design sound (P1 Task A2): the shared constants and helpers of
-// src/shared/sound-services.mjs (SPEC §5, §7). SPEC's literals and words are written out here, never read from the
-// module under test. The film fixture is shared with the browser's sound player test (P3).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -13,12 +10,10 @@ import {
 const r6 = (x) => Math.round(x * 1e6) / 1e6;
 const FILM = JSON.parse(readFileSync(new URL('./fixtures/film-sound-cases.json', import.meta.url), 'utf8'));
 
-// SPEC §5 "Shared constants".
 const SPEC_SERVICE = { id: 'elevenlabs', label: 'ElevenLabs', baseUrl: 'https://api.elevenlabs.io', voiceModel: 'eleven_multilingual_v2', voiceFormat: 'mp3_44100_128', musicModel: 'music_v2_5', voiceUsdPer1kChars: 0.08, musicUsdPerMinute: 0.15 };
 const SPEC_LIMITS = { say: 1500, musicText: 300, voices: 6, atOnce: 2, musicMinSec: 3, musicMaxSec: 300, voiceCallMs: 120000, musicCallMs: 300000, audioBytes: 41943040, sampleBytes: 8388608, manifestBytes: 262144 };
 const SPEC_KINDS = ['none', 'calm', 'upbeat', 'cinematic', 'playful', 'custom'];
 
-// SPEC §7 "Music labels" and "Music prompts".
 const SPEC_STYLES = {
   calm: { label: 'Calm', prompt: 'Instrumental calm warm ambient underscore, 90 bpm, 4/4, key of F major. Soft felt piano, warm pads, gentle mallets, light brushed percussion. Relaxed and clear.' },
   upbeat: { label: 'Upbeat', prompt: 'Instrumental energetic modern product-launch underscore, 124 bpm, 4/4, key of A minor. Punchy drums, driving synth bass, bright synth stabs, claps. Exciting and confident.' },

@@ -1,5 +1,3 @@
-// test/api-run-telemetry.test.mjs — GET /api/runs/:id/telemetry (flag runTelemetry): 404 while off, the
-// per-step summary of a run that recorded, 404 for a run that recorded nothing or no run at all.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';

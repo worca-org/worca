@@ -1,12 +1,9 @@
-// test/ui-schedule-sheet-chips.test.mjs
-// The schedule sheet's quick chips (ticket mode, At a time): In 1 hour, 22:00 (today's while it is ahead, else
-// tomorrow's), Tomorrow 02:00, Monday 06:00 — always in chronological order, whatever the hour.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { checkRows } from './helpers/rows.mjs';
-import { backdropClick, pressEscape, discardPrompt, keepEditing } from './helpers/popups.mjs';
+import { backdropClick, pressEscape, discardPrompt, discardChanges, keepEditing } from './helpers/popups.mjs';
 
 const sheetPath = fileURLToPath(new URL('../ui/public/schedule-sheet.mjs', import.meta.url));
 const { zonedToUtc, zonedParts } = await import('../src/shared/schedule/recurrence.mjs');
@@ -18,7 +15,6 @@ async function sheetAt(localHour) {
     try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-  // "Now" = today at localHour:30 in this machine's zone (the sheet reads the browser's zone).
   const today = zonedParts(Date.now(), tz);
   const nowMs = zonedToUtc({ y: today.y, m: today.m, d: today.d, hh: localHour, mm: 30 }, tz);
   const realNow = Date.now;
@@ -94,6 +90,21 @@ test('the modal guard in ticket mode: the backdrop never closes, Escape closes w
       assert.equal(discardPrompt(doc), null);
       assert.equal(doc.getElementById('schedule-modal'), null, 'Escape closed it at once');
       assert.equal(await done, null);
+    } },
+    { name: 'a look at the time zone, by Change and Done, is no change; another zone is one', run: async () => {
+      for (const other of [false, true]) {
+        const { doc, window, done } = await open();
+        const change = () => doc.querySelector('.sched-tz-change').click();
+        const zone = doc.getElementById('sched-tz');
+        change();
+        assert.equal(zone.hidden, false);
+        if (other) { zone.value = zone.value === 'Asia/Tokyo' ? 'Europe/Paris' : 'Asia/Tokyo'; zone.dispatchEvent(new window.Event('change', { bubbles: true })); } else change();
+        assert.equal(zone.hidden, true);
+        pressEscape(window);
+        assert.equal(!!discardPrompt(doc), other);
+        if (other) discardChanges(doc);
+        assert.equal(await done, null);
+      }
     } },
     { name: 'a changed time: no backdrop close, Escape asks, Cancel closes at once', run: async () => {
       const { doc, window, done } = await open();

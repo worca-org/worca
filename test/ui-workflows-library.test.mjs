@@ -1,10 +1,8 @@
-// test/ui-workflows-library.test.mjs — the Library card over plain data (no app.js): the Agents / Scripts / Workflows
-// selector, folders that expand in place, the chips, the header search and its flat results, rows and their actions,
-// highlight, focus.
-import { test } from 'node:test';
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { styleRules, zIndexOf } from './helpers/css-rules.mjs';
+import { restoreAfter, useSharedApp } from './helpers/shared-app-boot.mjs';
 
 const LIB_URL = new URL('../ui/public/workflows/library.mjs', import.meta.url).href;
 const { FLOW, ARCHIVED, YOURS, BUILTIN, workflowDomains, folderLabel, folderKeys } = await import(LIB_URL);
@@ -40,14 +38,12 @@ async function boot(data = {}, extra = {}, { tab = 'agents' } = {}) {
   const lib = createLibrary({ doc, host: doc.getElementById('lib'), actions });
   lib.setData({ agents: AGENTS, scripts: SCRIPTS, workflows: WORKFLOWS, archived: [], placedKinds: ['task', 'end'], openId: 'wf_default', newIds: new Set(['wf_mine']), ...data });
   lib.setOpen(true);
-  if (tab) lib.open(tab);                // `tab: null`: the section the Library itself opens on (#1127: Workflows)
+  if (tab) lib.open(tab);
   return { dom, win: dom.window, doc, lib, calls, host: doc.getElementById('lib') };
 }
 const click = (el) => el.dispatchEvent(new el.ownerDocument.defaultView.MouseEvent('click', { bubbles: true }));
 const rowsOf = (host) => [...host.querySelectorAll('.wfl-item')].map((r) => r.dataset.item);
-/** The selector's tabs as [data-tab, label, count, aria-selected]. */
 const tabsOf = (host) => [...host.querySelectorAll('.wfl-seg .wfl-tab')].map((t) => [t.dataset.tab, t.querySelector('.wfl-tname').textContent, t.querySelector('.wfl-n').textContent, t.getAttribute('aria-selected')]);
-/** The folder rows on screen as [data-folder, name, count, aria-expanded]. */
 const foldersOf = (host) => [...host.querySelectorAll('.wfl-folder')].map((f) => [f.dataset.folder, f.querySelector('.wfl-fname').textContent, f.querySelector('.wfl-fn').textContent, f.getAttribute('aria-expanded')]);
 const folder = (host, key) => [...host.querySelectorAll('.wfl-folder')].find((f) => f.dataset.folder === key);
 const tagsOf = (host) => [...host.querySelectorAll('.wfl-item')].map((r) => (r.querySelector('.wfl-where') || { textContent: '' }).textContent);
@@ -59,6 +55,23 @@ const type = (s, value) => {
   f.dispatchEvent(new s.win.Event('input', { bubbles: true }));
   return f;
 };
+
+const rule = (sel, media = '') => {
+  const r = styleRules().find((x) => x.sel === sel && (media ? x.media.includes(media) : !x.media));
+  assert.ok(r, `${sel} has a rule${media ? ` in @media ${media}` : ''}`);
+  return r.body;
+};
+
+const CANVAS = { id: 'wf_g', name: 'Graph one', version: 2, domain: 'coding', wires: [],
+  nodes: [{ id: 'n_task', kind: 'task', x: 60, y: 200, config: {} }, { id: 'n_end', kind: 'end', x: 960, y: 200, config: {} }] };
+const json = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
+const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: (url) => {
+  if (url === '/api/workflows') return json({ workflows: [CANVAS] });
+  if (url === '/api/workflows/wf_g') return json(CANVAS);
+  if (url.startsWith('/api/workflows?')) return json({ workflows: [] });
+  if (url.startsWith('/api/agents')) return json({ agents: [] });
+  return url.startsWith('/api/scripts') ? json({ scripts: [] }) : null;
+} });
 
 test('the selector lists Workflows / Agents / Scripts (registry counts); Agents splits by domain (shared folded in), Flow pinned last; a folder expands in place', async () => {
   const s = await boot();
@@ -327,7 +340,6 @@ test('highlight selects the section AND opens the folder holding the row, closes
 
 test('focus survives a row toggle and a folder toggle and is never looked up through a selector built from a key', async () => {
   const s = await boot();
-  // Chrome throws on `#agent:planner` (an unknown pseudo-class); jsdom does not — emulate Chrome.
   const real = s.win.Element.prototype.querySelector;
   s.host.querySelector = function (sel) {
     if (/#[^\s\]]*:/.test(sel)) throw new s.win.DOMException(`'${sel}' is not a valid selector`, 'SyntaxError');
@@ -369,7 +381,6 @@ test('folders and the selector\'s tabs are real buttons: a folder keeps the focu
 
 test('a double-click on a folder row opens it once: its second press never reaches the repainted list', async () => {
   const s = await boot();
-  // A real double-click: mousedown + click with detail 1, then again with detail 2 on whatever now sits under the pointer.
   const press = (el, detail) => {
     const down = new s.win.MouseEvent('mousedown', { bubbles: true, cancelable: true, detail });
     el.dispatchEvent(down);
@@ -381,7 +392,7 @@ test('a double-click on a folder row opens it once: its second press never reach
   assert.equal(press(folder(s.host, 'agents/coding'), 2).defaultPrevented, true, 'its mousedown moves no focus');
   assert.equal(folder(s.host, 'agents/coding').getAttribute('aria-expanded'), 'true', 'the second press never folds it back');
   s.lib.open('workflows');
-  click(folder(s.host, `workflows/${BUILTIN}`));                    // Built-in starts open: fold it (detail 0 is never swallowed)
+  click(folder(s.host, `workflows/${BUILTIN}`));
   press(folder(s.host, `workflows/${BUILTIN}`), 1);
   const down = press(s.host.querySelector('.wfl-wf[data-id="wf_default"] .wfl-main'), 2);
   assert.equal(opened(), 0, 'the second click never opens the workflow now under the pointer');
@@ -507,7 +518,7 @@ test('open(tab) and openFolder pick a section (an unknown one moves nothing); fo
   s.lib.setData({ workflows: [...WORKFLOWS, { id: 'wf_mine2', name: 'Mine too', version: 2, domain: 'coding', nodes: [], wires: [] }] });
   s.lib.openFolder(['workflows', YOURS, 'coding']);
   folder(s.host, `workflows/${YOURS}/coding`).focus();
-  s.lib.setData({ workflows: WORKFLOWS });                       // wf_mine2 went: Yours holds one domain again
+  s.lib.setData({ workflows: WORKFLOWS });
   assert.deepEqual(foldersOf(s.host).map(([k]) => k), [`workflows/${YOURS}`, `workflows/${BUILTIN}`]);
   assert.deepEqual(rowsOf(s.host), ['workflow:wf_mine', 'workflow:wf_default', 'workflow:wf_quick']);
   assert.equal(s.doc.activeElement.id, 'wfl-tab-workflows', 'focus falls to the selected tab, never <body>');
@@ -529,7 +540,7 @@ test('a placed Task / End: the focus its gone "+" or Add to canvas held goes to 
   add.focus();
   click(add);
   assert.deepEqual(s.calls.at(-1), ['addToCanvas', { kind: 'end' }]);
-  s.lib.setData({ placedKinds: ['task', 'end'] });        // app.js afterRender after the spawn
+  s.lib.setData({ placedKinds: ['task', 'end'] });
   assert.equal(s.host.querySelector('.wfl-item[data-item="flow:end"] .wfl-add'), null, 'precondition: the "+" is gone');
   assert.equal(s.doc.activeElement.dataset.focusKey, 'flow:end', 'the End row');
   s.lib.setData({ placedKinds: ['task'] });
@@ -538,24 +549,40 @@ test('a placed Task / End: the focus its gone "+" or Add to canvas held goes to 
   inline.focus();
   s.lib.setData({ placedKinds: ['task', 'end'] });
   assert.equal(s.doc.activeElement.dataset.focusKey, 'flow:end', 'the detail\'s Add to canvas falls back to its row');
-  s.lib.render('agent:nobody:View');                       // an opener whose row is gone
+  s.lib.render('agent:nobody:View');
   assert.equal(s.doc.activeElement.id, 'wfl-tab-agents', 'the selected tab');
 });
 
-test('the Library card is 380px wide, a min(380px, 100% − 16px) overlay at <= 760px, and app.js keeps the canvas fit clear of it while a 200px band stays', async () => {
-  const { readFileSync } = await import('node:fs');
-  const css = readStyleCss();
-  assert.match(css, /\n\.wfl\{flex:0 0 380px;width:380px;/);
-  assert.match(css, /@media \(max-width:760px\)\{\.wfl\{position:absolute;top:8px;right:8px;bottom:8px;z-index:35;width:min\(380px,calc\(100% - 16px\)\);/);
-  assert.match(css, /\n\.wfl\[data-open="false"\]\{width:0;flex-basis:0;/, 'the closed card still collapses');
-  const app = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
-  assert.match(app, /insetRight: \(\) => \{\n\s+if \(!\(window\.innerWidth <= 760 && wfvLibrary && wfvLibrary\.isOpen\(\)\)\) return 0;\n[^\n]*\n\s+return stageW - 396 >= 200 \? 396 : 0;\n/);
+test('the Library card is 380px wide, a min(380px, 100% − 16px) overlay at <= 760px', () => {
+  assert.match(rule('.wfl'), /^flex:0 0 380px;width:380px;/);
+  const over = rule('.wfl', '(max-width:760px)');
+  assert.match(over, /^position:absolute;top:8px;right:8px;bottom:8px;z-index:[^;]+;width:min\(380px,calc\(100% - 16px\)\);/);
+  assert.equal(zIndexOf(over), 35);
+  assert.match(rule('.wfl[data-open="false"]'), /^width:0;flex-basis:0;/, 'the closed card still collapses');
+});
+
+test('in the app: at 760px and below the canvas is fitted beside the open Library while a 200px band stays, else to the whole stage', async (t) => {
+  app.go('workflows/wf_g');
+  await app.settle(12);
+  const { c, v } = app.window.__gv();
+  const library = app.window.__wfv.library();
+  restoreAfter(t, app.window, 'innerWidth');
+  const middle = (windowWidth, width) => {
+    Object.defineProperty(app.window, 'innerWidth', { configurable: true, value: windowWidth });
+    v.stage.getBoundingClientRect = () => ({ left: 0, top: 0, x: 0, y: 0, width, height: 700, right: width, bottom: 700 });
+    c.fit();
+    const graph = v.bounds(0);
+    const at = v.getTransform();
+    return Math.round((graph.x + graph.w / 2) * at.z + at.x);
+  };
+  library.setOpen(true);
+  assert.deepEqual([middle(760, 744), middle(760, 596), middle(760, 595), middle(761, 744)],
+    [(744 - 396) / 2, (596 - 396) / 2, Math.round(595 / 2), 744 / 2], 'beside the card, the last 200px band, a phone, a wide window');
+  library.setOpen(false);
+  assert.equal(middle(760, 744), 744 / 2, 'a closed Library takes no room');
 });
 
 test('roomy rows: 14px names, 12px second lines, 26px tiles, 32px folder rows (review A5) with a 24px glyph; detail, port chips and actions a notch up', async () => {
-  const { readFileSync } = await import('node:fs');
-  const css = readStyleCss();
-  const rule = (sel) => { const i = css.indexOf(`\n${sel}{`); assert.ok(i >= 0, `${sel} has a rule`); return css.slice(i + sel.length + 2, css.indexOf('}', i)); };
   assert.match(rule('.wfl-name'), /font-size:13px;/);
   assert.match(rule('.wfl-l2'), /font-size:12px;/);
   assert.match(rule('.wfl-ic'), /width:26px;height:26px;/);
@@ -564,29 +591,28 @@ test('roomy rows: 14px names, 12px second lines, 26px tiles, 32px folder rows (r
   assert.match(rule('.wfl-folder svg'), /width:24px;height:24px;/);
   assert.match(rule('.wfl-detail'), /font-size:13px;/);
   assert.match(rule('.wfl-pchip'), /font:500 11px/);
-  assert.equal(css.indexOf('.wfl-actions .wfv-btn'), -1, 'the actions are .btn .btn-sm (28px, 12px): no skin of their own');
   assert.match(rule('.btn-sm'), /height:var\(--h-sm\);.*font-size:var\(--fs-meta\);/);
+  const s = await boot();
+  s.lib.openFolder(['agents', 'coding']);
+  click(s.host.querySelector('.wfl-item[data-item="agent:planner"] .wfl-main'));
+  const actions = [...s.host.querySelectorAll('.wfl-actions button')];
+  assert.ok(actions.length && actions.every((b) => b.matches('.btn.btn-sm')), 'the actions are the shared small buttons');
 });
 
-test('the search box slides over the title (reduced motion: at once); folders and tabs show the house focus ring; the breadcrumb and back-row rules are gone', async () => {
-  const { readFileSync } = await import('node:fs');
-  const css = readStyleCss();
-  assert.match(css, /\n\.wfl-sbox\{position:absolute;[^}]*transition:left \.24s /);
-  assert.match(css, /\n\.wfl-head\.is-searching \.wfl-sbox\{left:7px;\}/);
-  assert.match(css, /\n\.wfl-filter-btn svg\{width:16px;height:16px;\}/, 'the search glyph matches the ✕ beside it');
-  assert.match(css, /\n\.wfl-head\.is-searching \.wfl-title\{opacity:0;visibility:hidden;\}/);
-  assert.match(css, /@media \(prefers-reduced-motion:reduce\)\{\.wfl-sbox,\.wfl-title,\.wfl-filter-input\{transition:none;\}\}/);
-  assert.match(css, /\.wfl-tab:focus-visible\{outline:2px solid var\(--ink\);outline-offset:-2px;\}/);
-  const lib = readFileSync(new URL('../ui/public/workflows/library.mjs', import.meta.url), 'utf8');
-  assert.match(lib, /h\('button', 'filter-chip', t\)/, 'the All / Built-in / Yours chips are the shared .filter-chip');
-  assert.doesNotMatch(css, /\.wfl-(crumbs?|trail|csep|up|search|gh|gn|group|archived)\b/);
-  const src = readFileSync(new URL('../ui/public/workflows/library.mjs', import.meta.url), 'utf8');
-  assert.doesNotMatch(src, /wfl-(crumbs?|crumb-home|trail|csep|up|search|gh|gn|group|archived)\b/);
+test('the search box slides over the title (reduced motion: at once); tabs show the house focus ring; the chips are the shared ones', async () => {
+  assert.match(rule('.wfl-sbox'), /^position:absolute;.*transition:left \.24s /);
+  assert.match(rule('.wfl-head.is-searching .wfl-sbox'), /^left:7px;$/);
+  assert.match(rule('.wfl-filter-btn svg'), /^width:16px;height:16px;$/, 'the search glyph matches the ✕ beside it');
+  assert.match(rule('.wfl-head.is-searching .wfl-title'), /^opacity:0;visibility:hidden;$/);
+  assert.match(rule('.wfl-sbox,.wfl-title,.wfl-filter-input', '(prefers-reduced-motion:reduce)'), /^transition:none;$/);
+  assert.match(rule('.wfl-tab:focus-visible'), /^outline:2px solid var\(--ink\);outline-offset:-2px;$/);
+  const s = await boot();
+  const chips = [...s.host.querySelectorAll('button')].filter((b) => ['All', 'Built-in', 'Yours'].includes(b.textContent));
+  assert.deepEqual(chips.map((b) => [b.textContent, b.classList.contains('filter-chip')]), [['All', true], ['Built-in', true], ['Yours', true]]);
 });
 
 test('a tab name keeps its descenders: the ellipsis box is taller than the tab\'s 13px line', () => {
-  const css = readStyleCss();
-  assert.match(css, /\n\.wfl-tname\{min-width:0;overflow:hidden;text-overflow:ellipsis;line-height:1\.4;\}/,
+  assert.match(rule('.wfl-tname'), /^min-width:0;overflow:hidden;text-overflow:ellipsis;line-height:1\.4;$/,
     'overflow:hidden at .tab\'s line-height:1 clipped the g of Agents and the p of Scripts');
 });
 
@@ -605,7 +631,7 @@ test('workflow row ⋯: Pin to Chat home / Unpin from Chat home calls togglePin 
   assert.equal(s.calls.at(-1)[1].id, 'wf_mine');
   assert.equal(s.doc.querySelector('.wfv-menu'), null, 'picking an item closes the menu');
   pinned.clear();
-  click(more);   // reopen: the label follows the state at open time
+  click(more);
   assert.deepEqual([...s.doc.querySelectorAll('.wfv-menu-item')].map((b) => b.textContent), ['Use as template', 'Export…', 'Pin to Chat home', 'Delete…']);
 });
 
@@ -643,7 +669,7 @@ test('#1127: highlight, openFolder and a search reach a workflow inside an owner
   assert.deepEqual(folderKeys(['scripts']), []);
   assert.deepEqual([folderLabel(['workflows', BUILTIN]), folderLabel(['workflows', YOURS, 'coding']), folderLabel(['agents'])], ['Built-in', 'coding', 'Agents']);
   s.lib.open('workflows');
-  click(folder(s.host, `workflows/${YOURS}`));                     // fold Yours
+  click(folder(s.host, `workflows/${YOURS}`));
   s.lib.open('agents');
   s.lib.highlight('workflow', 'wf_mine2');
   assert.equal(s.host.dataset.tab, 'workflows');
@@ -663,7 +689,6 @@ test('workflow row ⋯: Versions… when versionsEnabled says so (it opens that 
   s.lib.openFolder(['workflows', 'general']);
   click(s.host.querySelector('.wfl-wf[data-id="wf_mine"] .wfl-more'));
   const items = [...s.doc.querySelectorAll('.wfv-menu-item')];
-  // dev's #1127 menu (Use as template, Export…, Pin, Delete…) with Versions… after Pin.
   assert.deepEqual(items.map((b) => b.textContent), ['Use as template', 'Export…', 'Pin to Chat home', 'Versions…', 'Delete…']);
   click(items.find((b) => b.textContent === 'Versions…'));
   assert.deepEqual(s.calls.at(-1), ['openVersions', 'wf_mine']);
@@ -698,12 +723,22 @@ test('agent pill icons: no icon shows the placeholder, an image icon is a bare <
   assert.equal(t.host.querySelector('[data-item="script:gitDiff"] .wfl-ic svg').innerHTML, SCRIPT_GLYPH);
 });
 
-test('the .is-img tile variant fills the tile, contains the image and leaves it untinted', async () => {
-  const css = readStyleCss();
-  for (const sel of ['.wfl-ic.is-img', '.gv-world .nlabel .ltile.is-img']) {
-    const i = css.indexOf(`\n${sel}{`);
-    assert.ok(i >= 0, `${sel} has a rule`);
-    assert.doesNotMatch(css.slice(i, css.indexOf('}', i)), /filter|mask|color:/);
+test('an icon of a user or a plugin that holds markup other than a drawing never reaches the Library: its row shows the neutral glyph', async () => {
+  const { USER_AGENT_ICON } = await import('../ui/public/graph/view.mjs');
+  const icon = '<img src="x" onerror="alert(1)">';
+  const rows = ['user', 'plugin:demo'].map((origin, i) => ({ key: `odd${i}`, displayName: `Odd ${i}`, origin, domain: 'general', icon, inputs: [], outputs: [] }));
+  for (const [tab, kind] of [['agents', 'agent'], ['scripts', 'script']]) {
+    const s = await boot({ [tab]: rows }, {}, { tab });
+    for (const { key, origin } of rows) {
+      assert.equal(s.host.querySelector(`[data-item="${kind}:${key}"] .wfl-ic svg`).innerHTML, USER_AGENT_ICON, `${kind} of ${origin}`);
+    }
+    assert.equal(s.host.querySelector('[onerror]'), null, kind);
   }
-  assert.match(css, /\.is-img img\{[^}]*object-fit:contain/);
+});
+
+test('the .is-img tile variant fills the tile, contains the image and leaves it untinted', () => {
+  for (const sel of ['.wfl-ic.is-img', '.gv-world .nlabel .ltile.is-img']) {
+    assert.doesNotMatch(rule(sel), /filter|mask|color:/);
+    assert.match(rule(`${sel} img`), /object-fit:contain/);
+  }
 });

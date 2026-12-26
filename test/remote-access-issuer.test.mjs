@@ -1,6 +1,3 @@
-// test/remote-access-issuer.test.mjs
-// src/core/remote-access.mjs with an identity issuer (W1) and the exact-hosts rule (W2). The
-// Cloudflare Access cases stay in test/remote-access.test.mjs, unchanged.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {

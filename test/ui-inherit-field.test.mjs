@@ -1,9 +1,8 @@
-// test/ui-inherit-field.test.mjs — the one inherit/override field (plans/cascading-settings-design.md §6, §8 test 11):
-// an empty field says what it inherits and from where; an override shows a Project badge and a clear control.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { inheritText, inheritedOf, renderInheritField, readInheritField, readDirtyFields, formatPair } from '../ui/public/inherit-field.mjs';
+import { roleEmptyLabel } from '../ui/public/engine-settings-view.mjs';
 import { renderNightForm } from '../ui/public/night-mode-form.mjs';
 import { NIGHT_DEFAULTS } from '../src/core/night/config.mjs';
 
@@ -87,6 +86,33 @@ test('select field and model field: options, inheritance text, effort follows th
   assert.deepEqual(readInheritField(m), { model: 'gpt-5.6-sol', effort: 'high' });
   assert.equal(m.dataset.dirty, '1');
   assert.equal(m.querySelector('.inherit-badge').hidden, false);
+});
+
+test('a model saved as "Let the tool decide" shows that choice and reads it back; elsewhere the choice is not offered', () => {
+  const d = doc();
+  const field = (own) => renderInheritField(d, { id: 'models.claude.ask', label: 'Claude', kind: 'model', level: 'user', engine: 'claude', catalog: CATALOG,
+    efforts: ['medium', 'high'], own, inherited: { value: undefined, source: 'default' }, defaultLabel: "the workflow's model" });
+  const saved = field({ cliDecides: true });
+  const sel = saved.querySelector('.inherit-model');
+  assert.equal(sel.selectedOptions[0]?.textContent, 'Let the tool decide');
+  assert.deepEqual(readInheritField(saved), { cliDecides: true });
+  assert.equal(saved.querySelector('.inherit-clear').hidden, false, 'it is a value of its own: it can be cleared');
+  sel.value = '';
+  assert.equal(readInheritField(saved), null, 'empty: nothing of its own');
+  const plain = field(undefined);
+  assert.deepEqual([...plain.querySelector('.inherit-model').options].map((o) => o.textContent), ["The workflow's model", 'Opus 5.5']);
+  assert.equal(readInheritField(plain), null);
+});
+
+test('roleEmptyLabel: signed out, an empty role has no model and says so; a saved "Let the tool decide" is offered again', () => {
+  const roleDefaults = { claude: { deep: { model: 'claude-opus-5-5' } } };
+  const at = (h, opts) => { const { label, dflt, refuses, decide } = roleEmptyLabel(h, 'deep', { roleDefaults, catalog: CATALOG, ...opts }); return { label, dflt: dflt || null, refuses, decide }; };
+  assert.deepEqual(at('claude', { claudeAuth: 'signed-in' }), { label: "Worca's default (Opus 5.5)", dflt: 'claude-opus-5-5', refuses: false, decide: true });
+  assert.deepEqual(at('claude', { claudeAuth: 'signed-out' }),
+    { label: 'None: its jobs stop until you sign in or pick one', dflt: null, refuses: true, decide: true });
+  assert.equal(at('claude', { roleDefaults: null }).label, "each job's own default", 'the defaults are not read yet');
+  assert.equal(at('copilot', {}).decide, false);
+  assert.equal(at('copilot', { own: { cliDecides: true } }).decide, true);
 });
 
 test('the Away mode form takes its inherit text from the shared field', () => {

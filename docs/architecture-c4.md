@@ -27,7 +27,7 @@ Status: shipped. The workflow is seeded as a built-in (`wf_architecture_c4`, sch
 |---|---|---|
 | Viewer | `ui/public/c4/c4-view.mjs` | Parser, view resolution, two layouts, SVG renderer, `<worca-c4>`, `renderToSVG()` for Node |
 | Layout engine | `ui/public/c4/dagre.min.js` | Vendored `@dagrejs/dagre` 3.1.1 (MIT; THIRD_PARTY_NOTICES.md), loaded in Node by `scripts/c4-dagre.mjs` |
-| Artifacts tab | `ui/public/artifact-view-c4.mjs` | Adds the `c4` viewer kind on top of `artifact-view-media.mjs`; loads the component and dagre on first use. `app.js` imports it in place of the media layer; the viewer modal gained **Full screen** |
+| Artifacts tab | `ui/public/artifacts/render.mjs` | Every artifact viewer, one per kind. A `.c4`, `.likec4` or `.c4.json` file, and any artifact of kind `c4`, opens in the component; it and dagre load on first use. The viewer modal has **Full screen** |
 | Standalone page | `docs/architecture/viewer.html` | Drop zone, view picker, theme switch, SVG/JPEG download; built into the docs site as `/architecture/` with Worca's own model |
 | Worca's model | `docs/architecture/architecture.c4` | Worca described in the subset below; kept by this pipeline |
 | Discover card | `scripts/c4-discover.mjs` (`c4Discover`) | Lists `.c4` / `.likec4` files in the checkout or every workspace member, with views and bands; builds the setup form's data and the architect's check command |
@@ -138,7 +138,7 @@ The run ends with the file (and the committed renders) on the run branch, the re
 - `await el.export({ format: 'jpeg' | 'png', scale: 2, view?: 'id' })` returns a Blob; `el.toSVG()` returns the markup.
 - Theme is read from the host's tokens (`--panel`, `--ink`, `--line-2`, the colour families) at render time, with Worca's light and dark values as fallback, so the component follows the app's `data-theme` and the OS setting. Fonts are the page's: Poppins and JetBrains Mono when the host loads them, system fonts otherwise. A JPEG uses the fonts the browser has; pass `font: { family, dataUrl }` to `export()` to embed one.
 
-In the app, `artifact-view-c4.mjs` adds the `c4` viewer kind so a `.c4` artifact opens in the component inside the existing Artifacts dialog, which widens for it and offers **Full screen** (the browser's full screen, or the whole window where that is refused). The docs site serves `docs/architecture/viewer.html` at `/architecture/`, which also serves as the drop-anything playground.
+In the app, `artifacts/render.mjs` has a `c4` viewer kind, so a `.c4` artifact opens in the component inside the existing Artifacts dialog, which widens for it and offers **Full screen** (the browser's full screen, or the whole window where that is refused). The docs site serves `docs/architecture/viewer.html` at `/architecture/`, which also serves as the drop-anything playground.
 
 ## 8. Style
 

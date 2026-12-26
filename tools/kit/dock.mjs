@@ -1,18 +1,3 @@
-// tools/kit/dock.mjs — the jig's token dock: one slider for each radius (--r-xs … --r-lg) and control height (--h-sm …
-// --h-lg). A slider writes its token to document.documentElement.style, so the whole app redraws at once. Nothing is stored:
-// a reload brings the real values back. Reset removes exactly the properties the dock set; Copy puts `:root{…}` with the
-// changed tokens only on the clipboard, ready to paste into the shell's token block.
-//
-// The app closes menus and popovers from document-capture listeners, so stopping an event at the host would be too late.
-// One window-capture listener hides pointer, mouse, click, focusin and key events whose composedPath() includes the host
-// from everything after it (stopPropagation, never preventDefault: a slider must still drag and take the arrow keys), and
-// runs the dock's button actions itself, because the stopped click never reaches a listener inside the dock.
-// The header's button collapses the dock to that one line, and opens it again; collapsed, the header counts the tokens
-// that are changed, so a change in force is never hidden. The choice is kept in localStorage (COLLAPSED_KEY), only the
-// choice: token values are never stored.
-// The module has no imports: jig.mjs calls createDock().
-
-/** The tokens the dock moves: name, slider range and the value used when the page gives none (px). */
 export const TOKENS = Object.freeze([
   { name: '--r-xs', min: 0, max: 24, fallback: 4 },
   { name: '--r-sm', min: 0, max: 24, fallback: 6 },
@@ -23,10 +8,8 @@ export const TOKENS = Object.freeze([
   { name: '--h-lg', min: 28, max: 64, fallback: 40 },
 ].map(Object.freeze));
 
-/** The localStorage key that remembers a collapsed dock. */
 export const COLLAPSED_KEY = 'worca-kit-dock-collapsed';
 
-/** Events whose path through the host is hidden from the app. */
 export const HIDDEN = Object.freeze(['pointerdown', 'pointerup', 'pointermove', 'pointerover', 'pointerout', 'pointerenter',
   'pointerleave', 'pointercancel', 'mousedown', 'mouseup', 'mousemove', 'mouseover', 'mouseout', 'mouseenter', 'mouseleave',
   'click', 'dblclick', 'auxclick', 'contextmenu', 'focusin', 'keydown', 'keyup', 'keypress']);
@@ -51,10 +34,6 @@ const STYLE = `
 
 const px = (n) => `${n}px`;
 
-/**
- * Installs the dock on a window and returns `{ host, changed, copy, reset, destroy, isCollapsed, setCollapsed }`. `clipboard` has `writeText(text)`
- * (default `win.navigator.clipboard`). Listeners are registered before this returns.
- */
 export function createDock({ win = window, clipboard } = {}) {
   const doc = win.document;
   const root = doc.documentElement;
@@ -86,8 +65,8 @@ export function createDock({ win = window, clipboard } = {}) {
     return Number.isFinite(n) ? n : t.fallback;
   };
 
-  const start = new Map();     // token name → value when the dock opened
-  const touched = new Set();   // token names the dock wrote to the root
+  const start = new Map();
+  const touched = new Set();
   const sliders = new Map();
   const outputs = new Map();
   for (const t of TOKENS) {
@@ -133,7 +112,6 @@ export function createDock({ win = window, clipboard } = {}) {
   let collapsed = false;
   try { collapsed = store?.getItem(COLLAPSED_KEY) === '1'; } catch { collapsed = false; }
 
-  /** Draws the header: the toggle's sign and label, and, collapsed, how many tokens are changed. */
   function drawHead() {
     panel.classList.toggle('collapsed', collapsed);
     toggle.textContent = collapsed ? '+' : '\u2212';
@@ -143,14 +121,12 @@ export function createDock({ win = window, clipboard } = {}) {
     title.textContent = collapsed && n ? `tokens · ${n} changed` : 'tokens';
   }
 
-  /** Collapses or opens the dock (no argument: the other way) and remembers it. */
   function setCollapsed(next = !collapsed) {
     collapsed = Boolean(next);
-    try { if (collapsed) store?.setItem(COLLAPSED_KEY, '1'); else store?.removeItem(COLLAPSED_KEY); } catch { /* private mode */ }
+    try { if (collapsed) store?.setItem(COLLAPSED_KEY, '1'); else store?.removeItem(COLLAPSED_KEY); } catch {}
     drawHead();
   }
 
-  /** The tokens whose value now differs from the one the dock opened with, as `[name, value]`. */
   function changed() {
     return TOKENS.filter((t) => touched.has(t.name) && Number(sliders.get(t.name).value) !== start.get(t.name))
       .map((t) => [t.name, Number(sliders.get(t.name).value)]);

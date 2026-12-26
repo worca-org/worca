@@ -1,6 +1,3 @@
-// test/ui-design-css.test.mjs — the Design stage's stylesheet (ui/public/design/design.css), its `--stage-*` tokens and
-// its named exceptions in docs/design-system.md › Design stage exceptions. Rules are written compact, so they are matched
-// as written (cssRules collapses whitespace in selectors only).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -8,7 +5,6 @@ import { cssRules } from './helpers/css-rules.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 import { CREW_TOKENS } from '../ui/public/design/stage-model.mjs';
 
-/** WCAG contrast of two 6-digit hex colours: the same math as test/ui-theme-tokens.test.mjs. */
 const L = (hex) => {
   const h = hex.replace('#', ''); const full = h.length === 3 ? h.split('').map((c) => c + c).join('') : h;
   const [r, g, b] = [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16) / 255)
@@ -78,12 +74,11 @@ test('the guide names the exceptions, and no stage rule has an accent edge', () 
 test('made pictures: tiles of their shape on one baseline, a still dashed tile, the boards\' viewer and Set up, no accent edge', () => {
   assert.match(body('.dsc-pics'), /display:flex;flex-wrap:wrap;align-items:flex-end;gap:7px/, 'the boards\' strip: the chat\'s own attachment row gap (.extras-pills)');
   assert.match(body('.dsc-pic'), /font-size:var\(--fs-meta\);line-height:1\.4/, 'the boards\' name line: 12px/1.4');
-  // The chat's own attachment thumb box (.ask-attachment-thumb, ask-worca-beside.css ≈86: 180 wide, 130 tall at most).
   for (const [s, w, h] of [['wide', 180, 120], ['tall', 87, 130], ['square', 130, 130]]) {
     assert.match(body(`.dsc-pic.is-${s}`), new RegExp(`width:${w}px`), s);
     assert.match(body(`.dsc-pic.is-${s} .dsc-pic-box`), new RegExp(`height:${h}px`), s);
   }
-  assert.match(body('.dsc-pic.is-making .dsc-pic-box'), /border-style:dashed;border-color:var\(--line-2\)/, 'board BuildMaking: the dashed edge in --line-2, as the chat\'s own drop box (.dsc-drop)');
+  assert.match(body('.dsc-pic.is-making .dsc-pic-box'), /border-style:dashed;border-color:var\(--line-2\)/, 'board BuildMaking: the dashed edge in --line-2, as the chat\'s attachment drop box');
   assert.match(body('.dz-pics-off .dz-pics-setup'), /text-decoration:none/, 'board GearPicturesNotSetUp: Set up is not underlined');
   assert.match(body('.dz-pic-modal .dz-pic-card'), /width:min\(770px,100%\)/, 'board PictureViewer: a 720 px picture inside the 1 px border and 24 px padding');
   assert.match(body('.dz-pic-full'), /max-width:100%;max-height:60vh;margin:0 auto 16px/, 'the gap above What it shows sits on the picture');
@@ -101,6 +96,10 @@ test('the sound cards are the white ask card: no .dsc-sound- rule names an amber
     assert.doesNotMatch(r.body, /--[\w-]*(?:amber|yellow|warn)/, r.sel);
     assert.doesNotMatch(r.body, /border-left/, r.sel);
   }
+});
+
+test('the composer box gives up its blur while it holds the design settings: a blurred box would place their fixed menus off screen', () => {
+  assert.equal(body('.chat-page .ask-composer-box:has(.dz-set)'), '-webkit-backdrop-filter:none;backdrop-filter:none;');
 });
 
 test('select-fit sizes a drow select to its content', () => {

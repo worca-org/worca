@@ -1,10 +1,9 @@
-// test/graph-session-parity.test.mjs — X1: a session changes WHERE a step runs, never WHAT runs or where its files go.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { writeGraphWorkflow } from '../src/core/workflows.mjs';
 import { SEED_TEMPLATES } from '../src/core/graph/seed-templates.mjs';
-import { runOnce } from './helpers/session-parity.mjs';   // Task 65 moved it there, to run `shared` mode through it too
+import { runOnce } from './helpers/session-parity.mjs';
 
 useTempHome(after);
 const SID = 's_aaaaaaaa';
@@ -18,12 +17,10 @@ before(async () => {
   await save('wf_par_plain', 'wf_quick-fix', []);
   await save('wf_par_grouped', 'wf_quick-fix', ['n_plan', 'n_impl', 'n_review']);
   await save('wf_par_nc_plain', 'wf_no-clarify', []);
-  await save('wf_par_nc_grouped', 'wf_no-clarify', ['n_decompose', 'n_impl', 'n_review']);   // ×N slices run outside (D2)
+  await save('wf_par_nc_grouped', 'wf_no-clarify', ['n_decompose', 'n_impl', 'n_review']);
 });
 after(() => { delete process.env.WORCA_FLAGS; });
 
-// v3 (added, nothing weakened): every member execution went through the host — a later member that ran ungrouped would
-// still produce the same briefs; the ×N composite and its slices run outside (D2).
 const HOSTED = {
   wf_par_grouped: ['x:n_impl:1', 'x:n_impl:2', 'x:n_plan:1', 'x:n_review:1', 'x:n_review:2'],
   wf_par_nc_grouped: ['x:n_decompose:1', 'x:n_impl:2', 'x:n_review:1', 'x:n_review:2'],

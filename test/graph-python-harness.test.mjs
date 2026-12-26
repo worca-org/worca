@@ -1,9 +1,3 @@
-// test/graph-python-harness.test.mjs
-// The `python` runtime harness (scripts-workbench spec §7): envelope on stdin ->
-// main(api) -> ONE frame on stdout, exit 0. Every spawning test is guarded by the
-// probe computed ONCE at the top, so a machine with no python still runs the
-// suite green. CI (ubuntu, Node 22) ships python 3, so the spawning tests run
-// there; nothing in CI covers Windows or macOS.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -22,8 +16,6 @@ const scratch = [];
 const tmp = (p) => { const d = tmpDir(p); scratch.push(d); return d; };
 after(() => { for (const d of scratch) rmSync(d, { recursive: true, force: true, maxRetries: 3 }); });
 
-/** Spawn the harness over `source` with `envelope` on stdin. Windows: PYTHONUTF8 +
- *  PYTHONIOENCODING are what keep a cp1252 console from mangling the streamed stderr. */
 function runHarness(source, envelopeFor, { extraFiles = {}, programName = 'prog.py' } = {}) {
   const dir = tmp('worca-pyh-');
   const program = join(dir, programName);
@@ -47,7 +39,6 @@ function runHarness(source, envelopeFor, { extraFiles = {}, programName = 'prog.
   });
 }
 
-/** A base spec §4.1 envelope with one bound md input and one md output. */
 const envelopeFor = (params = {}) => (dir) => ({
   apiVersion: 1,
   node: { id: 'n_py', key: 'pyCard', displayName: 'Py card' },
@@ -135,8 +126,6 @@ def main(api):
 });
 
 test('a child process the program starts writes into the run log, never into the frame', { skip }, async () => {
-  // THE python idiom: subprocess.run([...]) with no capture inherits the OS-level fd 1. Rebinding sys.stdout
-  // does not cover it — the harness points the DESCRIPTOR at stderr and keeps a private duplicate for the frame.
   const r = await runHarness(`
 import os
 import subprocess
@@ -154,8 +143,6 @@ def main(api):
 });
 
 test('nothing printed AFTER main() returns can reach the frame: an atexit hook, a thread that outlives main', { skip }, async () => {
-  // The harness used to point sys.stdout back at the frame handle once main() returned. User code is not over
-  // then: the frame arrived as `{…}bye` and a card that SUCCEEDED failed with "stdout is not JSON".
   const hook = await runHarness(`
 import atexit
 
@@ -247,16 +234,12 @@ def main(api):
 });
 
 test('the harness parses under the python 3.8 grammar, whatever interpreter runs the suite', { skip }, () => {
-  // The floor is 3.8 and a developer machine runs 3.11+: a `match` or a parenthesized `with` would pass every
-  // other test here. ast.parse(feature_version=…) refuses them without needing a 3.8 interpreter, and writes nothing.
   const r = spawnSync(probe.command[0], [...probe.command.slice(1), '-c',
     'import ast,sys\nast.parse(open(sys.argv[1], encoding="utf-8").read(), sys.argv[1], feature_version=(3, 8))', HARNESS], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
 });
 
 test('the page`s new-python-script template is a program THIS harness accepts', { skip }, async () => {
-  // A new script starts with no ports, so the envelope carries none: the template
-  // must be green on the first bench run before a character is typed (p1c-T09).
   const r = await runHarness(SCRIPT_TEMPLATES.python, (dir) => ({ ...envelopeFor()(dir), outputs: {}, verdictPath: null }));
   assert.equal(r.code, 0, r.err);
   assert.deepEqual(JSON.parse(r.out), { ok: true, logs: [], summary: 'ok' });

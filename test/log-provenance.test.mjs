@@ -1,7 +1,3 @@
-// stream:'err' records the origin CHANNEL. It must be derived from whether the
-// subprocess actually wrote stderr — a `|| 'exit 1'` fallback carries no stderr
-// bytes, and tagging it makes the tag a lie; conversely a warn line that embeds
-// real stderr must carry it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { errStreamAttr } from '../src/core/run-harness.mjs';

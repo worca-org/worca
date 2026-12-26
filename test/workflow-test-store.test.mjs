@@ -1,4 +1,3 @@
-// test/workflow-test-store.test.mjs — examples, files, runs and tries (plans/workflow-tests-part2-plan.md Task 2, D26, D31).
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -115,7 +114,6 @@ test('deleting an example refuses while a test tries it; a restart stops running
   const run = store.createTestRun({ workflowId: WF, a: 1, b: 'draft', aFp: 'a', bFp: 'b', exampleIds: [ex.id], tries: 1 });
   const t = store.insertTry({ runId: run.id, workflowId: WF, exampleId: ex.id, use: 'draft', fp: 'b', exampleFp: ex.fingerprint, tryNo: 1 });
   store.updateTry(t.id, { status: 'running', pipelineId: 'abcd1234' });
-  // The try's run, as the boot reconcile leaves it: interrupted, with a resume point and what it spent so far.
   getDb().prepare(`INSERT INTO pipelines (id, project_key, status, is_test, resume_point, total_cost_usd)
     VALUES ('abcd1234', 'no-project-00000000', 'interrupted', 1, '{"version":2}', 0.75)`).run();
   assert.throws(() => store.deleteExample(WF, ex.id), { code: 'BUSY' });
@@ -142,13 +140,12 @@ test('round 8: boot maintenance settles only dead tries: a live owner\'s try sur
   const old = new Date(Date.now() - 2 * 60 * 60_000).toISOString();
   const ins = getDb().prepare(`INSERT INTO pipelines (id, project_key, status, is_test, owner_pid, owner_host, heartbeat_at, started_at, updated_at)
     VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)`);
-  ins.run('b8000001', key, 'running', process.pid, hostname(), now, now, now);   // server A drives this try right now
-  ins.run('b8000002', 'proj-87654321', 'starting', null, null, null, old, old);   // a crash left it, ownerless, two hours ago
-  ins.run('b8000003', 'proj-87654322', 'created', null, null, null, now, now);    // ownerless but fresh: the reconcile's grace
+  ins.run('b8000001', key, 'running', process.pid, hostname(), now, now, now);
+  ins.run('b8000002', 'proj-87654321', 'starting', null, null, null, old, old);
+  ins.run('b8000003', 'proj-87654322', 'created', null, null, null, now, now);
   const runRoot = join(worcaHome(), 'runs', 'b8000001');
   mkdirSync(join(runRoot, 'repos', key), { recursive: true });
   writeFileSync(join(runRoot, 'repos', key, 'f'), 'x');
-  // Server B boots: the same order as bootMaintenance.
   reconcileStaleRunning({ liveIds: [] });
   store.recoverInterruptedTestRuns();
   await sweepRunRoots({ worcaHome: worcaHome(), ...runRootSweepLookups(), log: () => {} });
@@ -168,4 +165,16 @@ test('U-T9 (F16): a note-only, name-only or tries-only edit each keep the finger
   const noted = store.updateExample(WF, ex.id, { note: 'Kept with the example' });
   assert.equal(noted.note, 'Kept with the example');
   assert.equal(store.readExample(WF, ex.id).note, 'Kept with the example');
+});
+
+test('the examples of a deleted workflow and their files are there again when it is saved under the same id', async () => {
+  const { writeGraphWorkflow, deleteWorkflow } = await import('../src/core/workflows.mjs');
+  const save = () => writeGraphWorkflow({ id: WF, name: 'Brief', domain: 'product', wires: [], nodes: [{ id: 'n_task', kind: 'task', x: 0, y: 0, config: {} }] });
+  await save();
+  const ex = store.createExample(WF, input());
+  store.putExampleFile(WF, ex.id, { name: 'brief.md', data: Buffer.from('# Brief') });
+  assert.equal(await deleteWorkflow(WF), true);
+  await save();
+  assert.deepEqual(store.listExamples(WF).map((e) => e.name), ['Bulk invoice export']);
+  assert.deepEqual(store.readExampleFiles(ex.id).map((f) => f.name), ['brief.md']);
 });

@@ -1,18 +1,7 @@
-// ui/public/mcp-run-picker.mjs
-// New Pipeline › Advanced › Sets (MCP registry design §6.2, D16; skills registry design §4.5, §6
-// board 7): the registry copies and the set skills a run on the selected target gets, from POST
-// /api/mcp/preview, grouped by set and opted out per membership ('<setId>|<serverId>',
-// '<setId>|<skillId>'). A skipped membership is a disabled row with its reason, never a checkbox,
-// and never counted. Pure DOM; app.js owns the fetch and the opt-out state.
-
 const keyOf = (m) => `${m.setId}|${m.serverId}`;
 const skillKeyOf = (s) => `${s.setId}|${s.id}`;
-const CHOICES = new Set(['off', 'needs-consent', 'opted-out', 'chat-off']);   // §5.7: the other skips read as problems
+const CHOICES = new Set(['off', 'needs-consent', 'opted-out', 'chat-off']);
 
-/** How a skipped membership reads in every MCP preview (this picker and Ask's, §5.7): its name — a
- *  `missing-server` skip has no copy name (its server left the catalog), so its id stands in — its reason,
- *  and whether it is a problem rather than a choice. A never-consented Team server reads "off — turn it
- *  on in the team checklist" (Appendix B 4). */
 export function mcpSkipView(s) {
   return {
     name: s.copy ?? s.serverId,
@@ -21,12 +10,6 @@ export function mcpSkipView(s) {
   };
 }
 
-/**
- * Run detail › Overview (skills registry §6 board 9): the set skills a run got, from its `skillMount`
- * record (the run page: state frames; History: run.json) — the names agents call, the skipped ones with
- * their reasons, a blocked layer's line, and that personal Claude Code skills load too (F4). null
- * without a record. Styled as the Overview's memory card (no new styles).
- */
 export function renderRunSkills(mount, { doc = globalThis.document } = {}) {
   if (!mount || typeof mount !== 'object') return null;
   const plugins = Array.isArray(mount.plugins) ? mount.plugins : [];
@@ -41,28 +24,23 @@ export function renderRunSkills(mount, { doc = globalThis.document } = {}) {
     root.append(d);
   };
   line('hd-ov-label', 'SKILLS FROM SETS');
-  // Another engine records the names its `.agents/skills` mount gave them (`rel`, `names`); Claude's are `<plugin>:<skill>`.
   const names = Array.isArray(mount.names) ? mount.names
     : plugins.flatMap((p) => (Array.isArray(p.skills) ? p.skills : []).map((s) => `${p.pluginName}:${s}`));
   if (blocked) line('hint hd-ov-skills-blocked', `skills from sets not loaded: ${mount.layer.text || blocked}`);
   else if (names.length) line('mono hd-ov-skills-names', names.join(', '));
   if (skipped.length) line('hint hd-ov-skills-skipped', `skipped: ${skipped.map((s) => `${s.qualifiedName ?? s.name} (${s.setName}: ${s.why || s.reason})`).join(', ')}`);
   const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-  // A run on another engine with no `.agents/skills` mount gets no skill from a folder at all: no note.
   if (blocked !== 'engine-no-skill-mount') line('hint', blocked ? 'Your personal Claude Code skills still load.'
     : mount.rel ? `${plural(names.length, 'set skill')} in ${mount.rel} · plus your project and personal skills`
     : `${plural(names.length, 'set skill')} in ${plural(plugins.length, 'plugin')} · plus your personal Claude Code skills`);
   return root;
 }
 
-/** A startable copy's note — §4.4 provisional name, §5.6 withheld tools (it starts either way); '' when none. */
 export function mcpCopyNote(preview, c) {
   const tools = (preview.skippedTools || []).filter((t) => t.name === c.name).map((t) => t.reason);
   return [c.provisional && 'name provisional', ...tools].filter(Boolean).join(' · ');
 }
 
-/** A skipped set skill's row: the name agents would call (`qualifiedName`, else `<plugin>:<name>`), its reason (a
- *  never-consented Team skill reads "off — …"), and whether it is a problem rather than a choice (§4.2 skip reasons). */
 export function skillSkipView(s) {
   return {
     name: s.qualifiedName ?? (s.pluginName ? `${s.pluginName}:${s.name}` : s.name),
@@ -71,8 +49,6 @@ export function skillSkipView(s) {
   };
 }
 
-/** "N of M servers · K of L skills": M / L = memberships that would start, N / K = those not opted out
- *  (K = 0 while the layer is blocked). Without a startable set skill: "N of M MCP servers", as before. */
 export function mcpRunsLabel(preview, optOut) {
   const off = new Set(optOut);
   const m = preview.copies.length;
@@ -84,10 +60,6 @@ export function mcpRunsLabel(preview, optOut) {
   return `${n} of ${m} server${m === 1 ? '' : 's'} · ${k} of ${l} skill${l === 1 ? '' : 's'}`;
 }
 
-/**
- * The popover body. `onToggle(keys, on)` gets the membership keys a click switched on or off.
- * `projectName(key)` (workspace targets) names the member projects that bring each set.
- */
 export function renderMcpRunsPop(preview, optOut, { doc = globalThis.document, projectName = null, onToggle }) {
   const off = new Set(optOut);
   const root = doc.createElement('div');
@@ -96,8 +68,6 @@ export function renderMcpRunsPop(preview, optOut, { doc = globalThis.document, p
     const input = doc.createElement('input');
     input.type = 'checkbox';
     input.checked = checked;
-    // app.js puts the focus back on this box after a re-render, found by keys and kind: a set with
-    // one startable membership has a set box and a row box with the same keys.
     input.dataset.keys = keys.join(' ');
     input.dataset.kind = kind;
     input.addEventListener('change', () => onToggle(keys, input.checked));
@@ -118,8 +88,6 @@ export function renderMcpRunsPop(preview, optOut, { doc = globalThis.document, p
     }
     root.append(r);
   };
-  // Skills registry §4.1: a blocked layer (managed settings, or a claude without --plugin-dir) loads no
-  // set skill on this machine — one muted line, no skill rows.
   const blocked = preview.skills?.layer?.blocked || null;
   if (blocked) {
     const line = doc.createElement('div');
@@ -149,7 +117,6 @@ export function renderMcpRunsPop(preview, optOut, { doc = globalThis.document, p
       const v = mcpSkipView(s);
       row(v.name, null, v.why, ` is-skipped${v.problem ? ' is-problem' : ''}`);
     }
-    // On another engine the name its `.agents/skills` would give it (`agentName`), else the one Claude's agents call.
     for (const s of skills) row(s.agentName || s.qualifiedName, box(!off.has(skillKeyOf(s)), [skillKeyOf(s)], 'row'), '', ' is-skill');
     for (const s of skippedSkills) {
       const v = skillSkipView(s);

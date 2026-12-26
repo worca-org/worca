@@ -1,7 +1,3 @@
-// test/ui-topnav-shell.test.mjs — the top bar (#topnav) over the pages: the shell around it, its
-// box, and what app.js paints into it, driven through the REAL app.js against the REAL index.html.
-// jsdom has no layout, so sizes are pinned in the stylesheet; boot() installs a width-driven
-// matchMedia stub BEFORE app.js loads (the same one as test/ui-mobile-nav.test.mjs).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -12,8 +8,8 @@ import { checkRows } from './helpers/rows.mjs';
 import { assertRunIcon } from './helpers/run-icon.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { ruleBody as ruleBodyIn } from './helpers/css-rules.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const __dir = dirname(fileURLToPath(import.meta.url));
@@ -26,14 +22,8 @@ const DAY = 24 * 60 * 60 * 1000;
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 6) => { for (let i = 0; i < n; i++) await tick(); };
 
-/** The body of the FIRST rule written exactly as `selector {…}` (house rule: no comment inside a rule body). */
-function ruleBody(selector) {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const m = css.match(new RegExp('(?:^|[\\s,}])' + escaped + '\\s*\\{([^}]*)\\}'));
-  return m ? m[1].replace(/\s+/g, ' ') : null;
-}
+const ruleBody = (selector) => ruleBodyIn(css, selector, { collapse: true });
 
-/** Only max-width / min-width queries can match; colour-scheme and reduced-motion stay false. */
 function mediaStub(width) {
   let w = width;
   const lists = [];
@@ -62,12 +52,11 @@ function mediaStub(width) {
   return { matchMedia, resize };
 }
 
-/** `hash` is the address the page loads on (a cold deep link); `resize(px)` crosses the tiers. */
 async function boot({ width = 1280, seed = {}, hash = '' } = {}) {
   const dom = trackDom(new JSDOM(html, { url: `http://localhost:4317/${hash ? `#${hash}` : ''}` }));
   const { window } = dom;
   window.Element.prototype.scrollIntoView = function () {};
-  window.__budgetTickMs = DAY;   // the budget ticker must not repaint a later test's DOM
+  window.__budgetTickMs = DAY;
   const media = mediaStub(width);
   window.matchMedia = media.matchMedia;
   let lastWs = null;
@@ -100,7 +89,6 @@ async function boot({ width = 1280, seed = {}, hash = '' } = {}) {
   const $ = (s) => window.document.querySelector(s);
   const click = (s) => (typeof s === 'string' ? $(s) : s)
     .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-  // The assignment routes through app.js's one hashchange listener (jsdom delivers it on a timer).
   const go = async (hash) => { window.location.hash = hash; await settle(); };
   return { window, $, click, recv, go, resize: media.resize };
 }
@@ -110,8 +98,6 @@ const live = (runId, extra = {}) => ({
   startedAt: '10:00:00', pendingQuestion: null, ...extra,
 });
 
-// ---- the shell ----
-
 test('the shell: .app holds the sidebar and .main-col; .main-col stacks #topnav over main.main', () => {
   const doc = new JSDOM(html).window.document;
   const col = doc.querySelector('.app > .main-col');
@@ -119,7 +105,6 @@ test('the shell: .app holds the sidebar and .main-col; .main-col stacks #topnav 
   assert.ok(col.previousElementSibling.matches('aside.sidebar#side-rail'), 'right after the sidebar');
   assert.deepEqual([...col.children].map((n) => `${n.tagName.toLowerCase()}.${n.className}`), ['header.topnav', 'div.main-row'],
     'the top bar, then the row');
-  // Ask worca beside the page: the row holds the one scroll container and the side column beside it.
   assert.deepEqual([...col.querySelector(':scope > .main-row').children].map((n) => `${n.tagName.toLowerCase()}.${n.className}`), ['main.main', 'aside.ask-side']);
   assert.equal(col.firstElementChild.id, 'topnav');
   assert.deepEqual([...doc.querySelector('#topnav').children].map((n) => n.className), ['topnav-l', 'topnav-c', 'topnav-r']);
@@ -140,9 +125,6 @@ test('the top bar box: a 48px white grid with a hairline; .main-col is a flex co
     'align-items:center;', 'gap:12px;', 'padding:0 16px 0 12px;', 'background:var(--panel);', 'border-bottom:1px solid var(--line);']) {
     assert.ok(bar.includes(d), `.topnav has ${d}`);
   }
-  // The side slots keep a floor: with 0 minimums the 440px search grew first and Activity + New run spilled left under
-  // the search pill (Chrome hit-tested the search at 820 rail, 1100, 1280 + terminal), and with the right floor alone the
-  // left track fell to 0 and the search covered the collapse toggle (1280 + terminal).
   assert.match(bar, /grid-template-columns:[^;]* minmax\(max-content,1fr\);/, 'the right track never goes below its content');
   assert.match(bar, /grid-template-columns:minmax\(32px,1fr\) /, 'the left track keeps the 32px collapse toggle');
   assert.match(ruleBody('.side-toggle'), /flex:none;/);
@@ -153,13 +135,10 @@ test('the top bar box: a 48px white grid with a hairline; .main-col is a flex co
   for (const body of all.slice(1)) assert.doesNotMatch(body, /height/, 'no tier changes the bar\'s height');
   assert.match(ruleBody('.topnav-title'), /font-size:var\(--fs-body\);font-weight:600;/);
   assert.match(ruleBody('.topnav-title'), /overflow:hidden;text-overflow:ellipsis;/);
-  // One contiguous block right after the .main group (P2 and P3 append after it).
   const at = (s) => css.indexOf(s);
   assert.ok(at('body.view-workspaces .main{') < at('.main-col{') && at('.main-col{') < at('.topbar{'), 'the block follows the .main group');
   assert.equal(ruleBody('.rd-bar,.hd-bar').includes('position:sticky;top:0;'), true, 'the run headers still pin to the top of .main');
 });
-
-// ---- the collapse toggle ----
 
 test('the collapse toggle sits in the bar\'s left slot, before the page name: a static panel icon (line while open, filled block on the rail), no chevron, no mark', () => {
   const doc = new JSDOM(html).window.document;
@@ -172,7 +151,6 @@ test('the collapse toggle sits in the bar\'s left slot, before the page name: a 
   assert.equal(btn.querySelector('svg').getAttribute('stroke-width'), '1.5');
   assert.equal(doc.querySelector('.side-toggle-mark, #side-toggle .chev'), null);
   assert.match(ruleBody('.side-toggle svg'), /width:20px;height:20px;/);
-  // The state lives in CSS off aria-expanded, so the markup never changes.
   assert.equal(ruleBody('.side-toggle .side-toggle-fill,.side-toggle[aria-expanded="false"] .side-toggle-line'), 'display:none;');
   assert.equal(ruleBody('.side-toggle[aria-expanded="false"] .side-toggle-fill'), 'display:inline;');
   for (const sel of ['.sidebar .side-toggle', '.sidebar.collapsed .side-toggle', '.brand .side-toggle-mark']) {
@@ -229,8 +207,6 @@ test('resizing across 1080px and 760px: the tiers never touch the stored prefere
   } })));
 });
 
-// ---- New run ----
-
 test('New run: no button in the top bar; the slot follows View in the Runs page head (only How it works after it), and app.js fills it with the library Button', () => {
   const doc = new JSDOM(html).window.document;
   assert.equal(doc.getElementById('topnav-new'), null, 'the top bar has no New run');
@@ -271,8 +247,6 @@ test('the sidebar has no New run row: 13 pages, Chat first; New run is the Runs 
   assert.equal(doc.querySelectorAll('.nav button[data-nav]').length, 13);
   assert.equal(doc.querySelector('.nav').firstElementChild.dataset.nav, 'chat');
 });
-
-// ---- phones (<=760px) ----
 
 test('phones: no #mbar; the hamburger (with its needs-you dot) is the top bar\'s first control', () => {
   const doc = new JSDOM(html).window.document;
@@ -316,8 +290,6 @@ test('phones: widening past 760px with the drawer open puts it away, and the top
   } })));
 });
 
-// ---- the page name ----
-
 test('the pages carry no title of their own: the top bar\'s h1 is the page name; only entity names (a run, a project, a workspace) stay h1', () => {
   const doc = new JSDOM(html).window.document;
   const roots = [doc, ...[...doc.querySelectorAll('template')].map((t) => t.content)];
@@ -326,7 +298,6 @@ test('the pages carry no title of their own: the top bar\'s h1 is the page name;
     'a page h1 is left (a .topbar or .runs-head title)');
   assert.equal(doc.querySelectorAll('.topbar h1, .runs-head h1').length, 0);
   for (const bar of doc.querySelectorAll('.topbar')) {
-    // A row that holds only the page's How it works slot is not empty: how-it-works.mjs puts the ? in it (Settings › Tags, Presets, Automations).
     assert.ok(bar.textContent.trim() || bar.querySelector('button, a, select, [data-howto-slot]'), `an empty .topbar is left in ${bar.closest('[data-view]')?.dataset.view}`);
   }
   assert.equal(doc.querySelector('[data-view="workflows"] .topbar'), null, 'the Workflows view has no title-only bar');
@@ -355,7 +326,7 @@ test('#topnav-title names the open page on every route', async () => {
 
 test('a cold deep link to a run reads "Runs" at once, before the runs or History have loaded', async () => {
   await checkRows(['running/r9', 'running/r9/details/logs', 'history/proj-00000001/p9'].map((hash) => ({ name: `#${hash}`, run: async () => {
-    const { $ } = await boot({ hash });   // no hello: the server has told the page about no run yet
+    const { $ } = await boot({ hash });
     assert.equal($('#topnav-title').textContent, 'Runs');
   } })));
 });

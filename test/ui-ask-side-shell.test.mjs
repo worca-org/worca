@@ -1,5 +1,3 @@
-// test/ui-ask-side-shell.test.mjs — Ask worca beside the page on the REAL app.js and index.html (chat-panel-boot): the
-// page context keys and chips (Task 3), then the header button, the side column and the entry points (Task 8).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bootChat, ok, click, hello, liveRun, KEY, ROW, DETAIL } from './helpers/chat-panel-boot.mjs';
@@ -10,7 +8,6 @@ const arms = (href) => {
   const path = href.split('?')[0];
   if (path.endsWith('/api/projects')) return ok({ projects: [PROJECT] });
   if (path.endsWith('/api/workspaces')) return ok({ workspaces: [WORKSPACE] });
-  // The workspace page's own reads (Team metrics and Team policy rows), empty.
   if (path.endsWith('/api/team-metrics/scopes')) return ok({ projects: [], workspaces: [] });
   if (path.endsWith('/api/policy/scopes')) return ok({ projects: [], workspaces: [], scopes: { projects: [], workspaces: [] }, homes: [], requirements: [], blockedPlugins: [], anyEnabled: false });
   return null;
@@ -36,7 +33,6 @@ test('a project page names its project on screen, a workspace page its workspace
   assert.equal(chat.getPageScope(), null);
 });
 
-// ---- Task 8: the header button, the side column and the entry points on the real app ----------------------------
 const OPEN_KEY = 'worca-cc.askSide.open';
 const sideArms = (href, opts, box) => {
   const path = href.split('?')[0];
@@ -124,7 +120,7 @@ test('Hide chat and Open in Chat: the column closes; Open in Chat takes the chat
   e = els(ctx);
   assert.equal(e.aside.hidden, false);
   click(ctx, e.page.querySelector('[data-ask-side-hide]'));
-  await new Promise((r) => setTimeout(r, 360));             // the 320ms slide out
+  await new Promise((r) => setTimeout(r, 360));
   assert.equal(els(ctx).aside.hidden, true);
   assert.equal(ctx.window.localStorage.getItem(OPEN_KEY), '0');
 });
@@ -253,7 +249,6 @@ test('an Escape typed in the side column never steps the page back', async () =>
   ta.dispatchEvent(new ctx.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   await ctx.settle(4);
   assert.equal(ctx.window.location.hash, at, 'still on the run\'s Details');
-  // One level: from the page itself Escape steps back to the list, in the slide layout only.
   ctx.window.document.getElementById('runs-shell').dataset.layout = 'slide';
   ctx.window.document.querySelector('#hist-detail .hd').dispatchEvent(new ctx.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   await ctx.settle(4);
@@ -273,13 +268,12 @@ test('a Diff file picked on the page (no hashchange) shows as a File chip in the
   file.className = 'hd-diff-file active';
   file.dataset.path = 'src/a.js';
   sec.appendChild(file);
-  click(ctx, file);                                          // the page's own click marks the file; the column follows
+  click(ctx, file);
   await ctx.settle(2);
   assert.deepEqual(chips(), ['run', 'file']);
 });
 
 test('a project page deep link with the column open names the project once the projects load', async () => {
-  // The projects land after everything else that repaints the chips (the route, the run store's first frames).
   const held = [];
   const late = (href, opts, box) => (href.split('?')[0].endsWith('/api/projects')
     ? new Promise((r) => held.push(() => r(ok({ projects: [PROJECT] })))) : sideArms(href, opts, box));
@@ -350,7 +344,6 @@ test('Open in Chat from an empty column chat keeps that chat and its draft, even
   await ctx.settle(4);
   const page = els(ctx).page;
   page.querySelector('textarea.ask-input').value = 'my draft';
-  // A PR fix run's card lands in another chat while the column shows a new one (ui/server.mjs askPrFixRun): unread.
   ctx.dispatch({ type: 'ask-message', unread: true, threadId: 'ask_0000000b', message: { id: 'askm_0000000b', threadId: 'ask_0000000b', role: 'system', text: '', blocks: [], createdAt: 't' } });
   await ctx.settle(4);
   assert.equal(doc.getElementById('nav-chat-unread').hidden, false, 'precondition: another chat is unread');
@@ -363,7 +356,6 @@ test('Open in Chat from an empty column chat keeps that chat and its draft, even
   assert.equal(page.querySelector('textarea.ask-input').value, 'my draft');
 });
 
-// ---- the guards a revert must turn red (each one a scenario a person hits) --------------------------------------
 const TID = 'ask_00000001';
 const SNAP = {
   thread: { id: TID, title: 'Deck chat', createdAt: 't', updatedAt: 't', model: null, effort: null, sessionId: null, context: null, totals: {} },
@@ -446,7 +438,6 @@ test('an Escape typed in the column leaves an open run page and an open project 
   escape(ctx, ta);
   await ctx.settle(4);
   assert.equal(ctx.window.location.hash, runAt, 'the run page stays on its Details');
-  // One level: from the page itself Escape steps back to the list, in the slide layout only.
   ctx.window.document.getElementById('runs-shell').dataset.layout = 'slide';
   escape(ctx, ctx.window.document.body);
   await ctx.settle(4);
@@ -498,7 +489,7 @@ test('a saved run whose History row changes under the page: the Run chip and the
   assert.deepEqual(chipsOf(ctx), [`run:${ROW.title}`]);
   assert.equal(first(), 'What did it change?');
   ctx.box.rows = [{ ...ROW, title: 'Renamed run', status: 'error' }];
-  ctx.wsBox.ws.dispatch('close', {});                       // the socket drops and comes back: History reloads
+  ctx.wsBox.ws.dispatch('close', {});
   ctx.dispatch({ type: 'hello', runs: [] });
   await ctx.settle(10);
   assert.deepEqual(chipsOf(ctx), ['run:Renamed run'], 'the chip names the new row');
@@ -523,7 +514,6 @@ test('a reload on a live run page with the column open: the run lands after the 
 
 test('a live run Diff with the column open: its first file, opened with no click, is a File chip', async () => {
   const liveDiff = { results: { summary: { filesNew: 1, filesChanged: 0, linesAdded: 1, linesRemoved: 0 }, newFiles: [{ path: 'src/limiter.js', status: 'A', added: 1, removed: 0 }], changedFiles: [] }, patch: '', untrackedCapped: false };
-  // The worktree diff lands after the route has painted the chips (a real fetch takes its time).
   const late = () => new Promise((r) => setTimeout(() => r(ok(liveDiff)), 60));
   const arms = (href, opts, box) => (href.split('?')[0].endsWith('/api/runs/r1/live-diff') ? late() : sideArms(href, opts, box));
   const ctx = await bootChat({ arms, local: { [OPEN_KEY]: '1' } });
@@ -565,7 +555,7 @@ test('the terminal: closing it gives the menu back, and dragging its width re-as
   toggleTerm();
   await ctx.settle(4);
   assert.equal(collapsed(), true, 'open: under 640');
-  doc.body.style.setProperty('--term-w', '120px');          // the pane's own grip writes --term-w on the body
+  doc.body.style.setProperty('--term-w', '120px');
   await ctx.settle(2);
   assert.equal(collapsed(), false, '1440 - 224 - 440 - 120 = 656: room again');
   doc.body.style.setProperty('--term-w', '460px');
@@ -631,7 +621,6 @@ test('Open in Chat of a column chat with no row yet, after a boot on another pag
   assert.equal(page.querySelector('textarea.ask-input').value, 'my draft');
 });
 
-// ---- v4: the guards a cycle-3 audit found untested or missing ---------------------------------------------------
 const sideOf = (ctx) => ctx.window.__np.chat.askSide;
 
 test('openChat from an artifact popup on a column page closes the popup, as the route to Chat did; the quote lands in the column', async () => {
@@ -644,7 +633,7 @@ test('openChat from an artifact popup on a column page closes the popup, as the 
   chat.deps.openArtifact({ runId: 'r1', pipelineId: 'p1' }, { path: 'plans/plan.md', kind: 'plan' });
   await ctx.settle(4);
   assert.ok(doc.querySelector('.viewer-modal.apv'), 'precondition: the popup is open');
-  chat.openChat({ quote: { text: 'the span' } });                   // Pinpoint's "to the chat" (pinpointDraft)
+  chat.openChat({ quote: { text: 'the span' } });
   await ctx.settle(4);
   const e = els(ctx);
   assert.equal(doc.querySelector('.viewer-modal.apv'), null, 'the popup closed');
@@ -653,7 +642,6 @@ test('openChat from an artifact popup on a column page closes the popup, as the 
   assert.equal(doc.activeElement, e.page.querySelector('textarea.ask-input'), 'and the composer has the focus');
 });
 
-/** A new chat in the column, hidden; then a PR fix run's card lands in chat TID (unread): the dot lights. */
 async function unreadElsewhere(ctx) {
   await nav(ctx, 'runs');
   click(ctx, els(ctx).btn);
@@ -692,7 +680,7 @@ test('where the column covers the page, a run card or a page link in the chat st
   await nav(ctx, 'runs');
   click(ctx, els(ctx).btn);
   await ctx.settle(4);
-  chat.deps.openRun({ runId: 'r1', pipelineId: 'p1' });              // a run card in the column (L9)
+  chat.deps.openRun({ runId: 'r1', pipelineId: 'p1' });
   ctx.window.dispatchEvent(new ctx.window.Event('hashchange'));
   await new Promise((r) => setTimeout(r, 360));
   await ctx.settle(4);
@@ -715,7 +703,7 @@ test('where the column covers the page, a run card or a page link in the chat st
   }
   const own = e.doc.createElement('a');
   own.href = '#projects';
-  own.addEventListener('click', (ev) => ev.preventDefault());       // a link the chat handles itself
+  own.addEventListener('click', (ev) => ev.preventDefault());
   e.page.querySelector('.ask-transcript').appendChild(own);
   own.click();
   assert.equal(sideOf(ctx).shown(), true, 'a link the chat handled leaves it be');
@@ -769,7 +757,7 @@ test('openChat with a chat or a quote from Workflows or straight from Chat goes 
   await nav(ctx, 'runs');
   assert.equal(els(ctx).aside.hidden, false, 'precondition: the column is wanted');
   await nav(ctx, 'workflows', 8);
-  chat.openChat({ threadId: TID });                                 // an alert for a chat reply
+  chat.openChat({ threadId: TID });
   ctx.window.dispatchEvent(new ctx.window.Event('hashchange'));
   await ctx.settle(8);
   let e = els(ctx);
@@ -777,7 +765,7 @@ test('openChat with a chat or a quote from Workflows or straight from Chat goes 
   assert.equal(e.page.parentElement, e.section);
   assert.equal(e.aside.hidden, true);
   await nav(ctx, 'workflows', 8);
-  chat.openChat({ quote: { text: 'the span' }, text: 'why?' });       // Pinpoint on Workflows
+  chat.openChat({ quote: { text: 'the span' }, text: 'why?' });
   ctx.window.dispatchEvent(new ctx.window.Event('hashchange'));
   await ctx.settle(8);
   e = els(ctx);
@@ -785,7 +773,7 @@ test('openChat with a chat or a quote from Workflows or straight from Chat goes 
   assert.equal(e.aside.hidden, true);
   assert.match(e.page.querySelector('.ask-chips').textContent, /the span/);
   await nav(ctx, 'runs');
-  await nav(ctx, 'chat', 8);                                          // straight from a column page to Chat
+  await nav(ctx, 'chat', 8);
   chat.openChat({ threadId: TID, quote: { text: 'second' } });
   await ctx.settle(8);
   e = els(ctx);
@@ -804,7 +792,6 @@ test("leaving the project page's chip out takes the project out of a new column 
   assert.equal(scopeOf(ctx), 'Chat scope: No project', 'what the chip said: this project is left out');
 });
 
-// ---- v5 (cycle 4): the other pages the chat opens itself, and the dot after a route brings the column back --------
 const CTX_TID = 'ask_00000002';
 const NP_CARD = { target: 'project', projectKey: 'worca-cc-551183d0', projectName: 'worca-cc', projectDir: '/tmp/p', workspaceId: null, workspaceName: null, members: null,
   workflowId: 'wf_default', workflowName: 'Default', guardrailsId: 'normal', brief: 'Fix the login bug', title: 'Fix login', sourceBranch: '', featureBranch: 'worca/fix-login', sourceBranchByKey: null, note: '', attachments: [] };
@@ -854,7 +841,7 @@ test('news that lands while the column is away keeps the dot when a route brings
   await nav(ctx, 'runs');
   click(ctx, els(ctx).btn);
   await ctx.settle(4);
-  await nav(ctx, 'workflows', 8);                                   // no column there
+  await nav(ctx, 'workflows', 8);
   ctx.dispatch({ type: 'ask-message', unread: true, threadId: TID, message: { id: 'askm_0000000b', threadId: TID, role: 'system', text: '', blocks: [], createdAt: 't' } });
   await ctx.settle(4);
   const dot = () => els(ctx).doc.getElementById('topnav-ask-dot');
@@ -865,7 +852,7 @@ test('news that lands while the column is away keeps the dot when a route brings
   assert.equal(els(ctx).page.querySelector('[data-ask-side-thread]').textContent, 'New chat', 'on the chat it showed');
   assert.equal(dot().hidden, false, 'that chat is not the news: the dot stays');
   assert.equal(row().hidden, false, 'and so does the Chat row\'s');
-  click(ctx, els(ctx).btn);                                         // the button hides a shown column
+  click(ctx, els(ctx).btn);
   await new Promise((r) => setTimeout(r, 360));
   click(ctx, els(ctx).btn);
   await ctx.settle(8);
@@ -873,7 +860,6 @@ test('news that lands while the column is away keeps the dot when a route brings
   assert.equal(dot().hidden, true);
 });
 
-// ---- v6 (cycle 5): a keyboard topic row, an entry point naming a chat, Open History in Chat below 1100px ----------------
 test('where the column covers the page, a topic row chosen by keyboard hands the focus to the header button, never <body>', async () => {
   const ctx = await bootChat({ arms: ctxArms, innerWidth: 1000 });
   await nav(ctx, 'runs');
@@ -897,7 +883,7 @@ const bothArms = (href, opts, box) => (href.split('?')[0].endsWith(`/api/ask/thr
 test('openChat naming a chat on a hidden column opens that chat at once: the dot for the chat it last showed stays lit', async () => {
   const ctx = await bootChat({ arms: bothArms });
   await nav(ctx, 'runs');
-  ctx.window.__np.chat.openChat({ threadId: TID });                 // the column on Deck chat
+  ctx.window.__np.chat.openChat({ threadId: TID });
   await ctx.settle(8);
   click(ctx, els(ctx).page.querySelector('[data-ask-side-hide]'));
   await new Promise((r) => setTimeout(r, 360));
@@ -907,13 +893,13 @@ test('openChat naming a chat on a hidden column opens that chat at once: the dot
   assert.equal(dot().hidden, false, 'precondition: news in the chat the column showed');
   const gets = () => ctx.calls.filter((c) => c.url.split('?')[0].endsWith(`/api/ask/threads/${TID}`)).length;
   const before = gets();
-  ctx.window.__np.chat.openChat({ threadId: CTX_TID });             // a desktop notification for another chat
+  ctx.window.__np.chat.openChat({ threadId: CTX_TID });
   await ctx.settle(8);
   assert.equal(els(ctx).page.querySelector('[data-ask-side-thread]').textContent, 'Topics chat');
   assert.equal(gets(), before, 'the stored chat is not loaded on the way');
   assert.equal(dot().hidden, false, 'Deck chat never showed: its dot stays');
   assert.equal(els(ctx).btn.getAttribute('aria-label'), 'Ask worca, new reply');
-  ctx.window.__np.chat.openChat({ threadId: TID });                 // the column already open: openChat switches to the chat it names
+  ctx.window.__np.chat.openChat({ threadId: TID });
   await ctx.settle(8);
   assert.equal(els(ctx).page.querySelector('[data-ask-side-thread]').textContent, 'Deck chat');
   assert.equal(dot().hidden, true, 'and its news is on screen now');
@@ -936,20 +922,19 @@ test('Open History in Chat below 1100px: the History overlay takes the focus, ne
   assert.equal(ctx.window.document.activeElement, page.querySelector('#chat-history'));
 });
 
-// ---- v7 (cycle 6): an entry point names a chat once; a keyboard topic row beside the page ------------------------------
 test('openChat naming a chat on a column that is already open leaves nothing behind: a later route brings back the chat the person moved to', async () => {
   const ctx = await bootChat({ arms: bothArms });
   await nav(ctx, 'runs');
-  click(ctx, els(ctx).btn);                                         // the column, a new chat
+  click(ctx, els(ctx).btn);
   await ctx.settle(4);
-  ctx.window.__np.chat.openChat({ threadId: CTX_TID });             // already open: show() has nothing to reveal
+  ctx.window.__np.chat.openChat({ threadId: CTX_TID });
   await ctx.settle(8);
   assert.equal(els(ctx).page.querySelector('[data-ask-side-thread]').textContent, 'Topics chat');
-  click(ctx, els(ctx).page.querySelector('[data-ask-side-new]'));   // the person starts a new chat
+  click(ctx, els(ctx).page.querySelector('[data-ask-side-new]'));
   await ctx.settle(4);
   assert.equal(els(ctx).page.querySelector('[data-ask-side-thread]').textContent, 'New chat');
-  await nav(ctx, 'workflows', 8);                                   // no column there
-  await nav(ctx, 'schedules', 8);                                   // the route brings it back
+  await nav(ctx, 'workflows', 8);
+  await nav(ctx, 'schedules', 8);
   assert.equal(els(ctx).aside.hidden, false);
   assert.equal(els(ctx).page.querySelector('[data-ask-side-thread]').textContent, 'New chat', 'the chat it showed, not the one the entry point named earlier');
 });
@@ -971,13 +956,10 @@ test('beside the page (> 1080px), a topic row chosen by keyboard keeps the colum
   assert.equal(e.doc.activeElement, e.page.querySelector('textarea.ask-input'));
 });
 
-// ---- the merge with the Chats column (#948): its menus open in <body>, outside #ask-side (merge review cycle 1) ------
-// Dated now: a chat over 30 days old lands in the Older section, which starts folded, and its row would not be there.
 const NOW_ISO = new Date().toISOString();
 const LISTED = { ...SNAP.thread, createdAt: NOW_ISO, updatedAt: NOW_ISO };
 const listArms = (href, opts, box) => (href.split('?')[0].endsWith('/api/ask/threads')
   ? ok({ threads: [LISTED], total: 1, counts: { all: 1, needs: 0, archived: 0 } }) : threadArms(href, opts, box));
-/** Opens a chat row's ⋯ menu from the column's chats menu; answers the menu (it sits in <body>, not in the column). */
 const openRowMenu = async (ctx) => {
   const e = els(ctx);
   if (e.aside.hidden) { click(ctx, e.btn); await ctx.settle(4); }

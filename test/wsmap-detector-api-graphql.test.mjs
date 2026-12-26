@@ -88,6 +88,10 @@ test('api-graphql (web member): operations, `type` field, braces in defaults, mi
   ]);
 });
 
+test('api-graphql: a fragment whose brace opens on the next line is no operation', () => {
+  assert.deepEqual(detector.detect({ rel: 'q.graphql', text: 'fragment F on User\n{\n  id\n  name\n}\n' }, {}).facts, []);
+});
+
 test('api-graphql code templates: gql`…` and graphql(`…`) operations consume; typeDefs SDL provides; Python gql("""…""")', async () => {
   const web = await runDetector(detector, member('web'), ws.members);
   assert.deepEqual(web.facts.filter((f) => f.file === 'src/api.ts').map((f) => [f.key, f.line]), [['Query.invoices', 4], ['Mutation.payInvoice', 7]]);

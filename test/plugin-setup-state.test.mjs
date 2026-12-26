@@ -1,4 +1,3 @@
-// test/plugin-setup-state.test.mjs — "Needs setup" (CONTRACT §1.1 `setup`, S3 G11): which required fields are still empty.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -117,7 +116,7 @@ test('vault on: a vaulted required secret the vault cannot read right now is not
     await fakeVault(dir).vaultOn(async () => {
       const m = man({ taskSources: [SRC({ configSchema: [{ key: 'token', secret: true, required: true }] })] });
       await writePluginConfig('locked-plugin', m.taskSources[0].configSchema, { token: 'tok-locked-0001' });
-      clearSettingsVaultReader();   // the vault key is gone from this process (a locked store): the reference reads as unset
+      clearSettingsVaultReader();
       assert.equal(readPluginConfig('locked-plugin', m.taskSources[0].configSchema).token, null);
       assert.deepEqual(pluginSetupState('locked-plugin', m, { broker: false }), OK);
     });

@@ -1,5 +1,3 @@
-// test/demo-video-tooling.test.mjs — the demo-video tool's pure pieces: args, ports, ready line + sandbox env,
-// ffconcat/ffmpeg args, key pacing, scenario coverage of the script's prompts, the sample app's self-containment.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -39,6 +37,11 @@ test('host env is sandboxed: one home, mock + scenario on, agent/remote vars gon
   assert.equal(env.WORCA_HOST_PID, undefined); assert.equal(env.WORCA_ALLOWED_HOSTS, undefined); assert.equal(env.PATH, '/bin');
   assert.deepEqual(parseReadyLine(`${READY_PREFIX}{"port":1}`), { port: 1 });
   assert.equal(parseReadyLine('[worca-ui] listening'), null);
+});
+
+test('the demo host does not inherit where the git and Claude settings of the person are', () => {
+  const env = hostEnv({ CLAUDE_CONFIG_DIR: '/me/claude', XDG_CONFIG_HOME: '/me/config', GIT_CONFIG_GLOBAL: '/me/gitconfig', WORCA_AGENT_HOME: '/me/agent', PATH: '/bin' }, { home: '/tmp/h', port: 5000, scenario: '/s.json' });
+  assert.deepEqual(Object.keys(env).filter((k) => String(env[k]).startsWith('/me')), []);
 });
 
 test('ffconcat keeps real frame timing; encoder args make an H.264 yuv420p MP4', () => {
@@ -81,7 +84,7 @@ test('every typed prompt has a scripted answer and title (no "[mock]" on camera)
     assert.ok(demoAskReply(p, env)?.answer, `answer for "${p}"`);
     assert.ok(demoAskReply(`Write the title for this task:\n\n${p}`, env)?.title, `title for "${p}"`);
   }
-  assert.match(demoAskReply('Fix the annual price', env).answer, /\$278/);    // the specific entry wins over "fix this"
+  assert.match(demoAskReply('Fix the annual price', env).answer, /\$278/);
 });
 
 test('the scripted "fix this" answer quotes the Team button rule exactly as styles.css has it', () => {

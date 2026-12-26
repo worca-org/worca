@@ -1,17 +1,10 @@
-// test/pr-api.test.mjs
-// Phase 3.7 — the server's POST /api/pr + /api/runs routes read the DB: the
-// pipeline's branch + projectDir come back through rowToState (branch JSON column;
-// projectDir from the project's store_meta path). Fixtures seed pipelines rows via
-// the production writers (seedPipeline -> createPipeline + writeState) + store_meta
-// (writeStoreMeta) instead of state.json/meta.json. The projectKey/id the POST body
-// carries are content-derived/minted (A15(3)) — use the RETURNED key/id (module vars).
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 import { rm, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { app } from '../ui/server.mjs';
+import { app, _testing as server } from '../ui/server.mjs';
 import { setPrAutoFinisher } from '../src/core/pr-auto-finish.mjs';
 import { _testing as gitInfo } from '../src/core/git-info.mjs';
 import { _testing as gitSync } from '../src/core/git-sync.mjs';
@@ -23,7 +16,8 @@ import * as azurePr from '../src/core/pr/azure.mjs';
 import * as bitbucketPr from '../src/core/pr/bitbucket.mjs';
 import { setPrRemotePrefs, readPrRemotePrefs } from '../src/core/config.mjs';
 import { createTicket, markTicketFired } from '../src/core/scheduler.mjs';
-import { seedPipeline } from './helpers/db-seed.mjs';
+import { seedPipeline, seedWorkspacePipeline } from './helpers/db-seed.mjs';
+import { TRY_NEVER_SHIPS_TEXT } from '../src/core/workflow-tests/start.mjs';
 import { createRunGroup, addToGroup } from '../src/core/run-groups.mjs';
 import { persistDiffPatch } from '../src/core/results.mjs';
 import { writeFileSync } from 'node:fs';
@@ -43,9 +37,7 @@ let srv, base, home, prevHome, betaKey, betaId, betaRepo;
 before(async () => {
   home = tmpDir('worca-cc-pr-');
   prevHome = process.env.WORCA_HOME; process.env.WORCA_HOME = home;
-  _resetForTests(); // open the DB under this temp home
-  // Seed via the production writer; createPipeline's ensureMeta writes the store_meta
-  // (path = the repo dir) the PR route reads for projectDir. Pin name to 'Beta'.
+  _resetForTests();
   betaRepo = tmpDir('worca-cc-pr-repo-');
   const seeded = await seedPipeline(betaRepo, { title: 'My feature', status: 'stopped',
     startedAt: '2026-06-01T00:00:00Z',
@@ -70,8 +62,6 @@ after(async () => {
 
 beforeEach(() => { gitInfo.reset(); gitSync.reset(); prDesc.reset(); azurePr._testing.reset(); bitbucketPr._testing.reset(); });
 
-// git-sync's runner (the base-freshness fetch, #527): upstream is a github remote; every argv
-// lands in `seen`; `rev-list --count` answers `moved`.
 function stubSyncRepo(seen, { moved = '0' } = {}) {
   gitSync.setRunner((args) => {
     seen.push(args);
@@ -93,9 +83,6 @@ const REMOTES_V = [
   'upstream\tgit@github.com:up/repo.git (push)',
 ].join('\n') + '\n';
 
-// gh present; git remotes = origin (the fork) + upstream; every argv lands in `seen`.
-// `create` may be a function of the 1-based create count (its stdout, or an Error to fail that create); `delayMs` waits
-// that long before answering gh pr create.
 function stubForkRepo(seen, { create = 'https://github.com/up/repo/pull/7\n', view = 'MERGEABLE\n', remotesOk = true, refs = REFS, delayMs = 0, ahead = null } = {}) {
   let n = 0;
   gitInfo.setRunner((cmd, args) => {
@@ -122,7 +109,6 @@ function stubForkRepo(seen, { create = 'https://github.com/up/repo/pull/7\n', vi
 
 const AZ = 'https://dev.azure.com/acme/Shop/_git/api';
 const AZ_REMOTES_V = `origin\t${AZ} (fetch)\norigin\t${AZ} (push)\n`;
-/** gh present; one Azure origin. `remote -v` lists it, `remote get-url` answers the single URL; argv + env recorded. */
 function stubAzureRepo(seen, { remotesV = AZ_REMOTES_V, getUrl = (name) => (name === 'fork' ? 'https://dev.azure.com/acme/Shop/_git/api-fork' : AZ) } = {}) {
   gitInfo.setRunner((cmd, args, opts = {}) => {
     seen.push({ argv: [cmd, ...args], env: opts.env });
@@ -136,7 +122,6 @@ function stubAzureRepo(seen, { remotesV = AZ_REMOTES_V, getUrl = (name) => (name
   });
 }
 const adoJson = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
-/** Azure REST fake: POST …/pullrequests answers `create`, GET …/pullrequests/31 answers `view`; every call recorded. */
 function stubAdo(calls, { create = () => adoJson(201, { pullRequestId: 31 }),
   view = { pullRequestId: 31, status: 'active', mergeStatus: 'succeeded' } } = {}) {
   azurePr._testing.setFetch(async (url, init = {}) => {
@@ -150,7 +135,6 @@ function stubAdo(calls, { create = () => adoJson(201, { pullRequestId: 31 }),
 }
 const BB = 'https://bitbucket.org/acme/api.git';
 const BB_REMOTES_V = `origin\t${BB} (fetch)\norigin\t${BB} (push)\n`;
-/** gh present; one Bitbucket origin; argv + env recorded. */
 function stubBitbucketRepo(seen, { remotesV = BB_REMOTES_V, getUrl = (name) => (name === 'fork' ? 'https://bitbucket.org/me/api.git' : BB) } = {}) {
   gitInfo.setRunner((cmd, args, opts = {}) => {
     seen.push({ argv: [cmd, ...args], env: opts.env });
@@ -164,8 +148,6 @@ function stubBitbucketRepo(seen, { remotesV = BB_REMOTES_V, getUrl = (name) => (
   });
 }
 const bbJson = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
-/** Bitbucket REST fake: no open PR, POST …/pullrequests answers #31, the PR (with its abbreviated commits) and an empty
- *  file-conflicts list; every call recorded. */
 function stubBb(calls) {
   bitbucketPr._testing.setFetch(async (url, init = {}) => {
     const method = init.method || 'GET';
@@ -186,7 +168,6 @@ const postMergeable = (body) => fetch(`${base}/api/pr/mergeable`, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 });
 const FEATURE = 'worca-cc/my-feature-pp';
-// `git for-each-ref refs/remotes/` as git prints it (sorted): HEAD and the run's own branch included.
 const REFS = [
   'refs/remotes/origin/HEAD', 'refs/remotes/origin/main', 'refs/remotes/origin/release', `refs/remotes/origin/${FEATURE}`,
   'refs/remotes/upstream/dev', 'refs/remotes/upstream/main',
@@ -238,8 +219,6 @@ test('GET /api/history exposes ghAvailable', async () => {
 });
 
 test('GET /api/history is PR-light: no inline pr even when an OPEN PR exists', async () => {
-  // The live PR state now rides the WS (POST /api/history/pr -> history-pr events),
-  // so the machine-wide skeleton must NOT attach pr inline or spend `gh pr list`.
   let prListCalled = false;
   gitInfo.setRunner((cmd, args) => {
     if (cmd === 'gh' && args[0] === 'pr' && args[1] === 'list') {
@@ -257,8 +236,6 @@ test('GET /api/history is PR-light: no inline pr even when an OPEN PR exists', a
 });
 
 test('GET /api/runs?projectDir still returns inline pr (per-project withPr unchanged)', async () => {
-  // Only /api/history went two-phase; the per-project /api/runs arm KEEPS withPr:true
-  // and must still attach pr inline. Seed under the real projectKey so the lookup hits.
   const repoDir = tmpDir('worca-cc-runs-repo-');
   const key = projectKey(repoDir);
   const { id: rpId } = await seedPipeline(repoDir, { title: 'Runs feat', status: 'stopped',
@@ -293,12 +270,11 @@ test('POST /api/pr/mergeable error paths: 400 without id; 200 UNKNOWN when gh is
     { name: 'POST /api/pr/mergeable requires id -> 400 (the one hard error)', run: async () => {
       const r = await fetch(`${base}/api/pr/mergeable`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ projectKey: betaKey }),   // no id
+        body: JSON.stringify({ projectKey: betaKey }),
       });
       assert.equal(r.status, 400);
     } },
     { name: 'POST /api/pr/mergeable -> 200 UNKNOWN on a malformed key (best-effort, never a hard error)', run: async () => {
-      // Pins the branch at server.mjs:2351-2353 that /api/pr/remotes deliberately does NOT share.
       stubForkRepo([]);
       const r = await postMergeable({ projectKey: 'nope', id: betaId });
       assert.equal(r.status, 200);
@@ -308,7 +284,7 @@ test('POST /api/pr/mergeable error paths: 400 without id; 200 UNKNOWN when gh is
 });
 
 test('GET /api/pr/remotes lists parsed remotes with upstream-preferred base defaults', async () => {
-  await setPrRemotePrefs(betaRepo, {});          // isolation: nothing remembered
+  await setPrRemotePrefs(betaRepo, {});
   stubForkRepo([]);
   const r = await getRemotes({ projectKey: betaKey, id: betaId });
   assert.equal(r.status, 200);
@@ -316,6 +292,17 @@ test('GET /api/pr/remotes lists parsed remotes with upstream-preferred base defa
   assert.deepEqual(j.remotes.map((x) => [x.name, x.slug, x.owner]), [['origin', 'me/repo', 'me'], ['upstream', 'up/repo', 'up']]);
   assert.deepEqual(j.defaults, { pushRemote: 'origin', baseRemote: 'upstream' });
   assert.equal(j.remembered, null);
+});
+
+test('GET /api/pr/remotes never sends a remote\'s address, which can hold a password or a token', async () => {
+  const remotesV = 'origin\thttps://me:s3cret@github.com/me/repo.git (fetch)\norigin\thttps://ghp-t0ken@github.com/me/repo.git (push)\n'
+    + 'own\thttps://bot:s3cret@git.example.com/team/repo.git (fetch)\nown\thttps://bot:s3cret@git.example.com/team/repo.git (push)\n';
+  stubAzureRepo([], { remotesV });
+  const r = await getRemotes({ projectKey: betaKey, id: betaId });
+  assert.equal(r.status, 200);
+  const body = await r.text();
+  assert.doesNotMatch(body, /s3cret|t0ken|https:/);
+  assert.deepEqual(JSON.parse(body).remotes.map((x) => [x.name, x.slug, x.host]), [['origin', 'me/repo', 'github.com'], ['own', 'git.example.com/team/repo', 'git.example.com']]);
 });
 
 test('GET /api/pr/remotes -> 400 without id, 404 on a malformed key, 500 when git fails', async () => {
@@ -358,10 +345,8 @@ test('POST /api/pr cross-repo: pushes to the fork, opens the PR in the base repo
   assert.deepEqual(seen.find((c) => c[1] === 'push'), ['git', 'push', '-u', 'origin', FEATURE]);
   assert.deepEqual(seen.find((c) => c[2] === 'create'),
     ['gh', 'pr', 'create', '--repo', 'up/repo', '--base', 'main', '--head', `me:${FEATURE}`, '--title', 'My feature', '--body', 'My feature']);
-  // Mergeability is read back through the PR url (repo-agnostic), not the head.
   assert.deepEqual(seen.find((c) => c[2] === 'view'),
     ['gh', 'pr', 'view', 'https://github.com/up/repo/pull/7', '--json', 'mergeable', '-q', '.mergeable']);
-  // The choice is remembered for the project and becomes the dialog default.
   const g = await (await getRemotes({ projectKey: betaKey, id: betaId })).json();
   assert.deepEqual(g.remembered, { pushRemote: 'origin', baseRemote: 'upstream' });
   assert.deepEqual(g.defaults, { pushRemote: 'origin', baseRemote: 'upstream' });
@@ -388,7 +373,6 @@ test('POST /api/pr refuses a base the base remote does not have, before anything
   assert.ok(fetched.some((a) => a[0] === 'fetch' && a.includes('upstream')), 'judged on a fresh fetch of the base remote');
   assert.ok(!seen.some((c) => c[1] === 'push'), 'nothing was pushed');
   assert.ok(!seen.some((c) => c[2] === 'create'), 'no PR was attempted');
-  // The same base on the remote that has it opens as before.
   const ok = await post({ projectKey: betaKey, id: betaId, pushRemote: 'origin', baseRemote: 'origin', baseBranch: 'release' });
   assert.equal(ok.status, 200);
 });
@@ -417,10 +401,6 @@ test('POST /api/pr/mergeable re-reads via gh pr view <persisted pr_url> — no p
   assert.ok(!seen.some((c) => c[0] === 'gh' && c[1] === 'pr' && c[2] === 'create'), 'no PR create on a re-check');
 });
 
-// ---------------------------------------------------------------------------
-// Base branch: the dialog picks it; a run chain defaults to the chain's ROOT.
-// ---------------------------------------------------------------------------
-
 test('GET /api/pr/remotes lists each remote\'s branches (local refs, no HEAD, no feature) and defaults to the run\'s source', async () => {
   await setPrRemotePrefs(betaRepo, {});
   const seen = [];
@@ -431,9 +411,7 @@ test('GET /api/pr/remotes lists each remote\'s branches (local refs, no HEAD, no
   assert.deepEqual(j.branches, { origin: ['main', 'release'], upstream: ['dev', 'main'] });
   assert.ok(seen.some((c) => c[1] === 'for-each-ref'), 'read from the local remote-tracking refs');
   assert.ok(!seen.some((c) => c[1] === 'fetch' || c[1] === 'ls-remote'), 'git-info itself never goes to the network');
-  // The fixture dir is not a git repo: "no remote" is nothing to compare, never "stale".
   assert.deepEqual(j.baseStatus, { base: 'main', remote: 'upstream', movedSinceRun: null, fetchedAt: null, stale: false });
-  // Refs that cannot be read are no reason to fail the dialog: no branches, same chain.
   gitInfo.setRunner((cmd, args) => (cmd === 'git' && args[0] === 'for-each-ref'
     ? Promise.resolve({ ok: false, stdout: '', stderr: 'fatal: bad', code: 128 })
     : Promise.resolve({ ok: true, stdout: cmd === 'git' && args[0] === 'remote' ? REMOTES_V : '', stderr: '', code: 0 })));
@@ -486,7 +464,6 @@ test('POST /api/pr refuses a bad baseBranch with 400 before anything is pushed',
     assert.match((await r.json()).error, /base branch/, JSON.stringify(baseBranch));
     assert.ok(!seen.some((c) => c[1] === 'push' || c[2] === 'create'), `nothing pushed or created for ${JSON.stringify(baseBranch)}`);
   }
-  // null is "not given": the run's source, as before.
   const seen = [];
   stubForkRepo(seen);
   assert.equal((await post({ projectKey: betaKey, id: betaId, baseBranch: null })).status, 200);
@@ -494,7 +471,6 @@ test('POST /api/pr refuses a bad baseBranch with 400 before anything is pushed',
 });
 
 test('a chained run: GET stacks the default on the previous run\'s branch until its PR merges, then the chain root; POST without baseBranch still targets its source', async () => {
-  // dev -> nb1 -> nb2 -> nb3, each started from the previous run's feature branch.
   const run = async (title, source, feature) => (await seedPipeline(betaRepo, { title, status: 'done',
     startedAt: '2026-06-02T00:00:00Z', branch: { source, feature, branchKept: true } })).id;
   const nb1 = await run('Nb1', 'dev', 'worca-cc/nb1');
@@ -516,7 +492,6 @@ test('a chained run: GET stacks the default on the previous run\'s branch until 
   assert.equal(j.defaultBase, 'worca-cc/nb2', 'stacked on the previous run\'s branch: nb2 has no PR yet');
   assert.deepEqual(j.branches.origin, ['main', 'release', FEATURE, 'worca-cc/nb2'], 'nb3\'s own branch is dropped');
 
-  // The chain survives a remote list that cannot be read, so the dialog can still offer it.
   stubForkRepo([], { remotesOk: false });
   const bad = await getRemotes({ projectKey: betaKey, id: nb3 });
   assert.equal(bad.status, 500);
@@ -532,7 +507,6 @@ test('a chained run: GET stacks the default on the previous run\'s branch until 
   assert.equal((await post({ projectKey: betaKey, id: nb3, baseBranch: 'dev' })).status, 200);
   assert.deepEqual(s2.find((c) => c[2] === 'create').slice(5, 7), ['--base', 'dev']);
 
-  // The previous run's PR: open or closed keeps the stack; merged falls back to the chain root.
   for (const [state, want] of [['OPEN', 'worca-cc/nb2'], ['CLOSED', 'worca-cc/nb2'], ['MERGED', 'dev']]) {
     persistPrState(nb2, { url: 'https://github.com/up/repo/pull/12', number: 12, state });
     stubForkRepo([], { refs: `${REFS}refs/remotes/origin/worca-cc/nb2\n` });
@@ -541,8 +515,7 @@ test('a chained run: GET stacks the default on the previous run\'s branch until 
   }
 });
 
-// ── One ship flow (slice 2): POST /api/chains/:id/ship — a Run-after chain ships stacked or as one PR ──────────
-const nth = (k) => `https://github.com/up/repo/pull/${40 + k}\n`;   // a distinct url per create
+const nth = (k) => `https://github.com/up/repo/pull/${40 + k}\n`;
 const argOf = (c, k) => c[c.indexOf(k) + 1];
 const prCreates = (seen) => seen.filter((c) => c[0] === 'gh' && c[1] === 'pr' && c[2] === 'create');
 const shipChain = (id, body) => fetch(`${base}/api/chains/${encodeURIComponent(id)}/ship`, {
@@ -571,6 +544,27 @@ test('chain ship, stacked: 2 createRunPr calls, run 1 into the root, run 2 onto 
   assert.equal((await shipChain(id, { mode: 'stacked' })).status, 409, 'every run has a PR: nothing left to create');
 });
 
+test('chain ship, stacked: one run after the other, so that each pull request finds the branch of the run before on the remote', async () => {
+  const { id } = await chain2('ci');
+  const seen = [];
+  stubForkRepo(seen, { refs: `${REFS}refs/remotes/origin/worca-cc/ci1\n`, create: nth });
+  const r = await shipChain(id, { mode: 'stacked' });
+  assert.equal(r.status, 200, await r.text());
+  const steps = seen.map((c) => (c[1] === 'remote' && c[2] === '-v' ? 'begin' : c[1] === 'push' ? `push ${c.at(-1)}`
+    : c[2] === 'create' ? `open the PR of ${argOf(c, '--head').split(':').at(-1)}` : null));
+  assert.deepEqual(steps.filter(Boolean), ['ci1', 'ci2'].flatMap((run) => ['begin', `push worca-cc/${run}`, `open the PR of worca-cc/${run}`]));
+});
+
+test('the try of a workflow test is never pushed, also when a ship flow asks for its pull request', async () => {
+  const { id } = await seedPipeline(betaRepo, { title: 'Try', status: 'done', branch: { source: 'main', feature: 'worca-cc/try-1', branchKept: true } });
+  getDb().prepare('UPDATE pipelines SET is_test = 1 WHERE id = ?').run(id);
+  const seen = [];
+  stubForkRepo(seen);
+  const out = await server.ctx.openMemberPr(id);
+  assert.deepEqual([out.ok, out.status, out.error], [false, 409, TRY_NEVER_SHIPS_TEXT]);
+  assert.deepEqual(seen.filter((c) => c[1] === 'push' || c[2] === 'create'), []);
+});
+
 test('chain ship, stacked: a failure on run 2 keeps run 1\'s PR, lists it, and a retry creates only run 2\'s', async () => {
   const { r1, r2, id } = await chain2('cf');
   const seen = [];
@@ -593,7 +587,7 @@ test('chain ship: One on a forked chain answers 409 before the PR host is asked'
     branch: { source: 'worca-cc/ck1', feature: 'worca-cc/ck3', branchKept: true } })).id;
   const t = createTicket({ projectDir: betaRepo, title: 'fork', request: { projectDir: betaRepo, prompt: 'fork' },
     after: { kind: 'pipeline', id: r1 }, sourceFromPrevious: true });
-  markTicketFired(t.id, { pipelineId: r3 });               // run 3 also follows run 1: the chain forks
+  markTicketFired(t.id, { pipelineId: r3 });
   const seen = [];
   stubForkRepo(seen);
   const r = await shipChain(id, { mode: 'one' });
@@ -608,7 +602,7 @@ test('chain ship: a Run after that started from its own branch is no chain (#109
   const r2 = (await seedPipeline(betaRepo, { title: 'cl2', status: 'done', startedAt: '2026-06-02T00:00:00Z',
     branch: { source: 'dev', feature: 'worca-cc/cl2', branchKept: true } })).id;
   const t = createTicket({ projectDir: betaRepo, title: 'next', request: { projectDir: betaRepo, prompt: 'next' },
-    after: { kind: 'pipeline', id: r1 } });               // Run after, but from its own branch: a timing-only wait, no chain
+    after: { kind: 'pipeline', id: r1 } });
   markTicketFired(t.id, { pipelineId: r2 });
   const seen = [];
   stubForkRepo(seen);
@@ -622,7 +616,7 @@ test('chain ship: a Run after that started from its own branch is no chain (#109
 test('chain ship: a run with no branch of its own answers 409 before any PR is created', async () => {
   const { r1, r2 } = await chain2('cn');
   const r3 = (await seedPipeline(betaRepo, { title: 'cn3', status: 'done', startedAt: '2026-06-02T00:00:00Z',
-    branch: { source: 'worca-cc/cn2' } })).id;           // a Folder-mode run: no feature branch
+    branch: { source: 'worca-cc/cn2' } })).id;
   const t = createTicket({ projectDir: betaRepo, title: 'last', request: { projectDir: betaRepo, prompt: 'last' },
     after: { kind: 'pipeline', id: r2 }, sourceFromPrevious: true });
   markTicketFired(t.id, { pipelineId: r3 });
@@ -634,7 +628,6 @@ test('chain ship: a run with no branch of its own answers 409 before any PR is c
   assert.equal(prCreates(seen).length, 0, 'no PR is created part-way');
 });
 
-// 07-3 C14 reach: a run that changed nothing keeps its `feature` name in the record, but the branch was dropped.
 test('chain ship: a run whose branch was dropped as unchanged answers 409 before any PR is created', async () => {
   const { r1, r2 } = await chain2('cd');
   const r3 = (await seedPipeline(betaRepo, { title: 'cd3', status: 'done', startedAt: '2026-06-02T00:00:00Z',
@@ -726,12 +719,10 @@ test('chain ship: 409 with the POST /api/pr message when no PR host is available
   assert.match((await r.json()).error, /No pull request host is available/);
 }));
 
-// ── One ship flow (slice 3): user groups ──
 const sh = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8' }).trim();
 const shipGroup = (id, body) => fetch(`${base}/api/run-groups/${encodeURIComponent(id)}/ship`, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 const combineOf = async (id) => (await fetch(`${base}/api/run-groups/${encodeURIComponent(id)}/combine`)).json();
-/** A real repo with dev and 3 done runs on their own branches off dev; `files[i]` is what run i edits. → { dir, pids, gid } */
 async function userGroup3(tag, files = ['a.txt', 'b.txt', 'c.txt']) {
   const dir = tmpDir(`worca-ug-${tag}-`);
   for (const a of [['init', '-q', '-b', 'dev'], ['config', 'user.email', 't@t'], ['config', 'user.name', 't'], ['config', 'commit.gpgsign', 'false']]) sh(dir, ...a);
@@ -746,14 +737,12 @@ async function userGroup3(tag, files = ['a.txt', 'b.txt', 'c.txt']) {
     pids.push((await seedPipeline(dir, { title: `${tag} ${i + 1}`, status: 'done', startedAt: '2026-10-01T00:00:00Z',
       branch: { source: 'dev', feature, branchKept: true } })).id);
   }
-  // As the "Runs feat" test does: the project row with the repo as its path, so prTargetFor finds repoDir.
   const key = projectKey(dir);
   writeStoreMeta(key, 'project', { key, name: `G ${tag}`, path: dir });
   const g = createRunGroup({ title: 'Login polish', pipelineId: pids[0], by: 't' });
   for (const p of pids.slice(1)) addToGroup({ groupId: g.id, pipelineId: p, by: 't' });
   return { dir, pids, gid: g.id };
 }
-/** HEAD, the member branches and the checkout's status of a userGroup3 repo. */
 const repoSnap = (dir, tag) => [sh(dir, 'rev-parse', 'HEAD'), ...[1, 2, 3].map((k) => sh(dir, 'rev-parse', `worca-cc/${tag}${k}`)),
   sh(dir, 'status', '--porcelain')];
 
@@ -778,7 +767,6 @@ test('user group ship, separate: 3 PRs, each from its own branch into dev; one m
   assert.equal(r2.status, 200);
   assert.equal(prCreates(seen2).length, 2, 'only the members without a PR');
   assert.equal((await r2.json()).prs.length, 2);
-  // One is refused once a member has a PR (clarify 2).
   const one = await shipGroup(two.gid, { mode: 'one' });
   assert.equal(one.status, 409);
   assert.match((await one.json()).error, /already has a PR/);
@@ -835,7 +823,6 @@ test('user group ship, one: a combined branch named after the group is pushed an
   assert.equal(argOf(creates[0], '--head').replace(/^[^:]+:/, ''), j.branch);
   assert.equal(argOf(creates[0], '--base'), 'dev');
   assert.deepEqual(pids.map((p) => readPrState(p).url), Array(3).fill(nth(1).trim()));
-  // The members other than the last get the group audit line (prAudit reads only 'PR %' lines, so query directly).
   const events = (id) => getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(id).map((x) => x.text);
   assert.ok(events(pids[0]).some((t) => t.startsWith('Shipped with its group as one PR') && t.endsWith(nth(1).trim())));
   const parents = sh(dir, 'rev-list', '--parents', '-n', '1', j.branch).split(' ').slice(1);
@@ -868,8 +855,6 @@ test('user group ship: 400 on a bad mode, 404 on an unknown group, 409 while a r
   assert.match((await r.json()).error, /every run in the group must be done/);
 });
 
-// A run started from a remote-tracking ref (the Ask agent's start_run with sourceBranch "origin/dev") records it
-// verbatim; on the remote that branch is `dev`.
 test('a run whose source is origin/dev: GET defaults to dev on origin; POST opens against dev', async () => {
   await setPrRemotePrefs(betaRepo, { pushRemote: 'origin', baseRemote: 'origin' });
   try {
@@ -898,7 +883,6 @@ test('a run whose source is origin/dev: GET defaults to dev on origin; POST open
       assert.deepEqual(s.find((c) => c[2] === 'create').slice(3, 9), ['--repo', 'me/repo', '--base', 'dev', '--head', feature], JSON.stringify(extra));
     }
 
-    // A real local branch named origin/dev stays the base, as before.
     const local = `${refs}refs/heads/origin/dev\n`;
     stubForkRepo([], { refs: local });
     const k = await (await getRemotes({ projectKey: betaKey, id: seeded.id })).json();
@@ -908,10 +892,6 @@ test('a run whose source is origin/dev: GET defaults to dev on origin; POST open
   }
 });
 
-// ---------------------------------------------------------------------------
-// The "Ship it?" modal's PR description: an optional `body` on POST /api/pr, and
-// POST /api/pr/describe behind its Generate with AI button.
-// ---------------------------------------------------------------------------
 const bodyArg = (seen) => {
   const c = seen.find((x) => x[0] === 'gh' && x[1] === 'pr' && x[2] === 'create');
   return c[c.indexOf('--body') + 1];
@@ -957,7 +937,6 @@ test('POST /api/pr refuses a non-string or oversized body with 400 before anythi
   }
   const seen = [];
   stubForkRepo(seen);
-  // Multi-byte on purpose: ~120 KB of JSON, well inside the global express.json limit (8mb).
   const big = 'é'.repeat(PR_BODY_MAX);
   assert.equal((await post({ projectKey: betaKey, id: betaId, body: big })).status, 200);
   assert.equal(bodyArg(seen), big);
@@ -1020,7 +999,6 @@ test('POST /api/pr/describe fills the template\'s issue line with the run\'s iss
     await writeFile(join(betaRepo, '.github', 'pull_request_template.md'), '## What and why\n\nCloses #\n\n- [ ] Tests\n');
     gitIn('add', '.github');
     gitIn('commit', '-q', '-m', 'tpl');
-    // The fork's remotes; the template lookup reads the real repository.
     gitInfo.setRunner((cmd, args, o) => {
       if (cmd === 'git' && args[0] === 'remote') return Promise.resolve({ ok: true, stdout: REMOTES_V, stderr: '', code: 0 });
       if (cmd === 'git' && args[0] === 'ls-tree') return gitInfo.defaultRun(cmd, args, o);
@@ -1142,9 +1120,6 @@ test('POST /api/pr/describe: a request the client abandons aborts the model call
   assert.equal(aborted, true);
 });
 
-// The description is drafted from the diff the PR will show (the run's branch against the target the dialog names),
-// read from a real repository: origin holds main (it already took the earlier work in, which this checkout has not
-// fetched yet) and release (it has not); the run started from feat/x and its stored patch only holds its own change.
 function stackedRunRepo() {
   const root = tmpDir('worca-cc-pr-target-');
   const g = (cwd, ...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' }).trim();
@@ -1160,7 +1135,7 @@ function stackedRunRepo() {
   g(repo, 'push', '-q', 'origin', 'feat/x');
   g(repo, 'checkout', '-q', '-b', 'worca/run');
   commit('b.txt', 'the run\n');
-  g(bare, 'update-ref', 'refs/heads/main', g(repo, 'rev-parse', 'feat/x'));   // merged on the host since the last fetch
+  g(bare, 'update-ref', 'refs/heads/main', g(repo, 'rev-parse', 'feat/x'));
   return { root, repo };
 }
 const filesInPrompt = (prompt) => [...prompt.matchAll(/^diff --git a\/(\S+) /gm)].map((m) => m[1]);
@@ -1203,10 +1178,6 @@ test('POST /api/pr/describe drafts from the diff against the chosen target, fetc
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-// ---------------------------------------------------------------------------
-// Azure DevOps: a base remote on dev.azure.com goes to the REST provider (pr/azure.mjs),
-// never to gh; the push gets the ADO PAT through the gated push-URL lookup (D7).
-// ---------------------------------------------------------------------------
 const AZ_PR = `${AZ}/pullrequest/31`;
 
 test('POST /api/pr on an Azure origin: pushes with the ADO token, creates over REST, persists #31, reads mergeability', () => withEnv(WITH_ADO, async () => {
@@ -1337,6 +1308,25 @@ test('POST /api/pr links the Azure Boards work item a run came from', () => with
   assert.deepEqual(calls.find((c) => c.method === 'POST').body.workItemRefs, [{ id: '77' }]);
 }));
 
+test('a workspace run from an Azure work item: only the pull request of the item\'s own repository links it', () => withEnv(WITH_ADO, async () => {
+  const members = ['api', 'web'].map((name) => ({ projectKey: `${name}-00000001`, projectDir: tmpDir(`worca-cc-pr-${name}-`), projectName: name }));
+  const branches = Object.fromEntries(members.map((m) => [m.projectKey, { source: 'main', feature: 'worca-cc/item-77', branchKept: true }]));
+  const { id } = await seedWorkspacePipeline(members[0].projectDir, 'wks-boards-00000001', { title: 'Item', status: 'done', projects: members, branches }, members);
+  getDb().prepare('UPDATE pipelines SET source_ref = ? WHERE id = ?')
+    .run(JSON.stringify({ forge: 'azure', kind: 'issue', repo: 'dev.azure.com/acme/Shop/api', number: 77, taskId: 'acme/Shop#77' }), id);
+  const linked = {};
+  for (const m of members) {
+    const url = `https://dev.azure.com/acme/Shop/_git/${m.projectName}`;
+    const calls = [];
+    stubAzureRepo([], { remotesV: `origin\t${url} (fetch)\norigin\t${url} (push)\n`, getUrl: () => url });
+    stubAdo(calls);
+    const r = await post({ projectKey: 'workspaces/wks-boards-00000001', id, memberKey: m.projectKey });
+    assert.equal(r.status, 200, await r.text());
+    linked[m.projectName] = calls.find((c) => c.method === 'POST').body.workItemRefs;
+  }
+  assert.deepEqual(linked, { api: [{ id: '77' }], web: undefined });
+}));
+
 test('POST /api/pr/describe drafts for the PR host the modal names', async () => {
   const seen = [];
   prDesc.setRunClaude(async (o) => { seen.push(o); return { text: 'Does x.' }; });
@@ -1407,14 +1397,7 @@ test('GET /api/pr/remotes labels a Bitbucket remote and names the missing token'
   assert.match(o.prReason, /WORCA_BB_TOKEN/);
 }));
 
-// ---------------------------------------------------------------------------
-// Draft PRs and the source issue's closing line.
-// ---------------------------------------------------------------------------
 const ISSUE_URL = 'https://github.com/up/repo/issues/42';
-// An issue-sourced run (the sourceMeta shape src/core/sources.mjs builds for github-source:
-// taskId is the connector's 'owner/repo#N' id), started by grace, so a named starter's body
-// is pinned too.
-// Same production-writer pattern as the existing attribution test.
 async function seedIssueRun({ url = ISSUE_URL, feature = 'worca-cc/issue-run' } = {}) {
   const { id, dir } = await createPipeline(betaRepo, { prompt: 'p', title: 'Issue feature', startedBy: 'grace@example.com',
     sourceMeta: { plugin: 'github-source', sourceId: 'github-issues', taskId: 'up/repo#42', url, title: 'Bug' } });
@@ -1423,7 +1406,7 @@ async function seedIssueRun({ url = ISSUE_URL, feature = 'worca-cc/issue-run' } 
   return id;
 }
 const prAudit = (id) => getDb().prepare("SELECT text FROM pipeline_events WHERE pipeline_id = ? AND text LIKE 'PR %' ORDER BY id").all(id).map((r) => r.text);
-const FORK = { pushRemote: 'origin', baseRemote: 'upstream' };   // base repo = up/repo
+const FORK = { pushRemote: 'origin', baseRemote: 'upstream' };
 
 test('POST /api/pr refuses a non-boolean draft with 400 before anything is pushed', async () => {
   for (const bad of ['yes', 'true', 1, 0, null, {}, []]) {
@@ -1647,10 +1630,20 @@ test('POST /api/push: pushes the SOURCE branch of a merged-back same-branch run 
   assert.equal(r.status, 200);
   assert.deepEqual(await r.json(), { ok: true, remote: 'origin', branch: 'main' });
   assert.ok(seen.some((c) => c[0] === 'git' && c[1] === 'push' && c.includes('origin') && c.at(-1) === 'main'), JSON.stringify(seen));
+  gitInfo.setRunner((_cmd, args) => Promise.resolve(args[0] === 'push' ? { ok: false, stdout: '', stderr: `${'remote: Checking what was pushed.\n'.repeat(80)}denied`, code: 1 } : { ok: true, stdout: '', stderr: '', code: 0 }));
+  const refused = await postTo('/api/push', { projectKey: s.key, id: s.id });
+  assert.equal(refused.status, 500);
+  assert.match((await refused.json()).error, /^git push failed: remote: Checking[\s\S]*\ndenied$/);
 });
 
-// Real git: a repo on main with a bare origin. The push is recorded on the branch record, and the History
-// entry reads the source's push state from refs only, so a reload keeps "Pushed" until a new local commit.
+test('POST /api/push: a source branch in the run record that git would read as an option is refused, and git push never runs', async () => {
+  const s = await seedPipeline(betaRepo, { title: 'Same', status: 'done', branch: { ...SAME(MERGED), source: '--receive-pack=x' } });
+  const seen = [];
+  gitInfo.setRunner((cmd, args) => { seen.push(args[0]); return Promise.resolve({ ok: true, stdout: '', stderr: '', code: 0 }); });
+  assert.equal((await postTo('/api/push', { projectKey: s.key, id: s.id })).status, 400);
+  assert.equal(seen.includes('push'), false);
+});
+
 test('POST /api/push records the push; the history entry reads pushed, then ahead after a new local commit', async () => {
   const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8',
     env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' } }).trim();
@@ -1693,9 +1686,6 @@ test('POST /api/push: 409 when not merged back, and 409 for a normal run (open a
   assert.equal(r.status, 409);
 });
 
-// ---------------------------------------------------------------------------
-// Spec D7 (slice 3): a shaped run's PR ends with its perspective checklist, after the Closes line.
-// ---------------------------------------------------------------------------
 test('POST /api/pr appends the latest perspective checklist after the Closes line', async () => {
   const { writeReview } = await import('../src/core/artifacts.mjs');
   const id = await seedIssueRun({ feature: 'worca-cc/checklist-run' });
@@ -1732,6 +1722,30 @@ test('POST /api/pr: a run without checklist rows is unchanged; a run ends with t
   assert.equal(bodyArg(seen), 'Did it.\n\n<!-- worca:perspective-checklist -->\n## Perspective checklist\n\n- [x] **R-qa-1** T. — e');
 });
 
+test('once the branch is pushed, a prompt or a review list that cannot be read is left out: the pull request still opens', async (t) => {
+  const { writeReview } = await import('../src/core/artifacts.mjs');
+  const { id } = await seedPipeline(betaRepo, { title: 'Unread', prompt: 'Do up/repo#42', status: 'done', branch: { source: 'main', feature: 'worca-cc/unread', branchKept: true } });
+  await writeReview(id, 'impl', 1, { issues: [], summary: '', checklist: [{ id: 'R-qa-1', perspective: 'qa', text: 'T.', status: 'met', evidence: 'e' }] });
+  const bodyWhile = async (unreadable) => {
+    const seen = [];
+    stubForkRepo(seen);
+    const { prepare } = getDb();
+    const isPushed = () => seen.some((c) => c[1] === 'push') && !prCreates(seen).length;
+    const mocked = t.mock.method(getDb(), 'prepare', function (sql) {
+      if (isPushed() && unreadable.test(sql)) throw new Error('disk I/O error');
+      return prepare.call(this, sql);
+    });
+    try {
+      const r = await post({ projectKey: betaKey, id, body: 'Did it.', ...FORK });
+      assert.equal(r.status, 200, await r.text());
+    } finally { mocked.mock.restore(); }
+    return [/Refs #42/, /R-qa-1/].map((part) => part.test(bodyArg(seen)));
+  };
+  assert.deepEqual(await bodyWhile(/no such query/), [true, true]);
+  assert.deepEqual(await bodyWhile(/FROM pipelines WHERE id/), [false, true]);
+  assert.deepEqual(await bodyWhile(/FROM reviews/), [true, false]);
+});
+
 test('POST /api/pr with no remote at all: a 409 that says so, and nothing is pushed', async () => {
   const seen = [];
   gitInfo.setRunner((cmd, args) => {
@@ -1746,9 +1760,6 @@ test('POST /api/pr with no remote at all: a 409 that says so, and nothing is pus
   assert.equal(seen.some((a) => a[1] === 'push'), false);
 });
 
-// ── a ticket comment when a PR opens (#1456) ───────────────────────────────────
-// The comment is fire-and-forget after the response, so each test keeps WORCA_MOCK (the plugin shim's canned answers) on
-// across the POST AND the poll that waits for it.
 async function until(fn, ms = 10000) {
   const t0 = Date.now();
   for (;;) {
@@ -1759,6 +1770,7 @@ async function until(fn, ms = 10000) {
   }
 }
 const auditOf = (id) => getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(id).map((r) => r.text);
+// Why: The comment is sent after the answer, so a mock that ends with the POST may miss it.
 const withMockSource = (responses, fn) => withEnv({ WORCA_MOCK: '1' }, async () => {
   setMockSourceResponses(responses);
   try { return await fn(); } finally { setMockSourceResponses(null); }
@@ -1796,7 +1808,7 @@ test('POST /api/pr linking an existing PR posts no pr-opened comment', async () 
     const j = await (await post({ projectKey: betaKey, id, ...FORK })).json();
     assert.equal(j.existed, true);
     await until(() => prAudit(id).includes('PR linked: https://github.com/up/repo/pull/3'));
-    await new Promise((r) => setTimeout(r, 300));   // one more poll window for a comment that must not come
+    await new Promise((r) => setTimeout(r, 300));
   });
   assert.equal(calls.length, 0, 'a linked PR is not announced');
   assert.ok(!auditOf(id).some((t) => /^Pull request (reported|could not)/.test(t)));
@@ -1829,7 +1841,6 @@ test('POST /api/pr on a prompt-source run calls no reportResult', async () => {
   assert.ok(!auditOf(id).some((t) => /^Pull request (reported|could not)/.test(t)));
 });
 
-// ── A run sequence that opens no pull request itself ships through the same chain route ──────────────────────────────
 const seqShip = async (tag, { open = 'none', mode = 'one', branches, skip = [], states = null } = {}) => {
   const { createRunSequence, newSequenceId } = await import('../src/core/run-sequences.mjs');
   const feats = branches || [`worca-cc/${tag}1`, `worca-cc/${tag}2`, `worca-cc/${tag}3`];
@@ -2010,6 +2021,11 @@ test('sequence ship refusals write nothing: unsettled, still opening, nothing ke
   const d = await shipChain(had.id, { mode: 'stacked' });
   assert.equal(d.status, 409);
   assert.match((await d.json()).error, /already has a PR/);
+  const halted = await seqShip('sx', { mode: 'stacked' });
+  getDb().prepare('UPDATE pipelines SET outcome = ? WHERE id = ?').run(JSON.stringify({ nothingChanged: true }), halted.ids.at(-1));
+  const h = await shipChain(halted.id, { mode: 'stacked' });
+  assert.equal(h.status, 409);
+  assert.match((await h.json()).error, /is stopped/);
   none('refusals');
   const e = await shipChain('seq_000000000000', { mode: 'one' });
   assert.equal(e.status, 404);

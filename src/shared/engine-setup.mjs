@@ -1,21 +1,5 @@
-// src/shared/engine-setup.mjs
-// How each chat engine is installed and signed in, for the setup dialog (Connect <engine>, ui/public/engine-setup.mjs)
-// and for the docs link of each engine's not-ready notice (src/core/engines/chat-descriptor.mjs). The words are the
-// engine sections of docs/models.md, shortened; a command here is one those sections give. Import-free: served to the
-// browser as-is under /src/shared.
-
-/** The page that tells every engine's setup. */
 export const MODELS_DOCS = 'https://github.com/worca-org/worca/blob/dev/docs/models.md';
 
-/**
- * One entry per chat engine (engine-switch.mjs CHAT_ENGINE_NAMES; a test keeps them equal). Prose takes `code` in
- * backticks and [a link](https://…), nothing else (ui/public/engine-setup.mjs inlineParts).
- *   docsAnchor  the engine's section of docs/models.md
- *   binVar      the variable that points worca at a binary elsewhere (src/core/engines/cli-specs.mjs `envVar`)
- *   install     the commands that put the CLI on the PATH
- *   installNote what else installs it, and the version a chat needs
- *   signIn      {lead, commands, notes}: the step after the install, run once in a terminal
- */
 export const ENGINE_SETUP = Object.freeze({
   claude: entry({
     docsAnchor: 'claude-code', binVar: 'WORCA_CLAUDE_BIN',
@@ -90,13 +74,10 @@ export const ENGINE_SETUP = Object.freeze({
   }),
 });
 
-/** `engine`'s setup entry, or null (an engine with no chat). */
 export function engineSetup(engine) {
   return typeof engine === 'string' && Object.hasOwn(ENGINE_SETUP, engine) ? ENGINE_SETUP[engine] : null;
 }
 
-/** The docs section that tells `engine`'s setup: its anchor on docs/models.md. An engine with no entry (Cursor, which
- *  has no chat) has a section of its own name. */
 export function engineSetupDocs(engine) {
   const e = engineSetup(engine);
   const anchor = e ? e.docsAnchor : typeof engine === 'string' && /^[a-z][a-z0-9-]*$/.test(engine) ? engine : '';

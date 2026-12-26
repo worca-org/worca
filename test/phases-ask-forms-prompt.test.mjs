@@ -1,8 +1,3 @@
-// test/phases-ask-forms-prompt.test.mjs
-// Spec §4's prompt contract, and the one thing that matters more than the new
-// text: an agent with NO forms must see today's bytes. test/phases-questions.test.mjs
-// and test/graph-prompt-parity.test.mjs are the other half of that pin (the 11
-// shipped sidecars declare no forms, so their snapshots must not move).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { questionsPromptBlock, askFormsBlock, formRepairBlock, runOpts } from '../src/core/phases.mjs';

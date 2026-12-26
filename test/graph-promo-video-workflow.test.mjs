@@ -1,5 +1,3 @@
-// The shipped Promo video workflow (wf_promo_video) against the REAL agent sidecars and the REAL
-// built-in script layer: a sidecar that drifts from the graph's wires breaks this file, not a run.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { validateGraph } from '../src/shared/graph/validate.mjs';
@@ -10,9 +8,9 @@ import { checkRows } from './helpers/rows.mjs';
 import {
   GRAPH_PROMO_VIDEO_WORKFLOW as G,
   PROMO_VIDEO_WORKFLOW_ID,
-  promoVideoGraphFingerprint,
   PROMO_VIDEO_SHIPPED_FINGERPRINTS,
 } from '../src/core/graph/promo-video-workflow.mjs';
+import { presentationGraphFingerprint } from '../src/core/graph/presentation-workflow.mjs';
 
 const node = (id) => G.nodes.find((n) => n.id === id);
 const wire = (id) => G.wires.find((w) => w.id === id);
@@ -25,9 +23,6 @@ test('wf_promo_video validates against the REAL sidecars and scripts: 0 errors, 
   const { ok, errors, warnings } = validateGraph(G, realPortsFn());
   assert.deepEqual(errors, [], JSON.stringify(errors, null, 1));
   assert.equal(ok, true);
-  // The review and render steps read the storyboard and timeline THROUGH THE FILE (promo/storyboard.md,
-  // promo/timeline.json — written once, before the fix loop), not through wires: two always-sourced payload
-  // wires into a card inside the loop are V18's double-fire hazard (the Presentation precedent, deckOutputs).
   assert.deepEqual(warnings, [], JSON.stringify(warnings, null, 1));
   const into = (node, port) => G.wires.filter((w) => w.to.node === node && w.to.port === port);
   assert.equal(into('n_review', 'storyboard').length, 0);
@@ -48,7 +43,6 @@ test('wf_promo_video: identity, the plan\'s node ids, every agent and script key
   assert.deepEqual(G.nodes.filter((n) => n.kind === 'script').map((n) => n.key).sort(), [...SCRIPTS].sort());
   assert.equal(G.nodes.filter((n) => n.kind === 'task').length, 1);
   assert.equal(G.nodes.filter((n) => n.kind === 'end').length, 1);
-  // Every keyed node resolves to a ported sidecar of the right kind.
   const portsFn = realPortsFn();
   for (const n of G.nodes.filter((x) => x.key)) {
     const p = portsOf(portsFn, n);
@@ -105,8 +99,6 @@ test('wf_promo_video wiring invariants: gates, barriers, the render step and the
     } },
     { name: 'the multi-input steps wait for every input (awaitAll), the in-loop verifier does not', run: () => {
       for (const id of ['n_write', 'n_narrate', 'n_capture', 'n_mascot', 'n_scenes']) assert.equal(node(id).config.awaitAll, true, id);
-      // An awaitAll verifier would wait for a fresh storyboard and timeline on every fix cycle — which
-      // never come — and the run would stall after the first blocking review.
       assert.notEqual(node('n_review').config.awaitAll, true);
       assert.notEqual(node('n_render').config.awaitAll, true);
       assert.equal(node('n_scenes').config.fanOut, true);
@@ -129,12 +121,11 @@ test('wf_promo_video wiring invariants: gates, barriers, the render step and the
 });
 
 test('wf_promo_video fingerprint: stable, and the current shape is not listed as a prior one', () => {
-  assert.equal(promoVideoGraphFingerprint(G),
+  assert.equal(presentationGraphFingerprint(G),
     'n_capture,n_end,n_explore,n_mascot,n_narrate,n_or,n_render,n_review,n_scenes,n_setup,n_task,n_voice,n_voices,n_write'
     + '|w1,w10,w11,w12,w13,w14,w15,w16,w17,w18,w19,w2,w20,w21,w22,w25,w26,w27,w28,w3,w30,w31,w4,w5,w6,w7,w8,w9');
-  // Geometry and config are not part of the shape.
   const moved = { nodes: G.nodes.map((n) => ({ ...n, x: n.x + 7, config: {} })), wires: G.wires };
-  assert.equal(promoVideoGraphFingerprint(moved), promoVideoGraphFingerprint(G));
+  assert.equal(presentationGraphFingerprint(moved), presentationGraphFingerprint(G));
   assert.deepEqual([...PROMO_VIDEO_SHIPPED_FINGERPRINTS], [], 'first ship: no prior shapes');
-  assert.ok(!PROMO_VIDEO_SHIPPED_FINGERPRINTS.includes(promoVideoGraphFingerprint(G)));
+  assert.ok(!PROMO_VIDEO_SHIPPED_FINGERPRINTS.includes(presentationGraphFingerprint(G)));
 });

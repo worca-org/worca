@@ -1,6 +1,3 @@
-// test/ui-update.test.mjs
-// The update handoff (issue #841): the supervisor flag, the npm install arguments, the start
-// command, npm failure summaries, the install runner (no network: exec is a fake) and the record.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';

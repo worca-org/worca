@@ -1,7 +1,3 @@
-// The Design stage's overlay (ui/public/design/overlay.mjs): one keyed element per cursor and per mark, in the build
-// doc's coordinates, inside the scaled `.frame-box`. Cursors enter from and leave to the stage's right edge, glide by
-// the mock's distance rule, and draw a trail only past 26 screen px; reduced motion skips all of that. Every string is
-// text. The model's output arrives as plain data: placed cursors, a `selectMarks` result and `leave` effects.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -152,9 +148,6 @@ test('the overlay is hidden from assistive tech: the HUD dots are its accessible
   assert.equal(q('.overlay-doc.is-cursors').getAttribute('aria-hidden'), 'true');
 });
 
-// R7's fallback (tools/spikes/design-stage-r7-r20/RESULTS.md): WebKit trails a sandboxed frame's scroll by a 50 ms
-// frame, so the marks hide while the scroll moves and the cursors stay. The marks come back once the scroll rests:
-// 200 ms after its last move, 600 ms under reduced motion, where the stage paints only every 500 ms.
 test('R7: while the scroll moves the marks hide and the cursors stay; the marks come back once it rests', () => {
   const { ov, q, clock } = rig();
   const marks = { ...NONE, boxes: [{ key: 'b', rect: [0, 0, 500, 50], tag: 't' }], meters: [{ key: 'm', rect: [0, 0, 400, 300], text: 'js 2.1 KB' }] };

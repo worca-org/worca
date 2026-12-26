@@ -1,39 +1,23 @@
-// ui/public/cost-report.mjs — Statistics › Cost: the Cost and value report (labels-cost-tags s3). KPIs, filter bar,
-// Allocate by → then by, the stacked area chart, one expandable table, saved views, Download CSV. The math is
-// src/shared/cost/allocation.mjs; this module paints and keeps the person's choices (per browser). app.js keeps ONE
-// instance, so a refetch repaints the same chart and its areas morph.
 import {
   allocate, allocationSeries, matchesFilters, dimensionOptions, valueOptions, valueLabel, formatShare, reportCsv,
 } from '../../src/shared/cost/allocation.mjs';
 import { statTile, statDeltaChip, STAT_ICONS, signedUsd, SAVED_NOTE, DEFAULT_FMT } from './stats-view.mjs';
 import { createAreaChart } from './cost-area-chart.mjs';
 import { openDimensionPicker } from './cost-dimension-picker.mjs';
+import { button, h } from './dom.mjs';
 import { icon } from './icons.mjs';
 
 export const COST_STATE_KEY = 'worca-cc.stats.cost.v1';
 export const COST_VIEWS_KEY = 'worca-cc.stats.costViews.v1';
 const MAX_VIEWS = 20;
 const MAX_FILTERS = 10;
-/** The table's columns after the row name: the head, and each cell's label when the rows stack on phones. */
 const VALUE_HEADS = ['Share', 'AI spend', 'Human hours', 'Saved', '$ per hour', 'Runs'];
 
-function h(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
-function btn(doc, cls, text, aria) {
-  const b = h(doc, 'button', cls, text);
-  b.type = 'button';
-  if (aria) b.setAttribute('aria-label', aria);
-  return b;
-}
 function readJson(storage, key, fallback) {
   try { const v = JSON.parse(storage?.getItem(key) ?? 'null'); return v ?? fallback; } catch { return fallback; }
 }
 function writeJson(storage, key, value) {
-  try { storage?.setItem(key, JSON.stringify(value)); } catch { /* private mode */ }
+  try { storage?.setItem(key, JSON.stringify(value)); } catch {}
 }
 const cleanFilters = (a) => (Array.isArray(a) ? a : [])
   .filter((f) => f && typeof f.dim === 'string' && (typeof f.value === 'string' || f.value === null))
@@ -45,14 +29,12 @@ export const cleanState = (v) => ({
   filters: cleanFilters(v?.filters),
 });
 
-/** Saved views (per browser, clarified): [{ name, by, thenBy, metric, filters }], oldest first, at most 20. */
 export function loadViews(storage, key = COST_VIEWS_KEY) {
   const list = readJson(storage, key, []);
   return (Array.isArray(list) ? list : [])
     .filter((v) => v && typeof v.name === 'string' && v.name.trim())
     .map((v) => ({ name: v.name.trim().slice(0, 60), ...cleanState(v) })).slice(-MAX_VIEWS);
 }
-/** Save (a name used before, in any case, is replaced) → the new list. */
 export function saveView(storage, name, state, key = COST_VIEWS_KEY) {
   const n = String(name || '').trim().slice(0, 60);
   if (!n) return loadViews(storage, key);
@@ -67,18 +49,10 @@ export function deleteView(storage, name, key = COST_VIEWS_KEY) {
   return list;
 }
 
-/** The first policy dimension, else the cost tag key with the most spend, else Person. */
 export function defaultBy(options) {
   return (options.find((o) => o.group === 'policy') || options.find((o) => o.group === 'other') || { id: 'person' }).id;
 }
 
-/**
- * @param {{ doc?, fmt?, storage?, reducedMotion?, onOpenRuns?: ((ids: string[]) => void)|null,
- *   onDownload(csv: string, name: string): void, stateKey?, viewsKey?, csvName?(state, key): string,
- *   extras?(ctx: { runs, model, by, byLabel }): { lead?: Node|null, tail?: Node[] } }} deps
- *   onOpenRuns null: the runs are not this machine's (Team metrics), so no run links and no "select unallocated".
- * @returns {{ el: HTMLElement, update({ data, dims, rangeLabel, range }): void, state: object }}
- */
 export function createCostReport({ doc = globalThis.document, fmt = DEFAULT_FMT, storage = null, reducedMotion = false,
   onOpenRuns = () => {}, onDownload = () => {}, stateKey = COST_STATE_KEY, viewsKey = COST_VIEWS_KEY,
   csvName = (s, key) => `statistics-${s.range}-cost-${key}.csv`, extras = null } = {}) {
@@ -105,20 +79,15 @@ export function createCostReport({ doc = globalThis.document, fmt = DEFAULT_FMT,
   const rowsByPath = new Map();
   const persist = () => writeJson(storage, stateKey, cleanState(st));
   const dimLabel = (dim) => options.find((o) => o.id === dim)?.label || (dim.startsWith('tag:') ? dim.slice(4) : dim);
-  // A person's value can be a key (`HASH@shared`): the loaded runs carry the name shown for it.
   const filterLabel = (f) => (f.dim === 'person' && f.value !== null
     && [...(st.data?.report?.runs || []), ...(st.data?.report?.prevRuns || [])].find((r) => r.person === f.value && r.personLabel)?.personLabel) || valueLabel(f.dim, f.value);
   const askOn = () => !st.filters.length && !!st.data?.report?.ask;
-  // Requirements spend: like Chat's. With its flag off the server sends it only for money already spent, which
-  // stays in Spent, so the row stays too and the report agrees with Statistics.
   const reqOn = () => !st.filters.length && !!st.data?.report?.requirements;
-  // Design spend (the Design page): the same rule as Requirements, also after its flag is turned off.
   const designOn = () => !st.filters.length && !!st.data?.report?.design;
 
   function paintKpis(prev) {
     const t = model.total;
     const none = model.rows.find((r) => r.kind === 'none');
-    // The red lives on `.stat-tile .stat-value.is-neg` (style.css), as renderKpiRow's Saved tile sets it.
     const savedTile = statTile(doc, { iconD: STAT_ICONS.saved, label: 'Saved',
       valueNodes: [doc.createTextNode(signedUsd(fmt, t.savedUsd))], title: SAVED_NOTE });
     savedTile.querySelector('.stat-value').classList.toggle('is-neg', t.savedUsd < 0);
@@ -138,28 +107,29 @@ export function createCostReport({ doc = globalThis.document, fmt = DEFAULT_FMT,
   function paintBar() {
     const chips = st.filters.map((f, i) => {
       const chip = h(doc, 'span', 'tag-chip cr-chip', `${dimLabel(f.dim)} = ${filterLabel(f)}`);
-      const x = btn(doc, 'tag-x cr-chip-x', null, `Remove filter ${dimLabel(f.dim)} = ${filterLabel(f)}`);
+      const x = button(doc, null, { cls: 'tag-x cr-chip-x', label: `Remove filter ${dimLabel(f.dim)} = ${filterLabel(f)}` });
       x.dataset.i = String(i);
       x.append(icon(doc, 'x', 12));
       chip.append(x);
       return chip;
     });
-    bar.replaceChildren(...chips, btn(doc, 'btn btn-sm btn-quiet cr-add-filter', 'Add filter'));
+    bar.replaceChildren(...chips, button(doc, 'Add filter', { size: 'sm', variant: 'quiet', cls: 'cr-add-filter' }));
   }
 
   function paintControls() {
     const views = loadViews(storage, viewsKey);
-    const by = btn(doc, 'btn btn-sm cr-dim', dimLabel(st.by), `Allocate by: ${dimLabel(st.by)}`);
+    const by = button(doc, dimLabel(st.by), { size: 'sm', cls: 'cr-dim', label: `Allocate by: ${dimLabel(st.by)}` });
     by.dataset.role = 'by';
     by.setAttribute('aria-haspopup', 'dialog');
-    const then = btn(doc, 'btn btn-sm cr-dim', st.thenBy ? dimLabel(st.thenBy) : 'None', `Then by: ${st.thenBy ? dimLabel(st.thenBy) : 'none'}`);
+    const then = button(doc, st.thenBy ? dimLabel(st.thenBy) : 'None', { size: 'sm', cls: 'cr-dim',
+      label: `Then by: ${st.thenBy ? dimLabel(st.thenBy) : 'none'}` });
     then.dataset.role = 'thenBy';
     then.setAttribute('aria-haspopup', 'dialog');
     const seg = h(doc, 'div', 'seg seg-sm cr-metric');
     seg.setAttribute('role', 'group');
     seg.setAttribute('aria-label', 'Chart shows');
     for (const [m, text] of [['spend', 'AI spend'], ['hours', 'Human hours']]) {
-      const b = btn(doc, st.metric === m ? 'on' : '', text);
+      const b = button(doc, text, { cls: st.metric === m ? 'on' : '' });
       b.dataset.metric = m;
       b.setAttribute('aria-pressed', String(st.metric === m));
       seg.append(b);
@@ -171,15 +141,15 @@ export function createCostReport({ doc = globalThis.document, fmt = DEFAULT_FMT,
     sel.value = views.some((v) => v.name === st.view) ? st.view : '';
     const wrap = h(doc, 'div', 'select-wrap');
     wrap.append(sel);
-    const del = btn(doc, 'btn btn-sm btn-quiet cr-delete-view', 'Delete view');
+    const del = button(doc, 'Delete view', { size: 'sm', variant: 'quiet', cls: 'cr-delete-view' });
     del.hidden = !sel.value;
     controls.replaceChildren(h(doc, 'span', 'hint', 'Allocate by'), by, h(doc, 'span', 'hint', 'then by'), then, seg, wrap,
-      btn(doc, 'btn btn-sm cr-save-view', 'Save view'), del, btn(doc, 'btn btn-sm cr-csv', 'Download CSV'));
+      button(doc, 'Save view', { size: 'sm', cls: 'cr-save-view' }), del, button(doc, 'Download CSV', { size: 'sm', cls: 'cr-csv' }));
   }
 
   function shareCell(row) {
     const td = h(doc, 'td', 'cr-share-cell');
-    const inner = h(doc, 'span', 'cr-share-in');      // flex lives on the inner span: a flex td stops being a table cell
+    const inner = h(doc, 'span', 'cr-share-in');
     const barEl = h(doc, 'span', 'cr-share-bar');
     const fill = h(doc, 'span', 'cr-share-fill');
     fill.style.width = `${model.total.units > 0 ? Math.min(100, (row.units / model.total.units) * 100) : 0}%`;
@@ -192,31 +162,31 @@ export function createCostReport({ doc = globalThis.document, fmt = DEFAULT_FMT,
   function rowEl(row, depth, parentPath) {
     const path = parentPath ? `${parentPath}/${row.key}` : row.key;
     rowsByPath.set(path, row);
-    // `cr-kind-…`, never `cr-${kind}`: a value row classed `cr-value` would match the click handler's
-    // closest('.cr-value') from ANY cell, so "N runs" would add a filter instead of opening the runs.
     const tr = h(doc, 'tr', `cr-row cr-kind-${row.kind}${depth ? ' cr-row-child' : ''}`);
     tr.dataset.path = path;
     tr.dataset.top = parentPath ? parentPath.split('/')[0] : row.key;
-    tr.dataset.depth = String(depth);                  // read back by toggle(); the CSS variable only indents
+    tr.dataset.depth = String(depth);
     tr.style.setProperty('--cr-depth', String(depth));
     const nameTd = h(doc, 'td', 'cr-name');
-    const name = h(doc, 'div', 'cr-name-in');         // flex wrapper, so the td stays a table cell
+    const name = h(doc, 'div', 'cr-name-in');
     nameTd.append(name);
     const kids = row.kind === 'other' ? row.members : row.children;
     if (kids.length) {
       const openNow = st.expanded.has(path);
-      const x = btn(doc, 'btn btn-quiet btn-sm btn-icon cr-expand', null, `${openNow ? 'Hide' : 'Show'} rows under ${row.label}`);
+      const x = button(doc, null, { size: 'sm', variant: 'quiet', cls: 'btn-icon cr-expand',
+        label: `${openNow ? 'Hide' : 'Show'} rows under ${row.label}` });
       x.setAttribute('aria-expanded', String(openNow));
       x.append(icon(doc, openNow ? 'chevron-down' : 'chevron', 14));
       name.append(x);
     } else name.append(h(doc, 'span', 'cr-expand-gap'));
     if (row.kind === 'value' || row.kind === 'none') {
-      const v = btn(doc, 'linkish cr-value', row.label, `Filter by ${dimLabel(row.dim)} = ${row.label}`);
+      const v = button(doc, row.label, { cls: 'linkish cr-value', label: `Filter by ${dimLabel(row.dim)} = ${row.label}` });
       name.append(v);
     } else name.append(h(doc, 'span', 'cr-value-text', row.label));
     const savedTd = h(doc, 'td', `num${row.savedUsd < 0 ? ' is-neg' : ''}`, signedUsd(fmt, row.savedUsd));
     const runsTd = h(doc, 'td', 'num');
-    if (row.runIds.length && canOpen) runsTd.append(btn(doc, 'linkish cr-runs', `${row.runs} ${row.runs === 1 ? 'run' : 'runs'}`, `Open the ${row.runIds.length} runs of ${row.label} in the Runs list`));
+    if (row.runIds.length && canOpen) runsTd.append(button(doc, `${row.runs} ${row.runs === 1 ? 'run' : 'runs'}`, { cls: 'linkish cr-runs',
+      label: `Open the ${row.runIds.length} runs of ${row.label} in the Runs list` }));
     else if (!canOpen && row.runs) runsTd.textContent = `${row.runs} ${row.runs === 1 ? 'run' : 'runs'}`;
     else runsTd.textContent = '—';
     tr.append(nameTd, shareCell(row),
@@ -225,13 +195,11 @@ export function createCostReport({ doc = globalThis.document, fmt = DEFAULT_FMT,
       savedTd,
       h(doc, 'td', 'num', row.usdPerHour == null ? '—' : `${fmt.usd(row.usdPerHour)}/h`),
       runsTd);
-    // Stacked on phones the thead is clipped: the name leads the row, every other cell names its column.
     nameTd.classList.add('table-main');
     VALUE_HEADS.forEach((t, i) => { tr.cells[i + 1].dataset.label = t; });
     return tr;
   }
 
-  /** The row and, when expanded, its descendants (depth-first). */
   function rowTree(row, depth, parentPath) {
     const tr = rowEl(row, depth, parentPath);
     const out = [tr];
@@ -258,7 +226,7 @@ export function createCostReport({ doc = globalThis.document, fmt = DEFAULT_FMT,
   }
 
   function toggle(path) {
-    const tr = [...tableCard.querySelectorAll('tr[data-path]')].find((x) => x.dataset.path === path);   // no selector escaping
+    const tr = [...tableCard.querySelectorAll('tr[data-path]')].find((x) => x.dataset.path === path);
     const row = rowsByPath.get(path);
     if (!tr || !row) return;
     const depth = Number(tr.dataset.depth) || 0;
@@ -301,7 +269,7 @@ export function createCostReport({ doc = globalThis.document, fmt = DEFAULT_FMT,
     tailEl.hidden = true;
     if (empty) {
       emptyCard.replaceChildren(h(doc, 'p', 'chart-empty hint', st.filters.length ? 'No runs match these filters.' : 'No spend in this period.'),
-        ...(st.filters.length ? [btn(doc, 'btn btn-sm cr-clear-filters', 'Clear filters')] : []));
+        ...(st.filters.length ? [button(doc, 'Clear filters', { size: 'sm', cls: 'cr-clear-filters' })] : []));
       return;
     }
     chartHead.replaceChildren(h(doc, 'h2', null, 'Cost and value'), h(doc, 'small', 'hint', st.rangeLabel));
@@ -347,7 +315,6 @@ export function createCostReport({ doc = globalThis.document, fmt = DEFAULT_FMT,
     if (t.closest('.cr-add-filter')) {
       const anchor = () => bar.querySelector('.cr-add-filter');
       openDimensionPicker({ doc, anchor, options: pickerOptions(), title: 'Add filter', onPick: (id) => {
-        // Values come from the runs the OTHER filters leave: a chip on this dimension is about to be replaced.
         const vals = valueOptions(st.data.report.runs.filter((r) => matchesFilters(r, st.filters.filter((f) => f.dim !== id))), id);
         openDimensionPicker({ doc, anchor, title: `${dimLabel(id)} is`, placeholder: 'Search values', empty: 'No matching values.',
           options: vals.map((v) => ({ id: v.value === null ? '\u0000none' : v.value, label: v.label, hint: fmt.usd(v.spentUsd) })),
@@ -375,7 +342,7 @@ export function createCostReport({ doc = globalThis.document, fmt = DEFAULT_FMT,
     if (t.closest('.cr-save-view')) { openSaveForm(); return; }
     if (t.closest('.cr-delete-view')) {
       deleteView(storage, st.view, viewsKey); st.view = ''; paintControls();
-      controls.querySelector('.cr-views')?.focus();   // the button is gone after the repaint: focus the select
+      controls.querySelector('.cr-views')?.focus();
       return;
     }
   });
@@ -396,7 +363,7 @@ export function createCostReport({ doc = globalThis.document, fmt = DEFAULT_FMT,
     const name = h(doc, 'input', 'input cr-view-name');
     Object.assign(name, { type: 'text', maxLength: 60, placeholder: 'View name' });
     name.setAttribute('aria-label', 'View name');
-    form.append(name, Object.assign(btn(doc, 'btn btn-sm btn-primary', 'Save'), { type: 'submit' }), btn(doc, 'btn btn-sm btn-quiet cr-save-cancel', 'Cancel'));
+    form.append(name, Object.assign(button(doc, 'Save', { size: 'sm', variant: 'primary' }), { type: 'submit' }), button(doc, 'Cancel', { size: 'sm', variant: 'quiet', cls: 'cr-save-cancel' }));
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       if (!name.value.trim()) return;

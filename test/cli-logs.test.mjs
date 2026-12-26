@@ -1,20 +1,15 @@
-// test/cli-logs.test.mjs — `worca logs` (issue #531): the terminal read-side of
-// a run's live log. The CLI reads the run's NDJSON file directly — no Worca
-// server — covering the pretty tail (the same `[source] text` language the
-// foreground run prints), --tail/--component/--level filters, --json verbatim
-// lines, the no-log-yet honesty, and the follow loop: poll-and-append at the
-// writer's cadence, Ctrl-C detaches (exit 0, run untouched), a settled run ends
-// the follow on its own.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdirSync, writeFileSync, appendFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, writeFileSync, appendFileSync, rmSync, symlinkSync } from 'node:fs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { projectStorePath } from '../src/core/store.mjs';
 import { RUN_LOG_FILE } from '../src/core/run-log.mjs';
+import { cmdLogs } from '../src/cli/logs.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -23,7 +18,6 @@ const home = useTempHome(after);
 
 function run(args, extraEnv = {}) {
   return new Promise((res) => {
-    // HOME too: settings.json resolves under HOME, not WORCA_HOME.
     const env = { ...process.env, WORCA_HOME: home, HOME: home, USERPROFILE: home, ...extraEnv };
     const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', CLI, ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = ''; let stderr = '';
@@ -33,7 +27,6 @@ function run(args, extraEnv = {}) {
   });
 }
 
-/** Seed one pipelines row (columns mirror what the runs/detail readers SELECT). */
 function insertPipeline({ id, projectKey, title, status, minutesAgo = 5 }) {
   const iso = (ms) => new Date(ms).toISOString();
   const t = Date.now() - minutesAgo * 60_000;
@@ -43,8 +36,6 @@ function insertPipeline({ id, projectKey, title, status, minutesAgo = 5 }) {
   `).run(id, projectKey, title, status, iso(t), iso(t + 30_000));
 }
 
-/** Seed a run + its run-dir log file; returns the run dir (basename ends -<id>).
- *  `lines` are already-encoded NDJSON strings (one record each). */
 function seedLog(id, lines, { projectKey = 'proj-a', status = 'running' } = {}) {
   insertPipeline({ id, projectKey, title: 'log demo', status });
   const dir = join(projectStorePath(projectKey), 'pipelines', `run-${id}`);
@@ -63,10 +54,6 @@ const FIVE = [
   line('orchestrator', 'info', 'retrying execution'),
 ];
 
-// ── the dispatch contract ────────────────────────────────────────────────────────
-
-// The usage refusals (missing id, unknown option, two ids, unknown id, ambiguous prefix) are
-// pinned in-process in test/cli-verbs-inproc.test.mjs; one of them stays here end to end.
 test('help prints the logs usage; a bad flag fails with exit 2 and its message', async () => {
   const help = await run(['logs', 'help']);
   assert.equal(help.code, 0, help.stderr);
@@ -75,8 +62,6 @@ test('help prints the logs usage; a bad flag fails with exit 2 and its message',
   assert.equal(bad.code, 2);
   assert.match(bad.stderr, /--level must be one of debug, info, warn, error/);
 });
-
-// ── the pretty tail ──────────────────────────────────────────────────────────────
 
 test('pretty mode renders [source] text level-colored; --tail cuts from the END of the log', async () => {
   seedLog('22220001', FIVE);
@@ -103,8 +88,6 @@ test('pretty mode renders [source] text level-colored; --tail cuts from the END 
 test('--component / --level THRESHOLD filters, unparseable lines survive, --json is verbatim (and --component= parses)', async () => {
   await checkRows([
     { name: '--component filters; --level is a THRESHOLD (warn shows warn and error); unparseable lines survive unfiltered views', run: async () => {
-      // 'artifact' is a real level the writer emits (provenance records) that sits
-      // outside the severity ladder; a record with no level counts as 'info'.
       seedLog('22220003', [...FIVE, line('artifact', 'artifact', 'wrote review.md'), '{"source":"x","text":"no level here"}', '{not json']);
       const comp = await run(['logs', '22220003', '--component', 'claude']);
       assert.match(comp.stdout, /context window at 80%/);
@@ -145,11 +128,9 @@ test('a run with no log file yet says so honestly and exits 0; a unique prefix r
   assert.equal(r.code, 0, r.stderr);
   assert.match(r.stdout, /No log yet for run 55550001/);
   const prefixed = await run(['logs', '5555']);
-  assert.equal(prefixed.code, 0, prefixed.stderr); // the only 5555* run is the one above
+  assert.equal(prefixed.code, 0, prefixed.stderr);
   assert.match(prefixed.stdout, /No log yet for run 55550001/);
 });
-
-// ── the follow loop ──────────────────────────────────────────────────────────────
 
 function spawnFollow(args, extraEnv = {}) {
   const env = { ...process.env, WORCA_HOME: home, HOME: home, USERPROFILE: home, WORCA_LOGS_FOLLOW_MS: '150', ...extraEnv };
@@ -161,8 +142,6 @@ const collect = (child) => new Promise((res) => {
   child.stderr.on('data', (b) => (text += b.toString()));
   child.on('exit', (code) => res({ code: code ?? 0, text }));
 });
-/** Resolve once the child has printed a line matching `re` (a fixed sleep races a slow CI runner's startup). A line
- *  that never comes fails with what was printed and ends the child: a follow left running keeps this file's process alive. */
 const printed = (child, re, ms = 6000) => new Promise((res, rej) => {
   let text = '';
   const timer = setTimeout(() => { child.kill('SIGKILL'); rej(new Error(`nothing matching ${re} within ${ms} ms; printed:\n${text}`)); }, ms);
@@ -175,7 +154,7 @@ test('follow appends new lines as they land; Ctrl-C detaches with exit 0, the ru
   const dir = seedLog(id, [line('orchestrator', 'info', 'first line')]);
   const child = spawnFollow(['logs', id, '-f', '--json']);
   const done = collect(child);
-  await printed(child, /first line/);   // following: the seed is out
+  await printed(child, /first line/);
   appendFileSync(join(dir, RUN_LOG_FILE), line('orchestrator', 'info', 'second line') + '\n' + line('claude', 'warn', 'third line') + '\n');
   await printed(child, /third line/);
   child.kill('SIGINT');
@@ -212,8 +191,6 @@ test('follow picks up a truncation (the log resets) without dying', { timeout: 1
   const child = spawnFollow(['logs', id, '-f', '--json']);
   const done = collect(child);
   await printed(child, /old era/);
-  // A real truncation SHRINKS the file (restart wipes to empty, cleanup
-  // deletes) — the detector is size-shrink based, so the replacement is shorter.
   writeFileSync(join(dir, RUN_LOG_FILE), '{"text":"new era"}\n');
   await printed(child, /new era/);
   child.kill('SIGINT');
@@ -227,7 +204,6 @@ test('follow on a run with no log file yet waits for it instead of crashing', { 
   insertPipeline({ id, projectKey: 'proj-a', title: 'not started', status: 'running' });
   const child = spawnFollow(['logs', id, '-f', '--json']);
   const done = collect(child);
-  // The file must appear only after the CLI said it is waiting for it.
   await printed(child, /No log yet for run 33330004; waiting/);
   const dir = join(projectStorePath('proj-a'), 'pipelines', `run-${id}`);
   mkdirSync(dir, { recursive: true });
@@ -251,7 +227,7 @@ test('follow applies --level and --component to appended lines too', { timeout: 
     line('orchestrator', 'error', 'other component'),
     line('claude', 'warn', 'kept warn'),
   ].join('\n') + '\n');
-  await printed(child, /kept warn/);   // the last appended line: the two before it were read and filtered
+  await printed(child, /kept warn/);
   child.kill('SIGINT');
   const { code, text } = await done;
   assert.equal(code, 0, text);
@@ -266,8 +242,8 @@ test('follow never splits a record that is mid-append when read', { timeout: 150
   const dir = seedLog(id, [line('orchestrator', 'info', 'whole')]);
   const file = join(dir, RUN_LOG_FILE);
   const rec = line('claude', 'info', 'split across two flushes ✓');
-  const cut = Buffer.from(rec).length - 3; // inside the multi-byte ✓
-  appendFileSync(file, Buffer.from(rec).subarray(0, cut)); // a partial record before following starts
+  const cut = Buffer.from(rec).length - 3;
+  appendFileSync(file, Buffer.from(rec).subarray(0, cut));
   const child = spawnFollow(['logs', id, '-f', '--json']);
   const done = collect(child);
   await printed(child, /"whole"/);
@@ -278,4 +254,77 @@ test('follow never splits a record that is mid-append when read', { timeout: 150
   assert.equal(code, 0, text);
   const recs = text.split('\n').filter((l) => l.startsWith('{'));
   assert.deepEqual(recs, [line('orchestrator', 'info', 'whole'), rec], 'each record printed once, whole');
+});
+
+test('a link or a pipe planted at the log is no log: neither printed nor waited on, at the start or while following', { timeout: 30000, skip: process.platform === 'win32' }, async () => {
+  const secret = join(home, 'credentials.json');
+  writeFileSync(secret, line('x', 'info', 'canary') + '\n' + line('x', 'info', 'canary') + '\n');
+  const plant = { link: (log) => symlinkSync(secret, log), pipe: (log) => assert.equal(spawnSync('mkfifo', [log]).status, 0) };
+  await checkRows(Object.entries(plant).flatMap(([kind, put], i) => [
+    { name: `a ${kind} at the start`, run: async () => {
+      const id = `4444000${i}`;
+      const log = join(seedLog(id, []), RUN_LOG_FILE);
+      rmSync(log); put(log);
+      const child = spawnFollow(['logs', id]);
+      const done = collect(child);
+      await printed(child, /No log yet/);
+      assert.doesNotMatch((await done).text, /canary/);
+    } },
+    { name: `a ${kind} swapped in while following`, run: async () => {
+      const id = `4444001${i}`;
+      const log = join(seedLog(id, [line('orchestrator', 'info', 'first line')]), RUN_LOG_FILE);
+      const child = spawnFollow(['logs', id, '-f', '--json']);
+      const done = collect(child);
+      await printed(child, /first line/);
+      rmSync(log); put(log);
+      getDb().prepare("UPDATE pipelines SET status = 'done' WHERE id = ?").run(id);
+      await printed(child, new RegExp(`run ${id} done`));
+      assert.doesNotMatch((await done).text, /canary/);
+    } },
+  ]));
+});
+
+async function followHere(t, id, afterRead) {
+  const lines = [];
+  const db = getDb();
+  const prepare = db.prepare.bind(db);
+  let reads = 0;
+  t.mock.method(db, 'prepare', (sql) => { if (lines.length) afterRead(reads += 1); return prepare(sql); });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let ended = false;
+  const follow = cmdLogs([id, '-f', '--json'], { out: (s) => lines.push(s), c: (_n, s) => s, fail: (m) => { throw new Error(m); } });
+  follow.catch(() => {}).then(() => { ended = true; });
+  while (!ended) { await new Promise((r) => { setImmediate(r); }); t.mock.timers.tick(1000); }
+  assert.equal(await follow, 0);
+  return lines;
+}
+const ends = (id) => getDb().exec(`UPDATE pipelines SET status = 'done' WHERE id = '${id}'`);
+
+test('follow goes on when another process keeps the store locked for a moment', async (t) => {
+  const id = '33330008';
+  const first = line('orchestrator', 'info', 'first line');
+  seedLog(id, [first]);
+  const lines = await followHere(t, id, (n) => { if (n === 1) { ends(id); throw new Error('database is locked'); } });
+  assert.deepEqual(lines, [first, `run ${id} done.`]);
+});
+
+test('follow prints a character whole although it arrived in two reads', async (t) => {
+  const id = '33330009';
+  const [first, rec] = [line('orchestrator', 'info', 'first line'), line('claude', 'info', 'tests pass \u2713')];
+  const file = join(seedLog(id, [first]), RUN_LOG_FILE);
+  const bytes = Buffer.from(`${rec}\n`);
+  const inside = bytes.indexOf('\u2713') + 1;
+  const lines = await followHere(t, id, (n) => {
+    if (n === 1) appendFileSync(file, bytes.subarray(0, inside));
+    if (n === 2) { appendFileSync(file, bytes.subarray(inside)); ends(id); }
+  });
+  assert.deepEqual(lines, [first, rec, `run ${id} done.`]);
+});
+
+test('follow still prints the lines that are written just after the run has ended', async (t) => {
+  const id = '33330010';
+  const [first, last] = [line('orchestrator', 'info', 'first line'), line('orchestrator', 'info', 'last line')];
+  const file = join(seedLog(id, [first]), RUN_LOG_FILE);
+  const lines = await followHere(t, id, () => { ends(id); appendFileSync(file, `${last}\n`); });
+  assert.deepEqual(lines, [first, last, `run ${id} done.`]);
 });

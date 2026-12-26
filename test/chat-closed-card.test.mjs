@@ -1,6 +1,3 @@
-// test/chat-closed-card.test.mjs — plan 08, slice 08-6 (Review focus 4): an old chat's Ship, Route and requirement-change
-// cards, and a feature's Changes card, read as ONE closed line: what the card was, then "This card is from an earlier
-// version of Worca." Nothing to press, no link, no fetch. A plain run's Changes card keeps its buttons.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

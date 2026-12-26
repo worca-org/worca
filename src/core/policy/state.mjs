@@ -1,11 +1,3 @@
-// src/core/policy/state.mjs
-// Per-run team-policy state (pipelines.policy_state, v32) and the per-window total-cap
-// acknowledgements (project_config.extra.teamPolicy.acks). The run state is what the
-// History meta line, the resume gate and the metrics record read:
-//   { home, sha, overrides: ['pipeline'|'total'], exceeded: ['pipeline'|'total'],
-//     deviations: ['model:…', …], unattended: bool, reason: string|null, at }
-// Reads never throw; a corrupt blob reads as {}.
-
 import { prepare } from '../db.mjs';
 import { readTeamPolicyPrefs, writeTeamPolicyPrefs } from '../config.mjs';
 import { TEXT_MAX } from './registry.mjs';
@@ -20,7 +12,6 @@ export function cleanReason(v) {
   return chars.length > TEXT_MAX ? chars.slice(0, TEXT_MAX).join('') : s;
 }
 
-/** @returns {object} the run's policy state, {} when none */
 export function readPolicyState(pipelineId) {
   if (!pipelineId) return {};
   try {
@@ -31,11 +22,6 @@ export function readPolicyState(pipelineId) {
   } catch { return {}; }
 }
 
-/**
- * Merge `patch` into the run's policy state. List fields (overrides / exceeded / deviations)
- * are UNIONED, never replaced, so the gate can add 'pipeline' after the resume set 'total'.
- * @returns {object} the merged state
- */
 export function writePolicyState(pipelineId, patch = {}) {
   if (!pipelineId) return {};
   const cur = readPolicyState(pipelineId);
@@ -49,15 +35,12 @@ export function writePolicyState(pipelineId, patch = {}) {
   return next;
 }
 
-/** True when the developer chose to continue past the team's per-pipeline cap on this run. */
 export function hasPipelineOverride(pipelineId) {
   return (readPolicyState(pipelineId).overrides || []).includes('pipeline');
 }
 
-// ---- total-cap acknowledgements (design §7: once per window per home) -----------------
 const ackKey = (home, windowStartMs) => `${String(home).toLowerCase()}|${windowStartMs}`;
 
-/** @returns {{at:string, reason:string|null}|null} */
 export function readTotalAck(projectKey, home, windowStartMs) {
   const prefs = readTeamPolicyPrefs(projectKey);
   const acks = prefs?.acks && typeof prefs.acks === 'object' ? prefs.acks : {};
@@ -65,7 +48,6 @@ export function readTotalAck(projectKey, home, windowStartMs) {
   return v && typeof v === 'object' ? v : null;
 }
 
-/** Record the acknowledgement; older windows are swept so the blob never grows. */
 export function setTotalAck(projectKey, home, windowStartMs, { reason = null, by = null } = {}) {
   const prefs = readTeamPolicyPrefs(projectKey);
   const acks = {};

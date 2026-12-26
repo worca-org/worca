@@ -1,14 +1,8 @@
-// test/api-endpoint-import.test.mjs
-// Importing what a server you run serves (model-bridge-design.md §8.4): the two routes over a
-// stubbed endpoint, the entries they write (free, keyless, the served window pinned), a second
-// import that refreshes instead of duplicating, the rows that are refused, the CLI's own listing
-// and import, and the import sheet's markup. Sandboxes HOME (settings.json) + WORCA_HOME (DB).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { appServer } from './helpers/app-server.mjs';
 import { rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { JSDOM } from 'jsdom';
 import { _resetForTests } from '../src/core/db.mjs';
 import { cmdModels } from '../src/cli/models.mjs';
@@ -24,7 +18,6 @@ const realFetch = globalThis.fetch;
 const jfetch = async (path, opts) => { const r = await realFetch(`${base}${path}`, opts); return { status: r.status, body: await r.json().catch(() => null) }; };
 const post = (path, body) => jfetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
-// A stand-in Ollama: /api/tags with one chat model, one that cannot call tools and one embedding.
 let tagsBody;
 before(async () => {
   homeDir = tmpDir('worca-cc-epimp-home-');
@@ -71,7 +64,6 @@ test('GET /api/providers/openai/models asks the endpoint and marks what may be i
   assert.equal(by['nomic-embed-text:latest'].importable, false);
   assert.match(by['nomic-embed-text:latest'].blocked, /embedding model/);
   assert.ok(body.warnings.length);
-  // An unreachable endpoint is a 400 that says what was tried, not a 500.
   const dead = await jfetch('/api/providers/openai/models?baseUrl=http://127.0.0.1:9/v1');
   assert.equal(dead.status, 400);
   assert.match(dead.body.error, /no OpenAI-compatible model list/);
@@ -96,10 +88,9 @@ test('POST import: the entry is free, keyless, ready, and carries the served win
   assert.equal(entry.needsSignIn, false, 'ready without a key: the base URL is local');
   assert.deepEqual(entry.efforts, ['medium']);
 
-  // The user renames it and prices it; a second import refreshes the upstream only.
   const patched = await jfetch('/api/models/ollama-qwen3-coder-30b', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ label: 'My coder' }) });
   assert.equal(patched.status, 200);
-  tagsBody.models[0].details.context_length = 300000;   // the endpoint changed under us
+  tagsBody.models[0].details.context_length = 300000;
   const second = await post('/api/providers/openai/import-models', { ids: ['qwen3-coder:30b'], baseUrl: endpointUrl });
   assert.deepEqual(second.body.created, []);
   assert.deepEqual(second.body.updated, ['ollama-qwen3-coder-30b']);
@@ -148,7 +139,6 @@ test('the import sheet: a blocked row cannot be ticked, an unknown window says w
   const rows = [...sheet.querySelectorAll('tbody tr')];
   assert.deepEqual(rows.map((r) => r.dataset.id), ['qwen3-coder:30b', 'glm-4.7-flash:latest', 'nomic-embed-text:latest']);
   assert.equal(rows[0].querySelector('td.num').textContent, '66k');
-  // ADD-3: a mark beside each name: Qwen's and GLM's vendors; an embedding model of no known vendor wears the own mark.
   assert.deepEqual(rows.map((r) => r.querySelectorAll('td')[1].querySelector('.mdl-mark.sm')?.className), ['mdl-mark sm', 'mdl-mark sm', 'mdl-mark sm own g-blue']);
   assert.equal(rows[1].querySelector('.mvi-ctx-unknown').textContent, '? · supports 203k');
   assert.equal(rows[1].querySelector('.mvi-status').textContent, 'In catalogue · not loaded');
@@ -158,7 +148,6 @@ test('the import sheet: a blocked row cannot be ticked, an unknown window says w
   assert.match(rows[2].querySelector('.mvi-status').textContent, /an embedding model/);
   for (const c of sheet.querySelectorAll('.mvi-cb')) c.checked = true;
   assert.deepEqual(collectImportSheet(sheet), ['qwen3-coder:30b'], 'a row that cannot be imported, or one already in the catalogue, is never collected, even ticked: never imported twice');
-  // Nothing importable: the button is dead rather than posting an empty pick.
   const empty = renderEndpointSheet({ serverLabel: 'Ollama', baseUrl: 'http://x/v1', models: [{ id: 'e', importable: false }] }, { doc });
   assert.equal(empty.querySelector('.mvi-go').disabled, true);
 });

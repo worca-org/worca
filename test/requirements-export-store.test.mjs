@@ -1,5 +1,3 @@
-// test/requirements-export-store.test.mjs — the export setup per scope, the ticket link per feature and the `export` turn
-// (plans/requirements-a6-design.md §3, D2, D7, D10, D12).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';

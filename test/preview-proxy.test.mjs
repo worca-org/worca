@@ -1,5 +1,3 @@
-// test/preview-proxy.test.mjs — the Browser tab's preview proxy (issue 1064): loopback only, allowed ports only, a
-// live token per port, sandboxed pages, root-relative URLs moved under the prefix, and WebSocket upgrades (HMR).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -14,8 +12,10 @@ import { cssSelector } from '../src/shared/element-snippet.mjs';
 import { nextDevRefusal, startNextDevStub } from './helpers/next-dev-rule.mjs';
 import { createPageCapture } from '../src/core/page-capture.mjs';
 import { loadFindTools } from '../src/core/graph/media-preflight.mjs';
+import { sleep, waitFor } from './helpers/wait.mjs';
 
-const TOK = 'abcdefghijklmnopqrstuvwx';   // 24 chars, the minted shape
+const TOK = 'abcdefghijklmnopqrstuvwx';
+const chrome = (await loadFindTools()).findChrome({ env: process.env });
 
 test('parsePreviewPath: port, token and the rest with its query; refusals for anything else', () => {
   assert.deepEqual(parsePreviewPath(`/preview/5173/${TOK}/src/a.js?v=1`), { port: 5173, token: TOK, rest: '/src/a.js?v=1', bare: false });
@@ -187,17 +187,20 @@ test('headers: no Worca credential goes up; nothing unsafe comes down; the page 
     'content-security-policy': "img-src 'self'", 'access-control-allow-origin': 'http://localhost:5173', location: '/next', 'content-type': 'text/css',
     'cross-origin-resource-policy': 'same-origin', 'transfer-encoding': 'chunked', nel: '{"report_to":"x"}', 'report-to': '{}',
     'reporting-endpoints': 'x="https://e"', 'accept-ch': 'Sec-CH-UA', 'critical-ch': 'Sec-CH-UA', 'set-login': 'logged-in',
+    'alt-svc': 'h3="other.example:443"', 'public-key-pins': 'pin-sha256="x"; max-age=1', 'service-worker-allowed': '/',
+    'access-control-allow-credentials': 'true',
     connection: 'x-hop-down', 'x-hop-down': '1' }, { port: 5173, prefix, opaque: true });
   assert.deepEqual(down, { 'content-type': 'text/css', location: `${prefix}next`, 'content-security-policy': ["img-src 'self'", SANDBOX_CSP],
     'referrer-policy': 'same-origin', 'access-control-allow-origin': 'null', vary: 'Origin' });
+  assert.equal(responseHeaders({ 'access-control-allow-origin': '*' }, { port: 5173, prefix })['access-control-allow-origin'], undefined);
   assert.doesNotMatch(SANDBOX_CSP, /allow-same-origin/);
 });
 
-// ── through a real socket ─────────────────────────────────────────────────────────────────────────
 const closers = [];
 after(async () => { for (const c of closers.reverse()) await c(); });
 const listen = (srv, host = '127.0.0.1') => new Promise((r) => srv.listen(0, host, () => { closers.push(() => new Promise((d) => { srv.closeAllConnections?.(); srv.close(() => d()); })); r(srv.address().port); }));
 
+const CP1251 = Buffer.from([0x3c, 0x70, 0x3e, 0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2]);
 async function rig({ upstreamHost = '127.0.0.1', isWorca, hostCacheMs } = {}) {
   const seen = [];
   const app = http.createServer((req, res) => {
@@ -210,6 +213,7 @@ async function rig({ upstreamHost = '127.0.0.1', isWorca, hostCacheMs } = {}) {
       if (req.url === '/rp') { res.writeHead(200, { 'content-type': 'text/plain', 'referrer-policy': 'unsafe-url' }); return res.end('rp'); }
       if (req.url === '/framed') { res.writeHead(200, { 'content-type': 'text/html', 'x-frame-options': 'DENY' }); return res.end('<p>no</p>'); }
       if (req.url === '/app.css') { res.writeHead(200, { 'content-type': 'text/css' }); return res.end('a{background:url(/bg.png)}'); }
+      if (req.url === '/cp1251') { res.writeHead(200, { 'content-type': 'text/html; charset=windows-1251' }); return res.end(CP1251); }
       if (req.url === '/moved') { res.writeHead(302, { location: '/' }); return res.end(); }
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ echo: body }));
@@ -217,6 +221,7 @@ async function rig({ upstreamHost = '127.0.0.1', isWorca, hostCacheMs } = {}) {
   });
   app.on('upgrade', (req, socket) => {
     seen.push({ method: 'UPGRADE', url: req.url, headers: req.headers });
+    if (req.url === '/ends') return socket.end('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n');
     socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSet-Cookie: x=1\r\n\r\n');
     socket.on('data', (d) => socket.write(`echo:${d}`));
     socket.on('end', () => socket.destroy());
@@ -229,8 +234,8 @@ async function rig({ upstreamHost = '127.0.0.1', isWorca, hostCacheMs } = {}) {
   const front = http.createServer((req, res) => proxy.handle(req, res));
   front.on('upgrade', (req, socket, head) => proxy.upgrade(req, socket, head));
   const port = await listen(front);
-  closers.push(async () => proxy.closeAll());   // first at teardown: server.close() never ends upgraded sockets
-  return { seen, target, tokens, held, port, token: tokens.issue(target), proxy };
+  closers.push(async () => proxy.closeAll());
+  return { seen, target, tokens, held, port, token: tokens.issue(target), proxy, clients: () => new Promise((r) => { front.getConnections((_e, n) => r(n)); }) };
 }
 function get(port, path, { method = 'GET', headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
@@ -245,6 +250,7 @@ function get(port, path, { method = 'GET', headers = {}, body } = {}) {
     r.end();
   });
 }
+const upgradeRequest = (path) => `GET ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nOrigin: null\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`;
 function rawUpgrade(port, path) {
   return new Promise((resolve) => {
     const s = net.connect(port, '127.0.0.1');
@@ -255,7 +261,7 @@ function rawUpgrade(port, path) {
       if (text.includes('echo:ping') || !/^HTTP\/1\.1 101/.test(text)) { s.destroy(); resolve(text); }
     });
     s.on('error', () => resolve(text));
-    s.write(`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nOrigin: null\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`);
+    s.write(upgradeRequest(path));
   });
 }
 
@@ -289,6 +295,91 @@ test('proxy: an HTML page is rewritten and sandboxed; scripts stream; bodies and
   const bare = await get(r.port, base.slice(0, -1) + '?a=1');
   assert.equal(bare.status, 308);
   assert.equal(bare.headers.location, `${base}?a=1`);
+});
+
+test('proxy: a page asked for without Sec-Fetch-Dest gets the shim and the import map: it may be the page itself', async () => {
+  const r = await rig();
+  const page = await get(r.port, previewPrefix(r.target, r.token));
+  assert.ok(page.text.includes('<script>(function(){var P='), 'the shim');
+  assert.ok(page.text.includes('type="importmap"'));
+});
+
+test('proxy: a page in another charset keeps its bytes', async () => {
+  const r = await rig();
+  const page = await get(r.port, `${previewPrefix(r.target, r.token)}cp1251`);
+  assert.ok(page.text.endsWith(CP1251.toString('latin1')));
+});
+
+async function earlyUpload(answer, { isWorca, headers = '', size = 1_000_000 } = {}) {
+  const got = { bytes: 0, whole: false, requests: 0, text: '' };
+  const app = http.createServer((req, res) => {
+    got.requests += 1;
+    req.on('data', (d) => { got.bytes += d.length; });
+    req.on('end', () => { got.whole = true; });
+    req.on('error', () => {});
+    answer(res);
+  });
+  app.keepAliveTimeout = 0;
+  const target = await listen(app);
+  const tokens = createPreviewTokens();
+  const proxy = createPreviewProxy({ tokens, refuse: (p) => portRefusal(p, { held: [target] }), isWorca });
+  const front = http.createServer((req, res) => proxy.handle(req, res));
+  const port = await listen(front);
+  const url = previewPrefix(target, tokens.issue(target)) + 'up';
+  const half = 'x'.repeat(size / 2);
+  const client = net.connect(port, '127.0.0.1');
+  client.on('data', (d) => { got.text += d; });
+  client.on('error', () => {});
+  client.write(`POST ${url} HTTP/1.1\r\nhost: 127.0.0.1\r\n${headers}content-length: ${size}\r\n\r\n${half}`);
+  const count = (server) => new Promise((r) => { server.getConnections((_e, n) => r(n)); });
+  return { got, client, half, url, open: () => count(app), clients: () => count(front) };
+}
+
+test('proxy: an upload whose answer comes first reaches the dev server whole', async () => {
+  const { got, client, half } = await earlyUpload((res) => res.writeHead(202).end('later'));
+  try {
+    await waitFor(() => got.text.includes('later'));
+    await sleep(50);
+    client.write(half);
+    await waitFor(() => got.whole);
+    assert.equal(got.bytes, 1_000_000);
+  } finally { client.destroy(); }
+});
+
+test('proxy: an upload the dev server refuses before it was read holds no later request of that connection', async () => {
+  const { got, client, half, url } = await earlyUpload((res) => res.writeHead(503, { connection: 'close' }).end('busy'));
+  try {
+    await waitFor(() => /busy|HTTP\/1\.1 502/.test(got.text));
+    await sleep(50);
+    client.write(`${half}GET ${url} HTTP/1.1\r\nhost: 127.0.0.1\r\n\r\n`);
+    await waitFor(() => got.text.match(/HTTP\/1\.1 \d+/g).length === 2);
+  } finally { client.destroy(); }
+});
+
+for (const [what, answer, opts, shown] of [
+  ['half sent', (res) => res.writeHead(202).end('later'), {}, 'later'],
+  ['half sent, whose page is refused in a frame,', (res) => { res.writeHead(200, { 'content-type': 'text/html', 'x-frame-options': 'DENY' }); res.write('<p>'); }, { headers: 'sec-fetch-dest: iframe\r\n' }, 'FRAME_REFUSED'],
+]) {
+  test(`proxy: a client that leaves an answered upload ${what} leaves no connection to the dev server behind`, async () => {
+    const { got, client, open } = await earlyUpload(answer, opts);
+    await waitFor(() => got.text.includes(shown));
+    await sleep(50);
+    client.destroy();
+    await waitFor(async () => (await open()) === 0, { timeout: 3000 });
+  });
+}
+
+test('proxy: a client that left while its port was checked opens no connection to the dev server', async () => {
+  let checked = null;
+  const { got, client, open, clients } = await earlyUpload((res) => res.end('later'), { isWorca: () => new Promise((r) => { checked = r; }),
+    size: 1000 });
+  await waitFor(() => checked);
+  client.destroy();
+  await waitFor(async () => (await clients()) === 0);
+  checked(false);
+  await sleep(100);
+  assert.equal(got.requests, 0);
+  assert.equal(await open(), 0);
 });
 
 test('proxy: a frame-refusing page shows the note, only when it is the framed document', async () => {
@@ -348,6 +439,33 @@ test('proxy: WebSocket upgrades (HMR) pipe both ways; a bad token or port is ref
   assert.equal(r.seen.length, n);
 });
 
+test('proxy: a refused upgrade, and one the dev server ends, close the socket of a client that never ends its side', async () => {
+  const r = await rig();
+  for (const path of ['/preview/x/', `${previewPrefix(r.target, r.token)}ends`]) {
+    const client = net.connect({ port: r.port, host: '127.0.0.1', allowHalfOpen: true });
+    let text = '';
+    client.on('data', (d) => { text += d; });
+    client.on('error', () => {});
+    client.write(upgradeRequest(path));
+    await waitFor(() => text.includes('\r\n\r\n'));
+    try { await waitFor(async () => (await r.clients()) === 0); } finally { client.destroy(); }
+  }
+});
+
+test('proxy: an upgrade whose client left while its port was checked never reaches the dev server', async () => {
+  let checked = null;
+  const r = await rig({ isWorca: () => new Promise((d) => { checked = d; }) });
+  const base = previewPrefix(r.target, r.token);
+  const client = net.connect(r.port, '127.0.0.1');
+  client.write(upgradeRequest(base));
+  await waitFor(() => checked);
+  client.resetAndDestroy();
+  await waitFor(async () => (await r.clients()) === 0);
+  checked(false);
+  await get(r.port, base);
+  assert.deepEqual(r.seen.map((x) => x.method), ['GET']);
+});
+
 test('proxy: a status below 100, or a 101 to a plain request, gets a 502 note, and Worca keeps serving', async () => {
   const raw = net.createServer((s) => {
     s.on('error', () => {});
@@ -366,7 +484,6 @@ test('proxy: a status below 100, or a 101 to a plain request, gets a 502 note, a
   const base = previewPrefix(target, tokens.issue(target));
   const odd = await get(port, `${base}odd`);
   assert.equal(odd.status, 502, 'writeHead(99) would throw in the response listener and end Worca');
-  // Bounded: with no answer at all, a plain await would hang to the file's timeout instead of failing.
   const sw = await Promise.race([get(port, `${base}switch`), new Promise((r) => setTimeout(() => r({ status: 'no answer in 2 s', text: '' }), 2000))]);
   assert.deepEqual([sw.status, /"UPSTREAM"/.test(sw.text)], [502, true], 'a 101 emits neither response nor error');
   assert.equal((await get(port, `${base}fine`)).text, 'ok', 'still serving');
@@ -376,7 +493,7 @@ test('proxy: a tab that leaves mid-handshake leaves no socket open at the dev se
   let upstreamSocket = null;
   let ended = false;
   const slow = http.createServer();
-  slow.on('upgrade', (req, socket) => {   // never answers
+  slow.on('upgrade', (req, socket) => {
     upstreamSocket = socket;
     socket.on('error', () => {});
     socket.once('end', () => { ended = true; });
@@ -420,7 +537,6 @@ test('proxy: a streamed answer the dev server cuts mid-body (a restart under SSE
     res.once('close', () => { settled = true; });
   });
   r.on('error', () => { settled = true; });
-  // A flag, not an await: without the fix the response never ends, and an await would hang to the file's timeout.
   for (let i = 0; i < 100 && !settled; i++) await new Promise((d) => setTimeout(d, 10));
   r.destroy();
   assert.equal(status, 200, 'precondition: the stream started');
@@ -435,9 +551,9 @@ test('proxy: a Worca that starts later on a token\'s port is refused once the ho
   assert.equal((await get(r.port, prefix)).status, 200, 'a dev server: served');
   assert.deepEqual(asked, [['127.0.0.1', r.target]], 'asked on the host it dials');
   assert.equal(await r.proxy.worcaAt(r.target), false);
-  worca = true;   // the dev server went, a Worca now answers on the port
+  worca = true;
   assert.equal(await r.proxy.worcaAt(r.target), true, 'the mint\'s check asks afresh');
-  await new Promise((d) => setTimeout(d, 60));   // past the host cache
+  await new Promise((d) => setTimeout(d, 60));
   const before = r.seen.length;
   const page = await get(r.port, prefix, { headers: { origin: 'null' } });
   assert.equal(page.status, 409);
@@ -449,7 +565,7 @@ test('proxy: a Worca that starts later on a token\'s port is refused once the ho
 
 test('proxy: forget(port) drops the cached host at once (the next request resolves it again, as after hostCacheMs)', async () => {
   let worca = false;
-  const r = await rig({ isWorca: async () => worca });   // the default 5 s cache: only forget can end it this fast
+  const r = await rig({ isWorca: async () => worca });
   const prefix = previewPrefix(r.target, r.token);
   assert.equal((await get(r.port, prefix)).status, 200);
   worca = true;
@@ -477,13 +593,13 @@ test('Pick shim: the parent turns it on; a click picks the element (the page nev
   w.addEventListener('message', (e) => { if (e.data && String(e.data.type).startsWith('worca-preview:pick')) got.push(e.data); });
   let pageClicks = 0;
   let winClicks = 0;
-  w.addEventListener('click', () => { winClicks += 1; }, true);   // the page's own capture listener on window, after the shim's
+  w.addEventListener('click', () => { winClicks += 1; }, true);
   const btn = w.document.querySelector('button');
   btn.addEventListener('click', () => { pageClicks += 1; });
-  w.document.elementFromPoint = () => btn;   // jsdom lays nothing out
+  w.document.elementFromPoint = () => btn;
   const fromParent = (data) => w.dispatchEvent(new w.MessageEvent('message', { data, source: w }));
   const fromPage = (data) => w.dispatchEvent(new w.MessageEvent('message', { data, source: null }));
-  fromPage({ type: 'worca-preview:pick', on: true });                    // not the parent: ignored
+  fromPage({ type: 'worca-preview:pick', on: true });
   btn.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true }));
   assert.equal(pageClicks, 1);
   fromParent({ type: 'worca-preview:pick', on: true });
@@ -636,7 +752,6 @@ test('the shim makes scripts and links a script adds under the prefix CORS reque
   w.close();
 });
 
-/** A shimmed preview window. */
 function shimmed() {
   const prefix = previewPrefix(5173, TOK);
   const dom = new JSDOM('<!doctype html><head></head><body></body>', { url: `http://127.0.0.1:4317${prefix}`, runScripts: 'outside-only' });
@@ -692,7 +807,6 @@ test('the shim moves markup put in through outerHTML, insertAdjacentHTML, a shad
   range.selectNodeContents(d.body);
   check(range.createContextualFragment(link('frag')), 'frag');
 
-  // Text targets: the markup is text there, so nothing is put into it (the prefix pass stays as it was).
   const js = 'var s="<link href=/x.css>"';
   const moved = `var s="<link href=${prefix}x.css>"`;
   for (const tag of ['script', 'style', 'textarea', 'title']) {
@@ -711,7 +825,6 @@ test('the shim moves markup put in through outerHTML, insertAdjacentHTML, a shad
   ta.insertAdjacentHTML('afterend', link('beside'));
   check(d.body, 'beside');
 
-  // null reaches the native sink as it is.
   const el = d.createElement('div');
   el.innerHTML = null;
   assert.equal(el.innerHTML, '');
@@ -737,13 +850,10 @@ test('the shim\'s markup pass agrees with rewriteHtml tag for tag', () => {
   const served = new JSDOM(`<body>${rewriteHtml(corpus, { prefix, port: 5173, inject: false })}`);
   const div = d.createElement('div');
   div.innerHTML = corpus;
-  // The corpus starts with <script>, which a document parser puts in <head>.
   assert.deepEqual(list(div), list(served.window.document).filter(([n]) => n !== 'head' && n !== 'body' && n !== 'html'));
   w.close();
 });
 
-/** The first `>` is inside the quoted value, so the tag slice ends before the closing quote. Dropping the opening quote
- *  would turn the value's text into markup. */
 const UNCLOSED = '<link href="a.css" crossorigin="use-credentials><script>alert(1)</script><p title="x">';
 
 test('rewriteHtml: an app\'s own use-credentials script or stylesheet loads as anonymous; a foreign one keeps it', () => {
@@ -830,7 +940,7 @@ test('the markup passes stay linear on hostile input', () => {
   for (const html of inputs) {
     const server = cpu(() => rewriteHtml(html, { prefix, port: 5173, inject: false }));
     assert.ok(server < 2000, `rewriteHtml ${Math.round(server)} ms: ${html.slice(0, 40)}`);
-    const native = cpu(() => { bare.innerHTML = html; });   // jsdom's own parse of the same input, no shim
+    const native = cpu(() => { bare.innerHTML = html; });
     const shim = cpu(() => { div.innerHTML = html; });
     assert.ok(shim < 2000 + 3 * native, `shim ${Math.round(shim)} ms, native ${Math.round(native)} ms: ${html.slice(0, 40)}`);
   }
@@ -838,7 +948,6 @@ test('the markup passes stay linear on hostile input', () => {
   w.close();
 });
 
-const chrome = (await loadFindTools()).findChrome({ env: process.env });
 test('real Chrome, the headless capture path: a Next-style page through the proxy loads every /_next chunk (static, script-added, @import)', { skip: !chrome, timeout: 90_000 }, async () => {
   const C = '/_next/static/chunks/';
   const stub = await startNextDevStub({ pages: {
@@ -873,7 +982,6 @@ test('real Chrome, the headless capture path: a Next-style page through the prox
 
 test('real Chrome: stylesheets put in through innerHTML, outerHTML and insertAdjacentHTML, and use-credentials scripts of the app\'s own, load from a Next-style dev server', { skip: !chrome, timeout: 90_000 }, async () => {
   const C = '/_next/static/chunks/';
-  // `<li'+'nk`: the served-page pass also reads inline script text, and would give a literal `<link` its crossorigin.
   const sheet = (f) => `<li'+'nk rel="stylesheet" href="${C}${f}">`;
   const stub = await startNextDevStub({ pages: {
     '/': { type: 'text/html', body: '<!doctype html><html><head></head><body><div id="y">y </div><div id="h"></div><div id="o"></div><div id="i"></div>'

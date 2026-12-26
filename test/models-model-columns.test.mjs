@@ -23,7 +23,7 @@ const provs = (t, engine) => of(t, engine).providers.map((p) => [p.name, p.statu
 
 test('harnessTree: a harness whose readiness row says not ready is left out; the default harness and the pick\'s own stay; no rows, or no row, lists it', () => {
   const names = (t) => t.map((h) => h.engine);
-  const READY = ['claude', 'copilot', 'gemini', 'goose', 'opencode', 'qwen'];   // Codex is signed out, Cursor is behind the broker
+  const READY = ['claude', 'copilot', 'gemini', 'goose', 'opencode', 'qwen'];
   assert.deepEqual(names(tree()), READY);
   assert.deepEqual(names(harnessTree(CAT, { engines: null })), ['claude', 'codex', 'copilot', 'cursor', 'gemini', 'goose', 'opencode', 'qwen'], 'readiness not known yet: nothing is left out');
   assert.deepEqual(names(tree({ defaultEngine: 'codex' })), ['claude', 'codex', 'copilot', 'gemini', 'goose', 'opencode', 'qwen'], 'the default harness stays');
@@ -86,7 +86,7 @@ test('selectColumn: a shown harness opens on the tick\'s provider or its first w
   assert.deepEqual(selectColumn(t, s, 'model', 'claude-opus-5-5'), { ...s, col: 'model' });
 });
 test('stepColumns: the keys as the table says', () => {
-  const t = tree({ current: { model: 'gpt-6.1-sol', engine: 'codex' } });   // Codex listed as the pick's own harness
+  const t = tree({ current: { model: 'gpt-6.1-sol', engine: 'codex' } });
   const at = (s) => ({ tick: null, ...s });
   const go = (s, key) => stepColumns(t, at(s), key);
   const h = { col: 'harness', harness: 'claude', provider: 'Claude sign-in', model: 'claude-opus-5-5' };
@@ -95,7 +95,7 @@ test('stepColumns: the keys as the table says', () => {
   assert.deepEqual(go(h, 'ArrowDown').state, at({ col: 'harness', harness: 'codex', provider: 'ChatGPT sign-in', model: 'gpt-6.1-sol' }));
   const cop = { ...h, harness: 'copilot', provider: 'Copilot sign-in', model: 'copilot/claude-sonnet-5-5' };
   assert.equal(go(cop, 'ArrowDown').state.harness, 'gemini', 'Cursor, behind the broker, is not listed');
-  const locked = tree({ current: { model: 'gone-1', engine: 'cursor' } });   // listed as the pick's own harness, and locked
+  const locked = tree({ current: { model: 'gone-1', engine: 'cursor' } });
   assert.equal(stepColumns(locked, at(cop), 'ArrowDown').state.harness, 'gemini', 'the locked Cursor is passed by');
   assert.equal(stepColumns(locked, at({ ...h, col: 'inherit', harness: 'cursor', provider: 'Cursor sign-in', model: '' }), 'ArrowDown').state.harness, 'claude', 'from inherit, past a locked shown harness');
   assert.deepEqual([go(h, 'ArrowUp').state.harness, go(h, 'End').state.harness], ['claude', 'qwen']);
@@ -125,7 +125,7 @@ test('pickEfforts and nodeModelPatch: the picked model\'s efforts on the picked 
   assert.deepEqual(pickEfforts({ model: 'openai-gpt-6.1-sol' }, { catalog: CAT }), ['medium', 'high']);
   assert.deepEqual(pickEfforts({ model: 'gpt-6.1-sol' }, { catalog: CAT }), ['minimal', 'low', 'medium', 'high'], 'soft, and not on Claude Code: its own harness');
   assert.deepEqual(pickEfforts(null, { defaultEngine: 'codex' }), ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
-  const own = (m) => m.efforts;   // stands in for plan 1's pickEffortsOn in the wiring
+  const own = (m) => m.efforts;
   assert.deepEqual(pickEfforts({ model: 'openai-gpt-6.1-sol', engine: 'claude' }, { catalog: CAT, effortsOf: own }), ['low', 'medium', 'high']);
   assert.deepEqual(nodeModelPatch({ model: 'gpt-6.1-sol', engine: 'codex' }, { catalog: CAT, effort: 'xhigh' }), { model: 'gpt-6.1-sol', engine: 'codex', effort: null });
   assert.deepEqual(nodeModelPatch({ model: 'openai-gpt-6.1-sol', engine: 'codex' }, { catalog: CAT, effort: 'high' }), { model: 'openai-gpt-6.1-sol', engine: 'codex' });

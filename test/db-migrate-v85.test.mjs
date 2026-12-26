@@ -1,18 +1,8 @@
-// test/db-migrate-v85.test.mjs — req_features.early_start_reason: the reason kept for starting a feature before Ready.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
-
-const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
-const version = (db) => db.prepare('PRAGMA user_version').get().user_version;
-
-test('fresh DB: req_features.early_start_reason exists', () => {
-  const db = new DatabaseSync(':memory:');
-  migrate(db);
-  assert.ok(SCHEMA_VERSION >= 85);
-  assert.ok(cols(db, 'req_features').includes('early_start_reason'));
-});
+import { cols, version } from './helpers/db-shape.mjs';
 
 test('a DB stamped 84 without it gets it, existing rows read NULL, and is stamped current', () => {
   const db = new DatabaseSync(':memory:');
@@ -35,8 +25,6 @@ test('a DB stamped current without the column is healed, its stamp untouched', (
   assert.ok(cols(db, 'req_features').includes('early_start_reason'));
 });
 
-// v85 also numbered the freeform chat tables on the Discord chat branch, so a DB that dev stamped 85 has none of them.
-// The migration step for them is gated at < 85; the hoisted schema-gap repair is what creates them.
 test('a DB stamped 85 by dev (no chat tables) gets them, header_new_off included, and is stamped current', () => {
   const db = new DatabaseSync(':memory:');
   migrate(db);

@@ -1,4 +1,3 @@
-// test/auto-repo-look.test.mjs — the throwaway detached checkout the chat's classifier reads.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, utimesSync, writeFileSync } from 'node:fs';
@@ -13,8 +12,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const base = () => tmpDir('worca-look-base-');
-// git records the REALPATH of a checkout (`/private/var/…` for a `/var/…` tmpdir on macOS), so
-// registrations are matched by the unique dir NAME, never by the path string.
 const registered = async (projectDir, cwd) => (await runGitCapture(projectDir, ['worktree', 'list', '--porcelain'])).stdout.includes(basename(cwd));
 
 test('a directory without a git repository yields null (text-only classification)', async () => {
@@ -27,8 +24,6 @@ test('a directory without a git repository yields null (text-only classification
 test('a git project yields a detached checkout under baseDir that close() removes (idempotent)', async () => {
   const projectDir = gitDir('look');
   const baseDir = base();
-  // Deliberately NO signal: a caller without one (tests, a deps bundle built without a lifetime signal)
-  // must still get a checkout — spawn rejects `signal: null`, so the module must omit the key (Facts).
   const look = await openRepoLook(projectDir, baseDir);
   assert.ok(look && look.cwd.startsWith(baseDir), 'the checkout lives under baseDir');
   assert.ok(basename(look.cwd).startsWith(`${REPO_LOOK_DIRNAME}-`), 'named auto-look-<hex>');
@@ -41,7 +36,7 @@ test('a git project yields a detached checkout under baseDir that close() remove
   await look.close();
   assert.equal(existsSync(look.cwd), false, 'removed');
   assert.equal(await registered(projectDir, look.cwd), false, 'unregistered');
-  await look.close();   // a second close is a no-op
+  await look.close();
   assert.equal(existsSync(look.cwd), false);
 });
 
@@ -56,7 +51,6 @@ test('an already-aborted signal yields null and leaves nothing behind', async ()
   assert.equal(await registered(projectDir, `${REPO_LOOK_DIRNAME}-`), false, 'nothing registered on the project');
 });
 
-// ── Workspace look + sweep (D-W7) ─────────────────────────────────────────────────────────
 const lookDirs = (baseDir) => (existsSync(baseDir) ? readdirSync(baseDir).filter((n) => n.startsWith(`${REPO_LOOK_DIRNAME}-`)) : []);
 const age = (dir, ms = 2 * 3_600_000) => { const t = new Date(Date.now() - ms); utimesSync(dir, t, t); };
 
@@ -79,7 +73,7 @@ test('openWorkspaceRepoLook checks out each member at repos/<key>; close() remov
   assert.equal(existsSync(look.cwd), false, 'the parent dir is gone');
   assert.equal(await registered(a, look.cwd), false, 'unregistered in alpha');
   assert.equal(await registered(b, look.cwd), false, 'unregistered in beta');
-  await look.close();   // idempotent
+  await look.close();
 });
 
 test('openWorkspaceRepoLook skips a non-git member', async () => {
@@ -119,7 +113,6 @@ test('openWorkspaceRepoLook aborted after the first checkout yields null and lea
   const b = gitDir('wlook-mid-b');
   const baseDir = base();
   const ctrl = new AbortController();
-  // The signal trips when the loop reads the SECOND member — alpha is already checked out by then.
   const members = [{ projectKey: 'alpha', projectDir: a }, {
     get projectKey() { ctrl.abort(); return 'beta'; },
     projectDir: b,
@@ -140,7 +133,6 @@ test('openWorkspaceRepoLook with no usable member yields null and leaves no dir'
 });
 
 test('sweepRepoLooks removes stale single-project and workspace looks, keeps fresh ones, tolerates garbage', async () => {
-  // baseDir under the un-realpath'd tmpdir(): git records /private/var/… on macOS, so the sweep must realpath.
   const baseDir = base();
   const single = gitDir('sweep-single');
   const wa = gitDir('sweep-wa');

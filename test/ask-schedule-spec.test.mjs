@@ -1,8 +1,3 @@
-// test/ask-schedule-spec.test.mjs
-// The pure half of scheduled runs in Ask Worca (docs/scheduled-runs.md "Chat"): the user's
-// words → a schedule in their zone (resolveScheduleSpec), the schedule-change validator over
-// injected rows, the event / notice texts, the proposal's `schedule` key, and the context block's
-// timezone key, clock line and card lines.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -14,7 +9,6 @@ import {
 import { createProposalValidator } from '../src/core/ask/proposal.mjs';
 import { validateClientContext, buildContextHeader } from '../src/core/ask/prompt.mjs';
 
-// Fri 2026-09-18 10:00 UTC = 12:00 in Berlin (CEST) = 19:00 in Tokyo.
 const NOW = Date.UTC(2026, 8, 18, 10, 0);
 
 test('when / every in the user\'s zone (refusals, policies, Settings defaults) and effectiveTimeZone fallback', async () => {
@@ -98,7 +92,6 @@ test('the proposal carries `schedule` only when asked, and a bad phrase is one m
   assert.equal(bad.errors.length, 2, 'the brief AND the schedule are reported together');
 });
 
-// Rows as scheduler.mjs maps them (rowToTicket / rowToSchedule), trimmed to what the validator reads.
 const TICKET = { id: '11111111-2222-3333-4444-555555555555', kind: 'once', scheduleId: null, title: 'Upgrade deps', projectDir: '/x/shop', workspaceId: null, runAt: '2026-09-19T00:00:00.000Z', status: 'scheduled' };
 const RULE = { freq: 'daily', interval: 1, time: '04:00', tz: 'UTC', anchor: '2026-09-01', end: { type: 'never' } };
 const SERIES = { id: 'sch_0000abcd', kind: 'recurring', title: 'Nightly', projectDir: '/x/shop', workspaceId: null, rule: RULE, sentence: 'Every day at 04:00',
@@ -131,6 +124,15 @@ test('schedule change: each action is checked against the row (before/after card
       assert.equal((await validate({ id: SERIES.id, action: 'run_now' })).card.summary, 'Run "Nightly" once now; the schedule keeps its times');
       assert.equal((await validate({ id: TICKET.id, action: 'cancel' }, { timeZone: 'UTC' })).card.summary, 'Cancel "Upgrade deps", scheduled for Sat Sep 19, 00:00');
       assert.equal((await validate({ id: SERIES.id, action: 'delete' })).card.summary, 'Delete the schedule "Nightly" (Every day at 04:00)');
+    } },
+    { name: 'schedule change: a new title that holds a hidden credential\'s mark is refused; one that hides nothing is not', run: async () => {
+      rows.set('sch_secret00', { kind: 'recurring', item: { ...SERIES, id: 'sch_secret00', title: 'Sync https://bot:Sup3rSecretPw@git.example.test' } });
+      const bad = await validate({ id: 'sch_secret00', action: 'edit', title: 'Nightly sync https://***@git.example.test' });
+      assert.equal(bad.ok, false);
+      assert.match(bad.errors[0], /title holds a redacted value/);
+      assert.equal((await validate({ id: SERIES.id, action: 'edit', title: 'Mask test ghp_***' })).ok, true);
+      rows.set('sch_cut00000', { kind: 'recurring', item: { ...SERIES, id: 'sch_cut00000', title: `${'x'.repeat(99)} https://bot:Sup3rSecretPw@git.example.test` } });
+      assert.doesNotMatch(JSON.stringify((await validate({ id: 'sch_cut00000', action: 'delete' })).card), /bot|Sup/, 'masked before the 120 character cut');
     } },
     { name: 'schedule change: the wrong kind, a finished row, an occurrence and an unknown id are refused with the way forward', run: async () => {
       const err = async (input) => (await validate(input, { timeZone: 'UTC' })).errors[0];
@@ -205,22 +207,17 @@ test('run chains: after a run id (refusals), sourceFromPrevious vs a branch, a m
       assert.deepEqual(resolveScheduleSpec({ after: 'p1', workspaceId: 'ws_1' }, { nowMs: NOW, timeZone: 'UTC', afterRef }).errors, ['after: ‘Refactor’ targets a project; this run targets a workspace']);
       assert.deepEqual(resolveScheduleSpec({ after: 'p1', when: 'tomorrow 02:00' }, { nowMs: NOW, timeZone: 'UTC', afterRef }).errors, ['give when (run once), every (repeat) OR after (another run), not both']);
       assert.deepEqual(resolveScheduleSpec({ after: 'p1', afterPolicy: 'maybe' }, { nowMs: NOW, timeZone: 'UTC', afterRef }).errors, ['afterPolicy must be one of done | any']);
-      // Each refusal in the after arm, one by one (a mutation sweep found every line below unbound).
       assert.deepEqual(resolveScheduleSpec({ after: 'sch_1' }, { nowMs: NOW, timeZone: 'UTC', afterRef }).errors, ['after: a repeating schedule is not supported — give the id of one of its runs'], 'the sch_ prefix, before any lookup');
       assert.deepEqual(resolveScheduleSpec({ after: 'p1', projectKey: 'proj-2' }, { nowMs: NOW, timeZone: 'UTC', afterRef }).errors, ['after: ‘Refactor’ targets another project']);
       assert.deepEqual(resolveScheduleSpec({ after: 'w1', workspaceId: 'ws_2' }, { nowMs: NOW, timeZone: 'UTC', afterRef }).errors, ['after: ‘Ws’ targets another workspace; this run targets ws_2']);
       assert.deepEqual(resolveScheduleSpec({ after: 'p1', sourceFromPrevious: 'yes' }, { nowMs: NOW, timeZone: 'UTC', afterRef }).errors, ['sourceFromPrevious must be true or false']);
       assert.deepEqual(resolveScheduleSpec({ after: 'p1', count: 3 }, { nowMs: NOW, timeZone: 'UTC', afterRef }).errors, ['count only apply with every']);
       assert.deepEqual(resolveScheduleSpec({ sourceFromPrevious: true }, { nowMs: NOW, timeZone: 'UTC', afterRef }).errors, ['sourceFromPrevious only applies with after']);
-      // …but an explicit `false` is not "given": a plain timed proposal may carry it.
-      // (killer-covered) the ONLY assertion on afterOnly's `sourceFromPrevious === true` special case — do not drop it.
       assert.equal(resolveScheduleSpec({ when: 'tomorrow 02:00', sourceFromPrevious: false }, { nowMs: NOW, timeZone: 'UTC', afterRef }).ok, true);
       assert.deepEqual(resolveScheduleSpec({ after: 'p1' }, { nowMs: NOW, timeZone: 'UTC' }).errors, ['after: scheduled runs are unavailable here']);
-      // The outcome, from the row's status: the pinned sentence is reachable from Ask, not only at Start.
       assert.deepEqual(resolveScheduleSpec({ after: 'e1' }, { nowMs: NOW, timeZone: 'UTC', afterRef }).errors, ['after: ‘Broken’ ended with an error — nothing to wait for']);
       assert.equal(resolveScheduleSpec({ after: 'e1', afterPolicy: 'any' }, { nowMs: NOW, timeZone: 'UTC', afterRef }).ok, true, 'any: an ended run is fine');
       assert.deepEqual(resolveScheduleSpec({ after: 'c1', afterPolicy: 'any' }, { nowMs: NOW, timeZone: 'UTC', afterRef }).errors, ['after: ‘Gone’ was canceled — nothing to wait for'], 'a ticket that ended is refused under either policy');
-      // An interrupted run that can resume is waited for (it has not ended); one with no resume point ended.
       const parked = resolveScheduleSpec({ after: 'i1', sourceFromPrevious: true, projectKey: 'proj-1' }, { nowMs: NOW, timeZone: 'UTC', afterRef });
       assert.deepEqual(parked, { ok: true, schedule: { kind: 'after', after: { kind: 'pipeline', id: 'i1', title: 'Slice 1', status: 'interrupted' }, policy: 'done', sourceFromPrevious: true, text: 'After ‘Slice 1’ finishes' } });
       assert.deepEqual(resolveScheduleSpec({ after: 'i2' }, { nowMs: NOW, timeZone: 'UTC', afterRef }).errors, ['after: ‘Swept’ was interrupted — nothing to wait for']);
@@ -245,9 +242,7 @@ test('run chains: after a run id (refusals), sourceFromPrevious vs a branch, a m
     { name: 'propose_schedule_change move can point a one-off run at another run', run: async () => {
       const rows = {
         aaaa: { kind: 'once', item: { id: 'aaaa', title: 'Tests', status: 'scheduled', runAt: '2026-09-19T00:00:00.000Z', scheduleId: null, projectDir: '/p/shop', projectKey: 'proj-1', workspaceId: null, after: null } },
-        // A run that has already gone: the status guard must still win over the new after-branch.
         ffff: { kind: 'once', item: { id: 'ffff', title: 'Gone', status: 'fired', runAt: '2026-09-19T00:00:00.000Z', scheduleId: null, projectDir: '/p/shop', projectKey: 'proj-1', workspaceId: null, after: null } },
-        // Already chained, on the predecessor's branch — the row's `after` has no title (rowToTicket's shape).
         bbbb: { kind: 'once', item: { id: 'bbbb', title: 'Docs', status: 'scheduled', runAt: '9999-12-31T00:00:00.000Z', scheduleId: null, projectDir: '/p/shop', projectKey: 'proj-1', workspaceId: null, after: { kind: 'pipeline', id: 'p9', policy: 'done' }, sourceFromPrevious: true } },
       };
       const validate = createScheduleChangeValidator({ getItem: (id) => rows[id] || null, afterRef, now: () => NOW });
@@ -259,19 +254,14 @@ test('run chains: after a run id (refusals), sourceFromPrevious vs a branch, a m
       assert.deepEqual((await validate({ action: 'move', id: 'aaaa', after: 'p1', when: 'tomorrow 02:00' }, { timeZone: 'UTC' })).errors, ['move: give when OR after, not both']);
       assert.deepEqual((await validate({ action: 'move', id: 'aaaa', after: 'aaaa' }, { timeZone: 'UTC' })).errors, ['move: a run cannot wait for itself']);
       assert.deepEqual((await validate({ action: 'move', id: 'aaaa', after: 'zz' }, { timeZone: 'UTC' })).errors, ['move: no run or scheduled run has id zz'], 'one prefix, never `move: after: …`');
-      // The after-branch sits BELOW the kind / occurrence / status guards.
       assert.deepEqual((await validate({ action: 'move', id: 'ffff', after: 'p1' }, { timeZone: 'UTC' })).errors, ['this run is fired and can no longer be moved']);
       assert.deepEqual((await validate({ action: 'move', id: 'aaaa', after: 'e1' }, { timeZone: 'UTC' })).errors, ['move: ‘Broken’ ended with an error — nothing to wait for']);
-      // A resume ticket may wait on another run, never on the run it resumes, never "from its branch".
       rows.rrrr = { kind: 'once', item: { id: 'rrrr', title: 'Resume ‘Docs’', status: 'scheduled', runAt: '2026-09-19T00:00:00.000Z', scheduleId: null, projectDir: '/p/shop', projectKey: 'proj-1', workspaceId: null, after: null, resumePipelineId: 'p9' } };
       const resume = await validate({ action: 'move', id: 'rrrr', after: 'p1' }, { timeZone: 'UTC' });
       assert.equal(resume.ok, true, JSON.stringify(resume));
       assert.deepEqual(resume.card.patch, { after: { kind: 'pipeline', id: 'p1' }, afterPolicy: 'done' });
       assert.deepEqual((await validate({ action: 'move', id: 'rrrr', after: 'p9' }, { timeZone: 'UTC' })).errors, ['move: a run cannot resume after itself']);
       assert.deepEqual((await validate({ action: 'move', id: 'rrrr', after: 'p1', sourceFromPrevious: true }, { timeZone: 'UTC' })).errors, ['move: a resume continues on its own branch — sourceFromPrevious does not apply']);
-      // Re-chaining an after-ticket: `before` names the current predecessor by TITLE (looked up through
-      // afterRef — the row carries only its id), the branch choice is inherited when unsaid, and turning
-      // it OFF must reach the PATCH explicitly (an omitted key means "keep" there).
       const keep = await validate({ action: 'move', id: 'bbbb', after: 'p1' }, { timeZone: 'UTC' });
       assert.equal(keep.ok, true, JSON.stringify(keep));
       assert.deepEqual(keep.card.before, { when: 'after ‘Old’', at: null });
@@ -281,8 +271,6 @@ test('run chains: after a run id (refusals), sourceFromPrevious vs a branch, a m
       assert.equal(off.ok, true, JSON.stringify(off));
       assert.equal(off.card.after.sourceFromPrevious, false);
       assert.deepEqual(off.card.patch, { after: { kind: 'pipeline', id: 'p1' }, afterPolicy: 'done', sourceFromPrevious: false }, 'the flip rides the patch');
-      // Every arm that names the CURRENT state of an after-ticket says the predecessor — cancel, run_now and a
-      // move back to a time read beforeOnce() at HEAD, which prints the year 9999 for a chained ticket.
       const cancel = await validate({ action: 'cancel', id: 'bbbb' }, { timeZone: 'UTC' });
       assert.deepEqual(cancel.card.before, { when: 'after ‘Old’', at: null });
       assert.equal(cancel.card.summary, 'Cancel "Docs", waiting for ‘Old’');
@@ -305,7 +293,6 @@ test('schedule change: a run sequence member\'s ticket is refused with the seque
   for (const action of ['move', 'run_now', 'cancel']) {
     assert.deepEqual(await plainValidate({ id: 'held', action, when: 'tomorrow 06:00' }, { timeZone: 'UTC' }), { ok: false, errors: [SEQUENCE_TICKET_REFUSAL] }, action);
   }
-  // Member 1 carries no `after`: only the injected reader knows it.
   assert.equal((await plainValidate({ id: 'first', action: 'move', when: 'tomorrow 06:00' }, { timeZone: 'UTC' })).ok, true);
   const seqValidate = createScheduleChangeValidator({ getItem: (id) => items.get(id) || null, sequenceOf: (id) => (id === 'first' ? { id: 'seq_000000000001', position: 1 } : null), now: () => NOW });
   assert.deepEqual(await seqValidate({ id: 'first', action: 'move', when: 'tomorrow 06:00' }, { timeZone: 'UTC' }), { ok: false, errors: [SEQUENCE_TICKET_REFUSAL] });

@@ -1,13 +1,3 @@
-// test/wsmap-credential-shapes.test.mjs — credential shapes the first redactor missed (spec D21):
-// a token used as a URL's user name (a classic 40-hex GitHub PAT, an Azure DevOps PAT, a Sentry DSN
-// key, a NATS token — any length for nats://), a JWT anywhere, credential query parameters whose name
-// holds no secret word (`jwt`, `session`, `sid`, `ticket`, Azure API Management's `subscription-key`),
-// and AWS STS key ids (`ASIA…`). They never
-// reach extract, the catalog, a brief, the map or the stored workspace (finalize → map_json and the
-// description), while every edge they sit on still forms. A candidate's text, an HTTP call's cited
-// URL and route key, and a dynamic URL's text stop before the query (a parameter of ANY name may carry
-// a credential; templated, concatenated and f-string URLs included) — and before a `#`
-// fragment, never before Ruby's `#{…}`. Every new rule stays linear on 1 MiB adversarial input.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile } from 'node:fs/promises';
@@ -23,7 +13,6 @@ import { projectKey } from '../src/core/store.mjs';
 import { workspaceKey, readWorkspace, readWorkspaceMap } from '../src/core/workspaces.mjs';
 import { finalizeWorkspaceScan, WORKSPACE_MAP_FILE } from '../src/core/workspace-scan-run.mjs';
 import httpClients from '../src/core/workspace-map/detectors/http-clients.mjs';
-// Read through the namespace: before cutQuery exists the file still loads and each case fails on its own.
 import * as keys from '../src/shared/workspace-map/keys.mjs';
 import { loadBudget } from './helpers/load-budget.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -52,32 +41,25 @@ const SID = 'ZqSid0123abc';
 const TPL = 'ZqTplHmac0123';
 
 const ROWS = [
-  // a token as a URL's user name (≥ 16 chars mixing letters and digits) → ***@
   [`git+https://${PAT40}@github.com/acme/private-lib.git`, 'git+https://***@github.com/acme/private-lib.git'],
   [`url = https://${AZPAT52}@dev.azure.com/acme/shop/_git/private-lib`, 'url = https://***@dev.azure.com/acme/shop/_git/private-lib'],
   [`https://${AZPAT84}@dev.azure.com/org/p/_git/r`, 'https://***@dev.azure.com/org/p/_git/r'],
   [`SENTRY_DSN=https://${SENTRY}@o123456.ingest.sentry.io/1234567`, 'SENTRY_DSN=https://***@o123456.ingest.sentry.io/1234567'],
   [`nats://${NATS_LONG}@nats:4222`, 'nats://***@nats:4222'],
-  // a nats:// user name IS its token, however short: letters only, or a few chars
   [`NATS_URL: nats://${NATS_SHORT}@nats:4222`, 'NATS_URL: nats://***@nats:4222'],
   ["connect({ servers: 'nats://tok3n@nats' })", "connect({ servers: 'nats://***@nats' })"],
-  // …right after an AWS key id too: one pass masks both, so a second pass changes nothing
   ['ASIAQ3EXAMPLEKEY7ABCnats://tok3n@nats:4222', 'ASIA***nats://***@nats:4222'],
-  // a user name that is a name stays: git@, deploy@, gitlab-ci-token@, oauth2@, a short one on any other scheme
   ['git@github.com:acme/x.git', 'git@github.com:acme/x.git'],
   ['ssh://git@github.com/acme/x.git', 'ssh://git@github.com/acme/x.git'],
   ['ssh://deploy@build.internal/srv', 'ssh://deploy@build.internal/srv'],
   ['https://gitlab-ci-token@gitlab.com/acme/x.git', 'https://gitlab-ci-token@gitlab.com/acme/x.git'],
   ['https://oauth2@gitlab.com/acme/x.git', 'https://oauth2@gitlab.com/acme/x.git'],
   ['amqp://guest@rabbitmq:5672/', 'amqp://guest@rabbitmq:5672/'],
-  // a JWT anywhere; query parameters whose name holds no secret word
   [`http://reports:8080/api/reports/latest?jwt=${JWT_A}`, 'http://reports:8080/api/reports/latest?jwt=***'],
   [`/embed/dashboard/${JWT_B}#bordered=true`, '/embed/dashboard/eyJ***#bordered=true'],
   [`/api/reports/weekly?session=${SESS}&x=1`, '/api/reports/weekly?session=***&x=1'],
   ['/r?sessionId=Zq9a&session_id=Zq9b&sid=Zq9c&ticket=ST-1-Zq9d&page=2', '/r?sessionId=***&session_id=***&sid=***&ticket=***&page=2'],
-  // an Azure API Management key in a URL (in `.env`, compose or k8s only the central redaction stands between it and the map)
   [`https://apim.example.net/orders?subscription-key=${APIM_ENV}`, 'https://apim.example.net/orders?subscription-key=***'],
-  // AWS STS key ids like access key ids
   ['AWS_ACCESS_KEY_ID_TMP ASIAQ3EXAMPLEKEY7ABC', 'AWS_ACCESS_KEY_ID_TMP ASIA***'],
   [`?X-Amz-Credential=${ASIA}/20260101/us-east-1/s3/aws4_request`, '?X-Amz-Credential=ASIA***/20260101/us-east-1/s3/aws4_request'],
 ];
@@ -146,7 +128,6 @@ test('an HTTP call keeps no query value in its key, its cited URL or its dynamic
   assert.equal(all.includes('ZqKeyHmac'), false, all);
 });
 
-/** http-clients over in-memory files of one member (claims → detect → finish, as extract runs it). */
 const detectHttp = (files) => {
   const member = { key: 'm', name: 'm', dir: '/none', projectDir: '/none' };
   const ctx = { member, members: [member], files: Object.keys(files), state: {} };
@@ -206,12 +187,11 @@ test('cutQuery: a query or fragment outside every placeholder is cut, one in a p
     ['/plain/path', '/plain/path'],
   ]) assert.equal(keys.cutQuery?.(input), want, input);
   const MiB = 1 << 20;
-  for (const unit of ['${', "{'", '{a?', '${`${', '://a:b', '#{x}']) {
-    const s = unit.repeat(Math.floor(MiB / unit.length));
+  for (const s of [...['${', "{'", '{a?', '${`${', '://a:b', '#{x}'].map((unit) => unit.repeat(Math.floor(MiB / unit.length))), `://${':a'.repeat(MiB / 16)}`]) {
     const c0 = process.cpuUsage();
     keys.cutQuery(s);
     const { user, system } = process.cpuUsage(c0);
-    assert.ok((user + system) / 1000 < 1000, `${JSON.stringify(unit)}: ${((user + system) / 1000).toFixed(0)} ms of CPU`);
+    assert.ok((user + system) / 1000 < 1000, `${JSON.stringify(s.slice(0, 8))}: ${((user + system) / 1000).toFixed(0)} ms of CPU`);
   }
 });
 
@@ -225,7 +205,6 @@ test('cutQuery: a URL inside the query is no userinfo; a bare {…} placeholder 
   const by = (rel) => facts.find((f) => f.file === rel);
   assert.equal(JSON.stringify(facts).includes('ZqNested8'), false);
   assert.deepEqual([by('web/n.js').key, by('web/n.js').match], ['GET /api/reports/cb', 'http://reports:8080/api/reports/cb']);
-  // the lexer ends this literal at the nested backtick: no query there, so no cut — never the shorter route /users
   assert.notEqual(normKey('http', by('web/t.js').key), 'http:GET /users');
   assert.equal(by('web/k.js').key, "GET /k/${s || '?'}/v");
   assert.equal(by('svc/C.cs').key, 'GET /users/{u?.Id}/orders');
@@ -245,7 +224,6 @@ test('no query value reaches a cited URL, a dynamic URL text or a target (leadin
   });
   const all = redactSecrets(JSON.stringify({ facts, unresolved }));
   assert.equal(/Zq\w+/.test(all), false, all);
-  // …and every call still keys and cites something on its line
   assert.deepEqual(facts.map((f) => [f.key, f.match, f.target]).sort(), [
     ['GET /api/reports/', '?hmac=', 'reports:8080'],
     ['GET /api/reports/v', 'export const g = () => fetch(REPORTS /* signed */ + \'/api\' + \'/reports/v', 'REPORTS'],
@@ -284,7 +262,6 @@ test('an agent-keyed HTTP call (survey fact, usage use) keeps no query value in 
     { kind: 'http', key: 'GET /api/reports/export?hmac=ZqRejected3', file: 'src/x.js', line: 1, match: 'no such text' }] } } };
   const catalog = await buildCatalog({ extract, survey });
   const weekly = catalog.entries.find((e) => e.norm === 'http:GET /api/reports/weekly');
-  // …and a relation keyed by a URL with a query (rule (e): the key becomes the edge's display)
   const usage = { version: 1, members: { reports: { status: 'investigated', uses: [], rejected: [], other: [] },
     web: { status: 'investigated', uses: [{ entry: weekly.id, file: 'src/y.js', line: 1, match: '${REPORTS}/api/reports/weekly?hmac=ZqUse2' }], rejected: [],
       other: [{ to: 'reports', kind: 'http', key: 'GET /api/reports/archive?hmac=ZqOther4', file: 'src/x.js', line: 1, match: '${REPORTS}/api/reports/export?hmac=ZqSurvey1' }] } } };
@@ -317,24 +294,19 @@ test('no artifact of extract → catalog → briefs → join → finalize holds 
         `UPLOAD_URL=http://reports:8080/api/reports/upload?X-Amz-Credential=${ASIA}/20260101/us-east-1/s3/aws4_request`,
         `ORDERS_URL=http://reports:8080/api/reports/orders?subscription-key=${APIM_ENV}`, ''].join('\n'),
       'docker-compose.yml': `services:\n  web:\n    build: .\n    environment:\n      NATS_URL: nats://${NATS_SHORT}@nats:4222\n      ORDERS_URL: http://reports:8080/api/reports/orders?subscription-key=${APIM_COMPOSE}\n`,
-      // an HTTP client call and a candidate literal: a query parameter of any name may carry a credential
       'src/api.js': `import axios from 'axios';\nexport const exportAll = () => axios.get('http://reports:8080/api/reports/export?subscription-key=${APIM}&hmac=${HMAC}');\n`,
-      // a templated URL: its route key drops the query too (only the literal branches of urlOf did)
       'src/tpl.js': 'export const tpl = () => fetch(`${REPORTS}/api/tpl/export?hmac=' + TPL + '`);\n',
       'src/links.js': `export const ARCHIVE_LINK = 'http://reports:8080/api/reports/archive?ticket=${TICKET}&x-sig=${XSIG}';\n`,
-      // Ruby's #{…} is interpolation, never a fragment: the cited text keeps it
       'lib/client.rb': "require 'httparty'\ndef report(id)\n  HTTParty.get(\"http://reports:8080/api/reports/#{id}\")\nend\n",
       'lib/links.rb': `ARCHIVE = "http://reports:8080/api/reports/archive/#{year}?sid=${SID}"\n`,
     },
   }, { remotes: { 'private-lib': 'https://dev.azure.com/acme/shop/_git/private-lib' } });
   after(() => ws.cleanup());
-  // Keyed like a real scan: member key = projectKey, name = the folder.
   const members = ws.members.map((m) => ({ ...m, key: projectKey(m.dir) }));
   const key = Object.fromEntries(members.map((m) => [m.name, m.key]));
   const extract = await extractWorkspace({ name: 'Creds', members });
   const catalog = await buildCatalog({ extract, survey: null });
   const briefs = usageBriefs(catalog, { catalogPath: '/p/catalog.json', checkerCmd: 'CHECK' });
-  // The usage stage confirms every candidate, citing it as the catalog wrote it.
   const usage = { version: 1, members: Object.fromEntries(Object.keys(catalog.members).map((k) => [k, { status: 'investigated',
     uses: (catalog.candidates[k] || []).map(({ entry, file, line, match }) => ({ entry, file, line, match })), rejected: [], other: [] }])) };
   const map = await joinMap({ catalog, usage });
@@ -364,10 +336,8 @@ test('no artifact of extract → catalog → briefs → join → finalize holds 
   assert.deepEqual(cited(edge('reports', 'http', 'GET /embed/dashboard/:token')), ['.env:4 http://reports:8080/embed/dashboard/eyJ***']);
   assert.deepEqual(cited(edge('reports', 'http', 'GET /api/reports/weekly')), ['.env:5 http://reports:8080/api/reports/weekly?session=***']);
   assert.deepEqual(cited(edge('reports', 'http', 'GET /api/reports/upload')), ['.env:6 http://reports:8080/api/reports/upload?X-Amz-Credential=ASIA***/20260101/us-east-1/s3/aws4_request']);
-  // A configuration value keeps its query (only the central redaction guards it): the API Management key is masked.
   assert.deepEqual(cited(edge('reports', 'http', 'GET /api/reports/orders')),
     ['.env:7 http://reports:8080/api/reports/orders?subscription-key=***', 'docker-compose.yml:6 http://reports:8080/api/reports/orders?subscription-key=***']);
-  // An HTTP call's cited URL and a candidate stop before the query; Ruby's #{…} is kept.
   assert.deepEqual(cited(edge('reports', 'http', 'GET /api/reports/export')), ['src/api.js:2 http://reports:8080/api/reports/export']);
   assert.deepEqual(cited(edge('reports', 'http', 'GET /api/reports/archive')).sort(),
     ['lib/links.rb:1 http://reports:8080/api/reports/archive/#{year}', 'src/links.js:1 http://reports:8080/api/reports/archive']);
@@ -380,7 +350,6 @@ test('a URL password holding `?` or `#` is never cut into a citation or a target
     'web/p.js': "const api = axios.create({ baseURL: 'http://svc:Zq9?pw@billing:8080/api' });\nexport const p = () => api.get('/invoices');\n",
     'web/q.js': "const BASE = 'https://svc:p#ssZq8@billing:8080';\nexport const q = () => fetch(`${BASE}/api/x`);\n",
     'web/r.js': "export const r = () => fetch('http://svc:Zq7Leak?rest@reports:8080/api/reports/archive');\n",
-    // a query right after the host is no path prefix, even one holding a slash
     'web/s.js': "const Q = 'http://ledger:8080?v=/api';\nexport const s = () => fetch(`${Q}/entries`);\n",
   });
   const all = redactSecrets(JSON.stringify(facts));
@@ -391,17 +360,13 @@ test('a URL password holding `?` or `#` is never cut into a citation or a target
 test('a URL inside a relative text\'s query is no userinfo; a port before a query \'@\' opens none; a password holding two \'?\' / \'#\' is never a target', () => {
   assert.equal(keys.cutQuery('/cb?next=http://u:p@evil/y&hmac=ZqRel1'), '/cb');
   assert.equal(keys.cutQuery('http://billing:8080?cc=ops@acme.com&hmac=ZqPort1'), 'http://billing:8080');
-  // a regex literal holding a quote misreads the placeholder's strings: the query after it is cut where it stands (the norm stays)
   assert.equal(keys.cutQuery("${API}/users/${name.replace(/'/g, '')}/orders?hmac=ZqRx1"), "${API}/users/${name.replace(/'/g, '')}/orders");
-  // a conditional query cuts at its placeholder even when a query follows
   assert.equal(keys.cutQuery("${API}/x${q ? '?sig=ZqRx2' : ''}/y?z=1"), '${API}/x');
   const { facts } = detectHttp({
     'web/r.js': 'export const r = () => fetch(`${API}/cb?next=http://u:p@evil/y&hmac=ZqRel2`);\n',
     'web/t.js': "const api = axios.create({ baseURL: 'http://svc:Zq7#cd#ef@billing:8080/api' });\nexport const t = () => api.get('/invoices');\n",
     'web/u.js': "const BASE = 'http://svc:Zq6&#e#@x9@billing:8080';\nexport const u = () => fetch(`${BASE}/api/x`);\n",
-    // an Azure-style user holding '@' (`user@server:pass@host`): the host is after the last '@'
     'web/v.js': "const api = axios.create({ baseURL: 'http://ops@acme.com:Zq5pw@ledger:8080/v1' });\nexport const v = () => api.get('/entries');\n",
-    // …and a literal absolute URL: its host is after the last '@' before the path, never the password's head
     'web/w.js': "export const w = () => fetch('http://svc:Zq4#cd#ef@billing:8080/api/w/@me');\n",
   });
   const all = redactSecrets(JSON.stringify(facts));
@@ -414,7 +379,6 @@ test('a code expression is cut inside its string pieces only: an optional chain,
     'web/a.js': "export const a = () => fetch(this.config?.apiUrl + '/users?hmac=ZqCode1');\n",
     'web/b.js': "export const b = (id) => axios.get((isProd ? PROD_URL : DEV_URL) + '/users/' + id);\n",
     'svc/E.cs': 'class E {\n  async Task F() { var r = await _http.GetAsync((baseUrl ?? Default) + "/orders"); }\n}\n',
-    // a regex literal holding a quote misreads the pieces: the query the key dropped is cut as URL text
     'web/r.js': "export const r = () => fetch(url.replace(/'/g, '') + '/reports?hmac=ZqCode2');\n",
   });
   assert.deepEqual(facts.map((f) => [f.key, f.match]), [
@@ -448,7 +412,6 @@ test('an absolute URL with an Azure-style user, a base whose query holds a slash
     'web/x.js': "export const x = () => fetch('http://ops@acme.com:Zq3pw@ledger:8080/v1/entries');\n",
     'web/y.js': "const api = axios.create({ baseURL: 'http://ledger:8080?v=/api' });\nexport const y = () => api.get('/entries');\n",
     'web/z.js': "export const z = () => fetch('http://host:PORT/x?cc=ops@acme.com&k=ZqCanary9');\n",
-    // …and an e-mail / Azure-style user whose password holds '#' or '?': the cut starts after the whole userinfo
     'web/w.js': "export const w = () => axios.get('http://reports@acme.com:Pa$$w0rdZq1#2024@ledger:8080/v1/entries/2');\n",
     'svc/v.py': "import requests\ndef v():\n    return requests.get('https://ops@acme.com:WinterZq2?77@ledger:8080/v1/entries/3')\n",
   });
@@ -456,7 +419,6 @@ test('an absolute URL with an Azure-style user, a base whose query holds a slash
     ['web/w.js', 'GET /v1/entries/2', 'ledger:8080'], ['svc/v.py', 'GET /v1/entries/3', 'ledger:8080']]);
   const all = redactSecrets(JSON.stringify(facts));
   assert.equal(/Zq\w+/.test(all), false, all);
-  // the whole line emit() cites when its needle is not on it (a comment inside the concatenation) is redacted before its cut
   const line = detectHttp({ 'web/u.js': "export const u = () => fetch(BASE /* see http://wiki */ + '/api' + '/items'); const MIRROR = 'http://svc:pwZq6#x@billing:8080';\n" });
   assert.equal(/Zq6/.test(redactSecrets(JSON.stringify(line))), false, JSON.stringify(line));
 });
@@ -497,6 +459,29 @@ test('a cited URL over 200 characters with an e-mail / Azure-style user and a `#
   const edge = map.edges.find((e) => e.from === key.web && e.to === key.billing && e.kind === 'http');
   assert.ok(edge, JSON.stringify(map.edges));
   assert.deepEqual(edge.evidence.from.map((x) => x.file).sort(), ['src/api.js', 'svc/b.py'], 'both calls still join the route');
+});
+
+const rejectedOf = async (members) => (await buildCatalog({
+  extract: { workspace: { name: 'R' }, members: { web: { key: 'web', name: 'web', dir: tmpDir('worca-cc-wsreject-') } } }, survey: { version: 1, members } })).rejected;
+
+test('a rejected survey fact is stored without its match, detail and target: redaction may miss a secret in them', async () => {
+  const fact = { kind: 'service', key: 'billing', file: 'src/a.js', line: 1 };
+  const rejected = await rejectedOf({ web: { status: 'investigated', provides: [], consumes: [{ ...fact, match: 'Zq9match', detail: 'the passphrase is Zq9detail', target: 'Zq9target' }] } });
+  assert.deepEqual(rejected.map((r) => r.fact), [fact]);
+});
+
+test('a survey member named like a credential is rejected with the credential masked', async () => {
+  const rejected = await rejectedOf({ [`ghp_${'Zq9'.repeat(12)}`]: { status: 'investigated' } });
+  assert.deepEqual(rejected, [{ member: 'ghp_***', source: 'survey', reason: 'members.ghp_***: unknown member', fact: null }]);
+});
+
+test('a dynamic URL text is redacted before any cut: a quoted password holding an & or reaching over character 200 leaves no part', () => {
+  const { unresolved } = detectHttp({
+    'web/a.ts': "export const a = () => axios.get(signed({ password: 'ZqAmp&x=2' }));\n",
+    'web/b.ts': `export const b = () => axios.get<${'T'.repeat(100)}>(signed({ note: '${'n'.repeat(40)}', password: 'ZqCut${'Ab1'.repeat(8)}' }));\n`,
+  });
+  assert.equal(unresolved.length, 2);
+  assert.doesNotMatch(JSON.stringify(unresolved), /ZqAmp|ZqCut/);
 });
 
 test('a dynamic URL text is redacted before its 200-character cut: a password straddling the cut leaves no head', () => {

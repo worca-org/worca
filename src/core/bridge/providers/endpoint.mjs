@@ -1,40 +1,3 @@
-// src/core/bridge/providers/endpoint.mjs
-// Discovery for OpenAI-compatible endpoints (model-bridge-design.md §8.4, the Copilot import's
-// shape for a server you run yourself): ask a base URL what it serves, and turn a pick into a
-// catalog entry. Pure over an injected `fetch`; nothing here reads settings or writes anything.
-//
-// `GET /v1/models` is the only call every server answers, and it carries ids and nothing else —
-// not the context window, not whether the model can call tools, both of which decide whether a
-// Worca pipeline can use it at all. So each server is probed on its own endpoint first and the
-// OpenAI list is the fallback:
-//
-//   llama.cpp   GET {root}/props        default_generation_settings.n_ctx is the window ONE request
-//                                       gets (-c split across --parallel slots), chat_template_caps
-//                                       says whether the template takes tools, modalities vision.
-//               GET {base}/models       data[].meta.n_ctx / n_ctx_train / n_params.
-//   Ollama      GET {root}/api/tags     details.context_length is what the model was TRAINED for;
-//                                       capabilities carries tools / vision / thinking.
-//               GET {root}/api/ps       a loaded model's real context_length, when one is loaded.
-//   LM Studio   GET {root}/api/v0/models  type (llm | vlm | embeddings), state, max_context_length,
-//                                       loaded_context_length.
-//   vLLM / other  GET {base}/models     ids, plus max_model_len where the server sets it.
-//   OpenRouter  GET {base}/models       recognised by its host and never probed: context_length and
-//                                       top_provider (the window it serves, the output cap),
-//                                       supported_parameters (tools, reasoning), modalities and
-//                                       per-token pricing — everything the generic list lacks.
-//   Gemini      GET {origin}/v1beta/models  recognised by its host (generativelanguage.googleapis.com) and
-//                                       never probed: Google's own list (key in x-goog-api-key) carries
-//                                       inputTokenLimit / outputTokenLimit, `thinking` and the generation
-//                                       methods; the OpenAI list at {base}/models (ids only) is the fallback.
-//   Qwen        GET {base}/models       Alibaba Model Studio (dashscope*.aliyuncs.com compatible mode),
-//                                       recognised by its host: ids only, so no window is pinned.
-//
-// The window a model is SERVED with and the one it was TRAINED for are different numbers, and only
-// the served one may become a prompt limit: Ollama serves 4096 by default however large the model
-// is, and llama.cpp divides -c across its slots. When the served value is unknown the entry is
-// built WITHOUT a prompt limit and the caller's warning says so — a wrong window is worse than
-// none, because the CLI would compact against a number the endpoint never had.
-
 import { isLocalBaseUrl, isGeminiBaseUrl, isQwenBaseUrl } from '../../model-env.mjs';
 import { isOpenRouter } from '../openrouter.mjs';
 
@@ -42,51 +5,36 @@ const SERVERS = Object.freeze({
   'llama.cpp': 'llama.cpp', ollama: 'Ollama', lmstudio: 'LM Studio', vllm: 'vLLM', openrouter: 'OpenRouter', gemini: 'Google Gemini',
   qwen: 'Alibaba Model Studio', 'openai-compatible': 'OpenAI-compatible',
 });
-/** Hosted APIs: their models bill (no `free` cost on import) and the catalog id keeps the vendor's own id. */
 const HOSTED = new Set(['openrouter', 'gemini', 'qwen']);
-/** The catalog-id prefix per server, so two endpoints' models never collide. */
 const ID_PREFIX = Object.freeze({ 'llama.cpp': 'llama', ollama: 'ollama', lmstudio: 'lmstudio', vllm: 'vllm', openrouter: 'openrouter', gemini: 'google', qwen: 'dashscope', 'openai-compatible': 'local' });
 
-// Re-exported for the import's callers; the one host rule lives in model-env (via ../openrouter.mjs).
 export { isOpenRouter };
 
-/**
- * The catalog-id prefix for a server at a base URL. A generic list used to be `local-` wherever it
- * lived, so a model on a hosted gateway read as a local one; a remote host now names its own
- * prefix (`api.groq.com` → `groq`), and only a local / private URL keeps `local`.
- */
 export function endpointIdPrefix(server, baseUrl) {
   if (server !== 'openai-compatible') return ID_PREFIX[server] || 'local';
   if (isLocalBaseUrl(baseUrl)) return 'local';
   let host = '';
   try { host = new URL(String(baseUrl || '').trim()).hostname.toLowerCase(); } catch { return 'local'; }
   const labels = host.split('.').filter(Boolean);
-  if (labels.length < 2) return 'local';   // a single-label name (`http://gw/v1`) is on your network
+  if (labels.length < 2) return 'local';
   while (labels.length > 2 && ['api', 'www', 'llm', 'inference'].includes(labels[0])) labels.shift();
   return (labels[0] || '').replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 16) || 'remote';
 }
-/** Below this a pipeline thrashes the CLI's auto-compact (docs/models.md Troubleshooting). */
 export const MIN_PIPELINE_WINDOW = 65536;
 const DEFAULT_TIMEOUT_MS = 10_000;
 
-/** The server root of a base URL: the same URL without its trailing `/v1` (`/props` lives there). */
 export function endpointRoot(baseUrl) {
   return String(baseUrl || '').trim().replace(/\/+$/, '').replace(/\/v1$/, '');
 }
 
 const num = (v) => { const n = Number(v); return Number.isInteger(n) && n > 0 ? n : null; };
 const has = (list, name) => Array.isArray(list) && list.includes(name);
-/** `qwen3-coder:30b`, `/models/Qwen3.6-35B.gguf` → a catalog-id stem. */
 export function slugModelId(id) {
   const base = String(id || '').split(/[\\/]/).pop().replace(/\.gguf$/i, '');
   return base.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'model';
 }
 const GB = (n) => (num(n) ? `${(n / 1e9).toFixed(1)} GB` : null);
 
-/**
- * One JSON GET (or POST) that never throws: `null` on any failure, so a probe for a server that is
- * not there costs one request and no error handling at the call sites.
- */
 async function json(f, url, { timeoutMs, headers = {}, body = null } = {}) {
   try {
     const r = await f(url, {
@@ -150,10 +98,7 @@ function lmStudioModels(list) {
       kind: type === 'embeddings' ? 'embedding' : 'llm',
       servedContext: num(m.loaded_context_length),
       trainedContext: num(m.max_context_length),
-      // LM Studio does not report tool support; its LLMs generally take tools, and a model that
-      // cannot is refused at the first call rather than silently mis-flagged here.
       toolCalls: type === 'llm' || type === 'vlm',
-      // `type` is LM Studio's own report of image input; an embeddings or unknown type says nothing.
       vision: type === 'vlm' ? true : type === 'llm' ? false : null,
       reasoning: false,
       loaded: m.state === 'loaded',
@@ -167,10 +112,9 @@ function openAiModels(list) {
     id: String(m.id ?? ''),
     name: String(m.id ?? ''),
     kind: 'llm',
-    // vLLM reports the served length here; nothing else on the generic surface does.
     servedContext: num(m.max_model_len),
     trainedContext: null,
-    toolCalls: null,           // unknown, not "no"
+    toolCalls: null,
     vision: null,
     reasoning: null,
     loaded: null,
@@ -178,18 +122,12 @@ function openAiModels(list) {
   })).filter((m) => m.id);
 }
 
-/** A USD-per-token price string → USD per million tokens; null for a missing or negative one. */
 function perMillion(v) {
   const n = Number.parseFloat(v);
   if (!Number.isFinite(n) || n < 0) return null;
-  return Math.round(n * 1e12) / 1e6;   // 0.000003 × 1e6 is 3.0000000000000004 in floating point
+  return Math.round(n * 1e12) / 1e6;
 }
 
-/**
- * OpenRouter's listed price as a catalog `cost`: `{free:true}` for a zero price, `{perMtok}` for a
- * real one, null when the listing has none or a variable one (the Auto router lists -1) — an
- * unknown price is left unset ("cost not verified"), never claimed free.
- */
 function openRouterPricing(p) {
   if (!p || typeof p !== 'object') return null;
   const input = perMillion(p.prompt); const output = perMillion(p.completion);
@@ -201,10 +139,8 @@ function openRouterPricing(p) {
 
 const money = (n) => `$${Number(n.toFixed(2))}`;
 
-/** Google's names for models that do not answer a chat in text (embeddings, image, video and speech generation). */
 const GEMINI_NOT_CHAT_RE = /embedding|imagen|veo|-tts|-image|aqa|lyria|-live-/i;
 
-/** Google's own model list (GET /v1beta/models) as rows: the window it serves and the output cap it lists. */
 function geminiModels(list) {
   return (Array.isArray(list && list.models) ? list.models : [])
     .filter((m) => m && Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
@@ -214,10 +150,10 @@ function geminiModels(list) {
         id,
         name: String(m.displayName || id),
         kind: GEMINI_NOT_CHAT_RE.test(id) ? 'other' : 'llm',
-        servedContext: num(m.inputTokenLimit),   // Google serves the window it lists, as OpenRouter does
+        servedContext: num(m.inputTokenLimit),
         trainedContext: null,
         maxOutputTokens: num(m.outputTokenLimit),
-        toolCalls: null,                         // not in the list: unknown, not "no"
+        toolCalls: null,
         vision: null,
         reasoning: m.thinking === true,
         loaded: null,
@@ -238,7 +174,6 @@ function openRouterModels(list) {
       id: String(m.id ?? ''),
       name: String(m.name || m.id || ''),
       kind: outputs.includes('text') ? 'llm' : 'other',
-      // OpenRouter serves the window it lists — unlike Ollama, there is no smaller default behind it.
       servedContext: ctx,
       trainedContext: null,
       maxOutputTokens: num(top.max_completion_tokens),
@@ -253,7 +188,6 @@ function openRouterModels(list) {
   }).filter((m) => m.id);
 }
 
-/** What the caller must know before pinning a prompt limit on what this server reports. */
 function warningsFor(server, models, props) {
   const w = [];
   if (server === 'ollama') {
@@ -261,8 +195,6 @@ function warningsFor(server, models, props) {
   }
   if (server === 'llama.cpp') {
     const slots = num(props && props.total_slots);
-    // Not always a split: with a unified KV cache each slot sees the whole -c, and llama reports the
-    // per-request window either way. Say what the number IS rather than claiming arithmetic.
     if (slots > 1) w.push(`llama-server is serving ${slots} slots in parallel; the window shown is what ONE request gets, which may be less than the -c you passed.`);
   }
   if (server === 'lmstudio' && models.some((m) => m.kind !== 'embedding' && !m.servedContext)) {
@@ -282,13 +214,6 @@ function warningsFor(server, models, props) {
   return w;
 }
 
-/**
- * Ask an OpenAI-compatible endpoint what it serves.
- * @param {string} baseUrl  the endpoint's OpenAI base URL (…/v1)
- * @param {{apiKey?:string, fetch?:typeof fetch, timeoutMs?:number}} [opts]
- * @returns {Promise<{server:string, serverLabel:string, baseUrl:string, models:Array<object>, warnings:string[]}>}
- * @throws {Error} when nothing answers at all (the caller shows it as the connection failure it is)
- */
 export async function listEndpointModels(baseUrl, { apiKey = '', fetch: f = globalThis.fetch, timeoutMs = DEFAULT_TIMEOUT_MS, realBaseUrl = null } = {}) {
   const base = String(baseUrl || '').trim().replace(/\/+$/, '');
   if (!base) throw new Error('baseUrl is required');
@@ -299,11 +224,7 @@ export async function listEndpointModels(baseUrl, { apiKey = '', fetch: f = glob
   let models = [];
   let props = null;
 
-  // `realBaseUrl`: the provider URL when `baseUrl` is the credential broker's slot for it —
-  // what the server IS (OpenRouter or not) is decided by the real one.
   if (isOpenRouter(realBaseUrl || base)) {
-    // A hosted API: probing it for llama.cpp / Ollama / LM Studio would cost three requests for
-    // three 404s. Its own /models is the whole answer.
     const list = await json(f, `${base}/models`, opt);
     if (!list) throw new Error(`no OpenAI-compatible model list at ${base}/models. Is the base URL right?`);
     models = openRouterModels(list);
@@ -312,8 +233,6 @@ export async function listEndpointModels(baseUrl, { apiKey = '', fetch: f = glob
   }
 
   if (isGeminiBaseUrl(realBaseUrl || base)) {
-    // Google's own list carries the windows; its key header is x-goog-api-key. Through a broker slot only the
-    // OpenAI list at the slot is reachable.
     const native = realBaseUrl ? null : await json(f, `${new URL(base).origin}/v1beta/models?pageSize=1000`, { timeoutMs, headers: apiKey ? { 'x-goog-api-key': apiKey } : {} });
     models = geminiModels(native);
     if (!models.length) {
@@ -367,18 +286,6 @@ export async function listEndpointModels(baseUrl, { apiKey = '', fetch: f = glob
   return { server, serverLabel: SERVERS[server], baseUrl: base, models, warnings: warningsFor(server, models, props) };
 }
 
-/**
- * A discovered model as a catalog entry (§8.4's Copilot shape, for a server you run).
- * `baseUrl` rides the ENTRY when it differs from the provider's, so one catalog can hold an Ollama
- * and a llama.cpp model at once. A prompt limit is pinned only from a window the server really
- * serves; `maxOutputTokens` is never guessed — no local server reports one. OpenRouter does, and
- * its cap is pinned only while it leaves at least half the window for the prompt: a cap that is
- * most of the window (235929 of 262144) becomes the CLI's max_tokens, and prompt + max_tokens
- * then overflows the window on the first large turn. An OpenRouter listing always stores its
- * `baseUrl`, so a later edit of the OpenAI-compatible row cannot move the entry away.
- * @param {object} m           a row from listEndpointModels
- * @param {{server:string, baseUrl:string, providerBaseUrl?:string}} ctx
- */
 export function catalogEntryForEndpointModel(m, { server = 'openai-compatible', baseUrl, providerBaseUrl = '', apiKey = '' } = {}) {
   const window = num(m.servedContext);
   const outCap = num(m.maxOutputTokens);
@@ -392,11 +299,7 @@ export function catalogEntryForEndpointModel(m, { server = 'openai-compatible', 
   const own = String(baseUrl || '').replace(/\/+$/, '');
   const provider = String(providerBaseUrl || '').replace(/\/+$/, '');
   const hosted = HOSTED.has(server);
-  // A hosted catalog keeps the vendor in the id (`qwen/…`, `anthropic/…`): the last path segment
-  // alone collides across vendors there. A local server's ids stay as they were.
   const stem = hosted ? String(m.id).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64) || 'model' : slugModelId(m.id);
-  // A model on your own machine bills nothing; OpenRouter lists its price, and one it lists as
-  // variable is left unset rather than claimed free. Gemini and Qwen list no price: unset too.
   const cost = hosted ? (m.pricing || undefined) : { free: true };
   return {
     id: `${endpointIdPrefix(server, own)}-${stem}`,
@@ -412,12 +315,9 @@ export function catalogEntryForEndpointModel(m, { server = 'openai-compatible', 
   };
 }
 
-/** Whether a discovered model can carry a pipeline at all (the sheet greys the rest). */
 export function importableModel(m) {
   if (!m || m.kind === 'embedding') return { ok: false, why: 'an embedding model, not a chat model' };
   if (m.kind === 'other') return { ok: false, why: 'does not reply in text, so not a chat model' };
   if (m.toolCalls === false) return { ok: false, why: 'no tool calls, and a pipeline agent cannot run without them' };
   return { ok: true };
 }
-
-export { SERVERS as ENDPOINT_SERVERS };

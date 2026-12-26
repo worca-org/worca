@@ -1,5 +1,3 @@
-// test/run-sequences-of-thread.test.mjs — the sequences a chat started (chat flow plan C10): the views of the run
-// sequences whose ask_thread_id is this chat, read with the caller's live probes.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';

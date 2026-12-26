@@ -1,5 +1,3 @@
-// test/ask-panel.test.mjs — shell, keyboard, pointerdown routing and the
-// popover primitive (spec §10.4, §10.6). No app boot; see the harness header.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -169,7 +167,7 @@ test('ask-panel: popover menu keyboard — roving focus, wrap, Home/End, Enter, 
   const CATALOG = { models: [{ id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: ['high'], custom: false }], efforts: ['high'] };
   const { panel, window, doc, tick } = makePanel({ fetchHandler: (url) => ({ ok: true, status: 200, json: async () => (url === '/api/ask/models' ? CATALOG : {}) }) });
   panel.open();
-  await tick();                                                        // the catalog lands
+  await tick();
   const trigger = doc.querySelector('[data-ask-model-btn]');
   trigger.click();
   await tick();
@@ -203,9 +201,6 @@ test('ask-panel: destroy removes the root and unbinds the document listeners', (
   assert.ok(removed.includes('keydown:true') && removed.includes('pointerdown:true'), 'no capture listener left behind');
 });
 
-// Review of PR #376: loadThread() had no request-generation guard, so whichever
-// GET resolved LAST overwrote st.threadId/st.model — a slow old thread load
-// flipped the panel back after the user had switched.
 test('ask-panel: a slower, older thread load cannot overwrite a newer switch', async () => {
   const snap = (id, title) => ({ thread: { id, title, createdAt: 't', updatedAt: 't', model: null, effort: null, sessionId: null, context: null, totals: {} }, messages: [], attachments: [], runLinks: [], inFlight: null, worktrees: [] });
   let releaseA = null;
@@ -217,22 +212,19 @@ test('ask-panel: a slower, older thread load cannot overwrite a newer switch', a
   const ctx = makePanel({ fetchHandler });
   ctx.panel.open();
   await ctx.tick();
-  ctx.panel.open({ threadId: 'ask_00000001' });                        // A: its GET hangs
+  ctx.panel.open({ threadId: 'ask_00000001' });
   await ctx.tick();
-  ctx.panel.open({ threadId: 'ask_00000002' });                        // B: resolves at once
+  ctx.panel.open({ threadId: 'ask_00000002' });
   await ctx.tick(); await ctx.tick();
   ctx.flush();
   assert.equal(ctx.doc.querySelector('.ask-title').textContent, 'Fast B');
-  releaseA();                                                          // A's late response
+  releaseA();
   await ctx.tick(); await ctx.tick();
   ctx.flush();
   assert.equal(ctx.doc.querySelector('.ask-title').textContent, 'Fast B', 'the stale load lost');
   assert.equal(ctx.storage.getItem('worca:ask:thread') ?? [...ctx.storage._map.values()].find((v) => /^ask_/.test(v)), 'ask_00000002');
 });
 
-// Review of PR #376: sendMessage read st.model after its awaits with no re-check
-// while "New chat" was never disabled — clicking it mid-POST set st.model = null
-// and the send threw a TypeError as an unhandled rejection.
 test('ask-panel: New chat clicked while a send is in flight neither throws nor touches the new composer', async () => {
   let releasePost = null;
   const fetchHandler = (url, opts) => {
@@ -253,7 +245,7 @@ test('ask-panel: New chat clicked while a send is in flight neither throws nor t
     ctx.panel.open();
     ctx.doc.querySelector('textarea.ask-input').value = 'hello';
     ctx.doc.querySelector('[data-ask-send]').click();
-    for (let i = 0; i < 4; i++) await ctx.tick();                     // thread created, POST in flight
+    for (let i = 0; i < 4; i++) await ctx.tick();
     assert.ok(releasePost, 'the message POST is in flight');
     ctx.doc.querySelector('.chat-head [data-ask-new-btn]').click();
     ctx.doc.querySelector('textarea.ask-input').value = 'draft for the new chat';

@@ -1,5 +1,3 @@
-// test/run-progress.test.mjs
-// Run progress: the pure core (src/shared/run-progress.mjs). State in, one bar out. No DOM.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -18,7 +16,6 @@ import { GRAPH_BUILD_PLAN_WORKFLOW } from '../src/core/graph/build-plan-workflow
 import { SEED_TEMPLATES } from '../src/core/graph/seed-templates.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
-// ── fixture builders (shaped as the engine writes them) ─────────────────────
 const agent = (id, key, over = {}) => ({
   id, kind: 'agent', key, label: key[0].toUpperCase() + key.slice(1), color: 'violet',
   ports: { inputs: [{ id: 'task', type: 'md', loop: false }], outputs: [{ id: 'out', type: 'md', when: 'always' }], await: true },
@@ -49,7 +46,6 @@ const S = (over = {}) => ({ stepper: manifest(DEFAULT_NODES()), status: 'running
   endReached: false, pendingQuestion: null, tokens: {}, progressFacts: { tasks: {}, reviews: {} }, ...over });
 const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg || ''} ${a} !~ ${b}`);
 
-// Decomposer (build) → implementer (build, `task` input expands:true wired from the decomposer).
 const taskNodes = () => [
   agent('n_decomp', 'decomposer', { progressStage: 'build', label: 'Decompose' }),
   agent('n_impl', 'implementer', { progressStage: 'build', label: 'Implementation',
@@ -132,7 +128,6 @@ test('shipped workflows built from the real sidecars: staged ones get stages, th
   ]);
 });
 
-// Known bugs 1 and 2 over every shipped workflow's real step list.
 const SHIPPED = () => [GRAPH_DEFAULT_WORKFLOW, GRAPH_PR_FIX_WORKFLOW, GRAPH_ARCHITECTURE_WORKFLOW, ...SEED_TEMPLATES, GRAPH_MEMORY_DEFRAG_WORKFLOW, GRAPH_WORKSPACE_SCAN_WORKFLOW,
   GRAPH_PRESENTATION_WORKFLOW, GRAPH_PROMO_VIDEO_WORKFLOW, GRAPH_BUILD_PLAN_WORKFLOW];
 
@@ -141,7 +136,6 @@ test('every shipped workflow: each staged step reports its own stage, and no ste
   const rows = [];
   for (const tpl of SHIPPED()) {
     const stepper = buildGraphManifest(tpl, registry);
-    // Walk the steps in stage order: RR appends n_roles (a plan-stage reviewer) after n_review / n_end in the node list.
     const rank = (n) => { const i = ['plan', 'build', 'review'].indexOf(n.progressStage); return i < 0 ? 9 : i; };
     const order = stepper.graph.nodes.filter((n) => n.kind === 'agent' || n.kind === 'script').sort((x, y) => rank(x) - rank(y));
     order.forEach((n, i) => rows.push({ name: `${tpl.id} ${n.key}`, run: () => {
@@ -346,7 +340,7 @@ test('review cap: passes fill the quarter up to 0.8 until a clean pass', async (
     } },
     { name: 'fallback: a latched blocking token from pass 1 does not block a clean pass 2', run: () => {
       const rows = [...base, ...passRows(2)];
-      const t1 = Date.parse(rows[2].startedAt) + 5000;   // after pass 1 started, before pass 2
+      const t1 = Date.parse(rows[2].startedAt) + 5000;
       const t2 = Date.parse(rows[3].startedAt) + 5000;
       const p = runProgress(S({ steps: rows, progressFacts: undefined,
         tokens: { 'n_rev.review': { seq: 1, firedAt: t1 }, 'n_rev.pass': { seq: 1, firedAt: t2 } } }));
@@ -435,6 +429,9 @@ test('small helpers: ordinal, progressWidth, progressTone, askWhat, constants', 
       assert.equal(progressTone(null), 'blue');
       assert.equal(progressTone({ status: 'running' }), 'blue');
       assert.equal(progressTone({ status: 'running', pendingQuestion: {} }), 'amber');
+      assert.equal(progressTone({ status: 'done', pendingQuestion: {} }), 'green', 'an ended status is final: a leftover question is not read');
+      assert.equal(progressTone({ status: 'stopped', pendingQuestion: {} }), 'red');
+      assert.equal(progressTone({ status: 'error', pendingQuestion: {} }), 'red');
     } },
     { name: 'askWhat', run: () => {
       assert.equal(askWhat(null), '');
@@ -489,10 +486,6 @@ test('chainProgress: one equal part per run', async () => {
   ]);
 });
 
-// ── role reviews (spec §3/§4a): "Plan · role reviews[, round N]", and never "Plan · Plan" ──
-
-/** A person's workflow with role reviews on the plan, laid out as the old wf_shape head was (its constant left in plan
- *  08, 08-12a): Clarify and Plan, then n_roles (the plan reviewer as a role review), then Refine, then the seed's tail. */
 function planRolesWorkflow() {
   const t = structuredClone(SEED_TEMPLATES.find((x) => x.id === 'wf_clarify-implement'));
   t.id = 'wf_plan_roles';

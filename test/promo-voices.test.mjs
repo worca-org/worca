@@ -1,8 +1,3 @@
-// test/promo-voices.test.mjs
-// The `promoVoices` card (promo video workflow, lane B1) and the helpers every promo
-// script shares (scripts/promo-common.mjs). Offline by construction: ElevenLabs is a
-// stubbed fetch (unit) or a local node:http server (the one end-to-end case through the
-// real node harness). The API key must never reach a file, a log line or the frame.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
@@ -34,12 +29,12 @@ const ACCOUNT = {
 };
 const PREVIEW = Buffer.from('ID3-fake-mp3-bytes');
 
-function elevenRoute({ account = ACCOUNT, shared = { voices: [] }, status = 200 } = {}) {
+function elevenRoute({ account = ACCOUNT, shared = { voices: [] }, status = 200, sharedStatus = 200 } = {}) {
   return (url) => {
     if (url.startsWith('https://cdn.example/')) return { body: PREVIEW };
     if (status !== 200) return { status, json: { detail: { status: 'invalid_api_key', message: `Invalid API key: ${KEY}` } } };
     if (url.includes('/v2/voices')) return { json: account };
-    if (url.includes('/v1/shared-voices')) return { json: shared };
+    if (url.includes('/v1/shared-voices')) return { status: sharedStatus, json: shared };
     return { status: 404, json: { detail: 'not found' } };
   };
 }
@@ -47,8 +42,6 @@ function elevenRoute({ account = ACCOUNT, shared = { voices: [] }, status = 200 
 function outPaths(pipelineDir) {
   return { voices: { type: 'json', path: join(pipelineDir, 'promo-voice-list.json') } };
 }
-
-// ── shared helpers ─────────────────────────────────────────────────────────────
 
 test('readSetup: defaults when nothing is on disk; the setup form wrapper and a flat object both normalize', () => {
   const p = tmp('worca-promo-setup-');
@@ -62,7 +55,6 @@ test('readSetup: defaults when nothing is on disk; the setup form wrapper and a 
     tone: 'Calm', lengthSec: 150, pace: 'Fast', mascots: false, mascotSource: 'attached', mascotImage: 'img-2',
     mascotAmount: 100, narrated: true, voiceGender: 'male', music: false,
   });
-  // the spec's promo/setup.json (flat values) is the fallback when the port file is absent
   const q = tmp('worca-promo-setup-');
   mkdirSync(join(q, 'promo'));
   writeFileSync(join(q, 'promo', 'setup.json'), JSON.stringify({ length: '30 s', audio: 'Silent video', pace: 'relaxed' }));
@@ -70,12 +62,10 @@ test('readSetup: defaults when nothing is on disk; the setup form wrapper and a 
   assert.equal(s.lengthSec, 30);
   assert.equal(s.pace, 'Relaxed');
   assert.equal(s.narrated, false);
-  // an explicit answers file (a bound input) wins over the pipeline-dir files
   const a = join(q, 'answers.json');
   writeFileSync(a, JSON.stringify({ values: { audio: 'Narrated (ElevenLabs)', tone: 'bold' } }));
   assert.equal(readSetup(q, { answersPath: a }).narrated, true);
   assert.equal(readSetup(q, { answersPath: a }).tone, 'Bold');
-  // garbage is the defaults, never a throw
   writeFileSync(a, 'not json');
   assert.equal(readSetup(tmp('worca-promo-setup-'), { answersPath: a }).lengthSec, 60);
   assert.deepEqual(WORDS_PER_SEC, { Relaxed: 2.2, Lively: 2.5, Fast: 2.8 });
@@ -151,8 +141,6 @@ test('kitSfxNames reads F.SFX from the kit, and falls back to the built-in list 
   assert.ok(FALLBACK_SFX.includes('whoosh') && FALLBACK_SFX.length >= 30);
 });
 
-// ── the card ──────────────────────────────────────────────────────────────────
-
 test('silent setup: voices [] with skipped "silent" — no network call at all', async () => {
   const p = tmp('worca-promo-voices-');
   const answers = writeSetup(p, { audio: 'Silent video' });
@@ -193,7 +181,6 @@ test('narrated + key + Female: the female voices only, narration first, previews
   assert.equal(previewCalls.length, 2);
   for (const c of previewCalls) assert.equal(c.headers['xi-api-key'], undefined, 'the key never goes to the preview host');
   for (const c of f.calls.filter((c) => c.url.startsWith('https://api.elevenlabs.io/'))) assert.equal(c.headers['xi-api-key'], KEY);
-  // two account voices < 6: the shared library is asked to fill up, filtered by gender
   const lib = f.calls.find((c) => c.url.includes('/v1/shared-voices'));
   assert.ok(lib, 'the shared library was searched');
   assert.match(lib.url, /gender=female/);
@@ -216,6 +203,18 @@ test('the shared library fills the list up to six; a library voice carries its o
   const lib = doc.voices.find((v) => v.source === 'library');
   assert.equal(lib.publicOwnerId, 'owner0');
   assert.ok(!f.calls.find((c) => c.url.includes('/v1/shared-voices')).url.includes('gender='), '"Either" asks the library for every gender');
+});
+
+test('the shared library refuses or is down: the account\'s own voices are still offered, with no error', async () => {
+  for (const sharedStatus of [401, 500]) {
+    const p = tmp('worca-promo-voices-');
+    const answers = writeSetup(p, NARRATED);
+    const f = stubFetch(elevenRoute({ sharedStatus }));
+    await promoVoices(apiFor(p, { inputs: { answers: { type: 'json', path: answers } }, outputs: outPaths(p) }), { fetchImpl: f.impl, env: { ELEVENLABS_API_KEY: KEY }, sleep: async () => {} });
+    const doc = JSON.parse(readFileSync(join(p, 'promo-voice-list.json'), 'utf8'));
+    assert.deepEqual(doc.voices.map((v) => v.name), ['Ada', 'Cleo'], String(sharedStatus));
+    assert.equal(doc.error, undefined);
+  }
 });
 
 test('rankVoices: "either" interleaves genders; narration-like use cases rank first', () => {
@@ -256,8 +255,6 @@ test('network down: voices [] with an error after the retries, never a throw', a
   assert.equal(sleeps.length, 2);
   assert.match(r.summary, /silent/);
 });
-
-// ── through the real node harness (the engine path): key from the held secret env ─
 
 test('end to end through runScriptExecution: the typed key reaches the child via secretEnv and nothing on disk or in the log', async (t) => {
   const seen = [];

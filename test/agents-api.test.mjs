@@ -1,4 +1,3 @@
-// test/agents-api.test.mjs — /api/agents CRUD route surface.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -48,8 +47,6 @@ test('GET /api/agents: origin, mockWriterRoles, v2 port fields, no markdown, wor
       assert.ok(Array.isArray(data.agents) && data.agents.length >= 9);
       assert.ok(data.agents.every((a) => a.origin === 'builtin' || a.origin === 'user'));
       assert.ok(data.agents.every((a) => !('markdown' in a)));
-      // mockWriterRoles is a CLOSED list (the mock switch in claude-runner.mjs),
-      // unlike the open channel vocabulary it will replace in Task 12.
       assert.equal(data.channels, undefined, 'the channel vocabulary is gone from this payload');
       assert.ok(Array.isArray(data.mockWriterRoles));
       assert.ok(data.mockWriterRoles.includes('generic-verifier') && data.mockWriterRoles.includes('clarify'));
@@ -57,8 +54,6 @@ test('GET /api/agents: origin, mockWriterRoles, v2 port fields, no markdown, wor
       const all = await (await get('/api/agents?all=1')).json();
       assert.ok(all.agents.some((a) => a.key === 'workspaceScanner'), '?all=1 includes workspace-only');
     } },
-    // A REGRESSION PIN on the seed data: the builtin sidecars carry v2 ports
-    // (P1 seeded them).
     { name: 'GET /api/agents carries the v2 port fields the composer and the editor need', run: async () => {
       const { agents } = await (await get('/api/agents')).json();
       const planner = agents.find((a) => a.key === 'planner');
@@ -105,8 +100,6 @@ test('built-in guardrails: PUT/DELETE planner -> 409, duplicate POST -> 409, bad
 
 test('DELETE a workflow-referenced agent -> 409; POST /api/workflows accepts a user-agent key', async () => {
   await post('/api/agents', { meta: META, markdown: MD });
-  // POST /api/workflows takes ONLY a v2 graph now. docsWriter consumes `plan`
-  // and produces `review`, so the graph needs a planner upstream of it.
   const wf = await post('/api/workflows', {
     version: 2, name: 'Uses Docs', domain: 'coding',
     nodes: [{ id: 'n_task', kind: 'task', x: 0, y: 0, config: {} },
@@ -175,7 +168,6 @@ test('PUT /api/agents/:key answers 422 the same way, and 400 keeps its old body'
   assert.equal(bad.status, 422);
   assert.ok(Array.isArray((await bad.json()).errors));
 
-  // A plain meta rule is still a 400 with ONLY { error } — no `errors` key.
   const plain = await fetch(`${base}/api/agents/apiAskPut`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },

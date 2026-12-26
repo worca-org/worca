@@ -1,6 +1,3 @@
-// test/bridge-view-sound.test.mjs
-// The Providers tab's Sound (Design) row: its place after Image generation, SPEC §7's words, no head, intro or badge
-// of its own, the one key field (a password field the broker rule hides), collectSoundRow's PATCH body, and its CSS.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

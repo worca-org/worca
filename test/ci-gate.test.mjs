@@ -1,6 +1,3 @@
-// test/ci-gate.test.mjs — the verdict of ci.yml's `CI gate` job (tools/ci-gate.mjs).
-// A covered job that fails or is cancelled fails the gate; `success` and `skipped` (a docs-only PR)
-// pass it. A run superseded by a newer PR push gets its own summary heading but still exits 1.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -114,7 +111,6 @@ test('renderSummary: failed heading and a raw-result row per job; superseded hea
   const passed = renderSummary(gateVerdict(all('skipped', { changes: 'success' })));
   assert.ok(passed.startsWith('CI gate: passed'), passed);
   assert.equal((passed.match(/\| skipped \|/g) || []).length, 6, passed);
-  // A docs-only PR's summary names each skipped job, not just a count.
   for (const job of ['test-fast', 'test-slow', 'cdp', 'extension', 'extension-e2e', 'docker']) assert.ok(passed.includes(`| ${job} | skipped |`), `${job}: ${passed}`);
   assert.ok(passed.includes('| changes | success |'), passed);
 
@@ -124,7 +120,6 @@ test('renderSummary: failed heading and a raw-result row per job; superseded hea
   assert.ok(sup.includes('| test-fast | cancelled |'), sup);
 });
 
-// The CLI: the exit code is the contract the workflow step relies on.
 const cli = (env) => spawnSync(process.execPath, [SCRIPT], {
   encoding: 'utf8',
   env: { PATH: process.env.PATH, GITHUB_STEP_SUMMARY: '', ...env },
@@ -153,8 +148,6 @@ test('CLI: a cancelled run always exits 1; a superseded one says so in its headi
   const hand = cli({ NEEDS, EVENT_NAME: 'pull_request', RUN_SHA: SHA_A, PR_HEAD_SHA: SHA_A });
   assert.equal(hand.status, 1, 'hand-cancel on the PR head fails');
   const sup = cli({ NEEDS, EVENT_NAME: 'pull_request', RUN_SHA: SHA_A, PR_HEAD_SHA: SHA_B });
-  // Red even when superseded: a green gate on the old SHA could satisfy the required check if
-  // that SHA becomes the PR head again (a force-push back) before its own run reports.
   assert.equal(sup.status, 1, sup.stdout + sup.stderr);
   assert.match(sup.stdout, /CI gate: superseded by 0123456/);
   const lookupFailed = cli({ NEEDS, EVENT_NAME: 'pull_request', RUN_SHA: SHA_A, PR_HEAD_SHA: '' });
@@ -189,10 +182,6 @@ test('tools/ci-gate.mjs imports only node: builtins plus ./quarantine.mjs, which
   assert.deepEqual(q.filter((s) => !s.startsWith('node:')), [], 'tools/quarantine.mjs imports only node: builtins');
 });
 
-// ── Failing test files in the gate summary (R-po-6) ─────────────────────────────────────────
-// Each fast or slow shard that goes red writes one failure record { version, tier, shard, node, files }
-// (tools/test.mjs --failures-out); the gate reads them and names each shard and file, marking the
-// files on the base branch's quarantine list.
 const rec = (tier, node, shard, files) => ({ version: 1, tier, shard, node, files });
 const helper = (name) => {
   assert.equal(typeof gate[name], 'function', `tools/ci-gate.mjs exports ${name}`);
@@ -268,7 +257,6 @@ test('readFailureRecords reads subfolders and skips bad records', () => {
   const readFailureRecords = helper('readFailureRecords');
   const dir = tmpDir('ci-gate-failures-');
   try {
-    // download-artifact puts each artifact in its own folder.
     mkdirSync(join(dir, 'test-failures-1-fast-24-3'));
     mkdirSync(join(dir, 'test-failures-1-slow-1'));
     mkdirSync(join(dir, 'test-failures-1-fast-26-2'));
@@ -335,7 +323,6 @@ test('renderSummary: lines only on a failed verdict', () => {
   assert.equal(renderSummary(supV, { prHeadSha: SHA_B, lines }), renderSummary(supV, { prHeadSha: SHA_B }), 'superseded: unchanged');
 });
 
-// A FAILURES_DIR as download-artifact leaves it, and a BASE_QUARANTINE_ROOT holding test/quarantine.json.
 const gateFixture = (fn) => {
   const dir = tmpDir('ci-gate-cli-');
   try {

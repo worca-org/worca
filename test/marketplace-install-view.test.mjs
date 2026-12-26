@@ -1,5 +1,3 @@
-// test/marketplace-install-view.test.mjs — P4: the install sheet's pure renderers (boards 1.2–1.4): steps, head, Review
-// facts from the snapshot inventory, Set up wash, Done rows.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -9,6 +7,7 @@ import { landing } from '../ui/public/marketplace/kinds.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { SLACK, ATLASSIAN, AZURE, INV, item, SLACK_CONFIG } from './helpers/marketplace-install-fixtures.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { stylePart } from './helpers/style-part.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
 
@@ -182,7 +181,7 @@ test('renderDone: ready line, live chips, Now in worca, Next (board 1.4)', () =>
   assert.ok(b.querySelector('.mk-done-hero > .mk-ok-tile .ic svg'));
   assert.equal(b.querySelector('.mk-done-hero > h3.subpage-title').textContent, 'slack-chat is ready');
   assert.deepEqual([...b.querySelectorAll('.mk-chips .pl-channel')].map((c) => [c.dataset.channelKey, c.textContent, c.className]),
-    [['slack-chat/main', 'Slack · connected', 'badge mk-chip mk-chip-ok pl-channel']]);   // SM37: P5 later rewrites this className
+    [['slack-chat/main', 'Slack · connected', 'badge mk-chip mk-chip-ok pl-channel']]);
   const [now, next] = b.querySelectorAll('section.mk-sec');
   assert.deepEqual([now.querySelector('h3.subsection-title').textContent, next.querySelector('h3.subsection-title').textContent], ['Now in worca', 'Next']);
   const row = now.querySelector('ul.mk-list > li.mk-list-row');
@@ -211,21 +210,18 @@ test('Set up and Done details: the error wash order, blank ids dropped, no empty
 });
 
 const css = readStyleCss();
-// Classes that are only JS / test hooks and need no rule of their own.
 const HOOKS = new Set(['mk-step-label', 'mk-setup', 'mk-disc-body', 'mk-replace', 'mk-profile-sel', 'mk-profile-id', 'mk-src-sha', 'mk-src-sep']);
 test('every mk- class the install renderers emit has a rule in style.css; the P4 block is tokens only', () => {
   const trees = [renderSheetHead(doc, SLACK, { step: 1 }), renderReview(doc, SLACK, { error: 'x', needsGit: true }),
     renderSetupStep(doc, SLACK, setupSections(SLACK_CONFIG)), renderDone(doc, ATLASSIAN, {}),
     renderDone(doc, SLACK, { channels: [{ plugin: 'slack-chat', channelId: 'main', displayName: 'Slack', state: 'connected' }] })];
-  // The live chip is channelBadge's (plugins-view); P5 restyles it with its own classes and rules (SM37).
   const used = new Set(trees.flatMap((t) => [...(t.nodeType === 1 ? [t] : []), ...t.querySelectorAll('*')]).filter((n) => !n.closest('.pl-channel'))
     .flatMap((n) => [...n.classList]).filter((c) => c.startsWith('mk-')));
   const missing = [...used].filter((c) => !HOOKS.has(c) && !new RegExp(`\\.${c}(?![\\w-])`).test(css));
   assert.deepEqual(missing, []);
-  const at = css.indexOf('/* ── marketplace P4 ── */');
-  assert.ok(at > css.indexOf('/* ── marketplace P3 ── */'), 'after P3\'s block');
-  const next = css.indexOf('/* ── marketplace', at + 1);
-  const block = css.slice(at, next > 0 ? next : css.length);
+  const sheet = stylePart('marketplace/plugin-sheet.css');
+  assert.ok(sheet.start >= stylePart('marketplace/plugin-icons.css').end, 'after the shared mk- classes');
+  const block = sheet.text;
   assert.doesNotMatch(block, /#[0-9a-f]{3,8}\b|rgba?\(|box-shadow|text-transform|50%/i);
   assert.deepEqual([...block.matchAll(/font-size:([^;}]+)/g)].map((m) => m[1]).filter((v) => !v.startsWith('var(--fs-')), []);
   assert.match(block, /\.mk-src \.pl-needs-git\{color:var\(--amber-ink-strong\);\}/, 'L19: the Needs git chip reads at the stronger shade inside the sheet');

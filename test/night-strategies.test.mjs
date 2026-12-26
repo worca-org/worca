@@ -1,4 +1,3 @@
-// test/night-strategies.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { weightsVerdict, decideQuestion, gateRule, workflowRule, recoveryRule, weightedTotals, mostReversible, planRule } from '../src/core/night/strategies.mjs';
@@ -34,13 +33,11 @@ test('mixed falls back to analysis; low analysis confidence → most reversible,
 });
 
 test('low analysis confidence but the analysis picked the clarifier\'s recommendation → that option, flagged', async () => {
-  // Run 6c9cf587: both sources chose the server-side store; the fallback swapped it for the most reversible option.
   const analysis = { choice: 'A', confidence: 50, rationale: 'only A gives both the same pick', reversible: false,
     scores: { A: { reversible: 2 }, B: { reversible: 9 }, C: { reversible: 5 } } };
   const d = await decideQuestion(Q({ confidence: [55, 40, 5], recommended: 'A' }), C, { analyze: async () => analysis });
   assert.deepEqual([d.choice, d.flagged, d.strategy, d.confidence], ['A', true, 'analysis', 50]);
   assert.match(d.rationale, /picked the option the clarifier recommended/);
-  // They disagree: the most reversible option, as before.
   const other = await decideQuestion(Q({ confidence: [55, 40, 5], recommended: 'C' }), C, { analyze: async () => analysis });
   assert.equal(other.choice, 'B');
 });
@@ -67,7 +64,6 @@ test('gate rule: Away adds no extra fix round by default (like --yes at a spent 
   const major = { severity: 'major', title: 'y' };
   assert.deepEqual(gateRule({ issues: [major], extraUsed: 0 }, C),
     { decision: 'continue', flagged: true, reason: '1 major issue left; Away mode adds no extra fix rounds, continuing' });
-  // A refine re-check hold (#996): the verdict lists only open issues, so a fixed plan continues unflagged.
   assert.deepEqual(gateRule({ issues: [], extraUsed: 0 }, C), { decision: 'continue', flagged: false, reason: 'no critical or major issues left, continuing' });
 });
 
@@ -91,7 +87,6 @@ test('gate rule: major issues get the extra fix rounds too (the loop blocks on t
   assert.equal(gateRule({ issues: [{ severity: ' Major ' }], extraUsed: 0 }, C).decision, 'another', 'severity read like the loop reads it');
   const spent = gateRule({ issues: [major, major], extraUsed: 1 }, C);
   assert.deepEqual(spent, { decision: 'continue', flagged: true, reason: '2 major issues left but the extra fix rounds are used up; continuing' });
-  // Every configured round is used, not just one.
   assert.equal(gateRule({ issues: [major], extraUsed: 2 }, { ...C, maxExtraCycles: 3 }).decision, 'another');
   assert.equal(gateRule({ issues: [major], extraUsed: 3 }, { ...C, maxExtraCycles: 3 }).decision, 'continue');
 });
@@ -117,8 +112,6 @@ test('an analysis choice outside the options is replaced by the best-scored one 
   assert.match(d.rationale, /which is not an option/);
 });
 
-// Plan 08 (08-11): planRule is the rule a run that is not a Shaper run always had, without its outline and concern arms.
-// A caller's `shaped` changes nothing: what only a Shaper run answered now waits for a person.
 test('planRule is the classic rule only: a Requirements hold, attached requirements or a failed check wait, shaped or not', () => {
   const PASS = { ok: true, passed: 8, total: 8, items: [] };
   const plan = (fields = {}) => ({ kind: 'plan', id: 'plan-n_refine-1', plan: { file: 'plan.md', round: 1, check: PASS, ...fields } });

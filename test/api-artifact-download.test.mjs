@@ -1,8 +1,3 @@
-// test/api-artifact-download.test.mjs
-// The artifact-raw routes' DOWNLOAD form (`?download=1`; run, history and workspace twins): always an attachment
-// under a Windows-safe name (an ASCII `filename` plus the exact UTF-8 `filename*`), any extension, no 25 MB preview
-// ceiling, streamed. The preview form keeps its 415/413. Media is served inline for the viewer's players and HTTP
-// Range answers 206 (seeking). Plus the pure filename helpers.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -16,7 +11,6 @@ import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const WS_KEY = 'wks-team-a-00000001';
-// 64 bytes that open like an MP3 (an ID3 header) — the route never sniffs, the extension decides.
 const MP3 = Buffer.from(`ID3\u0004${'\u0000'.repeat(6)}${'x'.repeat(54)}`, 'latin1');
 const BIG = 26 * 1024 * 1024;
 
@@ -42,7 +36,6 @@ before(async () => {
   await writeFile(join(dir, 'feed.xml'), '<html xmlns="http://www.w3.org/1999/xhtml"><script>1</script></html>', 'utf8');
   await writeFile(join(dir, '.env.example'), 'KEY=\n', 'utf8');
   await writeFile(join(dir, 'notes', '.hidden.md'), '# hidden\n', 'utf8');
-  // Past the 25 MB preview ceiling without writing 26 MB: truncate() makes SPARSE files (as api-run-artifact-raw does).
   for (const big of ['big.pdf', join('media', 'long.mp4'), join('media', 'long.wav')]) {
     const fh = await open(join(dir, big), 'w');
     await fh.truncate(BIG);
@@ -148,7 +141,7 @@ test('the download form serves what the preview refuses: an unknown type (415) a
   assert.equal(any.headers['content-disposition'], 'attachment; filename="thing.xyz"; filename*=UTF-8\'\'thing.xyz');
   assert.equal(any.text, 'unknown bytes');
   assert.equal((await hit(raw('big.pdf'))).status, 413);
-  const big = await hit(raw('big.pdf', '?download=1'), { method: 'HEAD' });       // HEAD: no 26 MB body in the test
+  const big = await hit(raw('big.pdf', '?download=1'), { method: 'HEAD' });
   assert.equal(big.status, 200);
   assert.equal(big.headers['content-length'], String(BIG), 'streamed whole, no ceiling');
   assert.match(big.headers['content-disposition'], /^attachment; /);
@@ -187,8 +180,22 @@ test('a Range the file cannot satisfy is a 416 with send\'s Content-Range, never
   assert.equal(past.headers['content-range'], `bytes */${MP3.length}`);
 });
 
+test('several ranges get the whole file; a HEAD and an empty file send no body; a refused range names no file', async () => {
+  const several = await hit(raw('media/narration.mp3'), { headers: { Range: 'bytes=0-1,5-9' } });
+  assert.equal(several.status, 200);
+  assert.equal(several.headers['content-range'], undefined);
+  assert.ok(several.body.equals(MP3), 'the whole file, never the first range');
+  const head = await hit(raw('media/narration.mp3'), { method: 'HEAD', headers: { Range: 'bytes=0-3' } });
+  assert.deepEqual([head.status, head.headers['content-range'], head.headers['content-length'], head.body.length], [206, `bytes 0-3/${MP3.length}`, '4', 0]);
+  const empty = await hit(raw('media/empty.mp3'));
+  assert.deepEqual([empty.status, empty.headers['content-length'], empty.headers['content-type'], empty.body.length], [200, '0', 'audio/mpeg', 0]);
+  const past = await hit(raw('media/narration.mp3', '?download=1'), { headers: { Range: 'bytes=999-' } });
+  assert.equal(past.status, 416);
+  for (const name of ['content-disposition', 'content-type', 'cache-control', 'x-content-type-options']) assert.equal(past.headers[name], undefined, name);
+});
+
 test('audio and video stream inline at ANY size, with Range; every other kind keeps the 25 MB preview ceiling', async () => {
-  const head = await hit(raw('media/long.mp4'), { method: 'HEAD' });      // HEAD: no 26 MB body in the test
+  const head = await hit(raw('media/long.mp4'), { method: 'HEAD' });
   assert.equal(head.status, 200, 'a video past 25 MB is not refused');
   assert.equal(head.headers['content-type'], 'video/mp4');
   assert.equal(head.headers['content-disposition'], 'inline; filename="long.mp4"');
@@ -210,28 +217,20 @@ test('audio and video stream inline at ANY size, with Range; every other kind ke
   assert.match(dl.headers['content-disposition'], /^attachment; /);
 });
 
-test('the history and workspace twins take ?download=1 too', async () => {
-  const hist = await hit(`/api/history/${key}/${id}/artifact-raw/report.md?download=1`);
-  assert.equal(hist.status, 200);
-  assert.match(hist.headers['content-disposition'], /^attachment; filename="report\.md"/);
-  const ws = await hit(`/api/workspaces/${WS_KEY}/runs/${wsId}/artifact-raw/result.md?download=1`);
-  assert.equal(ws.status, 200);
-  assert.match(ws.headers['content-disposition'], /^attachment; filename="result\.md"/);
-  assert.equal(ws.text, '# ws\n');
-});
-
-test('the history and workspace twins keep ?download=0 a preview too', async () => {
-  const hist = await hit(`/api/history/${key}/${id}/artifact-raw/report.md?download=0`);
-  assert.equal(hist.headers['content-disposition'], 'inline; filename="report.md"');
-  const ws = await hit(`/api/workspaces/${WS_KEY}/runs/${wsId}/artifact-raw/result.md?download=0`);
-  assert.equal(ws.headers['content-disposition'], 'inline; filename="result.md"');
+test('a saved workspace run downloads with ?download=1, previews with ?download=0, and 404s what it did not index', async () => {
+  const at = (rest) => hit(`/api/runs/${wsId}/artifact-raw/${rest}`);
+  const file = await at('result.md?download=1');
+  assert.equal(file.status, 200);
+  assert.match(file.headers['content-disposition'], /^attachment; filename="result\.md"/);
+  assert.equal(file.text, '# ws\n');
+  assert.equal((await at('result.md?download=0')).headers['content-disposition'], 'inline; filename="result.md"');
+  for (const rest of ['not/indexed.md?download=1', '..%2Foutside.md?download=1']) assert.equal((await at(rest)).status, 404, rest);
 });
 
 test('DEL is a control character too', () => {
   assert.equal(downloadFilename(`a${String.fromCharCode(0x7f)}b.txt`), 'a_b.txt');
 });
 
-// ── refine cycle 3: what the rows above left unpinned ──
 test('a conditional request send refuses is a 412 without the artifact\'s type or name, never a 500', async () => {
   for (const h of [{ 'If-Match': '"nope"' }, { 'If-Unmodified-Since': 'Mon, 01 Jan 2001 00:00:00 GMT' }]) {
     const r = await hit(raw('deck/deck.html', '?download=1'), { headers: h });
@@ -245,7 +244,7 @@ test('the download form keeps an svg\'s sandbox CSP, an XML file is sandboxed to
   const svg = await hit(raw('pic.svg', '?download=1'));
   assert.equal(svg.status, 200);
   assert.equal(svg.headers['content-security-policy'], 'sandbox');
-  for (const q of ['', '?download=1']) {   // XML can carry XHTML <script>: an XML mime is sandboxed like SVG
+  for (const q of ['', '?download=1']) {
     const xml = await hit(raw('feed.xml', q));
     assert.equal(xml.status, 200, q);
     assert.equal(xml.headers['content-type'], 'application/xml', q);
@@ -282,7 +281,7 @@ test('downloadFilename: every bidi control becomes _, and a name past 255 UTF-8 
   for (const cp of [0x061c, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069]) {
     assert.equal(downloadFilename(`a${String.fromCharCode(cp)}b.txt`), 'a_b.txt', cp.toString(16));
   }
-  const short = downloadFilename(`${'日'.repeat(100)}.md`);            // 103 characters, 303 bytes
+  const short = downloadFilename(`${'日'.repeat(100)}.md`);
   assert.ok(Buffer.byteLength(short) <= 255 && short.endsWith('.md'), `${Buffer.byteLength(short)} bytes`);
   assert.equal(Buffer.byteLength(downloadFilename(`a${'日'.repeat(84)}.md`)), 253, '256 bytes: one character goes');
 });

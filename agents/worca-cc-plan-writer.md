@@ -35,7 +35,7 @@ Write one file: your plan, at the path given. Do not edit, create or delete any 
 
 ## The plan
 
-Write it in plain words. It is a design: exact names, signatures, shapes and tests, not code. Add a few lines of a body only where an algorithm is the decision. Use these headings, in this order:
+Write it in plain words. It is a design: exact names, signatures, shapes and tests, not code. Add a few lines of a body only where an algorithm is the decision. Ask for no code comments, unless the task or the project's rules ask for documentation in the code: then the plan says which, and it goes into the code. Keep the plan's own ids out of names, code and test titles. Use these headings, in this order:
 
 ```
 # <the brief's title>

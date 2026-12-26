@@ -1,7 +1,3 @@
-// test/design-write-guard-runner.test.mjs — the Design write guard through the Claude runner (plan Task 4): the
-// `writeGuard` option rides the one --settings payload (inline and staged), a caller's extraSettings cannot switch it
-// off, runClaude refuses it on every other engine before the mock short-circuit, and (POSIX fake claude) a real spawn
-// carries it to a hook that decides.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, chmodSync, rmSync, realpathSync } from 'node:fs';
@@ -42,12 +38,11 @@ test('the staged branch carries it too', () => {
 });
 
 test('runClaude refuses it on an engine that cannot carry it', async () => {
-  // mock: true: at RED nothing real spawns, and the refusal must come before the mock short-circuit
-  for (const engine of ['codex', 'cursor', 'gemini', 'goose']) await assert.rejects(runClaude({ cwd: tmpdir(), prompt: 'p', engine, mock: true, writeGuard: DIRS }), /writeGuard/, engine);
-  for (const bad of [false, 0, '']) await assert.rejects(runClaude({ cwd: tmpdir(), prompt: 'p', engine: 'codex', mock: true, writeGuard: bad }), /writeGuard/, `${JSON.stringify(bad)} is a value, never "no guard"`);
+  const runWithNoRealEngine = (engine, writeGuard) => runClaude({ cwd: tmpdir(), prompt: 'p', engine, mock: true, writeGuard });
+  for (const engine of ['codex', 'cursor', 'gemini', 'goose']) await assert.rejects(runWithNoRealEngine(engine, DIRS), /writeGuard/, engine);
+  for (const bad of [false, 0, '']) await assert.rejects(runWithNoRealEngine('codex', bad), /writeGuard/, `${JSON.stringify(bad)} is a value, never "no guard"`);
 });
 
-/** A fake claude (POSIX) that reports the two env switches that turn every settings hook off, as its result text. */
 async function hookSwitchesSeen(opts) {
   const dir = realpathSync.native(tmpDir('dwgr-'));
   const bin = join(dir, 'fake-claude.mjs');
@@ -70,6 +65,7 @@ console.log(JSON.stringify({ type: 'result', result: JSON.stringify([process.env
 test('a guarded spawn never inherits CLAUDE_CODE_SIMPLE or CLAUDE_CODE_SAFE_MODE, which switch every settings hook off', POSIX, async () => {
   assert.deepEqual(await hookSwitchesSeen((dir) => ({ writeGuard: { allowedDirs: [dir] } })), [null, null], 'writeGuard');
   assert.deepEqual(await hookSwitchesSeen((dir) => ({ readGuard: join(dir, 'a.pdf') })), [null, null], 'readGuard');
+  assert.deepEqual(await hookSwitchesSeen((dir) => ({ tryGuard: { logFile: join(dir, 'try.log') } })), [null, null], 'tryGuard');
   assert.deepEqual(await hookSwitchesSeen(() => ({})), ['1', '1'], 'an unguarded spawn keeps the ambient env as it was');
   for (const k of ['CLAUDE_CODE_SIMPLE', 'CLAUDE_CODE_SAFE_MODE']) assert.equal(isReservedModelEnvKey(k), true, `a model entry cannot set ${k}`);
 });

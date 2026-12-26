@@ -1,5 +1,3 @@
-// Per-harness profiles of the helper call: offered engines, capabilities, runner options, words
-// (plans/requirements-9c-design.md D4, D6, D11, D12, D13, D15, D16, D18). Pure: no spawn, no fs.
 import { ENGINES, engineLabel } from '../../shared/engine-switch.mjs';
 import { ASK_ENGINES } from '../model-env.mjs';
 import { chatDescriptor } from '../engines/chat.mjs';
@@ -8,7 +6,6 @@ import { REQ_ATTACH_LIMITS } from '../requirements/attachments.mjs';
 
 export const PROFILES = Object.freeze(['none', 'repo', 'file']);
 
-/** Claude plus every chat engine with a lockdown, never Cursor (askCatalog's `available`). */
 export function requirementsEngines(deps = { lockdown: (e) => !!chatDescriptor(e)?.lockdown() }) {
   return ['claude', ...ASK_ENGINES.filter((e) => e !== 'claude' && e !== 'cursor' && deps.lockdown(e))];
 }
@@ -28,7 +25,6 @@ export function capabilities(engine) {
 const BASE = (o) => ({ engine: o.engine, cwd: o.cwd, systemPrompt: o.systemPrompt, prompt: o.prompt, model: o.model,
   ...(o.effort ? { effort: o.effort } : {}), permissionMode: 'acceptEdits', spawnKind: 'aux', sandbox: 'read-only' });
 
-/** Runner options for a non-Claude engine. Claude's come from interviewCallOptions. */
 export function launchOptions(o) {
   if (!o.engine || o.engine === 'claude') throw new TypeError('launchOptions: Claude calls use interviewCallOptions');
   if (o.engine === 'cursor') throw new TypeError('launchOptions: Cursor is never offered');
@@ -42,7 +38,6 @@ export function launchOptions(o) {
   throw new TypeError(`launchOptions: profile ${JSON.stringify(o.profile)} runs on Claude only`);
 }
 
-/** D12 notices, in order: repo, each file, keeps-copy, cost estimated. */
 export function stepNotices({ engine, profile, files = [], estimated = false }) {
   const cap = capabilities(engine);
   const H = engineLabel(engine);
@@ -59,7 +54,6 @@ export function stepNotices({ engine, profile, files = [], estimated = false }) 
   return out;
 }
 
-/** Words for a harness that is not ready: option text, D13 sentence, D4 line. */
 export function notReadyWords(engine, reason, { broker = false } = {}) {
   const H = engineLabel(engine);
   const text = String(reason || '');
@@ -84,7 +78,6 @@ export function notReadyWords(engine, reason, { broker = false } = {}) {
 const COMPANIES = Object.freeze({ claude: 'Anthropic', codex: 'OpenAI', copilot: 'GitHub', gemini: 'Google', qwen: 'Alibaba Cloud' });
 const NAMED = new Set(Object.values(COMPANIES));
 
-/** "Sent to <company>" (D11): a named company, or "the provider of <model>" when the endpoint is the model's own. */
 export function companyOf(engine, entry) {
   const e = engine || 'claude';
   const id = entry?.id ?? entry?.model ?? '';
@@ -94,19 +87,16 @@ export function companyOf(engine, entry) {
   return COMPANIES[e];
 }
 
-/** Same company only when both resolve to the same named company. */
 export function sameCompany(a, b) {
   return typeof a === 'string' && a === b && NAMED.has(a);
 }
 
-/** Board 1/2 hint under the harness choice. */
 export function harnessLine(engine) {
   if (!engine || engine === 'claude') return null;
   const H = engineLabel(engine);
   return capabilities(engine).repo ? `${H} reads the repo read-only. Files go to it as text.` : `${H} can't read the repo. Files go to it as text.`;
 }
 
-/** D18: the Product brief box when the default engine can't read the repo. */
 export function noRepoStartsOn(engine) {
   return `Your default engine is ${engineLabel(engine)}, which can't read the repo, so this brief is made on Claude.`;
 }

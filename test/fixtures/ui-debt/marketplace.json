@@ -60,9 +60,6 @@
   "a.badge.mk-health:hover": ["text-decoration: underline"],
   "a.tab.mk-tab": ["text-decoration: none"]
  },
- "ui/public/marketplace/plugin-provenance.css": {
-  ".src-badge": ["background: var(--field)", "border-radius: var(--r-xs)", "font-size: var(--fs-caption)", "padding: 2px 10px"]
- },
  "ui/public/marketplace/plugin-sheet.css": {
   ".mk-mono": ["font-family: var(--mono)"],
   ".mk-secret > .input": ["padding-left: 32px"],

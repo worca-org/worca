@@ -1,28 +1,9 @@
-// test/db-migrate-v88.test.mjs — req_export_links.origin and req_attachments.fetch_json (plans/requirements-a61-design.md §3, D13).
-// A3 took v78, dev v79 (run_groups.name_source), A6 v80, security #854 v81 (guardrail default), dev's automations #711 v82,
-// #943 v83 (ask_messages.engine), #990 v84 (config_workflow_nodes.roles), #1145 and freeform chat #1142 v85
-// (req_features.early_start_reason, the chat tables), #1142 v86 (chat_conversations.header_new_off) and PR-when-done #1156 v87
-// (pipelines.pr_auto, workspaces.settings_json, shape_features.pr_*), so A6.1, first written as v80, then v81, v82, v84, v85, v86 and
-// v87, is v88: a fresh DB, one at 87 (#1156), one stamped 87, 86 or 85 by A6.1's previous numberings, one at 86 (#1142), 85 (#1145),
-// 84 (#990), one stamped 84 by an earlier A6.1 numbering, 83 (#943), 82 (#711), one stamped 82 or 81 by A6.1's earlier numberings,
-// 81 (#854), 80 (A6), one stamped 80 by A6.1's early numbering, 79 (dev), 78 (A3 only), 77 (A8), and upstream's 76–74 and 71–70
-// reach 88 with both columns, 'export' and NULL on the rows already there.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
+import { FRESH, cols, shape, version } from './helpers/db-shape.mjs';
 
-const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
-const version = (db) => db.prepare('PRAGMA user_version').get().user_version;
-/** Every table with its columns (sorted: a repaired column is appended, not in DDL order) and every index name. */
-function shape(db) {
-  const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all();
-  const out = {};
-  for (const { name } of tables) out[name] = cols(db, name).sort();
-  out['#indexes'] = db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map((r) => r.name);
-  return out;
-}
-const FRESH = (() => { const db = new DatabaseSync(':memory:'); migrate(db); return shape(db); })();
 function assertComplete(db) {
   assert.equal(version(db), SCHEMA_VERSION);
   assert.ok(cols(db, 'req_export_links').includes('origin'), 'req_export_links.origin');
@@ -43,7 +24,6 @@ const DEV84 = 'ALTER TABLE config_workflow_nodes DROP COLUMN roles;';
 const DEV85 = 'ALTER TABLE req_features DROP COLUMN early_start_reason;';
 const DEV86 = 'ALTER TABLE chat_conversations DROP COLUMN header_new_off;';
 const DEV87 = 'ALTER TABLE pipelines DROP COLUMN pr_auto; ALTER TABLE workspaces DROP COLUMN settings_json;';
-/** What a DB stamped at or below 81 lacks of dev's v82–v87 (the chat tables heal as INCREMENTAL_TABLES either way). */
 const DEV = `${DEV82} ${DEV83} ${DEV84} ${DEV85} ${DEV86} ${DEV87}`;
 const fromStamp = (sql, stamp, seed = '') => {
   const db = new DatabaseSync(':memory:');
@@ -52,13 +32,6 @@ const fromStamp = (sql, stamp, seed = '') => {
   migrate(db);
   return db;
 };
-
-test('a fresh DB has both columns', () => {
-  const db = new DatabaseSync(':memory:');
-  migrate(db);
-  assert.ok(SCHEMA_VERSION >= 88);
-  assertComplete(db);
-});
 
 for (const [stamp, label, gone] of [[87, '#1156', ''], [86, '#1142', DEV87], [85, '#1145', `${DEV86} ${DEV87}`],
   [84, '#990', `${DEV85} ${DEV86} ${DEV87}`], [83, '#943', `${DEV84} ${DEV85} ${DEV86} ${DEV87}`],

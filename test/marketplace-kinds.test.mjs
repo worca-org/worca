@@ -1,4 +1,3 @@
-// test/marketplace-kinds.test.mjs — kinds, the plugin icon rule (U7) and the kind / status tones (marketplace P3).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -27,7 +26,7 @@ test('kindCounts: row counts minus ignored agent/script/workflow files, snapshot
       { file: 'workflows/w.json', reason: 'x' }, { file: 'worca-cc-plugin.json', reason: 'y' }] };
   assert.deepEqual(kindCounts(row), { taskSources: 0, chatChannels: 0, mcpServers: 1, models: 0, agents: 1, scripts: 0, skills: 0, workflows: 1 });
   assert.equal(kindCounts({ contributions: { agents: 0 }, ignored: [{ file: 'agents/x.meta.json', reason: 'x' }] }).agents, 0, 'floor 0');
-  assert.deepEqual(kindCounts({ inventory: { taskSources: [{ id: 'g' }], models: [{}, {}] } }),   // an old snapshot: no scripts, no mcpServers
+  assert.deepEqual(kindCounts({ inventory: { taskSources: [{ id: 'g' }], models: [{}, {}] } }),
     { taskSources: 1, chatChannels: 0, mcpServers: 0, models: 2, agents: 0, scripts: 0, skills: 0, workflows: 0 });
   assert.deepEqual(Object.values(kindCounts(null)), [0, 0, 0, 0, 0, 0, 0, 0]);
 });
@@ -94,5 +93,5 @@ test('style.css: tile sizes, kind tones on the hue families, status chips on the
     /\.badge\.mk-chip-upd\{background:var\(--blue-bg\);color:var\(--blue-ink-strong\);\}/,
     /\.badge\.mk-chip-warn\{background:var\(--amber-bg\);color:var\(--amber-ink-strong\);\}/,
     /\.badge\.mk-chip-built\{background:var\(--slate-bg\);color:var\(--slate-ink-strong\);\}/,
-    /--violet-ink-strong:light-dark\(#5B4BB0,#B3A8EE\);/, /\/\* ── marketplace P3 ── \*\//]) assert.match(CSS, re);
+    /--violet-ink-strong:light-dark\(#5B4BB0,#B3A8EE\);/]) assert.match(CSS, re);
 });

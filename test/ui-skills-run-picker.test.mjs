@@ -1,7 +1,3 @@
-// test/ui-skills-run-picker.test.mjs — New Pipeline › Advanced › Sets through the REAL index.html +
-// app.js in jsdom (skills registry design §6 board 7, §4.5): the field is titled Sets, shows for a
-// target whose sets hold only skills, counts skills in its label, prunes stale skill keys, and an
-// unticked skill reaches the run body's mcpOptOut. Harness: test/helpers/run-page-boot.mjs.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { runPageOn } from './helpers/run-page-boot.mjs';
@@ -18,7 +14,6 @@ const PREVIEW = {
 };
 const SKILLS_ONLY = { ...PREVIEW, copies: [], started: 0, skills: { ...PREVIEW.skills, mounted: [skill('deploy-checklist')] } };
 
-// The project list is fetched when app.js loads, so its answer is the file's.
 const app = useSharedApp({ before, beforeEach, after }, {
   fetchHandler: (u) => (u.includes('/api/projects') ? json({ projects: [{ name: 'billing', path: PROJECT, exists: true, key: 'billing-00000001' }] }) : null),
 });
@@ -37,7 +32,6 @@ async function openNew(first) {
   await ctx.settle(6);
   const doc = ctx.window.document;
   const previews = () => ctx.calls.filter((c) => c.url === '/api/mcp/preview').length;
-  /** Pick the project and wait for the debounced preview fetch (not a fixed delay: a loaded machine is slower). */
   const pick = async () => {
     const before = previews();
     const sel = doc.getElementById('projectSelect');
@@ -62,9 +56,8 @@ test('New pipeline › Sets: servers and skills in one control; an unticked skil
   box.click();
   await settle();
   assert.equal(doc.getElementById('mcpRunsLabel').textContent, '1 of 1 server · 1 of 2 skills');
-  await pick();                                   // a refetch prunes to the target's memberships: the skill key is one
+  await pick();
   assert.equal(doc.getElementById('mcpRunsLabel').textContent, '1 of 1 server · 1 of 2 skills');
-  // Switched off in the set meanwhile: a skipped membership keeps its key too (the server's knownMcpOptOut does).
   const OFF = { setId: 'billing', setName: 'Billing', pluginName: 'billing', qualifiedName: 'billing:release-notes', skillId: 'skill:library:release-notes', name: 'release-notes', reason: 'off', why: 'off' };
   setPreview({ ...PREVIEW, skills: { ...PREVIEW.skills, mounted: [skill('deploy-checklist')], skipped: [OFF] } });
   await pick();
@@ -73,9 +66,9 @@ test('New pipeline › Sets: servers and skills in one control; an unticked skil
   doc.getElementById('run-form').dispatchEvent(new window.Event('submit', { cancelable: true }));
   await settle(6);
   assert.deepEqual(JSON.parse(calls.findLast((c) => c.url === '/api/run').opts.body).mcpOptOut, ['billing|skill:library:release-notes']);
-  go('new');                                      // the start opened the run; back to the form
+  go('new');
   await settle(6);
-  setPreview({ ...PREVIEW, skills: { ...PREVIEW.skills, mounted: [skill('deploy-checklist')] } });   // release-notes left the set
+  setPreview({ ...PREVIEW, skills: { ...PREVIEW.skills, mounted: [skill('deploy-checklist')] } });
   await pick();
   assert.equal(doc.getElementById('mcpRunsLabel').textContent, '1 of 1 server · 1 of 1 skill');
   doc.getElementById('prompt').value = 'demo task';

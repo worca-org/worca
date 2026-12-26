@@ -1,11 +1,3 @@
-// tools/kit/compare-styles.mjs — npm run verify:styles. Proves a CSS change moved no pixel: the page keeps its DOM and
-// swaps the assembled stylesheet of a git ref for the current one, and every computed property of every element and
-// ::before / ::after is compared, light and dark, at 1280 and 390 px, with hover and focus forced. Rules a browser run
-// cannot reach (pointer: coarse, forced colours, print, short windows) are compared as rule text and order.
-//   node tools/kit/compare-styles.mjs --base <git ref> [--pairs <file>]
-//   --pairs <file>: [{ name, before, after }] markup; `before` is drawn on the old sheet and `after` on the new one, at
-//   rest, hovered, focused, disabled and held. Without --base the old sheet is the current one (markup change only).
-// The pure logic is exported and unit-tested (test/kit-compare-styles.test.mjs); the page walk runs in Chrome.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -42,14 +34,12 @@ export function parsePairs(text) {
   return list;
 }
 
-/** The stylesheet the server sends: the manifest's css parts joined with '' (src/core/public-assets.mjs#assemble). */
 export function assembleCss(partsJson, readPart) {
   const css = JSON.parse(partsJson).css;
   if (!Array.isArray(css) || !css.length) throw new Error('parts.json has no css parts');
   return css.map(readPart).join('');
 }
 
-/** Pseudo states and pseudo-elements dropped, so the selector can be matched on an element at rest. */
 export function stripStates(sel) {
   const state = '(?::(?:hover|active|focus-visible|focus-within|focus)|::?(?:before|after|placeholder|marker|selection|file-selector-button))+';
   return sel.replace(new RegExp(`(^|[\\s>+~(,])${state}`, 'g'), '$1*').replace(new RegExp(state, 'g'), '').trim() || '*';
@@ -60,13 +50,12 @@ const splitTop = (sel) => { const out = []; let depth = 0; let at = 0;
   return [...out, sel.slice(at)].map((s) => s.trim()).filter(Boolean); };
 const ruleKey = (r) => `${r.media}\0${r.sel}\0${r.body.replace(/\s+/g, ' ').trim()}`;
 
-/** Selectors (states stripped) of every rule that changed, appeared, vanished, or sits in a different order against another rule. */
 export function changedSelectors(baseCss, curCss) {
   const a = cssRules(baseCss); const b = cssRules(curCss);
   const ka = a.map(ruleKey); const kb = b.map(ruleKey);
   const inB = new Map(); kb.forEach((k, i) => { if (!inB.has(k)) inB.set(k, []); inB.get(k).push(i); });
   const inA = new Set(ka);
-  const hit = new Set(); const common = [];                            // common: [base index, current index] pairs, in base order
+  const hit = new Set(); const common = [];
   ka.forEach((k, i) => { const q = inB.get(k); if (q?.length) common.push([i, q.shift()]); else hit.add(a[i]); });
   kb.forEach((k, i) => { if (!inA.has(k)) hit.add(b[i]); });
   const pos = common.map((c) => c[1]); const n = pos.length;
@@ -75,7 +64,6 @@ export function changedSelectors(baseCss, curCss) {
   return [...new Set([...hit].flatMap((r) => splitTop(r.sel).map(stripStates)))];
 }
 
-/** Rules a browser pass cannot reach, as ordered text: one entry per position where the two sequences differ. */
 export function unreachableDiff(baseCss, curCss) {
   const seq = (css) => cssRules(css).filter((r) => UNREACHABLE.test(r.media)).map((r) => ({ media: r.media.replace(/@media\s*/g, '').trim(), text: `${r.media} ${r.sel}{${r.body.replace(/\s+/g, ' ').trim()}}` }));
   const a = seq(baseCss); const b = seq(curCss); const out = [];
@@ -85,7 +73,6 @@ export function unreachableDiff(baseCss, curCss) {
   return out;
 }
 
-/** Two { key: { prop: value } } snapshots → every property that differs, and every element on one side only. */
 export function diffMaps(a, b) {
   const out = [];
   for (const key of [...new Set([...Object.keys(a), ...Object.keys(b)])].sort()) {
@@ -97,7 +84,6 @@ export function diffMaps(a, b) {
   return out;
 }
 
-/** The index of the first element of each distinct class set. `els`: [{ i, cls }]. */
 export function onePerClassSet(els) {
   const seen = new Set(); const out = [];
   for (const { i, cls } of els) { const k = cls.split(/\s+/).filter(Boolean).sort().join(' '); if (!seen.has(k)) { seen.add(k); out.push(i); } }
@@ -116,8 +102,6 @@ export function formatDiffs(diffs, limit = 40) {
   return lines.join('\n');
 }
 
-// ---- the browser side ------------------------------------------------------------------------------------------------
-/** Installed once per page load (page.evaluate runs outside the page CSP). `__cs.compare` returns the differing values. */
 const PAGE_KIT = `(css) => {
   if (window.__cs) return;
   const link = document.querySelector('link[rel=stylesheet][href="/style.css"]');
@@ -193,14 +177,14 @@ async function main() {
   const { startTarget } = await import('../parity/launch.mjs');
   const { openBrowser, newPage, go } = await import('../parity/flows.mjs');
   const { seed } = await import('../parity/seed.mjs');
-  const t = await startTarget({ kind: 'tree', ref: root });          // a temporary HOME of its own
+  const t = await startTarget({ kind: 'tree', ref: root });
   const browser = await openBrowser();
   const diffs = []; const note = (m) => console.log(m);
   try {
     const curCss = await (await fetch(`${t.base}/style.css`)).text();
     const baseCss = args.base ? assembleCss(gitShow(root, args.base, 'ui/public/parts.json'), (rel) => gitShow(root, args.base, `ui/public/${rel}`)) : curCss;
     const ids = await seed(t);
-    await fetch(`${t.base}/api/flags`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ requirements: true }) });   // #requirements is a Labs page
+    await fetch(`${t.base}/api/flags`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ requirements: true }) });
     const changed = changedSelectors(baseCss, curCss);
     note(`base ${args.base ?? '(current)'}: ${changed.length} selectors in changed rules`);
     for (const u of unreachableDiff(baseCss, curCss)) diffs.push({ where: 'rule text', key: `@media ${u.media}`, prop: 'rule', before: u.base ?? '(none)', after: u.cur ?? '(none)' });
@@ -238,7 +222,8 @@ async function main() {
             await page.evaluate(async ([m, st]) => { document.getElementById('cs-pair')?.remove(); const d = document.createElement('div'); d.id = 'cs-pair'; d.innerHTML = m;
               if (st === 'disabled') d.querySelectorAll('button,input,select,textarea,fieldset').forEach((e) => { e.disabled = true; });
               if (st === 'held') d.querySelectorAll('button,[role=button]').forEach((e) => e.setAttribute('aria-pressed', 'true'));
-              document.body.append(d); void d.offsetWidth; await document.fonts.ready; }, [markup, state]);   // a glyph's font loads on first use
+              // Why: A font loads only once layout needs it: without both, a side may be measured in the fallback font.
+              document.body.append(d); void d.offsetWidth; await document.fonts.ready; }, [markup, state]);
             const off = ['hover', 'focus'].includes(state) ? await force(cdp, '#cs-pair, #cs-pair *', state === 'hover' ? ['hover'] : ['focus', 'focus-visible']) : async () => {};
             const maps = await page.evaluate(`window.__cs.asMaps(window.__cs.root('#cs-pair'), ${old})`);
             await off();

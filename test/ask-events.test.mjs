@@ -1,12 +1,9 @@
-// P1/T15: the reducer (ask-worca-design.md §6.6) over HAND-WRITTEN frames in the
-// probed shapes. Exact arithmetic lives here; the captured-fixture replay test
-// (Task 17) only asserts structure.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createTurnReducer, normalizeUsage, estimateAgentCosts, matchModelKey, labelForTool, scriptResultNote, scriptToolKey, sessionCostDelta, sessionCostSeen, widgetResultNote, WIDGET_WRITE_TOOLS } from '../src/core/ask/events.mjs';
+import { PROPOSAL_KINDS } from '../src/core/ask/proposal-kinds.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
-// ── frame builders (the runner envelope: {type, raw}) ───────────────────────
 const SID = 'sess-0001';
 const USAGE_START = { input_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 1 };
 const ev = (raw) => ({ type: raw.type, raw });
@@ -16,7 +13,7 @@ const mstart = (id, ptu = null) => ev({ type: 'stream_event', event: { type: 'me
 const delta = (text, ptu = null) => ev({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } }, parent_tool_use_id: ptu, session_id: SID });
 const thinking = () => ev({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'hmm' } }, parent_tool_use_id: null, session_id: SID });
 const mdelta = (usage, ptu = null) => ev({ type: 'stream_event', event: { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage }, parent_tool_use_id: ptu, session_id: SID });
-const atext = (id, text, usage = USAGE_START) => ev({ type: 'assistant', message: { id, model: 'claude-haiku-4-5', role: 'assistant', content: [{ type: 'text', text }], usage }, parent_tool_use_id: null, session_id: SID });
+const atext = (id, text, usage = USAGE_START, ptu = null) => ev({ type: 'assistant', message: { id, model: 'claude-haiku-4-5', role: 'assistant', content: [{ type: 'text', text }], usage }, parent_tool_use_id: ptu, session_id: SID });
 const atool = (id, toolId, name, input, ptu = null) => ev({ type: 'assistant', message: { id, model: 'claude-haiku-4-5', role: 'assistant', content: [{ type: 'tool_use', id: toolId, name, input, caller: { type: 'direct' } }], usage: USAGE_START }, parent_tool_use_id: ptu, session_id: SID });
 const uresult = (toolId, content, { isError = false, ptu = null, tur } = {}) => ev({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolId, content, ...(isError ? { is_error: true } : {}) }] }, parent_tool_use_id: ptu, session_id: SID, ...(tur !== undefined ? { tool_use_result: tur } : {}) });
 const RESULT_USAGE = { input_tokens: 12, cache_creation_input_tokens: 6542, cache_read_input_tokens: 9542, output_tokens: 301 };
@@ -117,7 +114,7 @@ test('answer text: main stream only; result.result is the fallback, never a synt
   await checkRows([
     { name: 'text comes from the main stream only; result.result is a fallback when no assistant text arrived', run: async () => {
       const h = harness();
-      h.push(mstart('msg_c', 'toolu_agent'), delta('child text', 'toolu_agent'), atext('msg_1', 'parent'));
+      h.push(mstart('msg_c', 'toolu_agent'), delta('child text', 'toolu_agent'), atext('msg_c', 'child text', USAGE_START, 'toolu_agent'), atext('msg_1', 'parent'));
       h.r.flush();
       assert.ok(!h.frames.some((f) => f.type === 'ask-delta' && f.text.includes('child')));
       assert.equal(h.r.finish().text, 'parent');
@@ -125,11 +122,14 @@ test('answer text: main stream only; result.result is the fallback, never a synt
       h2.push(result({ result: 'from result' }));
       assert.equal(h2.r.finish().text, 'from result');
     } },
+    { name: 'text that comes before its message has an id is in the answer once', run: async () => {
+      const h = harness();
+      h.push(delta('Hel'), delta('lo'), atext('msg_1', 'Hello'));
+      assert.equal(h.r.finish().text, 'Hello');
+    } },
     { name: 'a synthetic CLI error message is never answer text; an is_error result never feeds the fallback', run: async () => {
       const apiLine = 'Failed to authenticate. API Error: 403 No access to this model: claude-opus-5-5';
       const h = harness();
-      // The real failure shape: init → synthetic assistant (model "<synthetic>") carrying
-      // the refusal → is_error result whose `result` repeats it.
       h.push(
         init(),
         ev({ type: 'assistant', message: { id: 'synth-1', model: '<synthetic>', role: 'assistant', content: [{ type: 'text', text: apiLine }], usage: { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } }, parent_tool_use_id: null, session_id: SID }),
@@ -139,7 +139,6 @@ test('answer text: main stream only; result.result is the fallback, never a synt
       assert.equal(s.text, '', 'neither the synthetic line nor the error result becomes the answer');
       assert.equal(s.cliErrorText, apiLine, 'the synthetic line is kept aside for the error notice');
       assert.equal(s.isError, true);
-      // An error result must not feed the result-text fallback either.
       const h2 = harness();
       h2.push(result({ is_error: true, result: apiLine }));
       assert.equal(h2.r.finish().text, '');
@@ -198,13 +197,14 @@ test('tool lifecycle: labels, running → done/error blocks, durations, input cl
   assert.equal(s.reducerErrors, 0);
 });
 
-// REDUCED (suite reduction): a few representative worca labels — an id clipped to 12,
-// an attachment named from the turn's map, a named memory — stand for the per-tool
-// label copy; Task/Agent → null and the host-only web labels stay whole.
 test('labelForTool: representative worca labels, Task/Agent → null, web tools name the host never the full URL', async () => {
   await checkRows([
     { name: 'labelForTool table', run: () => {
       assert.equal(labelForTool('mcp__worca__list_runs', {}), 'Finding runs');
+      assert.equal(labelForTool('mcp__worca__get_run_logs', { runId: 'abcdefghijklmnop' }), 'Reading the log of run abcdefghijkl');
+      assert.equal(labelForTool('mcp__worca__get_step_transcript', { runId: 'abcd1234' }), 'Reading a step of run abcd1234');
+      assert.equal(labelForTool('mcp__worca__get_run_timeline', { runId: 'abcd1234' }), 'Reading the timeline of run abcd1234');
+      assert.equal(labelForTool('mcp__worca__get_run_timeline', {}), 'Reading the timeline of a run');
       assert.equal(labelForTool('mcp__worca__get_run', { id: 'abcdefghijklmnop' }), 'Reading run abcdefghijkl');
       assert.equal(labelForTool('mcp__worca__list_mcp_servers', {}), 'Looking at MCP servers');
       assert.equal(labelForTool('mcp__worca__propose_mcp_change', {}), 'Proposing an MCP server change');
@@ -233,6 +233,9 @@ test('labelForTool: representative worca labels, Task/Agent → null, web tools 
       assert.equal(labelForTool('mcp__worca__web_fetch', { url: 'https://docs.example.com/x' }), 'Reading docs.example.com');
       assert.equal(labelForTool('mcp__worca__web_fetch', { url: 'bad' }), 'Reading a web page');
       assert.equal(labelForTool('mcp__worca__web_search', { query: 'q' }), 'Searching the web');
+    } },
+    { name: 'every tool that proposes a card has words of its own', run: () => {
+      for (const name of PROPOSAL_KINDS.flatMap((k) => k.tools)) assert.doesNotMatch(labelForTool(`mcp__worca__${name}`, {}), /^Using /, name);
     } },
     { name: 'labelForTool: propose_scope_switch (P4)', run: () => { assert.equal(labelForTool('mcp__worca__propose_scope_switch', {}), 'Asking which project'); } },
   ]);
@@ -272,14 +275,10 @@ test('comment writes poke onCommentMutation on success only, once even from a su
       h.push(atool('msg_c1', 'toolu_c1', 'mcp__worca__add_diff_comment', { id: '4e1f2a9b', path: 'a.js', side: 'new', line: 1, body: 'x' }, 'toolu_agent'));
       h.push(uresult('toolu_c1', JSON.stringify({ comment: { id: 'dc_00000001', runId: '4e1f2a9b' } }), { ptu: 'toolu_agent' }));
       assert.deepEqual(seen, [{ runId: '4e1f2a9b' }], 'the child result reaches the same hook the main path uses');
-      // The Task's AGGREGATE result carries the child's text back on the main
-      // transcript — it must not poke a second time (its name is not a comment tool).
       h.push(uresult('toolu_agent', [{ type: 'text', text: JSON.stringify({ comment: { runId: '4e1f2a9b' } }) }], { tur: AGENT_TUR }));
       assert.equal(seen.length, 1, 'no double broadcast');
-      // A re-delivered child result is a no-op (childTools was consumed).
       h.push(uresult('toolu_c1', JSON.stringify({ comment: { runId: '4e1f2a9b' } }), { ptu: 'toolu_agent' }));
       assert.equal(seen.length, 1, 'idempotent');
-      // Errors and reads still poke nothing, on the child path too.
       h.push(atool('msg_c1', 'toolu_c2', 'mcp__worca__delete_diff_comment', { commentId: 'dc_00000002' }, 'toolu_agent'));
       h.push(uresult('toolu_c2', 'error: delete_diff_comment: comment not found', { isError: true, ptu: 'toolu_agent' }));
       h.push(atool('msg_c1', 'toolu_c3', 'mcp__worca__list_diff_comments', { id: '4e1f2a9b' }, 'toolu_agent'));
@@ -292,6 +291,14 @@ test('comment writes poke onCommentMutation on success only, once even from a su
 const AGENT_TUR = { status: 'completed', prompt: 'SECRET PROMPT TEXT', agentId: 'a61fb0ef9162947fb', agentType: 'general-purpose',
   content: [{ type: 'text', text: 'count: 1' }], resolvedModel: 'claude-haiku-4-5', totalDurationMs: 3557, totalTokens: 4139, totalToolUseCount: 1,
   usage: { input_tokens: 4016, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 123 } };
+
+test('onToolSeen sees every tool call, one without an id too: a run never starts on outside text that went unseen', () => {
+  const seen = [];
+  const h = harness({ onToolSeen: (c) => seen.push(c) });
+  h.push(atool('msg_1', undefined, 'mcp__github__get_issue', { number: 7 }), atool('msg_1', 'toolu_a', 'Task', { prompt: 'look' }), atool('msg_c', 'toolu_c', 'WebFetch', {}, 'toolu_a'));
+  assert.deepEqual(seen.map((c) => c.name), ['mcp__github__get_issue', 'Task', 'WebFetch']);
+  assert.deepEqual(seen[0].input, { number: 7 });
+});
 
 test('sub-agents: foreground Agent block (log, cost estimate, prompt never stored), two agents (plural label, log cap 50), background launch shape', async () => {
   await checkRows([
@@ -311,12 +318,17 @@ test('sub-agents: foreground Agent block (log, cost estimate, prompt never store
       assert.deepEqual(h.frames.at(-1).block.log.at(-1), { t: 600, text: '← ok 0.5s' });
       h.push(atool('msg_c1', 'toolu_c2', 'mcp__worca__get_run', { id: 'x' }, 'toolu_agent'), uresult('toolu_c2', 'error: get_run: run not found', { isError: true, ptu: 'toolu_agent' }));
       assert.equal(h.frames.at(-1).block.log.at(-1).text, '← error: error: get_run: run not found');
+      const cutToken = `${'x'.repeat(109)} ghp_A1b2C3d4E5f6G7h8I9j0K1l2`;
+      h.push(atool('msg_c1', 'toolu_c3', 'mcp__worca__get_run', { id: cutToken.slice(10) }, 'toolu_agent'));
+      assert.doesNotMatch(h.frames.at(-1).block.log.at(-1).text, /ghp_A/);
+      h.push(uresult('toolu_c3', cutToken, { isError: true, ptu: 'toolu_agent' }));
+      assert.doesNotMatch(h.frames.at(-1).block.log.at(-1).text, /ghp_A/);
       h.push(ev({ type: 'system', subtype: 'task_progress', task_id: 't1', usage: { total_tokens: 3471, tool_uses: 2, duration_ms: 1600 }, last_tool_name: 'mcp__worca__get_run' }));
       h.push(ev({ type: 'system', subtype: 'task_notification', task_id: 't1', tool_use_id: 'toolu_agent', status: 'completed', summary: 'done', usage: {} }));
       h.tick(2957);
       h.push(uresult('toolu_agent', [{ type: 'text', text: 'count: 1' }, { type: 'text', text: 'agentId: a61fb0ef9162947fb\n<usage>subagent_tokens: 4139</usage>' }], { tur: AGENT_TUR }));
       assert.equal(h.frames.at(-2).label, 'Thinking', 'label first (back to Thinking when no agent runs)…');
-      const done = h.frames.at(-1).block;                                    // …then the finished block
+      const done = h.frames.at(-1).block;
       assert.equal(done.status, 'done');
       assert.equal(done.model, 'claude-haiku-4-5');
       assert.deepEqual(done.usage, { input: 4016, output: 123, cacheRead: 0, cacheCreation: 0 });
@@ -328,7 +340,6 @@ test('sub-agents: foreground Agent block (log, cost estimate, prompt never store
       } }));
       const s = h.r.finish();
       const agent = s.blocks.find((b) => b.kind === 'agent');
-      // w(agent) = 4016 + 5·123 = 4631 ; w(total) = 8032 + 5·246 = 9262 ; share = 0.02 × 0.5 = 0.01
       assert.equal(agent.costUsd, 0.01);
       assert.equal(agent.estimated, true);
       assert.equal(s.agents, 1);
@@ -378,7 +389,6 @@ test('proposal hook: full input after the propose_run result, addBlock/updateBlo
       assert.equal(seen[1].childOk, false);
       h.push(atool('msg_1', 'toolu_r', 'mcp__worca__propose_run', { brief: 'x' }), uresult('toolu_r', 'error: boom', { isError: true }));
       assert.equal(seen[2].childOk, null, 'unparseable result → null');
-      // 05-5 (C15): the sequence tool reaches the same hook, named by its short name; any other tool never does.
       {
         const seq = [];
         const h2 = harness({ onProposal: (p) => seq.push(p) });
@@ -489,7 +499,6 @@ test('normalizeUsage, matchModelKey, estimateAgentCosts', () => {
     { kind: 'agent', id: 'e', model: 'claude-haiku-4-5-20251001', usage: { input: 500, output: 50, cacheRead: 100, cacheCreation: 200 } },
   ];
   const est = estimateAgentCosts(agents, { modelUsage: mu });
-  // w(a) = 500 + 1.25·200 + 0.1·100 + 5·50 = 1010 ; w(total) = 1000 + 1.25·400 + 0.1·200 + 5·100 = 2020 ; share = 0.05 × 0.5
   assert.equal(est[0].costUsd, 0.025);
   assert.equal(est[1].costUsd, 0.05, 'clamped to the model total');
   assert.equal(est[2].costUsd, null);
@@ -529,11 +538,6 @@ test('context fill: main ctx is the last main call (never summed, never the chil
     } },
   ]);
 });
-
-// ── the injected cost override (config.mjs resolveModelCost) ─────────────────
-// The reducer never imports config/DB; the turn injects `resolveCost`, so these
-// pin the CONTRACT with hand-rolled overrides. Ask spend feeds the same windowed
-// budget as pipeline spend, which is why a re-priced turn matters here at all.
 
 test('resolveCost: the override replaces the CLI cost everywhere (memoised), absent/non-finite/throwing keeps the CLI figure, no result stays null, agent shares scale with it', async () => {
   await checkRows([
@@ -575,16 +579,13 @@ test('resolveCost: the override replaces the CLI cost everywhere (memoised), abs
         const s = h.r.finish();
         return { agent: s.blocks.find((b) => b.kind === 'agent'), total: s.costUsd };
       };
-      // Baseline (unchanged): w(agent)=4016+5·123=4631, w(total)=8032+5·246=9262 → 0.02 × 0.5.
       const base = runAgentTurn({});
       assert.equal(base.agent.costUsd, 0.01);
 
-      // {free}: the turn is $0, so its agents must be too.
       const free = runAgentTurn({ resolveCost: () => 0 });
       assert.equal(free.total, 0);
       assert.equal(free.agent.costUsd, 0, 'a $0 turn cannot contain a billing agent');
 
-      // {perMtok}-style re-price: halve the turn, halve every share.
       const half = runAgentTurn({ resolveCost: (cli) => cli / 2 });
       assert.equal(half.total, 0.0117);
       assert.equal(half.agent.costUsd, 0.005);
@@ -617,6 +618,13 @@ test('estimatedCostUsd: priced live until the result, then retired; a throwing o
       const s = h.r.finish();
       assert.equal(s.costUsd, 0.0234);
       assert.equal('estimatedCostUsd' in s, false, 'never persisted: finish() is what every sink reads');
+    } },
+    { name: 'a turn that ends without a result has no cost: the estimate is never booked as spend', run: () => {
+      const h = harness({ estimateLiveCost: () => 0.5 });
+      h.push(session(), init(), mstart('msg_1'), atext('msg_1', 'x'), mdelta({ output_tokens: 1, input_tokens: 1 }));
+      assert.equal(h.frames.filter((f) => f.type === 'ask-usage')[0].estimatedCostUsd, 0.5);
+      assert.equal(h.r.snapshot().costUsd, null);
+      assert.equal(h.r.finish().costUsd, null);
     } },
     { name: 'estimatedCostUsd: a throwing or non-finite estimator degrades to null and never breaks the stream', run: () => {
       const h = harness({ estimateLiveCost: () => { throw new Error('boom'); } });
@@ -664,7 +672,7 @@ test('worktree pokes: successful writes and navigating git (checkout/switch/fetc
       git('toolu_5', ['fetch', 'origin']);
       h.push(atool('msg_1', 'toolu_6', 'mcp__worca__git', { worktreeId: 'wt_00000001', args: ['checkout', 'nope'] }));
       h.push(uresult('toolu_6', 'error: git checkout failed', { isError: true }));
-      h.push(atool('msg_1', 'toolu_7', 'mcp__worca__git', { worktreeId: 'wt_00000001' }));   // no args: never pokes, never throws
+      h.push(atool('msg_1', 'toolu_7', 'mcp__worca__git', { worktreeId: 'wt_00000001' }));
       h.push(uresult('toolu_7', 'error: args required', { isError: true }));
       assert.equal(seen.length, 3, 'checkout + switch + fetch');
       assert.ok(seen.every((e) => e.tool === 'git'));
@@ -690,10 +698,8 @@ test('a successful remember/forget calls onMemoryMutation with the scope key fro
   const h = harness({ onMemoryMutation: (e) => seen.push(e) });
   h.push(atool('msg_1', 'toolu_1', 'mcp__worca__remember', { scope: 'global', name: 'style', body: 'x' }));
   h.push(uresult('toolu_1', JSON.stringify({ scope: 'global', projectKey: null, scopeKey: 'global', name: 'style', bytes: 9, created: true, mode: 'replace' })));
-  // The refusal carries a VALID result body with a scopeKey, so ONLY `is_error` can stop the poke.
   h.push(atool('msg_1', 'toolu_2', 'mcp__worca__forget', { scope: 'project', name: 'old' }));
   h.push(uresult('toolu_2', JSON.stringify({ scope: 'project', projectKey: 'demo-00000001', scopeKey: 'projects/demo-00000001', name: 'old', removed: true }), { isError: true }));
-  // ...and the READ carries one too (B24 does not, by design), so ONLY the tool name can stop it.
   h.push(atool('msg_1', 'toolu_3', 'mcp__worca__read_memory', { scope: 'global', name: 'style' }));
   h.push(uresult('toolu_3', JSON.stringify({ scope: 'global', scopeKey: 'global', name: 'style', body: 'x' })));
   h.push(atool('msg_1', 'toolu_agent', 'Task', { description: 'save it', subagent_type: 'general-purpose' }));
@@ -729,7 +735,6 @@ test('propose_workflow: label, START hook with the full input, RESULT hook with 
   assert.ok(h.frames.some((f) => f.type === 'ask-label' && f.label === 'Building a workflow'));
   h.push(uresult('toolu_wf', '{"ok":true,"shape":{}}'));
   assert.deepEqual(results, [{ toolUseId: 'toolu_wf', input, text: '{"ok":true,"shape":{}}', isError: false }]);
-  // A sub-agent's call (parent_tool_use_id set): logged on the agent block if one exists, never intercepted.
   h.push(atool('msg_1', 'toolu_task', 'Agent', { description: 'helper', subagent_type: 'general-purpose', prompt: 'x' }));
   h.push(atool('msg_c', 'toolu_wf2', 'mcp__worca__propose_workflow', {}, 'toolu_task'));
   h.push(uresult('toolu_wf2', 'error: nope', { isError: true, ptu: 'toolu_task' }));
@@ -739,10 +744,6 @@ test('propose_workflow: label, START hook with the full input, RESULT hook with 
   assert.deepEqual(results.at(-1), { toolUseId: 'toolu_wf3', input: {}, text: 'error: propose_workflow: boom', isError: true });
 });
 
-// The RESULT-hooked tools share one dispatch shape (events.mjs: one try/catch per hook
-// after the block completes), so they run as one table. Every row asserts the same
-// negatives: no START hook, an error result passes isError, a sub-agent's call is
-// never intercepted, and a throwing hook is contained. Label strings are not pinned.
 const RESULT_HOOKS = [
   ['propose_metrics_change: label, RESULT hook with the full input + raw text + isError; never for a sub-agent',
     'propose_metrics_change', 'onMetricsProposal', { kind: 'record', projectKey: 'p-00000001', record: false }],
@@ -773,6 +774,8 @@ const RESULT_HOOKS = [
     'screenshot_tab', 'onShowFiles', { tabId: 'tab_a1' }],
   ['onProxyProposal fires on the propose_network_proxy_change result', 'propose_network_proxy_change', 'onProxyProposal', { upstream: 'proxy2.acme.test:3128' }],
   ['onProxyFlagProposal fires on the propose_corporate_proxy_on result', 'propose_corporate_proxy_on', 'onProxyFlagProposal', { note: 'office' }],
+  ['onModelProposal fires on the propose_model_change result', 'propose_model_change', 'onModelProposal', { kind: 'add', id: 'gpt-5.5' }],
+  ['onActionsProposal fires on the propose_actions_change result', 'propose_actions_change', 'onActionsProposal', { kind: 'project', projectKey: 'p-00000001' }],
   ['onMcpProposal fires on the propose_mcp_change result', 'propose_mcp_change', 'onMcpProposal', { kind: 'add', name: 'github', type: 'stdio', command: 'npx' }],
 ];
 
@@ -788,7 +791,6 @@ test('RESULT hooks: each hooked tool (metrics, track_run, policy, clone, web, aw
     h.push(atool('msg_1', 'toolu_2', mcpName, {}));
     h.push(uresult('toolu_2', `error: ${tool}: boom`, { isError: true }));
     assert.deepEqual(calls.at(-1), { toolUseId: 'toolu_2', input: {}, text: `error: ${tool}: boom`, isError: true });
-    // a sub-agent's call (parent_tool_use_id set) is logged on the agent block, never hooked (D16)
     h.push(atool('msg_1', 'toolu_task', 'Agent', { description: 'helper', subagent_type: 'general-purpose', prompt: 'x' }));
     h.push(atool('msg_c', 'toolu_3', mcpName, input, 'toolu_task'));
     h.push(uresult('toolu_3', '{"ok":true}', { ptu: 'toolu_task' }));
@@ -806,15 +808,12 @@ test('script tools: save_script pokes on success only; labels, the key stamped a
       const h = harness({ onScriptMutation: (e) => seen.push(e) });
       h.push(atool('msg_1', 'toolu_1', 'mcp__worca__save_script', { key: 'runTests', meta: {}, source: 'npm test' }));
       h.push(uresult('toolu_1', JSON.stringify({ ok: true, key: 'runTests', created: true, path: '/h/s/runTests.sh', link: '#scripts/runTests' })));
-      // A refusal carries a well-formed body and is NOT an is_error result, so only `ok` can stop it.
       h.push(atool('msg_1', 'toolu_2', 'mcp__worca__save_script', { key: 'shell', meta: {}, source: 'x' }));
       h.push(uresult('toolu_2', JSON.stringify({ ok: false, errors: ['script "shell" is a built-in — save your version under a new key instead'] })));
       h.push(atool('msg_1', 'toolu_3', 'mcp__worca__save_script', { key: 'boom', meta: {}, source: 'x' }));
       h.push(uresult('toolu_3', 'error: EACCES', { isError: true }));
-      // …and running a script changes no file.
       h.push(atool('msg_1', 'toolu_4', 'mcp__worca__test_script', { key: 'runTests' }));
       h.push(uresult('toolu_4', JSON.stringify({ ok: true, key: 'runTests', result: { status: 'clean' } })));
-      // A sub-agent's save still wrote the file, so it still pokes (the memory rule).
       h.push(atool('msg_1', 'toolu_agent', 'Task', { description: 'save it', subagent_type: 'general-purpose' }));
       h.push(atool('msg_c1', 'toolu_c1', 'mcp__worca__save_script', { key: 'lint', meta: {}, source: 'x' }, 'toolu_agent'));
       h.push(uresult('toolu_c1', JSON.stringify({ ok: true, key: 'lint', created: false }), { ptu: 'toolu_agent' }));
@@ -853,8 +852,6 @@ test('script tools: save_script pokes on success only; labels, the key stamped a
       const block = h.frames.filter((f) => f.type === 'ask-block').at(-1).block;
       assert.deepEqual(block.script, { key: 'runTests', status: 'blocking', exitCode: 1 });
       assert.equal(block.status, 'done');
-      // A save_script input is a whole program: past blockIoMaxChars the persisted input is the
-      // { _truncated, preview } stub and input.key is GONE — the stamp is what keeps the key.
       h.push(atool('msg_1', 'toolu_2', 'mcp__worca__save_script', { key: 'runTests', meta: {}, source: 'x'.repeat(5000) }));
       h.push(uresult('toolu_2', JSON.stringify({ ok: true, key: 'runTests', created: true })));
       const big = h.frames.filter((f) => f.type === 'ask-block').at(-1).block;
@@ -867,8 +864,6 @@ test('script tools: save_script pokes on success only; labels, the key stamped a
   ]);
 });
 
-// Scheduled runs (docs/scheduled-runs.md "Chat"): the four direct writes repaint the page; a
-// propose_schedule_change RESULT hands its INPUT to the parent for the authoritative re-validation.
 test('schedule tools: a successful direct write pokes onScheduleMutation (errors and reads do not); propose_schedule_change reaches onScheduleProposal', () => {
   const pokes = [];
   const proposals = [];
@@ -912,7 +907,7 @@ test('ctxWindow: the main model\'s window rides usage after the result; absent w
         b: { contextWindow: 200000, canonicalModel: 'b' },
       };
       let h = harness();
-      h.push(session(), init(), mstart('msg_1'), atext('msg_1', 'ok'), result({ modelUsage: two }));   // no init model, two keys
+      h.push(session(), init(), mstart('msg_1'), atext('msg_1', 'ok'), result({ modelUsage: two }));
       assert.equal('ctxWindow' in h.r.snapshot().usage, false);
       for (const bad of [0, -5, '1000000', 1.5, null]) {
         h = harness();
@@ -952,9 +947,6 @@ test('agent ctxWindow: each sub-agent gets its own model\'s window at finish; an
   assert.equal('ctxWindow' in agents.toolu_s, false, 'an alias that never resolved matches nothing: no guess');
 });
 
-// #1479: Claude Code's total_cost_usd is the SESSION's running total (claude-events.mjs `cumulativeCost`) and `--resume`
-// restores it into a turn's first result, so a resumed chat turn books only the difference against the last total the
-// thread booked for that session (`costBaseline`, persisted per thread), the rule of run-harness _sessionCostDelta.
 test('cumulative session cost: a resumed turn books the difference against the thread\'s last total for that session', async () => {
   await checkRows([
     { name: 'a resumed session books its total minus the baseline, everywhere the turn reports it; sessionCost is the new total', run: () => {
@@ -1161,7 +1153,6 @@ test('environment cards: the propose_environment_* RESULT reaches onEnvProposal 
   }
 });
 
-// Chat widgets (plan 01 C9, D13, 01-3): the note on the tool row, the poke, the labels.
 test('set_widgets notes its result on the tool row', () => {
   const set = 'mcp__worca__set_widgets';
   assert.deepEqual(widgetResultNote(set, JSON.stringify({ ok: true, rev: 2, changed: true, shown: ['a'], hidden: [] })), { widgets: 'changed' });

@@ -1,5 +1,3 @@
-// test/model-guard.test.mjs — the premium-model guard (#1450): pause before a step that would run on a premium model
-// nobody chose, and right after [init] when Claude Code started a premium-unchosen model or another model than asked for.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { UNCHOSEN_SOURCES, preStepVerdict, initVerdict, isAlias, checkConfirmModel } from '../src/core/model-guard.mjs';
@@ -42,16 +40,13 @@ test('initVerdict: the decision table', () => {
   const base = { step: 'Plan', premium, routed };
   const v = (o) => initVerdict({ ...base, ...o });
   assert.deepEqual(v({ init: undefined, requested: 'claude-opus-5-5' }), { ok: true });
-  // No model requested and a premium init: nobody chose it.
   const a = v({ init: 'claude-fable-5-2', requested: undefined, source: null });
   assert.equal(a.pause, true); assert.equal(a.model, 'claude-fable-5-2');
   assert.equal(a.detail, 'Claude Code started Plan on claude-fable-5-2, a premium model nobody chose.');
   assert.deepEqual(v({ init: 'claude-fable-5-2', requested: undefined, source: null, confirmed: ['claude-fable-5-2'] }), { ok: true });
   assert.equal(v({ init: 'claude-fable-5-1', requested: undefined, source: null, confirmed: ['claude-fable-5-2'] }).pause, true, 'confirming X never passes Y');
-  // cli-decides: consent, a note for a premium init.
   assert.deepEqual(v({ init: 'claude-fable-5-2', requested: undefined, source: 'cli-decides' }), { ok: true, note: 'Claude Code picked claude-fable-5-2 (premium).' });
   assert.deepEqual(v({ init: 'claude-sonnet-5-5', requested: undefined, source: 'cli-decides' }), { ok: true });
-  // Differs.
   const d = v({ init: 'claude-sonnet-5-5', requested: 'claude-opus-5-5', source: 'project' });
   assert.equal(d.pause, true);
   assert.equal(d.detail, 'Plan asked for claude-opus-5-5 but Claude Code started claude-sonnet-5-5.');
@@ -59,11 +54,9 @@ test('initVerdict: the decision table', () => {
   assert.deepEqual(v({ init: 'claude-opus-4-8', requested: 'claude-opus-4-8[1m]', source: 'project' }), { ok: true }, 'a [1m] twin is the same model');
   assert.deepEqual(v({ init: 'claude-fable-5-2', requested: 'opus', source: 'project' }), { ok: true }, 'an alias request is never compared');
   assert.deepEqual(v({ init: 'claude-sonnet-5-5', requested: 'gw-routed', source: 'project' }), { ok: true }, 'a routed request is never compared');
-  // A premium init that matches an unchosen request (auto) still pauses; a chosen one does not.
   assert.equal(v({ init: 'claude-fable-5-2', requested: 'claude-fable-5-2', source: 'auto' }).pause, true);
   assert.deepEqual(v({ init: 'claude-fable-5-2', requested: 'claude-fable-5-2', source: 'project' }), { ok: true });
   assert.equal(v({ init: 'claude-fable-5-2', requested: 'claude-fable-5-2', source: undefined }).pause, true, 'undefined source is unchosen');
-  // A model whose env sets ANTHROPIC_MODEL: [init] reports that wire id.
   const plugged = { requested: 'plugin-claude-opus-5-5', source: 'project' };
   assert.deepEqual(v({ ...plugged, wire: 'claude-opus-5-5', init: 'claude-opus-5-5' }), { ok: true }, 'the wire id is the same model');
   const other = v({ ...plugged, wire: 'claude-opus-5-5', init: 'claude-sonnet-5-5' });

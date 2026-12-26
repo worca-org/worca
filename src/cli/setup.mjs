@@ -1,9 +1,3 @@
-// src/cli/setup.mjs
-// `worca setup --from FILE` (plans/setup-assistant-design.md D16, AC-5.8): applies a team setup file with the
-// setup backend's own validator and one settings write, then asks only for the questions the file leaves out. Network
-// and model access are never asked here: they stay in the setup assistant and `worca proxy` (D12). The one exception is
-// the secret vault (docs/secrets.md): on a native install with a usable key store and keys still
-// in their files, it asks once whether to move them into the vault, as the assistant's Models step does.
 import { createInterface } from 'node:readline';
 import { readTeamSetupFile, teamValues } from '../core/setup/team-file.mjs';
 import { planSetupApply, commitSetupPlan, runSetupSteps, sameValue } from '../core/setup/apply.mjs';
@@ -18,7 +12,6 @@ Network and model access: the setup assistant in the Worca UI, or worca proxy.`;
 
 const num = (s) => { const n = Number(s); return Number.isFinite(n) ? n : s; };
 const yesNo = (s) => (/^(y|yes|on|true)$/i.test(s) ? true : /^(n|no|off|false)$/i.test(s) ? false : s);
-/** The questions `worca setup --from` may ask, in order; `key` is the apply-body path teamValues() reports. */
 export const CLI_QUESTIONS = Object.freeze([
   { key: 'work.uiLevel', label: 'Interface level', parse: (s) => s },
   { key: 'work.runEngine', label: 'Coding agent', parse: (s) => s },
@@ -27,18 +20,14 @@ export const CLI_QUESTIONS = Object.freeze([
   { key: 'work.costLimitResetPeriod', label: 'Reset', parse: (s) => s },
   { key: 'work.autoGeneratePrDescription', label: 'AI-written PR descriptions', parse: yesNo },
   ...['deep', 'everyday', 'quick'].map((r) => ({ key: `models.modelRoles.claude.${r}`, label: `${ROLE_LABELS[r]} model`, parse: (s) => ({ model: s }) })),
-  // The default execution environment (docs/choose-a-setup.md); "local" clears it. Asked last: nothing checks Docker here.
   { key: 'work.execEnv', label: 'Where agents run (local, docker or e2b)', parse: (s) => (s.toLowerCase() === 'local' ? null : s.toLowerCase()) },
 ]);
 
 const getPath = (obj, path) => path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj);
 function setPath(obj, path, v) { const ks = path.split('.'); let o = obj; for (const k of ks.slice(0, -1)) o = (o[k] ||= {}); o[ks.at(-1)] = v; }
-// The saved value shown in [brackets]: the apply-body path minus its group (models.modelRoles.claude.deep → modelRoles.claude.deep).
 const savedAt = (settings, key) => getPath(settings, key.split('.').slice(1).join('.'));
 const shown = (v) => (v == null ? 'not set' : Array.isArray(v) ? v.join(', ') : typeof v === 'object' ? (v.model || 'not set') : String(v));
 const isRecord = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
-// The labels of the work fields the CLI never asks about (the same words as the registry's Setup rows).
-/** The deps `worca setup` plans with: no network change ever; the rest are planSetupApply's defaults. */
 export const CLI_APPLY_DEPS = Object.freeze({ checkProxy: async () => { throw new Error('worca setup never changes the network.'); } });
 const EXTRA_LABELS = Object.freeze({ sync: 'Sync before run', networkWait: 'Wait for the network', smartNaming: 'Smart run names', hideBuiltinModels: 'Hide built-in models' });
 
@@ -68,17 +57,15 @@ export async function cmdSetup(argv, {
 
   const current = settings();
   const body = structuredClone(team.values);
-  // What the file sets, including a role it names that no source here serves: neither is asked (AC-5.8, qa-1-6).
   const fileSet = new Set([...team.keys, ...team.unmapped.map((u) => `models.modelRoles.${u.harness}.${u.role}`)]);
   const rl = yes ? null : lineReader(input, prompt);
   try {
     if (rl) {
       for (const q of CLI_QUESTIONS) {
-        if (fileSet.has(q.key)) continue;                     // the file sets it: never asked (AC-5.8)
+        if (fileSet.has(q.key)) continue;
         const answer = await rl.ask(`${q.label} [${shown(savedAt(current, q.key))}]: `);
-        if (answer) setPath(body, q.key, q.parse(answer));     // Enter or end of input keeps the saved value
+        if (answer) setPath(body, q.key, q.parse(answer));
       }
-      // The secret vault: asked only when there is something to move; Enter keeps the keys in their files.
       let v = null;
       try { v = await vault(); } catch { v = null; }
       if (v?.offer) {
@@ -87,23 +74,19 @@ export async function cmdSetup(argv, {
         if (/^(y|yes)$/i.test(answer || '')) body.access = { vault: 'move' };
       }
     }
-    // Roles ride as a patch over the saved roles; a value equal to what is saved is not sent (one write, only changes).
     if (body.models?.modelRoles) body.models.testRoles = false;
     for (const [k, v] of Object.entries(body.work || {})) if (sameValue(v, current[k])) delete body.work[k];
     if (body.work && !Object.keys(body.work).length) delete body.work;
     const plan = await planSetupApply(body, CLI_APPLY_DEPS);
     if (!plan.written.length && !plan.steps.length) { out(`Nothing to change: your settings already match ${from}.`); return 0; }
     if (body.access?.vault === 'move') out('  Secret vault: move the keys saved in files into the vault');
-    // Show the change before the one write (security-1-7); --yes is the person's prior consent.
     for (const q of CLI_QUESTIONS) {
       const now = getPath(body, q.key); if (now === undefined) continue;
       const was = savedAt(current, q.key);
       if (!sameValue(now, was)) out(`  ${q.label}: ${shown(was)} → ${shown(now)}`);
     }
-    // Fields with no question (sync, networkWait, smartNaming, hideBuiltinModels) list each changed sub-key, so the
-    // person sees exactly what a sync or wait block changes (security-2-3). Records compare against the merged value.
     for (const k of Object.keys(body.work || {})) {
-      if (CLI_QUESTIONS.some((q) => q.key === `work.${k}`) || !plan.written.includes(k)) continue;   // a patch that merges to the saved value is no change
+      if (CLI_QUESTIONS.some((q) => q.key === `work.${k}`) || !plan.written.includes(k)) continue;
       const label = EXTRA_LABELS[k] || k; const now = plan.values[k]; const was = current[k];
       if (isRecord(now) || isRecord(was)) {
         for (const sk of new Set([...Object.keys(isRecord(was) ? was : {}), ...Object.keys(isRecord(now) ? now : {})])) {

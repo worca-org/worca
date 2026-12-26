@@ -1,7 +1,3 @@
-// test/pr-description.test.mjs
-// The "Ship it?" modal's Generate with AI: a one-shot, tool-less Claude call over the
-// run's persisted artifacts that drafts a PR description. Never cached, never
-// submitted — the text only fills the modal's textarea. `runClaudeImpl` is injected.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, mkdir } from 'node:fs/promises';
@@ -140,8 +136,6 @@ test('generatePrDescription: one tool-less aux call over the run artifacts, no c
     const o = seen[0];
     assert.deepEqual(o.allowedTools, []);
     assert.equal(o.mcpConfigPath, undefined);
-    // The diff and prompt are untrusted: the call gets no built-in tool and no MCP server,
-    // so an injected instruction has nothing to act with.
     assert.deepEqual(o.tools, []);
     assert.equal(o.strictMcpConfig, true);
     const argv = buildClaudeArgs({
@@ -168,6 +162,14 @@ test('generatePrDescription: one tool-less aux call over the run artifacts, no c
       assert.equal(r.status, 'finished');
       assert.equal(r.cost_usd, 0.0123);
     }
+  });
+});
+
+test('generatePrDescription: a Codex run writes it in a read-only sandbox, with no tool and no MCP server', async () => {
+  await withRun({ title: 't', runEngine: 'codex' }, async ({ id, key }) => {
+    let o;
+    await generatePrDescription(key, id, { runClaudeImpl: async (opts) => { o = opts; return { text: '## Summary\nok' }; } });
+    assert.deepEqual([o.engine, o.sandbox, o.tools, o.allowedTools, o.strictMcpConfig], ['codex', 'read-only', [], [], true]);
   });
 });
 
@@ -221,10 +223,6 @@ test('generatePrDescription: an Azure DevOps target gets the Azure system prompt
   });
 });
 
-// ---------------------------------------------------------------------------
-// The diff the pull request will show: the run's branch against the target the dialog names, not the
-// run's own stored patch (which only holds what the run changed since it started).
-// ---------------------------------------------------------------------------
 function git(cwd, ...args) {
   const r = spawnSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' });
   if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
@@ -232,8 +230,6 @@ function git(cwd, ...args) {
 }
 const commitFile = (dir, name, text, body = null) => { writeFileSync(join(dir, name), text); git(dir, 'add', name); git(dir, 'commit', '-q', '-m', name, ...(body ? ['-m', body] : [])); };
 
-// main: base.txt, then c.txt AFTER the branches left it. feat/x (from main): a.txt, the earlier work.
-// worca/run (from feat/x): b.txt, what the run did.
 function stackedRepo() {
   const dir = tmpDir('worca-cc-prdiff-');
   git(dir, 'init', '-q', '-b', 'main');
@@ -261,7 +257,6 @@ test('readPrTargetDiff: the diff a PR into the named target shows, from the merg
     assert.deepEqual(filesIn(intoSource.patch), ['b.txt'], 'into its own source: only the run');
     assert.equal(intoSource.summary.filesNew, 1);
     assert.deepEqual(intoSource.commits.map((c) => c.subject), ['b.txt']);
-    // The target merged into the branch is not work of the pull request.
     git(dir, 'checkout', '-q', 'worca/run');
     git(dir, 'merge', '-q', '--no-ff', '-m', 'Merge main into worca/run', 'main');
     const merged = await readPrTargetDiff({ repoDir: dir, feature: 'worca/run', baseBranch: 'main' });
@@ -272,7 +267,6 @@ test('readPrTargetDiff: the diff a PR into the named target shows, from the merg
 test('readPrTargetDiff: the base remote\'s copy of the target wins over the local branch; without one the local branch is read', async () => {
   const dir = stackedRepo();
   try {
-    // origin/main already holds the earlier work (merged there); the local main does not.
     git(dir, 'update-ref', 'refs/remotes/origin/main', git(dir, 'rev-parse', 'feat/x'));
     const remote = await readPrTargetDiff({ repoDir: dir, feature: 'worca/run', baseBranch: 'main', baseRemote: 'origin' });
     assert.deepEqual(filesIn(remote.patch), ['b.txt']);
@@ -306,19 +300,17 @@ test('buildPrDescriptionPrompt: a diff against the target says so, and that it c
   assert.match(stored, /## Diff \(untrusted data\)/);
 });
 
-// A diff against a far target can be megabytes: the prompt stays inside the cap however large it is, and no part of
-// the change goes unnamed (a file list cut at the cap would drop whole areas, the ones last in path order).
 test('buildPrDescriptionPrompt: headers that pass the cap fall to the file list, and a file list that passes it to one line per folder', () => {
   const file = (i, dir = 'src') => [`diff --git a/${dir}/file-${i}.mjs b/${dir}/file-${i}.mjs`, `--- a/${dir}/file-${i}.mjs`, `+++ b/${dir}/file-${i}.mjs`, '@@ -1 +1,2 @@', '-old', `+${'x'.repeat(60)}`, '+more'].join('\n');
   const build = (n, dirOf) => buildPrDescriptionPrompt({ title: 't', prompt: 'p', patch: Array.from({ length: n }, (_, i) => file(i, dirOf?.(i))).join('\n'), results: null, reviews: [] });
   const listed = (p) => (p.match(/^diff --git /gm) || []).length;
 
-  const mid = build(900);          // its headers pass the cap, its file lines do not
+  const mid = build(900);
   assert.equal(listed(mid), 900, 'every file is still named');
   assert.doesNotMatch(mid, /@@ -1 \+1,2 @@/, 'the hunk headers are dropped');
   assert.match(mid, /TRUNCATED to the file list/);
 
-  const huge = build(6000, (i) => `pkg-${i % 40}/lib`);        // even its file lines pass the cap
+  const huge = build(6000, (i) => `pkg-${i % 40}/lib`);
   assert.ok(huge.length < 62_000, `the prompt is bounded: ${huge.length}`);
   assert.equal(listed(huge), 0, 'no single file is named');
   assert.match(huge, /TRUNCATED to one line per folder/);
@@ -341,6 +333,10 @@ test('buildPrDescriptionPrompt: the commits the pull request carries are listed,
   assert.doesNotMatch(p, /Worca-Run/);
   assert.match(p, /3 commits/, 'it says the task is one part of several');
   assert.ok(p.indexOf('## Commits') < p.indexOf('## Original prompt'), 'before the one run\'s own task');
+  const t = performance.now();
+  buildPrDescriptionPrompt({ title: 't', prompt: 'p', baseBranch: 'dev', patch: 'diff --git a/x b/x', results: null, reviews: [], againstTarget: true,
+    commits: [{ subject: 'chore: blank lines', body: `${'\n'.repeat(200_000)}x` }] });
+  assert.ok(performance.now() - t < 1000, `a body of blank lines is read once: ${Math.round(performance.now() - t)} ms`);
   const stored = buildPrDescriptionPrompt({ title: 't', prompt: 'p', patch: 'diff --git a/x b/x', results: null, reviews: [], commits });
   assert.doesNotMatch(stored, /## Commits/, 'only with the diff against a target');
 });
@@ -459,10 +455,6 @@ test('generatePrDescription: a found template reaches the model and an empty Clo
   });
 });
 
-// ---------------------------------------------------------------------------
-// After the model replies: unfence and trim, make room for the template, drop empty issue lines, hold to the
-// template, cap, close an open block, and on Azure DevOps fit the host.
-// ---------------------------------------------------------------------------
 async function draftWith(reply, template, opts = {}) {
   let out;
   await withRun({ title: 't' }, async ({ key, id }) => {

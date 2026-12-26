@@ -1,6 +1,3 @@
-// test/npm-command.test.mjs
-// How worca starts npm (Node DEP0190): never an args array together with `shell: true`. POSIX runs
-// `npm` directly; Windows runs npm's own npm-cli.js with node, or one quoted command line. No real npm.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { npmCommand, runNpm } from '../src/core/npm-command.mjs';

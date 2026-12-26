@@ -1,10 +1,5 @@
-// test/ui-marketplace-install.test.mjs — P4 in the real app: a Browse tile opens the install sheet (never #plugin-modal);
-// the whole Review → Install → Set up → Done path; the Done chip follows channel-status frames (app.js onChannelStatus);
-// Done returns focus to the live tile.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { bootGitApp } from './helpers/git-app-boot.mjs';
@@ -60,7 +55,7 @@ test('the install sheet in the app', async () => {
       const chip = () => doc.querySelector('#mk-sheet .pl-channel[data-channel-key="slack-chat/main"]');
       assert.equal(chip().textContent, 'Slack · connecting');
       ws._msg({ type: 'channel-status', plugin: 'slack-chat', channelId: 'main', platform: 'slack', state: 'connected', detail: null });
-      assert.deepEqual([chip().textContent, chip().className], ['Slack · connected', 'badge mk-chip mk-chip-ok pl-channel']);   // SM37: P5 later rewrites this className
+      assert.deepEqual([chip().textContent, chip().className], ['Slack · connected', 'badge mk-chip mk-chip-ok pl-channel']);
       assert.equal(calls.filter(([m, u]) => m === 'POST' && u === '/api/plugins/install').length, 1);
       act(doc, 'done').click(); await wait(5);
       assert.deepEqual([sheetOpen(doc), doc.activeElement === tile(doc)], [false, true]);
@@ -75,11 +70,17 @@ test('the install sheet in the app', async () => {
       doc.querySelector('.mk-tab[data-tab="browse"]').click(); for (let i = 0; i < 6; i++) await wait(5);
       assert.deepEqual([window.location.hash, lit()], ['#marketplace', 'browse']);
     } },
+    { name: 'after an install the Workflows page reads the agents and scripts again: the plugin may have brought some', run: async () => {
+      const { window, doc, calls } = await boot();
+      const go = async (hash) => { window.location.hash = hash; for (let i = 0; i < 10; i++) await wait(5); };
+      const reads = () => ['/api/agents', '/api/scripts'].map((p) => calls.filter(([m, u]) => m === 'GET' && u.split('?')[0] === p).length);
+      const visit = async () => { const before = reads(); await go('#workflows'); await go('#marketplace'); return reads().map((n, i) => n > before[i]); };
+      await visit();
+      assert.deepEqual(await visit(), [false, false], 'a second visit shows what the page already has');
+      tile(doc).click(); await wait(5);
+      act(doc, 'install').click(); for (let i = 0; i < 10; i++) await wait(5);
+      act(doc, 'skip').click(); for (let i = 0; i < 6; i++) await wait(5);
+      assert.deepEqual(await visit(), [true, true]);
+    } },
   ]);
-});
-
-test('SM25: app.js hands invalidateAgentCaches to the Marketplace page (the sheet calls it after an install)', () => {
-  const src = readFileSync(fileURLToPath(new URL('../ui/public/app.js', import.meta.url)), 'utf8');
-  const at = src.indexOf('marketplacePage = mountMarketplace({');
-  assert.match(src.slice(at, src.indexOf('} });', at)), /\binvalidateAgentCaches\b/);
 });

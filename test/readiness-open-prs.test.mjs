@@ -1,4 +1,3 @@
-// test/readiness-open-prs.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
