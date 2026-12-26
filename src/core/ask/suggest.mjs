@@ -6,17 +6,18 @@ import { redactHead, redactTail } from './redact.mjs';
 
 export const SUGGESTION_TIMEOUT_MS = 30_000;
 export const CODEX_SUGGESTION_MODEL = chatDescriptor('codex').suggestionModel;
-const MAX_LEN = 80;
-const MAX_WORDS = 12;
+const MAX_LEN = 120;
+const MAX_WORDS = 20;
 
 const SYSTEM = [
   "You suggest the user's NEXT message in a chat with Worca's assistant.",
   'Output ONE short prompt the user is likely to send next, written as the user speaking to the assistant,',
-  "2-8 words, on a single line, no quotes, no markdown, no trailing period (e.g. 'Start the run', 'Open a PR', 'Show the failing test').",
+  "2-8 words is the target; a short answer like 'Yes, plan it' is best; never more than one short sentence. Single line, no quotes, no markdown, no trailing period (e.g. 'Start the run', 'Open a PR', 'Show the failing test').",
   'It must follow from the last exchange.',
-  "If the assistant's reply ends with a question or an offer to the user, output the user's short answer to it (e.g. 'Yes, plan it', 'No, keep it as is', 'Yes, start with orders'); never output NONE then.",
+  "If the assistant's reply ends by asking the user something, or by offering to do something for them, output the user's answer to that ending: accept the offer, or pick one of the options it names (e.g. 'Yes, search for current events', 'Yes, plan it', 'Start with orders only'). Do not ask a new, unrelated question then, and never output NONE then.",
   'Otherwise, if no follow-up is clearly useful, output NONE.',
   'Never explain, never apologize, never ask the user a question about the task itself.',
+  'Write it in the language the user wrote in.',
 ].join(' ');
 
 let refusalWarned = false;
@@ -67,9 +68,8 @@ export function suggestionPrompt(userText, replyText) {
   const user = redactHead(String(userText || '').trim(), 2000);
   const reply = String(replyText || '').trim();
   const tail = reply.length > 4000 ? redactTail(reply, 4000) : reply;
-  const lastPara = reply.slice(-300).split(/\n\s*\n/).pop();
-  const hint = lastPara.includes('?') ? '\nThe reply ends with a question to the user: answer it.' : '';
-  return `The user wrote:\n${user || '(nothing)'}\n\nThe assistant replied:\n${tail}\n\nWrite the user's next message.${hint}`;
+  const ending = tail.slice(-300).split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).pop() || '';
+  return `The user wrote:\n${user || '(nothing)'}\n\nThe assistant replied:\n${tail}\n\nWrite the user's next message.\n\nThe reply ends with:\n${ending}\n\nIf that ending asks the user something or offers to do something, write the user's answer to it (accept the offer or pick an option). Otherwise write the next message, or NONE.`;
 }
 
 export async function generateSuggestion({ userText, replyText }, opts = {}) {

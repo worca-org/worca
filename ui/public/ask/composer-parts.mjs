@@ -28,6 +28,15 @@ export function sizeInput(input) {
   input.style.height = `${Math.min(input.scrollHeight || 0, INPUT_MAX_PX)}px`;
 }
 
+export function sizeInputForPlaceholder(input, text) {
+  if (text && !input.value) {
+    // Why: browsers disagree on whether a placeholder counts towards scrollHeight; the value always does.
+    input.value = text;
+    sizeInput(input);
+    input.value = '';
+  } else sizeInput(input);
+}
+
 export function appendDraftText(cur, add) {
   const a = String(add ?? '').trim();
   const c = String(cur ?? '');

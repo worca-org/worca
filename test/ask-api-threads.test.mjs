@@ -1200,3 +1200,17 @@ test('GET one thread returns the stored suggestion on its reply, raw; with sugge
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('a card of the reply dismissed with Not now clears the reply\'s stored suggestion for good', async () => {
+  const store = await import('../src/core/ask/store.mjs');
+  const { thread } = await (await post('/api/ask/threads', {})).json();
+  store.appendMessage(thread.id, { role: 'user', text: 'plan it' });
+  const reply = store.appendMessage(thread.id, { role: 'assistant', status: 'streaming' });
+  store.finishMessage(reply.id, { text: 'Shall I plan it?', status: 'done', blocks: [{ kind: 'card', id: 'card_a0000001', state: 'proposed', card: { type: 'run-sequence' } }] });
+  assert.equal(store.storeSuggestion(thread.id, reply.id, 'Yes, plan it'), true);
+  const last = async () => (await (await fetch(`${base}/api/ask/threads/${thread.id}`)).json()).messages.find((m) => m.id === reply.id);
+  assert.equal((await last()).suggestion, 'Yes, plan it');
+  const r = await post(`/api/ask/threads/${thread.id}/cards/card_a0000001`, { state: 'dismissed' });
+  assert.equal(r.status, 200, JSON.stringify(await r.clone().json()));
+  assert.equal((await last()).suggestion, null);
+});

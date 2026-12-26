@@ -608,6 +608,51 @@ test('ask-panel-stream: a suggestion replaces the default placeholder; Tab accep
   assert.equal(input.hasAttribute('aria-describedby'), false);
 });
 
+test('ask-panel-stream: a long suggestion grows the input to show every line, saves no draft, and the height follows typing', async () => {
+  const ctx = await finishedTurn();
+  const input = ctx.doc.querySelector('textarea.ask-input');
+  Object.defineProperty(input, 'scrollHeight', { get: () => 24 * Math.ceil((input.value.length || 1) / 40) });
+  let inputEvents = 0;
+  input.addEventListener('input', () => { inputEvents += 1; });
+  const text = 'Are the Vitosha cable car and Aleko lifts running on Sunday, and what time do they open?';
+  suggest(ctx, text);
+  assert.equal(input.placeholder, text);
+  assert.equal(input.value, '');
+  assert.equal(input.style.height, '72px');
+  assert.equal(inputEvents, 0);
+  input.value = 'x';
+  input.dispatchEvent(new ctx.window.Event('input', { bubbles: true }));
+  assert.equal(input.style.height, '24px');
+  assert.equal(input.placeholder, 'Ask about any run, agent, or project…');
+});
+
+test('ask-panel-stream: turning the suggestions setting off hides the one on screen and on brings it back', async () => {
+  const ctx = await finishedTurn();
+  const input = ctx.doc.querySelector('textarea.ask-input');
+  Object.defineProperty(input, 'scrollHeight', { get: () => 24 * Math.ceil(((input.value || input.placeholder).length || 1) / 40) });
+  const text = 'Are the Vitosha cable car and Aleko lifts running on Sunday, and what time do they open?';
+  suggest(ctx, text);
+  assert.equal(input.placeholder, text);
+  ctx.panel.setSuggestionsOn(false);
+  assert.equal(input.placeholder, 'Ask about any run, agent, or project…');
+  assert.equal(input.classList.contains('is-suggesting'), false);
+  ctx.panel.setSuggestionsOn(true);
+  assert.equal(input.placeholder, text);
+});
+
+test('sizeInputForPlaceholder: measures the text as the value, then restores an empty value; leaves a typed value alone', async () => {
+  const { sizeInputForPlaceholder } = await import('../ui/public/ask/composer-parts.mjs');
+  const seen = [];
+  const input = { value: '', style: {}, get scrollHeight() { seen.push(this.value); return 48; } };
+  sizeInputForPlaceholder(input, 'long text');
+  assert.equal(input.value, '');
+  assert.deepEqual(seen, ['long text']);
+  assert.equal(input.style.height, '48px');
+  input.value = 'typed';
+  sizeInputForPlaceholder(input, 'long text');
+  assert.equal(input.value, 'typed');
+});
+
 test('ask-panel-stream: typing hides the suggestion for good; Tab without one keeps focus behaviour', async () => {
   const ctx = await finishedTurn();
   const input = ctx.doc.querySelector('textarea.ask-input');
