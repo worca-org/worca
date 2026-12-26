@@ -40,8 +40,7 @@ export function realOrNullSync(p) {
   try { return realpathSync.native(p); } catch { return null; }
 }
 
-/** The real path of `p`, spelled as on the disk, also where `p` is not there yet: that of its nearest folder that is, with the
- *  rest as given. A link that leads nowhere counts as not there, so this alone never says that an agent's path is inside. */
+// Why: A link that leads nowhere counts as missing here, so this alone never proves that a path is inside a folder.
 export const realOnDisk = (p) => nearestReal(p, realOrNullSync);
 
 function nearestReal(p, realOf) {
@@ -62,10 +61,7 @@ const allSpellings = (p, real) => [...new Set([resolve(p), real, asGitWrites(rea
  *  it (realOnDisk) only about a path that can be the one looked for: any other can be on a disk that does not answer. */
 export const spelledAlike = (a, b) => asGitWrites(a).toLowerCase() === asGitWrites(b).toLowerCase();
 
-/** realOnDisk(p) when only letter case and accents tell it from `p`, or null when a link is on the way. For a path that was
- *  written down with its links resolved: one that is there now came later, and an agent can put it there to have the path
- *  taken for one in another folder. Node's plain `realpathSync` keeps what was typed, so it changes `p` only at a link: one
- *  from `runs` to `Runs`, where a disk tells the two apart, looks like another spelling. */
+// Why: Where a disk tells case apart, a link an agent plants from `runs` to `Runs` looks like another spelling.
 export function respelledOnDisk(p) {
   const real = realOnDisk(p);
   const plain = (at) => { try { return realpathSync(at); } catch { return null; } };
@@ -83,22 +79,14 @@ export function isWithin(p, root) {
   return p.startsWith(base);
 }
 
-/**
- * True when `p` is `root` or lies below it. Both sides are resolved first, so a `..` never leads out of `root`; an empty
- * or missing side is never inside (resolved, it would mean the current folder). Links are the caller's: where one could
- * lead out, both sides are given as real paths.
- * @param {string} root
- * @param {string} p
- * @param {{ strict?: boolean, fold?: boolean }} [opts] `strict`: `root` itself is not inside; `fold`: letter case is ignored
- */
+// Why: Follows no links: where one could lead out, pass both sides as real paths.
 export function pathInside(root, p, { strict = false, fold = false } = {}) {
   if (typeof root !== 'string' || !root || typeof p !== 'string' || !p) return false;
   const [base, path] = [resolve(root), resolve(p)].map((x) => (fold ? x.toLowerCase() : x));
   return path === base ? !strict : isWithin(path, base);
 }
 
-/** `p` as git writes it down, for a compare with a path that git gave. On macOS an accent has two spellings that open the same
- *  file: git keeps the composed one, while a folder made in Finder has the other, and `realpath` answers what is on the disk. */
+// Why: macOS can hold an accent in two parts where git writes one letter: compared as given, one folder reads as two.
 export const asGitWrites = (p) => (process.platform === 'darwin' ? p.normalize('NFC') : p);
 
 /** The path's segments, a Windows drive (C:) or UNC host/share not counted. */
@@ -165,6 +153,7 @@ export async function checkInside(p, roots) {
     if (rp) {
       const rest = abs.slice(probe.length).replace(/^[\\/]+/, '');
       const joined = rest ? resolve(rp, rest) : rp;
+      // Why: A missing path outside must answer outside too, or the answer tells which folders exist there.
       return { inside: insideRoots(joined, roots), real: null };
     }
   }

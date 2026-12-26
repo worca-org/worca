@@ -31,6 +31,7 @@ export function webRequestLogger({ threadId = null, file = null } = {}) {
     try {
       mkdirSync(join(path, '..'), { recursive: true });
       try { if (statSync(path).size > LOG_MAX_BYTES) renameSync(path, `${path}.1`); } catch { /* first write */ }
+      // Why: A URL can carry a token, the one a redirect leads to as well: unredacted it would stand in the log.
       const line = { ts: new Date().toISOString(), threadId, ...entry, url: entry.url ? redactAskText(entry.url).slice(0, 512) : null,
         finalUrl: entry.finalUrl ? redactAskText(entry.finalUrl).slice(0, 512) : null };
       appendFileSync(path, `${JSON.stringify(line)}\n`, { encoding: 'utf8', mode: 0o600 });

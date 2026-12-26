@@ -24,6 +24,7 @@ before(async () => {
   prev = {};
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_HOME', 'WORCA_TEST_ALLOW_HOME_FALLBACK',
     'WORCA_PROJECTS_ROOT']) prev[k] = process.env[k];
+  // Why: settings.json follows HOME, not WORCA_HOME: without a temp HOME these tests overwrite the real one.
   process.env.HOME = home; process.env.USERPROFILE = home; delete process.env.WORCA_HOME;
   delete process.env.WORCA_PROJECTS_ROOT;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';

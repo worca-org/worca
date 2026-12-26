@@ -67,6 +67,7 @@ async function gitOut(dir, args, deadline, { input, maxBuffer = 64 * 1024 * 1024
       if (!err) return done({ ok: true, out, timedOut: false });
       done({ ok: false, out: '', timedOut: err.killed === true || err.signal === 'SIGTERM' || err.code === 'ETIMEDOUT' });
     });
+    // Why: git can exit before it reads its input: an EPIPE with no listener would end the server.
     child.stdin?.on('error', () => {});   // git ended without reading its input: the callback answers
     child.stdin?.end(input);
   });
@@ -231,10 +232,7 @@ async function readCapped(path, cap, root) {
   }
 }
 
-/**
- * Files under the rule directories, as sorted posix paths relative to `dir`. Symlinks are never followed; the walk
- * stops silently after RULE_WALK_CAP entries or RULE_DEPTH levels. A missing directory gives nothing.
- */
+// Why: readdir recursive follows links, out of the folder and round in loops, so this walks by hand.
 async function walkRuleDirs(dir) {
   const out = [];
   let seen = 0;
@@ -251,7 +249,7 @@ async function walkRuleDirs(dir) {
     }
   };
   for (const d of RULE_DIRS) {
-    // Both the parent (.cursor) and the rule dir itself: a symlink in either would list files outside the folder.
+    // Why: Look at both: a link at the parent or the rule folder itself would list files outside the project.
     try {
       if ((await lstat(join(dir, d.split('/')[0]))).isSymbolicLink() || (await lstat(join(dir, d))).isSymbolicLink()) continue;
     } catch { continue; }

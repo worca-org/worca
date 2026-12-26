@@ -1,14 +1,5 @@
 #!/usr/bin/env node
-// tools/verify-ticket-updates-cdp.mjs — proves in Chrome that the Ticket updates of a linked jira-source can be set by mouse and
-// by keyboard, are kept, and are used by a run's write-back, at desktop width and at 390 px.
-// The mock engine, the ticketUpdates flag on, jira-source linked with one profile. Pick projects (a click and the keys: the
-// focus stays in the popover's search box, Enter toggles the active row), add a project rule, pick a status, Save, reopen;
-// New run's project select then lists only the picked ones; a mock write-back carries the move. Read with the app's real
-// stylesheet: the contrast of the section, the open listbox and the open popover in light and dark, the 44 px targets at
-// 390 px, and that an open popup neither covers its button nor leaves the viewport.
-// Run: npm run verify:ticket-updates   (env: CHROME_BIN, CDP_PORT, TU_SHOTS, TU_WATCHDOG_MS)
-//   TU_SHOTS        where the screenshots go (default: a new temp folder); they stay, for a person to look at
-//   TU_WATCHDOG_MS  how long the proof may take (default 6 min)
+// Usage: npm run verify:ticket-updates (env: TU_SHOTS=<folder>, TU_WATCHDOG_MS, CHROME_BIN, CDP_PORT)
 import { mkdtemp, mkdir } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -32,6 +23,7 @@ const { base, load } = await startProofServer({ home, env: { WORCA_FLAGS: 'ticke
     const { createProfile, writePluginConfig } = await load('src/core/plugin-config.mjs');
     const { setUiLevel, setSecretVaultEnabled } = await load('src/core/settings.mjs');
     await setUiLevel('advanced');   // the Marketplace page is Advanced
+    // Why: With the vault on, the fake token would put a key into the person's real OS key store.
     await setSecretVaultEnabled(false);   // the seeded token stays in the temp home, never the OS key store
     await linkPlugin('jira-source', fileURLToPath(new URL('../plugins/jira-source', import.meta.url)));
     createProfile('jira-source', 'acme', 'Acme');
@@ -45,7 +37,7 @@ const { getDb } = await load('src/core/db.mjs');
 log(`server on ${base}`);
 
 // ---- Chrome ----
-/** Up to 3 launches: a Chrome on a busy CI runner has ended before it opened its page. */
+// Why: On a busy CI runner Chrome sometimes ends before it opens its page: one launch is not enough.
 async function startChrome(attempt = 1) {
   try {
     return await launchChrome({ args: ['--headless=new', '--disable-gpu', '--use-mock-keychain', '--no-first-run', '--no-default-browser-check', '--window-size=1400,1000'] });
@@ -56,7 +48,7 @@ async function startChrome(attempt = 1) {
   }
 }
 async function openPage(url) {
-  // No limit on a call: on a busy machine the first ones wait for the page's load.
+  // Why: The first calls wait for the page's load, which can take over a minute on a busy machine.
   const { send, on } = await (await connectCdp(await startChrome(), { timeoutMs: 0 })).newTab(url);
   const pageErrors = [];
   on('Runtime.exceptionThrown', ({ exceptionDetails: d }) => pageErrors.push(d?.exception?.description || 'exception'));
@@ -83,8 +75,7 @@ async function openPage(url) {
   await send('Network.enable');   // first: the app's requests start once its modules load, well after this
   await send('Runtime.enable');
   await send('Page.enable');
-  // Up to 120 s for the page's load: a cold headless Chrome on a busy machine has taken over 60 s to load the app's modules
-  // (the server answered in milliseconds). A page that never loads is a named failure here, not a missing row later.
+  // Why: A cold headless Chrome on a busy machine can need over a minute to load the app's modules.
   let loaded = false;
   for (let t0 = Date.now(); !loaded && Date.now() - t0 < 120_000;) {
     loaded = await evalJs(`document.readyState === 'complete' && location.href !== 'about:blank'`).catch(() => false);
@@ -119,12 +110,7 @@ const openSheet = async () => {
   check('the jira-source row is listed', listed, listed ? '' : JSON.stringify(await js(`return { at: location.href,
     rows: [...document.querySelectorAll('.mk-name')].map((n) => n.dataset.name || n.textContent.trim()),
     text: (document.querySelector('main') || document.body).innerText.replace(/\\s+/g, ' ').slice(0, 300) };`).catch((e) => String(e))));
-  // Entering #marketplace starts a background refresh of the marketplaces (the Installed header's Refresh is aria-busy until it
-  // answers). Its answer repaints the sheet's head, which can move the projects popover's button and close the popover mid-pick:
-  // on a fast runner it landed ~0.3 s after the page loaded, between the picks and the footer check. Wait it out first.
-  // "Not busy" alone is not enough: the refresh may not have started yet, and a trailing load can start another. So wait for
-  // the refresh's answer, then until no plugin or marketplace request is in flight, none started or ended for 0.8 s and nothing
-  // shows busy (the Network domain's view: resource timing is no use here, the page's modules fill its buffer first).
+  // Why: The background refresh repaints the sheet and can close an open popover: wait for its end first.
   await until(() => A.net.refreshed, 30000);
   await until(async () => A.net.inflight.size === 0 && Date.now() - A.net.changedAt >= 800
     && !(await has('.mk-refresh[aria-busy="true"]')), 30000);
@@ -254,6 +240,7 @@ check('two chips, SHOP and CRM', await until(() => js(`return [...document.query
 // be settling from the popover's Done when the first click lands (the flake: no Project select, then a null `.options`).
 check('Add a project rule is on the page and enabled', await until(() => js(`const b = document.querySelector('#mk-sheet .mk-tu-add-rule');
   return !!b && !b.disabled && b.getClientRects().length > 0;`)));
+// Why: The section can still repaint after Done and lose a click, so click until the row is there.
 let addedRow = false;
 for (let i = 0; i < 3 && !addedRow; i += 1) {
   if (!(await has('#mk-sheet .mk-tu-project'))) await click('#mk-sheet .mk-tu-add-rule');

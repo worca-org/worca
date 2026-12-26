@@ -32,6 +32,7 @@ export function readUpdateRecord(file = updateRecordPath()) {
   try { const v = JSON.parse(readFileSync(file, 'utf8')); return v && typeof v === 'object' ? v : null; } catch { return null; }
 }
 
+// Why: A supervisor of another version reads this record: only add fields, or no update starts.
 export function writeUpdateRecord(rec, file = updateRecordPath()) {
   mkdirSync(dirname(file), { recursive: true });
   writeFileAtomicSync(file, `${JSON.stringify(rec, null, 2)}\n`, { mode: 0o600 });

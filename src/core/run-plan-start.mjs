@@ -45,7 +45,7 @@ function stageRootsOf(ticket) {
   return [scheduleStageDir(ticket.id), ...(seq ? [sequenceFilesDir(seq.id, seq.position)] : [])];
 }
 
-/** A fired ticket's copy: the stored path under one of its stage roots, named for its planRef, a regular file. */
+// Why: A stored path outside its stage folders could hand the run any file the server can read.
 async function readTicketCopy(stored, ticket) {
   const planPath = stored && typeof stored.planPath === 'string' ? stored.planPath : null;
   const ref = parsePlanRef(stored && stored.planRef);
@@ -90,6 +90,7 @@ export async function planAtStart(body, { internal = null, stored = {}, sched = 
   const copyName = planCopyName(read.sha256);
   const names = read.files.map((f) => f.name).filter((name) => name !== copyName);
   return { plan: { ...plan,
+    // Why: The copy goes last: an uploaded file of its name would else replace the plan the run builds.
     extras: [...names.map((name) => join(dir, name)), join(dir, copyName)],   // the copy last: an upload of its name never replaces it
     stage: async () => {
       try {

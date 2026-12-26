@@ -384,12 +384,7 @@ export function createShipIt({ deps }) {
     // generation only advances for a real one.
     const gen = ++shipItRemotesGen;
 
-    // `closed` is load-bearing, not defensive noise. Cancel and Escape wait for the PR POST's answer (the
-    // Stop dialog's rule), but closeShipItModal — leaving the detail screen, a detail->detail hop — can still
-    // tear the modal down while it is in flight, and a new open then attaches a SECOND generation of
-    // listeners. When the first fetch settles, a non-idempotent `done()` would hide the fresh modal, null out
-    // the NEW generation's `shipItClose` handle and leave its listeners attached — after which every further
-    // open stacks another `onOk`, i.e. one click = N POSTs.
+    // Why: The modal node is shared: a late answer that skips this check would act on the next run's dialog.
     let closed = false;
     let posting = false;                              // the PR POST is out
     // The in-flight Generate request (null when idle). Stop and done() abort
@@ -557,9 +552,7 @@ export function createShipIt({ deps }) {
         }
       } catch (e2) {
         posting = false;
-        // The user navigated away while this POST was in flight and a new
-        // generation may already own the modal — do not re-enable its button or
-        // stamp a stale error onto it.
+        // Why: A late failure must not unlock Create PR in the dialog another run has open by now.
         if (closed) return;
         okBtn.disabled = false;
         cancelBtn.disabled = false;

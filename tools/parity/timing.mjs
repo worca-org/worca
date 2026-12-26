@@ -11,7 +11,7 @@ export function withinBudget(a, b, { pct = BUDGET_PCT, floorMs = 0 } = {}) {
   return { pass: b <= a * (1 + pct / 100) || deltaMs <= floorMs, deltaPct, deltaMs };
 }
 
-/** Interleaved boots, A then B, `runs` times: shared machine noise lands on both. */
+// Why: Taken in turns: a slow moment of the machine must hit both sides, or one looks slower.
 export async function measureBoot(specA, specB, runs = RUNS, log = () => {}) {
   const a = []; const b = [];
   for (let i = 0; i < runs; i += 1) {
@@ -26,6 +26,7 @@ export async function measureBoot(specA, specB, runs = RUNS, log = () => {}) {
 /** Navigation start → the boot marker (window.__np.getRun), interleaved over two pages already on their servers. */
 export async function measurePageLoad(pageA, urlA, pageB, urlB, runs = RUNS) {
   const one = async (page, url) => {
+    // Why: A goto that changes only the hash loads nothing: without this the old document is timed.
     await page.goto('about:blank');   // a fresh document every sample: a hash-only goto is same-document, no load at all
     await page.goto(url, { waitUntil: 'commit' });
     await page.waitForFunction(() => !!(window.__np && window.__np.getRun));

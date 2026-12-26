@@ -190,8 +190,7 @@ export function createGroupPane({ host: el, deps }) {
     if (!openQuestion(r)) { chatReleaseQuestion(slot); slot.hidden = true; slot.__runId = ''; return; }
     if (!slot.querySelector('.qpanel')) slot.appendChild(Object.assign(document.createElement('div'), { className: 'qpanel hidden' }));
     if (!slot.__offQ) {
-      // chatLiveRun follows the pipeline's newest run (as chatPaintQuestion does), so an answer after a resume goes to
-      // the run that asks, not to the runId the slot was first painted for.
+      // Why: A resume gives the run a new id: read from an old one, the question is gone and no answer is sent.
       const cur = () => chatLiveRun({ runId: slot.__runId, pipelineId: slot.__pipelineId });
       slot.__offQ = delegateQuestion(slot, {
         question: () => openQuestion(cur()),
@@ -233,8 +232,7 @@ export function createGroupPane({ host: el, deps }) {
     const all = row.members.filter((mb) => mb.pipelineId);
     // The receipts come from the member's raw run (the live run object for a running member), with no fetch.
     const receipts = all.map((mb) => runReceipts(mb.run));
-    // The members' states and receipt counts are in the signature: a member that moves on (answers, finishes, passes a
-    // review) may have new decisions, so the tab refetches then, and not on every frame.
+    // Why: Without the member's state here, a decision made while this tab is open would not show.
     const sig = all.map((mb, i) => `${mb.pipelineId}:${mb.model ? mb.model.state : ''}:${receipts[i].length}`).join(',');
     if (host.dataset.sig === sig) return;
     host.dataset.sig = sig;

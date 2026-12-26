@@ -1,8 +1,4 @@
-// ui/public/ask/widgets-input.mjs
-// The INPUT half of the ask widget catalog v1 (ask-forms design §6.1). Every
-// entry is `(item, ctx) => Element`; `ctx` is the object form-renderer.mjs builds.
-// Agent strings reach the DOM through textContent only. No fetch, no listener
-// outside the returned tree, no colour literal.
+// Why: An agent writes these labels and help texts: set as HTML, a hostile one would run a script in this page.
 import { h, icon, ICON_CHECK, ICON_UP, ICON_DOWN, fmtBytes, extOf, toneOf, own } from './dom.mjs';
 import { resolvePath } from '../../../src/shared/forms/paths.mjs';
 
@@ -290,8 +286,7 @@ function selectWidget(item, ctx) {
       sel.appendChild(op);
     }
     prepControl(sel, item, ctx);
-    // The TYPED option value (a numeric enum stays numeric), never the string the
-    // <select> reports; index 0 is the blank option.
+    // Why: A select reports strings: a numeric option read from it would fail its own enum check.
     sel.addEventListener('change', () => { const o = opts[sel.selectedIndex - 1]; ctx.set(item.field, o ? o.value : ''); });
     const wrap = h(ctx.doc, 'span', 'select-wrap');   // the house chevron
     wrap.appendChild(sel);
@@ -343,8 +338,7 @@ function rowsOf(item, ctx) {
   return Array.isArray(rows) ? rows.filter((r) => own(r, 'id') != null) : [];
 }
 
-/** The usable column descriptors of a `table` / `table-select` item: objects only
- *  (gate 1 admits `columns: [null]` shapes the cell painter must not trip on). */
+// Why: A stored ask can be older than the check of its form: a null column would throw here.
 export function colsOf(item) {
   return (Array.isArray(item.columns) ? item.columns : []).filter((c) => c && typeof c === 'object' && !Array.isArray(c));
 }

@@ -87,6 +87,7 @@ export function createWorkWatcher({ workDir, onLand, debounceMs = 150, maxWaitMs
     const entry = { handle: null, ino, degraded: false, logged: false };
     folders.set(dirRel, entry);
     try {
+      // Why: Never recursive: on Linux Node throws ENOSPC or EACCES where nothing catches it: the server ends.
       const handle = watchImpl(abs(dirRel), { persistent: false }, (_type, name) => onEvent(dirRel, entry, name));
       entry.handle = handle;
       handle.on('error', (err) => degrade(dirRel, entry, err));

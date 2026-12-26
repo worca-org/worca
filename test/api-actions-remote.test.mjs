@@ -62,8 +62,7 @@ function remoteWs(path, { jwt = true } = {}) {
     ...(jwt ? { 'cf-access-jwt-assertion': signAccessJwt(accessKey) } : {}) } });
   return new Promise((res, rej) => { ws.once('open', () => { ws.terminate(); res('open'); }); ws.once('error', rej); });
 }
-/** A loopback page Worca did not start, in a range of its own: minting probes the port (another Worca is refused), so
- *  the preview tests never depend on what this machine runs on 4400–4499. */
+// Why: On the default range these tests would depend on what this machine runs on those ports.
 async function withQuietPort(fn) {
   const { setActionsSettings } = await import('../src/core/settings.mjs');
   const quiet = http.createServer((q, s) => { s.writeHead(200, { 'content-type': 'text/plain' }); s.end('quiet'); });

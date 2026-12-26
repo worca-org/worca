@@ -18,12 +18,7 @@ import { LIVE_SET } from '../shared/run-status.mjs';
 export const DRAIN_TIMEOUT_DEFAULT_MS = 20_000;
 const DRAIN_TIMEOUT_MAX_MS = 600_000;
 
-/**
- * How long a drain waits for the runs' pauses to land. 20 s by default: Docker's `stop` and
- * Railway's default give a container 10–30 s between SIGTERM and SIGKILL, and the rest of the
- * shutdown (chat channels, actions, terminals) needs a few seconds after it. Raise it together
- * with the platform's grace period (docker stop -t, Railway's draining time).
- */
+// Why: Docker and Railway kill the container 10 to 30 s after SIGTERM: a longer drain loses the pauses.
 export function drainTimeoutMs(env = process.env) {
   return boundedMs(env.WORCA_DRAIN_TIMEOUT_MS);
 }

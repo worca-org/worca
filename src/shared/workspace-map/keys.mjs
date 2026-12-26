@@ -15,17 +15,7 @@ const PATH_CHARS = /^\/[\w.~!$&'()*+,;=:@%{}\-/]*$/;
  *  Spring, ASP.NET, Laravel). Bounded and alternation-disjoint: linear. */
 const BRACE_PARAM = /\{\*{0,2}[A-Za-z_][\w-]{0,64}(?:\?|:(?:[^{}]|\{[^{}]{0,20}\}){0,200})?\}/g;
 
-/** Where a URL's query or fragment starts in a path or a cited text: the first '?' or '#' outside every placeholder
- *  (`${…}`, C# / Python / route '{…}', Ruby '#{…}' — never the '#' opening one) and never inside the userinfo of the
- *  text's first URL (`http://svc:pa?ss@host/x`: a password may hold '?' or '#'; a URL inside the query moves nothing).
- *  A placeholder's code is scanned whole, with its braces and string literals, so '{id?}', '{user?.Id}', `${this.#base}`,
- *  `${u?.type === 'org' ? a : b}`, `${xs.find((x) => x?.id === id)?.slug}` and Kotlin's `${user?.let { it.id }}` start
- *  none. A query in a string inside a placeholder (`${q ? '?sig=…' : ''}`, `${a ? '#top' : ''}` — a '?' or '#' before a
- *  name, so `split('?')` is none) starts at the outermost placeholder once that placeholder closes. An unclosed
- *  placeholder (a literal the lexer ended at a nested quote) is kept: its '?' is code, not a query — unless one of its
- *  strings held a '?' / '#' before a name (a regex literal `/'/g` misread the quotes): then the query starts there.
- *  The userinfo is skipped only when the scan reaches it (a URL inside a query moves nothing). -1 when there is none.
- *  One pass: linear. */
+// Why: Unbounded, this pattern takes quadratic time: a 1 MB literal of colons would hang the scan.
 const USERINFO_END = /:\/\/[^\s/?#'"`]{0,256}:(?!\d{1,5}(?:[/?#]|$))[^\s/'"`@]{0,2048}@/y;
 export function queryAt(s) {
   if (typeof s !== 'string') return -1;

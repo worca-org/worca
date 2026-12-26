@@ -6,8 +6,7 @@ import { describeExecEnvs } from '../../../src/core/exec-env/index.mjs';
 import { currentSpecHash } from '../../../src/core/exec-env/box-image.mjs';
 import { execEnvSetting } from '../../../src/core/settings.mjs';
 
-/** The secret vault's facts for the "Secrets at rest" row: `{ vaultOn, container, settingsKeys? }`. Config files only (summary.mjs):
- *  never the OS key store, so the posture never prompts for the Keychain. */
+// Why: Asking the OS key store here would open a Keychain prompt when Settings opens.
 export async function secretVaultFacts() {
   const { vaultInUse } = await import('../../../src/core/secrets/flag.mjs');
   const { vaultUnavailableHere } = await import('../../../src/core/secrets/place.mjs');

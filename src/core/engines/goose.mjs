@@ -182,7 +182,7 @@ export function gooseMcpDirect(servers) {
 
 // ── argv ─────────────────────────────────────────────────────────────────────
 
-/** One argv string's limit for `--system`: Linux caps a single argument at 128 KiB; Windows a whole command line at 32 K. */
+// Why: Linux refuses one argument over 128 KiB and Windows a command line over 32 K characters.
 export const GOOSE_ARGV_LIMIT = process.platform === 'win32' ? ARGV_INLINE_LIMIT : 100_000;
 
 /** `goose run -q --output-format stream-json --no-profile --with-builtin developer [--provider P --model M]
@@ -406,7 +406,9 @@ export async function runGooseProcess({
       const realHome = agentId ? agentId.home : (process.env.HOME || homedir());
 
       const guardOn = hostGuardEnabled();
-      // A chat keeps its model's provider env too (its key in worca's environment): it has no shell to read it.
+      // Why: A run's agent has a shell and could read a provider key, so only a chat gets those variables.
+      // Why: With the key scrub on, a provider prefix here would hand the provider's key to a
+      // run's agent, which has a shell. Only the allowlist may pass a key.
       const envOpts = { envScrub, envAllowlist, prefixes: ['GOOSE_', ...(ask ? providerEnvPrefixes(model) : [])], hostPid: guardOn ? process.pid : null };
 
       // MCP: each stdio server becomes a wrapper script (on Windows: its command line as it is, gooseMcpDirect). goose stores
@@ -441,6 +443,7 @@ export async function runGooseProcess({
       /** The session's wrapper folder, written; its `--with-extension` values. */
       const writeWrappers = () => {
         if (!mcpNames.length) return { dir: null, extensions: direct };
+        // Why: goose starts a session's stored extensions again on resume, so their paths must stay the same.
         const dir = join(base, sessionName);
         try {
           mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -459,7 +462,7 @@ export async function runGooseProcess({
       // GOOSE_ vars survive scrub; a provider key does only when allowlisted. The MCP servers' env values ride the run env,
       // and a workflow test's try brings its outward guard (stand-ins first on PATH, git with no sign-in).
       const { env } = composeSpawnEnv({ ...envOpts, ...(Object.keys(mcpEnv).length ? { runEnv: mcpEnv } : {}), ...(tryGuard ? { tryGuard } : {}) });
-      // Headless: approve / smart_approve would wait for a TTY. PWD follows the cwd (an inherited one names worca's folder).
+      // Why: An inherited PWD names Worca's folder, and a tool that trusts it works in the wrong project.
       Object.assign(env, { PWD: cwd, GOOSE_MODE: 'auto' });
       if (ask) {
         // The chat's own home: none of the user's plugins, hooks, skills or hints (see the chat notes above).

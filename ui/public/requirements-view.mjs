@@ -69,6 +69,8 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   const route = deps.route || ((p) => { location.hash = p ? `#requirements/${p}` : '#requirements'; });
   let param = '';
   let seqShown = null;
+  // Why: Bump before drawing an answer, or a fetch already under way paints the older state over it.
+  // Why: Raise it before painting a change's answer, or an older fetch still out paints the old state back.
   let paintNo = 0;
   let draft = null;          // { roundTurnId, picks: {id: option}, texts: {id: text}, drafted: {id: msgId} } — the open card's unsent answers (drafted: Worca's, A3 D6)
   let revising = null;       // the earlier round being changed (its round turn id), shown as a card (D12)
@@ -95,6 +97,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
   const branchLists = new Map();   // projectDir -> 'loading' | { branches, current }
   let starting = false;
   let dialog = null;
+  // Why: Check it after every await: a late answer that opens over another dialog leaves that one stuck.
   let dlgGen = 0;            // A6: bumped by every dialog open and close; a late answer for a dialog that is gone is dropped
   let workflowsFailed = false;     // GET /api/workflows failed: Auto only, and the card says so
   const assumePosting = new Set(); // assumption ids whose Confirm / Reject POST is in flight
@@ -492,7 +495,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       strip.replaceChildren(
         h('div', { class: 'req-import-strip-top' },
           h('span', { class: 'hint', text: 'Starting from' }),
-          // the page's one guard for ticket links (A6's webHref, as exportChip): only an http(s) URL is a link (plan review S4)
+          // Why: The URL comes from the tracker and could be a javascript: link; webHref lets only http(s) through.
           webHref(imp.url) ? h('a', { class: 'chip req-export-chip', 'data-ui': 'import-chip', href: webHref(imp.url), target: '_blank', rel: 'noopener',
             'aria-label': `${imp.key}, opens the ticket in ${imp.tracker} in a new tab` }, h('span', { text: imp.key }), sharedIcon(document, 'external', 12))
             : h('span', { class: 'chip', 'data-ui': 'import-chip', text: imp.key }),
@@ -1552,6 +1555,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     if (seqShown === f.seq) {
       paintNo += 1;   // a fetch already under way would paint the feature as it was before the start
       if (data && data.feature && seqShown === data.feature.seq) { paintFeature(data.feature, data.turns || []); paintedKey = `feature/${seqShown}`; }
+    // Why: Another feature is shown by now: its Start buttons were painted disabled and would stay so.
     } else redraw();   // another feature is on screen: only its Start buttons, disabled while this start ran, come back
     openRun(data.runId);
   }
@@ -1601,6 +1605,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
         started(f, data);
       } catch (err) {
         starting = false;
+        // Why: A live frame may have painted Start disabled meanwhile; a failed start sends no frame to undo it.
         redraw();   // the PUT's live frame repainted the page with Start disabled; a failed start sends none to undo it
         msg.textContent = sent ? startErrText(err) : errText(err);
       } finally { busy = false; sync(); }
@@ -1663,6 +1668,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
       } catch (err) {
         starting = false;
         redraw();
+        // Why: Without this, a late not-Ready answer opens this feature's dialog over another page.
         if (seqShown !== f.seq) return {};   // the overlay closed with the page: nothing to open or say here
         if (err && err.status === 409 && err.data && err.data.code === 'RUN_IN_PROGRESS') { confirmRunning = true; return { error: RUN_IN_PROGRESS_TEXT + START_AGAIN_TEXT }; }
         if (!consented && err && err.status === 409 && err.data && err.data.code === 'engine-refused' && err.data.overridable === true) {
@@ -1892,6 +1898,7 @@ export function createRequirementsView({ host, subEl, msgEl, deps = {} }) {
     const gen = dlgGen;
     const [catalog, listed] = await Promise.all([loadCatalog(),
       api('GET', `/api/requirements?scopeType=${encodeURIComponent(f.scopeType)}&scopeKey=${encodeURIComponent(f.scopeKey)}`).catch(() => null)]);
+    // Why: Else a late answer opens over another dialog, which then can no longer be closed.
     if (dlgGen !== gen || seqShown !== f.seq) return;   // another dialog or page came first
     if (!catalog) { say('The models could not be loaded. Try again.', 'err'); return; }
     const cur = (current && current.f.seq === f.seq ? current.f : f).model || null;

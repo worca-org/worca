@@ -1,7 +1,5 @@
 #!/usr/bin/env node
-// tools/demo/extension-video/record.mjs — record the Worca browser extension demo video (README.md here).
-//   npm run demo:extension-video                    # → tools/demo/extension-video/out/worca-extension-demo-<stamp>.mp4
-//   npm run demo:extension-video -- --size 1600x900 --keep --headed --webm --out <dir>
+// Usage: npm run demo:extension-video -- [--size WxH] [--headed] [--keep] [--webm] [--out <dir>]
 import { chromium } from '@playwright/test';
 import { mkdtempSync, mkdirSync, renameSync, rmSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';

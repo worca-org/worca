@@ -32,6 +32,7 @@ before(async () => {
   g(['init', '-q', '-b', 'main']); g(['config', 'user.email', 't@t']); g(['config', 'user.name', 't']);
   writeFileSync(join(cwdSandbox, 'README.md'), '# sandbox\n');
   g(['add', '-A']); g(['commit', '-qm', 'init']);
+  // Why: A run with no project folder works in the current one: without this, in your own checkout.
   process.chdir(cwdSandbox);
   homeDir = tmpDir('worca-cc-wslaunch-');
   prevHome = process.env.WORCA_HOME;
@@ -116,8 +117,7 @@ test('scanMemberProblems: nothing for repositories with a commit; one line per m
   ]);
 });
 
-// One hung git (a stalled network mount, a credential prompt) must hold only the request that asked, never the whole
-// server: a check scheduled right after the call runs while git is still answering.
+// Why: One hung git must stall only the request that asked, never the whole server.
 test('scanMemberProblems keeps the event loop free while git answers slowly', { skip: process.platform === 'win32' && 'a sh script stands in for git' }, async () => {
   const ok = await repo('slow', { 'a.txt': 'a\n' });
   const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();

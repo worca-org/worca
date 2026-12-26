@@ -117,12 +117,7 @@ export function defaultMemoryDeps({ threadId }) {
         const only = await loadedLocalNames(scope);
         return only && !only.has(name) ? null : readForAgents(scope, name);
       },
-      /** Compose + write one file. Omitted description/paths keep the existing file's values (an
-       *  omission never erases); `append` joins the bodies with one blank line (replace on a new
-       *  file). Read-compose-write under the store lock (I2-#13) so two turns of THIS process
-       *  cannot lose an append. A write from another process (an MCP child, a CLI run's sync-back) in
-       *  between is found by the note's hash: an append is composed again on the new text, a replace
-       *  is refused (ESTALE), since it was written from the text that is gone. */
+      // Why: Without the lock a second turn or team memory's own write could overwrite what this one saves.
       remember: (scope, { name: asked, body: sent, description: sentHook, paths, mode = 'replace' }) => withStoreLock(memoryRoot(), () => whileUnchanged(async () => {
         // A held file is not Chat's to build on: its text never rides into a file Chat writes (replaced, not appended).
         const stored = await readMemory(memoryRoot(), scope, asked);
@@ -211,9 +206,7 @@ export async function refreshAskMemoryMount({ projectKey = null, projectName = n
     const plans = await memoryLoadPlans(dirs);
     // Notes kept for pipeline roles (`roles: reviewer`, #943) stay out of the chat; `roles: ask` ones load here only.
     const { files } = await refreshMount({ root: memoryRoot(), base: chats, mount: rules, dirs: loadFilteredDirs(dirs, plans), onError, ...MOUNT_MODES, role: 'ask' });
-    // Team memory (phase 1a): the project's team folder (rules/team/), shadowed by same-named local notes; an opted-out
-    // project's folder is emptied. The fetch runs in the background — a turn never waits on the network. A team-layer
-    // failure never costs the turn its local memory: thrown from here, the turn's catch would drop the whole mount.
+    // Why: A throw from here costs the turn its whole memory mount, the local notes too.
     if (projectKey) refreshTeamLayerSoon(projectKey);
     let team = 0;
     try { team = (await mountTeamLayer({ rules, base: chats, dirs, plans, modes: MOUNT_MODES, role: 'ask' })).reduce((n, t) => n + t.count, 0); }

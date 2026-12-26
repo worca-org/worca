@@ -224,9 +224,7 @@ test('a Pause during the classifier call aborts it through the composed signal a
   const classify = async (input) => {
     seenSignal = input.signal;
     orch.pause();                                   // the user pauses while the classifier is out
-    // pause() aborts pauseAbort SYNCHRONOUSLY and AbortSignal.any propagates at once, so
-    // the composed signal is ALREADY aborted here — an 'abort' listener added now would
-    // never fire (a 120 s hang). Check .aborted first, like test/auto-classify's fakeRun.
+    // Why: Already aborted here: an abort listener alone never fires and the test hangs.
     await new Promise((_r, rej) => {
       const fire = () => { const e = new Error('aborted'); e.name = 'AbortError'; rej(e); };
       if (input.signal.aborted) fire();

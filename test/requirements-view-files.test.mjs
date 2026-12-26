@@ -16,7 +16,7 @@ let answer = true;
 window.confirm = (q) => { asked.push(q); return answer; };
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async () => { for (let i = 0; i < 8; i += 1) await tick(); };
-/** n calendar days before today, at local noon: age() counts calendar days, so DST cannot shift it. */
+// Why: Taking off n × 24 hours lands on the wrong day near midnight once the clocks have changed.
 const daysAgo = (n) => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - n); return d.toISOString(); };
 after(() => window.close());
 const { createRequirementsView, sizeText, uploadBatches } = await import('../ui/public/requirements-view.mjs');

@@ -21,11 +21,10 @@ const freePort = () => new Promise((r) => { const s = net.createServer(); s.list
 export async function startWorca() {
   const home = mkdtempSync(join(tmpdir(), 'wx-e2e-'));
   const port = await freePort();
-  // WORCA_MOCK_SLOW_MS: a MOCK_SLOW turn's 7 frames take ~6 s, so Stop and the reconnect test have room under CI load
-  // (review m1). Only MOCK_SLOW turns/quotes are slowed; every other mock answer is immediate.
+  // Why: A shorter pace lets the slow answer end before a loaded machine presses Stop or reconnects.
   const env = { ...process.env, PORT: String(port), WORCA_MOCK: '1', WORCA_MOCK_SLOW_MS: '900', HOME: home, USERPROFILE: home, WORCA_HOME: home };
   for (const k of ['WORCA_HOST_PID', 'WORCA_AGENT_USER', 'WORCA_AGENT_HOME', 'WORCA_ALLOWED_HOSTS']) delete env[k];   // no agent isolation, local mode
-  // The secret vault off in the temp home: the end-to-end server never asks the OS key store.
+  // Why: With the vault on, the server would ask the real OS key store of whoever runs these tests.
   mkdirSync(join(home, '.worca-cc'), { recursive: true });
   writeFileSync(join(home, '.worca-cc', 'settings.json'), JSON.stringify({ secretVault: { enabled: false } }));
   const logFile = join(home, 'server.log');

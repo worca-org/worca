@@ -37,7 +37,7 @@ import { redactHead, redactLastLines } from '../ask/redact.mjs';
 const CHILD_PATH = fileURLToPath(new URL('./script-child.mjs', import.meta.url));
 /** The `python` harness (workbench spec §7), spawned as `<python> -u worca_script.py <program.py>`. */
 const PY_HARNESS_PATH = fileURLToPath(new URL('./worca_script.py', import.meta.url));
-/** Forced on every python spawn: a Windows console defaults to cp1252 and would corrupt the frame. */
+// Why: A Windows console defaults to cp1252, which corrupts the result frame.
 const PY_ENV = Object.freeze({ PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' });
 const AWAIT_ID = AWAIT_PORT.id;
 const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -91,7 +91,7 @@ const upperSnake = (id) => String(id).replace(/([a-z0-9])([A-Z])/g, '$1_$2').toU
 
 // ── pure ───────────────────────────────────────────────────────────────────────
 
-/** `<pipelineDir>/scripts/<nodeId>-c<ordinal>[-<slice>].envelope.json` — no colons (Windows). */
+// Why: Execution ids hold colons, which a Windows file name cannot, so the name is built from the parts.
 export function envelopeAuditPath(ctx) {
   const slice = ctx.slice?.id ? `-${ctx.slice.id}` : '';
   return join(ctx.pipelineDir, 'scripts', `${ctx.node.id}-c${ctx.ordinal ?? 1}${slice}.envelope.json`);
@@ -204,10 +204,9 @@ export function envForShell(envelope, baseEnv = process.env) {
   env.WORCA_PLATFORM = c.platform || process.platform;
   if (c.execEnv) env.WORCA_EXEC_ENV = c.execEnv; else delete env.WORCA_EXEC_ENV;
   env.WORCA_MOCK = c.mock ? '1' : '0';
-  // P0: a script child never probes git; it gets this process's answer (server / CLI / Ask child), so the
-  // built-in workspace-map scripts keep git ls-files and origins where git is installed (CONTRACT §0, S1).
+  // Why: Without this, a script child reads git as missing, and the workspace map lists ignored files too.
   env.WORCA_GIT = gitAvailable() ? '1' : '0';
-  // P3: in a run without a project, a script's git never walks up from work/ into a repository that holds worcaHome.
+  // Why: Without this ceiling, a script's git walks up and acts on the user's repository around the Worca home.
   if (c.workMode === 'none' && c.cwd) env.GIT_CEILING_DIRECTORIES = [dirname(c.cwd), env.GIT_CEILING_DIRECTORIES].filter(Boolean).join(delimiter);
   // W12: set on a bench run, ABSENT on a pipeline run (a shell's `${WORCA_BENCH+set}`
   // must not see it) — and never inherited from a worca that is itself under test.
@@ -217,15 +216,11 @@ export function envForShell(envelope, baseEnv = process.env) {
     env.WORCA_TEST = '1';
     env.WORCA_TEST_CONNECTORS = c.test.connectors;
   } else { delete env.WORCA_TEST; delete env.WORCA_TEST_CONNECTORS; }
-  // Workflow tests 3a (D56): a try's script step gets the outward guard too (stand-ins first on PATH, git with no sign-in).
+  // Why: A test run with no connector mode needs the guard too, or its script can push and post for real.
   return c.test && c.test.guard ? withTryGuardEnv(env, c.test.guard) : env;
 }
 
-/** The env a script child STARTS from (P11). With the run's env-scrub guardrail on it is
- *  what that run's agents get (buildSpawnEnv: base vars + the per-project allowlist) over
- *  scrubbedEnv (PATH/HOME, the proxy and CA variables, and the baseline a Windows child needs
- *  to start at all: SYSTEMROOT/COMSPEC/PATHEXT/TEMP…) — a script never sees MORE of the host
- *  environment than the agents beside it. Scrub off: the server's env (D11). */
+// Why: Without the plugin base variables, a scrubbed script child on Windows has no SYSTEMROOT and cannot start.
 export function scriptBaseEnv(claudeOpts, platform = process.platform) {
   const scrubbed = buildSpawnEnv(claudeOpts?.envScrub, claudeOpts?.envAllowlist);
   // Never a GitHub or Azure DevOps credential, nor a proxy URL with a login, like the agents
@@ -294,6 +289,7 @@ export async function materializeOutputs(ports, outputs, frame, key) {
       else if (typeof given.value === 'string') text = given.value;
       else throw scriptError(`script "${key}": output "${port.id}" value must be a string for an md port`);
       await mkdir(dirname(path), { recursive: true });
+      // Why: A plain write would follow a broken link the agent planted and create a file outside the run folder.
       await writeFileAtomic(path, text);
     }
     const token = { path };
@@ -305,20 +301,11 @@ export async function materializeOutputs(ports, outputs, frame, key) {
   return tokens;
 }
 
-/** Kill a child and everything under it (§6.3). POSIX children are spawned
- *  detached (their own process group) so `-pid` reaches the tree; Windows
- *  `taskkill /T` walks the tree itself. Best effort, never throws.
- *
- *  v2 R5: there is NO early return once the direct child has exited. `sh -c "server &"`
- *  exits at once and leaves a grandchild holding our pipes — `'close'` never fires, and
- *  that grandchild is exactly what a timeout or a Stop has to reach. On POSIX the group
- *  id stays allocated for as long as the group has a member, so signalling `-pid` can
- *  only hit OUR descendants; a group that is already empty answers ESRCH, which is caught.
- *  spawnScript calls this only while the spawn is unsettled (i.e. before `'close'`). */
+// Why: The shell can exit at once and leave a grandchild on our pipes: no early return for an exited child.
 export function killTree(child, platform = process.platform) {
   if (!child || typeof child.pid !== 'number') return;
   if (platform === 'win32') {
-    // taskkill /T needs the root alive to walk the tree; once it is gone there is nothing left to address.
+    // Why: After the root has exited Windows may reuse its pid: taskkill would hit another process.
     if (child.exitCode === null && child.signalCode === null) {
       try { spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }); } catch { /* best effort */ }
       try { child.kill('SIGKILL'); } catch { /* gone */ }
@@ -330,6 +317,7 @@ export function killTree(child, platform = process.platform) {
   const agent = agentOf.get(child);
   const alive = child.exitCode === null && child.signalCode === null;
   try { process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch { /* gone */ } }
+  // Why: Our SIGKILL cannot reach the agent user's processes; after sudo exits its pid may be reused.
   if (agent && alive) killAgentGroupSync(child.pid, agent);
 }
 
@@ -359,7 +347,7 @@ export function spawnScript({ file, args, cwd, env, stdin = null, timeoutMs, sig
   const remote = execEnv?.remote ? execEnv : null;
   return new Promise((resolve, reject) => {
     const started = Date.now();
-    // Scripts run the agents' code (tests, builds): under the agent's uid when the container has one (host only).
+    // Why: Scripts run code the agents wrote: as the server's own user it could read Worca's secrets.
     const agent = platform !== 'win32' && !remote ? agentIdentityFor(currentOwner()) : null;   // the owner's pool user (agent-pool.mjs)
     let spawnFile = file;
     let spawnArgs = args;
@@ -375,6 +363,7 @@ export function spawnScript({ file, args, cwd, env, stdin = null, timeoutMs, sig
         env: spawnEnv,
         detached: platform !== 'win32',
         windowsHide: true,
+        // Why: Verbatim for cmd.exe only: it would break a node or python path that has a space.
         windowsVerbatimArguments: platform === 'win32' && stdoutMode === 'capture',
         stdio: [stdin == null ? 'ignore' : 'pipe', 'pipe', 'pipe'],
       });
@@ -411,15 +400,15 @@ export function spawnScript({ file, args, cwd, env, stdin = null, timeoutMs, sig
       let start = 0;
       let i;
       while ((i = text.indexOf('\n', start)) >= 0) { line(text.slice(start, i).replace(/\r$/, '')); start = i + 1; }
+      // Why: Cut long lines: scanning a growing buffer without a newline on every chunk freezes the server.
+      // Why: Without this cut, output with no line break grows one string until it blocks or crashes the host.
       while (text.length - start > MAX_LINE) { line(text.slice(start, start + MAX_LINE)); start += MAX_LINE; }
       partial[which] = text.slice(start);
     };
     const flush = () => {
       for (const w of ['out', 'err']) { const rest = partial[w]; partial[w] = ''; line(rest.replace(/\r$/, '')); }
     };
-    // Kill, then stop WAITING (v2 R5): a descendant that escaped the group (setsid) or a Windows grandchild whose
-    // root already died can keep stdout/stderr open forever. Destroying OUR ends of the pipes makes `'close'` fire,
-    // so a timeout and a Stop always settle the execution even when something survives the kill.
+    // Why: A process that escaped the kill can hold the pipes open: 'close' never fires and the run hangs.
     let grace = null;
     const killAndRelease = () => {
       // killTree needs a numeric pid; a remote child kills its sandbox command (SIGKILL there anyway).
@@ -448,9 +437,7 @@ export function spawnScript({ file, args, cwd, env, stdin = null, timeoutMs, sig
       done(resolve, { exitCode: code, signal: sig, timedOut, aborted, stdout: frameOut, frameOverflow, capture: capture.text(), durationMs: Date.now() - started });
     });
     if (stdin != null && child.stdin) {   // a remote child takes stdin as a file
-      // v2 R5: a child that dies before it reads (a bad inherited NODE_OPTIONS, an OOM kill) turns this write into
-      // EPIPE — an 'error' event on the stdin stream. With no listener that is an uncaught exception in the HOST
-      // process. The failure itself is already reported through 'close' (no frame, exit N), so the event is dropped.
+      // Why: A child that dies before it reads makes this write fail: with no listener the whole server crashes.
       child.stdin.on('error', () => {});
       child.stdin.end(stdin);
     }
@@ -583,9 +570,7 @@ export async function runScriptExecution(ctx) {
   await inRealFolder(ctx.pipelineDir, dirname(envelopePath), (dir) => writeFileAtomic(dir.at(basename(envelopePath)), JSON.stringify(envelope, null, 2) + '\n'));
   for (const p of Object.values(outputs)) if (p?.path) await mkdir(dirname(p.path), { recursive: true });
   if (verdict?.path) await mkdir(dirname(verdict.path), { recursive: true });
-  // `runCtx.secretEnv` is the in-memory home of a typed `secret` form field (see the clarifier
-  // executor): merged into the CHILD's environment only. It is deliberately absent from the
-  // envelope, its audit copy on disk, `params` and every log line.
+  // Why: The envelope is saved to disk, so a typed secret goes only into the child's environment.
   const env = { ...envForShell(envelope, scriptBaseEnv(ctx.claudeOpts, platform)), ...(ctx.runCtx?.secretEnv || {}), WORCA_ENVELOPE: envelopePath };
   // e2b mode (src/core/exec-env/): the program runs in the run's sandbox at its mirrored path. Built-in scripts
   // import ../src/**, ../ui/public/** (scripts/c4-*.mjs, scripts/workspace-map-*.mjs) and, lazily,
@@ -594,8 +579,7 @@ export async function runScriptExecution(ctx) {
   // model); declared secrets ride `keep`.
   const remote = ctx.execEnv?.remote ? ctx.execEnv : null;
   if (remote && script.file) await remote.uploadTrees(scriptUploadRoots(script.file));
-  // CHROME_NO_SANDBOX: the sandbox VM is the isolation boundary, and Chrome's own namespace sandbox needs kernel
-  // support the template user may not have (promo-kit/tools/cdp.mjs, scripts/c4-raster.mjs read it).
+  // Why: Chrome's own sandbox needs kernel support the E2B user may lack: without this it does not start.
   const runEnv = remote ? { ...remote.envFor(env, { keep: Object.keys(ctx.runCtx?.secretEnv || {}) }), CHROME_NO_SANDBOX: '1' } : env;
   // Clamped as well as validated (v4 T3): the bench and the CLI build a ctx without going through V22, and a delay
   // past 2^31-1 ms makes the timer fire after one millisecond.
@@ -657,10 +641,7 @@ export async function runScriptExecution(ctx) {
   } else {
     const command = shellCommand(script, meta, platform);
     if (!command) throw scriptError(`script "${key}": no command to run`);
-    // v2 R3: the OUTER quotes are load-bearing. `/s` makes cmd.exe strip the first and the last quote of the command
-    // line and run the rest verbatim; without the wrapper it strips the quotes of the COMMAND instead and
-    // `"C:\Program Files\nodejs\node.exe" -e "…"` becomes garbage. This is byte-for-byte what Node's own
-    // `shell: true` builds (child_process normalizeSpawnArguments), with windowsVerbatimArguments so nothing re-quotes it.
+    // Why: cmd.exe strips the outermost quotes: without this extra pair it strips the command's own.
     const [shell, args] = platform === 'win32'
       ? [process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${command}"`]]
       : ['/bin/sh', ['-c', command]];

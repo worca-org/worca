@@ -10,9 +10,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { bootDesignChat } from './helpers/design-chat-boot.mjs';
 
-// Design sound C1: answering a sound card saves the key through the real settings, which refuse under node:test unless
-// this is set. The boot moves HOME into its own temp home first and restores only its five keys: this file's after
-// puts the flag back.
+// Why: The home guard is off here: only the boot's temp HOME keeps these tests off the real settings.json.
 const fallback = process.env.WORCA_TEST_ALLOW_HOME_FALLBACK;
 process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
 after(() => { if (fallback === undefined) delete process.env.WORCA_TEST_ALLOW_HOME_FALLBACK; else process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = fallback; });

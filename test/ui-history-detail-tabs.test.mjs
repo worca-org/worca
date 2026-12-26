@@ -1802,7 +1802,7 @@ test('History glance PR lookup pending: a busy placeholder morphs in place into 
     } },
     { name: 'History glance: a pending lookup that finds no PR morphs into Create, which forwards to the header\'s button', run: async () => {
       const { ctx, slot } = await pendingGlance();
-      // The morph class lives on a real 420 ms timer: a fake clock keeps a loaded shard from outrunning it.
+      // Why: The morph class is gone after 420 ms: on real timers a loaded machine misses it and this flakes.
       const timers = useAppTimers(t);
       try {
         prBatch(ctx, [{ projectKey: KEY, id: ROW.id, pr: null }]);

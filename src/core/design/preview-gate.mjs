@@ -36,7 +36,7 @@ export function designPreviewInline({ env = process.env, remoteAccess = null } =
 }
 
 const MODES = new Set(['build', 'run']);
-/** Refused in a decoded segment on every OS: separators, a drive colon and control characters (Global Constraints). */
+// Why: Windows reads a colon as a drive or hidden stream, and drops a trailing dot or space from a name.
 const BAD_SEGMENT_CHAR_RE = /[/\\:\x00-\x1f\x7f]/;
 /** Windows drops a trailing dot or space, so `x.png.` would open `x.png` there. */
 const BAD_SEGMENT_END_RE = /[. ]$/;
@@ -68,14 +68,7 @@ export function parsePreviewPath(pathname) {
   return { token, mode, rel: segments.join('/') };
 }
 
-/**
- * `sendArtifactRaw`'s script rule (`ui/server/run-files.mjs`, V16), copied: a script load from the worca page itself is refused,
- * and agent JS is served as a script only to a cross-site requester (the opaque preview frame). Anything else gets it
- * as text, which nosniff never runs. Header values are lowercased as `fetchHeader` does there.
- * @param {Record<string, unknown> | undefined} headers the request's headers
- * @param {string} mime `mimeForPath`'s answer for the file
- * @returns {{ refuse: boolean, servedMime: string }}
- */
+// Why: Agent scripts must never run in the worca page: only a cross-site frame gets them as script.
 export function scriptServing(headers, mime) {
   const fetchHeader = (name) => String(headers?.[name] || '').toLowerCase();
   const site = fetchHeader('sec-fetch-site');

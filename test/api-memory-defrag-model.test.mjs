@@ -32,8 +32,7 @@ async function untilSettled(runId, ms = 90000) {
   }
   throw new Error(`run ${runId} never settled`);
 }
-/** The runs-Map status flips BEFORE the final sync stamps the scope — wait for the stamp, or the
- *  after hook restores the env under a still-running write (test/api-memory.test.mjs). */
+// Why: A run reads done before it stamps the scope: without this wait it still writes during teardown.
 async function untilStamped(scope, pipelineId, ms = 30000) {
   const t0 = Date.now();
   for (;;) {

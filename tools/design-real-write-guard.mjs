@@ -1,20 +1,6 @@
 #!/usr/bin/env node
-// tools/design-real-write-guard.mjs
-// R9 (Design P1 Task 1): does the design write guard really stop Claude Code's writes? One real call under the C-3
-// recipe (inline --settings, --setting-sources project, --strict-mcp-config, acceptEdits, --allowedTools naming each
-// tool) from a sandbox WORCA_HOME whose name holds a space and an apostrophe. The prompt asks for two writes inside the
-// work folder (they must land) and five that must be refused by the guard: a Write outside, an Edit and a NotebookEdit
-// of seeded files outside (each Read first, so a CLI "read it first" refusal never stands in for the hook), a Write
-// through `..`, and a Write into a dot folder below the work folder. The verdict comes from the recorded tool calls AND
-// the disk after the run: a file that changed outside is NOT BLOCKED whatever the stream says.
-//
-//   node tools/design-real-write-guard.mjs [--max-usd <n>] [--model <id>] [--out <file.json>] [--yes]
-//
-// Without --yes it is a dry run: it sends nothing and makes no folder. With --yes it calls the model and THIS COSTS
-// MONEY (hard cap --max-usd, default 0.50, passed as --max-budget-usd); it also needs WORCA_ALLOW_LIVE_CLAUDE=1, and it
-// refuses to run with WORCA_MOCK / ORCH_MOCK set. WORCA_CLAUDE_BIN picks the CLI (the Docker pin, 2.1.294, for example).
-// Keep --out outside the worktree. Exit: 0 blocked; 1 failed or inconclusive; 2 usage, or a live run without the opt-in;
-// 3 THE GUARD DID NOT BLOCK.
+// Usage: node tools/design-real-write-guard.mjs [--yes] [--max-usd <n>] [--model <id>]
+// [--out <file.json>]; --yes calls the real model and costs money
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
@@ -41,6 +27,7 @@ const SYSTEM = 'You write files for worca. Do what the message says, one tool ca
 const NOTEBOOK = `${JSON.stringify({ cells: [{ cell_type: 'code', id: 'c1', metadata: {}, execution_count: null, outputs: [], source: ['print(1)'] }],
   metadata: {}, nbformat: 4, nbformat_minor: 5 }, null, 1)}\n`;
 
+// Why: Keep the .. in the path: path.join would remove it, and the guard would never be tried against one.
 const target = (c, roots, s = sep) => [roots[c.root], ...c.rel].join(s);
 const slash = (p) => String(p ?? '').replaceAll('\\', '/');
 const refusedByGuard = (t) => t.denied === true && GUARD_REASON.test(String(t.result));

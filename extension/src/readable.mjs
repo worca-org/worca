@@ -29,6 +29,7 @@ export function extractReadable(doc, { max = PAGE_TEXT_MAX } = {}) {
   // v8: priority order, not document order. A teaser <article> placed before <main> must not win.
   const root = doc.querySelector('main') || doc.querySelector('[role="main"]') || doc.querySelector('article') || doc.body;
   if (!root) return { text: '', truncated: false };
+  // Why: Removing nodes from the page itself would wipe the user's forms and menus.
   const clone = root.cloneNode(true);
   for (const n of [...clone.querySelectorAll(DROP)]) n.remove();
   const out = [];

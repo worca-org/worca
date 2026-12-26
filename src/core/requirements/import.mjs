@@ -110,8 +110,7 @@ export async function previewImport(scope, body = {}, d = {}) {
 
 // ---- the create (D10–D12): the ticket read again, then the feature at once; downloads run afterwards ----
 
-/** A generated text file (the comments, the long description): A8's text rules hold for it as for an upload (plan review S9):
- *  no NUL (it would be inlined into a prompt) and well-formed UTF-8 (a lone surrogate from the tracker becomes U+FFFD). */
+// Why: A NUL from the tracker would reach the prompt, and no process starts with one in an argument.
 const textFile = (name, body) => {
   const text = String(body).replace(/\u0000/g, '').toWellFormed();
   const data = Buffer.from(text, 'utf8');
@@ -196,6 +195,7 @@ export function createImported(scope, { title, description, model = null } = {},
   };
   const store = (files, opts) => {
     if (!files.length) return;
+    // Why: The feature exists by now: a throw leaves it without an interview, and a retry makes another.
     try { addAttachments(owner, files, { by, ...opts }, d); } catch (err) { lost(files.map((x) => x.name), err); }
   };
   store(plan.generated, { from });   // the comments (and description) file first, as board 35 lists them

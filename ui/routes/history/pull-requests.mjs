@@ -159,6 +159,7 @@ async function createPrRoute(req, res, body) {
       || typeof body.askCardId !== 'string' || !ASK_ID_RE.test(body.askCardId)) return badRequest(res, 'invalid askThreadId or askCardId');
     // Another person's thread on a shared sign-in reads as unknown, as /api/ask/threads/:id answers it (askThreadVisible).
     const askThread = askGetThread(body.askThreadId);
+    // Why: Without this check a person links their pull request to a card in another person's chat.
     if (!askThread || !ctx.askThreadVisible(askThread, req)) return badRequest(res, 'unknown askThreadId');
     askPrLink = { threadId: body.askThreadId, cardId: body.askCardId };   // the card itself is checked once the target is known
   }
@@ -225,7 +226,7 @@ async function createPrRoute(req, res, body) {
   }
 
   if (askPrLink) {
-    // Re-read: a workspace's earlier member PR may have applied the card a moment ago (prCardResult adds to its members).
+    // Why: Read again: another member's PR can have joined this card while this one was being opened.
     const cur = askFindCard(askPrLink.threadId, askPrLink.cardId);
     if (cur) {
       try { ctx.flipCard(askPrLink.threadId, askPrLink.cardId, { state: 'applied', card: { result: prCardResult(cur.block, { url: pr.url, draft: newDraft, existed: !!pr.existed, memberKey }) } }); }
@@ -289,7 +290,7 @@ app.get('/api/pr/checks', async (req, res) => {
 app.post('/api/pr/watch', async (req, res) => {
   const body = req.body || {}; if (typeof body.watch !== 'boolean') return badRequest(res, 'watch must be a boolean');
   const t = await prWatchTarget(body, res); if (!t) return;
-  // Re-homing keeps the remote the PR was pushed to: the existing watch's, else the published one.
+  // Why: Without the watch's own remote, a PR pushed to a fork is looked for on origin and never fixed.
   const published = t.target.memberKey ? t.state.branches?.[t.target.memberKey]?.published : t.state.branch?.published;
   const pushRemote = getWatch(t.pr.url)?.pushRemote || published?.remote || 'origin';
   const w = setWatch({ prUrl: t.pr.url, pipelineId: t.id, memberKey: t.target.memberKey || '', pushRemote, enabled: body.watch,
@@ -316,7 +317,7 @@ app.post('/api/pr/resolve', async (req, res) => {
   const t = await prWatchTarget(body, res); if (!t) return;
   const published = t.target.memberKey ? t.state.branches?.[t.target.memberKey]?.published : t.state.branch?.published;
   const cur = getWatch(t.pr.url);
-  // No watch row yet: a switched-off one to own the run (setWatch leaves an existing row's switch alone).
+  // Why: Only when there is no watch yet: this call would switch an existing one off.
   const w = cur || setWatch({ prUrl: t.pr.url, pipelineId: t.id, memberKey: t.target.memberKey || '',
     pushRemote: published?.remote || 'origin', enabled: false, enabledBy: actorOf(req) });
   const r = await ctx.prWatcher.resolveOnce(w);

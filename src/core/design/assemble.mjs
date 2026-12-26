@@ -25,7 +25,7 @@ export const BRIDGE_MARKER = 'data-worca-bridge';
 /** Inlining limits (L1.17): a bigger file, or one that would take the embedded total past the cap, is a `too-large` problem. */
 export const STANDALONE_MAX_FILE_BYTES = 25 * 1024 * 1024;
 export const STANDALONE_MAX_TOTAL_BYTES = 100 * 1024 * 1024;
-/** No OS opens a longer path: PATH_MAX is 4096 bytes on Linux, the closing NUL included, and 1024 on macOS. */
+// Why: Node's realpath rereads the path at each link: a longer reference through links hangs the server.
 const PATH_MAX_BYTES = 4096;
 /** What build mode shows while shell.html is missing or invalid. */
 export const DEFAULT_SHELL = '<!doctype html><html><head><meta charset="utf-8"><!--worca:head--></head><body><!--worca:sections--><!--worca:foot--></body></html>';
@@ -57,14 +57,7 @@ const inside = (root, p) => pathInside(root, p, { strict: true, fold: process.pl
  *  a path can be longer than the system takes in one piece. */
 const realOf = (p) => { try { return realOrNullSync(realpathSync(p)); } catch { return null; } };
 
-/**
- * A regular file's text when its real path is inside the real `workDir`, BOM stripped; otherwise null.
- * work/ is agent-writable while a build runs, so the file is opened without following a link at its name and
- * without blocking on a FIFO, and where it is is judged once it is open (regular-file.mjs).
- * @param {string} workDir
- * @param {string} rel
- * @returns {string|null}
- */
+// Why: An agent can swap a folder for a link between a path check and the read, so only the opened file is judged.
 export function readConfined(workDir, rel) {
   try {
     const root = realpathSync.native(workDir);
@@ -330,7 +323,7 @@ function splice(text, edits) {
   return out + text.slice(at);
 }
 
-/** The bridge goes in last, right after the first `head` open tag the parser finds in the finished text. */
+// Why: A text search would also match a <head> inside a comment, and the bridge would never run.
 function insertBridge(html, bridge) {
   let at = -1;
   const parser = new Parser({
@@ -399,7 +392,7 @@ function embedder(workDir) {
     try {
       const st = fstatSync(fd);
       if (st.size > STANDALONE_MAX_FILE_BYTES || total + st.size > STANDALONE_MAX_TOTAL_BYTES) return { why: 'too-large' };
-      // At most the size just checked: a file still growing under a running build cannot pass the limits.
+      // Why: Reading to the end instead would let a file that is still being written pass the size limits.
       const bytes = Buffer.alloc(st.size);
       let got = 0;
       while (got < bytes.length) {
@@ -834,11 +827,7 @@ const FILM_JS = Object.freeze([
 const FILM_CSS = /(^|[;{\s])((?:animation|transition)(?:-[a-z-]+)?|will-change)\s*:/g;
 const FILM_MEDIA = Object.freeze(['video', 'audio']);
 
-/**
- * `text` with each comment replaced by one space and its strings kept: block comments always, and line comments up
- * to the newline when `line` is set (JS), so a `//` inside a string is no comment. One forward pass, so a file
- * full of open quotes or comments stays linear.
- */
+// Why: A regex goes quadratic on unclosed comments or quotes: one such script would hang the server.
 function stripComments(text, line) {
   let out = '';
   let from = 0;

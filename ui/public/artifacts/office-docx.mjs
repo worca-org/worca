@@ -233,7 +233,7 @@ export function docxResolve(target, folder) {
   }
 }
 
-/** docx-preview's normalizePath: its loader strips ONE leading `/` before it looks a path up. */
+// Why: Strip one slash as docx-preview does: strip more, and a picture it loads escapes the memory budget.
 const docxPath = (p) => (p.startsWith('/') ? p.slice(1) : p);
 
 /** The package paths docx-preview can load → the entry each one reads. Its loader tries the path, then the path with every

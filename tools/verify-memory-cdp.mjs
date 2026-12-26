@@ -1,10 +1,5 @@
 #!/usr/bin/env node
-// tools/verify-memory-cdp.mjs — proves in Chrome that agent memory can be read, edited, deleted, restored and
-// defragmented from Settings → Memory and the project page's Memory tab, against a real store and a real mock run.
-// It covers the health badge and the host hint, the file list, the deep link, edit + Save (a real PUT into a real store),
-// Delete through the app's own confirm modal, the History panel + Restore, a REAL defragment run through the wrapper (the
-// stamp, the live control, the History memory chips) and the picker's Memory scope row.
-// Run: npm run verify:memory [-- --report-only]
+// Usage: npm run verify:memory [-- --report-only]
 import { execFileSync } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -18,6 +13,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // cover: the proof's own home keeps the developer's memory caps and defrag thresholds out of check 1's health badge.
 const proj = await proof.tempDir('worca-mem-proj-');
 const { mod: { _testing: { ctx: { runs } } }, base, load } = await startProofServer({ home: await proof.tempDir('worca-mem-home-'),
+  // Why: Only in seed: under the real HOME git may ask for a signing key and hang, or run personal hooks.
   async seed() {   // once HOME has moved: git then reads no setting of this machine
     for (const a of [['init', '-q'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) {
       execFileSync('git', a, { cwd: proj });
@@ -66,7 +62,7 @@ async function ev(expr) {
   if (r.exceptionDetails) throw new Error(`EVAL: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}\n${expr}`);
   return r.result.value;
 }
-// Headless Chrome does not tick rAF on its own: arm a marker and force frames.
+// Why: Headless Chrome may draw no frame by itself, and the app paints from one: the waits would time out.
 const kick = () => cdp('Page.captureScreenshot', { format: 'jpeg', quality: 1, clip: { x: 0, y: 0, width: 16, height: 16, scale: 1 } }, 15000).catch(() => null);
 async function settle(tag = '') {
   await ev('window.__rafHit=0;requestAnimationFrame(()=>{window.__rafHit=1;});0');
@@ -173,8 +169,7 @@ const r = await api('/api/memory/global/defragment', { method: 'POST', headers: 
 if (r.status !== 200) throw new Error(`POST /api/memory/global/defragment -> ${r.status} ${JSON.stringify(r.body)}`);
 const entry = runs.get(r.body.runId);
 for (let i = 0; i < 300 && (!entry || !['done', 'error', 'stopped'].includes(String(entry.status))); i += 1) await sleep(200);
-// entry.status mirrors the `state` frame and reads 'done' BEFORE _buildResults()/_stampDefrag()
-// have run — so the STAMP, not the entry, is what says the run finished its memory work.
+// Why: A run says done before it writes the stamp: without this wait the check below races it.
 let rep = null;
 for (let i = 0; i < 150; i += 1) {
   rep = (await api('/api/memory/global')).body;

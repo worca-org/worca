@@ -17,8 +17,7 @@ const PK = 'app-0000aaaa';
 const P = { type: 'project', id: PK };
 const RUN = { type: 'run', id: 'run-1', projectKey: PK };
 
-/** `routes`: "METHOD /path" → body, or (body, url) → body; `__status` sets the HTTP status. `clock` (a fakeClock) runs
- *  the page's timers: a test about the slow-page note or the wait for a service must not race them on a busy machine. */
+// Why: Pass `clock` in a test about a slow page or service: on a busy machine a real timer fires too early.
 function harness(routes = {}, { url = 'http://localhost:4317/', services = [], waitMs = 60000, fail = false, loadTimeoutMs = 5, onPick = null, clock = null } = {}) {
   const dom = new JSDOM('<!doctype html><body><div id="host"></div></body>', { url });
   const win = dom.window;

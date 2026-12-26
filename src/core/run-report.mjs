@@ -1,37 +1,5 @@
-// src/core/run-report.mjs
-// Builds the "report this run" payload: a METADATA-ONLY description of one finished
-// pipeline, safe to paste into a public GitHub issue.
-//
-// Surface-agnostic ON PURPOSE. It takes a run id + options and returns an object;
-// it knows nothing about express or the DOM. Today the only caller is
-// POST /api/pipelines/:id/report; a follow-up run adds a second caller from the Ask
-// chat (which reaches a pipeline id through findRunLinksByPipeline in ask/store.mjs).
-// One builder, two callers — keep it that way.
-//
-// ── The redaction contract ───────────────────────────────────────────────────
-// DEFAULT = metadata and NAMES. Two classes can be opted back in (paths / prompt,
-// see src/shared/report-reasons.mjs). The unified diff and the run's log lines are
-// NOT opt-in-able: there is no code path here that reads either one.
-//
-// Fields are ADDED for an opt-in, never nulled — so `'prompt' in payload.run` is a
-// true test of whether the prompt is present.
-//
-// Three specific leaks this module exists to prevent:
-//   1. A review issue's `location` IS a file path -> counts by default, issue
-//      titles/locations only behind `paths`.
-//   2. buildGraphManifest (manifest.mjs) stores `config: {...node.config}` — the AUTHORED config,
-//      verbatim and complete, unknown keys included. The node shape here is a
-//      WHITELIST so a future manifest key cannot leak by default.
-//   3. outcome.tokens[*].path and branch.worktreeDir are absolute filesystem paths
-//      (verified in live data). Neither is ever read.
-//   4. workflow.template.name on a STOCK recipe is read from the shipped constants,
-//      never from the manifest: the manifest copies the workflow ROW's name and a
-//      seed row is renameable, so a user's typed name would ride a "builtin" field.
-//      See templateShape below.
-//
-// NOT used: readRunContextBundle (results.mjs). It holds
-// `diffPatch: await read(DIFF_PATCH_FILE)` — it eagerly loads the diff, which is
-// exactly what must never enter this payload.
+// Why: This goes into a public issue: copy named fields and never spread a record,
+// or paths, free text and the names in a guardrail set leak.
 
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -224,16 +192,7 @@ function maxCyclesFor(workflow, nodeId) {
 // ── fact extractors ───────────────────────────────────────────────────────────
 
 function stepFacts(steps) {
-  // No `key`: on v2 rows it is the executionId, which can embed a decomposed task
-  // id. nodeId + cycle identifies a step just as well and carries nothing free-text.
-  // stepRowToStep OMITS nodeId/agentKey/kind/endedAt when the column is NULL
-  // (runs/run-state.mjs), hence `?? null` on every one.
-  //
-  // `agentKey ?? phase` is deliberate: agent_key is the strict field but is a later
-  // column, so older v2 rows carry the key only in `phase`. Caveat for a reader — on a
-  // FLOW node (and/or/combine) `agentKey` is null and `phase` holds the node KIND
-  // (orchestrator.mjs `_execStep`), so this field can read 'and'. Not a leak (both are
-  // workflow vocabulary, D2), just not always an agent name.
+  // Why: A step's key can hold a task id made from the user's words, so it must not ship.
   return (steps || []).map((s) => ({
     nodeId: s.nodeId ?? null,
     agentKey: s.agentKey ?? s.phase ?? null,
@@ -423,14 +382,7 @@ function failureEvidence({ row, state, steps }) {
     failedSteps: failed.map((s) => ({ nodeId: s.nodeId, agentKey: s.agentKey,
                                       cycle: s.cycle, status: s.status })),
     lastStepStatus: last ? last.status : null,
-    // pauseDetail is a clipped RAW ERROR MESSAGE (errorDetail in run-harness.mjs)
-    // and routinely embeds absolute paths — only the code and its fixed label ever
-    // ship (D10).
-    //
-    // `done` and `stopped` (run-harness.mjs) NULL out resume_point, so
-    // pauseReason is null there and failedSteps + status carry the signal. The `error`
-    // branch does NOT clear it (its own comment says so), so a failed run —
-    // exactly the run this evidence block exists for — often DOES carry a reason code.
+    // Why: pauseDetail is raw error text and often holds absolute paths: it must never go into a public issue.
     pauseReason,
     // describePauseReason returns null ONLY for null/'' (a manual pause). An UNKNOWN
     // code falls through to the usage-limit row (pauseConsequences in failure-policy.mjs) and returns
@@ -582,9 +534,7 @@ export async function buildRunReport(pipelineId, opts = {}) {
       if (Array.isArray(results.newFiles)) payload.files.newFiles = results.newFiles.map(pickFile);
       if (Array.isArray(results.changedFiles)) payload.files.changedFiles = results.changedFiles.map(pickFile);
     }
-    // The cached narrative rides `paths` because overview-agent generates it FROM
-    // the diff and routinely names files and identifiers (D7). Never generated here
-    // — a miss is simply absent, and costs nothing.
+    // Why: The narrative is written from the diff and names files: it may only ship when `paths` was chosen.
     if (overview && typeof overview.narrative === 'string' && overview.narrative.trim()) {
       payload.narrative = overview.narrative.trim();
     }
@@ -649,13 +599,7 @@ const TRUNCATION_NOTICE =
 // exactness. Only the genuinely broken code unit is replaced.
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 
-/**
- * encodeURIComponent that CANNOT throw. The truncator slices `body` at an arbitrary
- * index, which can cut a surrogate pair in half, and encodeURIComponent raises
- * `URIError: URI malformed` on a lone surrogate — one emoji in the reporter's free
- * text (or in a `paths`-opted narrative) would otherwise 500 the route. Both the
- * length probe and the final encode go through here, so the two always agree.
- */
+// Why: The cut can split an emoji, and encodeURIComponent throws on half of one: the route would fail.
 function enc(text) {
   const s = String(text);
   try {
@@ -834,11 +778,7 @@ export function renderIssueBodyFull(payload) {
   return [...head, ...pasteTail(payload)].join('\n');
 }
 
-/**
- * `https://github.com/OWNER/REPO/issues` -> `OWNER/REPO`, for `gh --repo`.
- * Empty for anything that is not a github.com URL: `gh` addresses nothing else, and
- * a wrong slug would file the report in a stranger's repo.
- */
+// Why: `gh` files on github.com: a slug taken from another host could name a stranger's repository.
 export function repoSlugFromBugsUrl(bugsUrl) {
   const m = /^https?:\/\/(?:www\.)?github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?(?:\/(?:issues|pulls)?\/?)?$/
     .exec(String(bugsUrl || '').trim());

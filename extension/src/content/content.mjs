@@ -13,6 +13,7 @@ import { cssSelector, elementUnder, htmlSnippet } from '../../../src/shared/elem
 import SHADOW_CSS from 'worca:shadow-css';   // tools/build-extension.mjs inlines the generated shadow CSS
 
 (() => {
+  // Why: An element with id browser becomes globalThis.browser: a page with one would crash this script.
   const api = globalThis.browser?.runtime?.id ? globalThis.browser : globalThis.chrome;   // v8: as ext-api.mjs
   if (globalThis.__worcaContent) { globalThis.__worcaContent.hello(); return; }
   const port = api.runtime.connect({ name: 'worca-content' });
@@ -48,6 +49,7 @@ import SHADOW_CSS from 'worca:shadow-css';   // tools/build-extension.mjs inline
     const mount = (tag) => {
       const h = document.createElement(tag);
       h.setAttribute('data-worca-pinpoint', '');
+      // Why: An open root in production would let the page's own scripts read the answers shown in Pinpoint.
       return { h, r: h.attachShadow({ mode: TEST_BUILD ? 'open' : 'closed' }) };
     };
     let made;
@@ -86,6 +88,7 @@ import SHADOW_CSS from 'worca:shadow-css';   // tools/build-extension.mjs inline
     if (cancelCapture) return;   // one overlay at a time
     pp?.close();
     // capture-state tells the sidebar an overlay is up, so Esc pressed there (where focus usually is) can cancel it.
+    // Why: postMessage throws after a disconnect: deactivate() would stop here and leave Pinpoint on the page.
     const ended = () => { cancelCapture = null; try { port.postMessage({ type: 'capture-state', on: false }); } catch { /* disconnected (deactivate) */ } };
     cancelCapture = mountCapture({
       doc: document, win: window, css: SHADOW_CSS, open: TEST_BUILD,

@@ -86,8 +86,7 @@ async function ensureMeta(projectDir, _root, { projectKey, plain = false } = {})
   if (existing) return existing;                       // firstSeenAt preserved
   // P1 (v8): a non-git run's folder is its own root — never an enclosing repo's (a parent git-inited after registration)
   const canonical = plain ? (() => { const d = resolve(projectDir); try { return realpathSync(d); } catch { return d; } })() : canonicalProjectRoot(projectDir);
-  // Workflow tests 3a (D52): Worca's copy of a project is never written as the project's meta. The first write wins
-  // (firstSeenAt), so a project that never ran would otherwise keep the copy as its path for good.
+  // Why: The first write stays for good: Worca's test copy would be recorded as the project's folder.
   if (!plain && testCopyKeyOf(canonical)) return { key, path: canonical, name: basename(canonical), firstSeenAt: new Date().toISOString() };
   let name = basename(canonical) || 'project';
   try {
@@ -349,6 +348,7 @@ export async function createPipeline(projectDir, opts = {}) {
   const dirName = `${today()}-${slug}-${id}`;
   const dir = join(paths.pipelines, dirName);
   await mkdir(dir, { recursive: true });
+  // Why: Before anything is written: without it other people's agents could write this run's verdicts.
   claimRunDir(dir);   // G19: verdicts and outputs writable by this run's owner's agent only
 
   // Seed the prompt. If a markdown file was provided, copy it verbatim;
@@ -384,6 +384,8 @@ export async function createPipeline(projectDir, opts = {}) {
         for (const f of claimRunExtras(extrasDir)) console.warn(`[artifacts] extras/${f.name} not shared with the agent: ${shareFailureReason(f.error)}`);
       } catch (err) { console.warn(`[artifacts] extras folder not shared with the agent: ${shareFailureReason(err)}`); }
     };
+    // Why: Twice: first the empty folder, so that an agent cannot write into it while Worca
+    // fills it; at the end the files, or the agent cannot read them.
     share();
     // Names: the plan's files (beside its copy, as stageRunPlan writes them) keep theirs; every other extra gets a name
     // of its own, so two sources with one name each reach extras/ and none replaces another.
@@ -463,10 +465,7 @@ export async function createPipeline(projectDir, opts = {}) {
     await writeFileAtomic(join(dir, 'workspace-description.md'), frozenDescription);
   }
 
-  // Persist the run state by INSERTing the pipelines row (writeState, Task 3.3) —
-  // no more state.json on disk. writeState also seeds the dir->id cache
-  // (rememberDir) so appendAudit resolves this run without any call-site change
-  // (A4). recordArtifact runs AFTER the row exists (FK -> pipelines).
+  // Why: The row must be there first: recordArtifact hides the database error, and the files are never listed.
   await writeState(dir, state, { prWatchRunId, runSetup, prAuto, isTest, rerunOf, planRef, extrasNames: [...new Set(copiedExtras.map((rel) => basename(rel)))] });
   // Run tags (#718): written once, after the row exists (FK) and after writeState's tx has
   // committed (tx cannot nest). writeState updates never touch them.

@@ -89,6 +89,7 @@ const WATCHDOG_TEXT = {
   SESSION_HOST_STRAY_TOOL: 'the main agent called a tool itself',
 };
 const fin = (v) => typeof v === 'number' && Number.isFinite(v);
+// Why: A listener or port that throws would fail a finished step, lose cost records or block the queue.
 const emitTo = (onEvent, e) => { try { if (typeof onEvent === 'function') onEvent(e); } catch { /* a listener never breaks the turn */ } };
 const decisionOf = (decisions, sid) => (decisions instanceof Map ? decisions.get(sid) : decisions?.[sid]) || null;
 const ZERO_TOKENS = () => ({ in: 0, out: 0, cr: 0, cw: 0 });
@@ -220,8 +221,7 @@ export class SessionHost {
     this.lastContextTokens = sameEpoch && fin(S.lastContextTokens) ? S.lastContextTokens : 0;
     // This run checks what it books from here: its epoch bookings start at 0, so the epoch opens at the restored figure.
     this.epochOpeningUsd = this.lastCumulativeUsd;
-    // The snapshot is taken when an execution completes, so after a crash its held cut can be older than the trace: a part
-    // the trace already carried or booked (a cost record for its turn) is not held again (C9).
+    // Why: After a crash the snapshot may hold a cut the trace already booked: held again, it is paid twice.
     const held = S.openCut && typeof S.openCut === 'object' ? (Array.isArray(S.openCut.parts) ? S.openCut.parts : [S.openCut]) : [];
     const open = held.filter((p) => p && typeof p === 'object' && !costed.has(p.turnId));
     if (open.length === held.length) this.openCut = held.length ? structuredClone(S.openCut) : null;
@@ -288,9 +288,7 @@ export class SessionHost {
     try { this.port.stampRow?.(executionId, ref); } catch { /* the row ref is best-effort, like _persist */ }
   }
 
-  /** Task 47 (C28, the crash seam): this session's snapshot for the run's resume point, handed over with every booking. The
-   *  harness persists the rows a booking changes at once and the trace appends later, so a snapshot taken only when an
-   *  execution completes would, after a crash, still hold a cut the rows already carried or booked. */
+  // Why: Call this before the row is saved: a crash after a late snapshot books a carried cut twice.
   _saveSnapshot() {
     try { this.port.saveSnapshot?.(this.sid, this.snapshot()); } catch { /* best-effort, like _persist */ }
   }
@@ -314,8 +312,7 @@ export class SessionHost {
     if (this.closed) return Promise.reject(this._refusal());
     if (this.mode === 'separate') return this._plain(o, m);                  // C30: degraded, as ungrouped
     return new Promise((resolve, reject) => {
-      // `inCaller`: the caller's async context (the executor's spawn-pid watch, agent-tree.mjs; the billing owner). A queued
-      // turn starts from the previous turn's settle, whose context is the previous member's, so it re-enters its own.
+      // Why: Run in the caller's own async context, or the spawn is watched as the previous member's process.
       const entry = { opts: o, member: m, enqueuedAt: Date.now(), resolve, reject, onAbort: null, waited: false, inCaller: AsyncLocalStorage.snapshot() };
       if (o.signal) {
         // A waiter whose signal fires leaves the queue at once: no record, no turn, no attempt, and its executor returns,
@@ -675,8 +672,7 @@ export class SessionHost {
     // C30: the watchdog streak counts this turn before the snapshot is taken, so a crash after it degrades on time.
     if (outcome === 'watchdog') this.consecutiveWatchdog += 1;
     else if (outcome === 'accept' || outcome === 'member-error') this.consecutiveWatchdog = 0;
-    // C7: the full ref replaces the bind-time one. The snapshot goes first, so the persist after this turn's booking writes it
-    // with the rows (Task 47: the trace's appends lag both; a crash then never holds again a cut the rows already carried).
+    // Why: stampRow persists the run: with the old snapshot, a crash would book a carried cut a second time.
     this._saveSnapshot();
     this._stamp(executionId, { sid: this.sid, hostEpoch: this.hostEpoch, hostSessionId: this.hostSessionId, turnId, dispatchId, attempt,
       memberAgentId: boundId, memberTranscriptId: done?.agentId ?? null, costSource: booking?.costSource ?? null });

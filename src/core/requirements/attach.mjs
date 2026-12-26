@@ -61,7 +61,7 @@ function currentMarkdown(feature) {
   return lines.join('\n');
 }
 
-/** One call's target lookup: each scope's readiness target is read once per call, never across calls. */
+// Why: A cache kept between calls would call a feature Ready after its project folder is gone.
 const targetCache = () => {
   const targets = new Map();
   return (f) => {

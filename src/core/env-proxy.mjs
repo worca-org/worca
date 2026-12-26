@@ -121,7 +121,7 @@ export function useEnvProxy({ env = process.env, api, undici } = {}) {
     lib.setGlobalDispatcher(agent);
     return { status: 'on', restore: () => { lib.setGlobalDispatcher(before); agent.close().catch(() => {}); } };
   } catch (err) {
-    // Node's message for a bad URL is the URL itself, and proxy URLs often carry user:password.
+    // Why: Node's message for a bad URL is the whole URL, which can hold the proxy password.
     const error = err && (err.code === 'ERR_PROXY_INVALID_CONFIG' || err.code === 'ERR_INVALID_URL' || err instanceof TypeError)
       ? 'HTTP_PROXY / HTTPS_PROXY is not a valid proxy URL'
       : (err && err.message) || String(err);
@@ -152,9 +152,7 @@ export function proxyNotice(result) {
 /** The proxy URL variables. A login in any of them is a password a child must never get. */
 export const PROXY_URL_NAMES = Object.freeze(['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy']);
 
-/** URL credentials always need an '@' (user:password@, token@, the scheme-less
- *  user:password@host form) and a host never has one, so any '@' counts, even
- *  in a value that is not a valid URL. */
+// Why: Do not parse here: new URL() finds no login in user:password@host, and a plugin would get it.
 export function proxyUrlHasLogin(env = process.env) {
   return PROXY_URL_NAMES.some((k) => String(env[k] || '').includes('@'));
 }

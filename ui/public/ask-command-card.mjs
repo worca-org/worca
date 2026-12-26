@@ -83,7 +83,7 @@ export function commandTokens(cmd) {
   return out;
 }
 
-/** The tokens as DOM: text nodes and `span.ask-cmd-tk-*`, always via textContent (never HTML). */
+// Why: Set as HTML, a command with <img onerror> in quotes would run code in the page.
 export function commandSpans(doc, cmd) {
   return commandTokens(cmd).map((k) => (k.t === 'text' ? doc.createTextNode(k.s) : h(doc, 'span', `ask-cmd-tk-${k.t}`, k.s)));
 }

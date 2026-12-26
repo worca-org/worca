@@ -98,6 +98,7 @@ export function createPrEligible({ deps }) {
   // already has an OPEN or MERGED PR.
   function histCanShip(p) {
     if (!p) return false;
+    // Why: An unknown member PR counts as none: the dialog would tick that repo and could open a second PR.
     if (p.target === 'workspace' && hasWsMembers(p)) return !wsPrPending(p) && histPrEligible(p);
     const live = p.pr && typeof p.pr === 'object' ? String(p.pr.state || '').toUpperCase() : '';
     return live !== 'OPEN' && live !== 'MERGED' && histPrEligible(p);
@@ -118,6 +119,7 @@ export function createPrEligible({ deps }) {
     // record.push (refs only, rowToHistoryEntry): a source already on its remote reads "Pushed to <remote>" after a
     // reload too; a diverged one cannot be pushed (never forced); a new local commit offers Push again.
     paintPushBtn(btn, record, record.push || null);
+    // Why: Each repaint binds again: with addEventListener one click would push once per repaint.
     btn.onclick = () => pushSourceFlow(btn, record);   // property, not addEventListener: paintHdPr re-runs
     return true;
   }

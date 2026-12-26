@@ -98,6 +98,7 @@ function whyBlock(doc, it, versionLabel, v, actions, patches) {
     proof.append(el(doc, 'b', '', 'Proof from the result: '), doc.createTextNode(`"${it.proof}" `), el(doc, 'span', 'hint', '· found in the result'));
   }
   const trustText = trustSentence(it.trust);
+  // Why: An answer can bring the first trust text: without this element it throws, and the buttons stay off.
   const trust = el(doc, 'p', 'hint wft-crit-trust', trustText);   // answers can fill it in later, so the element stays
   const txt = el(doc, 'div', 'wft-crit-txt');
   txt.append(words, proof);

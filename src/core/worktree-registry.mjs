@@ -1,15 +1,5 @@
-// src/core/worktree-registry.mjs
-// The worktrees git has registered for a repository, and dropping the entry of one whose folder is gone.
-//
-// Git is asked only to list them. Its own clean-up takes a path (`worktree remove --force <path>`) and empties whatever
-// stands there by then: an agent, or a process of its that outlived the run, can put a link to another folder at a
-// checkout's path the moment the checkout is gone. So only the entry goes, `<git common dir>/worktrees/<id>`, through the
-// open folder it stands in, and no checkout path is ever acted on here.
-//
-// Never `git worktree prune` either: it drops every worktree of the repository whose folder cannot be seen right now, a
-// person's own on a disk that is not mounted too. The entry is what makes their folder work again later, and all that keeps
-// git from deleting the branch it holds, with the commits on it. Where the entry of a checkout that a person worked in goes
-// all the same, its branch is noted first (runs/freed-branches.mjs), so that Archive does not delete it.
+// Why: Never git worktree prune or remove --force: prune drops a person's worktrees on a disk
+// that is away, remove empties whatever a link at the path leads to.
 
 import { existsSync, realpath as nodeRealpath } from 'node:fs';
 import { lstat, readdir, realpath, stat } from 'node:fs/promises';
@@ -27,8 +17,7 @@ import { branchWorktreeRoot } from './terminal/paths.mjs';
 import { isHandedOver, noteFreedBranch } from './runs/freed-branches.mjs';
 import { tryGitEnv } from './workflow-tests/try-guard-env.mjs';
 
-/** Round 4: Worca's git in its workflow-test copy of a project always runs under the try env (the guard; no hook, fsmonitor
- *  or signing program of the copy), whoever calls: a try's teardown, an archive of a try, the boot sweep of a try's run. */
+// Why: Git in the test copy of a project needs the guarded env: an agent can write its config and hooks.
 export const copyEnvOr = (projectDir, gitEnv) => gitEnv || (projectDir && testCopyKeyOf(projectDir) ? tryGitEnv() : null);
 
 const FOLD = process.platform === 'win32';
@@ -52,16 +41,13 @@ export async function gitCommonDir(projectDir, { gitEnv = null } = {}) {
   return out ? realpath(resolve(projectDir, out)).catch(() => null) : null;
 }
 
-/** runGit without the guard, for a call below that runs no program a repository can name: the guard would list the config again
- *  before each one while the config is new, and an archive takes the settings of a pushed branch out of it. The guard's other
- *  look stays: a pipe at a file git opens is refused, for git would wait on it. */
+// Why: Unguarded: only for git calls that run no program a repository's config or hooks can name.
 async function plainGit(dir, args, { gitEnv = null, timeout } = {}) {
   const held = blockedGitFile(dir);
   return held ? { ok: false, stdout: '', stderr: `${held} is not a file`, code: -1 } : runGit(dir, args, { fullEnv: gitEnv, timeout, guard: false });
 }
 
-/** The commit the local branch `branch` is at: '' when there is no such branch, null when git gives no answer. The ref alone is
- *  read, no object, so git starts nothing for it. */
+// Why: null is no answer, not a missing branch: Archive would take the branch for gone.
 export async function branchTip(projectDir, branch, { gitEnv = null, timeout } = {}) {
   const r = await plainGit(projectDir, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { gitEnv, timeout });
   return r.ok ? r.stdout.trim() : r.code === 1 ? '' : null;
@@ -89,8 +75,7 @@ async function registeredWorktrees(projectDir, { gitEnv = null, must = false } =
   if (must) mustAnswer(r, projectDir);
   const out = [];
   for (const line of r.ok ? r.stdout.split(/\r?\n/) : []) {
-    // git prints '/'-separated paths even on Windows; resolve() gives callers the
-    // native form they compare against (createWorktree's own worktreeDir).
+    // Why: Git prints / on Windows too: without resolve() no path here equals the folder it names.
     if (line.startsWith('worktree ')) out.push({ dir: asGitWrites(resolve(line.slice('worktree '.length).trim())), branch: null });
     else if (line.startsWith('branch ') && out.length) out[out.length - 1].branch = shortBranch(line.slice('branch '.length));
   }
@@ -98,9 +83,8 @@ async function registeredWorktrees(projectDir, { gitEnv = null, must = false } =
 }
 const shortBranch = (ref) => ref.trim().replace(/^refs\/heads\//, '');
 
-/** Whether a worktree stands in the folder that git names for one: a program can leave files, and no worktree, where a person
- *  deleted it, and a worktree that lost only its `.git` is not usable before git repairs it. A folder that is there and cannot be looked into counts as one. git names a submodule's own checkout by its git
- *  folder, which has no `.git`, but a `HEAD`. */
+// Why: git lists a submodule's own checkout by its git folder, which has no .git:
+// Worca would tell a person to move that repository away.
 export const holdsWorktree = (dir) => existsSync(dir) && (mayBeThere(join(dir, '.git')) || existsSync(join(dir, 'HEAD')));
 
 /** A holder's folder for a refusal a person reads, with a way out when no worktree can be seen there: nothing here drops its
@@ -120,8 +104,7 @@ export async function worktreePathForBranch(projectDir, branch) {
   return (await registeredWorktrees(projectDir, { must: true })).find((w) => w.branch === branch)?.dir ?? null;
 }
 
-/** `p` as git stores it: spelled its way (asGitWrites), and links resolved as far as the path still exists. A caller may name the folder through one (macOS
- *  /var, a linked Worca home), and its own folder may be gone with some of those above it. The name itself is never followed. */
+// Why: The last name is never resolved: an agent can put a link to a person's folder there.
 async function realAsFar(p, realOf = realpath) {
   const rest = [basename(p)];
   for (let up = dirname(p); ; up = dirname(up)) {
@@ -135,8 +118,7 @@ async function realAsFar(p, realOf = realpath) {
  *  or, like Node's own walk, in the letter case it was typed in. */
 const waysOf = (p) => Promise.all([resolve(p), realAsFar(resolve(p)), realAsFar(resolve(p), promisify(nodeRealpath))]);
 
-/** Whether a file of an entry could not be read, though it may be there: what it says is not known then. An error of our own
- *  readers (a pipe, a file that is too large) has no `syscall`: that one is damaged. */
+// Why: An unread file says nothing: taken for empty, a branch somebody still needs would be deleted.
 const unread = (err) => !!err?.syscall && !notThere(err);
 
 /** The folder the entry `id` says its worktree is in, or null: half made, or damaged, so not known to be anyone's. Throws when
@@ -145,18 +127,17 @@ async function entryDir(folder, id) {
   const admin = await folder.child(id);
   if (!admin) return null;
   try {
-    // The path of the worktree's `.git` file; from the entry itself in a repository with relative worktree paths.
+    // Why: With relative worktree paths git writes this one as seen from the entry's own folder.
     const text = (await readRegularText(admin.at('gitdir'), ENTRY_FILE)).replace(/\r?\n$/, '');
     return text && basename(text) === '.git' ? asGitWrites(dirname(resolve(admin.path, text))) : null;
   } catch (err) { if (unread(err)) throw err; return null; } finally { await admin.close(); }
 }
 
-/** Whether the worktree of the entry `e` is in one of the real folders `roots`: as git has its path, or as that path stands on
- *  the disk. An agent can type it in other letter case, and git writes that down, with the links resolved. A link that is on the
- *  way now is never followed: behind it is not where the worktree was made, which may be a person's folder. */
+// Why: A link on the way now is not followed: behind it may be a person's folder.
 function standsIn(roots, e) {
   const holds = (dir, fold = FOLD) => roots.some((r) => pathInside(r, asGitWrites(dir), { strict: true, fold }));
   if (holds(e.dir)) return true;
+  // Why: Look up only these on the disk: a person's worktree can be on one that never answers.
   const there = holds(e.dir, true) ? respelledOnDisk(e.dir) : null;   // no other one is looked at: a person's can be on a disk that does not answer
   return !!there && holds(there);
 }
@@ -175,9 +156,9 @@ async function withEntries(projectDir, gitEnv, fn) {
   try { folder = await openFolder(common, ['worktrees']); } catch { return false; }
   if (!folder) return missing(join(common, 'worktrees'));
   let all = true;
-  // Read once more first: git gives a freed name to the next worktree it makes.
+  // Why: Read again: git gives a freed entry name to the next worktree it makes.
   const drop = async (e) => { if (await entryDir(folder, e.id) === e.dir) await removeTreeEntry(folder, e.id).catch(() => {}); };
-  // A person may have moved it, with commits that only its branch has: an entry whose branch cannot be noted stays.
+  // Why: Commits made there may be only on its branch: an entry whose branch cannot be noted stays.
   const letGo = async (e, { theirs = false } = {}) => {
     if (theirs || isHandedOver(e.dir)) {
       const at = (await registeredWorktrees(projectDir, { gitEnv })).find((w) => same(w.dir, e.dir));
@@ -198,21 +179,15 @@ async function withEntries(projectDir, gitEnv, fn) {
   return all;
 }
 
-/** Only a plain "not there" counts: a disk that errors is not an empty one. */
+// Why: Only these two codes mean gone: a disk that errors would cost a person their worktree's entry.
 const missing = (p) => lstat(p).then(() => false, (err) => err?.code === 'ENOENT' || err?.code === 'ENOTDIR');
 /** Whether the worktree is no longer in `dir`, a folder of Worca's own: no `.git` stands there. `removed`: Worca just removed
  *  it, so a link that stands there now is not it, whatever it leads to. */
 export const isGone = async (dir, { removed = false } = {}) => await missing(join(dir, '.git'))
   || (removed && await lstat(dir).then((st) => st.isSymbolicLink(), () => false));
 
-/** Whether a worktree that a person had made at `dir` was deleted by hand: nothing is there, and the folder it stood in is
- *  there with something else in it. That folder missing too, or with nothing but hidden files (macOS leaves some), can be where
- *  a disk goes that is not connected; so can one that has only other disks in it, or a link (macOS keeps one to the start disk
- *  in /Volumes). In the project's own checkout `top` people keep worktrees, not disks: a folder there may be missing or empty,
- *  and all of them up to `top` are looked through. On another disk than the repository a folder says nothing: a box that shows
- *  Worca one project makes the folders above it, and another disk can be connected at the place of the first. Nor does one behind
- *  a link: git wrote the path of the worktree down with its links resolved, so the link came later and leads to another folder.
- *  And a worktree that was only renamed, or a folder above it, or that was moved up there, still names `entry`, its git folder. */
+// Why: In doubt the answer is no: a disk that is not connected, a link or a moved worktree looks just
+// like a deleted one, and without its entry a person's branch can be deleted.
 async function deletedByHand(dir, entry, top) {
   if (!(await missing(dir)) || !respelledOnDisk(dir)) return false;
   try {
@@ -220,7 +195,7 @@ async function deletedByHand(dir, entry, top) {
     const { dev } = await stat(own);
     const isIt = (at) => readRegularText(join(at, '.git'), { ...ENTRY_FILE, follow: true }).then((text) => {
       const p = gitPointerIn(text);
-      // A relative one leads nowhere once its worktree stands higher or deeper than before: its end still names the entry.
+      // Why: A relative pointer breaks once the worktree stands higher or deeper; its end still names the entry.
       return (!isAbsolute(p) && basename(dirname(p)) === 'worktrees' && basename(p) === basename(own)) || same(realFrom(at, p), own);
     }).catch(() => false);   // none there, or its git folder is gone
     let others = false;
@@ -243,13 +218,10 @@ async function deletedByHand(dir, entry, top) {
   } catch { return false; }
 }
 
-/** What only the entry of a worktree has: what a person is in the middle of there, the message of a merge, a cherry-pick or a
- *  revert that is not committed yet, and the repositories of its submodules, with every commit made in them. */
+// Why: Only the entry holds these: a paused rebase, a merge message, the commits made in submodules.
 const ONLY_THERE = ['rebase-merge', 'rebase-apply', 'sequencer', 'MERGE_MSG', 'BISECT_LOG', 'modules'];
 
-/** Worca's own folders that hold the checkouts of runs and of branch terminals: the real paths of those that can be listed
- *  now. `away`: one is there and cannot be listed (a link to a disk that is not mounted, a disk that errors), so a checkout
- *  that is not seen may only be out of reach. */
+// Why: away: a disk that is not mounted hides checkouts, so one that is not seen may still be there.
 async function ownFolders(projectDir) {
   const real = [];
   let away = false;
@@ -277,8 +249,7 @@ async function pausedBranches(admin) {
   } finally { await admin.close(); }
 }
 
-/** The folder of the worktree that git keeps `branch` for: it has it checked out, or goes back to it after a rebase or a
- *  bisect. null when none does. Throws when git gives no answer. */
+// Why: During a rebase or bisect git lists a worktree as detached, yet it goes back to its branch.
 export async function branchHolder(projectDir, branch, { gitEnv = null } = {}) {
   gitEnv = copyEnvOr(projectDir, gitEnv);
   const all = await registeredWorktrees(projectDir, { gitEnv });   // the repository's own folder comes first
@@ -342,11 +313,7 @@ export async function forgetGoneWorktrees(projectDir, { dir = null, branch = nul
   });
 }
 
-/**
- * Drops the registration of the worktree Worca was making at `dir` when something else took its place. Not the one that what
- * stands there now has as its own, and only while it has no index: git had put no files in it yet. It stays when what stands
- * there cannot be looked at.
- */
+// Why: An entry with an index had files put in it: only one without is the half-made checkout.
 export async function forgetHalfMade(projectDir, dir, { gitEnv = null } = {}) {
   const at = await waysOf(dir);
   let stands;
@@ -387,6 +354,7 @@ export async function removingWorktreesIn(root, projectDirs, remove, { gitEnv = 
     await withEntries(projectDir, env, async ({ entries, drop }) => {
       for (const e of entries.filter((x) => standsIn([real], x))) {
         if (!(await isGone(e.dir))) stood.set(e.id, e.dir);
+        // Why: A checkout that a person moved looks gone too: its entry is what makes it work again.
         else if (!away && !isHandedOver(e.dir)) await drop(e);
       }
     });

@@ -136,7 +136,7 @@ function sandboxRepo(projectPath) {
 /** The fixed home and sandbox for one launch: wiped, then a template copy (crawl, D2) or a fresh empty repo. */
 export function prepareRoot({ fixed, template }) {
   const home = join(fixed, 'home'); const projectPath = join(fixed, 'sandbox');
-  // retries: a server stopped a moment ago can still be finishing its last writes in home (ENOTEMPTY on the wipe)
+  // Why: A server that was just stopped can leave late writes in home: one try would fail with ENOTEMPTY.
   for (const d of [home, projectPath]) rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   if (template) { cpSync(join(template, 'home'), home, { recursive: true }); cpSync(join(template, 'sandbox'), projectPath, { recursive: true }); }
   else { mkdirSync(home, { recursive: true }); sandboxRepo(projectPath); }

@@ -44,10 +44,7 @@ export function normalizeMarketplaceUrl(input) {
 // stable even when addMarketplace has already normalized before calling.
 export function marketplaceId(url) { return repoSlug(normalizeMarketplaceUrl(url) ?? String(url)); }
 
-/** A readable name for a marketplace whose manifest gives none (G6): owner/repo on GitHub; the last two path
- *  segments of another git URL (query, fragment, a trailing `.git` and an Azure `_git` segment dropped), its host
- *  when it has no path; else the local folder's name (a `file://` URL is a local path). Never a URL credential or
- *  port; '' for none. Pure; `/` and `\` both separate (Mac, Linux, Windows). */
+// Why: A password may hold a raw @: only the last one ends the login, or its tail shows in the name.
 export function marketplaceDisplayName(url) {
   const s = typeof url === 'string' ? url.trim() : '';   // a hand-edited non-string url reads as none, never a throw
   if (!s) return '';
@@ -57,6 +54,7 @@ export function marketplaceDisplayName(url) {
   const scp = scheme ? null : /^[A-Za-z0-9._-]+@([A-Za-z0-9._-]+):(?!\/)/.exec(s);
   if (scp || (scheme && scheme[1].toLowerCase() !== 'file')) {
     let rest = s.slice((scheme || scp)[0].length);
+    // Why: Cut at ? or # first, a password holding one would show half of itself as the marketplace name.
     let host = scheme ? scheme[2].replace(/^[\s\S]*@/, '') : scp[1];   // userinfo goes first: a raw # or ? in a password stays hidden
     const q = host.search(/[?#]/);
     if (q >= 0) { host = host.slice(0, q); rest = ''; }   // a query or fragment right after the host: there is no path
@@ -82,6 +80,7 @@ const HOLDS = { holds: (v) => isObj(v.marketplaces ?? {}) };
 export function readMarketplaces({ toChange = false } = {}) {
   const v = toChange ? readJsonToChange(marketplacesFile(), HOLDS) : readJsonFileSync(marketplacesFile(), {}, { accept: 'record' });
   return {
+    // Why: Keys that a newer Worca wrote must stay, or the next add drops them from the file.
     ...v, // unknown keys survive read-modify-write; normalized fields below win
     seededBuiltin: v.seededBuiltin === true,
     marketplaces: isObj(v.marketplaces) ? Object.assign(Object.create(null), v.marketplaces) : Object.create(null),
@@ -116,6 +115,7 @@ const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export function safeErrorText(text) {
   let s = redactUserinfo(String(text ?? '').split('\n')[0].trim());
   const root = pluginsRoot();
+  // Why: Git on Windows prints this folder with / too, and a .cache folder name spells the URL's password.
   for (const r of new Set([root, root.replace(/\\/g, '/')])) s = s.replace(new RegExp(`${reEsc(r)}[^\\s'"]*`, 'g'), '<worca cache>');
   return s.length > 300 ? `${s.slice(0, 299)}…` : s;
 }

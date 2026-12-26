@@ -1,23 +1,6 @@
 #!/usr/bin/env node
-// tools/ask-capture-fixtures.mjs
-// Capture REAL claude stream-json fixtures for the Ask Worca reducer tests
-// (ask-worca-design.md §12): seven scenarios through the exact sandbox recipe,
-// SANITISED (home paths, uuids, message/tool/agent ids, timestamps, secrets) and
-// written to test/fixtures/ask/<name>.jsonl + <name>.meta.json. Re-running
-// replaces the set. Spends money (haiku, < $0.30) and needs `claude` 2.1.239.
-// Design P2 probes (recipe 'design': R1 long Write chunking, R17 overwrite, R18
-// edit splitting) run only by name with --only, and default to test/fixtures/design.
-//
-//   node --disable-warning=ExperimentalWarning tools/ask-capture-fixtures.mjs [--only <name>] [--model <id>] [--out <dir>]
-//
-// HARD GATE: this is the only code in the repo that spawns the real claude CLI,
-// so it refuses to run unless WORCA_ALLOW_LIVE_CLAUDE=1 is set by hand. Nothing
-// in `npm test`, the smoke scripts, the hooks or CI sets it — a stray
-// `npm run ask:fixtures` fails before a single process is spawned.
-//
-// Capture-time assertions make this an automated slice of the manual gate: the
-// recipe (no plugins/skills/hooks, worca connected, Task + mcp__worca__* only),
-// the FOREGROUND sub-agent shape (probe F1/F3) and the exit-1 limit shapes (F5).
+// Usage: WORCA_ALLOW_LIVE_CLAUDE=1 npm run ask:fixtures -- [--only <name>] [--model
+// <id>] [--out <dir>]; calls the real model and costs money
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';

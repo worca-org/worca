@@ -12,8 +12,7 @@ const require = createRequire(import.meta.url);
 const JS = 'text/javascript';
 const DAY = 'public, max-age=86400';
 
-/** What `how` makes of the package address `spec`, or null with one warning: `what` says which part of the app goes
- *  without. Each package is on its own, so a missing one takes only its own routes away. */
+// Why: If this threw, one missing package would stop the whole server from starting.
 function resolveAsset(spec, how, what, warn = (msg) => console.warn(msg)) {
   try {
     return how(spec);
@@ -121,6 +120,7 @@ export const sendVendorFile = ({ file, dir, allows, type, cache, csp }) => (req,
   res.set('X-Content-Type-Options', 'nosniff');
   if (csp) res.set('Content-Security-Policy', csp);
   if (cache) res.set('Cache-Control', cache);
+  // Why: Without root, Express 5 answers 404 for every file of an install below a dot folder.
   res.sendFile(path.basename(at), { root: path.dirname(at) }, (err) => {   // root: Express 5 404s a dot folder anywhere in an absolute path (~/.nvm); Express 4 checked the name only
     if (!err) return;
     if (res.headersSent) return next(err);

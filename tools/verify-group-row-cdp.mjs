@@ -1,11 +1,5 @@
 #!/usr/bin/env node
-// tools/verify-group-row-cdp.mjs — proves in Chrome that the Runs list draws a group's row (its status ring, its chain mark,
-// its second line and its runs on one connector) to the pixel at 1440, 1136 and 390 px, in light and dark.
-// Every state of test/fixtures/group-row-states.mjs is built here through the real groupRow and drawn in the page with the
-// app's own renderRunsList and stylesheet, closed and, for the working one, open. The marks' sizes and centres, the gaps
-// between them, the type of the two lines and the connector's lines are read; nothing may stick out of the column.
-// Run: npm run verify:group-row [-- --out DIR]   (env: VERIFY_PORT, CHROME_BIN, CHROME_NO_SANDBOX)
-//   --out DIR  where the PNGs and group-row-measure.json go (default: a new temp folder); the path is printed.
+// Usage: npm run verify:group-row [-- --out DIR] (env: VERIFY_PORT, CHROME_BIN, CHROME_NO_SANDBOX)
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';

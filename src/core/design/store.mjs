@@ -37,7 +37,7 @@ export const BRIEF_MAX = 4000;
 export const JOB_MAX = 24;
 
 const iso = () => new Date().toISOString();
-/** Folders on Windows can be held briefly by Defender, so every delete retries. */
+// Why: On Windows a virus scanner can hold a file for a moment, so a delete without retries fails.
 const RM_OPTS = Object.freeze({ recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 /** Placeholders for `status IN (…)`, bound with `...OPEN_BUILD_STATUSES`. */
 const OPEN_IN = OPEN_BUILD_STATUSES.map(() => '?').join(', ');
@@ -66,6 +66,7 @@ const MODEL_ID_MAX = 200;
 function readModels(text) {
   if (typeof text !== 'string' || !text) return {};
   let v;
+  // Why: Without the catch one unreadable row would make every list of designs fail.
   try { v = JSON.parse(text); } catch { return {}; }
   if (!isObj(v)) return {};
   const out = {};

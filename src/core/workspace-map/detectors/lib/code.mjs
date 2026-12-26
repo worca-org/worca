@@ -311,6 +311,7 @@ export function baseBindings(code) {
   const drop = (name, local = false) => { map.delete(name); clash.add(name); if (!local) { members.delete(name); membersClash.add(name); } };
   // a prefix longer than any one right-hand side is built only by chaining (`A = A + '/x'` 10 000 times, `A2 = A1 + '/x'` …):
   // dropped, so every derivation costs O(rhs), never O(file) — the chain was quadratic (7 s per MiB)
+  // Why: Each name built on the last one keeps its whole prefix: with no limit, one file fills a gigabyte.
   const tooLong = (v) => (v.prefix || '').length > 500;
   // a bare name that is also a parameter somewhere in the file (`makeClient(baseUrl)` beside a module `baseUrl`) is
   // ambiguous: that function reads its argument, never the other binding — so every bare use is a dynamic url, a
@@ -445,6 +446,7 @@ function urlOfRaw(arg, bindings, lang = null) {
     const v = arg.value.trim();
     // M2: the authority ends where authorityEnd says: a URL password may hold '?' or '#' (`http://svc:pa?ss@host/x`).
     const abs0 = /^(https?):\/\/(\S+)$/.exec(v);
+    // Why: A URL password may hold a raw '/', '?' or '#': cut at the first one, its head is stored as the target host.
     let cut = abs0 ? authorityEnd(abs0[2]) : -1;
     // …and a "host" holding a ':' no port follows is a password's head (`svc:ab#cd#ef@billing/x`: authorityEnd stopped at
     // its first '#'): the authority runs past the last '@' before the path, as authOf reads a base URL

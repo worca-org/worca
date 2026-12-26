@@ -82,6 +82,7 @@ app.post('/api/ask/proxy', async (req, res) => {
   if (!ctx.askProxyBridges.has(String(req.headers['x-worca-ask-proxy'] || ''))) return res.status(403).json({ error: 'proxy: unknown or finished turn' });
   if (ctx.agentMayBeCaller(req)) return res.status(403).json({ error: PROXY_AGENT_TEXT, code: 'PROXY_AGENT_BLOCKED' });
   const op = req.body && req.body.op;
+  // Why: Next to the egress sidecar this is a Promise: without await the chat is told an empty status.
   if (op === 'status') return res.json({ result: await ctx.proxyHost.chatStatus() });   // a Promise next to the egress sidecar
   if (op === 'test') {
     // proxyHost.test() releases its lock in `finally`; a throw from checkUpstream still needs a JSON reply here
@@ -254,7 +255,7 @@ app.post('/api/ask/mcp-preview', async (req, res) => {
     const tid = ctx.askIdParam(res, body.threadId, 'thread');
     if (!tid) return;
     thread = askGetThread(tid);
-    // Someone else's thread is a 404, like every /api/ask/threads/:id route on a shared deployment.
+    // Why: No thread guard covers this path: without this check a person reads another person's chat.
     if (!thread || !ctx.askThreadVisible(thread, req)) return res.status(404).json({ error: 'thread not found' });
   }
   const mo = body.mcpOff === undefined ? { ok: true, value: thread ? thread.mcpOff : null } : validateMcpOff(body.mcpOff);

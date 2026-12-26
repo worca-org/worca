@@ -20,6 +20,7 @@ process.env.WORCA_RECOVERY_BACKOFF_MS = '0'; // no real waiting in tests
 // defaultMaxParallel() reads WORCA_MAX_PARALLEL FIRST (graph/dataflow.mjs), and at
 // an ambient 1 n_side may take the only slot, End never fires and the run hangs.
 // Same pin as test/orchestrator-recovery-release.test.mjs:34-38.
+// Why: With WORCA_MAX_PARALLEL=1 in the shell the graph branches run one by one, and a test here fails.
 process.env.WORCA_MAX_PARALLEL = '4';
 
 function gitDir() {
@@ -43,11 +44,7 @@ function authOnceProducer() {
   };
 }
 
-// Auto-answer clarify with the first option; route recovery to a fixed decision.
-// IMPORTANT: defer every answer onto a microtask — _ask emits `question` BEFORE
-// it parks pendingQuestion (orchestrator.mjs:1590 vs :1607) and answer() drops
-// answers with no pending question (:248), so a synchronous answer would hang the
-// run. queueMicrotask matches the established pattern in orchestrator-pause.test.
+// Why: An answer given inside the question event is dropped, and the run then waits for ever.
 function answerWith(getOrch, recoveryDecision) {
   return ({ id, kind, questions }) => {
     queueMicrotask(() => {

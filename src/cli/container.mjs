@@ -184,6 +184,7 @@ export function composeFileArgs(overlays, { project = false, override = false } 
   const args = ['-f', 'compose.yml'];
   for (const o of overlays) args.push('-f', `compose.${o}.yml`);
   if (override) args.push('-f', OVERRIDE_FILE);
+  // Why: The mount file goes last: an override that binds the same path would undo a secret's mask.
   if (project) args.push('-f', MOUNT_FILE);
   return args;
 }
@@ -346,6 +347,7 @@ export function ensureEgressSecret(dir, { random = () => randomBytes(32).toStrin
   if (readEnvValue(dir, 'WORCA_EGRESS_SECRET')) return false;
   const file = join(dir, '.env');
   appendFileSync(file, `\n# The egress sidecar's shared secret (compose.proxy.yml), written by worca container.\nWORCA_EGRESS_SECRET=${random()}\n`, { mode: 0o600 });
+  // Why: The mode above counts only for a new file: an .env made by hand would stay readable to other users.
   try { chmodSync(file, 0o600); } catch { /* Windows */ }
   return true;
 }
@@ -398,6 +400,7 @@ export async function cmdContainer(argv, { out, c, fail, exec = defaultExec, dir
   // `up --project` (container-mounts.mjs) narrows the PLAIN box to one host folder. The hardened box mounts no host
   // folder at all (its projects are cloned into its volume), so a remembered project never applies to it.
   const plainProject = typeof state.project === 'string' && state.project ? state.project : null;
+  // Why: A project the plain box remembers would start the hardened box under another name, on other volumes.
   let project = box === 'hardened' ? null : plainProject;
   const mountFile = () => !!project && existsSync(join(dir, MOUNT_FILE));
   // Every compose call interpolates the same env (shell before .env), so the proxy and CA
@@ -445,8 +448,7 @@ export async function cmdContainer(argv, { out, c, fail, exec = defaultExec, dir
     composeEnv = Object.fromEntries(Object.entries({ ...hostEnv, ...proxy.set, ...caEnv, ...sideEnv }).filter(([, v]) => v !== undefined));
     if (a.tag) composeEnv.WORCA_TAG = a.tag;
   };
-  // compose.proxy.yml goes last among the overlays: it takes over the egress service compose.egress.yml defines.
-  // The generated project mount (`mount`) goes after it, so its masks land on top of every bind.
+  // Why: compose.egress.yml after compose.proxy.yml would replace the sidecar that logs in to the proxy.
   const ordered = () => { const all = [...new Set([...overlays, ...extra])]; return [...all.filter((o) => o !== 'proxy'), ...(all.includes('proxy') ? ['proxy'] : [])]; };
   // A project-scoped box is its own compose project (boxName: own containers and volumes) and binds only `p`, at the
   // same path (compose.yml builds its bind from both variables), on every verb: `run`, `login` and `shell` start
@@ -491,6 +493,7 @@ export async function cmdContainer(argv, { out, c, fail, exec = defaultExec, dir
   const proxyLoginVerb = (a.verb === 'proxy' && a._[0] === 'login') || (a.verb === 'run' && a.passthrough[0] === 'proxy' && a.passthrough[1] === 'login');
   if (proxyLoginVerb && readState(dir).sidecar !== true) writeState(dir, { ...readState(dir), sidecar: true });
   if (!['down', 'status', 'logs', 'pull'].includes(a.verb)) {
+    // Why: Before init and the setup .env is not written yet: a first up would miss its proxy and its CA.
     prepare();
     if (imageRefusal) { fail(imageRefusal); return 1; }
   }

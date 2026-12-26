@@ -234,11 +234,7 @@ function sameModelId(a, b) {
   return k(a) === k(b);
 }
 
-// The statuses that END a run for this screen — the ONE predicate the
-// header, rdStateCopy, rdAppendLogFrame and paintRdTerminal all share.
-// Deliberately NOT isTerminalStatus, whose set also contains 'interrupted',
-// 'aborted', 'failed', 'complete' and 'completed'; `interrupted` is a resumable
-// park that still offers Pause/Stop. NOT exported on `window.__np` (it is a `const`).
+// Why: isTerminalStatus is also true for an interrupted run, which can resume: do not use it here.
 export const RD_TERMINAL = ENDED;
 
 export function createStepModel({ deps }) {

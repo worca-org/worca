@@ -50,15 +50,14 @@ const PAINT_ATTRS = Object.freeze(['fill', 'stroke']);
 const ANIMATION_TAGS = Object.freeze(['animate', 'animatetransform', 'animatemotion', 'set']);
 const UNSAFE_TAGS = Object.freeze(['script', 'foreignobject', 'iframe', 'embed', 'object', 'audio', 'video']);
 
-// Unambiguous at every position (the bare class excludes the quotes), so neither
-// can backtrack quadratically on hostile input. A tag's name ends at its own end, an attribute's starts at its own start.
+// Why: Keep every lookaround below: without them a long hostile file blocks the server for seconds.
 const TAG_RE = /<\s*(?:(\/)\s*)?([a-zA-Z_][\w.:-]*)(?![\w.:-])((?:[^<>"']|"[^"]*"|'[^']*')*)>/g;
 const ATTR_RE = /(?<![^\s"'<>/=])([^\s"'<>/=]+)\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+)/g;
 const COMMENT_RE = /<!--[\s\S]*?-->/g;
 const PROLOG_RE = /^(?:\s+|﻿|<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE(?:[^>[]|\[[^\]]*\])*>)+/i;
 /** A DOCTYPE with an internal subset (`[`), where entities are declared. */
 const DOCTYPE_SUBSET_RE = /<!DOCTYPE(?:(?!<!DOCTYPE)[^>[])*\[/i;
-/** `re` replaced in `text`, whose every match ends on `end`: nothing past the last `end` can match, so it is not scanned. */
+// Why: A plain replace scans on from every opener that never closes: a big hostile file hangs the page.
 const replaceUpTo = (text, end, re, to) => { const at = text.lastIndexOf(end) + end.length; return at < end.length ? text : text.slice(0, at).replace(re, to) + text.slice(at); };
 const JAVASCRIPT_RE = /j\s*a\s*v\s*a\s*s\s*c\s*r\s*i\s*p\s*t\s*:/i;
 const SAFE_HREF_RE = /^(?:#|data:image\/(?:png|jpeg|svg\+xml)[;,])/i;

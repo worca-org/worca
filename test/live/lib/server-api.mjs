@@ -78,8 +78,7 @@ export const isAskTurnTap = (tp) => tp.args.includes('--disable-slash-commands')
 export const flagOf = (tp, f) => { const i = tp.args.indexOf(f); return i >= 0 ? tp.args[i + 1] : null; };
 export const GPT_RE = /\bgpt-[0-9][\w.-]*/g;
 
-/** Wait until every harness spawn the tap saw has exited (a background helper such as the chat-title
- *  kickoff can outlive the reply; stopping the server under it would cut it off mid-stream). */
+// Why: The chat-title helper can outlive the reply: stopping the server then kills it mid-stream.
 export async function waitSpawnsIdle(t, timeoutMs = 120000) {
   return waitFor(() => t.sb.taps().every((r) => r.endedAt), { timeoutMs, everyMs: 1000 });
 }

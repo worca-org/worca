@@ -71,6 +71,7 @@ export function windowsArgv(text) {
 export function argsFromFile(file) {
   let text = '';
   try { text = readFileSync(file, 'utf8'); } catch { return []; }
+  // Why: A locked temp file must not end the stand-in before the stopped call is recorded.
   try { rmSync(file, { force: true }); } catch { /* the .cmd deletes it too */ }
   const a = text.indexOf('#');
   const b = text.lastIndexOf('#');
@@ -93,6 +94,7 @@ export function answerDeny(d, { json = process.env[TRY_GUARD_JSON_ENV] === '1', 
   if (!json) { block(); return; }
   try {
     out.once?.('error', block);
+    // Why: On Windows a pipe write is asynchronous: exiting before its callback loses the deny, and the command runs.
     out.write(`${JSON.stringify(hookDenyOutput(d))}\n`, (e) => (e ? block() : finish(0)));
   } catch { block(); }
 }
@@ -112,6 +114,7 @@ function startedAsMain() {
   if (!arg) return false;
   if (import.meta.url === pathToFileURL(arg).href) return true;
   const fold = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+  // Why: On Windows only realpathSync.native expands 8.3 short names; a mismatch here lets every command through.
   const real = process.platform === 'win32' ? realpathSync.native : realpathSync;   // round 7: 8.3 short names too
   try { return fold(real(arg)) === fold(real(fileURLToPath(import.meta.url))); } catch { return false; }
 }
@@ -137,9 +140,12 @@ if (isMain) {
       tool = String(payload?.tool_name ?? '');
       if (!SHELL_TOOLS.includes(tool)) process.exit(0);
       command = String(payload?.tool_input?.command ?? '');
+    // Why: Let an unreadable payload through: denying it would block every shell command of a try.
     } catch { process.exit(0); }   // a malformed payload must not brick Bash; the env layers still hold
+    // Why: Claude Code runs the command when its hook crashes (exit 1), so any failure from here on must deny.
     let d;
     try { d = tool === 'PowerShell' ? psToolDecision(command) : guardDecision(command); }
+    // Why: An uncaught error exits 1, which Claude Code lets through, so a failed decision must deny.
     catch { d = { server: 'shell', tool: 'unreadable', argv: [], readOnly: false, label: 'command, which Worca could not read' }; }   // a guard that fails denies
     if (!d) process.exit(0);
     // From here on nothing may end in an allow: a crash (exit 1) is a non-blocking hook error to Claude Code.

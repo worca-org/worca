@@ -120,6 +120,7 @@ test('spawns are staggered', async () => {
     runClaude: (o) => { if (o.cwd.includes('sections')) at.push(performance.now()); return runClaude({ ...o, mock: true }); },
   } });
   await build.run();
+  // Why: Under load each spawn lags differently, so a gap between two spawns flakes: measure from the slot.
   const after = at.map((t) => Math.round(t - first));
   assert.equal(after.length, 3);
   assert.ok(after.every((ms, i) => ms >= i * 100 - 5), `spawns ${after.join(', ')} ms after the first slot, staggerMs 100`);

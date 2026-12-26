@@ -1,13 +1,5 @@
 #!/usr/bin/env node
-// tools/verify-schedule-dialog-cdp.mjs — proves in Chrome that the New schedule dialog is laid out as its mockup boards say,
-// writes the schedule it describes, and works with the keyboard and at 390 px (docs/scheduled-runs.md).
-// One home is seeded with every kind of schedule. The checks run in the light scheme at 720 (boards 6-8: 720x880, 720x1060,
-// 720x860), 1440x900 and 390x844; the dark one is only shot. The shots go to SCHEDULE_DIALOG_SHOTS (default: a new temp
-// folder, printed) and stay, for a person to compare with boards 6-8, which are not in the repository: the proof checks
-// values, not pixels.
-// Run: npm run verify:schedule-dialog [-- --root DIR] [--report-only]
-//   --root DIR     the tree whose server and store are used and whose ui/public is served (default: this repo)
-//   --report-only  print the failed checks but exit 0
+// Usage: npm run verify:schedule-dialog [-- --root DIR] [--report-only], shots in SCHEDULE_DIALOG_SHOTS
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
@@ -35,6 +27,7 @@ const code = path.join(home, 'code');
 const PROJ = {};
 const { base, load } = await startProofServer({ root: ROOT, home,
   env: { WORCA_HOME: path.join(home, 'w'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1' },
+  // Why: Only in seed: under the real HOME git may ask for a signing key and hang, or run personal hooks.
   async seed() {   // once HOME has moved: git then reads no setting of this machine
     for (const name of ['nimbus-crm', 'nimbus-web', 'lumen-docs']) {
       const dir = path.join(code, name);
@@ -175,8 +168,7 @@ async function waitFor(expr, what, ms = 15000) {
 const tryWait = (expr, ms = 15000) => waitFor(expr, '', ms).then(() => true, () => false);
 const settle = () => ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => r(true), 60))))');
 const q = (css) => `document.querySelector(${JSON.stringify(css)})`;
-/** The box of the element `expr` evaluates to, scrolled into view, once five reads in a row agree: a menu or a page that
- *  just opened still moves, and a click at an old place lands beside the element. */
+// Why: A menu that just opened still moves: a click at its first place lands beside it.
 async function boxOf(expr) {
   let last = null; let same = 0;
   for (const end = Date.now() + 5000; Date.now() < end; await sleep(50)) {

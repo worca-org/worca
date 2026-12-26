@@ -120,10 +120,7 @@ function foldUnit(c) {
 }
 const foldCase = (s) => { let out = ''; for (let i = 0; i < s.length; i += 1) out += foldUnit(s[i]); return out; };
 
-/** A glob over absolute POSIX paths: `**` any depth (a trailing `/**` also matches the folder itself), `*` within one
- *  segment, `?` one character. Case-insensitive where the file system usually is (macOS, Windows): denies more, never less.
- *  Matched by stepping a set of states through the path once (no backtracking), so a glob the model writes — `*a*a*a*…`
- *  — costs time linear in the path, never exponential. Returns `{ test(path) }`. */
+// Why: Ignore case where the file system does: a case-exact match would let .ENV past the rule for .env.
 export function globMatcher(glob, { caseInsensitive = process.platform === 'darwin' || process.platform === 'win32' } = {}) {
   const fold = caseInsensitive ? foldCase : (s) => s;
   const toks = globTokens(fold(String(glob)));

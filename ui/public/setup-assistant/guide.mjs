@@ -449,6 +449,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
   async function showReady(applied, viaApply) {
     S.applied = applied; S.viaApply = viaApply; S.readyWait = true; paint();
     let r = null;
+    // Why: If finishSetup() throws, the guide would stay on Working… with no button.
     try { r = await finishSetup(); } catch { r = null; }      // a failed read is a plain ready screen, never a stuck guide
     if (closed) return;
     S.readyWait = false; S.ready = r && typeof r === 'object' ? r : null; S.readyShown = true;
@@ -480,6 +481,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
     if (!r.ok || typeof r.data?.text !== 'string') { S.note = ''; S.error = r.data?.error || "Couldn't prepare the team setup."; paintFoot(); refocusShare(); return; }
     const url = win.URL.createObjectURL(new win.Blob([r.data.text], { type: 'application/json' }));
     const a = el('a'); a.href = url; a.download = 'team-setup.json'; doc.body.append(a); a.click(); a.remove();
+    // Why: Not 0: Firefox can cancel a download whose URL is revoked at once.
     win.setTimeout(() => win.URL.revokeObjectURL(url), 1000);   // not 0: Firefox can cancel a download whose URL is revoked at once
     const left = (r.data.warnings || []).filter((w) => w.startsWith('models.roles.')).map((w) => {
       const [path, why] = w.split(': '); return `${ROLE_LABELS[path.split('.').at(-1)] || path} (${why.replace(/(?:;| —) left out$/, '')})`;
@@ -534,6 +536,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
     const base = JSON.parse(S.opened).access; const a = S.answers.access;
     if (a.copilotAccount !== base.copilotAccount || a.copilotHost !== base.copilotHost) return;
     const saved = savedCopilotAnswers(S.saved.providers);
+    // Why: This code is for the old host: approved later, it would show the new host as signed in.
     if (copilotAnswerHost(saved) !== copilotAnswerHost(a)) copilotFlow().cancel();   // a code on screen was for the host before
     Object.assign(a, saved); rebase(saved);
   }
@@ -712,10 +715,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
     S.error = failed?.line || S.error || 'The network settings were not applied.'; paintFoot();
   }
 
-  /**
-   * After a 202, drop every secret from the answers and the Retry body (A21). Keys are stored in the settings
-   * commit; the password is saved only by the proxy-login step, so a retry at or before it re-types it (A24).
-   */
+  // Why: Keys and the password must not stay in the page or the Retry body after the server accepted them.
   function scrubSecrets() {
     S.answers.network.password = ''; S.answers.access.openaiKey = ''; S.answers.access.anthropicKey = '';
     if (S.body?.network) { delete S.body.network.login; if (!Object.keys(S.body.network).length) delete S.body.network; }
@@ -778,7 +778,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
     }
     // A Try again refused goes back to Ready with the server's line: the setup it retried a test of is done.
     if (ready && S.step === 'apply') { S.done = ready.done; S.results = ready.results; goTo('ready'); S.error = r.data.error || `HTTP ${r.status}`; paintFoot(); return; }
-    // A Retry refused on Applying ends that attempt there: Close, and Retry for the same step.
+    // Why: Without a result here, a refused Retry leaves Applying on Working… with no button.
     if (S.step === 'apply') S.done = { ok: false, retry: fromStep || null, lost: r.status === 0 };
     paintHead();
     S.error = r.data.error || `HTTP ${r.status}`; paintFoot();

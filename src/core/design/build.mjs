@@ -184,7 +184,7 @@ function hasSectionsMarker(shell) {
   return found;
 }
 
-/** The `ok` slots of `shell`, scanned now: every edit re-scans, since an insert or a cut moves the later offsets. */
+// Why: Scan again after each edit: it moves later offsets, and old ones would cut other markup.
 const okSlots = (shell) => scanShellSlots(shell).filter((s) => s.ok);
 
 /** `shell` with a slot for the added section `id` (M5): right after `anchor`'s slot, a sibling in the same parent;
@@ -327,12 +327,7 @@ function clearUnbuiltAdds(designId, records) {
   }
 }
 
-/**
- * The engine a build of `design` spawns on (P8): its stored engine, else the resolved one. A stored `mock` builds as
- * Claude did before P8 (its table row is the hook row, and `runClaude` refuses a write guard off `claude`; the runner
- * runs the mock under `WORCA_MOCK` anyway). A resolve that throws falls back to Claude, so a rehydrate for Stop or a
- * paused build's restore never fails on it; the registry's engine gate still refuses a Continue properly.
- */
+// Why: Must not throw: a paused build could not be stopped, and its open row blocks every new round.
 function buildEngine(design) {
   let engine;
   try {
@@ -937,9 +932,7 @@ export class DesignBuild extends EventEmitter {
     }
   }
 
-  /** Closes the picture desk, if one is open, without waiting: it stops looking and aborts its calls at once, and
-   *  `_deskClosed` resolves once its last answer, row and frame are out. Idempotent and never throws, so a halt may
-   *  call it from inside a desk handler. */
+  // Why: Never wait here: a halt calls this from inside a picture call, and the close waits for that call.
   _closeDesk() {
     const d = this._desk;
     if (!d) return;
@@ -1193,6 +1186,7 @@ export class DesignBuild extends EventEmitter {
     });
     if (r.failed) return r.failed;
     if (!r.check.ok) return this._leadInvalid(r.agent, `round.json is not valid: ${r.check.errors.join('; ')}`);
+    // Why: End the lead only once the round's files are written: a failed write would lose the change.
     const errors = this._applyRound(r.check.round);
     if (errors) return this._leadInvalid(r.agent, `the plan after round.json is not valid: ${errors.join('; ')}`);
     this._endAgent(r.agent, 'done');
@@ -1265,8 +1259,7 @@ export class DesignBuild extends EventEmitter {
     };
     tidy('round.json', () => this._dropRound());
     for (const id of removed) {
-      // Its watch goes first: on Windows a watched folder deleted raises EPERM, and a delete-pending one refuses the
-      // folder of a section added again under that id.
+      // Why: On Windows a watched folder stays half removed and its name cannot be used again: unwatch first.
       this._watcher?.drop(id);
       tidy(`the folder of removed section ${id}`, () => removeSectionDir(this.designId, id));
     }
@@ -1511,6 +1504,7 @@ export class DesignBuild extends EventEmitter {
     }
     const builder = resolveDesignModel('builder', { engine: this._engine, design: this._design });
     const loops = items.map((item) => this._runSection(item, builder).catch((err) => { this._abortAll(); throw err; }));
+    // Why: Waits for every loop: a process still dying would write into work/ after the round has closed.
     const failure = (await Promise.allSettled(loops)).find((r) => r.status === 'rejected');
     if (failure) throw failure.reason;
   }
@@ -1791,7 +1785,7 @@ export class DesignBuild extends EventEmitter {
       await this._watcher.rescan();
       this._closeWatcher();
     }
-    // No picture lands after dist: the desk closes and its last answer is out before the assembler reads work/.
+    // Why: Close the picture desk first: a picture that lands after the assembly is missing from the result.
     await this._shutDesk();
     if (this._offHook() && isBoardKind(this._design.kind)) await this._deps.stageKit({ kind: this._design.kind, workDir: this._workDir });
     // Any agent can write over assets/worca/ (Bash is open to every engine), so worca's fonts are put back before dist.
@@ -2150,7 +2144,7 @@ export class DesignBuild extends EventEmitter {
         if (!stream.sawResult()) this._book(agent, agent.meter.settleCut());
         this._bookUpstream(agent, (agent.meter.snapshot().costUsd ?? 0) - bookedBefore);
       } finally {
-        // A booking that throws, or a bundle a Windows handle keeps, still frees the slot and the running count.
+        // Why: A booking above can throw: without this finally its machine slot stays taken and builds wait.
         if (staged) {
           try {
             removeReadBundle({ designId: this.designId, sectionId: agent.sectionId });
@@ -2267,13 +2261,7 @@ export class DesignBuild extends EventEmitter {
     this._bookPicture({ costUsd: usd, model });
   }
 
-  /**
-   * A bridged model's process exit: the CLI prices an id it does not know at $0, so the bridge's figure for this
-   * agent's tag (`modelEnv` tags its calls with the agent id) is booked where it exceeds what this process booked
-   * (`bookedHere`), and the tag is forgotten at every exit, so the next process of the session starts from zero
-   * (run-harness.mjs books the upstream figure the same way). The tag goes before the booking, so a booking that
-   * throws never books it twice.
-   */
+  // Why: Forget the tag at every exit and before booking, or the same cost can be counted twice.
   _bookUpstream(agent, bookedHere) {
     const up = bridgeCostFor(agent.id);
     forgetBridgeTag(agent.id);

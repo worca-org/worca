@@ -94,7 +94,7 @@ const PATH_MAX = 512;
 const BIND_ID_MAX = 64;
 const CELLS_MAX = 24;
 const RING_MAX = 9999;
-/** An ISO 8601 date and time with its zone: a clock's time means the same on the server and in every browser. */
+// Why: A time without a zone is read in the server's own zone, so the clock would show a wrong time.
 const ISO_TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})$/;
 
 const isPlain = (v) => {

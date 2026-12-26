@@ -254,11 +254,7 @@ export async function mcpUpdatePreview(plugin, pin, cand, { pinDir = null, candD
   };
 }
 
-/** Apply (§4.6): a removed server is handled like an uninstall, a changed one
- *  runs the field migration, new ones get their base; each of `removedSkills`
- *  (the names the update's own preview listed as removed) leaves every set (a
- *  changed skill stays: its copy is mounted fresh on the next spawn). Warn-only:
- *  the update already landed, and the resolver skips what a failure leaves behind. */
+// Why: updatePlugin deletes the version it just put live when this throws, so a failure only warns.
 export async function applyMcpUpdate(plugin, pin, cand, { removedSkills = [] } = {}) {
   const delta = mcpServerDelta(pin, cand);
   try {
@@ -267,9 +263,7 @@ export async function applyMcpUpdate(plugin, pin, cand, { removedSkills = [] } =
   } catch (err) {
     console.warn(`[plugin-store] ${plugin}: MCP registry not updated (${err?.message || err})`);
   }
-  // Skills (skills registry §5): the skills the preview named as removed leave every set — exactly those, never a delta
-  // recomputed from the version dirs (a rolled-back `current` or a setup step would make it differ from what the user
-  // saw). Its own warn-only step, so an MCP failure never skips it and its failure is named for what it is.
+  // Why: Apart from the block above: a failed MCP write must not leave the removed skills in the sets.
   if (removedSkills.length) {
     try {
       const held = new Set(skillFootprint(await readMcpStore(), (id) => id.startsWith(`skill:plugin:${plugin}/`)).ids);

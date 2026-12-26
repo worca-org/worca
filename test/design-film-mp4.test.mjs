@@ -178,6 +178,7 @@ test('the render uses as many Chromes as the machine can hold: by its cores, by 
  */
 function fakeChild() {
   const child = new EventEmitter();
+  // Why: The render's timers are unref'd: without this one Node ends the test early on Linux.
   const alive = setInterval(() => {}, 60_000);
   for (const ev of ['close', 'error']) child.on(ev, () => clearInterval(alive));
   Object.assign(child, { pid: 4242, stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), exitCode: null, signalCode: null });

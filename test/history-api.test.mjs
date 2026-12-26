@@ -96,8 +96,7 @@ test('GET /api/history is PR-light: rows carry no `pr` field and `gh pr list` ne
 });
 
 test('POST /api/history/pr returns 200 {ok:true} and leaks no gh work', async () => {
-  // Stub gh OFF so the post-response enrichPipelinesPr walk short-circuits to one
-  // terminal (empty) batch and never spawns a real gh into the next test.
+  // Why: Without this stub the walk that runs after the reply asks the developer's real gh.
   gitInfo.setRunner((cmd) => Promise.resolve(
     cmd === 'gh' ? { ok: false, stdout: '', stderr: '', code: 1 }
                  : { ok: true, stdout: '', stderr: '', code: 0 }));

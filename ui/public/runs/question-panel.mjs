@@ -172,6 +172,7 @@ function buildTunablesTable(w, wf, handle) {
     const list = effortsOf(mid);
     const kids = mid ? list.map((e) => option(e, e)) : [option('', 'default')];
     const picked = mid && list.includes(value) ? value : '';
+    // Why: The server drops an empty effort when a model is set, so a choosable "default" would do nothing.
     if (mid && !picked) { const ph = option('', 'default'); ph.disabled = true; kids.unshift(ph); }
     s.replaceChildren(...kids); s.value = picked;              // '' selects the placeholder
     lockEffort(s, !mid);
@@ -247,12 +248,11 @@ export function createQuestionPanel({ deps }) {
   // pending question; the frame hook repaints the run page and the Runs row.
   // ---------------------------------------------------------------------------
   function onQuestion(r, msg) {
-    // A NEW ask (not the replay of the one still pending) can reuse an earlier ask's id after a resume
-    // (`recovery-network-1`): drop this tab's old note so its receipt never names the new one.
+    // Why: After a resume an old id can return: its old receipt would name a decision nobody took this time.
     if (msg && msg.id && (!r.pendingQuestion || r.pendingQuestion.id !== msg.id)) forgetAnswer(r.runId, msg.id);
     r.pendingQuestion = msg;
     r._decorSeq = (r._decorSeq || 0) + 1;   // isLive(r) reads pendingQuestion
-    // A new question supersedes any half-finished answer attempt.
+    // Why: An answer whose end never reached this tab would leave the new question locked: the run waits on.
     r._answering = false;
     if (openQuestion(r)) deps.alerts.onQuestion(alertRun(r), msg);   // a replay for a run that has ended notifies nobody
   }
@@ -344,6 +344,7 @@ export function createQuestionPanel({ deps }) {
     // ALSO stamped on the panel node: submitAnswer reads the SUBMITTED panel's copy;
     // r._answers stays as the no-panel fallback.
     r._answers = [];
+    // Why: More than one panel can be open: r._answers alone could send the answers picked in another one.
     panel.__answers = r._answers;
     lastClarifyRun = r;
 
@@ -777,9 +778,7 @@ export function createQuestionPanel({ deps }) {
       panel.__askForm = null;                    // disposeQpanel already ran handle.dispose()
       panel.innerHTML = '';
       panel.classList.add('hidden');
-      // The identity stamp paintRdQuestions keys its rebuild on. Emptying the panel
-      // without dropping it would make a re-asked question with the SAME id read as
-      // "already painted", leaving the detail permanently blank.
+      // Why: Else a question asked again under the same id reads as painted, and its panel stays blank.
       delete panel.dataset.qid;
     }
     if (r.el) r.el.classList.remove('attention');
@@ -824,8 +823,7 @@ export function createQuestionPanel({ deps }) {
       count: (pq) => { const n = realQuestions(pq).length; return `${n} question${n === 1 ? '' : 's'}`; },
       // title: unchanged. The visible "A few questions before the plan" heading is askHeading's.
       render: (panel, pq, ctx) => { renderClarifyBody(ctx.run, panel, pq); },
-      // `panel` is null only for a caller that has no panel node; r._answers is the
-      // no-panel fallback renderClarifyBody keeps writing.
+      // Why: The fallback holds the panel drawn last, maybe another run's: read the submitted panel first.
       collect: (panel) => ({
         answers: ((panel && panel.__answers) || askFallbackAnswers() || []).map((s) => ({
           id: s.id, question: s.question,

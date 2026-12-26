@@ -230,7 +230,7 @@ test('a run start\'s policy discovery over HTTPS is bounded by its ls / fetch ti
   const d = await project('acme/hang-pol');
   gh.commit('acme/hang-pol', { branch: 'worca-policy', orphan: true, files: { [PF]: capDoc(2) } });
   withNoGit(t);
-  // Never answers the matching requests until its signal aborts (3 s at most, so a failure ends the test).
+  // Why: The abort signal's own timer is unref'd: without this one Node 22 cancels this and every later test.
   const hangOn = (re) => (url, init) => (re.test(new URL(url).pathname)
     ? new Promise((_, reject) => { const tm = setTimeout(() => reject(new Error('hung')), 3_000); init.signal.addEventListener('abort', () => { clearTimeout(tm); reject(init.signal.reason); }); })
     : gh.fetch(url, init));

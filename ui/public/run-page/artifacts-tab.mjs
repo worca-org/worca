@@ -122,6 +122,7 @@ export function createArtifactsTab({ openArtifact, downloadArtifact, isDisplayab
     // A failure clears the slot so the next repaint retries: marking the run
     // hydrated up front let one server hiccup disable seeding for the life of the
     // page, which is the failure this exists to prevent.
+    // Why: Share the promise: a tab rebuilt during the walk would get false and keep saying it has no files.
     if (r.__artifactsHydrate) return r.__artifactsHydrate;
     // Where a previous walk stopped. An incomplete walk stays retryable, and this
     // pane repaints per state frame — restarting at 0 each time re-read the whole
@@ -167,18 +168,11 @@ export function createArtifactsTab({ openArtifact, downloadArtifact, isDisplayab
     r.__artifactsHydrate = readPage(resumeFrom, [], 0)
       .then(({ rows, complete }) => {
         if (!rows) { r.__artifactsHydrate = null; return false; }
-        // Settled: every caller ALREADY holding this promise still learns whether
-        // rows arrived (so each pane repaints once), while every later call gets
-        // false. Without this the repaint each caller performs asks again, gets
-        // the same `true` back, and repaints forever. An INCOMPLETE walk is left
-        // unmemoised instead, so a later repaint picks up the pages that failed.
+        // Why: Later calls must get false: the same true again would repaint without end and freeze the tab.
         r.__artifactsHydrate = complete ? Promise.resolve(false) : null;
         if (!rows.length) return false;
         if (!Array.isArray(r.artifacts)) r.artifacts = [];
-        // Each live row (absolute path) names exactly ONE server row (relative): its
-        // closest match. Asking the question the other way — "does any live path end
-        // with this row's rel?" — let a live `<run>/deck/index.html` claim the root
-        // `index.html` row as delivered too, so a real file was never seeded.
+        // Why: A path can end with several rows' names: count only the closest, or a real file is never listed.
         const delivered = new Set();
         for (const live of r.artifacts) {
           const at = closestIndex(rows, relOf(live));

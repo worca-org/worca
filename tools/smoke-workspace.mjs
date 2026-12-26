@@ -1,21 +1,5 @@
 #!/usr/bin/env node
-// tools/smoke-workspace.mjs
-// Offline mock SMOKE for a WORKSPACE pipeline run (M4). Proves the review-fanout loop
-// end to end with $0 spend:
-//   a fixed workspace description -> a 2-project workspace run injects it into every
-//   system prompt -> the reviewer node resolves to `workspaceReviewer` -> its mock
-//   blocking count decays with cycle so the review -> implementer loop TERMINATES.
-//
-// SCOPE SEAM (§6.8): this smoke exercises the mock workspace PIPELINE RUN. The scan itself is a
-// wf_workspace_scan pipeline run (the hybrid map pipeline; test/orchestrator-workspace-scan.test.mjs
-// runs it end to end in mock mode); here a fixed description stands in for its output.
-//
-// ISOLATION (mirrors `npm run smoke`): runs under WORCA_HOME=.worca-cc-smoke (the npm script preloads
-// tools/isolated-home-preload.mjs, which also points HOME at it) and uses
-// THROWAWAY git repos created in an OS temp dir (never sandbox/, never this
-// repo) — the orchestrator makes real worktrees + branches INSIDE each member repo, so
-// pointing at a real repo would pollute it. Temp repos + the smoke home are removed in
-// a finally block, so a clean run leaves no worktree/branch/dir behind.
+// Usage: npm run smoke:workspace. Started with plain node it writes its run into your own Worca home.
 
 import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -26,6 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { DIFF_PATCH_FILE } from '../src/core/results.mjs';
+// Why: Until this probe has run, the process takes git for missing and every run pauses.
 await (await import('../src/core/git-available.mjs')).gitState();   // P0: a process that never probes reads git as missing
 
 function die(msg) {

@@ -31,10 +31,7 @@ const isEdge = (e) => !!e && typeof e === 'object' && typeof e.from === 'string'
   && typeof e.to === 'string' && !!e.to && KINDS.includes(e.kind);
 /** A scanned edge's id; the only keys labelsFromOverrides reads from overrides.edges. */
 const AUTO_EDGE_ID_RE = /^x_[0-9a-f]{12}$/;
-/** A label key as a norm: a norm ("topic:orders") is re-read through its body so it maps to
- *  itself, a raw key ("GET /users/:id") goes through normKey; null when neither reads it. db
- *  norms carry their own "db:" / "table:" prefix, which normKey reads directly. A kind-prefixed
- *  key normKey cannot re-read (a map from another worca version) is kept as written. */
+// Why: normKey cannot read a stored norm: take its kind prefix off first, or the label matches no edge.
 function labelNorm(kind, key) {
   const prefixed = kind === 'db' ? /^(db|table):/i.test(key) : key.startsWith(`${kind}:`);
   return (prefixed && kind !== 'db' && normKey(kind, key.slice(kind.length + 1)))
@@ -192,9 +189,7 @@ export function evaluate(map, labels, { overrides = null } = {}) {
     if (prev && prev.explicit) continue;
     pairTruth.set(id, { from: l.from, to: l.to, kind: l.kind, truth: (prev ? prev.truth : false) || l.truth, explicit: false });
   }
-  // A pair+kind known only through FALSE key labels is false only when every predicted edge of
-  // it is labelled: an unlabelled predicted sibling may be the true one (partial labels, e.g.
-  // --overrides), so such a pair stays unlabelled.
+  // Why: An unlabelled predicted edge of the pair may be the true one: false here would lower precision.
   const partlyLabelled = new Set(predicted
     .filter((e) => !(typeof e.norm === 'string' && e.norm && keyTruth.has(keyId(e.from, e.to, e.kind, e.norm))))
     .map((e) => pairId(e.from, e.to, e.kind)));
@@ -276,8 +271,7 @@ export function labelsFromOverrides(map, overrides) {
   return { version: LABELS_VERSION, workspace: (map && map.workspace && map.workspace.name) || null, edges: edges.sort(byEdge) };
 }
 
-/** Map and label strings come from repositories and agents: no control character (an ESC
- *  sequence, a newline) reaches the terminal. */
+// Why: Map and label text comes from repositories and agents: an escape sequence in it would reach the terminal.
 const safe = (v) => String(v ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, '?');
 const pct = (v) => (v === null || v === undefined ? 'n/a' : v.toFixed(3));
 function row(name, t) {

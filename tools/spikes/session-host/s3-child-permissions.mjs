@@ -9,9 +9,7 @@ import { CLIS, childCall, cliText, isMain, spikeContext, summarize, toolResult, 
 
 const DENY = 'Bash(echo s3-denied*)';
 const GUARD_RE = /host guard: blocked/;                             // src/core/host-guard.mjs evaluateKillCommand
-// A deny rule's refusal (CLI 2.1.293–2.1.308): `Permission to use Bash with command <cmd> has been denied.`. Anchored, it
-// matches none of the no-grant wordings (`This command requires approval`, `Claude requested permissions to use …`,
-// the don't-ask and `IMPORTANT:` variants), a hook block (`PreToolUse:Bash hook error: …`) or a failed command.
+// Why: Match the whole sentence: other refusals also say "denied", and would pass for the deny rule.
 const DENY_RE = /^Permission to use [\w.-]+ (?:with (?:command )?[\s\S]+ )?has been denied\.$/;
 const CHILD = { s3c: { description: 's3 child', prompt: 'Do exactly what the brief says with your tools, then reply DONE.', tools: ['Bash', 'Write'] } };
 const dispatch = (task) => `call the Agent tool once with subagent_type "s3c" and prompt "${task}". Then reply DONE.`;

@@ -47,8 +47,7 @@ export function createPresets({ host: el, deps }) {
   // loop budgets, human-in-the-loop and the workflow edit state.preset.setup (holdInPreset) instead of the
   // project config, and the submit handler sends the overlay + humanInLoop + presetId lane.
 
-  /** The setup the form holds for this run: the applied preset's, else the rerun's (a rerun has no id and shows no chip).
-   *  A rerun with no recorded setup holds none: the form keeps the target's own defaults. */
+  // Why: Held here, an unrecorded rerun would replace the project's engine, workflow and guardrails.
   function activeSetup() {
     return state.preset || (state.rerun && !state.rerun.unrecorded ? state.rerun : null);
   }
@@ -89,6 +88,7 @@ export function createPresets({ host: el, deps }) {
     try {
       await cfgLoad;
       if (activeSetup() !== p) return;
+      // Why: The target change reset this flag: without it, the project's late defaults swap the preset's engine.
       state.engineTouched = true;   // the target change reset it; the late project defaults must not swap the engine
       setRunEngine(p.setup.engine || 'claude');
       await loadWorkflowsInto(p.setup.workflowId || DEFAULT_WORKFLOW_ID);
@@ -246,7 +246,7 @@ export function createPresets({ host: el, deps }) {
     }
     if (checkFailed && el.formMsg?.textContent === checkFailed) setFormMsg('');   // it could be checked now; another message stays
     checkFailed = '';
-    // The server checks the STORED preset; the form's replacements count too (the start check reads the body).
+    // Why: The server checks the stored preset: unfiltered, an item the form has replaced still blocks Start.
     p.broken = p.modified ? r.data.broken.filter((b) => !presetItemReplaced(b)) : r.data.broken;
     paintPresetBroken();
     applyBudgetToNewView();

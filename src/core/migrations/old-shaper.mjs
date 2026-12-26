@@ -31,6 +31,7 @@ export function oldShaperWork(db) {
     catch { return null; }
   };
   const has = (table, ...cols) => { const c = colsOf(table); return !!c && cols.every((n) => c.has(n)); };
+  // Why: A throw in one of these reads would stop the schema upgrade, so Worca would not start.
   const read = (ok, fn) => { if (!ok) return []; try { return fn(); } catch { return []; } };
   const OLD = `(${OLD_SHAPER_IDS.map((id) => `'${id}'`).join(', ')})`;
   const named = (x) => `(json_valid(${x}) AND (json_extract(${x}, '$.shape') IS NOT NULL OR json_extract(${x}, '$.workflowId') IN ${OLD}))`;
@@ -97,8 +98,7 @@ const OLD_SHAPER_CLOSED_KEY = 'old-shaper-closed';
  *  with no run is listed only when the step acts for another reason, so a second call still returns null. */
 export const oldShaperActs = (w) => w.total + w.presets.length + w.projects.length + w.releases.filter((r) => r.runId).length > 0;
 
-/** The folder of a feature's staged files, `<worcaHome>/scheduled/feature-files-<id>` (the old Shaper's run-inherit.mjs
- *  staged them there), built as scheduleStageDir builds it: every character outside A-Za-z0-9_- cut. */
+// Why: The id comes from a stored record: an uncut "../" in it would delete a folder outside scheduled/.
 const featureStageDir = (id) => join(worcaHome(), 'scheduled', `feature-files-${id}`.replace(/[^A-Za-z0-9_-]/g, ''));
 
 /**

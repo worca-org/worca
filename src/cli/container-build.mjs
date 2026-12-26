@@ -79,8 +79,7 @@ const envReader = (dir) => {
   };
 };
 
-/** The script `docker exec` runs in the hardened box: Worca's CLI as the worca user, on the box's data volume (the
- *  entrypoint sets HOME and WORCA_HOME there for the server; an exec does not run the entrypoint). */
+// Why: docker exec skips the entrypoint: without HOME and WORCA_HOME the CLI reads another, empty home.
 const BOX_SPECS_SCRIPT = 'd="${WORCA_DATA_DIR:-/data}"; HOME="$d/home" WORCA_HOME="$d/worca" exec worca exec-env specs --json';
 
 /** The most the box's answer may be (100 tools and 200 packages per project are far below it). */
@@ -110,11 +109,7 @@ export function checkBoxProject(p) {
   return { key: p.key, name, spec };
 }
 
-/**
- * Every project with a spec, read inside the running hardened box: [{key, name, spec}], or {error}.
- * Its projects are cloned into the box's volume, so the host's registry knows none of them. What comes back is
- * untrusted (checkBoxProject): an agent that took over the box must not steer a build on this machine's Docker.
- */
+// Why: An agent that took over the box writes this answer: unchecked, it could steer a build on this machine's Docker.
 export function boxSpecs({ exec, bin, dir, env }) {
   const project = hardenedProjectName({ dir, env });
   const ps = exec(bin, ['ps', '-q', '--filter', `label=com.docker.compose.project=${project}`, '--filter', 'label=com.docker.compose.service=worca'], { capture: true });
@@ -179,10 +174,11 @@ async function projectsWithSpec() {
   return out;
 }
 
-/** True when a proxy value carries a login (`user:pass@host`, with or without a scheme). Any `@` counts, and so does
- *  an unparsable value: neither is passed on. */
+// Why: A password with # or / in it hides the login from the URL parser, so any @ counts as a login.
 function proxyHasLogin(v) {
   const s = String(v).trim();
+  // Why: A password with a slash parses as a path, not as a login: it would
+  // stay in the image's history as a build argument.
   if (s.includes('@')) return true;
   try { const u = new URL(s.includes('://') ? s : `http://${s}`); return Boolean(u.username || u.password); } catch { return true; }
 }

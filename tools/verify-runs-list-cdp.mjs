@@ -1,11 +1,5 @@
 #!/usr/bin/env node
-// tools/verify-runs-list-cdp.mjs — proves in Chrome that the Runs list keeps its layout, its section order and its one
-// button style at 290, 375 and 1440 px, in light and dark.
-// At each width and theme it runs the pure layout audit (tools/runs-layout-audit.mjs) over the list, checks the section
-// order (Needs you, Running, Waiting, Recent) and that the one-off ticket waits, then again with the View menu open, with
-// a row's ⋯ menu open and with the Add to group picker open, and the one-button-style audit (tools/button-audit.mjs). At
-// 1440px it also drives the list's resize handle.
-// Run: npm run verify:runs-list [-- --report-only]
+// Usage: npm run verify:runs-list [-- --report-only] (env: VERIFY_PORT, CHROME_BIN)
 import { execFileSync } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -23,6 +17,7 @@ const home = await proof.tempDir('worca-rl-home-');
 const proj = await proof.tempDir('worca-rl-proj-');
 const { mod: { _testing: { ctx: { runs } } }, base, load } = await startProofServer({ home,
   env: { WORCA_HOME: path.join(home, '.worca-cc'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1' },
+  // Why: Only in seed: under the real HOME git may ask for a signing key and hang, or run personal hooks.
   async seed() {   // once HOME has moved: git then reads no setting of this machine
     for (const a of [['init', '-q', '-b', 'main'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) execFileSync('git', a, { cwd: proj });
     await writeFile(path.join(proj, 'README.md'), '# runs list proof\n');

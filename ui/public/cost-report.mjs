@@ -21,6 +21,7 @@ const VALUE_HEADS = ['Share', 'AI spend', 'Human hours', 'Saved', '$ per hour', 
 function readJson(storage, key, fallback) {
   try { const v = JSON.parse(storage?.getItem(key) ?? 'null'); return v ?? fallback; } catch { return fallback; }
 }
+// Why: setItem throws when browser storage is full or blocked, and then the report stops repainting.
 function writeJson(storage, key, value) {
   try { storage?.setItem(key, JSON.stringify(value)); } catch { /* private mode */ }
 }

@@ -55,13 +55,10 @@ export function makeFetchFolder(base = fetchBase()) {
   return { dir, dest: join(dir, 'body.part') };
 }
 
-// POSIX: open never follows a link at dest. Windows has no O_NOFOLLOW: the lstat before and the fstat after (same inode, same
-// size) tell a swapped file apart there.
+// Why: Windows has no O_NOFOLLOW: there only the inode and size check below catches a swapped-in link.
 const OPEN_FLAGS = fsConstants.O_RDONLY | (process.platform !== 'win32' && typeof fsConstants.O_NOFOLLOW === 'number' ? fsConstants.O_NOFOLLOW : 0);
 
-/** D9: `dest` is still the file the host named inside the folder it created: no link, a regular file, not empty, at most the cap,
- *  the size the connector answered. Opened once and read through that descriptor (plan review S7), so the connector cannot swap
- *  the file between the check and the read; the bytes come back with the answer and are the only ones Worca uses. */
+// Why: The connector can swap the file after the check: read through this one descriptor, use only these bytes.
 export function checkFetched(dir, dest, answer, maxBytes = L.fileBytes) {
   if (dirname(dest) !== dir || basename(dest) !== 'body.part') return { ok: false, why: 'path' };
   let pre;
@@ -116,6 +113,7 @@ export async function runDownload(e) {
   let dir = null;
   let target = null;   // a body this download wrote into A8's store, until the row owns it (then null)
   try {
+    // Why: Keep this inside the try: if it throws outside, the file stays `downloading` until a restart.
     const folder = makeFetchFolder();   // inside the try (M1): a folder that cannot be made fails the file
     dir = folder.dir;
     let r;
@@ -146,6 +144,7 @@ export async function runDownload(e) {
     if (twin) { fail(row, 'REFUSED', `it is already attached as ${twin.name}`, e.by); return false; }
     mkdirSync(attachmentsDir(), { recursive: true, mode: DIR_MODE });
     target = attachmentFile({ id: row.id, kind: file.kind, mime: file.mime, name: row.name });   // a generic binary keeps its name's extension (#1164)
+    // Why: The connector can still change dest after the check: write the checked bytes, never rename dest.
     d.writeBody(target, c.body, { mode: FILE_MODE });   // the checked bytes; never a rename of dest, which could have changed after the check (S7)
     try { chmodSync(target, FILE_MODE); } catch { /* no POSIX modes on Windows */ }
     if (e.cancelled || !getAttachment(row.id)) return false;   // removed meanwhile: the body goes below

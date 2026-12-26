@@ -1,7 +1,4 @@
-// src/core/ask/command-policy.mjs
-// Ask agent mode (#574): the rails every command Ask runs passes BEFORE a key is typed. A rail
-// against mistakes and naive prompt injection, not a sandbox: obfuscated text can pass it
-// (docs/terminal.md "Chat"). Pure: the caller gives the folder, homes, host PID and port.
+// Why: No security boundary: a script or a link can still reach a secret. File permissions guard them.
 import { isAbsolute, relative, resolve, win32, posix } from 'node:path';
 import { evaluateKillCommand } from '../host-guard.mjs';
 import { SPAWN_ENV_BASE } from '../claude-runner.mjs';
@@ -11,8 +8,7 @@ export const COMMAND_MAX_CHARS = 4000;
 
 const reEsc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-// Mirrors ASK_DENY_RULES (spawn.mjs). Matched ANYWHERE in the text, quotes included: a quoted path
-// ("$HOME/.ssh/id_rsa", '/Users/me/.aws/credentials') is still a read of it.
+// Why: ASK_DENY_RULES guards the same paths for file reads: a path added to one list only stays readable.
 const PROTECTED = [
   /\.worca-cc\b/, /\bworca(?:-cc)?\.db/, /\bsecrets\.json\b/, /(?:^|[\s/'"=<>])\.env[\w.-]*/,
   /(?:^|[\s/'"=<>~])\.ssh\b/, /(?:^|[\s/'"=<>~])\.aws\b/, /(?:^|[\s/'"=<>~])\.gnupg\b/,
@@ -25,7 +21,8 @@ const PROTECTED = [
 // ordinary files (every worca worktree has .claude/rules). Refused only under the user's home.
 const HOME_ONLY = ['.claude', '.docker', '.kube', '.npmrc'].map(reEsc).join('|');
 
-// Windows (Git Bash): `\` separates folders too (C:\Users\me\.ssh), and NTFS ignores case.
+// Why: Windows ignores case and also splits folders with a backslash: a
+// pattern without both lets a secret path through.
 const PROTECTED_WIN = [
   /\.worca-cc\b/i, /\bworca(?:-cc)?\.db/i, /\bsecrets\.json\b/i, /(?:^|[\s/\\'"=<>])\.env[\w.-]*/i,
   /(?:^|[\s/\\'"=<>~])\.ssh\b/i, /(?:^|[\s/\\'"=<>~])\.aws\b/i, /(?:^|[\s/\\'"=<>~])\.gnupg\b/i,
@@ -160,8 +157,7 @@ function unitAt(g, i, c) {
   }
   return [1, g[i] === c];
 }
-/** Does the glob segment `g` (*, ?, [...]) match the literal `name`? Linear two-pointer matching with one backtrack
- *  point (the last `*`), no RegExp: a run of stars costs nothing more. A wildcard never matches a leading dot. */
+// Why: No RegExp here: a word with twenty stars would block the server in backtracking.
 function segMatches(g, name) {
   if (!GLOB_CHARS.test(g)) return g === name;
   if (name[0] === '.' && g[0] !== '.') return false;
@@ -283,6 +279,7 @@ export function systemSecretRefusal(command, { cwd = '/', home = null, worcaHome
   const inside = (abs) => { const a = segsOf(abs); return locations.some((l) => l.length <= a.length && l.every((w, i) => segOk(a[i], w))); };
   const hasName = (w) => w.split('/').some((g) => g && !isLoneStar(g) && names.some((n) => segOk(g, n)));
 
+  // Why: Judge readers after the whole line: in a loop, a later cd moves the folder an earlier grep reads.
   const readers = [];   // { words } of every recursive or enumerating reader, judged once `unsure` is final
   const allWords = [];
   for (const text of [lifted.text, ...lifted.inner]) {
@@ -326,7 +323,7 @@ export function systemSecretRefusal(command, { cwd = '/', home = null, worcaHome
       if (walker) readers.push({ words: rest, dirUnknownAt: dirUnknown });
       for (let k = 0; k < words.length; k += 1) {
         const raw = words[k];
-        // `.` is `source` only as the command; the others anywhere (the cautious reading).
+        // Why: In f() { read X; } the word is not the command, so any place in the line counts.
         if ((UNSURE_WORDS.has(raw) && (raw !== '.' || k === i)) || (raw === '-v' && cmd === 'printf')) unsure = true;
         if (CD_WORDS.has(raw)) {
           let j = k + 1;
@@ -378,7 +375,7 @@ export function systemSecretRefusal(command, { cwd = '/', home = null, worcaHome
 }
 /** True when the command could name a protected system secret path (systemSecretRefusal). */
 export const namesSystemSecretPath = (command, o) => systemSecretRefusal(command, o) !== null;
-/** Rooted without a drive (/tmp, \x): Git's own MSYS root, never the session folder; `//server` (UNC) is not one. */
+// Why: Git Bash puts /tmp and every path without a drive under its own root, never on the drive of the folder.
 const DRIVELESS = /^[\\/](?![\\/])/;
 /** `/c/x` (Git Bash) → `C:/x`; anything else as written. */
 const fromMsys = (p) => String(p).replace(/^\/([A-Za-z])(?=\/|$)/, (_, d) => `${d.toUpperCase()}:`).replace(/^([A-Za-z]:)$/, '$1/');
@@ -402,7 +399,7 @@ function namesHomeOnly(text, { cwd, userHome, win = false }) {
   const homeSrc = home ? (win && DRIVE_PATH.test(userHome) ? winPathSource(home) : reEsc(home)) : null;
   const roots = ['~', '\\$HOME', '\\$\\{HOME\\}', ...(homeSrc ? [homeSrc] : [])].join('|');
   if (new RegExp(`(?:${roots})${S}+(?:${HOME_ONLY})(?![\\w-])`, flags).test(text)) return true;
-  // A bare name where the shell is (or goes) in the home: `cd ~ && cat .claude/…`, or a session opened there.
+  // Why: A chat opened in the home folder reaches .claude by its bare name, so cwd counts like a cd.
   const atHome = !!home && !!cwd && (win ? sameWinPath(cwd, home) : cwd.replace(/\/+$/, '') === home);
   const cdHome = new RegExp(`(?:^|[;&|(]\\s*)cd(?:\\s+["']?(?:${roots})${S}*["']?)?\\s*(?:$|[;&|)])`, flags).test(text);
   return (atHome || cdHome) && new RegExp(`(?:^|[\\s${win ? '\\\\' : ''}/'"=<>])(?:${HOME_ONLY})(?![\\w-])`, flags).test(text);
@@ -447,6 +444,7 @@ function relativize(text, cwd, win = false) {
   if (win) {
     if (!DRIVE_PATH.test(cwd)) return text;
     const dir = cwd.replace(/[\\/]+$/, '');
+    // Why: With a drive root as the folder, every path on that drive would pass as inside it, protected ones too.
     if (!/^[A-Za-z]:[\\/]+[^\\/]/.test(dir)) return text;       // a drive root would swallow every `C:`
     return text.replace(new RegExp(`(?<![\\w.:\\\\/-])${winPathSource(dir)}(?=[\\\\/]|$|[\\s'";&|)<>])`, 'gi'), '.');
   }
@@ -455,7 +453,7 @@ function relativize(text, cwd, win = false) {
 }
 
 const POSIX_PATHS = { win: false, isAbsolute, relative, resolve, norm: (p) => p, unknown: () => false };
-/** Windows: `/c/x` is `C:/x`; a rooted path without a drive (/tmp) is Git's own root, so unknown (= outside). */
+// Why: A rooted path without a drive is Git Bash's own root, so it is never inside the chat's folder.
 const WIN_PATHS = {
   win: true, isAbsolute: (p) => win32.isAbsolute(p), relative: (a, b) => win32.relative(a, b), resolve: (a, b) => win32.resolve(a, b),
   norm: fromMsys, unknown: (p) => DRIVELESS.test(p),

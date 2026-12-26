@@ -160,12 +160,7 @@ export function createProjectsView({ host: el, deps }) {
     if (view === 'projects') routeProjectDetail(param, { instant: true });
   }
 
-  // A projects-changed frame while the page is open: rebuild the list under the user and keep
-  // the open page — unless its project left the registry, which closes it with a note. The
-  // header repaints from the NEW row (`exists` can flip). showView('projects', '') is called
-  // directly (not via the hash) so its own setProjectsMsg('') runs BEFORE the note is set.
-  // No entry token here: a frame reply that outlived a view entry must not cancel that entry's
-  // route, and everything below reads live state (never the reply), so a late one is harmless.
+  // Why: No load token here: it would cancel an entry still loading, and the linked page would not open.
   async function refreshProjectsPage() {
     await loadProjects();
     if (router.currentShownView !== 'projects') return;

@@ -17,8 +17,7 @@ useTempHome(after);
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SHARED = path.join(ROOT, 'src/shared');
-// Only .mjs: a gitignored Finder .DS_Store (invisible to CI, common on macOS) is
-// ignored by express.static's dotfile rule and would 404 this walk's first test.
+// Why: Only .mjs: a stray Finder .DS_Store is never served and would fail the first test.
 const walk = (d, out = []) => { for (const e of readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); e.isDirectory() ? walk(p, out) : /\.mjs$/.test(e.name) && out.push(p); } return out; };
 const posix = (p) => p.split(path.sep).join('/');
 

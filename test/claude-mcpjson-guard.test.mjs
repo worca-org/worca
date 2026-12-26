@@ -16,6 +16,7 @@ process.env.WORCA_HOST_GUARD = '0';                 // isolate this file's --set
 const dirs = [];
 const tmp = async (p = 'worca-cc-mcpjson-guard-') => { const d = tmpDir(p); dirs.push(d); return d; };
 const prevHome = process.env.HOME;
+// Why: With the real HOME, approvals in the person's own ~/.claude would decide these results.
 process.env.HOME = await tmp('worca-cc-mcpjson-guard-home-');   // the real ~/.claude approvals must not decide
 after(async () => { process.env.HOME = prevHome; await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true }))); });
 

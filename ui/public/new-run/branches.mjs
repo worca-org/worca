@@ -103,6 +103,7 @@ export function createBranches({ host: el, deps, form }) {
    * with it: the next run must not commit onto the current branch. A person's pick stays.
    */
   function spendWanted(asked) {
+    // Why: Filled in again since Start, the branches are for the next run: spent here, it starts from HEAD.
     if (wanted.fill !== asked.fill) return;   // filled in again since, or another target: that is for the next run
     const inWorkspace = state.runTarget === 'workspace';
     const spent = [...(inWorkspace ? el.wsSourceBranches?.querySelectorAll('select.ws-src-select') ?? [] : [el.sourceBranch])]
@@ -234,6 +235,7 @@ export function createBranches({ host: el, deps, form }) {
     if (select.dataset.branchSig !== branchListSig(fresh)) {
       const keep = select.value;                     // may be a prefilled value that is not in the list
       paintBranchOptions(select, fresh);
+      // Why: The new list lacks the run before's branch: not put back, the run starts from the current branch.
       syncPreviousBranchOption(select);              // re-adds __previous__ when it applies
       // Restore ANY previous choice, '' ("current branch (auto)") included: paintBranchOptions
       // re-selects data.current, which would turn an explicit "auto" into a named branch.
@@ -279,8 +281,7 @@ export function createBranches({ host: el, deps, form }) {
     el.featureBranch.disabled = on;
     if (on) el.featureBranch.value = sameSourceLabel();
     if (el.sameAsSourceHint) el.sameAsSourceHint.hidden = !on;
-    // Programmatic callers (Ask prefill, the "run before it" option) fire no form event, and Simple mode keeps
-    // #branch-fields visible only while the feature input is non-empty: re-run it so a checked toggle stays seen.
+    // Why: Without this a card's Run on the source branch stays on but out of sight at the Simple level.
     form.paintHiddenSettings();
     form.paintFeatureHint();   // the "Creates <name>." hint must never name the source
   }
@@ -289,7 +290,7 @@ export function createBranches({ host: el, deps, form }) {
   function autoSameAsSource() {
     if (!el.sameAsSource || !el.featureBranch || el.sameAsSource.checked || el.featureBranch.disabled) return;
     if (state.runTarget === 'workspace') return;
-    // effectiveBase() answers HEAD's branch for "the run before it" too, which is not that run's branch.
+    // Why: effectiveBase() is HEAD's branch here, not that run's: a match would commit onto the wrong branch.
     if (el.sourceBranch && el.sourceBranch.value === PREVIOUS_BRANCH) return;
     const typed = el.featureBranch.value.trim();
     if (typed && typed === form.effectiveBase()) { el.sameAsSource.checked = true; paintSameAsSource(); }
@@ -323,6 +324,7 @@ export function createBranches({ host: el, deps, form }) {
   function syncPreviousBranchEverywhere() {
     const before = el.sourceBranch ? el.sourceBranch.value : '';
     syncPreviousBranchOption(el.sourceBranch);
+    // Why: The branch a card asked for would come back with the next list and replace the run before's.
     if (el.sourceBranch && el.sourceBranch.value === PREVIOUS_BRANCH) forgetWanted(el.sourceBranch);   // a new pick starts from that run
     // The value moved without a change event: repaint the Branches rows (hidden for "the run before it",
     // which also keeps a touched Auto-sync switch out of the POST), or re-read HEAD's branch.

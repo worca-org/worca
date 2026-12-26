@@ -201,10 +201,7 @@ export function createLiveGlance({ deps }) {
     if (terminal) void rdLoadData(r);
     paintRerunOf(glance.querySelector('.rd-kv [data-fact="rerun"]'), (r._rdData && r._rdData.data && r._rdData.data.state && r._rdData.data.state.rerunOf) || r._rerunOf);
     syncFacts(glance.querySelector('.rd-kv'));
-    // The headline reads the PR from History's rows, which reload on `pipelines-changed`
-    // only while History is the open view: a run that just ended here has no row yet.
-    // Ask for them once (the reload also starts the PR lookup; rdRepaintOpenGlance
-    // repaints when either answers).
+    // Why: Ask once: each answer repaints this card, so a run with no row would reload History without end.
     if (terminal && r.pipelineId && !r._histAsked && !rdHistoryRecord(r)) {
       r._histAsked = true;
       void loadHistoryView({ force: true });

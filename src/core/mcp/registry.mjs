@@ -86,8 +86,7 @@ export function materializeCopy({ entry, values = {}, secrets = {}, copy, name }
     if (has(v)) val[f.key] = v;
     secret[f.key] = f.secret;
   }
-  // §4.3: a `$env` secret whose variable is unset or empty is missing even when its field is optional, and so is a
-  // vaulted secret that does not resolve.
+  // Why: An optional secret the vault cannot give is missing too, or the server starts without its login.
   const envRef = (f) => { const s = f.secret ? stored(f.key)?.value : null; return (!!s && typeof s === 'object') || vaulted(s); };
   const missing = def.fields.find((f) => (f.required || envRef(f)) && !Object.hasOwn(val, f.key));
   if (missing) return { reason: `missing:${missing.key}` };

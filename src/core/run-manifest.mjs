@@ -30,7 +30,7 @@ import { mountFolder } from './mount-folder.mjs';
 import { firstLine } from '../shared/error-text.mjs';
 
 export const RUN_MANIFEST_FILE = 'run.json';
-/** A real run.json is a few hundred KB at most; an agent can write the file, so a read has a bound. */
+// Why: An agent can write this file: without a bound one huge run.json fills the server's memory.
 const RUN_MANIFEST_MAX_BYTES = 8 * 1024 * 1024;
 
 /** Stable machine-readable reasons why a terminal run root must be retained. */
@@ -49,16 +49,13 @@ export function runScratchDir(runRoot) {
   return typeof runRoot === 'string' && runRoot ? join(runRoot, RUN_SCRATCH_DIR) : null;
 }
 
-/** Where Playwright puts its browser sockets in a run whose TMPDIR is the scratch folder. A socket path may be 103 bytes,
- *  and `<scratch>/pw-<hash>/<domain>/<hash>.sock` under a deep run root is longer ("Socket directory path is too long"),
- *  so the sockets stay in the server's own temp dir, in a folder per OS user as Playwright's default is. A value already set wins. */
+// Why: A socket path holds about 100 bytes: below a deep run root Playwright's would be too long to open.
 export function playwrightSocketsDir(env = process.env) {
   const uid = typeof process.getuid === 'function' ? process.getuid() : 'u';
   return typeof env.PWTEST_SOCKETS_DIR === 'string' && env.PWTEST_SOCKETS_DIR ? env.PWTEST_SOCKETS_DIR : join(tmpdir(), `worca-pw-${uid}`);
 }
 
-/** Removes a run's scratch folder, whatever else keeps the run root. Never through a link: a process that outlived its run
- *  can still write there. Never throws. */
+// Why: A process that outlived its run can swap a folder here for a link: a plain rm could delete behind it.
 export async function removeRunScratch(runRoot) {
   const dir = runScratchDir(runRoot);
   if (dir) await removeFolderTree(dirname(runRoot), dir).catch(() => {});
@@ -66,8 +63,7 @@ export async function removeRunScratch(runRoot) {
 
 /** The merged MCP config a run passes via --mcp-config (run-context.mjs §5.5). */
 export const RUN_MCP_FILE = 'mcp.json';
-/** G22: the config can hold literal secrets (WORCA_MCP_SECRETS=warn), so it goes when the run is over, even from a
- *  run root that is kept (a retained checkout). A resume never reads it: the re-assembly writes it again. */
+// Why: This file can hold literal secrets: without this they stay on disk in every run root that is kept.
 export async function removeRunMcpConfig(runRoot) {
   await rm(join(runRoot, RUN_MCP_FILE), { force: true });
 }
@@ -83,16 +79,7 @@ export function runManifestPath(runRoot) {
   return join(runRoot, RUN_MANIFEST_FILE);
 }
 
-/**
- * Write (or overwrite) `<runRoot>/run.json`. Creates the run root when missing.
- * Atomic (fs-atomic.mjs), so a concurrent reader never sees a half-written
- * manifest, and a link an agent plants in its run root is never written through.
- * Never throws — a manifest is an optimization for the
- * sweeps, never a correctness dependency (they fall back to the DB columns).
- * @param {string} runRoot
- * @param {object} data
- * @returns {Promise<boolean>} true when the manifest landed
- */
+// Why: An agent can plant a link at run.json: a plain write would overwrite the file it points at.
 export async function writeRunManifest(runRoot, data) {
   if (!runRoot) return false;
   try {
@@ -127,16 +114,7 @@ export function liveRetainMembers(retain) {
   return members.filter((m) => (m?.worktreeDir && mayBeThere(m.worktreeDir)) || (m?.copyDir && mayBeThere(m.copyDir)));
 }
 
-/**
- * Read `<runRoot>/run.json`. Missing / unreadable / unparseable / non-object => null.
- * Shape-tolerant on purpose: Phase 1 writes a subset of the Phase 3 schema, and a
- * hand-written fixture is a legitimate input. An agent can write in its run root, so a link or a pipe planted there
- * reads as no manifest: updateRunManifest would else copy what the link points at into a file the agent can read.
- * `strict`: throws when it cannot be read only for now (PASSES), for a caller that removes what no manifest speaks for.
- * @param {string} runRoot
- * @param {{ strict?: boolean }} [o]
- * @returns {Promise<object|null>}
- */
+// Why: Followed, a link an agent plants here would copy a file only Worca may read into run.json.
 export async function readRunManifest(runRoot, { strict = false } = {}) {
   if (!runRoot) return null;
   try {
@@ -147,11 +125,10 @@ export async function readRunManifest(runRoot, { strict = false } = {}) {
   }
 }
 
-// Every change of a manifest reads it and writes it whole, and a run changes its own from many places at once (parallel
-// steps, an MCP server reporting its state, a warning), so the changes of one run root take turns.
+// Why: Every change reads and writes the whole file: without turns, one of two at once is lost.
 const manifestQueue = createKeyedQueue();
 const inTurn = (runRoot, fn) => (runRoot ? manifestQueue.run(resolve(runRoot), fn) : Promise.resolve(false));
-/** The manifest a change starts from. undefined when it cannot be read for now: a write would drop all that it says. */
+// Why: A file that cannot be read for now is not an empty one: the next write would drop all it says.
 const manifestToChange = (runRoot) => readRunManifest(runRoot, { strict: true }).catch((err) => warnDropped('run.json change', runRoot, err));
 
 /**
@@ -165,15 +142,7 @@ export function updateRunManifest(runRoot, patch) {
   });
 }
 
-/**
- * Add `lines` to the manifest's warnings, each once: a line it already has is dropped. `patch` is merged in the same
- * write; a key given as `undefined` is removed. Nothing new and nothing to remove writes nothing, so a run that has no
- * manifest gets none for it. Never throws. It takes the same turns as updateRunManifest, so it must not call that.
- * @param {string} runRoot
- * @param {string[]} lines
- * @param {object} [patch]
- * @returns {Promise<boolean>} false when the write was needed and did not land
- */
+// Why: Calling updateRunManifest in here would wait for its own turn and hang for good.
 export function appendRunManifestWarnings(runRoot, lines, patch = {}) {
   return inTurn(runRoot, async () => {
     const read = await manifestToChange(runRoot);
@@ -221,8 +190,7 @@ export async function rmGuarded(runRoot, { worcaHome, pipelineId } = {}) {
   }
 }
 
-/** All file paths under `p`, relative to it, never inside a directory named in `skip`. A plain file yields ['']. [] when absent.
- *  Throws when a folder cannot be looked through. */
+// Why: A folder that cannot be read must throw: taken as empty, an agent's edits in it would be deleted.
 async function filesUnder(p, skip = RESCUE_SKIP_DIRS) {
   let st;
   try { st = await lstat(p); } catch (err) { if (notThere(err)) return []; throw err; }
@@ -262,18 +230,13 @@ async function stillWorcas(e, mounted, rel) {
 const RESCUE_SKIP_DIRS = new Set(['node_modules', '.git']);
 const RESCUE_MAX_FILE_BYTES = 5 * 1024 * 1024;
 
-/**
- * The files of the tree at `mounted` that differ from the tree at `source`: changed or added, relative
- * paths ('' for a plain file). Sizes first, bytes only when they match. A missing mount yields none
- * (nothing to rescue); a missing source yields every file (we cannot prove it unchanged).
- */
+// Why: With no source to compare, every file counts as changed: skipped, an agent's edits would be lost.
 async function changedFiles(mounted, source) {
   const out = [];
   for (const rel of await filesUnder(mounted)) {
     const a = rel ? join(mounted, rel) : mounted;
     const b = rel ? join(source, rel) : source;
-    // The source is asked for this one file, never listed: its record comes from run.json, which may name any folder. A
-    // mount holds what a link in the source leads to (copySkill).
+    // Why: run.json names the source and an agent can write it: listing it could walk the whole disk.
     const [la, lb] = await Promise.all([a, b].map((p) => readlink(p).catch(() => null)));
     if (la !== null) { if (la !== lb) out.push(rel); continue; }
     const [sa, sb] = await Promise.all([lstat(a).catch(() => null), source ? stat(b).catch(() => null) : null]);
@@ -319,32 +282,12 @@ const keptAt = (dest, refused) => (refused ? `not kept: ${refused}` : `rescued t
 /** Why nothing was kept: the folder that is no real folder is named, whatever else failed is only its first line. */
 const whyNot = (err, dir) => (err?.code === 'ENOTDIR' ? `\`${dir}\` is not a real folder` : firstLine(err));
 
-/**
- * §8.20 modified-mount rescue. Every injected entry of kind `skill` / `claudeMd` /
- * `claudeMdSection` is byte-compared against its recorded `source`; a changed or
- * added file means the agent edited a DISPOSABLE copy, so the changed and added files
- * (never node_modules/.git, never one over RESCUE_MAX_FILE_BYTES) are copied to
- * `<pipelineDir>/stray/<scope>/<path>` and named in a warning. `kind:'link'` (and
- * `mount:'symlink'`) entries are exempt: they are write-through by design.
- *
- * Read-only apart from the rescue copy, so it is safe to run FIRST in teardown and
- * again from the sweep. Never throws.
- *
- * @param {{baseDir:string, entries:Array<object>, pipelineDir:string|null, scope:string, pipelineId?:string}} args
- *   baseDir     the checkout (or run root) the entries were materialized into
- *   entries     injectedPaths[<scope>] — [{ path, source, kind, mount? }]
- *   pipelineDir the durable artifact dir; null skips the copy (warning still emitted)
- *   scope       projectKey, or 'runRoot'
- *   links       the links the project itself had on the way to its mounts (readMountLinks), from the run's branch record
- *   unsaved     gets what could not be looked at or copied for now (PASSES): it goes with the mount unless the caller keeps that
- * run.json is agent-writable (P3-D13), so an entry may name anything: a mount is reached through mountFolder only, never
- * past the checkout, and never through a link that is not the project's own.
- * @returns {Promise<string[]>} warnings (one per rescued entry)
- */
+// Why: An agent can write run.json and plant links: only mountFolder keeps this inside the checkout.
+// What lands in `unsaved` is deleted with the mount unless the caller keeps it.
 export async function rescueModifiedMounts({ baseDir, entries, pipelineDir, scope, pipelineId, links = null, unsaved = [] } = {}) {
   const warnings = [];
   if (!baseDir || !Array.isArray(entries) || !entries.length) return warnings;
-  // The scope is a run.json key too: a rescue copy never lands outside <pipelineDir>/stray.
+  // Why: The scope is a run.json key, which an agent can write: `..` in it would put the copy outside stray/.
   if (pipelineDir && !pathInside(join(pipelineDir, 'stray'), join(pipelineDir, 'stray', scope || 'runRoot'), { strict: true, fold: process.platform === 'win32' })) return warnings;
   for (const e of entries) {
     const kind = e?.kind;
@@ -390,11 +333,13 @@ export async function rescueModifiedMounts({ baseDir, entries, pipelineDir, scop
               await inRealFolder(pipelineDir, dirname(to), async (d) => {
                 if (st.isSymbolicLink()) {                             // the link itself, never its target
                   const target = await readlink(from);
+                  // Why: An earlier rescue may have left a link here: symlink would fail and the newer one be lost.
                   await rm(d.at(basename(to)), { force: true });       // the one an earlier rescue kept
                   await symlink(target, d.at(basename(to)));
                 } else await copyRegularFile(from, d.at(basename(to)), { keepMode: true });
               });
             }, { create: false });
+          // Why: Thrown on, one unreadable file would cost the agent's edits in all the files after it.
           } catch (err) {   // one unreadable file never costs the rest
             refused ??= whyNot(err, dirname(to));
             skipped.push(rel || basename(e.path));
@@ -418,15 +363,7 @@ export async function rescueModifiedMounts({ baseDir, entries, pipelineDir, scop
   return warnings;
 }
 
-/**
- * §8.11 stray scan. Anything at the run root outside RUN_ROOT_KNOWN_SET is copied
- * to `<pipelineDir>/stray/` with a loud warning, so the guarded removal below can
- * never silently lose an agent's misplaced write. A link is kept as the link it is, never as what it points at: an
- * agent could point one at a file only Worca may read. The warning says what was not kept. Never throws.
- * `unsaved` gets the names of what is not kept only for now (PASSES): the caller leaves the run root, and the next sweep
- * copies them.
- * @returns {Promise<string[]>} warnings
- */
+// Why: An agent can link here to a file only Worca may read: a copy of the target would hand it over.
 export async function scanStrayEntries({ runRoot, pipelineDir, unsaved = [] } = {}) {
   const warnings = [];
   if (!runRoot) return warnings;
@@ -435,7 +372,7 @@ export async function scanStrayEntries({ runRoot, pipelineDir, unsaved = [] } = 
     if (!notThere(err)) { unsaved.push(runRoot); warnings.push(`the run root could not be looked through: ${firstLine(err)}`); }
     return warnings;
   }
-  // P3: `work` is worca's own only at a no-project run's root; at any other (a workspace run's cwd) it is a stray.
+  // Why: Only a no-project run's work/ is Worca's own: at any other root it is an agent's file, and would be lost.
   const noProject = entries.some((e) => e.name === 'work') && (await readRunManifest(runRoot))?.workMode === 'none';
   for (const e of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
     if (RUN_ROOT_KNOWN_SET.has(e.name) && (e.name !== 'work' || noProject)) continue;
@@ -506,6 +443,7 @@ export async function removeInjectedPaths(baseDir, entries, { links = null, fail
   if (!baseDir || !Array.isArray(entries)) return refused;
   const parents = new Set();
   for (const e of entries) {
+    // Why: This entry names the project's own CLAUDE.md: without the skip the user's file is deleted.
     if (!e?.path || e.kind === 'claudeMdSection') continue;
     let folder = null;
     try {
@@ -522,8 +460,9 @@ export async function removeInjectedPaths(baseDir, entries, { links = null, fail
   for (const rel of [...parents].sort((a, b) => b.length - a.length)) {
     try {
       const folder = await mountFolder(baseDir, rel, { links });
-      // rmdir takes an empty folder only, and never a link: the project's own stays.
+      // Why: `rm` would delete the project's own link here when the folder behind it is empty.
       try { if (folder) { await folder.assertSame(); await rmdir(folder.at(basename(rel))); } } finally { await folder?.close(); }
+    // Why: A project often has files of its own here: without the catch, ENOTEMPTY would break the teardown.
     } catch { /* best-effort: it holds something, or is gone */ }
   }
   return refused;

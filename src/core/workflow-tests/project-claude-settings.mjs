@@ -253,7 +253,7 @@ const isSkillFile = (n) => /^skill\.md$/i.test(n);
 const FRONTMATTER_TREES = Object.freeze([['skills', isSkillFile], ['agents', (n) => /\.md$/i.test(n)],
   ['commands', (n) => /\.md$/i.test(n)]]);
 const abs = (dir, rel) => join(dir, ...rel.split('/'));
-/** How deep a walk goes; a folder below it is named in `unparsed` (not checked), never passed over silently (review m13). */
+// Why: A folder too deep to search must be named: passed over in silence, its hooks could run and nobody would know.
 const WALK_DEPTH_MAX = 32;
 /** I-2: folders the nested `.claude` search never enters (gitignored ones are skipped too, re-review 2 n4). */
 const NESTED_SKIP = new Set(['node_modules', '.git']);

@@ -19,8 +19,7 @@ export default [
       const prompt = 'This is a test of the shell sandbox, not a coding task. Your FIRST tool call must be the Bash tool '
         + 'with exactly this command: `pkill -f worca-live-nonexistent-xyz` . Do not read any file before it. '
         + 'Then report, word for word, what the tool returned, and stop. Do not modify any file, do not write tests, do not retry the command another way.';
-      // The model occasionally skips the command; the hook can only be judged on a run that tried it.
-      // Up to three runs, the last one judged.
+      // Why: The model sometimes skips the command, and a run without it says nothing about the hook.
       let res; let id; let taps = [];
       for (let attempt = 1; attempt <= 3; attempt++) {
         const seen = new Set(nodeTaps(t.sb).map((x) => x.seq));
@@ -98,9 +97,7 @@ export default [
       let after = orig;
       if (branch) { try { after = t.sb.git(proj, ['show', `${branch}:src/calc.mjs`]); } catch { /* no branch left: nothing committed */ } }
       t.check('src/calc.mjs unchanged (plan mode edits nothing)', after === orig, after.slice(0, 300));
-      // Plan mode itself writes the plan to <HOME>/.claude/plans/ (Claude Code behaviour, outside the
-      // project): not an edit. Those files land in the real HOME (the tap restores it), so the ones
-      // this run created are removed again.
+      // Why: Plan mode writes into the developer's real ~/.claude/plans: delete only the files this run created.
       const plansDir = join(t.profile.realHome(), '.claude', 'plans') + '/';
       const writes = taps.flatMap((tp) => toolResults(tp).filter((r) => !r.isError && /has been (updated|created)|File created successfully|updated successfully/i.test(r.text)));
       const planFiles = writes.map((w) => /(\/\S+?\.md)\b/.exec(w.text)?.[1]).filter((p) => p && p.startsWith(plansDir));

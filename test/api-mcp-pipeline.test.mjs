@@ -47,8 +47,7 @@ before(async () => {
   await setProjectAssignment(key, { sets: [billing.id], includeGeneral: false });
 });
 after(async () => {
-  // The mock runs these tests start keep going in the background (worktree, branch, mock steps):
-  // stop each and wait for it to unwind, or its git writes race the rm below (ENOTEMPTY on .git/logs).
+  // Why: Runs still write to git in the background: without this wait the rm below can fail (ENOTEMPTY).
   for (const e of runs?.values() ?? []) { try { e.orch.stop(); } catch { /* already over */ } }
   await Promise.all([...(runs?.values() ?? [])].map((e) => e.launch?.catch(() => {})));
   if (srv) await new Promise((r) => srv.close(r));

@@ -8,6 +8,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const PRIME_MS = 1000;
 const LOCKED_RE = /NoStorageAccess|locked|denied|cancel/i;
+// Why: Without it Linux falls back to the kernel keyring, which a reboot empties: every vaulted secret would be lost.
 const ENTRY_OPTIONS = Object.freeze({ linux: Object.freeze({ store: 'secret-service' }) });
 
 let cached; // undefined: not tried yet
@@ -56,8 +57,8 @@ export function keyringOsStore({ keyring, item, kind, probeItem, now = Date.now 
     return track('get', () => entryOf().getSecret(signal));
   }
 
-  // A caller that timed out while waiting never writes: its existence read is stale and the vault lock is gone.
-  // The abort check and track() run in one synchronous step, so no other call slips in between.
+  // Why: A set or delete that timed out while it waited must not run later: the vault
+  // lock is gone, and the key there may be another vault's.
   async function nativeSet(bytes, signal) {
     while (pending) await pending.promise.catch(() => {});
     if (signal?.aborted) throw storeError('locked');
@@ -114,8 +115,7 @@ export function keyringOsStore({ keyring, item, kind, probeItem, now = Date.now 
       if (signal?.aborted) throw storeError('locked');
       return track('probe', () => nativeProbe(signal));
     },
-    // Remove the key item (export). Waits for the pending call, then one native delete through the guard. True when
-    // an item was removed.
+    // Why: A delete that timed out must not run later: it could remove the key of a new vault.
     async deleteKey({ signal } = {}) {
       dropPrimed();
       while (pending) await pending.promise.catch(() => {});

@@ -1,12 +1,5 @@
 #!/usr/bin/env node
-// tools/verify-option-mark-cdp.mjs — proves in Chrome that the mark of a pick-one option (`.qopt::before`) is a 16px circle
-// that fills only on the picked option, on every card that uses it, in light and dark at 1280px.
-// One card of each kind is opened: a run's question in the chat that tracks it, the Runs page's Clarify questions, a
-// Requirements question round and the Design sound card. Each is read as it opens and after a pick: a picked mark is an ink
-// ring with an ink fill inside its padding, an unpicked one has no fill, no row changes height and exactly the clicked option
-// of its group is picked.
-// Run: npm run verify:option-mark   (env: SHOTS_DIR, VERIFY_PORT, CHROME_BIN)
-//   SHOTS_DIR  where the PNGs and option-mark-measure.json go (default: a new temp folder); the path is printed.
+// Usage: npm run verify:option-mark (env: SHOTS_DIR, VERIFY_PORT, CHROME_BIN)
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -30,6 +23,7 @@ const proj = await proof.tempDir('worca-mark-proj-');
 const { mod, base, load } = await startProofServer({ home,
   env: { WORCA_HOME: path.join(home, '.worca-cc'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1', WORCA_FLAGS: 'requirements,design',
     WORCA_HOST_PID: undefined, WORCA_HOST: undefined, WORCA_AGENT_USER: undefined, WORCA_AGENT_HOME: undefined, WORCA_ALLOWED_HOSTS: undefined },
+  // Why: Only in seed: under the real HOME git may ask for a signing key and hang, or run personal hooks.
   async seed() {   // once HOME has moved: git then reads no setting of this machine
     for (const a of [['init', '-q', '-b', 'main'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) execFileSync('git', a, { cwd: proj });
     await writeFile(path.join(proj, 'README.md'), '# option mark proof\n');

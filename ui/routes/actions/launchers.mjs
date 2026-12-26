@@ -32,9 +32,8 @@ app.post('/api/actions/launchers/browse', async (req, res) => {
   catch (e) { res.json({ status: 'canceled', error: e.message }); }
 });
 
-// "Try": run the typed Editor / Terminal line (or the detected default when blank) on the home folder.
-// The one route that takes a command line from the request: the person is testing what they are about to
-// save. Same guards as saving it (D4) and as running actions on a hosted worca.
+// Why: This runs a command line from the request: without requireActions
+// anyone signed in to a hosted worca runs programs on it.
 app.post('/api/actions/launchers/try', async (req, res) => {
   if (!ctx.requireActions(req, res)) return;
   const kind = req.body?.kind;

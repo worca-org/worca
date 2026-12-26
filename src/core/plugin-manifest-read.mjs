@@ -1,11 +1,5 @@
-// src/core/plugin-manifest-read.mjs
-// The manifest of an installed plugin, for everything that lists what the plugins bring: agents, scripts, models, chat
-// channels and task sources ask for it on every load. So an answer is kept while the file stays as it is. A linked
-// plugin is its author's checkout and changes while Worca runs, so what counts is the file itself (its real path,
-// modification time, size and inode), not the plugin's name or its lock entry.
-//
-// Import nothing more here than the lock and the check: an engine adapter loads this file through plugin-models.mjs
-// before it has finished loading itself.
+// Why: Import only the lock and the check here: an engine adapter loads
+// this file before it has finished loading itself.
 
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';

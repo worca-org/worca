@@ -161,6 +161,7 @@ export function createRequiredPlugins({ host: el, deps }) {
   async function runMcpTeamAction(r, action, { owner = null, typed }) {
     const at = location.hash;
     // mcpApi never rejects: offline or a restarting server is an answer the error modal shows.
+    // Why: Post the hash the dialog showed: a freshly read one would accept a definition nobody approved.
     const res = await mcpApi('POST', `/api/mcp/teams/${encodeURIComponent(r.home)}/members/${encodeURIComponent(r.serverId)}/${action}`, { expectHash: r.hash });
     await loadTpScopes({ force: true });   // the checklist, the strip and the Projects cells read the new state; an older in-flight read never lands
     if (!res.ok) {
@@ -222,8 +223,7 @@ export function createRequiredPlugins({ host: el, deps }) {
       if (checklist) void openSetupChecklist(typed); else refreshMcpSurfaces();
     },
   });
-  // Resolves once #plugin-modal is closed and no other dialog holds typed text: a chain of dialogs waits on it (one install or
-  // update preview at a time).
+  // Why: Waits for typed text too: the next dialog would open over the one the person is typing in.
   function dialogsFree(typed) {
     return new Promise((res) => { const iv = setInterval(() => { if ((!el.pluginModal || el.pluginModal.classList.contains('hidden')) && !typed()) { clearInterval(iv); res(); } }, 200); });
   }

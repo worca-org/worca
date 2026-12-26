@@ -28,19 +28,17 @@ export async function inventoryFromCache(repoUrl, sha, subdir, { exec = defaultE
   const tmp = await mkdtemp(join(tmpdir(), 'worca-cc-consent-'));
   try {
     const tar = join(tmp, 'x.tar');
-    // `--` before the subdir positional so a dir like `-x`/`--output=…` can never
-    // be parsed as a git option (defense layer 2; the parser rejects it too).
+    // Why: Without --, git takes a plugin folder named --output=x as an option and writes over a file where Worca runs.
     await exec('git', ['--git-dir', repoCacheDir(repoUrl), 'archive', '--format=tar', '-o', tar,
       ...(subdir ? [sha, '--', subdir] : [sha])]);
-    // Extract with cwd = tmp (the destination) so tar never receives a native
-    // Windows path: Git-for-Windows GNU tar reads a colon in `-f` as a `host:path`
-    // remote spec ("cannot connect to C:") and cannot parse backslash separators.
-    // A relative `-f` and no `-C` sidesteps both; the archive lands in cwd.
+    // Why: GNU tar on Windows takes the colon of a C:\ path for a host name: give it only a relative name.
     await exec('tar', ['-xf', 'x.tar',
       ...(subdir ? ['--strip-components', String(subdir.split('/').length)] : [])], { cwd: tmp });
     await rm(tar, { force: true });
     // Defense-in-depth for the consent display: strip any symlink that escapes the
     // export root before inventorying (the tmp dir is deleted in finally regardless).
+    // Why: A link that leaves the plugin would let a listed, not yet approved
+    // plugin make this read any local file, or hang on a device.
     for (const rel of findEscapingSymlinks(tmp)) rmSync(join(tmp, rel), { force: true });
     const inv = buildInstallInventory(tmp);
     // buildInstallInventory bakes the throwaway export dir into setup commands

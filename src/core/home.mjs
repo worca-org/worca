@@ -17,6 +17,7 @@ import { dirname, join, resolve, sep } from 'node:path';
  * of the fixed settings file. (Mirrors normalizeProjectPath's tilde idiom.)
  */
 export function defaultRoot() {
+  // Why: On Windows homedir() ignores HOME: whoever sets HOME would get another, empty data folder.
   return process.env.HOME || process.env.USERPROFILE || homedir();
 }
 

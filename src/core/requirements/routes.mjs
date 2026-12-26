@@ -187,9 +187,7 @@ function sendBody(req, res, row) {
   if (row.status === 'failed' && row.error && row.error.code === 'STORE_FAILED') throw new RequirementsError('NOT_FOUND', row.error.message);
   const file = attachmentFile(row);
   if (!existsSync(file)) throw new RequirementsError('NOT_FOUND', 'file not found');
-  // The ETag is the row's sha256, so the bytes sent must be read in the same synchronous step as the row: no await between
-  // the row read and the body read, and no sendFile or streaming. If streaming is ever adopted, the ETag must come from
-  // the bytes actually served.
+  // Why: No await from the row to the body read: a replace in between sends new bytes under the old ETag.
   const etag = `"${row.sha256}"`;
   const fresh = req.headers['if-none-match'] === etag;
   const body = fresh ? null : readFileSync(file);   // before any header: a failed read answers JSON, not a typed body
@@ -789,14 +787,16 @@ export function registerRequirementsRoutes(app, { broadcast, server, deps = {} }
         assertCapacity();
         const s = { scopeType: b.scopeType, scopeKey: b.scopeKey };
         const plan = await prepareImport(s, b.fromTicket, { diskFiles: uploads }, d);
+        // Why: Slots can fill while the tracker answers; a feature created past the limit stays stuck at "looking".
         assertCapacity();   // again: the read awaited the tracker; from here to the orientation nothing awaits
         const made = createImported(s, { title: b.title, description: b.description, model }, plan, { by: by(req) }, d);
         startOrientation(made.seq, { by: by(req) }, d);
         onChange(made.seq);
         return res.status(201).json({ ...(await featureView(made.seq, d)), filesNotStored: made.filesNotStored, notOnTicket: made.notOnTicket });
       }
-      // A8 D2: the files are checked before anything is created, then stored and queued before the orientation
+      // Why: Both checks come before the create: a refusal after it leaves a feature stuck at "looking".
       const files = checkNewFiles('feature', [], uploads);
+      // Why: Check before the create: a refusal after it leaves a feature stuck at looking.
       assertCapacity();   // before creating: a refused start must not leave a feature stuck at "looking"
       const f = createFeature({ scopeType: b.scopeType, scopeKey: b.scopeKey, title: b.title, description: b.description, model }, { by: by(req) });
       // The feature exists now: a file that cannot be stored (a disk or database error; the refusals all came before the

@@ -20,8 +20,7 @@ export function isAbort(err) {
 export function sleep(ms, signal) {
   if (!ms || ms <= 0 || signal?.aborted) return Promise.resolve();
   return new Promise((resolve) => {
-    // Not unref'd: what a wait stands in front of is real work, and an unref'd timer would let a command line process
-    // exit in the middle of it.
+    // Why: Not unref'd: a command that only waits here would exit in the middle of its work.
     const timer = setTimeout(done, ms);
     function done() { clearTimeout(timer); signal?.removeEventListener?.('abort', done); resolve(); }
     signal?.addEventListener?.('abort', done, { once: true });

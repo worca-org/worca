@@ -18,25 +18,8 @@ const READ_SUBCOMMANDS = new Set([
 const LIST_ONLY = new Set(['branch', 'tag']);
 const NAV = new Set(['checkout', 'switch']);
 
-// ANY position, exact token or `=`-form prefix. Closes config injection
-// (`-c`/`--config-env` → hooks/pager/textconv = arbitrary exec), repo
-// redirection (`--git-dir`/`--work-tree`/`-C`), exec paths (`--exec-path`/
-// `--ext-diff`/`--textconv`), file writes (`--output`/`-o`) and transport
-// command overrides (`--upload-pack`/`--receive-pack`).
-//
-// The second row are worktree-scope ESCAPES demonstrated during planning (spec
-// D3 — the model reads ONLY inside its checkout): `diff --no-index <a> <b>` and
-// `blame --contents <file>` read ARBITRARY filesystem paths and print them,
-// bypassing every §7 deny; `grep -f/--file <path>` reads a pattern file from
-// anywhere; `--filters` runs a repo-configured smudge filter (arbitrary exec —
-// cat-file is already removed from the read tier, but blocking the flag is
-// defence-in-depth); `--color`/`--color=*` injects SGR escapes that make the
-// `diff --git ` header undetectable, defeating the protected-path section filter
-// (verified: `git diff --color=always` leaked a whole `.env`). `-f`/`--file` are
-// already in BRANCH_TAG_MUTATING/NAV_BLOCKED, so promoting them here changes no
-// existing behaviour. The short `-O` form of `--open-files-in-pager` (arbitrary
-// exec) needs a PREFIX guard, not a Set entry — `key('-Ocurl…')` returns the
-// whole token, so no exact match can catch it (handled in validateGitArgs below).
+// Why: git grep --open-files-in-pager runs any command, --contents and -f read
+// any file on the disk, --color hides .env from the filter.
 const BLOCKED_ANYWHERE = new Set([
   '-c', '--config-env', '--exec-path', '--git-dir', '--work-tree', '-C',
   '--ext-diff', '--textconv', '--output', '-o', '--upload-pack', '--receive-pack',
@@ -75,11 +58,8 @@ const SHAPE_BLOCKED = {
 // protected basename. `log --format` is commit metadata and stays allowed.
 const LIST_FORMAT_FLAGS = new Set(['--format', '--pretty']);
 const LIST_FORMAT_SUBS = new Set(['ls-tree', 'ls-files']);
-// Short options whose value may be ATTACHED on the patch/log subcommands
-// (`-Sfoo`, `-Gconfig`, `-L1,5:file`): everything after them in a cluster is data,
-// so the `-f`/`-o`/`-O` letter scan stops there. Only letters that take a value on
-// EVERY allowed subcommand belong here — a letter that is boolean somewhere would
-// let `-<letter>f` smuggle `--file` past the scan on that subcommand.
+// Why: A letter that takes no value on one allowed subcommand would hide a file or a
+// command from the scan there: `grep -Gf<path>`, `grep -GO<command>`.
 const PATCH_VALUE_SHORTS = new Set(['S', 'G', 'L']);
 
 const BRANCH_TAG_MUTATING = new Set([
@@ -183,9 +163,7 @@ export function validateGitArgs(rawArgs) {
   const args = rawArgs.map((a) => a.trim()).filter((a) => a.length);
   if (!args.length) return { ok: false, error: 'args must be a non-empty array of strings' };
   const sub = args[0];
-  // Which short letters swallow the rest of a cluster as their VALUE depends on the
-  // subcommand: grep's `-e<pat>`/`-C<n>`…, the patch/log family's `-S<str>`/`-G<re>`/
-  // `-L<range>`. Anywhere else no letter is trusted to take a value.
+  // Why: In git grep -G and -L are switches: one shared set of letters would let `-LO<cmd>` run a command.
   const valueShorts = sub === 'grep' ? GREP_VALUE_SHORTS : (READ_SUBCOMMANDS.has(sub) ? PATCH_VALUE_SHORTS : new Set());
   for (const a of args) {
     // Cluster guard for ATTACHED short-option values, which key() cannot normalise

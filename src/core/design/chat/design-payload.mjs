@@ -18,8 +18,7 @@ export const ATTACH_NOTE_MAX = 600;
 export const DESIGN_LIMITS = Object.freeze({ pins: 6, bytes: 32768, path: 512, text: 200, html: 2048, questions: 8, options: 6,
   brief: 3400, instruction: 3400, heading: 80, qtext: 500, why: 300, label: 120, summary: 80 });
 export const DESIGN_BLOCK_END = '[/design chat]';
-/** Every block marker a chat prompt holds, and the tag of a line it acts on. Global: use it with `replace` only
- *  (`test`/`exec` keep `lastIndex`). */
+// Why: Its g flag makes test() and exec() skip matches on the next call: use it with replace only.
 export const DESIGN_MARKER_RE = /\[\/?(design chat|composer canvas|worca context|worca event)\]/gi;
 
 const DESIGN_BLOCK_START = '[design chat]';
@@ -46,8 +45,8 @@ const ANSWER_ERROR = 'answer every question with one of its options';
 const text = (v) => (typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : '');
 const fail = (error) => ({ ok: false, error });
 
-/** The one cleaner: control and line-separator runs become a space, whitespace runs one space, a block marker
- *  `(name)`, then the cut. A value cleaned here cannot leave its line or open or close a block. */
+// Why: Replace markers after folding spaces: a marker split by a line break would
+// be missed, then joined, and page text could forge a block.
 export function clean(v, max) {
   return text(v).replace(CTRL_RE, ' ').replace(/\s+/g, ' ').trim().replace(DESIGN_MARKER_RE, '($1)').slice(0, max);
 }

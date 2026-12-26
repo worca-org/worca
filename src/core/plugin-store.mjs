@@ -128,9 +128,11 @@ export function buildInstallInventory(versionDir) {
       try {
         rawMeta = JSON.parse(readFileSync(join(aDir, f), 'utf8'));
         const af = rawMeta?.agentFile;
+        // Why: Also reads plugins nobody checked yet: agentFile may point outside the folder, even at a device.
         if (typeof af === 'string' && af.trim() && insideDir(aDir, af.trim())) mdFile = af.trim();
       } catch { /* unreadable sidecar: fall back to the sibling, and declare no forms */ }
       let tools = [];
+      // Why: A linked plugin may lack this file while it is edited; a throw would fail the whole Plugins list.
       try { tools = parseFrontmatter(readFileSync(join(aDir, mdFile), 'utf8'))?.tools ?? []; } catch { /* md missing */ }
       // Ask forms (spec §10). Consent states what the reviewer is agreeing to:
       // how many forms this agent can put on screen, and which file types those
@@ -354,11 +356,7 @@ function currentTarget(name) {
   try { return readlinkSync(pluginCurrentDir(name)); } catch { return null; }
 }
 
-// rmSync is the wrong primitive for a POSIX path that may be a symlink: it
-// stats THROUGH the link, so a link to a directory throws ERR_FS_EISDIR and a
-// DANGLING link reads as "already gone" and survives force:true (Node 23).
-// unlink removes the link itself; the fallback covers a real directory
-// (test fixtures build `current` as a plain dir).
+// Why: On some Node versions rmSync throws on a link to a folder and leaves a dangling link in place.
 const rmLink = (path) => {
   try { unlinkSync(path); return; } catch (err) {
     if (err.code === 'ENOENT') return;
@@ -376,6 +374,7 @@ const rmLink = (path) => {
 function swapCurrent(name, target) {
   const current = pluginCurrentDir(name);
   mkdirSync(pluginDir(name), { recursive: true });
+  // Why: Windows: symlinks need admin rights, a junction an absolute target, and rename over one fails.
   if (IS_WINDOWS) {
     rmLink(current); // unlink drops the junction only; rmSync without recursive throws EISDIR on it
     symlinkSync(resolve(pluginDir(name), target), current, 'junction');
@@ -388,6 +387,7 @@ function swapCurrent(name, target) {
 
 /** §6.1 step 4: failure before swap+lock landed -> delete the partial version
  *  dir, restore/remove current, tidy now-empty dirs. Prior state untouched. */
+// Why: Put the old link back when an update fails after the swap: it points at a folder that was just deleted.
 function cleanupFailedVersion(name, versionDir, prevCurrent) {
   rmSync(versionDir, { recursive: true, force: true });
   if (prevCurrent) { try { swapCurrent(name, prevCurrent); } catch { /* best effort */ } }
@@ -457,11 +457,7 @@ export async function installPlugin({ repoUrl, subdir = '', name, sha, marketpla
       ...(ref ? { ref } : {}),
     };
     writePluginsLock(lock);
-    // §6.1(3): workflow template import is the LAST install step (post-swap,
-    // post-lock). Own try/catch: an import INFRA failure (DB error) must not
-    // reach installPlugin's catch — cleanupFailedVersion would delete the version
-    // dir a just-written lock entry points at. The install itself already
-    // succeeded; warn and continue (re-import happens on the next update).
+    // Why: Must not throw: the outer catch would delete the version folder that the saved lock now points at.
     let workflowSkips = null;
     try {
       const wf = await importPluginWorkflows(name, versionDir);
@@ -711,8 +707,7 @@ export async function uninstallPlugin(name, { purge = false } = {}) {
   // refuses HERE, before removePluginWorkflows deletes the templates.
   await checkMcpStoreWritable(name);
   await removePluginWorkflows(name); // throws its ReferencedError with the referencing list
-  // MCP registry (§4.6): after every guard, so a refused uninstall keeps them and
-  // `worca plugin remove` does it too — its skills' memberships and Team state as well (skills registry §5).
+  // Why: Only after every guard: a refused uninstall must keep the plugin's set memberships and secrets.
   await removePluginServers(name);
   await removePluginSkills(name);
   // Bindings live in the DB, not in the plugin's data dir, so they would
@@ -772,8 +767,7 @@ export async function purgePluginData(name) {
   return { ok: true, name };
 }
 
-// Remove a plugin's data (`rm`), then (the vault in use) release every vault entry its secrets.json held: file first,
-// vault second. A failed release never fails the removal (store-vault.mjs logs it; the entry stays an orphan).
+// Why: Delete the file first: if that failed after the release, the secrets it names would be lost.
 async function removeDataWithSecrets(name, rm) {
   const { vaultInUse } = await import('./secrets/flag.mjs');
   const refs = vaultInUse() ? (await import('./plugin-config.mjs')).pluginSecretRefs(name) : [];

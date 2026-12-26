@@ -63,11 +63,7 @@ export function sizeLabel(bytes) {
   return `${n} ${units[i]}`;
 }
 
-// M3: Node has no openat, and O_NOFOLLOW guards only a path's last part: a FOLDER above swapped for a link (by a process an
-// agent left behind) between a containment check and an open resolves the lstat and the open alike through it. Linux — the
-// only platform agent isolation ships on — tells an open descriptor's real path, so there every open under a copy or a real
-// folder is checked inside its trusted root, and the walk lists each folder through its own handle. darwin / win32 (agents
-// run as the server's own user) keep the dev + ino check alone.
+// Why: An agent can swap a folder for a link after its check: on Linux list and open it only through the held handle.
 const PROC_FD = '/proc/self/fd';
 const fdPaths = process.platform === 'linux'
   ? { resolve: (fd) => readlink(`${PROC_FD}/${fd}`), dir: (fd) => `${PROC_FD}/${fd}` }
@@ -77,7 +73,7 @@ const fdPaths = process.platform === 'linux'
 async function fdInside(fd, root) {
   if (!fdPaths.resolve) return true;
   if (!root) return false;
-  // A handle on something that is no path (`pipe:[7]`) is nowhere: read as a path, it would be one below the current folder.
+  // Why: Linux names a pipe `pipe:[7]`: read as a path, that would lie in the current folder.
   try { const p = await fdPaths.resolve(fd); return isAbsolute(p) && pathInside(root, p); } catch { return false; }
 }
 /** Tests: swap the descriptor pair (`resolve(fd)` → its real path; `dir(fd)` → a path that lists the open folder, null to
@@ -131,12 +127,7 @@ const deny = (e) => e && (e.code === 'EACCES' || e.code === 'EPERM');
 const GONE = new Set(['ENOENT', 'ENOTDIR', 'ELOOP', 'EMLINK']);
 const outsideRoot = (p) => Object.assign(new Error(`refusing to scan a folder outside its root: ${p}`), { code: 'COPY_OUTSIDE' });
 
-/** Walk `root` (links never followed), calling `onEntry({ rel, abs, at, type, st, target })` for dirs, files and links
- *  (`target`: a link's, read when `onEntry` is given). A link at `root` itself is followed (a user's folder may be one)
- *  unless `rootLink` is false (a run's copy: refused). `rootReal` is the root's trusted realpath. On Linux (M3) each folder
- *  is opened once, no-follow, checked inside `rootReal`, then listed, lstat'ed and readlink'ed through that handle
- *  (`at` = `/proc/self/fd/<fd>/<name>`): a folder swapped for a link after its check is never listed through the link.
- *  `at` is valid only inside `onEntry` (the handle closes after its folder); elsewhere it is `abs`. */
+// Why: On Linux `at` goes through an open handle: used after onEntry returns it can name another file.
 async function walk(root, ctx, { ceiling = Infinity, onEntry, rootLink = true, rootReal = null } = {}) {
   if (!rootLink && (await lstat(root)).isSymbolicLink()) throw Object.assign(new Error(`refusing to scan a link: ${root}`), { code: 'COPY_IS_LINK' });
   const trusted = rootReal ?? real(root);
@@ -232,13 +223,7 @@ export async function checkFolderSize(root, { limits = folderCopyLimits(), name,
 
 const sha1Text = (t) => createHash('sha1').update(String(t)).digest('hex');
 
-/** `path` opened for reading as the very file its lstat `st` saw — one handle, never the name twice: never through a
- *  link at its own name (O_NOFOLLOW; win32 has none, the dev + ino check stands in), never blocking on a FIFO, and the
- *  same dev + ino (a folder above swapped for a link after the lstat would open another file). On Linux (M3) the
- *  descriptor's real path must also be `root` (the caller's trusted realpath) or inside it: a folder above swapped for a
- *  link BEFORE the lstat resolves the lstat and the open to the same outside file, which dev + ino cannot tell. Null when
- *  the entry is no longer that regular file: a process the agent left behind can swap a file for a link between lstat
- *  and read. */
+// Why: Without O_NONBLOCK a pipe swapped in after the lstat blocks this open for good.
 export async function openRegular(path, st, { root = null } = {}) {
   if (!st?.isFile()) return null;
   let fh;
@@ -280,9 +265,7 @@ async function pumpHandle(fh, out = null) {
 }
 /** sha1 + size of an open handle's bytes. */
 export async function hashHandle(fh) { return pumpHandle(fh); }
-/** Copy an open handle's bytes into a NEW file `dst` (`wx`: a link or a file planted there throws EEXIST, never written
- *  through), hashing them on the way; `mode` and `times` ([atime, mtime] in seconds) are set through the new file's own
- *  handle, never by name. { hex, size } */
+// Why: `wx`, never `w`: a link that an agent plants at `dst` would send the bytes into another file.
 export async function copyHandle(fh, dst, { mode = null, times = null } = {}) {
   const out = await open(dst, 'wx');
   try {
@@ -337,8 +320,7 @@ export async function copyFolder(root, dest, { limits = folderCopyLimits(), home
   for (const e of entries) {
     if (e.type !== 'dir') continue;
     if (signal?.aborted) throw stopError();
-    // dir modes are not restored: the copy stays writable. Never `recursive` (c6): the walk is pre-order, so the parent
-    // exists, and an EEXIST means the run disk folds names — `Docs/` and `docs/` of a case-sensitive source would merge.
+    // Why: Not recursive: on a disk that folds case, `Docs` and `docs` of the source would silently merge.
     try { await mkdir(destOf(e.rel)); } catch (err) {
       if (err && err.code === 'EEXIST') throw caseCollision(e);
       throw err;
@@ -519,6 +501,8 @@ export async function scanChanges(copyDir, manifest, { realRoot = copyDir, exclu
     // c6: on a volume that folds names the unreadable entry can be spelled otherwise (`Docs` holds `docs/a.md`): a
     // manifest path whose lstat in the copy is refused (EACCES / EPERM) is unknown too. Only a refusal counts — an
     // lstat that answers keeps `deleted` (the exact-path rule: a case-only rename is deleted + added).
+    // Why: A folder without read permission may still answer lstat: its files are
+    // unknown, never deleted, or Apply deletes the real ones.
     let refused = w.unreadable.some((u) => p === u || p.startsWith(`${u}/`));
     if (!refused) { try { await lstat(join(copyDir, ...p.split('/'))); } catch (e) { refused = deny(e); } }
     if (refused) { out.push({ path: p, change: 'modified', size: m.size ?? 0, ...(m.link != null ? { link: true } : {}) }); continue; }

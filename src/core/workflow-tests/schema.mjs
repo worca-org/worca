@@ -1,9 +1,7 @@
 // src/core/workflow-tests/schema.mjs — the workflow-tests DDL (v102–v105), moved out of db.mjs (plans/workflow-tests-part4-plan.md
 // P4-Q13: db.mjs is over its size cap). Pure strings, no imports: db.mjs imports this module, never the other way round.
 
-// v102 (plans/workflow-tests-plan.md, #721 workflow part): every save keeps the state it replaced (version_no NULL,
-// the last 50 per workflow) and Save version keeps a numbered state (never pruned). Append-only and FK-free like
-// ask_cost_ledger, so history outlives a deleted workflows row. `graph` = {nodes, wires, canvas?, codeGraph?}.
+// Why: No table here has a foreign key to workflows: a cascade would delete a person's versions and examples with it.
 export const WORKFLOW_REVISIONS_DDL = `
 CREATE TABLE IF NOT EXISTS workflow_revisions (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -26,8 +26,7 @@ const GITHUB = { name: 'github', type: 'stdio', command: 'npx', args: ['-y', '@m
   env: { GITHUB_HOST: { field: 'host' }, GITHUB_PERSONAL_ACCESS_TOKEN: { field: 'token' } },
   fields: [{ key: 'host', label: 'Host', required: true }, { key: 'token', label: 'Token', secret: true, required: true }],
   values: { host: 'github.acme.io' } };
-// Offline fixtures: a background Test (§7.3) of what these tests install must never reach the network —
-// linear points at a closed loopback port, probe runs `node --version`, github waits for its token.
+// Why: A background Test really connects: a real address or a set GitHub token here reaches the network.
 const LINEAR = { name: 'linear', type: 'http', url: 'http://127.0.0.1:9/mcp', fields: [] };
 // No fields and a command that exits at once: a real background Test fails fast and records it.
 const PROBE = { name: 'probe', type: 'stdio', command: 'node', args: ['--version'], fields: [] };

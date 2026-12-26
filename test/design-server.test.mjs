@@ -86,6 +86,7 @@ test('hello lists open builds; an idle server says []', async () => {
     assert.deepEqual(Object.keys(h2.design[0]).sort(), ['buildId', 'designId', 'status', 'title', 'waiting']);
   } finally {
     // In a finally: a hung build left in memory would make every later settled() wait forever.
+    // Why: End the hung build even when a check fails: left in memory, every later settled() waits for ever.
     await endHung(buildId);
   }
   // The next test reads every design- frame its socket gets: this build's terminal frame must be out first.

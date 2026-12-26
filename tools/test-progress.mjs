@@ -1,9 +1,4 @@
-// tools/test-progress.mjs — optional progress file and finish notification for a local suite run. Loaded only when
-// WORCA_TEST_PROGRESS=1 or WORCA_TEST_NOTIFY=1 (tools/test.mjs), never in CI.
-// The progress file is a contract any project's runner can write and any display can read (CONTRIBUTING.md, "Watch a
-// suite's progress"): /tmp/test-progress-<uid>/<pid>.json. tools/statusline-test-progress.sh is a reader people copy
-// into their own status line script, so a change that breaks that reader raises PROGRESS_VERSION.
-// Nothing here may change a run's result: every error is swallowed.
+// Why: A throw in this file would turn a green suite red: each error is swallowed on purpose.
 import { spawnSync } from 'node:child_process';
 import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -41,6 +36,7 @@ function writeAtomic(file, text) {
   try { writeFileSync(tmp, text, { mode: 0o600 }); renameSync(tmp, file); } catch (e) { rmSync(tmp, { force: true }); throw e; }
 }
 
+// Why: The runner does not catch what this throws: a cache it cannot write would turn a green suite red.
 export function saveCounts(file, measured) {
   try {
     if (!Object.keys(measured).length) return;
@@ -55,6 +51,7 @@ const gone = (pid) => { try { process.kill(pid, 0); return false; } catch (e) { 
 export function openProgressFile(dir, pid = process.pid) {
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
+    // Why: /tmp is shared: another account can make this folder first, with links that our writes would follow.
     const st = lstatSync(dir); // /tmp is shared: never write through another account's folder or link
     if (!st.isDirectory() || (process.getuid && st.uid !== process.getuid())) return null;
     for (const name of readdirSync(dir)) {

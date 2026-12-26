@@ -344,6 +344,7 @@ const rowChainKeys = (r) => [
   r.pipelineId && `p:${r.pipelineId}`,
   r.kind === 'sched' && `t:${r.key.slice('sched:'.length)}`,
   r.kind === 'live' && r.runId && `r:${r.runId}`,
+  // Why: A started ticket's run keeps the ticket's id: without this key it also lists outside its group.
   r.kind === 'live' && r.runId && `t:${r.runId}`,
 ].filter(Boolean);
 
@@ -773,6 +774,7 @@ function dedupeRows(rows0, groupRows, raw, stacked) {
   const ownMs = (r) => (stacked.has(r.pipelineId) ? stacked.get(r.pipelineId) : Number.isFinite(r.activityMs) ? r.activityMs : r.sortMs);
   const roundNeeds = (x) => (x.rounds || []).some((rd) => rd.needs);
   for (const r of rows0) {
+    // Why: Keep roundNeeds here: the rebuild sets needs to false and would hide a round that failed or paused.
     if (!r.needs || !r.model.prNeeds || !r.pipelineId || roundNeeds(r)) continue;
     cands.set(r.pipelineId, { pid: r.pipelineId, urls: prUrlsOf((raw.get(r) || {}).run), at: ownMs(r) });
   }

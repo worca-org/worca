@@ -34,6 +34,7 @@ export function agyVariantGroups() {
   const out = [];
   for (const g of groups.values()) {
     const holder = all.find((m) => m.id.toLowerCase() === g.base.toLowerCase());
+    // Why: Without this, the merge would move picks onto another harness's model.
     if (holder && holder.engine !== 'gemini') continue;   // the id is taken by another harness's entry
     const baseExists = !!holder;
     if (g.variants.length < 2 && !baseExists) continue;
@@ -83,6 +84,7 @@ async function doMerge(base, deps) {
   }
   const target = listGlobalModels().find((m) => m.id.toLowerCase() === want).id;
   const map = new Map(group.variants.map((v) => [v.id.toLowerCase(), { model: target, effort: v.effort }]));
+  // Why: Rewrite picks before any removal: a crash in between would leave picks on a model that is gone.
   const project = rewriteProjectModelPicks(map);
   const user = await rewriteModelUses(map);
   const removed = [];

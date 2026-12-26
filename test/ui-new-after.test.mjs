@@ -35,8 +35,7 @@ const BRANCHES = {
   '/a/svc-empty': { branches: [], current: '', runs: [] },
 };
 const tick = (n = 1) => new Promise((r) => setTimeout(r, n));
-// boot()'s fixed 60 ms budget can expire before the deliberately SLOW (25 ms) branch fetch lands,
-// which flakes under parallel test load. Wait for the rebuilt list instead of a fixed delay.
+// Why: Under load the slow branch answer can land after a fixed wait: wait for the rebuilt list.
 async function branchesReady(doc) {
   for (let i = 0; i < 200 && !doc.getElementById('sourceBranch').dataset.current; i++) await tick(5);
 }

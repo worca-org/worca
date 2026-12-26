@@ -248,8 +248,7 @@ async function removeWorkspace(req, res) {
     const report = await deleteWorkspace(id);
     try { if (cancelForTarget({ workspaceId: id })) ctx.emitChanged('schedules-changed', 'target-removed'); }
     catch (err) { console.error(`[worca-ui] schedule cleanup failed: ${err && err.message ? err.message : err}`); }
-    // FEAT-7: the last workspace gone → the next Create workspace shows the walkthrough again.
-    // Best effort: the workspace IS deleted, so a settings write failure never fails the DELETE.
+    // Why: The workspace is already gone: a failed settings write must not turn the delete into an error.
     try { if (await resetWorkspaceGuideIfNoWorkspaces()) ctx.emitChanged('onboarding-changed'); }
     catch (err) { console.error(`[worca-ui] workspace walkthrough reset failed: ${err && err.message ? err.message : err}`); }
     ctx.emitChanged('workspaces-changed', 'deleted');
@@ -423,18 +422,18 @@ async function scanAgain(req, res) {
       error: engine === 'claude' ? 'This workspace has no scan model saved (or the saved model is no longer available); choose one to scan.' : needsModelText(engine),
     });
   }
-  // Consent: this request's, else the stored one for the same engine (D8).
+  // Why: Consent holds for one engine: used for another, that engine would run without the guardrails unasked.
   const stored = ws.scanModels && ws.scanModels.allowUnguardedEngine === true && pickEngine(ws.scanModels) === engine;
   const scanOpts = { id: ws.id, name: ws.name, projectPaths: ws.projectPaths, rescan: true, models, engine, allowUnguardedEngine: via.consent || stored };
-  // A consented start that keeps the stored pick records the consent on it, only after the start answered 200 (I3).
+  // Why: Consent is stored only once the scan has started: a refused start
+  // must not lift the guardrails for later scans.
   const keepConsent = async () => {
     if (via.consent && !stored && !models.replacesPick && models.source !== 'explicit' && ws.scanModels && pickEngine(ws.scanModels) === engine) {
       await recordScanConsent(ws.id, { engine, pick: ws.scanModels });   // re-reads the pick inside the write (R-3)
     }
   };
   if (req.body && req.body.autoRescan === true) {
-    // The prompted add/remove flow: tag the run as startAutoRescan would, so a next member change
-    // supersedes it exactly like a server-started auto-rescan.
+    // Why: Untagged, the next member change is refused instead of replacing this scan.
     const out = await ctx.scanStarter.start(scanOpts, { mock: req.body.mock === true, starter: req });
     const runId = out.body && out.body.runId;
     const entry = runId ? ctx.runs.get(runId) : null;

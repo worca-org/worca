@@ -244,7 +244,7 @@ class AskTurn extends EventEmitter {
     this.mcp = mcp && Array.isArray(mcp.copies) && mcp.copies.length ? mcp : null;
     this._mcpNoted = new Set();       // §10: copies already given a muted line by THIS attempt's reducer
     this._worktreeMutated = false;    // §9.1 (D17): set by the reducer's onWorktreeMutation; asks for the join notice
-    // §5.5.3: the reducer's text redactor — Ask's patterns, then this turn's registry values (and their encodings).
+    // Why: createRedactor masks only this turn's secret values: without redactAskText any other key is saved as it is.
     this._mcpRedact = this.mcp && this.mcp.secretValues.length
       ? ((r) => (s) => r.text(redactAskText(s)))(createRedactor(this.mcp.secretValues))
       : null;
@@ -464,6 +464,7 @@ class AskTurn extends EventEmitter {
   }
 
   _persistBlocks() {
+    // Why: Once the reply has ended, a click may have changed a stored card: a late write would undo it.
     if (this._completed) return;                                  // v7: after _complete() the terminal write owns the row
     // R-A: the card (and every mid-turn notice) must survive a server restart
     // and be visible to findCard/updateCardBlock while the turn streams.
@@ -707,7 +708,7 @@ class AskTurn extends EventEmitter {
    * model as text: no card, no notice.
    */
   async _onCardProposal(kind, { name = kind.tools[0], input, text, isError }) {
-    // A project's sandbox settings are an environment card, with that card's checks.
+    // Why: Only the environment card checks that the named project belongs to this chat.
     if (kind.type === 'project' && input && input.kind === 'sandbox') kind = ENVIRONMENT_KIND;
     // events.mjs hands over a script call only when it waits for the person; every other kind says so in its answer.
     if (kind.type !== 'script-approval' && !childAccepted(text, isError)) return;
@@ -874,10 +875,7 @@ class AskTurn extends EventEmitter {
     return this._sessionCostBaseline;
   }
 
-  /** The limits an attempt's spawn gets. Claude's --max-budget-usd counts the whole session, earlier turns included
-   *  (session-host.mjs HOST_BUDGET_IS_CUMULATIVE), so an attempt that resumes the session the baseline belongs to gets
-   *  the per-turn cap plus that session's booked total, as session-host `_maxBudgetUsd` does (#1479). The
-   *  resume-fallback retry runs a fresh session and keeps the raw cap. Locked-down engines never read the flag. */
+  // Why: claude counts cost and budget over the whole session, so a resumed chat would stop too early.
   _spawnLimits(limitsNow, isRetry) {
     const cap = limitsNow.maxBudgetUsd;
     const base = this._costBaseline();
@@ -967,10 +965,7 @@ class AskTurn extends EventEmitter {
     await Promise.race([this.reducer.settle(), aborted]);
   }
 
-  /** Skills registry §4.4: materialize this turn's mount, then name exactly what was written — P3 leaves out a skill it
-   *  could not copy (`failed`) and a plugin left with none — in the prompt section (appended last), the sub-agent note
-   *  and the allow rules. A failure never breaks the turn: it runs without set skills and says so. Both ids become path
-   *  segments, so both are shape-checked first, and the two folders they name must be real folders, never symlinks. */
+  // Why: Both ids become folder names and the sweep below deletes: an id such as .. would leave the chat's folder.
   async _mountSkills() {
     const d = this.deps;
     try {
@@ -1075,6 +1070,7 @@ class AskTurn extends EventEmitter {
    * the end-to-end pin of the summary rule.
    */
   async _complete({ kind, status, reason = null, message = null, errorClass = undefined, code = undefined, notInstalled = null }) {
+    // Why: An error or an endless wait in here skips the done event: the chat then stays busy until a restart.
     if (this._completed) return { status: this.status };
     this._completed = true;
     const d = this.deps;
@@ -1122,10 +1118,12 @@ class AskTurn extends EventEmitter {
     // PD2: the MCP child's classifier spend (propose_workflow task mode) is real money this turn caused — it rides
     // the SAME figure the four sinks read. No `result` frame (stopped early) still books it: the classifier ran.
     const extra = Math.round((Number(this.extraCostUsd) || 0) * 1e6) / 1e6;
+    // Why: With no result frame, null here would lose what the workflow classifier spent.
     const costUsd = summary.costUsd == null ? (extra > 0 ? extra : null) : Math.round((summary.costUsd + extra) * 1e6) / 1e6;
     // Persist BEFORE broadcasting: a client re-fetch on the terminal frame must
     // never see a still-streaming row. finishMessage gets the FULL patch (B-5).
     try {
+      // Why: If a write threw here, no done event would follow and the chat would stay busy until a restart.
       d.store.finishMessage(this.assistantMessageId, {
         text: summary.text, blocks: summary.blocks, status: finalStatus, reason,
         usage: summary.usage, costUsd, durationMs: summary.durationMs,
@@ -1327,7 +1325,8 @@ class AskTurn extends EventEmitter {
       const scratchDir = join(d.worcaHome(), 'tmp', 'ask');
       this.scratchDir = scratchDir;
       await d.fs.mkdir(scratchDir, { recursive: true });
-      // 1.4: before anything is mounted in the thread's folder (skills, the chat's worktree) or read from it.
+      // Why: Claim first: another person's agent may have made this folder,
+      // and could read or change what is mounted in it.
       d.claimThreadDir(this.threadId);
       // D13 title runs CONCURRENTLY with the turn from here — the haiku call
       // cwd's into scratchDir, so not a line earlier. Idempotent: the call after
@@ -1347,6 +1346,7 @@ class AskTurn extends EventEmitter {
       // message like the mcp json (a deferred event turn starts before this turn's finally runs). A turn stopped before
       // this point (its thread being deleted) writes nothing.
       if (this.skills && !this.abort.signal.aborted) await this._mountSkills();
+      // Why: worcaHome() ends in .worca-cc: as the base, the chat's tools would open a second, empty home.
       const homeBase = process.env.WORCA_HOME?.trim()
         ? pathResolve(process.env.WORCA_HOME)
         : dirname(d.worcaHome());
@@ -1387,8 +1387,7 @@ class AskTurn extends EventEmitter {
       const limitsNow = this.limitsCap ? capTurnLimits(limitsAsked, this.limitsCap, { priced: !this.lockedDown || !!this._ratesFor(this.model) }) : limitsAsked;
       if (this.lockedDown) {
         out = await this._engineGate(limitsNow);
-        // A refused turn never starts the engine — not even for the title, which falls back to the prompt's own words,
-        // as it does on an engine that makes no title call (chat descriptor `titles`).
+        // Why: The gate may have refused an engine that is not locked down: it must not run for the title either.
         if (out || !this.chat.titles) this._titleOffline = true;
         if (!out) this._kickoffTitle();
       }
@@ -1399,6 +1398,7 @@ class AskTurn extends EventEmitter {
     } finally {
       if (timer != null) d.clearTimeout(timer);
       if (mcpConfigPath) await d.fs.unlink(mcpConfigPath).catch(() => {});
+      // Why: If this threw, the bridges below would stay open and their tokens valid until a restart.
       if (this._skillBase) { try { await d.removeSkillMount(this._skillBase); } catch { /* best effort: the thread's folder goes with the thread */ } }
       if (bridges) bridges.disposeAll();
       this.relay = this.commands = this.proxyBridge = this.tabsBridge = null;
@@ -1481,7 +1481,7 @@ class AskTurn extends EventEmitter {
         // Skills registry §4.4: every attempt too, until the sideload safety net drops the layer.
         skills: this.skills && this.skillMount ? { pluginDirs: this.skillMount.pluginDirs, names: this.skillNames } : null,
       });
-      // With the relay, the chat's claude runs as the person's agent user (agent-pool.mjs).
+      // Why: Without this the chat's claude runs as the server's own user and can read every person's files.
       if (this.relay) options.asAgent = true;
       try {
         await d.runClaudeImpl(options);
@@ -1516,11 +1516,7 @@ class AskTurn extends EventEmitter {
           this._limitNotice(s.reason, limitsNow);
           return await this._complete({ kind: 'done', status: 'stopped', reason: s.reason });
         }
-        // (2b) Skills registry §4.4 safety net: a Claude Code that refuses --plugin-dir (managed disableSideloadFlags the
-        // host check could not read, or a CLI without the flag) fails before any init — said in the runner's error
-        // (stderr), the reducer's errors or a plain stdout line (`said`). The same attempt runs again without the set
-        // skills — same prompt, same --resume (the session was never reached). Before (3), which would otherwise spend
-        // the one retry on a dead-session guess and fail again on the same flag.
+        // Why: Must stay before the dead-session check: that retry sends the refused flag again and fails.
         if (!isRetry && options.pluginDirs && !s.sawInit && SIDELOAD_REFUSED_RE.test([err?.message || '', ...(s.errors || []), ...said].join('\n'))) {
           this.skills = null;
           if (this._promptWithoutSkills !== null) this.systemPrompt = this._promptWithoutSkills;   // no skills, no section

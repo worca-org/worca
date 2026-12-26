@@ -164,8 +164,7 @@ app.post('/api/ask/tabs', async (req, res) => {
   if (op !== 'startDesign' && !ctx.toolPanelOn()) return res.status(403).json({ error: `tabs: ${op} needs the Tool panel feature (Settings › Labs)` });
   try { res.json({ result: await TAB_OPS[op](threadId, input, token) }); } catch (e) { ctx.tabFailure(res, e); }
 });
-// Chat file links (issue 1064 §2): which candidate paths of an answer exist in the chat's root. Same guard as the Files
-// tab (terminalCallerOk: exact origin, never a possible agent). Refused paths answer {ok:false} like missing ones.
+// Why: Another page on this machine must not learn which files a chat's folder holds: exact origin only.
 app.post('/api/ask/files/resolve', async (req, res) => {
   if (!ctx.terminalCallerOk(req, res)) return;
   const b = req.body && typeof req.body === 'object' ? req.body : {};
@@ -185,15 +184,14 @@ app.post('/api/ask/files/resolve', async (req, res) => {
   }
 });
 
-// Card ids with a Save in flight: the mint + the row write await, so the
-// `state === 'proposed'` check alone would let two Saves both pass and write two rows.
+// Why: The state flips only after awaits: without this set two clicks start two runs or save two workflows.
 const askCardBusy = new Set();
 
 /** Save a PROPOSED workflow card: adopt the twin (nothing written) or write a new origin:'auto' row (spec §8.4, PD9). */
 async function saveWorkflowCard(threadId, block, body = {}) {
   const card = block.card || {};
   const registry = loadAgentRegistry(ctx.AGENTS_DIR);
-  // Only the chat's engine's models: a node pick of another engine's model would be dropped at run start.
+  // Why: A node pick of another engine's model would be dropped at run start.
   const models = modelsOfEngine(await listModels(''), askChatEngineOf(askGetThread(threadId)) || 'claude');
   // A non-string `name` would be stringified by cleanText ("[object Object]" as the
   // workflow name) — only a string counts; anything else falls back to the card's own.
@@ -202,9 +200,7 @@ async function saveWorkflowCard(threadId, block, body = {}) {
     { proposal: card, models, registry },
   ) || { name: card.name, nodes: {} };
   let workflowId; let name; let matched = false; let nodes = card.nodes;
-  // `card.match` is a snapshot from proposal time; a row archived or deleted since
-  // (composer delete) must not be "adopted" as a dangling id — re-check it still
-  // reads (readWorkflow returns null for archived/missing rows; wf_default always reads).
+  // Why: The match may be archived since the proposal: the card would then name a workflow that cannot run.
   if (card.match && card.match.id && (await readWorkflow(card.match.id))) {
     workflowId = card.match.id; name = card.match.name; matched = true;   // adopt: name/nodes ignored, row untouched
   } else {

@@ -7,8 +7,7 @@
 import { BEARER_RE, MESSENGER_PASSES, QUERY_TOKEN_RE, TELEGRAM_BOT_RE } from '../chat/redact.mjs';
 import { CREDENTIAL_PASSES, MARK_TAG } from '../../shared/secret-redact.mjs';
 
-/** PEM private keys. With no END left the match takes the rest and puts it back, so later BEGINs do not read it again.
- *  The one shape whose mark stands for several lines. */
+// Why: Without the second branch many BEGIN lines and no END are rescanned from each one, and the server hangs.
 export const PEM_KEY_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----)|[\s\S]*)/g;
 
 /** Extra patterns applied after the messenger ones (order matters only for overlapping hits). */
@@ -191,6 +190,8 @@ const head = (s, max, mask) => {
 export function redactTail(s, max) {
   const raw = s == null ? '' : String(s);
   const near = raw.slice(-(max + CUT_AHEAD));
+  // Why: Marks are shorter than what they hide, so the raw cut can end up in
+  // what is shown: half a login would stand there.
   return redactCutText(near, { head: near.length < raw.length }).slice(-max);
 }
 
@@ -229,7 +230,7 @@ function keyLinesOut(s) {
   let out = '';
   let done = 0;
   const mark = (from, to) => { if (to > done) { out += s.slice(done, Math.max(done, from)) + s.slice(Math.max(done, from), to).replace(/[^\n]+/g, '<redacted>'); done = to; } };
-  // A line may hold thousands of these: its end is looked for once, and nothing before `done` is read again.
+  // Why: Searching the line end again for each mark takes seconds on one long line with many of them.
   let eol = -1;
   const lineEnd = (at) => { if (eol < at) { eol = s.indexOf('\n', at); if (eol < 0) eol = s.length; } return eol; };
   const edges = [...s.matchAll(KEY_LINE_RE)];
@@ -251,7 +252,7 @@ export function redactAskLines(lines) {
   return shown.length === src.length ? shown : keyless.split('\n').map((l) => redactAskText(l));
 }
 
-/** More of one unbroken run than this is output (a file on one line), not the rest of a credential. */
+// Why: A token can be this long: with a smaller limit the rest of a cut one is shown.
 const CUT_WORD = 8192;
 /** A first line shorter than this goes whole: a cut in `Authorization: Bearer …` can leave the value without its name. */
 const CUT_LINE = 1024;

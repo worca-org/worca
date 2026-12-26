@@ -17,7 +17,7 @@ function typedRepoOf(projectDir) {
   return key ? readTeamRepo(key) : null;
 }
 
-/** A regular file of at most 1 MiB, else null (absent): a FIFO or a device (`/dev/zero`) would block the event loop. */
+// Why: A pipe or an endless device at this path would block the whole server in a plain read.
 function readSmallFile(p) {
   try { return readRegularTextSync(p, { follow: true, maxBytes: 1 << 20 }); } catch { return null; }
 }
@@ -136,7 +136,7 @@ export async function setTypedTeamRepo(key, projectDir, raw) {
     // Checked with the credential the team branches are written with (a per-repository token may only be the write one).
     info = await createGithubClient({ owner: gh.owner, repo: gh.repo, role: 'write' }).json('GET', '');
   } catch (err) {
-    // Named as parsed, never as pasted (a URL may carry a token).
+    // Why: A pasted URL may carry a token, so the answer names only the repository read from it.
     if (err?.code === 'GITHUB_NOT_FOUND') throw badRequest(`not found on GitHub: ${gh.owner}/${gh.repo}${err.anonymous ? ' (a private repository needs GH_TOKEN)' : ''}`);
     throw err;
   }

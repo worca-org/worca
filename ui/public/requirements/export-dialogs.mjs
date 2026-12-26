@@ -173,6 +173,7 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
     }
 
     /** `draw`: a load that the person's own pick asked for draws a change of theirs; the first one does not (openSetup's end). */
+    // Why: Check after every answer: a late one for an old pick would be saved with the new connection.
     async function load(from, draw = sync) {
       const n = ++st.loads;
       st.ready = false;
@@ -392,6 +393,7 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
       ctx.setBusy(true);
       if (ctx.wait) ctx.wait(true);   // the buttons wait (a send re-enabled them) until Not Ready opens
       let now = null;
+      // Why: If this read throws, the dialog stays busy and neither Cancel nor Escape can close it.
       try { const data = await api('GET', `/api/requirements/${ctx.f.seq}`); now = data && data.feature; } catch { /* the dialog's copy */ }
       ctx.setBusy(false);
       if (!live(ctx.g)) return;
@@ -406,6 +408,7 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
     const { f } = ctx;
     ctx.setBusy(true);
     let data = null;
+    // Why: Nobody catches a throw here: the dialog would stay busy, with no way to close it.
     try { data = await api('GET', `/api/requirements/${f.seq}`); } catch { /* the sentence below */ }
     ctx.setBusy(false);
     if (!live(g)) return;
@@ -434,6 +437,7 @@ export function createExportDialogs({ host, openModal, closeDialog, dialogGen, s
       const res = await api('POST', exportUrl(f), body);
       setBusy(false);
       statusEl.replaceChildren();
+      // Why: Else a late answer closes the dialog opened since, with what was typed in it.
       if (!live(g)) { if (onScreen(f.seq)) void repaint(); return; }
       closeDialog(false);
       exported(f, res);

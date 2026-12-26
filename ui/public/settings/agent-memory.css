@@ -19,6 +19,7 @@
 .mem-health-head .mem-defrag-split{margin-left:auto;}
 /* Defragment │ ▾: the menu drops under the split (.btn-split.mini). Doubled class: `.wfv-menu{position:fixed}` loads
    later at one class less and would pin the menu to the viewport. */
+/* Why: With one class, .wfv-menu's position:fixed wins and the menu opens below the window. */
 .mem-defrag-menu.btn-split-menu{position:absolute;}
 /* Settings → Memory: the line pointing at the Defragment model: its helper job on Claude and Codex (#models/jobs/helpers/<harness>), else the harness's Quick jobs role (#models/jobs/roles/<harness>). */
 .mem-model-link{margin:0 0 16px;}

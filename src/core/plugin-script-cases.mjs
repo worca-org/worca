@@ -66,9 +66,7 @@ export async function runPluginScriptCases(absDir, deps = {}) {
   const out = { scripts: [], passed: 0, failed: 0, unchecked: 0, stopped: false, problems: [] };
   const stopRequested = typeof deps.stopRequested === 'function' ? deps.stopRequested : () => false;
   if (!existsSync(dir)) return out;
-  // The plugin dir IS the registry for this run: its scripts load as the only
-  // layer. agentKeys is empty on purpose — D16 drops a script whose key a HOST
-  // agent holds, which says nothing about a folder that is only being linted.
+  // Why: With the host's agent keys here, a script named like an agent is skipped and its cases never run.
   const registry = loadScriptRegistry({
     scriptsDir: dir, userScriptsDir: null, includePlugins: false, agentKeys: [],
   });

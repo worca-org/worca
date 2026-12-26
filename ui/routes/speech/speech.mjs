@@ -57,6 +57,7 @@ app.post('/api/speech/synthesize', async (req, res) => {
     if (up.body) for await (const chunk of up.body) { if (res.destroyed) break; res.write(chunk); }
     res.end();
   } catch {
+    // Why: end() would finish the answer normally, and the browser would play a cut-off reply as a whole one.
     res.destroy();   // upstream died mid-stream: the browser's audio fails, voice drops to text-only
   }
 });

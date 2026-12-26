@@ -287,7 +287,7 @@ export function launchAndWatch(cmd, { spawn, watchMs = 2000 } = {}) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      // Keep draining stderr without holding the server's event loop (a closed pipe could kill the app).
+      // Why: Do not close stderr here: the editor still running could die on its next write to it.
       child.stderr?.removeAllListeners('data');
       child.stderr?.resume?.();
       child.stderr?.unref?.();

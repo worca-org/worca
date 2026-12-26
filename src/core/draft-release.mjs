@@ -46,7 +46,7 @@ export async function draftReleasesOnMerge({ prState = prLifecycleState, createR
       let state = null;
       try { state = await prState({ projectDir: p.projectDir, prUrl: p.prUrl }); } catch { state = null; }
       if (state !== 'MERGED') continue;
-      // The claim: only the pass that sets release_at creates; a later pass (or a second server) skips the row.
+      // Why: Claimed first: a second server, or a crash after the create, would make the release twice.
       const claimed = getDb().prepare('UPDATE pipelines SET release_at = ? WHERE id = ? AND release_at IS NULL')
         .run(iso(now()), p.id).changes > 0;
       if (!claimed) continue;

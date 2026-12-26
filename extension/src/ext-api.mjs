@@ -1,6 +1,4 @@
-// extension/src/ext-api.mjs — one name for the WebExtension API: Firefox's promise-based `browser`, else Chrome's `chrome`
-// (MV3 Chrome APIs return promises too).
-// A page element id="browser" could clobber the global in a content script; require a real runtime first.
+// Why: In a content script a page element with the id browser hides this global, so ask for its runtime.
 export const api = globalThis.browser?.runtime?.id ? globalThis.browser : globalThis.chrome;
 export { BROWSER, DEMO_BUILD, TEST_BUILD } from './build-flags.mjs';   // re-export only; see build-flags.mjs
 // pinpointOnSelect: "Show Pinpoint when I select text" (D11, absent = off); askPick: the composer's {model, effort} (D12).

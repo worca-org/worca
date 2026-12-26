@@ -266,6 +266,7 @@ function resultColumn(doc) {
 
 /** The whole bench, stacked under the editor (S12). Detached; the controller mounts and drives it.
  *  `unsaved`: a NEW script's draft — Test runs it, the case actions wait for a Save. */
+// Why: What highlight returns goes to innerHTML: unescaped, a script's text runs as code in the page.
 export function renderBench(data, { doc = globalThis.document, projects = [], caseState = new Map(),
   highlight = async (t) => escapeHtml(t), unsaved = false } = {}) {   // the default ESCAPES (C11): it feeds two innerHTML sinks
   const root = h(doc, 'div', 'bench');
@@ -320,6 +321,7 @@ function outputPane(doc, port, out, { highlight, renderMarkdown, outputHref }) {
     pre.appendChild(code);
     body.appendChild(pre);
     // The ONE innerHTML on this path is the injected highlighter's output (C11).
+    // Why: highlight() must return escaped HTML: it goes into innerHTML, and a script's output is not trusted.
     void Promise.resolve(highlight(pretty, 'json')).then((html) => { if (typeof html === 'string') code.innerHTML = html; }).catch(() => {});
   }
   pane.appendChild(body);
@@ -684,9 +686,7 @@ export function createBenchController({
     const reshaped = Boolean(edit || ports);
     if (reshaped && editor) editor.replaceWith(renderPortEditor(next, { doc, hasVerdict: Boolean(meta.verdict) }));
     q('.bench-inputs').replaceWith(inputRows(doc, next.inputs || []));
-    // A row added or removed keeps every other port's ID, so match by id; a plain
-    // re-read after an id was EDITED matches by position, or the text typed for the
-    // renamed port would be dropped on the floor.
+    // Why: Matched by place only, the text of a removed port would land in the port after it.
     (next.inputs || []).forEach((p, i) => {
       const was = reshaped ? held.find((x) => x.id === p.id) : held[i];
       if (!was) return;
@@ -760,8 +760,7 @@ export function createBenchController({
       const node = root.querySelector(`[data-field="param:${id}"]`);
       if (!node) continue;
       if (node.type === 'checkbox') node.checked = value === true; else node.value = String(value);
-      // A command/code param is a code editor's textarea: writing `.value` skips
-      // the highlighted layer, so tell it the same way a keystroke would.
+      // Why: Without this event the code editor keeps showing the command of the case picked before.
       node.dispatchEvent(new (doc.defaultView || globalThis).Event('input', { bubbles: true }));
     }
     const cwd = q('[data-field="bench:cwd"]');
@@ -982,6 +981,7 @@ export function createBenchController({
   async function onFileChosen(input) {
     const port = input.closest('.bench-port');
     const file = input.files && input.files[0];
+    // Why: A browser sends no change event for the same file again: its new text would stay unread.
     input.value = '';                      // the same file can be picked twice
     if (!file) return;
     try {

@@ -64,6 +64,7 @@ const NODE_CLOSING = /^(?:Node\.js v\d|\(Use `node --trace)/;
 const isFrame = (row) => /^\s*(?:at (?:.*(?::\d+:\d+\)?|:line \d+|<anonymous>\)?|\((?:native|index \d+)\))|[^\s(]+\(.*\))(?: \{|,)?|\.\.\. \d+ (?:lines matching .*|more))\s*$/.test(row ?? '');
 /** An error without a stack of its own, as Node prints it, a text of the program's before it: `[TypeError: fetch failed] {`. */
 const BARE_ERROR = /^(.*?)\[([\w$.]*(?:Error|Exception)\b.*)\](?: \{)?$/;
+// Why: BARE_ERROR alone is quadratic: one long line of a dead program's stderr would block the server.
 const isBare = (row) => /\](?: \{)?$/.test(row) && BARE_ERROR.test(row);   // its end first: a long line without it is not searched
 const ERROR_HEAD = /^(?:\S.* )?[\w$.]*(?:Error|Exception)(?: \[\w+\])?(?::|$)/;
 

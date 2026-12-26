@@ -10,7 +10,7 @@ import { selectThreadDesign } from './chat-thread.mjs';
 import { getDesign } from './store.mjs';
 import { copyLatestVersionInto } from './versions.mjs';
 
-/** The copy's caps: it is synchronous, on the server's loop, so they bound the stall; the rest is left out and counted. */
+// Why: The copy is synchronous: without these caps a large design freezes the server.
 export const FROM_DESIGN_LIMITS = Object.freeze({ files: 500, bytes: 64 * 1024 * 1024 });
 /** The folder of the new design's work/ the earlier design's files are copied into. */
 export const FROM_DIR = '.from';

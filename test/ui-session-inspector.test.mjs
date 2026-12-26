@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { renderSessionInspector } from '../ui/public/graph/inspector.mjs';
 
-// Before the first test: the runner closes a file once the tests it knows of are done, and would drop those below an await.
+// Why: No await below the first test: the runner drops tests that come after a slow one, and still passes.
 const { open } = await import('./helpers/composer-shell.mjs');
 const { SESSION_SUBAGENTS_VERIFIED } = await import('../src/shared/engine-switch.mjs');
 const { SESSION_SHARED_SELECTABLE } = await import('../src/shared/graph/sessions.mjs');

@@ -1,35 +1,6 @@
 #!/usr/bin/env node
-// tools/verify-chat-layout-cdp.mjs — proves in Chrome that every card, graph and widget of the Chat page stays inside its
-// column and on the column's lines, in dark at 1024 and 1440 px, in the transcript, the widget column, the Chat home and
-// the 360/440 px side column.
-// The transcript: one column edge for every card, no part of a card outside the text column (a graph well is as wide as
-// its card), no horizontal page overflow, every graph inside its well, the run card's dot centred on its title line, one
-// centre for the column, the composer and Jump to latest, nothing under the composer, and the run proposal card's branch
-// line (a `main` source shown whole when named, picked and checked out, one row, the feature's tail inside the card, its
-// tooltip; the card at the column's left edge, at most as wide), and the proposed workflow card's well: a graph that fits
-// is drawn whole, one still wider than its well at the 0.3 floor opens at its start edge, and no well is taller than
-// its placed graph needs. The transcript never scrolls sideways, its gutter is --chat-scrollbar-w with the dock fade
-// stopping at it, scrollers inside it keep the page's scrollbar-color (native bars), and its thumb (read from pixels)
-// is at least --chat-thumb-min long, proportional above that, inset at rest and wider on hover.
-// The widgets: a chat with two widgets that follows two runs gives the column 320px, the chat head and the
-// conversation's scrollbar run on past it, a chat following one working and one finished run shows two run groups above
-// the widgets, the working one first, the conversation keeps 480px, and the head's Widgets button folds it to the chip
-// above the composer and back. Two widgets docked under the finished run, in dark and in a light pass: every card is
-// 288px wide and has no height floor, a long name takes two lines, a one-line name sits where the design puts it, a
-// docked card's left edge is its run card's, 6px inside a run with nothing between the cards, 32px between groups with a
-// 1px --line-2 hairline measured in its middle (and in the sheet), 40px buttons, a 50px folded pill; and at 1440 a
-// gallery of the cards' states, painted by the real painters into a fixture column.
-// The Chat home: the heading's top at 22% of the home's own height (22–28% of the content area), the stack top-aligned
-// and still across the feature tabs, no stacking context or containing block on the home, the same band at #design (the
-// home with Your designs open), the composer's menu fitting under it at its cap, and no home stack in the 360/440 px side
-// column. The feature row: fewer than five cards sit in the middle, five fill it, the foot's button is on the block's
-// centre on every tab, and Your designs (twelve seeded designs) opens five tiles a row on the cards' columns with its
-// search at the right edge (two a row and a full-width search at 390, both themes at 1440).
-// The server is the real `worca ui start --mock`, a child on a free port with a home of its own.
-// Run: npm run verify:chat-layout [-- --root DIR] [--label before|after] [--report-only]
-//   --root DIR    the tree whose CLI is started and whose store seeds the chats (default: this repo)
-//   --label NAME  the screenshot prefix (default after); shots go to $CHAT_LAYOUT_SHOTS or <tmp>/worca-chat-layout-shots
-//   --report-only print the failed checks but exit 0 (the "before" pass on the checkpoint)
+// Usage: npm run verify:chat-layout [-- --root DIR] [--label NAME]
+// [--report-only] (CHAT_LAYOUT_SHOTS: the folder for the screenshots)
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
@@ -53,12 +24,14 @@ const freePort = () => new Promise((r) => { const s = createServer(); s.listen(0
 const home = await proof.tempDir('worca-chatlayout-home-');
 const WH = path.join(home, '.worca-cc');
 await mkdir(WH, { recursive: true });
+// Why: Set only for the child, the stores below would write into the real home: they run in this process.
 Object.assign(process.env, { HOME: home, USERPROFILE: home, WORCA_HOME: WH, WORCA_TEST_ALLOW_HOME_FALLBACK: '1' });
 // Twelve designs for the Chat home's Your designs (ten tiles, More designs and the search), seeded before the server
 // starts, so only one process runs the first migration (as verify-design-stage-cdp.mjs does).
 const { createDesign } = await import(pathToFileURL(path.join(ROOT, 'src/core/design/store.mjs')).href);
 const KINDS = ['web', 'presentation', 'pitch', 'video', 'document'];
 for (let i = 0; i < 12; i += 1) createDesign({ kind: KINDS[i % KINDS.length], title: `Proof design ${i + 1}` });
+// Why: Never process.env.PORT: inside Worca that is the running app, and this proof would write to its data.
 const port = await freePort();   // never the inherited PORT (the host app's 4317)
 const childEnv = { ...process.env };
 delete childEnv.FORCE_COLOR; delete childEnv.PORT;
@@ -67,6 +40,7 @@ const cli = spawn(process.execPath, [path.join(ROOT, 'src/cli/worca-cc.mjs'), 'u
 proof.atEnd(async () => {   // the CLI passes the SIGTERM on and ends after its server
   if (cli.exitCode !== null || cli.signalCode !== null) return;
   const gone = once(cli, 'exit');
+  // Why: SIGKILL would end only the CLI and leave its server running.
   cli.kill('SIGTERM');
   await gone;
 });
@@ -241,7 +215,7 @@ const ev = async (expr) => {
   if (r.exceptionDetails) throw new Error(`EVAL: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}`);
   return r.result.value;
 };
-// Headless Chrome does not tick rAF on its own: arm a marker and force frames.
+// Why: Headless Chrome may draw no frame by itself, so a plain wait for one can hang.
 const kick = () => send('Page.captureScreenshot', { format: 'jpeg', quality: 1, clip: { x: 0, y: 0, width: 16, height: 16, scale: 1 } }, 15000).catch(() => null);
 const settle = async (tag = '') => {
   await ev('window.__rafHit=0;requestAnimationFrame(()=>{window.__rafHit=1;});0');
@@ -1181,6 +1155,7 @@ for (const [w, h] of [[1440, 900], [1440, 700]]) {
       await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: at.x, y: at.y, button: 'left', clickCount: 1 });
     }
     const open = !!at && await until(`!!document.querySelector(${JSON.stringify(`${GEAR} .dz-set-pop:not([hidden])`)})`, 5000);
+    // Why: The panel is placed again once its pictures have loaded: an earlier read is not its final box.
     if (open) { await settle(tag); await sleep(400); await settle(tag); }   // onOpen reloads Pictures and places the panel again
     const p = open ? await ev(BOXES) : null;
     check(`${tag}: the gear's panel opens up, its right edge on the gear's`,

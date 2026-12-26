@@ -96,8 +96,7 @@ export function parseCopyReply(reply, tag = '') {
   return { how, text: s.slice(a + co.length, b).replace(/^\r?\n/, '').replace(/\r?\n$/, '') };
 }
 
-/** Fix round 6 (review M5): a placeholder that stands for parts left out: "[rest unchanged]", "(sections 3–5 unchanged)", "…(unchanged)…",
- *  "<!-- rest of the plan as before -->", a line "... rest of the document unchanged ...". Bounded, so it cannot backtrack badly. */
+// Why: Without the length limits, one long line of open brackets blocks the server for many seconds.
 const GAP_RE = /[[(<][^\])>\n]{0,80}?\b(?:unchanged|omitted|truncated|as before|as above|same as (?:the )?(?:original|above|before)|rest of the|remaining (?:sections?|parts?|text|content|lines))\b[^\])>\n]{0,80}[\])>]|^[ \t]*(?:\.\.\.|…)[^\n]{0,80}?\b(?:unchanged|omitted|as before)\b/gim;
 /** Whether `copy` has a placeholder the good result does not have itself. */
 const hasGaps = (original, copy) => { const have = normLoose(original); return (copy.match(GAP_RE) || []).some((m) => !have.includes(normLoose(m))); };
@@ -149,6 +148,7 @@ export function copyProblem(original, copy, earlier = [], { proof = null } = {})
 
 const SEP = ' … ';
 const LINE_MIN = 60;   // the least a changed line gets on a full card (fix round 7: fragments long enough to read)
+// Why: Without this limit, the line table of two long texts takes over a gigabyte of memory.
 const DIFF_MAX_CELLS = 4_000_000;   // a line diff larger than this pairs the middle lines without the table
 const PAIR_MAX = 200;   // review M1 (round 7): a changed line is paired with one of at most this many lines of its hunk, so pairing stays linear
 const wordsAt = (l) => [...l.matchAll(/\S+/g)].map((m) => ({ w: normLoose(m[0]), at: m.index, end: m.index + m[0].length }));

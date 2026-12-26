@@ -98,6 +98,7 @@ export function createAttachedRequirements({ host: el, deps, form }) {
       }));
     }
     // The project adapter's change applies the target inside the Target guard, so the entry's own setRunTarget does nothing here.
+    // Why: A real one here would move the run target before the person answers, and Cancel could not undo it.
     mountNewRunAttach({ button: pullBtn, store: newRunAttachStore, getTarget: newRunTarget, setRunTarget: () => {}, projectSelect: attachByKey });
     newRunAttachStore.subscribe(syncNewRunAttach);
     onFlagChange('requirements', syncNewRunAttach);

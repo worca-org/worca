@@ -86,7 +86,7 @@ export function loadAppConfig(env = process.env, { readFile = readFileSync } = {
 
 const b64u = (x) => Buffer.from(typeof x === 'string' ? x : JSON.stringify(x)).toString('base64url');
 
-/** The App's own JWT (RS256): issued 60 s in the past for clock drift, valid 9 minutes. */
+// Why: GitHub refuses a token issued in its future: a clock that runs ahead would fail every call.
 export function appJwt({ appId, key }, nowMs = Date.now()) {
   const now = Math.floor(nowMs / 1000);
   const head = `${b64u({ alg: 'RS256', typ: 'JWT' })}.${b64u({ iat: now - 60, exp: now + 540, iss: appId })}`;

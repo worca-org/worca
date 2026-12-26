@@ -48,6 +48,7 @@ export function readRecentUrls(storage) {
 }
 function rememberUrl(storage, url) {
   if (url.length > URL_MAX) return;
+  // Why: setItem throws when the storage is full: without the catch no address would open.
   try { storage?.setItem(RECENT_KEY, JSON.stringify([url, ...readRecentUrls(storage).filter((u) => u !== url)].slice(0, RECENT_MAX))); } catch { /* private mode */ }
 }
 

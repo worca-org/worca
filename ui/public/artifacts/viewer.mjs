@@ -178,6 +178,7 @@ export function openArtifactViewer({ doc, win = doc.defaultView, fetch: fetchFn,
   let undecorate = null;
   let copyText = null;                        // the shown file's text, once its text preview rendered
   let copyHtml = null;                        // a markdown preview's rendered page, copied beside the source
+  // Why: If an undo throws, close() stops halfway and the popup can never be closed.
   const undo = () => { const u = undecorate; undecorate = null; if (typeof u === 'function') { try { u(); } catch { /* a decoration never blocks the viewer */ } } };
   const sizes = new Map();                    // rel -> bytes a HEAD found for a row that did not carry them
   const sizeOf = (a) => (a.bytes != null ? a.bytes : sizes.get(relOf(a)));
@@ -262,6 +263,7 @@ export function openArtifactViewer({ doc, win = doc.defaultView, fetch: fetchFn,
     copyBtn.hidden = true;
     header(a);
     root.classList.remove('is-info');
+    // Why: A slow preview can end after the next file opened: its own stage and live() keep it out of there.
     const stage = h('div', 'apv-stage artifact-view');
     stage.appendChild(h('p', 'apv-loading', 'Loading…'));
     body.replaceChildren(stage);

@@ -52,9 +52,7 @@ const rec = { seq, startedAt: new Date().toISOString(), cwd: process.cwd(), args
 const save = () => { try { writeFileSync(recFile, JSON.stringify(rec, null, 1)); } catch { /* best effort */ } };
 save();
 
-// worca's own MCP server (src/core/ask/mcp-stdio.mjs) is launched BY the harness and
-// would inherit the real HOME restored below, i.e. the real ~/.worca-cc/settings.json.
-// Point it back at the sandbox HOME (recorded content above stays as worca wrote it).
+// Why: The harness starts worca's own MCP server with the real HOME: without this it uses the real settings.json.
 const sandboxHome = process.env.LIVE_TAP_SANDBOX_HOME;
 function homeWorcaServers(text) {
   let cfg;
@@ -96,7 +94,7 @@ child.stderr.on('data', (d) => { process.stderr.write(d); rec.stderr = ((rec.std
 for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
   process.on(sig, () => { rec.forwardedSignal = sig; try { child.kill(sig); } catch { /* gone */ } });
 }
-// If the tap itself dies hard, take the real binary with it.
+// Why: Without this, a crash of the tap leaves the real engine running and spending tokens.
 process.on('exit', () => { if (child.exitCode === null && child.signalCode === null) { try { child.kill('SIGKILL'); } catch { /* gone */ } } });
 
 child.on('error', (err) => { rec.spawnError = String(err && err.message || err); rec.endedAt = new Date().toISOString(); save(); process.exit(127); });

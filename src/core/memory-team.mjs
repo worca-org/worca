@@ -35,6 +35,7 @@ import { gitReasonLine } from '../shared/error-text.mjs';
 
 export const TEAM_MEMORY_BRANCH = 'worca-memory';
 export const TEAM_MEMORY_DIR = '.worca-memory';
+// Why: Forward slashes on Windows too: git looks the notes up by this path, and every push would fail.
 export const TEAM_NOTES_REL = `${TEAM_MEMORY_DIR}/notes`;   // posix on purpose: also the git pathspec
 const TEAM_REMOTE_REF = `refs/remotes/origin/${TEAM_MEMORY_BRANCH}`;
 /** The frontmatter key of a tracked copy, `team: <contentHash at its last sync>` (memory-store keeps it in `extra`). */
@@ -52,6 +53,7 @@ export const teamMemoryEvents = new EventEmitter();
 const emit = (projectKey, action, extra = {}) => teamMemoryEvents.emit('changed', { projectKey, action, ...extra });
 
 // ── paths: <worcaHome>/team-memory/{projects/<key>/…, locks/<key>.lock, offers/<key>.json} ───
+// Why: Never cache this at import: a test that sets its home later would write into the real home folder.
 export function teamMemoryRoot() { return join(worcaHome(), 'team-memory'); }
 const keyDir = (key) => join(teamMemoryRoot(), 'projects', key);
 const snapshotFile = (key) => join(keyDir(key), 'team.json');
@@ -60,12 +62,11 @@ const outboxDir = (key) => join(keyDir(key), 'outbox');
 const inflightDir = (key) => join(keyDir(key), 'inflight');
 const statusDir = (key) => join(keyDir(key), 'status');
 const worktreeDir = (key) => join(keyDir(key), 'worktree');
-// Beside, not inside, the project dir: discardTeamState removes that dir while it holds this lock.
+// Why: Beside the project folder, not in it: a switch-off deletes that folder while it holds this lock.
 const lockFile = (key) => join(teamMemoryRoot(), 'locks', `${key}.lock`);
 // 1b: the seeding offer, once per project on this machine (Q&A seed-offer) — beside projects/, so a switch-off keeps it.
 const offerFile = (key) => join(teamMemoryRoot(), 'offers', `${key}.json`);
-// 1b: the last seeding, for its Undo — the decided notes' texts as they were, so Undo never depends on the 20-snapshot
-// ring (every write takes one). Inside projects/<key>: a switch-off drops it with the records it would restore.
+// Why: Undo needs the old texts here: the snapshot ring drops the seeding's own after some more writes.
 const seedFile = (key) => join(keyDir(key), 'seed.json');
 
 const isKey = (key) => typeof key === 'string' && PROJECT_KEY_RE.test(key);
@@ -114,8 +115,7 @@ export function withTeamMarker(text, marker, name, { ownPush = false } = {}) {
   if (keep) extra[TEAM_MARKER_KEY] = keep; else delete extra[TEAM_MARKER_KEY];
   return renderMemoryFile({ ...meta, name, extra }, body);
 }
-/** The text a store write of CLIENT text stores (the Memory page's PUT, a run's sync-back): withTeamMarker with the
- *  stored copy's marker. A global note, or a project that is off: the text as it is. Call it under the store lock. */
+// Why: Call it in the store lock: else a marker a push has just written goes back to the old one.
 export async function teamClientText(scope, name, text) {
   if (scope?.kind !== 'project' || !isTeamMemoryOn(scope.projectKey) || !isValidMemoryName(name)) return text;
   const stored = await readMemory(memoryRoot(), scope, name).catch(() => null);
@@ -156,9 +156,7 @@ function noteEntry(name, text, bytes = Buffer.byteLength(text, 'utf8')) {
 // ── per-note status, the outbox of intents, the snapshot, the sync record ────────────────────
 const statusPath = (key, name) => join(statusDir(key), `${name}.json`);
 async function readStatus(key, name) { const s = await readJson(statusPath(key, name)); return s && typeof s === 'object' ? s : null; }
-/** The record as it is NOW, read synchronously right before a write that keeps some of its fields: no await sits between
- *  the read and the write, so a record another writer of this process wrote meanwhile (a push finishing, a verdict) is
- *  never overwritten with an older copy. */
+// Why: Read synchronously: with an await before the write, an older record replaces a newer verdict.
 function readJsonNow(p) { try { const s = JSON.parse(readFileSync(p, 'utf8')); return s && typeof s === 'object' ? s : null; } catch { return null; } }
 function readStatusNow(key, name) { return readJsonNow(statusPath(key, name)); }
 function writeStatus(key, name, s) { writeJsonAtomic(statusPath(key, name), s); }
@@ -169,11 +167,8 @@ const keptRecord = (hash, at) => ({ state: 'kept', hash, sharedHash: null, reaso
 /** keptRecord for content `hash` that also keeps the note's other baseline `kept` (the content it had at opt-in, or
  *  the content a team delete removed) — a return to either is no change (isKeptHash). */
 const baselineRecord = (hash, kept, at) => ({ ...keptRecord(hash, at), kept: kept && kept !== hash ? kept : null });
-/** A note's baseline, content a write of which is no change: a `kept` record's, the content a team delete removes, or
- *  (1b) the note's text from before opt-in. Every record written over it that shares nothing carries it (`kept`):
- *  pending, blocked, deleting, held — and a follow's, an adoption's and a re-sync's `shared`, a tombstone, an untrack —
- *  until an edit of this machine is SHARED: an edit that never reached the team and is then undone is no change either
- *  (D1, D12, D13, E4). */
+// Why: Carry this into every later status write and past a deletion, or an
+// unchanged re-save shares a note from before team memory was on.
 const keptHashOf = (s) => (s?.state === 'kept' ? s.hash : s?.kept) || null;
 /** `h` is such a content for this record: keptHashOf's — or, on a copy kept after its team delete landed, also the content
  *  that delete removed from the team (`kept`) when the copy then held an edit that never reached it (a blocked one). */
@@ -233,10 +228,7 @@ async function projectDirFor(key, explicit = null) {
  * @returns {Promise<{queued:string[], blocked:Array<{name:string, reason:string}>, skipped?:'disabled'}>}
  */
 const _turns = createKeyedQueue();
-/** One call at a time per project in this process — queueTeamChanges AND deleteTeamNote: two quick writes of one note
- *  (two saves, a save and an Ask remember, a save and a team delete) must not interleave their reads and writes — an
- *  older verdict would overwrite or delete the newer intent. Nothing in a turn takes the store lock: the restore route
- *  queues while it holds that lock. */
+// Why: Never take the store lock in a turn: the restore route waits here while it holds that lock.
 function inTurn(projectKey, fn) { return _turns.run(projectKey, fn); }
 export async function queueTeamChanges(projectKey, names, opts = {}) {
   if (!isTeamMemoryOn(projectKey)) return { queued: [], blocked: [], skipped: 'disabled' };
@@ -252,8 +244,7 @@ async function queueNow(projectKey, names, { force = false, restore = false, sou
     if (!isValidMemoryName(name)) continue;
     const local = await readMemory(memoryRoot(), scope, name).catch(() => null);
     const status = await readStatus(projectKey, name);
-    // A TEAM delete (deleteTeamNote) queued or being pushed is the user's own removal from the team (D12). Only a clean
-    // change shared on top of it supersedes it; a local deletion, a blocked edit or a re-save never cancels it.
+    // Why: Keep a queued team delete through any edit or block: if it is lost, the note stays on the team.
     const queuedEntry = await readJson(join(outboxDir(projectKey), `${name}.json`));
     const pushingEntry = await readJson(join(inflightDir(projectKey), `${name}.json`));
     const queuedOp = queuedEntry?.op ?? null;
@@ -306,7 +297,7 @@ async function queueNow(projectKey, names, { force = false, restore = false, sou
       // team is no change — it never uploads a note that existed at opt-in, nor puts back a note this machine removed
       // from the team (D1, D12) — and a tracked copy back at its last synced version keeps following the team.
       if (restore && meta.extra[TEAM_MARKER_KEY] === hash && status?.sharedHash !== hash && sharedFromHere(status, { restore })) forced = true;
-      // A re-save of the very content a team delete is removing changes nothing: the delete stays.
+      // Why: Saved again without an edit while its team delete waits: sharing it would undo that delete.
       if (!forced && (queuedOp === 'delete' || pushingOp === 'delete') && status?.hash === hash) continue;
       // A former team copy kept here as a plain local note (its team delete landed, or it was untracked — branch started
       // again, team version over this machine's cap): an unchanged re-save is no change; only a real edit shares it (§6, D13).
@@ -314,6 +305,7 @@ async function queueNow(projectKey, names, { force = false, restore = false, sou
       // Back to that content after an edit that never reached the team (blocked, or its push failed): the edit is undone.
       // Its queued share goes, a team delete under it comes back, the record is the baseline again (D1, D12, D13).
       if (!forced && isKeptHash(status, hash) && meta.extra[TEAM_MARKER_KEY] !== hash) {
+        // Why: A share the person forced is still on its way: a save without an edit must not cancel it.
         if (queuedEntry?.force || pushingEntry?.force) continue;   // a restore's forced share on its way stays (D13)
         if (queuedOp !== 'delete') await dropQueued();
         const cur = readStatusNow(projectKey, name) || {};
@@ -326,9 +318,7 @@ async function queueNow(projectKey, names, { force = false, restore = false, sou
         continue;
       }
       if (!forced && meta.extra[TEAM_MARKER_KEY] === hash) {
-        // Unchanged since its last sync (a re-save, the team's own version arriving): pushing it could revert a
-        // teammate's newer edit. An earlier verdict on this name is void.
-        // A team delete, or a restore's forced share, on its way stays: a re-save never cancels either.
+        // Why: A team delete on its way must stay queued: if it is dropped below, the note stays on the team.
         if (queuedOp === 'delete' || pushingOp === 'delete' || queuedEntry?.force || pushingEntry?.force) continue;
         if (underDelete) {
           await dropQueued();
@@ -362,11 +352,7 @@ async function queueNow(projectKey, names, { force = false, restore = false, sou
     } else if (queuedOp === 'delete') {
       continue;   // gone here too: the queued team delete goes as it is
     } else if (!underDelete && !existsSync(join(inflightDir(projectKey), `${name}.json`)) && !sharedFromHere(readStatusNow(projectKey, name), { restore })) {
-      // Gone, and never shared from this machine: the team never had this copy (a queued first share is cancelled) —
-      // or a restore removed a copy whose team version is a teammate's: that version stays on the team (and loads here
-      // as a team note again). A first share IN FLIGHT may land: then the sync intent below lets the next flush delete
-      // it (planOps decides). The claim is looked at BEFORE the record, both read now: a push that released its claim
-      // has recorded what landed.
+      // Why: Claim first, then the record: a push writes the record, then drops its claim; else the deletion is lost.
       await removeEntry(projectKey, name);
       // A baseline outlives the note (D1): a note that existed at opt-in (or a former team copy) deleted here and then
       // brought back unchanged — a restore, an Ask remember of the same text — is still no change (refine cycle 7).
@@ -374,7 +360,7 @@ async function queueNow(projectKey, names, { force = false, restore = false, sou
       if (base) writeStatus(projectKey, name, keptRecord(base, now)); else if (status) await removeStatus(projectKey, name);
       continue;
     }
-    // Re-checked after the reads above, right before the (synchronous) write: an intent never outlives a switch-off.
+    // Why: Switched off during the reads above: an intent written now could be pushed after the next switch-on.
     if (!isTeamMemoryOn(projectKey)) { out.skipped = 'disabled'; break; }
     // Gone while a team delete is being pushed (or waits under an edit): queue the delete again.
     const teamDelete = underDelete || queuedOp === 'delete' || pushingOp === 'delete';
@@ -429,6 +415,7 @@ export async function deleteTeamNote(projectKey, name, { flush = true, now = new
 async function restoreClaim(key, f) {
   const src = join(inflightDir(key), f);
   const dst = join(outboxDir(key), f);
+  // Why: link fails when a newer intent is there; a check and then a rename could replace that intent.
   const code = await link(src, dst).then(() => null, (err) => err?.code || 'ERR');
   if (code === 'ENOENT' && !existsSync(src)) return;   // dropped meanwhile (a switch-off)
   if (code && code !== 'EEXIST') {
@@ -447,13 +434,13 @@ async function restoreClaim(key, f) {
 async function claimEntries(key) {
   await mkdir(outboxDir(key), { recursive: true });
   await mkdir(inflightDir(key), { recursive: true });
-  // A claim left by a flush that died (killed CLI, crash) goes back first — unless a newer intent replaced it.
+  // Why: A claim still here is from a push that died: without this it would never be sent.
   for (const f of await jsonFiles(inflightDir(key))) await restoreClaim(key, f);
   const claimed = [];
   for (const f of await jsonFiles(outboxDir(key))) {
     const name = f.slice(0, -'.json'.length);
     if (!isValidMemoryName(name)) { await rm(join(outboxDir(key), f), { force: true }); continue; }
-    // Claim by rename, THEN read: an intent written after this point lands in outbox/ again and waits for the next flush.
+    // Why: Rename first, then read: an intent written between a read and the rename would be lost.
     try { await rename(join(outboxDir(key), f), join(inflightDir(key), f)); } catch { continue; }
     let entry = null;
     try { entry = JSON.parse(await readFile(join(inflightDir(key), f), 'utf8')); }
@@ -469,10 +456,12 @@ async function releaseClaims(key, claimed) {
   for (const { name } of claimed) await rm(join(inflightDir(key), `${name}.json`), { force: true });
 }
 async function failFlush(key, claimed, code, stderr, hint = null) {
+  // Why: Switched off during the push: a claim put back now could be pushed after the next switch-on.
   const on = isTeamMemoryOn(key);   // switched off during the push (D1): its claims are dropped, never put back
   for (const { name } of claimed) {
     const f = `${name}.json`;
     if (on) await restoreClaim(key, f); else await rm(join(inflightDir(key), f), { force: true });
+    // Why: Read it only after restoreClaim: a block recorded while that waited would be overwritten.
     const st = readStatusNow(key, name);   // read right before the write: a verdict written meanwhile is kept
     if (st) writeStatus(key, name, { ...st, error: code });
   }
@@ -493,6 +482,7 @@ async function planOps(key, claimed) {
       if (entry.op === 'delete' || entry.teamDelete || status?.sharedHash) ops.push({ name, kind: 'delete', team: entry.op === 'delete' || !!entry.teamDelete });
       else if (status) {   // never shared: nothing to tell the team — only a baseline is kept (D1)
         const base = keptHashOf(readStatusNow(key, name));
+        // Why: Keep the baseline: the same text brought back later would otherwise be shared.
         if (base) writeStatus(key, name, keptRecord(base, new Date().toISOString())); else await removeStatus(key, name);
       }
       continue;   // the claim is released with the rest
@@ -516,6 +506,7 @@ async function planOps(key, claimed) {
     if (findings.length) {
       writeStatus(key, name, { state: 'blocked', hash, sharedHash: status?.sharedHash ?? null, kept: keptHashOf(status), reason: describeFindings(findings), findings, error: null, at: new Date().toISOString() });
       emit(key, 'blocked', { names: [name] });
+      // Why: The team delete under a blocked edit still goes, or the note the user removed stays on the team.
       if (entry.teamDelete) ops.push({ name, kind: 'delete', team: true });   // the edit stays here; the team delete under it goes
       continue;
     }
@@ -525,7 +516,7 @@ async function planOps(key, claimed) {
 }
 async function applyOps(dir, ops, author) {
   const notes = join(dir, ...TEAM_NOTES_REL.split('/'));
-  // The branch is writable by anyone with push access: never write THROUGH a committed symlink (→ ~/.ssh).
+  // Why: Anyone with push access can commit this folder as a link: notes would be written wherever it leads.
   for (const p of [join(dir, TEAM_MEMORY_DIR), notes]) {
     const st = await lstat(p).catch(() => null);
     if (st && !st.isDirectory()) return { code: 'BRANCH_UNSAFE', stderr: `${p} on ${TEAM_MEMORY_BRANCH} is not a plain directory` };
@@ -539,6 +530,7 @@ async function applyOps(dir, ops, author) {
   const ls = await runTeamGit(dir, ['ls-files', '-z', '--', `${TEAM_NOTES_REL}/`]);
   if (!ls.ok) return { code: 'COMMIT_FAILED', stderr: ls.stderr };
   const onBranch = ls.stdout.split('\0').filter(Boolean);
+  // Why: Deletions first: else a note renamed only in case is deleted right after it is written.
   for (const op of [...ops].sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'delete' ? -1 : 1))) {
     const file = join(notes, `${op.name}.md`);
     const rel = `${TEAM_NOTES_REL}/${op.name}.md`;
@@ -547,9 +539,9 @@ async function applyOps(dir, ops, author) {
       if (!t.ok) return { code: 'COMMIT_FAILED', stderr: t.stderr };
       await rm(join(dir, ...twin.split('/')), { force: true, recursive: true });
     }
+    // Why: The note itself can be a committed link: without this, the write goes through it.
     await rm(file, { force: true, recursive: true });   // a symlink is unlinked, never followed
-    // -f: info/exclude (shared by every worktree) or a global excludes file must never drop a note silently. -r: a
-    // directory hand-pushed at a note's path goes too — without it git refuses, and every later flush with it.
+    // Why: Without -f, an ignore rule on this machine refuses the note, and every later push with it.
     const r = op.kind === 'delete'
       ? await runTeamGit(dir, ['rm', '-r', '--cached', '--ignore-unmatch', '-q', '--', rel])
       : (await writeFile(file, teamNoteText(op.meta, op.body, { author }), 'utf8'), await runTeamGit(dir, ['add', '-f', '--', rel]));
@@ -581,6 +573,7 @@ function hostRefusedNames(stderr, ops) {
 async function bisectRefusal(key, dir0, ops, opts) {
   const landed = [];
   let pending = ops, failure = null;
+  // Why: Asked before each push: switched off meanwhile, no more notes may leave this machine.
   while (isTeamMemoryOn(key)) {   // switched off meanwhile (D1): no new push goes out
     if (pending.length === 1) {   // pushed alone: a refusal of the combination (a size rule) is no refusal of this note
       const r = await pushOps(key, dir0, pending, opts);
@@ -670,7 +663,7 @@ async function finishFlush(key, ops, dir) {
         // seeding's snapshot or an Ask remember, is still no change.
         else if (!survivor && keptHashOf(st)) writeStatus(key, op.name, keptRecord(keptHashOf(st), at));
         else await removeStatus(key, op.name);
-        // The team delete an edit carried has landed: that edit no longer brings one back (a teammate may reuse the name).
+        // Why: This delete has landed: kept on the edit, it would later remove a teammate's new note of that name.
         const cur = newer?.teamDelete ? readJsonNow(join(outboxDir(key), `${op.name}.json`)) : null;
         if (cur?.teamDelete) writeEntry(key, op.name, { ...cur, teamDelete: false });
         // A local copy that survives a team delete is a plain local note, whatever re-marked it meanwhile (a follow or an
@@ -710,6 +703,7 @@ async function finishFlush(key, ops, dir) {
   // the turn, a queue call under way has written it): a write that queued nothing — a defragment run's result (D15), a
   // lost notification (§6) — stays a local edit.
   if (changed.length) {
+    // Why: Wait for the turn: a queue call under way may not have recorded its undo yet, and it would be lost.
     await inTurn(key, async () => {
       if (!isTeamMemoryOn(key)) return;
       const undone = [];
@@ -879,7 +873,7 @@ async function deletedOnBranch(dir, prevHead = null) {
     if (base?.ok && base.stdout.trim()) range = `${base.stdout.trim()}..HEAD`;
     forkUnknown = !known;
   }
-  // --no-renames: a note removed in the same commit that adds a similar one is still a deletion.
+  // Why: Without --no-renames git lists a removed note as renamed, and teammates keep their copy.
   const r = await runTeamGit(dir, ['log', '--no-renames', '--diff-filter=D', '--name-only', '--format=', range, '--', `${TEAM_NOTES_REL}/`]);
   // A note still on the branch (added again later) is not deleted, even when this machine cannot read its file (a
   // teammate's version over the reader cap): only a name absent from HEAD after a removal is a deletion.
@@ -956,6 +950,7 @@ async function refreshLocked(projectKey, { projectDir, now, idle, fresh }) {
     await writeSyncState(projectKey, { projectDir: dir0, lastFetchError: error, lastFetchErrorAt: at });
     return idle(prev, { error });   // offline: the last snapshot keeps serving, the caller is told why
   }
+  // Why: Switched off during the fetch: following now would still change and delete local notes.
   if (!isTeamMemoryOn(projectKey)) return null;   // switched off during the fetch: nothing is kept or followed
   writeSnapshot(projectKey, snapshot);
   await writeSyncState(projectKey, { projectDir: dir0, lastFetchAt: at, lastFetchError: null, lastFetchErrorAt: null });
@@ -988,8 +983,7 @@ async function reconcileTracked(key, snapshot, { at = new Date().toISOString() }
   const caps = memoryCaps({ projectKey: key });
   const deleted = Array.isArray(snapshot.deleted) ? new Set(snapshot.deleted) : null;   // null: git could not tell
   await withStoreLock(root, async () => {
-    // Read under the store lock: a writer queues inside its own store lock (the restore route), so an intent that
-    // exists is seen here and its note is never followed over.
+    // Why: Read in the store lock: else an intent of the restore route is missed and its note overwritten.
     const queued = await queuedNames(key);
     let snapped = false;
     const snapshotOnce = async () => {
@@ -1026,6 +1020,7 @@ async function reconcileTracked(key, snapshot, { at = new Date().toISOString() }
         // was shared from here, so its sharedHash comes back — a later local deletion must still reach the team (D12).
         const st = team ? await readStatus(key, e.name) : null;
         if (team && !st?.sharedHash) writeStatus(key, e.name, st ? { ...st, sharedHash: marker } : { state: 'shared', hash: marker, sharedHash: marker, reason: null, findings: null, error: null, at });
+        // Why: Edited here since its last sync: following the team now would overwrite that edit.
         if (hash !== marker || (team && team.hash === marker)) continue;   // edited here — or already in sync
         if (team) {
           const t = parseMemoryFile(team.text);
@@ -1153,6 +1148,7 @@ export async function writeTeamDir(dir, notes, { base = dir, dirMode, fileMode }
       catch { await rm(tmp, { force: true }).catch(() => {}); }
     }
     for (const e of await readdir(folder.at(), { withFileTypes: true }).catch(() => [])) {
+      // Why: Another process may be filling this folder: without its temp file, its note is missing here.
       if (!e.isFile() || keep.has(e.name) || /\.md\.tmp-\d+-\d+$/.test(e.name)) continue;
       await rm(folder.at(e.name), { force: true });
     }
@@ -1601,10 +1597,7 @@ export async function previewTeamSeed(projectKey, { projectDir = null, name = nu
 }
 
 const staleError = (names) => teamError('STALE', 'Some notes changed since you reviewed them. Review them again.', { names });
-/** Seeding (`journal`) and Compare share ONE apply: compare-and-swap on what the user reviewed, then take-team writes,
- *  holds and ONE forced queue call — under the team lock, then the store lock, then the queue turn (the restore route's
- *  store lock → turn order; nothing awaits the team lock inside the store lock). Inside the turn: queueNow, never
- *  queueTeamChanges (a turn inside a turn waits for itself). */
+// Why: Team lock, then store lock, then turn, each once: any other order can wait for ever on a running push.
 async function applyTeamDecisions(projectKey, list, { journal, source, now }) {
   const root = memoryRoot();
   const scope = projectScope(projectKey);
@@ -1626,7 +1619,7 @@ async function applyTeamDecisions(projectKey, list, { journal, source, now }) {
       if (p.action !== 'share' && !p.t) throw teamError('EBADREQ', `${p.name}: the team holds no note of that name`);
       if (p.action !== 'take-team') continue;
       p.text = teamCopyText(p.t);
-      // Never clip a teammate's hook here: a clipped description would read as a local edit forever (the follow's rule).
+      // Why: Never clip a long description of a teammate: the clipped copy would read as an edit made here.
       p.caps = { ...caps, hookMaxChars: Math.max(caps.hookMaxChars || 0, flattenLine(parseMemoryFile(p.t.text).meta.description).trim().length) };
       const bytes = Buffer.byteLength(repairMemoryFile(p.text, { name: p.t.name, source: 'team', now, hookMaxChars: p.caps.hookMaxChars }).text, 'utf8');
       if (caps.hardBytesPerFile && bytes > caps.hardBytesPerFile) throw new MemoryError('ETOOBIG', `memory: the team's "${p.t.name}" is ${bytes} bytes, over this machine's ${caps.hardBytesPerFile}-byte cap`);
@@ -1649,9 +1642,7 @@ async function applyTeamDecisions(projectKey, list, { journal, source, now }) {
     }
     const tookTeam = [];
     for (const p of plan.filter((x) => x.action === 'take-team')) {
-      // A case variant: the store refuses case twins, so mine goes first and the team's spelling is written. Mine keeps
-      // its baselines (a baseline outlives the note, D1): on a case-sensitive disk its record is a file of its own, and a
-      // History restore that brings my spelling back must upload nothing.
+      // Why: On a case-sensitive disk my spelling has a record of its own: without it, a restore shares my old text.
       if (p.t.name !== p.name) { await removeMemory(root, scope, p.name, { source: 'team', now, snapshot: false }); writeStatus(projectKey, p.name, baselineRecord(p.hash, p.kept, now)); }
       await writeMemory(root, scope, p.t.name, p.text, { source: 'team', now, caps: p.caps, snapshot: false });
       // A follow's record: no `pushed` — the team's version is a teammate's, not this machine's push.
@@ -1752,8 +1743,7 @@ export async function undoTeamSeed(projectKey, { now = new Date().toISOString() 
       }
       if (typeof d.before !== 'string') continue;
       const kept = typeof d.kept === 'string' && HASH_RE.test(d.kept) ? d.kept : null;   // the opt-in baseline, as seeded
-      // A share the seeding queued that has not landed (its push failed, or is still to come): cancelled. Held team lock:
-      // no flush runs, so an inflight claim is a dead flush's and goes too.
+      // Why: With the team lock held, a claim is a dead push's: left here, it would still share the note.
       let cancelled = false;
       for (const dir of [outboxDir(projectKey), inflightDir(projectKey)]) {
         const p = join(dir, `${name}.json`);

@@ -261,8 +261,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     } catch { /* ignore */ }
   }
 
-  /** The composer's text changed: size its box and keep the draft. Bound to the input event; every write from code (the
-   *  clear after a send, appendToComposer) must call it too. */
+  // Why: Every write to el.input.value must call this: no input event fires, so the stored draft goes stale.
   function fitInput() {
     sizeInput(el.input);
     saveDraft();
@@ -296,7 +295,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
    *  one shown. Called where the chat changes, never by a resync of the chat on screen. It fires no input event. */
   function swapDraft(nextKey) {
     if (nextKey === st.draftFor) return;
-    // The first chat shown adds what was written to the composer before it (an append to the hidden page) to its draft.
+    // Why: What was added before the first chat showed is in no draft yet: without `early` it is lost.
     const early = st.draftFor === undefined ? { text: el.input.value, files: st.pendingFiles, quote: st.quote } : null;
     saveDraft();
     st.draftSwapping = true;
@@ -319,6 +318,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   function make(tag, className, text) {
     const n = doc.createElement(tag);
     if (className) n.className = className;
+    // Why: Chat text is untrusted: with innerHTML, markup in a message or a title would run as script here.
     if (text != null) n.textContent = text;
     return n;
   }
@@ -757,6 +757,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     el.mic.setAttribute('aria-label', 'Voice input');
     el.mic.addEventListener('pointerdown', (ev) => {
       if (ev.button !== undefined && ev.button !== 0) return;
+      // Why: A long press released off the mic sends no click: without this reset the next click is lost.
       st.voiceSwallowClick = false;                 // a long-press that never produced a click must not eat the next one
       clearTimeout(st.voiceLongPress);
       st.voiceLongPress = setTimeout(() => {
@@ -847,6 +848,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   }
   function startVoice(mode) {
     if (st.destroyed) return;
+    // Why: setItem throws when the browser storage is full: uncaught, the mic would never start.
     try { storage.setItem(VOICE_MODE_KEY, mode); } catch { /* sticky is a nicety */ }
     paintMicMode(mode, !!st.voiceNote);
     voice().start(mode);
@@ -893,6 +895,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     const cur = el.input.value;
     const wasEmpty = !cur.trim();
     el.input.value = cur && !/\s$/.test(cur) ? `${cur} ${text}` : `${cur}${text}`;
+    // Why: During a history walk the old draft is saved, not the box: without this the dictated text is lost.
     st.hist = { idx: -1, draft: '' };             // an edit ends a history walk, as typing does
     fitInput();                                   // a programmatic write fires no input event
     if (!autoSend) { focusComposer(); return; }
@@ -939,7 +942,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     const draft = queued || { text: el.input.value.trim(), quote: st.quote, files: st.pendingFiles, requirements: [], ...takeVoiceFields() };
     let text = draft.text;
     if (!text) return false;
-    // Pinpoint (#669): the quote chip rides as a blockquote above the text — for an add-on's direction too.
+    // Why: Quote first, then ask the add-ons: a direction to a live run
+    // would lose its quote, which is cleared after it.
     const quoted = draft.quote;
     if (quoted) text = formatQuotedMessage(quoted, text);
     // A chat is still loading (a History pick, Back to a chat): the send would land in the chat being left — or, from
@@ -952,6 +956,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     // text is what is sent and shown. The reword runs only for a send that goes ahead (never under a streaming reply).
     // A queued item already passed this when it was sent to the queue.
     const owner = st.draftFor;   // an await below lets the person move: the composer is then another chat's
+    // Why: A queued message was offered when typed: again here would clear what the person types now.
     if (!queued && st.addons.length) {
       st.sending = true;
       let taken = false;
@@ -983,7 +988,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (!queued) { draft.requirements = attachedSeqs(); draft.features = requirementsOn() ? attachStore.get().items : []; }
     // A reply is running (or loaded, not yet adopted): the composer's message waits in this chat's queue.
     if (turnBusy()) return queued ? 'busy' : enqueueDraft(draft);
-    // …or one the user started while an add-on decided (the same check, above the add-ons).
+    // Why: Not a duplicate of the check above: the user may have moved during
+    // the awaits, and the text would go to another chat.
     if (typeof st.wantThread === 'string' && st.wantThread !== st.threadId) return false;
     if (st.ext && typeof st.ext.send === 'function') return sendThroughExt(draft, text, queued);
     const extNow = st.ext;   // a chat's design: its pins ride this message (payload), and clear once it is in (sent)
@@ -1004,6 +1010,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         // The user moved while the chat was being created (Back to a chat, a History pick): nothing is sent, the draft
         // stays — the swap below would otherwise drop that load and rewrite its address. The chat just made stays
         // empty and unseen: it is deleted, or History would list a "New chat" the user never started.
+        // Why: The chat picked meanwhile may still be loading: without wantThread here, this send takes its place.
         if (st.destroyed || st.threadId || typeof st.wantThread === 'string') {
           const orphan = body && body.thread && body.thread.id;
           if (orphan && !st.destroyed) {
@@ -1026,9 +1033,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         route(id, { replace: true });          // #chat → #chat/<id>, swapped: Back never lands on an empty new chat
       }
       const sentOff = st.mcp.off;
-      // The composer's own send is tagged: the server's echo of the user row carries the tag, and the composer clears
-      // as the bubble appears (pushServerFrame). The 202 comes only after the prompt is assembled, seconds later on
-      // Windows. A drained queue item is not tagged: it never touches the composer.
+      // Why: Never tag a queued message: its echo would clear the text the user is typing by then.
       const sendId = queued ? null : `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
       const payload = {
         text,
@@ -1039,6 +1044,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         context: { ...scopedContext(draft.page || pageContext()), timeZone: browserTimeZone() },
         // MCP registry §9.4: every message carries the picker's choices, so each turn runs what the picker shows —
         // a refused first message (429/403/400, network) or a PATCH still in flight would leave the stored ones behind.
+        // Why: A choice's PATCH may fail or come late: sent only once, a later turn runs servers switched off here.
         mcpOff: sentOff,
         // Hands-free voice: ask for a short spoken version first, only while hands-free really speaks (read at POST time).
         ...(handsFreeSpeaking() ? { handsFree: true } : {}),
@@ -1051,8 +1057,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       };
       const model = st.model;
       if (sendId) st.echo = { sendId, quoted, requirements: payload.requirements, cleared: false, owner: id, text: draft.text };
-      // Taken, but this chat was left (and perhaps reopened) or reloaded before the answer: the composer clears only
-      // if it is this chat's and still holds the message.
+      // Why: The user may have typed a new message here by now: clearing without the text check would lose it.
       const settleLate = () => {
         if (queued || (st.echo && st.echo.cleared)) return;
         if (st.draftFor === id && drafts.get(id).text.trim() === draft.text) clearSentDraft(quoted, payload.requirements);
@@ -1077,10 +1082,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         return false;
       }
       const accepted = !!res && res.status === 202;
-      // The user may have clicked New chat or switched threads during the POST: the
-      // message is on the server and arrives with its thread; touching the composer
-      // or the (now different or null) model here would be wrong (review of PR #376) —
-      // but a queued message the server took is sent, and must leave its queue (else it is sent twice).
+      // Why: The user may be in another chat by now: a refused text would join its queue, and a queued
+      // message the server took must leave its own queue or it is sent twice.
       if (st.destroyed || st.model !== model || st.threadId !== id) {
         if (accepted) settleLate();
         return !!queued && accepted;
@@ -1097,6 +1100,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
         return false;
       }
       st.scopeHeld = null;                           // S39: this message carried the held pick (its pinned is authoritative)
+      // Why: The server has the message by now: a throw here would leave it in the composer, to be sent twice.
       if (extNow && st.ext === extNow && typeof extNow.sent === 'function') { try { extNow.sent(); } catch { /* the design's own trouble */ } }
       // A toggle made while this POST was out PATCHed a value the route then overwrote with sentOff: re-send the latest.
       if (st.mcp.off !== sentOff) patchMcpOff(id, st.mcp.off);
@@ -1116,14 +1120,11 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       // A voice merge replaced the turn just sent: its bubble and its reply leave the chat (kept on the server, hidden).
       if (Array.isArray(superseded) && superseded.length) { st.model.markSuperseded(superseded, userMessageId); renderTranscript(); }
       // A typed send ends what a merge may replace; so does a voice send that carried files or a quote (never hidden).
+      // Why: A typed message must clear this, or a later voice merge hides it and its reply.
       st.voiceSent = draft.voice && !quoted && !(draft.files && draft.files.length) ? { threadId: id, userMessageId } : null;
       if (st.stopAfterSend) stopTurn();
       st.askedIn.add(id);                            // its replies may light the Chat row's dot, even after a switch
-      // No provisional title from the prompt: the header keeps "New chat" until
-      // the ask-title frame lands (ask-model marks title dirty, the next flush repaints).
-      // A drained queue item leaves the composer alone: it holds whatever the user is typing now. So does a send whose
-      // echo already cleared it: the composer may hold the next message by now.
-      // A next chat still loading owns the composer already.
+      // Why: A queued message must not clear the composer: the user may be typing the next one there.
       if (!queued && !(st.echo && st.echo.cleared)) {
         if (st.draftFor === id) clearSentDraft(quoted, payload.requirements);
         else settleSentElsewhere(id, draft.text);
@@ -1549,7 +1550,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   function onComposerInput() {
     fitInput();
     if (el.hash) { if (requirementsOn()) el.hash.onInput(); else el.hash.close(); }
-    // An edit ends a history walk: the edited text is the draft now.
+    // Why: Without this, a recalled message that is edited is not saved as the draft: a chat switch loses it.
     if (st.hist.idx >= 0) st.hist = { idx: -1, draft: '' };
     // Anything typed after a reply retires that reply's suggestion — also one still being written.
     if (el.input.value) st.suggestDismissed = newestAssistantId();
@@ -1957,9 +1958,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       const key = draftKeyNow();
       if (key === NEW_CHAT) showHomeDraft(); else swapDraft(key);
     }
-    // Text appended while the page was hidden (openChat from another page) was measured at 0px under display:none:
-    // size the textarea again now that it has a box.
-    // Ask worca beside the page: a route that brings the side column back (focus:false) leaves the focus on the page.
+    // Why: Text added while Chat was hidden was measured at 0px: without this fit it stays invisible.
     if (showing) {
       fitInput();
       if (el.fitBar) el.fitBar();                    // redundant in a browser (the show resizes the row), harmless
@@ -2066,6 +2065,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       syncView();
       return;
     }
+    // Why: Without the catch, a design dock that throws on closing stops the switch to another chat halfway.
     if (st.designThread) { setComposerExt(null); try { designChat.unmount(); } catch { /* the dock's own trouble */ } }
     clearHead();
     st.designThread = want;
@@ -2284,9 +2284,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     st.recent = (Array.isArray(threads) ? threads : []).filter((t) => t && t.id).sort((a, b) => at(b) - at(a)).slice(0, 3);
     paintSideRecent();
   }
-  /** The recent rows when the Chats column's view cannot tell them: the All view's first page in activity order (pinned
-   *  chats lead it, so a full page, not three). Only in the side column — setHost catches up; the newest answer wins and a
-   *  failed one keeps the rows on screen. */
+  // Why: The All view lists pinned chats first: a smaller limit would leave out the newest chats.
   function loadRecent() {
     if (st.host !== 'dock') { st.recentStale = true; return; }
     st.recentStale = false;
@@ -3104,8 +3102,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
 
   // D3: as much as one message may carry; /api/run's JSON window (ui/server.mjs) is sized for it at base64's 4/3
   const RP_EXTRAS_MAX_BYTES = ATTACH_MAX_MESSAGE_BYTES;
-  /** The pills as /api/run extras. {extras} or {error}. `threadId`: the card's chat, read by the caller before its first
-   *  await; without one, the chat open at the call (never re-read between two files: a chat switch moves st.threadId). */
+  // Why: st.threadId moves on a chat switch: read again between two files, it fails the start of the run.
   async function collectCardExtras(local, threadId = st.threadId) {
     const pills = local.pills || [];
     if (!pills.length) return { extras: [] };
@@ -3406,7 +3403,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   }
   /** The run proposal card's press holds, per card id (issue 6): they outlive a card rebuilt by a chat switch. */
   const proposalHolds = createCardHolds();
-  /** The source branch a person picked on a proposed card, by card id: a card built again (a chat switch) shows it. */
+  // Why: Kept here, not in the card: a chat switch builds the card again and would lose the picked branch.
   const proposalPicks = new Map();
   /** The panel's one set of run reads: a run's line, its card and its widget rows ask the server once a period. */
   const runReads = createRunReads({ fetch, now });
@@ -3661,6 +3658,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   function isProgressBlock(block) {
     const card = block.card || {};
     if (card.type === PROGRESS_CARD_TYPE) return true;
+    // Why: Without this, a design gate card that started is drawn as the line of a run that does not exist.
     if (card.type && chatCardBuilder(card.type)) return false;      // an extension type is never a run card, whatever its state
     if (ASK_COMPOSER_CARD_TYPES.includes(card.type)) return false;   // Ask's draft / graph cards are never run cards
     if (CARD_TYPES.has(card.type) || card.type === COMMAND_CARD_TYPE || card.type === 'workflow' || card.type === 'run-sequence') return false;
@@ -3789,6 +3787,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     for (const a of st.addons) {
       if (typeof a.handle.beforeSend !== 'function') continue;
       let r = false;
+      // Why: A hook that throws counts as not taken: without the catch no message could be sent any more.
       try { r = await a.handle.beforeSend(text); } catch (err) { console.warn(`[worca] composer add-on "${a.id}" beforeSend failed`, err); }
       if (r === true) return true;
       if (r === 'keep') return 'keep';

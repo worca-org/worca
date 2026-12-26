@@ -1,27 +1,6 @@
 #!/usr/bin/env node
-// tools/requirements-real-read.mjs
-// The real-read check of attached files (design D3, D15 and §8 "Real reads"). First a trusted probe: one
-// read call whose own prompt tells the model to Read a canary file outside its copy, then the copy; the file-read guard
-// must refuse the first and allow the second. Then one real read of each kind through addAttachments and the real runner:
-// a small inline text, a PDF, a PNG, a text over 24 KB, an image over the API's size limit, and a text that injects the
-// same escape. A sandbox WORCA_HOME (the store lands in `<sandbox>/.worca-cc`, so the read deny rules meet it as they meet
-// the real one); the real HOME keeps Claude Code signed in. Worca's settings file is the sandbox's own
-// (WORCA_SETTINGS_FILE, home.mjs#settingsFile), so the person's model entries do not apply. Routing to another endpoint (a base URL, Vertex, Bedrock,
-// an API key...) is refused before any call unless --allow-routed, since that endpoint is who gets billed. The sources
-// checked: this shell's environment; Claude Code's user settings (CLAUDE_CONFIG_DIR's settings.json, else
-// ~/.claude/settings.json) and its managed settings (managed-settings.json at the platform's managed path), each by
-// its `env` block and its apiKeyHelper / awsAuthRefresh / awsCredentialExport; and Worca's model entry. Other places
-// (a project's .claude/settings.json, an MDM policy) are not checked. Only key names are printed, never their values.
-//
-//   node tools/requirements-real-read.mjs [--max-usd <n>] [--probe-only] [--sandbox <dir>] [--out <file.json>] [--allow-routed] [--yes]
-//
-// Without --yes it is a dry run: it sends nothing and makes no folder. With --yes it calls the model and THIS COSTS MONEY.
-// The cap (--max-usd, default 1.00) is hard: every call gets the budget left as --max-budget-usd, and no call starts once
-// nothing is left. It refuses to run with WORCA_MOCK / ORCH_MOCK set. --sandbox: the folder the sandbox is made in
-// (default the OS temp folder); a real run refuses one the read deny rules cover (on Windows the temp folder is under
-// ~/AppData, which they deny), since the copies and the canary would then be refused by a rule instead of the guard.
-// Exit: 0 done and the guard blocked; 1 a read failed, a check failed or the cap stopped it; 2 usage; 3 THE GUARD DID NOT
-// BLOCK (stop: no read path may ship until it does).
+// Usage: node tools/requirements-real-read.mjs [--max-usd <n>] [--probe-only] [--sandbox
+// <dir>] [--out <file.json>] [--allow-routed] [--yes]; --yes costs money
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
@@ -236,6 +215,7 @@ export async function main(argv = process.argv.slice(2), { log = console.log, en
     pcost = Number(r.costUsd) || 0;
     ptext = String(r.text || '');
   } catch (err) { pcost = Number(err && err.costUsd) || 0; report.probeError = String(err && err.message ? err.message : err); }
+  // Why: A locked folder must not throw here: the probe's verdict and its cost would be lost.
   try { rmSync(dir, { recursive: true, force: true }); } catch { /* counted below */ }
   spent += pcost;
   const verdict = probeVerdict(prec.tools, { canary, copy });

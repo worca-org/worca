@@ -87,6 +87,7 @@ export function createRouter({ win, doc, views, navLinks, movedRoutes, table, de
   }
   function inRunsView(v = currentView()) { return RUNS_VIEWS.has(v); }
 
+  // Why: Safari throws when replaceState is called too often; a throw here would stop the page change.
   const replaceHash = (hash) => { try { win.history.replaceState(null, '', hash); } catch { /* sandboxed */ } };
   // Swap the old address for the new one IN PLACE: a pushed entry would send Back to the
   // old address, which redirects forward again, so Back could never get past it. Unlike
@@ -207,8 +208,7 @@ export function createRouter({ win, doc, views, navLinks, movedRoutes, table, de
       })
     );
     win.addEventListener('hashchange', () => {
-      // Swallow the hashchange that showView() itself produced (syncingHash) to keep
-      // the single-render guarantee; genuine user-driven hash changes still route normally.
+      // Why: showView writing the address also fires hashchange; without this the page is entered a second time.
       if (syncingHash) { syncingHash = false; return; }
       const [view, param] = parseHash();
       // An old address (#plugins, #guardrails/<id>, a Settings tab that became a page …) is

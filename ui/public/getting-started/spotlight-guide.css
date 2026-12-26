@@ -6,11 +6,7 @@
    `pointer` (a target inside an open dialog) drops the scrim and rides above the
    modal layer instead. */
 .guide-scrim{position:fixed;inset:0;z-index:calc(var(--z-nav) + 4);background:var(--scrim);}
-/* !important: a control may carry its own id-level position/z-index (#prompt has z-index:1) that
-   would otherwise beat this transient class and leave the ringed control UNDER the scrim.
-   The position is forced only on a STATIC control (guide-spot adds -static after reading
-   the computed style): an absolutely positioned target — the Composer's floating rail —
-   must keep its own position or it drops out of place. */
+/* Why: Without !important a control's own z-index wins and leaves the ringed control under the scrim. */
 .guide-target{z-index:calc(var(--z-nav) + 5) !important;}
 .guide-target-static{position:relative !important;}
 .guide-lift{z-index:calc(var(--z-nav) + 5) !important;}

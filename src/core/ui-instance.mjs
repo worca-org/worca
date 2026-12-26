@@ -136,16 +136,7 @@ function errorCodes(err) {
   return out;
 }
 
-/**
- * One-shot HTTP call on a throwaway connection. NOT fetch(): the lifecycle verbs
- * call process.exit() right after a probe, and undici's pooled keep-alive socket is
- * still closing at that moment — on Windows libuv asserts on it
- * (`!(handle->flags & UV_HANDLE_CLOSING)`, src/win/async.c) and the CLI dies with
- * 0xC0000409 instead of its exit code, after printing the right message. A bare
- * `agent: false` + `Connection: close` request leaves nothing behind to tear down.
- * Rejects with the socket error (its `code` intact, e.g. ECONNREFUSED) or the
- * signal's AbortError.
- */
+// Why: No fetch: on Windows its closing socket crashes a CLI that calls process.exit right after.
 function request(url, { method = 'GET', headers = {}, signal, body } = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request(url, { method, agent: false, signal, headers: { ...headers, connection: 'close' } }, (res) => {
@@ -214,9 +205,12 @@ export async function probeUi({ host = DEFAULT_UI_HOST, port = DEFAULT_UI_PORT, 
  */
 export async function callUi(path, { method = 'GET', body, signal } = {}) {
   const target = readUiInstance();
+  // Why: Neither the default port nor another pid will do: that server can belong to
+  // another Worca home, and the call would reach the wrong projects.
   if (!target?.port) return null;
   const probe = await probeUi({ host: target.host, port: target.port }).catch(() => null);
   if (probe?.state !== 'worca') return null;
+  // Why: Another Worca may hold this port now: the call would reach a server with a different home.
   if (target.pid && probe.info?.pid && probe.info.pid !== target.pid) return null;   // a stale file, a new occupant
   const text = body === undefined ? undefined : JSON.stringify(body);
   const res = await request(`http://${dialHost(target.host)}:${target.port}${path}`, { method, signal, body: text,
@@ -275,6 +269,7 @@ export async function stopUi({ host = DEFAULT_UI_HOST, port = DEFAULT_UI_PORT, t
   const bearer = token || (owned ? file.token : null);
   let method = null;
 
+  // Why: On Windows a signal kills the server at once, before it can pause active runs.
   if (bearer) {
     try {
       const res = await request(`http://${dialHost(host)}:${port}/api/shutdown`, {
@@ -284,7 +279,7 @@ export async function stopUi({ host = DEFAULT_UI_HOST, port = DEFAULT_UI_PORT, t
       });
       if (res.status === 202 || res.status === 200) method = 'request';
     } catch {
-      // The server may drop the connection while exiting — the wait below decides.
+      // Why: The server can drop this connection while it exits: that is a stop, not a refusal.
       method = 'request';
     }
   }

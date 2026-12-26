@@ -71,6 +71,7 @@ export async function gitOutput(dir, args, { timeoutMs = 30000, maxBuffer = 256 
   for (const k of GIT_ENV_DROP) delete fullEnv[k];
   // No planted hook or config command runs (git-guard.mjs, G2): `ls-files` alone starts core.fsmonitor.
   const r = await runGit(dir, args, { timeout: timeoutMs, fullEnv, maxBytes: maxBuffer, kill: 'close' });
+  // Why: A cut listing would read as if every file after the cut were gone.
   return r.ok && !r.truncated ? r.stdout : null;   // a cut listing would read as "those files are gone"
 }
 

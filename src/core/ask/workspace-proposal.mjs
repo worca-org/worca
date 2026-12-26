@@ -133,7 +133,7 @@ export function createWorkspaceChangeValidator(r) {
         return { ok: true, card };
       }
 
-      // remove_member: a member is named by its key (the workspace's own, so an unregistered one works too).
+      // Why: A member need not be a registered project: byKey would refuse to remove it.
       const key = str(inp.projectKey);
       const i = (ws.projectKeys || []).indexOf(key);
       if (!key || i < 0) return { ok: false, errors: [`${key ? `"${clip(key, 120)}" is` : 'projectKey is required: name'} not a member of ${wsName}`] };

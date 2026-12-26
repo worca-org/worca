@@ -31,6 +31,7 @@ export function officeVendor(win) {
   const evaluated = new Map();
   const types = [];
   const failing = new Set();
+  // Why: The setImmediate that jszip brings never settles in jsdom: without this one the tests hang.
   win.setImmediate = setImmediate;
   win.clearImmediate = clearImmediate;
   let n = 0;

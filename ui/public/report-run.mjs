@@ -59,11 +59,7 @@ export function renderOptIns({ doc = globalThis.document, include = {} } = {}) {
   return wrap;
 }
 
-/**
- * The preview text. This is the contract of the whole feature: what the reporter
- * reads here is byte-identical to what Copy JSON puts on the clipboard and what
- * Download JSON writes.
- */
+// Why: The person approves this text before it is sent: shorten or hide nothing in it.
 export function previewText(payload) {
   if (!payload) return 'Building the report…';
   return JSON.stringify(payload, null, 2);

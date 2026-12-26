@@ -254,6 +254,7 @@ export function openCheckDialog({ doc, win, check = null, scripts = [], project 
       read = () => ({ ...base(), ...(fil.r.checked && from.value.trim() ? { file: from.value.trim() } : {}) });
       if (PART4_KINDS.includes(kind.value) && kind.value !== 'links') fields.append(el(doc, 'p', 'hint', SAME_CHOICE_HINT));
       refuse = () => (fil.r.checked && !from.value.trim() ? FILE_NAME_NEEDED : null);   // P24: "A file in the project" needs its name
+    // Why: No project picked any more: without this, Save would drop the file the check reads, unasked.
     } else if (c.file && TEXT_KIND_SET.has(kind.value)) {   // the project was unpicked: an edited check keeps the file it reads
       const base = read;
       read = () => ({ ...base(), file: c.file });
@@ -370,8 +371,7 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
   paintTitle();
   crumbs.append(btn(doc, 'Tests', () => actions.back(), 'wft-crumb'), title);
   const acts = el(doc, 'div', 'wft-acts');
-  // U-T9 (F17): only what a try gets or is judged by (store.mjs exampleFingerprint) stops a running test: the name, the
-  // note and the tries do not. The baseline is taken once the page is painted.
+  // Why: Keep in step with the fingerprint in the store, or a save changes a running test without asking.
   const fingerprintSig = (v = value()) => {
     return JSON.stringify([v.request, v.answers, v.otherwise, v.basics, v.checks.map(({ id: _id, ...c }) => c), v.project]);
   };
@@ -414,6 +414,7 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
     const how = fn === actions.save || fn === actions.saveQuiet ? await askFirst(fingerprintSig() !== baseline) : 'go';
     if (how === 'cancel') return { ok: false };
     const sent = value();
+    // Why: After the wait, a check added meanwhile would count as saved, and leaving would lose it unasked.
     const sigs = [JSON.stringify(sent), fingerprintSig(sent)];   // read now: the checks in `sent` are the live list
     const r = await busyWhile(() => stopFirst(how, () => fn(sent)));
     if (r && r.ok) {
@@ -510,6 +511,7 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
   };
   picker.addEventListener('change', async () => {
     const list = [...(picker.files || [])];
+    // Why: Browsers fire no change event for the same file again: a failed upload could not be retried.
     try { picker.value = ''; } catch { /* jsdom */ }   // the same file can be picked again
     if (!list.length || busyN) return;
     error.textContent = '';
@@ -523,6 +525,7 @@ export function renderExampleEditor(root, ex, actions, { doc, win, scripts = [],
     const v = value();
     const sig = JSON.stringify(v);   // read now: the checks in `v` are the live list
     const r = await busyWhile(() => stopFirst(how, () => actions.addFiles(list, v)));
+    // Why: Only a first upload saves the form too; else typed changes would count as saved and be lost.
     if (firstSave && r && r.example && r.example.id != null) savedSig = sig;   // G17 saved the example first (B5)
     showFiles(r);   // also after a partly done upload: the files that went up
     failed(r, 'The file was not added.');

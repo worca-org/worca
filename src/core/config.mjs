@@ -171,20 +171,7 @@ export function builtinsHidden({ projectDir = null } = {}) {
   return { claude, codex: engines.codex === true, copilot: engines.copilot === true };
 }
 
-/**
- * Compose the EFFECTIVE catalog (configurable-models-design.md §4.2, §9.2):
- * predefined ⊕ plugin models ⊕ global settings entries ⊕ legacy per-project
- * custom models. Precedence on an id collision: global (user) beats plugin
- * beats predefined; legacy ranks lowest and is dropped. A shadowing entry
- * keeps the shadowed id's casing so existing step/node refs stay stable.
- * `custom` is false | 'global' | 'plugin' | 'project' (strings truthy, so
- * existing `m.custom` checks keep working); plugin entries also carry
- * `plugin: '<name>'`; `hasEnv` advertises routing env WITHOUT the values
- * (this shape feeds UI dropdowns). `routed` advertises an ANTHROPIC_BASE_URL
- * override the same way (key presence, values never leaked) — computed from the
- * env objects already in scope here, NEVER by calling modelHasBaseUrlRouting per
- * entry (that re-reads settings + the plugins lock from disk on every row).
- */
+// Why: Env values can hold keys and this list goes to the browser: say only that env is set, never its values.
 function composeCatalog(projectCustom = [], { projectDir = null } = {}) {
   const globals = listGlobalModels();
   const globalByIdLc = new Map(globals.map((m) => [m.id.toLowerCase(), m]));
@@ -327,9 +314,7 @@ function composeCatalog(projectCustom = [], { projectDir = null } = {}) {
 export function modelHasBaseUrlRouting(modelId) {
   const id = typeof modelId === 'string' ? modelId.trim() : '';
   if (!id) return false;
-  // With the credential broker on, EVERY model is routed (to <broker>/p/<slot>), and the
-  // broker, not a CLI sign-in, authenticates it (claude-auth.mjs must never call a broker
-  // failure "signed out").
+  // Why: The broker signs in for every model, so a signed-out CLI must not stop a run.
   if (typeof process.env.WORCA_BROKER_URL === 'string' && process.env.WORCA_BROKER_URL.trim()) return true;
   const lc = id.toLowerCase();
   const entry = listGlobalModels().find((m) => m.id.toLowerCase() === lc);
@@ -699,20 +684,16 @@ export function resolveModelEnv(modelId, { tag } = {}) {
     }
   }
   if (!rawEnv) return undefined;
-  // Only the user's own global entry resolves a vault reference: a plugin or team-policy env naming one is
-  // dropped, so another layer can never read the person's vaulted keys (confused deputy).
+  // Why: Only the user's own entry may read the vault: a plugin or team
+  // policy could else name and take the person's keys.
   const fromUser = !!(entry && rawEnv === entry.env);
   const { env, dropped } = prepareModelEnv(rawEnv, process.env, fromUser ? { resolveRef: resolveModelEnvRef } : {});
   for (const k of dropped) {
     console.warn(`[worca] model ${who}: dropping env key ${JSON.stringify(k)} (reserved or unresolvable \${VAR} ref)`);
   }
   if (!Object.keys(env).length) return undefined;
-  // Endpoint-routed entries also carry the CLI's internal tier keys, pointed at
-  // this entry's own wire id (#422, model-env.mjs#withTierModelEnv) — so the
-  // CLI's session-title / alias / probe calls never fall back to a first-party
-  // id the endpoint has never heard of. They also turn the CLI's cloud
-  // transports off (withProviderModesOff), which would bypass the base URL.
-  // Keys the entry sets itself win.
+  // Why: With a cloud switch left on, the CLI ignores the base URL and sends
+  // the work to that cloud instead of this endpoint.
   return withProviderModesOff(withTierModelEnv(env, canonicalId));
 }
 
@@ -1249,11 +1230,7 @@ function cleanRolePicks(raw, models) {
  */
 function readWorkflowsMap(key) {
   getDb();
-  // NULL-prototype accumulator, deliberately: a stored workflow_id of
-  // '__proto__' would resolve truthy to Object.prototype on a plain `{}` and the
-  // next `.wires[id] =` would throw FOREVER for that project (MAJ-1). With no
-  // prototype, `workflows['__proto__'] = ...` is an ordinary own property, so a
-  // poisoned row degrades to a visible junk entry instead of a permanent 500.
+  // Why: On a plain {} a stored id of __proto__ makes every later read of this project throw.
   const workflows = Object.create(null);
   const ensure = (wf) => {
     if (!workflows[wf]) workflows[wf] = { nodes: {}, feedbacks: {}, wires: {} };
@@ -1494,9 +1471,7 @@ export async function setActiveWorkflow(projectDir, workflowId) {
   });
 }
 
-// ── One key of project_config.extra ─────────────────────────────────────────
-// The project's preferences below each own one top-level key of the free-form `extra` JSON column. A write
-// changes that key only, in one transaction: two writers of two keys can race without losing either.
+// Why: Another process may write another key: read extra inside the transaction, or that key's change is lost.
 
 /** What a project has stored under one `extra` key, unchecked; undefined when nothing is. */
 function readExtraKey(key, name) {
@@ -1504,8 +1479,8 @@ function readExtraKey(key, name) {
   return (row ? parseJson(row.extra, {}) : {})[name];
 }
 
-/** Read-modify-write ONE extra key in a single transaction: `mutate(current)` returns the new value, undefined
- *  deletes the key. `mutate` must not call another config writer (tx is not re-entrant). Returns the new value. */
+// Why: Read and write share one transaction: another process may save another
+// key of `extra` in between, and its value would be lost.
 function mutateExtraKey(key, name, mutate) {
   let next;
   tx(() => {
@@ -1902,6 +1877,7 @@ export function referencedPluginModels(pluginName) {
 export async function removeGlobalModelAndRefs(id) {
   const target = (typeof id === 'string' ? id : '').trim();
   settingsToChange();   // a file that cannot be read says so, not "unknown model id"
+  // Why: Stop before the purge: a plugin may ship this id, and the purge would clear its picks in every project.
   if (!listGlobalModels().some((m) => m.id.toLowerCase() === target.toLowerCase())) {
     // Guard BEFORE the purge: an unknown id must throw without touching refs (a legacy per-project model may have the same string).
     throw new Error(`unknown model id ${JSON.stringify(target)}`);

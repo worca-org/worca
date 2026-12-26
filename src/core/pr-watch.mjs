@@ -519,9 +519,7 @@ export function createPrWatcher(deps = {}) {
     notify('needs-person', next, message);
     return next;
   };
-  // A tick and a Resolve, or two Resolves, can overlap on one watch, and each decides after many awaits on the row it
-  // read first (`seen`). `updateWatch` writes blindly, so whatever ends or stops a watch compares first; read and write
-  // are both synchronous, so nothing comes between them.
+  // Why: A tick and a Resolve can overlap: a write from an old read takes the watch from a running fix.
   /** The row as it is now while it is still the one `seen` described (status, fix run, switch, fix count), else null. */
   const unchanged = (seen) => {
     const cur = getWatch(seen.prUrl);
@@ -597,7 +595,7 @@ export function createPrWatcher(deps = {}) {
       s = await deps.git.status(where);
       if (!s?.ok) return { retry: s || {} };
     }
-    // Re-read exact refs: the fetched remote must still be the snapshot head.
+    // Why: Another fetch can move the remote ref between the two reads; the run would start on an old head.
     if (s.remoteSha !== pr.headSha) return { moved: true };
     return { ok: true, startSha: s.headSha, expectedRemoteSha: s.remoteSha };
   }
@@ -713,7 +711,9 @@ export function createPrWatcher(deps = {}) {
       reviewComment: triggers.reviewOnlyComment || (triggers.comments?.length > 0),
       ...(triggers.conflict ? { conflict: triggers.conflict } : {}), ...(once ? { once: true } : {}) };
     const reserved = reserveBatch(w.prUrl, { fixRuns: w.fixRuns, handled: w.handled }, pending, runId, { once });
+    // Why: Another flow claimed the watch meanwhile: going on would launch a second run that no watch owns.
     if (!reserved) return getWatch(w.prUrl);           // someone else changed the watch first
+    // Why: A throw here would leave the watch claimed by a fix run that never starts.
     try { deps.onChange?.(reserved); } catch { /* broadcast only */ }
     // The origin's per-node models do not map onto another workflow: the project defaults apply.
     const num = String(pr.url || w.prUrl).split('/').pop();

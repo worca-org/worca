@@ -5,6 +5,7 @@
 import { availableParallelism, loadavg } from 'node:os';
 
 /** max(1, 1-minute load / cores) on a developer machine; 1 on CI. Read when called, i.e. when the test runs. */
+// Why: A strict time budget fails for nothing on a busy machine; CI is quiet, so it stays strict there.
 export function loadFactor(env = process.env) {
   if (env.CI) return 1;
   return Math.max(1, loadavg()[0] / availableParallelism());

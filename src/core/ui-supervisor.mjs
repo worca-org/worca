@@ -1,8 +1,4 @@
-// src/core/ui-supervisor.mjs
-// The `worca ui` loop around ui/server.mjs (issue #841). The server never installs over itself: it
-// writes the request, drains, and exits UPDATE_EXIT_CODE. This loop installs and starts it again.
-// Imported STATICALLY by worca-cc.mjs: after `npm i -g` the files on disk are the new version's,
-// and a lazy import here would mix versions.
+// Why: npm replaces the files here during the update: a lazy import would mix two versions of Worca.
 import { canAutoRestart, canonicalVersion } from './update-check.mjs';
 import { UPDATE_EXIT_CODE, startCommand } from './ui-update.mjs';
 

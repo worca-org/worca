@@ -437,6 +437,7 @@ export async function failedBuildLog({ prUrl, databaseId, env = process.env } = 
       let log = '';
       if (Number.isSafeInteger(r.log?.id)) {
         const { text } = await adoFetch('read', `${build}/logs/${r.log.id}`, { env, text: true });
+        // Why: A plain slice can cut off a private key's BEGIN line; the caller's redaction then misses the key.
         log = redactLastLines(text.split(/\r?\n/).map((l) => l.replace(/^﻿?\d{4}-\d\d-\d\dT[\d:.]+Z ?/, '')), LOG_LINES).join('\n');
       }
       parts.push([`## ${r.name || 'Task'}`, ...issues, log].filter(Boolean).join('\n'));

@@ -65,7 +65,7 @@ before(async () => {
   process.env.WORCA_FLAGS = 'design';   // tools/test.mjs deletes it, and the flag is off by default
   delete process.env.WORCA_DESIGN_PREVIEW_INLINE;   // the rule decides, not a developer's override
   _resetForTests();
-  // Before the import: the Access verifier takes the global fetch when the server builds it.
+  // Why: Stub fetch before the import: the server keeps the one it finds and would ask the real network.
   globalThis.fetch = (url, opts) => (String(url) === CERTS_URL ? fakeCerts(url) : realFetch(url, opts));
   mine = createDesign({ kind: 'web' }, { by: 'me@example.com' }).id;
   theirs = createDesign({ kind: 'web' }, { by: 'other@example.com' }).id;

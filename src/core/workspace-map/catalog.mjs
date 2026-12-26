@@ -101,8 +101,7 @@ const TERMS_PER_MEMBER_IN_BRIEF = 8;
 const HOST_ADDRESSED = Object.freeze(['http', 'grpc', 'graphql', 'service']);
 const arr = (v) => (Array.isArray(v) ? v : []);
 const isObj = (v) => v !== null && typeof v === 'object';
-/** One brief line per value (C30): a repo- or agent-written string (a survey role, a file or directory
- *  name, a parser message) never adds a line to a usage or synthesis brief. */
+// Why: A name with U+2028, U+0085, \v or \f would forge a line in the brief an agent follows.
 export const one = (v) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '').replace(/[\r\n\v\f\x85\p{Zl}\p{Zp}]+/gu, ' ');
 
 /** The member-relative brief path `usage-brief.md` lists for a member (pipeline-dir relative). */
@@ -156,8 +155,7 @@ function extractMembers(extract) {
 }
 
 const evidenceOf = (f) => ({ file: f.file, line: f.line, match: f.match });
-/** What a rejected LLM fact keeps: never its match, detail or target (they may hold a secret the
- *  verifier never saw on a real line). */
+// Why: Redaction can miss a secret in an unverified match, detail or target: a rejected fact keeps none.
 const rejectedFact = (f) => ({ kind: f.kind, key: (f.kind === 'http' ? cutQuery(redactSecrets(String(f.key ?? ''))) : redactSecrets(String(f.key ?? ''))).slice(0, 200), file: redactSecrets(String(f.file ?? '')).slice(0, 300), line: f.line });
 
 /** Spec §6.3 step 2: one fact per (dir, norm), non-test static evidence first, ≤ 3 evidence. A
@@ -366,6 +364,7 @@ async function scanMember(m, entries, resolved, limits, aliasIndex) {
         // A query parameter of any name may carry a credential and no match needs one: cut before the query and a '#'
         // fragment (keys.mjs cutQuery) — never inside a placeholder, never before Ruby's '#{' interpolation.
         match = cutQuery(match);
+        // Why: A URL cut in the middle is redacted unlike its whole line, so a citation of it fails to verify.
         while (match.length < lit.raw.length && match.length > 1 && redactSecrets(match) !== match) match = match.slice(0, -1);
         list.push({ entry: e.id, file: rel, line: lit.line, match, via });
       }
@@ -391,7 +390,7 @@ export async function buildCatalog({ extract, survey, limits = LIMITS } = {}) {
     if (surveyDoc) {
       for (const e of checked.errors) {
         const m = /^members\.([^.[:]+)/.exec(e);
-        // Persisted: the path's member key redacted, the echoed agent value dropped (D21).
+        // Why: This is stored: the raw message repeats the agent's text, which may hold a credential.
         out.rejected.push({ member: m ? redactSecrets(m[1]).slice(0, 100) : null, source: 'survey', reason: storedCheckError(e), fact: null });
       }
     }

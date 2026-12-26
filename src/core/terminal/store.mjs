@@ -38,6 +38,7 @@ export function markInterruptedSessions({ isAlive, liveIds = new Set(), now = Da
   let n = 0;
   for (const r of rows) {
     if (liveIds.has(r.id)) continue;                                                    // running here
+    // Why: Two servers can share one home: without this, one marks the other's live terminals interrupted.
     if (r.owner_pid && r.owner_pid !== process.pid && isAlive(r.owner_pid)) continue;   // another live worca's
     endSession(r.id, { status: 'interrupted', now });
     prepare("UPDATE terminal_blocks SET status = 'interrupted', ended_at = ? WHERE session_id = ? AND status = 'running'").run(iso(now), r.id);
@@ -101,7 +102,7 @@ export const countBlocks = (sessionId, afterSeq = 0) =>
   prepare('SELECT COUNT(*) AS n FROM terminal_blocks WHERE session_id = ? AND seq > ?').get(sessionId, Number(afterSeq) || 0).n;
 
 // ── audit ────────────────────────────────────────────────────────────────────────────────────────
-/** One audit row. Never throws into the terminal: a failed write is a [worca] warning. */
+// Why: Called from shell output and exit events: a failed write thrown here would end the server.
 export function recordAudit({ sessionId, blockSeq = null, runId = null, actor = null, action, detail = null, now = Date.now() }) {
   try {
     prepare('INSERT INTO terminal_audit (ts, session_id, block_seq, run_id, actor, action, detail) VALUES (?,?,?,?,?,?,?)')

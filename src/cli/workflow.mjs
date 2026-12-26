@@ -213,8 +213,7 @@ export async function cmdWorkflow(argv, { out, c, fail }) {
         for (const p of applied.written) out(`${c('green', 'wrote')}\t${p}`);
         for (const p of applied.skipped) out(`${c('gray', 'skip')}\t${p}`);
         if (applied.conflicts.length) {
-          // A partial export (conflicts skipped) can leave a non-runnable skill on disk. Warn AND
-          // exit non-zero so a CI/script that only checks the exit code does not treat it as success.
+          // Why: A skipped file can leave a skill that does not run: exit 0 would tell a script it worked.
           out(c('yellow', `\n${applied.conflicts.length} conflict(s) left unresolved (--on-conflict=${onConflict}). Re-run with --on-conflict=overwrite|namespace.`));
           return 1;
         }

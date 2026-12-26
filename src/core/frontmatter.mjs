@@ -15,7 +15,7 @@ export const FRONTMATTER_HEAD_BYTES = 8192;
  *  `---`, then end of line or end of text. m[1] = the inner YAML. */
 export const FRONTMATTER_RE = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
 
-// The lookahead makes the value start at its first character: spaces before it are read once.
+// Why: Without the lookahead a long run of spaces takes quadratic time and blocks the server.
 const KEY_LINE_RE = /^([A-Za-z][A-Za-z0-9_-]*)[ \t]*:[ \t]*(?![ \t])(.*)$/;
 const BLOCK_SCALAR_RE = /^[>|][+-]?$/;
 

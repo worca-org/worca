@@ -120,6 +120,7 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     const [srv, skl, lst, one] = await Promise.all([
       fresh('servers') ? api('GET', '/api/mcp/servers') : null, fresh('skills') ? api('GET', '/api/skills') : null,
       st.view === 'sets' || !st.sets ? api('GET', '/api/mcp/sets') : null, st.view === 'sets' ? api('GET', setPath(st.setId)) : null]);
+    // Why: An older answer must not touch st: the cards on screen would then save to another set.
     if (seq !== loadSeq) return;
     st.loadErr = null;
     const errOf = (r) => `${bareReason((r.data && r.data.error) || `HTTP ${r.status}`)}.`;
@@ -258,6 +259,7 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     return async (route) => { if (location.hash === at) navigate(route); else { st.sets = null; await load(); } };
   };
 
+  // Why: Without this check, text typed in one set lands in the next set's field and is saved there.
   let painted = null;   // the view and set of the last paint: a kept input never crosses to another set
   /** The input on the page now for the field that `was` showed in the set `setId`: a repaint makes new ones. */
   const sameField = (was, setId = st.set?.set.id) => (st.set?.set.id === setId ? [...host.querySelectorAll('input[data-field]')].find((i) => keyOf(i) === keyOf(was)) : undefined);
@@ -307,6 +309,7 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
   /** A save of `path` is out, and the page shows what it is about to replace: `list` read anew after it; false once another dialog holds typed text. */
   async function savedSince(path, list = path) {
     const [typed, r] = [typedSince(doc), await saves.read(path, () => api('GET', list))];
+    // Why: A late dialog would replace one opened meanwhile, with the text typed in it.
     return typed() ? false : r.ok ? r.data : null;
   }
   async function runTest(setId, serverId) {
@@ -427,8 +430,7 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
   }
 
   async function onAction(d, b) {
-    // The set these cards were painted from, read before any await: Back/Forward while a prompt, a confirm or a
-    // fetch is pending paints another set, and the answer must still act on this one.
+    // Why: After an await the page can show another set: act on `cur`, or the wrong set is changed.
     const cur = st.set ? st.set.set : null;
     if (d.fold) { st.open.set(d.fold, b.getAttribute('aria-expanded') !== 'true'); paint(); return; }
     if (d.cxChip) { st.filters[st.view].chip = d.cxChip; paint(); return; }
@@ -588,6 +590,7 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
   }
 
   async function addProject() {
+    // Why: Read before the await: later st.set can be another set, and the project would be given that one.
     const { id: setId, group, name, usedBy } = st.set.set;   // before the await (see onClick's `cur`)
     const typed = typedSince(doc);
     const r = await api('GET', '/api/projects');
@@ -846,6 +849,7 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
       st.view = r.view;
       if (r.setId) st.setId = r.setId;
       st.msg = '';
+      // Why: Kept over a visit, SKILL.md could show the text from before a plugin update.
       st.md.clear();       // each entry reads SKILL.md again: a plugin update or an Update may have changed it
       if (r.server) st.filters.servers = { q: '', chip: 'all', source: '' };   // the routed row must be on the page
       return load();

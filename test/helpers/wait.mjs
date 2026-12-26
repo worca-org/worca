@@ -23,10 +23,7 @@ export async function waitFor(pred, { timeout = 10_000, step = 10 } = {}) {
   }
 }
 
-/**
- * Let `n` macrotasks run, so app code gets that many turns of the event loop. `_window` is the jsdom window the suites
- * pass by habit; it is not used, because a closed window runs no timers.
- */
+// Why: Never wait on `_window`: a closed jsdom window runs no timers, so the test would hang.
 export async function settle(_window, n = 3) {
   for (let i = 0; i < n; i += 1) await sleep(0);
 }

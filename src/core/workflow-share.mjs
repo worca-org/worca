@@ -194,6 +194,7 @@ function prepareGraph(body, { keepId, name }) {
   }
   const override = typeof name === 'string' ? name.trim() : '';
   const graph = {
+    // Why: An imported file can carry the id of a saved workflow: taking it over would overwrite that workflow.
     id: keepId && typeof body.id === 'string' ? body.id : undefined,
     name: override || (typeof body.name === 'string' ? body.name.trim() : ''),
     domain: typeof body.domain === 'string' ? body.domain : undefined,
@@ -252,6 +253,7 @@ export async function saveGraphWorkflow(body, { registry, agentsDir, origin = nu
         'SCRIPTS_UNCONFIRMED', { scriptNodes });
     }
   }
+  // Why: An origin read from the body lets a plugin's uninstall delete a workflow the user saved.
   const workflow = await writeGraphWorkflow(typeof origin === 'string' && origin ? { ...graph, origin } : graph, {
     rejectCollision: true,
     ...(revision && typeof revision === 'object' ? { revisionSource: revision.source, by: revision.by ?? null } : {}),

@@ -141,8 +141,7 @@ const diamondChain = (width, stages) => {
 };
 
 test('stepOrder: a long chain of loop-fed steps costs little', () => {
-  // CPU time, not wall time: a paged-out or loaded host does not count. The chain 22 stages long took the longest-path
-  // search 745 ms; it is checked first so that a slow search fails here instead of hanging on the longer chain.
+  // Why: Wall time would count the load of the machine, and this limit would fail at random.
   const cpuMs = () => { const u = process.cpuUsage(); return (u.user + u.system) / 1000; };
   const t0 = cpuMs();
   stepOrder(diamondChain(2, 22));

@@ -86,6 +86,7 @@ export class TerminalManager extends EventEmitter {
     try { const st = statSync(cwd); if (!st.isDirectory()) throw new Error('not a folder'); ino = st.ino; }
     catch { throw codeError('NO_FOLDER', 'The folder for this terminal does not exist.'); }
     const id = `t-${randomBytes(5).toString('hex')}`;
+    // Why: Not the session id: commands see that in their env and could forge command marks and audit rows.
     const nonce = randomBytes(8).toString('hex');                // D12: a mark without it is plain output
     const shell = this.shell();
     const zshDir = shell.kind === 'zsh' && this.zshDir ? ensureZshDir(this.zshDir) : null;
@@ -124,7 +125,7 @@ export class TerminalManager extends EventEmitter {
       throw e;
     }
     this.sessions.set(id, s);
-    // Windows: Git Bash's real shell (under the bin\bash.exe launcher), found once in the background (CIM takes 1-2 s).
+    // Why: Looked up now: at server exit there is no time to find Git Bash's shell and end its commands.
     if (this.platform === 'win32' && shell.kind === 'bash' && proc.pid) this._winShell(s).catch(() => {});
     store.recordAudit({ sessionId: id, runId, actor: by, action: 'open', detail: cwd, now: at });
     proc.onData((d) => this._onData(s, d));
@@ -146,9 +147,7 @@ export class TerminalManager extends EventEmitter {
       // A shell without blocks (sh, fish, cmd.exe) never says when a command ran: a submitted line counts.
       if (!s.snap.integration && s.snap.commands++ === 0) this.emit('status', snapshot(s));
     }
-    // Each submitted line (or Ctrl+C) is answered by its own prompt mark, still on its way: until all of them land the
-    // shell is not at its prompt, so runCommand waits instead of typing a line a stray mark would reject as "ran nothing".
-    // Over pipes there is no tty: a Ctrl+C byte is no line end and bash prints no prompt for it.
+    // Why: A typed Ctrl+C brings a prompt mark too: uncounted, Ask's next line reads as not run and runs twice.
     const due = (s.snap.mode === 'pty' ? text.match(/[\r\n\x03]/g) : text.match(/\r\n?|\n/g))?.length ?? 0;
     if (due) {
       s.atPrompt = false;
@@ -198,6 +197,7 @@ export class TerminalManager extends EventEmitter {
     if (s.snap.shellKind === 'other') throw codeError('NO_BLOCKS', noBlocksMessage(this.platform));
     if (s.retired) throw codeError('SHELL_RETIRED', 'That terminal stopped responding and was set aside; a new one is used for the next command.');
     if (s.block || s.pendingRun) throw codeError('BUSY', 'A command is already running in this terminal.');
+    // Why: While this waits another caller can start a command, so busy is checked again after it.
     if (!s.atPrompt) {
       // A shell that never reaches its prompt is set aside (left running for the person), never reused by a program.
       try { await this._waitFor(s.readyWaiters, readyMs, 'NOT_READY', `The shell did not reach its prompt within ${Math.max(1, Math.round(readyMs / 1000))}s (the machine may be overloaded). It was set aside; the next command gets a fresh shell.`); }
@@ -296,12 +296,14 @@ export class TerminalManager extends EventEmitter {
       if (s.proc.pid) {
         const sp = await Promise.race([this._winShell(s).catch(() => s.proc.pid), wait(WIN_SHELL_WAIT_MS).then(() => s.proc.pid)]);
         try { killWinCommands(sp, s.snap.shell); } catch { /* best effort: the launcher's tree is still ended below */ }
+        // Why: Only the living Git Bash shell can list its commands, so they are ended before it.
         killTree(s.proc.pid);
       }
       await wait(CLOSE_GRACE_MS);
     } else {
       // Jobs in their own process groups outlive the SIGHUP, and once the shell exits they are no longer its
       // descendants: list them first, kill them after the grace period.
+      // Why: Once the shell exits, a job that ignores SIGHUP is no longer its descendant: list them now.
       const tree = descendantPids(s.proc.pid);
       s.proc.signal('SIGHUP');
       await wait(CLOSE_GRACE_MS);
@@ -311,6 +313,7 @@ export class TerminalManager extends EventEmitter {
       s.proc.signal('SIGKILL');
       await wait(2000);
     }
+    // Why: A daemon started here can hold the shell's pipes open, and then no exit event ever comes.
     if (s.snap.status === 'running') this._onExit(s, { exitCode: null });   // never left half-open
     return true;
   }
@@ -454,6 +457,7 @@ export class TerminalManager extends EventEmitter {
     if (s.proc.winShellPid && s.proc.winShellPid !== pid) return s.proc.winShellPid;
     s.winShellLookup ??= winShellPid(pid).finally(() => { s.winShellLookup = null; });
     const sp = await s.winShellLookup;
+    // Why: Kept on the handle: the exit handler reads it there, or Git Bash commands outlive the server.
     if (sp && sp !== pid) s.proc.winShellPid = sp;     // pty.mjs's exit handler reads it too
     return sp || pid;
   }
@@ -518,6 +522,7 @@ export class TerminalManager extends EventEmitter {
     try {                                    // atomic, like ActionRegistry: the harness reads it from another process
       mkdirSync(dirname(file), { recursive: true });
       writeFileAtomicSync(file, JSON.stringify(rows));
+    // Why: A full disk throws here, and thrown from a shell exit event it would end the server.
     } catch { /* best-effort, like actions */ }
   }
 

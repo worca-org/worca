@@ -1,22 +1,4 @@
-// tools/release-ci-verdict.mjs — may a release tag reuse dev CI instead of running the suite again?
-//
-// A release commit (worca-release Step 4) changes only the version: package.json's "version" and
-// npm-shrinkwrap.json's "version" and packages[""].version. Its parent is a dev commit that ci.yml
-// already tested in full (the fast tier on three Node versions, the slow tier, the UI proofs). When
-// that holds, the release workflow skips its own test shards and publishes on the parent's verdict.
-//
-// The answer, written to $GITHUB_OUTPUT as reuse=true|false and reason=<words>:
-//   reuse=true   the tagged commit changes only the version, and ci.yml's push run on its parent passed
-//   reuse=false  anything else that is not a failure: the release runs its own test shards, as before
-//                (more files changed, a version-only check that does not hold, no push run on the parent)
-// Exit 1 when ci.yml's push run on the parent FAILED: never ship the code dev CI rejected, and never
-// let a re-test on the tag paper over it. Exit 2 on a usage error (no GITHUB_REPOSITORY / GH_TOKEN).
-//
-// A parent whose CI is still running is waited for (WAIT_MINUTES, default 45): a release is usually
-// tagged minutes after its parent landed. Only `node:` builtins: the job runs no `npm ci`.
-//
-//   GITHUB_REPOSITORY  owner/repo          GH_TOKEN  a token with actions: read
-//   GITHUB_OUTPUT      the step's output file (optional outside Actions)
+// Why: The release job runs no npm ci, so an import from node_modules would crash it.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import process from 'node:process';

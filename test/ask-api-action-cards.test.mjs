@@ -568,9 +568,7 @@ test('pull-request card of a workspace run that lost a checkout: the work it sti
 test('a started Changes card links its run to the chat, for both landing kinds (#1949)', async () => {
   const round = { kind: 'round', title: 'Changes to Invites · on feat/x', start: 'Start round 2', target: { roundOf: 'aaaa0001', round: 2, sourceBranch: 'feat/x', pr: null } };
   const followUp = { kind: 'follow-up', title: 'Changes to Invites · from main', start: 'Start', target: {} };
-  // A `card` link's failed run wakes the chat (ui/server/run-events.mjs): the seam takes each turn's start, so this
-  // test starts no chat turn, which could outlive WORCA_MOCK (after() removes it) and spawn the real claude. It reads the
-  // seam after a few awaits: each pass waits for its wake before the next, and the seam goes back only after the last.
+  // Why: A real chat turn can outlive WORCA_MOCK, which after() removes, and start the real claude.
   const wake = await import('../ui/server/run-events.mjs');
   const prevStart = wake._testing.start;
   const woke = [];

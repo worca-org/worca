@@ -26,7 +26,8 @@ const SOURCES = Object.freeze([
   ['global.css', 'global.css'],
   [join('.kit', 'CONTRACT.md'), 'CONTRACT.md'],
 ]);
-/** A new file only: never an existing entry, never through a link at the path itself. */
+// Why: An agent can plant a link at any name or folder here while worca stages:
+// without O_EXCL and the held folders, worca writes through it.
 const NEW_FILE = fsc.O_WRONLY | fsc.O_CREAT | fsc.O_EXCL | (fsc.O_NOFOLLOW ?? 0);
 
 /**
@@ -45,6 +46,8 @@ export function stageReadBundle({ designId, sectionId }) {
     for (const [src, name] of SOURCES) {
       const text = readConfined(work, src);
       if (text === null) continue;
+      // Why: An agent can plant a link here after the remove: a plain write would follow it out of work/.
+      // Why: 0600 here would lock out a builder that runs as another user: it reads the copies through its group.
       const fd = openSync(join(ctx, name), NEW_FILE, 0o666);
       try {
         writeFileSync(fd, text);

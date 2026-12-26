@@ -36,13 +36,17 @@ export const hasSplitter = (dir) => existsSync(join(dir, 'tools/split-by-feature
 /** `splitter` is the tree whose tools/split-by-feature.mjs runs (default: dir itself). The catch-up recipe passes a
  *  clone at M^, so a PR branch's own copy of the splitter is never executed. */
 export async function applySplit(run, dir, { splitter = dir } = {}) {
+  // Why: The split overwrites and deletes files: run on a checkout with your own work, it would destroy that work.
   assertScratch(run, dir);
   if (!hasSplitter(splitter)) throw new Error(`no splitter: tools/split-by-feature.mjs is not in ${splitter}`);
+  // Why: Not from `dir`: a pull request's own copy of the splitter would then run on this machine.
   const mod = await import(pathToFileURL(join(splitter, 'tools/split-by-feature.mjs')).href);
+  // Why: The splitter of a commit from before the split exports only assertExpress4.
   (mod.assertExpress ?? mod.assertExpress4)(dir);   // an older splitter (M^'s) knows Express 4 only
   const plan = mod.planSplit({ root: dir });
   if (plan.alreadySplit) throw new Error(`${dir} is already split`);
   if (plan.problems.length) throw new Error(`the split plan has ${plan.problems.length} problem(s):\n${plan.problems.join('\n')}`);
+  // Why: writeFiles lowers the caps file, so a ceiling read after it is the wrong one.
   const ceiling = typeof mod.serverCeiling === 'function' ? (mod.serverCeiling(dir) ?? null) : null;   // before the write
   return { plan, ceiling, changed: mod.writeFiles(dir, plan.files) };
 }
@@ -64,6 +68,7 @@ export function treeHash(run, dir) {
 /** Back to `sha`; node_modules (ignored) stays, so no second npm ci. */
 export function resetTree(run, dir, sha) {
   must(run('git', ['-C', dir, 'reset', '--quiet', '--hard', sha]), 'git reset --hard');
+  // Why: With -x, clean would also delete node_modules, and the next split could not start.
   must(run('git', ['-C', dir, 'clean', '-fdq']), 'git clean');
 }
 
@@ -79,6 +84,7 @@ export function commitMigration(run, dir) {
  *  revert the migration commit; the tree must equal the dev SHA. */
 export function rehearseRollback(run, dir, sha, migration) {
   const cleaned = must(run('git', ['-C', dir, 'status', '--porcelain']), 'git status');
+  // Why: The suite and parity ran in this tree: files they left behind would fail the revert.
   resetTree(run, dir, migration);
   must(run('git', ['-C', dir, ...IDENT, 'revert', '--no-edit', migration]), `git revert ${migration}`);
   const reverted = must(run('git', ['-C', dir, 'rev-parse', 'HEAD']), 'git rev-parse').trim();

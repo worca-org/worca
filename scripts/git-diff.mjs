@@ -26,6 +26,7 @@ export default async function ({ outputs, params, ctx, log }) {
   // A member with no base of its own diffs its working tree (no ref): falling back to the primary's
   // ctx.checkpointRef there would diff it against another repository's commit again.
   const own = (r) => (typeof r?.checkpointRef === 'string' ? r.checkpointRef.trim() : '');
+  // Why: A member never gets ctx.checkpointRef: that commit is in another repository, so its diff reads empty.
   const refs = repos ? repos.map((r) => explicit || own(r)) : [explicit || ctx.checkpointRef || ''];
   // A param is argv, not a shell word — but `--output=<path>` is still a git OPTION, and git runs with worca's privileges.
   for (const ref of refs) if (ref.startsWith('-')) throw new Error(`a ref must not start with "-": ${ref}`);

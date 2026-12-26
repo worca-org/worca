@@ -378,9 +378,7 @@ test('a chain of two mock runs: B starts after A finishes, on A\'s feature branc
   const aRow = getDb().prepare('SELECT branch FROM pipelines WHERE id = ?').get(ea.pipelineId);
   const aFeature = JSON.parse(aRow.branch).feature;
   assert.ok(aFeature, 'A left a feature branch');
-  // B is started by the run-end nudge: when untilSettled(a) returns, A's `pipelines.status` is usually
-  // still `running` (the `state` frame lands BEFORE the `done` event persists — see the file's own
-  // comment on `until`), so one explicit tick here can be a no-op. Tick until B is there instead.
+  // Why: A reads done before its row does, so one tick can be too early: tick until B is there.
   await until(async () => { await schedulerTick(); return runs.get(b.runId); });
   const eb = await untilSettled(b.runId);
   assert.equal(eb.status, 'done');

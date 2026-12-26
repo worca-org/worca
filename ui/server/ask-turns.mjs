@@ -115,17 +115,7 @@ function chatTurnIdentity(thread, identity) {
   return { signedIn: askSignedIn(req), reader: ctx.askViewer(req) };
 }
 
-/**
- * The ONE turn starter (spec §8.4): the typed-message route and the workflow-card event path both land here.
- * SYNCHRONOUS until the first write — the §6.2.2 guards + the slot reservation run before any await, so two callers
- * cannot interleave (the route's earlier checks are only the fast-path 4xx). Resolves {ok:false,status,error} for the
- * 403/409/429 cases the message route maps to HTTP; {ok:true,…} once the turn is running.
- * @param {{threadId:string, thread:object, ctx:object, model:string, effort:string, text:string,
- *          files?:Array, synthetic?:{notice:string, quiet?:boolean}|null}} o
- *   text      what the MODEL gets as the user message: the typed text, or the `[worca event] …` line (synthetic)
- *   synthetic the user row renders as a notice (never a bubble) and never titles the thread (PD6); quiet: the
- *             transcript shows nothing for it — the divider or the answered card already says it
- */
+// Why: No await before the slot is taken: two messages at once would both start a turn.
 /** The identity Ask Worca's header shows: resolved like every other attribution, absent for 'local'. */
 function askSignedIn(req) {
   const who = resolveIdentity(req);
@@ -133,14 +123,7 @@ function askSignedIn(req) {
 }
 
 async function startAskTurn({ threadId: id, thread, ctx: pageCtx, model, effort, text, files = [], synthetic = null, signedIn = null, reader = null, mcpOff = undefined, agentMode = undefined, handsFree = false, client = null, onUserRow = null, chatContext = null, scopeNote = null, supersedes = null, sendId = null, turnOrigin = null, limitsCap = null, noMcp = false }, { features = [] } = {}) {
-  // §6.2.2 ATOMIC re-check + slot reservation. Today every await between the
-  // top 409/429 pair and here resolves in microtasks (validateModelEffort ->
-  // composeCatalog; askBuildCatalog -> three synchronous better-sqlite3
-  // reads), so the route is macrotask-atomic and two POSTs cannot interleave
-  // (empirically instrumented). The reservation is what keeps that true if
-  // any of those readers ever becomes genuinely async: it is synchronous —
-  // check-and-set cannot interleave — and runs BEFORE the first write, so a
-  // loser leaves no rows.
+  // Why: No await from here to `askJobs.set`: two messages sent at once would both start a turn.
   const supersedeAt = Date.now();   // one instant for the pre-check and the write's re-check: they cannot disagree on age
   const busy = ctx.askDeleting.has(id) ? { error: 'thread is being deleted' } : ctx.askInFlight(id) ? { error: 'turn in flight' } : supersedes ? ctx.askSupersedePrecheck(id, supersedes, { now: supersedeAt }) : null;   // + a voice merge (docs/speech.md); its write re-checks in the tx
   if (busy) return { ok: false, status: 409, error: busy.error, ...(busy.code ? { code: busy.code } : {}) };
@@ -180,6 +163,7 @@ async function startAskTurn({ threadId: id, thread, ctx: pageCtx, model, effort,
   let turn;
   let echoAttachments = [], superseded = [], userMsg;
   try {
+    // Why: Throws when the files folder is a link, before any part of the message is stored.
     if (files.length) askThreadFolder(id, 'att');   // a link in its place refuses the message before anything of it is stored
     // §7.4 — NOTHING is stamped on the row before the 202: the thread stays
     // untitled (the header reads "Ask Worca") until the D13 background title
@@ -198,16 +182,10 @@ async function startAskTurn({ threadId: id, thread, ctx: pageCtx, model, effort,
     ({ message: userMsg, superseded } = askAppendSupersedingMessage(id, synthetic   // supersedes null = a plain append
       ? { role: 'user', text, blocks: [{ kind: 'notice', synthetic: true, ...(synthetic.quiet ? { quiet: true } : {}), ...(synthetic.event ? { event: synthetic.event } : {}), text: synthetic.notice }] }
       : { role: 'user', text, ...(whereBlocks.length ? { blocks: whereBlocks } : {}) }, supersedes, { now: supersedeAt }));
-    // Writes. Store the LAST context + model/effort on the thread (§6.5 tail, D8), AFTER the user row: a voice merge
-    // the write's re-check refuses then leaves the thread as it was.
-    // `pageCtx` (pin-merged) rather than cv.context: the stored row is what restores
-    // the selector on reopen and what the MCP child reads for tool defaulting.
-    // The engine is stored with the model (#635): a chat stays on it even if its model later leaves the catalog.
+    // Why: After the user row: when that write is refused, the chat must keep its context and model.
     askUpdateThread(id, { context: pageCtx, model, effort, engine: modelEngine || 'claude', ...(mcpOff !== undefined ? { mcpOff } : {}), ...(agentMode !== undefined ? { agentMode } : {}) });
     job.userMessageId = userMsg.id;
-    // Freeform chat (M4): the caller records where this row came from BEFORE any listener can see it — the broadcast
-    // below wakes the chat bridge's reconciler on another queue, and enqueueChatWork runs an idle queue on the next
-    // microtask. Synchronous; a hook failure never fails the turn.
+    // Why: Before the broadcast: it wakes the chat bridge, which would not know yet where this message came from.
     if (typeof onUserRow === 'function') {
       try { onUserRow(userMsg); } catch (e) { console.error(`[worca-ui] onUserRow failed: ${e && e.message ? e.message : e}`); }
     }
@@ -403,6 +381,7 @@ async function startAskTurn({ threadId: id, thread, ctx: pageCtx, model, effort,
     // A write/assembly failure must release the reserved slot and never leave
     // a `streaming` row for the boot sweep to find.
     if (ctx.askJobs.get(id) === job) ctx.askJobs.delete(id);
+    // Why: A reply left `streaming` here would show as still being written until Worca restarts.
     if (asstMsg) {
       try {
         askFinishMessage(asstMsg.id, {

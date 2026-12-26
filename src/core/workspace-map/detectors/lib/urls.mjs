@@ -21,9 +21,7 @@ export const internalHost = (host) => typeof host === 'string' && !!host && (!ho
 
 const DB_SCHEMES = /^(postgres|postgresql|mysql|mariadb|mongodb|mongodb\+srv|mssql|sqlserver|cockroachdb|clickhouse)$/i;
 const SERVICE_SCHEMES = /^(amqp|amqps|nats|kafka|redis|rediss|tcp|ws|wss|grpc|grpcs|lb)$/i; // lb: Spring Cloud LoadBalancer (`lb://customers-service`)
-// scheme://rest — rest stops at whitespace, quotes, and list separators, and at 2048 chars; a Kubernetes `$(VAR)`
-// (`http://billing:$(BILLING_PORT)/api`, `postgres://$(USER):$(PASS)@db/app`) is read whole, its `)` included.
-// Bounded classes only (no nested quantifiers), so a 1 MB value is one linear pass.
+// Why: Keep the scheme length bounded: without a limit a 1 MB value such as a.a.a.a hangs the scan for minutes.
 const URL_RE = /\b((?:jdbc:)?[a-z][a-z0-9+.-]{1,20}):\/\/((?:\$\(\w{1,100}\)|[^\s"'<>`,;|)]){1,2048})/gi;
 // The text after a URL_RE match that stopped at `, ; ' ) |`: when it runs on to an '@' before whitespace or the next
 // `scheme://`, the match was cut inside a userinfo (`app:8080/Zq9,x@db`) — what it read as host and path is the password.
@@ -47,15 +45,10 @@ const brokerKey = (k) => BROKER_KEY_RE.test(k) && /kafka|bootstrap|binder|broker
 // A value under a host-like key that is no host: a flag or a keyword (`prefer-ip-address: true`,
 // `endpoint: none`). A bare number never passes (the bare-host rule needs a letter).
 const NOT_HOST_RE = /^(?:true|false|yes|no|on|off|none|null|nil|default|always|never|enabled?|disabled?|auto|any|all)$/i;
-// Incoming-webhook URLs of public services, whose path segments carry the credential (Zapier / Mattermost /
-// Rocket.Chat `/hooks/<id>/<token>`, Feishu `/bot/v2/hook/<token>`, IFTTT `/with/key/<key>`, Make
-// `hook.<region>.make.com/<token>`): no http shell is keyed by such a path on a host that is not
-// internal-shaped (an internal service's own `/webhooks/stripe` route stays a joinable http fact).
+// Why: On a public host the text after /hooks/ or /webhooks/ is the token: kept as a route key, it lands in the map.
 const SECRET_PATH_RE = /\/(?:hooks?|webhooks?|webhookb2)\/[^/?#]|\/with\/key\//i;
-/** A path segment shaped like a key — at least 16 chars of [A-Za-z0-9_=+-] holding a digit and a letter that is no slug
- *  (lower-case words, a capitalised word, `v2` or a number, each word with at most 4 trailing digits, joined by '-' / '_'):
- *  a hex or base64 key, a UUID — Datadog `/v1/input/<key>`, PagerDuty `/integration/<key>/enqueue`, Netlify
- *  `/build_hooks/<id>`, Sumo Logic `/receiver/v1/http/<token>`, healthchecks.io `/<uuid>`, a 22-char base64url push key. */
+// Why: A looser word rule takes a token of letters and many digits for a
+// slug, and the token lands in the map as a route key.
 const SLUG_PIECE_RE = /^(?:[a-z]{2,}\d{0,4}|[A-Z][a-z]+\d{0,4}|\d{1,8}|v\d+)$/;
 const tokenSegment = (path) => path.split('/').some((s) => s.length >= 16 && /^[\w=+-]+$/.test(s) && /\d/.test(s) && /[A-Za-z]/.test(s)
   && !s.split(/[-_]/).every((p) => SLUG_PIECE_RE.test(p)));
@@ -107,8 +100,8 @@ export function classifyValue(value, keyName = '') {
     const scheme = m[1].toLowerCase();
     const rest = trimUnbalanced(m[2]);
     const { host, path } = splitAuthority(rest);
-    // `user:pa` cut before its '@' (URL_RE stops at a `,` `;` `'` `)` `|` in the password): no host at all, and
-    // its "path" would be the password's tail — also when the password's head reads like a port (`app:8080/Zq9,x@db`).
+    // Why: A value cut before its '@' shows the password as host, port or path:
+    // no shell may be made from it, redaction misses it.
     const end = authorityEnd(rest);
     const auth = end === -1 ? rest : rest.slice(0, end);
     const at = auth.lastIndexOf('@');

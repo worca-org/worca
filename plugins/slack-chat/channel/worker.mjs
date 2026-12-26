@@ -32,6 +32,7 @@ import { createFileRefs, readCapped, releaseBody, tooBigError } from '../lib/fil
 
 const SLACK_API = 'https://slack.com/api';
 const MAX_MESSAGE_CHARS = 4000; // Slack's recommended text ceiling
+// Why: Slack refuses a section with a longer text.
 const MAX_SECTION_CHARS = 3000; // one Block Kit section's text
 const RECONNECT_DELAYS = [1000, 5000, 30000];
 const REACT_TIMEOUT_MS = 10 * 1000;   // one reaction request; the 429 ladder adds its own waits
@@ -51,12 +52,12 @@ const CONTEXT_READ_TIMEOUT_MS = 5 * 1000;   // one conversations.replies / .hist
 const HISTORY_MAX_WAIT_MS = 2 * 1000;       // a longer 429 goes back to the host: the turn starts without history
 const HISTORY_MAX = 50;
 const HISTORY_PAGES = 5;                    // a long thread: at most 5 pages of 200 replies are walked
+// Why: A frame over 1 MiB is refused, and the whole history answer with it.
 const HISTORY_FRAME_BUDGET = 900 * 1024;    // the history answer stays under the 1 MiB frame cap
 const QUOTE_TEXT_MAX = 4000;
 const QUOTE_AUTHOR_MAX = 100;
 const ATTACHMENTS_MAX = 10;
-/** Every 429 wait of one status edit or one thread start together: under the host's 15 s send RPC, so a long
- *  Retry-After throws back (the bridge waits it) instead of landing after the host gave up. */
+// Why: Every 429 wait of an edit must share this budget: past the host's 15 s the reply is posted twice.
 const EDIT_WAIT_BUDGET_MS = 10 * 1000;
 const TS_RE = /^\d{1,12}\.\d{1,8}$/;
 const CHANNEL_RE = /^[A-Z0-9]{2,32}$/;
@@ -76,7 +77,7 @@ export const REACTION_NAMES = Object.freeze({
 });
 
 const AUTH_ERRORS = new Set(['invalid_auth', 'token_revoked', 'account_inactive', 'not_authed']);
-/** Slack's own outages, answered as HTTP 200 + ok:false: retried, never a refusal. */
+// Why: Slack answers its own outages as HTTP 200 with ok:false; these must be retried.
 const TRANSIENT = new Set(['fatal_error', 'internal_error', 'service_unavailable', 'request_timeout']);
 /** Refusals that fail again on a retry: `permanent`, so the host neither resends nor waits on them. */
 const REFUSED = new Set(['channel_not_found', 'not_in_channel', 'is_archived', 'message_not_found', 'cant_update_message',
@@ -94,7 +95,7 @@ const HINTS = {
 /** Mark a send error the platform refused for good, so the host does not retry the same message. */
 const refusal = (err) => Object.assign(err, { permanent: true });
 const plain = (text) => ({ type: 'plain_text', text });
-/** Cut to `n` UTF-16 units with an ellipsis, never between a surrogate pair. */
+// Why: Half a surrogate pair is malformed JSON to some parsers: Slack could refuse the whole message.
 const clip = (s, n) => {
   const t = String(s ?? '');
   if (t.length <= n) return t;
@@ -133,7 +134,7 @@ export function slackPermalink(teamUrl, channel, ts, threadTs = null) {
   return link.length <= 512 ? link : null;
 }
 
-/** A read method (conversations.replies / .history): GET with a query string — Slack's read methods take no JSON body. */
+// Why: Slack's read methods take no JSON body.
 async function slackGet(fetchFn, method, token, params, signal) {
   const qs = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null) qs.set(k, String(v));
@@ -325,6 +326,7 @@ export function createSlackWorker(ctx, {
       const contentType = typeof f.mimetype === 'string' && f.mimetype ? f.mimetype.slice(0, 128) : null;
       const url = typeof f.url_private_download === 'string' ? f.url_private_download : f.url_private;
       let host = null;
+      // Why: Slack sends some files without an address: a throw here ends the worker and loses the message.
       try { const u = new URL(String(url)); if (u.protocol === 'https:' && !u.username && !u.password && u.port === '') host = u.hostname.toLowerCase(); } catch { /* no url */ }
       if (f.mode === 'hidden_by_limit') out.push({ name, contentType, size, unavailable: 'hidden by the Slack plan\'s message history limit' });
       else if (f.is_external === true || f.mode === 'external') out.push({ name, contentType, size, unavailable: 'an external file link (not stored in Slack)' });
@@ -346,8 +348,7 @@ export function createSlackWorker(ctx, {
       link: slackPermalink(teamUrl, channel, m.ts, threadTs), ...(attachments.length ? { attachments } : {}) };
   }
 
-  /** The root of the thread a start mention sits in (conversations.replies, its first row). Null on any failure: the
-   *  mention still goes through, without the quote (the log says why). No 429 wait: the person is waiting. */
+  // Why: Every failure answers null: a throw here would drop the person's mention itself.
   async function readRoot(channel, rootTs) {
     try {
       const out = await slackGet(fetchFn, 'conversations.replies', botToken, { channel, ts: rootTs, limit: 1, inclusive: true }, AbortSignal.timeout(CONTEXT_READ_TIMEOUT_MS));
@@ -377,7 +378,8 @@ export function createSlackWorker(ctx, {
         ts: ev.ts ?? null,
         threadTs: ev.thread_ts ?? null,
         team: env.payload?.team_id ?? null,
-        // Only a 1:1 DM ("im") is not a group; channels and multi-person DMs are.
+        // Why: A group DM is a group too: taken for a 1:1 chat, any of its
+        // members could steer a live run without being listed.
         isGroup: ev.channel_type !== 'im',
         mentionsBot,
         botId: selfUserId == null ? null : String(selfUserId),
@@ -437,15 +439,14 @@ export function createSlackWorker(ctx, {
   function handleEvent(env) {
     const ev = env.payload?.event;
     if (!ev || (ev.type !== 'message' && ev.type !== 'app_mention')) return;
-    // Edits, deletes, joins and bot posts arrive as subtypes; a reply also sent to the channel, and a message with
-    // files, are still messages.
+    // Why: Slack sends a message with files as subtype file_share: dropping it loses the message.
     if (ev.subtype && ev.subtype !== 'thread_broadcast' && ev.subtype !== 'file_share') return;
     if (ev.bot_id || !ev.user || ev.user === selfUserId) return;
     const channel = String(ev.channel || '');
     const threadTs = ev.thread_ts && ev.thread_ts !== ev.ts ? String(ev.thread_ts) : null;
     const chatId = chatIdOf(channel, threadTs);
     if (!admits(chatId)) return;
-    // Before the twin check: Slack's app_mention carries no channel_type and can arrive before its message twin.
+    // Why: Slack's app_mention has no channel_type and can arrive before its message twin.
     if (typeof ev.channel_type === 'string') keep(kinds, channel, ev.channel_type, KINDS_KEEP);
     if (ev.ts && !firstSight(`${channel}:${ev.ts}`)) return;
     const text = ev.text ?? '';
@@ -584,10 +585,7 @@ export function createSlackWorker(ctx, {
       }
       const text = renderToMrkdwn(msg);
       if (options.edit) {
-        // Blocks are always sent (a section, plus the actions when there are controls): what Slack renders then never
-        // depends on chat.update's text-vs-blocks rules, and spent buttons always go away. A live status edit carries
-        // the WHOLE reply: the first section updates the message, the rest follows as new posts in the same chat, and
-        // the controls ride the last one. One budget caps every 429 wait of the edit and its posts.
+        // Why: Always send blocks: without them chat.update can leave spent buttons on the message.
         const parts = splitText(text, MAX_SECTION_CHARS);
         const budget = { left: EDIT_WAIT_BUDGET_MS };
         const { channel, threadTs } = splitChatId(chatId);
@@ -612,6 +610,7 @@ export function createSlackWorker(ctx, {
         threadId = `${channel}:${threadTs}`;
         fresh = !threads.has(threadId);
         budget = { left: EDIT_WAIT_BUDGET_MS };
+        // Why: Before the first post: a reply that comes sooner would count as a channel message and be ignored.
         await rememberThread(threadId);   // before the first post: the owner can reply the moment it appears
       }
       const chunks = splitText(text, controls ? MAX_SECTION_CHARS : MAX_MESSAGE_CHARS);
@@ -698,6 +697,7 @@ export function createSlackWorker(ctx, {
         }
       } else {
         const out = await readPage('conversations.history', { channel, latest: from, inclusive: false, limit: n });
+        // Why: Slack answers newest first.
         rows = (Array.isArray(out.messages) ? out.messages : []).slice().reverse();   // Slack answers newest first
       }
       const msgs = [];
@@ -718,8 +718,7 @@ export function createSlackWorker(ctx, {
      *  signal while worca works. */
     async typing() { return { ok: true }; },
 
-    /** The bytes of one file this worker announced (files:read). The bot token goes only to Slack's file host, with no
-     *  redirects (a redirect is Slack's sign-in page). Errors never carry the URL or the token. */
+    // Why: Errors must not carry the URL or the token, and a redirect leads to Slack's sign-in page.
     async fetchFile(ref, { maxBytes, signal } = {}) {
       const e = fileRefs.get(ref);
       if (!e) throw refusal(sendError('plugin', 'file reference expired: send the file again'));

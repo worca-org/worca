@@ -278,7 +278,7 @@ test('git-info dispatches by the PR URL: Azure logs are redacted and tail-capped
   assert.ok(!log.text.includes(secret), 'the broker token was redacted');
   assert.ok(Buffer.byteLength(log.text) <= PR_WATCH_LOG_BYTES);
   assert.ok(log.text.endsWith('the failing assertion'), 'the end of the log is kept');
-  // Every credential shape, not only the broker's: a token a CI step printed reaches no agent.
+  // Why: Only ciLogTail masks a failed task's error messages: without it a token there would reach an agent.
   const npm = `npm_${'a1B2c3D4e5'.repeat(3)}a1B2c3`;
   az._testing.setFetch(fakeFetch([
     { match: /\/timeline\?/, reply: res(200, { records: [{ type: 'Task', result: 'failed', name: 'T', log: { id: 3 } }] }) },

@@ -63,6 +63,7 @@ export async function noteSequenceStates({ now = Date.now(), isLive = () => fals
     if (stop) {
       // A growth stop has its own key: Plan again makes a new ticket, so a second stop for the same reason is told again.
       const key = isGrowStop(stop) ? `grow:${stop.reason}:${stop.ticketId}` : `${stop.position}:${stop.ticketId}`;
+      // Why: Claim the stop before tell: two passes at once would post its card twice.
       const claimed = db.prepare('UPDATE run_sequences SET stop_key = ?, updated_at = ? WHERE id = ? AND (stop_key IS NULL OR stop_key <> ?)')
         .run(key, iso(now), id, key).changes;
       if (!claimed) continue;

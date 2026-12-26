@@ -135,12 +135,7 @@ export function createLiveLog({ buildBar, buildSwitch, appendLogRec, trimLogDom,
     // shifted for display.
     fillFilterSelect(selCycle, 'all cycles', facets.cycles, r.logFilter.cycle, (c) => `cycle ${c}`);
     root._logFacetKeys = facetKeys(facets);
-    // A selection whose value vanished from the facets (log rotation, rebuild)
-    // fell back to "all" in the DOM; mirror that into the model and repaint so
-    // the pane never stays filtered by a value the dropdowns no longer show.
-    // Search is free text — no facet can vanish from it, so reconciliation must
-    // never touch it. The DOM box may be a fresh empty clone (rebuild) or
-    // mid-keystroke ahead of the debounce; the model owns the term here.
+    // Why: Without this the pane stays filtered by a value that its dropdown no longer shows.
     const effective = { ...readLogFilterFrom(root), search: r.logFilter.search };
     if (effective.source !== r.logFilter.source
       || effective.level !== r.logFilter.level
@@ -262,17 +257,7 @@ export function createLiveLog({ buildBar, buildSwitch, appendLogRec, trimLogDom,
     repaint(sec, r);
     paintFilters(r, sec);
 
-    // Nothing above this screen delegates its log controls, so it binds its own.
-    //
-    // ONCE per section ELEMENT, not once per build: a hidden section is re-armed by
-    // clearing dataset.loaded, so this builder runs again on every
-    // tab re-activation — and `sec.innerHTML = ''` above wipes the CHILDREN, not the
-    // listeners bound to `sec` itself. Without the guard each re-activation would add
-    // another copy of all four and one keystroke would run N repaints.
-    //
-    // Closing over `r` is safe despite binding once: a section is only ever rebuilt
-    // for the SAME run — a hop to another run rebuilds the whole screen from
-    // #run-detail-tpl, so the new run gets brand-new section nodes.
+    // Why: Built again on each tab visit: bound twice, Copy runs twice and the scroll switch flips back.
     if (sec.dataset.wired !== '1') {
       sec.dataset.wired = '1';
       wireControls(sec, r);

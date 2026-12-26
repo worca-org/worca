@@ -41,8 +41,7 @@ export function readPluginsLock() {
   return readJsonFileSync(pluginsLockFile(), {}, { accept: 'record' });
 }
 
-/** The lock for an operation that changes it, or that deletes what it does not name: one that cannot be read throws
- *  (json-store.mjs) before anything is done, where readPluginsLock would say that no plugin is installed. */
+// Why: Read as empty, a damaged lock would let a purge delete an installed plugin's data.
 export function pluginsLockToChange() {
   return readJsonToChange(pluginsLockFile());
 }

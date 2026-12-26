@@ -37,9 +37,7 @@ let _stmtCache = new Map(); // sql text -> cached StatementSync (per open handle
 /** WAL busy-timeout: wait up to 5s for a competing writer (CLI + UI). */
 const BUSY_TIMEOUT_MS = 5000;
 
-/** First-launch open retries (spec §8): a competing process can make the journal_mode=
- *  WAL switch or the schema migration return SQLITE_BUSY that the busy-handler will not
- *  itself retry. Bounded retry with a short synchronous backoff covers it. */
+// Why: SQLite ignores busy_timeout on the switch to WAL: with no retry, a rival process fails this open.
 const OPEN_RETRY_LIMIT = 100;
 const OPEN_BACKOFF_MS = 15;
 
@@ -69,6 +67,7 @@ export function getDb() {
   const db = _openConfiguredMigrated();  // open + pragmas + migrate, retried on BUSY
   maybeMigrateFromFs(db);    // one-shot fs→db import (other phase; self-guarded)
   reconcileAfterFsImport(db);  // V24: archive v1 templates that import just created
+  // Why: Set last: after a failed import the next getDb() would hand out a database without that data.
   _db = db;                  // publish only after the DB is fully ready
   return _db;
 }
@@ -111,6 +110,7 @@ function _openConfiguredMigrated() {
  */
 function _isBusyError(err) {
   if (err && (err.errcode === 5 || err.errcode === 6)) return true;
+  // Why: On Windows a rival's first open can raise a passing "disk I/O error", so it is retried too.
   if (err && Number.isInteger(err.errcode) && (err.errcode & 0xff) === 10) return true;
   const msg = err && err.message ? err.message : String(err);
   return /locked|busy|disk I\/O error/i.test(msg);
@@ -127,12 +127,7 @@ function _sleepMs(ms) {
  * and must be re-applied every open. Done via exec() in one batch.
  */
 function _configure(db) {
-  // busy_timeout is set FIRST so the busy-handler is armed before the first contended
-  // operation. NOTE: this only REDUCES (does not eliminate) the journal_mode=WAL switch
-  // race — SQLite does not run the busy-handler for the WAL-mode switch, so a colliding
-  // first-launch process can still get "database is locked" here. The actual backstop is
-  // the open-retry loop in _openConfiguredMigrated(); do NOT remove it on the assumption
-  // that pragma ordering alone suffices.
+  // Why: SQLite does not wait for a lock on the switch to WAL: only the retry of the open covers that race.
   db.exec(`
     PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS};
     PRAGMA journal_mode = WAL;
@@ -587,11 +582,7 @@ CREATE TABLE IF NOT EXISTS model_cost_flags (
 );
 `;
 
-/** v19: Ask Worca — assistant chat threads, messages, attachments and run links
- *  (ask-worca-design.md §7.1). ALL `IF NOT EXISTS`, because this DDL runs from TWO
- *  places: the `< 19` ladder step AND the schemaGaps() self-heal — a live DB stamped
- *  19 by a divergent ladder (another branch) would otherwise never get the tables.
- *  Nothing here is ALTERed later; a future ask_* column goes into INCREMENTAL_COLUMNS. */
+// Why: A column added only here never reaches a database that already has the table.
 const ASK_DDL = `
 CREATE TABLE IF NOT EXISTS ask_threads (
   id          TEXT PRIMARY KEY,            -- 'ask_' + 8 hex
@@ -813,16 +804,7 @@ ALTER TABLE config_workflow_nodes ADD COLUMN ask_questions INTEGER;
 ${STEP_QUESTIONS_DDL}
 `;
 
-/**
- * Every column ever added by an incremental ALTER step, per table. The version
- * ladder alone cannot be trusted for these: one shared ~/.worca-cc DB serves every
- * checkout, and a DIVERGENT ladder can stamp user_version past a step this build
- * needs (it happened twice: branch ai-enablement-onboarding minted its own v11 as
- * a data-only workflow seed and stamped a clean-v10 DB to 11, so this branch's
- * v11 DDL was skipped forever → "no such column: ask_questions"; earlier the same
- * collision class produced "no column named domain"). schemaGaps() diffs this map
- * against the live schema so the gap can be healed regardless of the stamp.
- */
+// Why: A column only in its CREATE TABLE or its rung never reaches some databases: list it here too.
 const INCREMENTAL_COLUMNS = {
   designs:                { models_json: 'TEXT', pictures: 'INTEGER NOT NULL DEFAULT 1', sound_json: 'TEXT', origin_thread_id: 'TEXT' },   // v93: the design's own lead and builder picks ({lead?, builder?}); NULL = the Models page's; v94: the design's Pictures switch, 1 = on; v95: the design's sound choice; v98: the chat that asked for the design (NULL = none, or made before v98)
   req_cost_ledger:        { brief_id: 'INTEGER', attachment_id: 'TEXT', helper_message_id: 'INTEGER',
@@ -1620,6 +1602,7 @@ CREATE INDEX IF NOT EXISTS idx_run_sequence_members_ticket ON run_sequence_membe
 CREATE INDEX IF NOT EXISTS idx_run_sequence_members_pipeline ON run_sequence_members (pipeline_id);
 `;
 
+// Why: Another checkout may stamp a database past a table's rung: unlisted, the table never appears.
 const INCREMENTAL_TABLES = {
   config_workflow_wires: CONFIG_WORKFLOW_WIRES_DDL,
   step_questions:    STEP_QUESTIONS_DDL,
@@ -2081,9 +2064,7 @@ function applySchemaV32(db) {
  *  the run-level backfill call for pre-v33 runs here. */
 function applySchemaV33(db) {
   repairSchemaGaps(db, schemaGaps(db));
-  // Legacy credit for every terminal run recorded before v33. Best-effort by construction;
-  // a throw here would roll the ladder back, so it is fenced. Runs once (the fast path
-  // reconcileSchema never calls it). Cost: one read per indexed plan/review markdown.
+  // Why: A throw here rolls back the whole upgrade, and Worca cannot open its database.
   try { backfillHumanHours(db); } catch { /* never fail the migration on the backfill */ }
 }
 
@@ -2426,23 +2407,7 @@ const auditV24 = (msg) => console.warn(`[worca] V24: ${msg}`);
 /** The pipeline_events line + stderr audit a swept v1 run gets. VERBATIM. */
 export const V1_RUN_RETIRED = 'paused on the v1 engine before the graph rework, so it is not resumable';
 
-/**
- * V24 is the only ladder step that rewrites user data destructively (V26 renames
- * one model id, reversibly), so an existing DB is
- * snapshotted BEFORE the transaction opens (`VACUUM INTO` cannot run inside one
- * — measured: "cannot VACUUM from within a transaction"). Skipped for a fresh
- * file (nothing to lose) and for `:memory:` (PRAGMA database_list gives file '').
- * A throw here is FATAL on purpose: no backup, no break.
- *
- * Two hazards the naive `existsSync` guard misses, both measured on node 25:
- *  - a CONCURRENT migrator (CLI + UI first launch) can win the race and leave us
- *    with `output file already exists` (errcode 1) — NOT a busy-shaped error, so
- *    getDb()'s retry loop would rethrow and kill this process. A backup someone
- *    else just took is a SUCCESS, so re-check and return.
- *  - a 0-byte / half-written .bak from a crashed attempt would be read as "done".
- *    VACUUM INTO overwrites an empty file happily, so re-take unless the file is
- *    a readable SQLite DB carrying the pre-break user_version.
- */
+// Why: Two starts can race: if the other just wrote the backup, VACUUM fails, and that is fine.
 function backupBeforeV24(db) {
   const current = db.prepare('PRAGMA user_version').get().user_version;
   if (current <= 0 || current >= 24) return;
@@ -2453,7 +2418,7 @@ function backupBeforeV24(db) {
   try {
     db.exec(`VACUUM INTO '${bak.replace(/'/g, "''")}'`);
   } catch (err) {
-    // Someone else took it while we were deciding — that is the point of the file.
+    // Why: Another worca starting now may have just made it: without this check this one refuses to start.
     if (usableBackup(bak)) return;
     throw new Error(`worca cannot take the pre-v24 database backup at ${bak}: `
       + `${err && err.message ? err.message : err}. The v2 upgrade rewrites saved `
@@ -2726,8 +2691,7 @@ export function migrate(db) {
   try {
     const current = db.prepare('PRAGMA user_version').get().user_version; // re-check under lock
     if (current >= SCHEMA_VERSION) { db.exec('COMMIT'); reconcileSchema(db); return; }
-    // Dev's #1898 stamped 113 for pipelines.started_by_source (v118 here). Read before any repair adds the column:
-    // a database dev stamped 113 has it, one this ladder stamped 113 does not.
+    // Why: Read this first: the repair below adds the column, and a workflow the user deleted would come back.
     const devStamped113 = current === 113 && hasColumn(db, 'pipelines', 'started_by_source');
     if (current < 1) db.exec(SCHEMA_V1);
     if (current < 2) db.exec(SCHEMA_V2);
@@ -3018,30 +2982,7 @@ export function closeDb() {
   }
 }
 
-/**
- * Run `fn` inside a single SQLite transaction on the singleton handle. Commits
- * when `fn` returns, rolls back if it throws (re-throwing the original error).
- * Returns whatever `fn` returns. node:sqlite is synchronous, so `fn` must be
- * synchronous too — do all DB work inside it and return a value.
- *
- * Not re-entrant: SQLite has no nested BEGIN, so a tx() inside a tx() throws
- * rather than silently joining (or corrupting) the outer transaction. Compose by
- * passing data between calls, not by nesting.
- *
- * BEGIN IMMEDIATE, not a deferred BEGIN — every tx() here is a WRITE transaction,
- * and most of them read first (MAX(seq)+1, a read-modify-write of a JSON column, a
- * uniqueness scan). A deferred BEGIN takes only a WAL read snapshot on that first
- * SELECT and then has to UPGRADE at the first write; if another process committed
- * in between, SQLite answers SQLITE_BUSY_SNAPSHOT, which the busy handler does NOT
- * retry (busy_timeout cannot help: the snapshot is already stale). The whole tx()
- * threw "database is locked" and the write was silently lost. Taking the write
- * lock up front makes busy_timeout apply instead, so a second writer QUEUES.
- * migrate()/reconcileSchema() take the same lock for the same reason. Keep every
- * tx() body short and synchronous: the lock is held for its whole duration.
- * @template T
- * @param {() => T} fn
- * @returns {T}
- */
+// Why: fn must be synchronous: an async one is committed at its first await, the later writes run outside.
 export function tx(fn) {
   if (_txDepth > 0) throw new Error('tx(): a transaction is already active (nested tx is not supported)');
   const db = getDb();

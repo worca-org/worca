@@ -184,6 +184,7 @@ export async function planSetupApply(body, deps = {}) {
     // 10-minute test pass expired): the gate guards a write, so it is skipped then (architect-2-2).
     // The login this apply saves rides along: the pass must be for that account (D9).
     if (!sameValue(networkProxy, current.networkProxy)) {
+      // Why: Without the login, a pass earned with the saved account would let a login nobody tested through.
       const { refused: gate } = await check('network', 'networkProxy', () => d.checkProxy(network.networkProxy, own(network, 'login') ? network.login : undefined));
       if (gate) throw new SetupFieldError('network.networkProxy', gate.body.error, gate.body.code);
     }
@@ -432,6 +433,7 @@ const RUNNERS = {
   },
   'openai-import': async (s, d) => {
     const r = await d.importEndpoint(s.ids, { baseUrl: s.baseUrl });
+    // Why: A base URL can hold user:password, and this line is sent to every open tab.
     return { ok: true, line: importedLine(r, String(r.baseUrl || s.baseUrl).replace(/(\/\/)[^/\s:@]+(?::[^/\s@]*)?@/, '$1')), imported: importedIds(r) };   // no user:pass@ in the row
   },
   'role-test': async (s, d) => {

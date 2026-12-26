@@ -118,9 +118,7 @@ export default function createTaskSource(ctx, deps = {}) {
   // ---- Ticket updates: one move, before the comment (D11) ----
   /** GitHub's own words for a refusal, without a trailing full stop; "GitHub gave no reason" when it sends none. */
   const githubSaid = (e) => (String(e?.detail || '').trim() || 'GitHub gave no reason').replace(/\.+$/, '');
-  /** PR 1's rule for a refused move (its Deviation 3), in GitHub's terms: a 4xx other than 401 (auth) and 429, and not a
-   *  secondary rate limit (a 403 that says so), is a line; a 5xx, network error, timeout, refused token or rate limit throws,
-   *  so the write-back fails and can be retried. */
+  // Why: A returned line is final and a throw can be retried, so an outage or a rate limit must throw.
   const refusedMove = (e) => !!e && e.kind === 'plugin' && e.status >= 400 && e.status < 500 && e.status !== 429
     && !/rate limit/i.test(e.detail || '');
   /** Answers { note, moved }. Any Done status closes as completed an issue that is open; a closed one (as not planned too)
@@ -216,7 +214,7 @@ export default function createTaskSource(ctx, deps = {}) {
       let tasks = items.map((it) => toSummary(repo, it));
       const needle = String(search || '').trim().toLowerCase();
       if (needle) tasks = tasks.filter((t) => t.title.toLowerCase().includes(needle)); // client-side title match
-      // Cursor = next page number while the RAW page was full (pre-PR-filter).
+      // Why: Count the raw page: without its pull requests it looks short, and later issues are never listed.
       return { tasks, ...(res.status !== 304 && res.json.length === PER_PAGE ? { cursor: String(page + 1) } : {}) };
     },
 

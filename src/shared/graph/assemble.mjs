@@ -35,6 +35,8 @@ const ON_EXHAUSTED = ['clean', 'gate'];
 // (bidi overrides, zero-width joiners, the BOM) are stripped; line breaks and runs
 // of whitespace collapse to one space.
 const ANSI_RE = /\x1b\[[0-9;?]*[ -\/]*[@-~]/g;
+// Why: Strip the C1 controls too, not only C0: a terminal can read U+009B
+// as the start of an escape sequence, like ESC [.
 const CONTROL_RE = /[\p{Cc}\p{Cf}]/gu;
 
 /** Printable, single-line, whitespace-collapsed, capped at `max` characters. */
@@ -62,7 +64,7 @@ function cycles(v, issues, where) {
 function tunablesOf(raw) {
   const src = { ...(isObj(raw.tunables) ? raw.tunables : {}), ...raw };
   const out = {};
-  // Model/effort ids are model-authored too: cleaned + capped (they land in messages).
+  // Why: A model wrote these and error messages print them: a raw escape code would reach the terminal.
   if (typeof src.model === 'string' && cleanText(src.model, 80)) out.model = cleanText(src.model, 80);
   if (typeof src.effort === 'string' && cleanText(src.effort, 20)) out.effort = cleanText(src.effort, 20);
   if (typeof src.fanOut === 'boolean') out.fanOut = src.fanOut;
@@ -432,6 +434,7 @@ export function assembleShape(rawShape, { registry = {}, portsFn = null, humanIn
     const all = inbound(node.id);
     const fromPrev = all.filter((w) => prevIds.has(w.from.node));
     if (fromPrev.length < 2 || fromPrev.length !== all.length) continue;
+    // Why: A loop that re-runs one member never re-fires the group's AND: awaitAll would stall the run.
     if (prev.group && [...prevIds].some((id) => externalLoopTargets.has(id))) continue;
     node.config.awaitAll = true;
   }

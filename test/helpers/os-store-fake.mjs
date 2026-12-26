@@ -18,8 +18,7 @@ export const FAKE_STATES = ['available', 'unavailable', 'locked', 'item-missing'
 
 export const FAIL_PROBE_MODES = ['set-locked', 'set-denied', 'timeout', 'wrong-value', 'missing', 'delete-failed'];
 
-/** The environment of a run whose store hangs: a short store time limit, because the run waits it out. A run whose store
- *  answers keeps the product's own: at a start it covers the whole migration, which takes longer than this on a busy machine. */
+// Why: Only for a store that hangs: one that answers takes longer on a busy machine, and the run would fail.
 export const HUNG_STORE = Object.freeze({ WORCA_TEST_STORE_TIMEOUT_MS: '300' });
 
 /** How long such a run may take: more on a busy machine, never as long as the product's own store limit. */

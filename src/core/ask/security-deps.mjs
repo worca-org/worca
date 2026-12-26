@@ -108,6 +108,7 @@ export async function vaultLineFact({ env = process.env } = {}) {
     const { lastStatus } = await import('../secrets/last-status.mjs');
     const c = secretCounts();
     const inFiles = totalOf(c.files);
+    // Why: Asking the OS key store here could open a Keychain prompt in the middle of a chat turn.
     if (totalOf(c.vault) === 0 && lastStatus()?.state === 'unavailable') return 'off';
     if (inFiles === 0) return 'on';
     const { movesSavedKeys } = await import('../secrets/moves.mjs');
@@ -195,8 +196,7 @@ export async function execEnvsForChat({ env = process.env, mock = mockEnabled(),
     docs: ['docs/local-sandbox.md', 'docs/e2b.md', 'docs/choose-a-setup.md'] };
 }
 
-/** A project's sandbox environment: per backend its fields, the network mode, the spec, the build and whether it is
- *  current. Never a build log (it can quote anything) or a server label (it can carry a key fragment). */
+// Why: A build log can quote anything and a server label can hold part of an API key: return neither.
 export function projectEnvForChat(projectKey, { env = process.env } = {}) {
   const v = projectExecEnvView(projectKey, { jobFor: (b) => publicBuildJob(latestBuildJob(projectKey, b)), env });
   return {
@@ -245,8 +245,7 @@ export function securityBridge({ env = process.env, fetchImpl = globalThis.fetch
   return bridge ? bridge.call : null;
 }
 
-/** The sandbox preflight propose_run runs when it builds a card (proposal.mjs execEnvReady): through the bridge in the
- *  classic child (its env holds no backend key), in this process otherwise (the server, the relay). */
+// Why: The chat child has no backend key in its env: checking there would refuse sandbox runs that can start.
 export function defaultExecEnvReady({ env = process.env, fetchImpl = globalThis.fetch } = {}) {
   return async (ctx) => {
     const bridge = securityBridge({ env, fetchImpl });

@@ -31,6 +31,7 @@ function repositoryOf(dir) {
 /** From now on git writes down what it does (its own trace, asked for in the environment that every child takes over).
  *  `ranIn(dir)`: the arguments of each command that worked on the repository `dir` is in, from whichever of its checkouts,
  *  one string per command. */
+// Why: Other sessions change this repository too: a before/after list of its worktrees would flake.
 export function recordGit() {
   const file = join(tmpDir('worca-git-record-'), 'events.jsonl');
   process.env.GIT_TRACE2_EVENT = file;

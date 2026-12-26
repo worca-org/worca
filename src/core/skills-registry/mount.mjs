@@ -20,12 +20,11 @@ export const PLUGIN_MANIFEST = (name, setName) => ({ name, version: '1.0.0', des
 
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const validSkillName = (n) => typeof n === 'string' && n.length <= SKILL_NAME_MAX && SKILL_NAME_RE.test(n) && !RESERVED_SKILL_NAMES.includes(n);
-/** A folder of the mount: 0750 whatever the umask, keeping a setgid bit it inherited (Linux: new files then keep the
- *  shared group). */
+// Why: On Linux a plain chmod drops the setgid bit, and agent users could no longer read the skills.
 const mkdirShared = (p) => { mkdirSync(p, { recursive: true }); chmodSync(p, 0o750 | (statSync(p).mode & 0o2000)); };
 
-/** The folder of the Worca home `base` stands in (`store` of a run's, `ask` of a chat's): no agent can rename an entry of
- *  it, while it can below. The parent of a base that stands elsewhere. */
+// Why: An agent can swap any folder below this one for a link: a removal that
+// starts lower would go through it and delete files elsewhere.
 function folderAbove(base) {
   try { const home = worcaHome(); return join(home, relative(home, base).split(sep)[0]); } catch { return dirname(base); }
 }
@@ -69,6 +68,7 @@ function copySkillTree(src, dst) {
       if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new Error(`${relative(root, from)}: a link out of the skill folder`);
       const st = statSync(real);
       if (st.isDirectory()) { walk(real, join(out, name)); continue; }
+      // Why: Copying a FIFO would block the server for ever.
       if (!st.isFile()) continue;   // sockets, fifos
       totals.files += 1;
       totals.bytes += st.size;

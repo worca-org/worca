@@ -81,6 +81,7 @@ async function childFlag(node, { ambient, claudeOpts = {} } = {}) {
     if (prev.mock === undefined) delete process.env.WORCA_MOCK; else process.env.WORCA_MOCK = prev.mock;
     if (prev.flag === undefined) delete process.env[FLAG]; else process.env[FLAG] = prev.flag;
   }
+  // Why: The dump holds this machine's tokens: return only this line, or a failed assert prints them.
   return (await readFile(out, 'utf8')).split(/\r?\n/).filter((l) => l.startsWith(`${FLAG}=`)).join('\n');
 }
 

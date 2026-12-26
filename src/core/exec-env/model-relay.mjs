@@ -140,12 +140,13 @@ export class ModelRelay {
     const readyP = new Promise((res, rej) => { ready = res; fail = rej; });
     const gen = ++this._gen; this._buf = []; this._bufLen = 0; this._dupLogged = false;
     this._onReady = (port) => { this.port = port; this._alive = true; ready(); };
-    // timeoutMs 0: no command deadline (E2B's commands.run defaults to 60 s); the relay lives as long as the sandbox.
+    // Why: E2B ends a command after a minute unless timeoutMs is 0, and the relay has to outlive every step.
     const handle = await client.run(box, `node ${shq(scriptPath)} ${MAX_REQUEST_BYTES} ${Number(port) || 0}`, {
       background: true, stdin: true, timeoutMs: 0,
       onStdout: (d) => { if (gen === this._gen) this._onStdout(d); },
       onStderr: (d) => { if (gen === this._gen) this.log('warn', `model relay: ${String(d).trim().slice(0, 300)}`); },
     });
+    // Why: stop() can run while the command starts: without this the relay would outlive it.
     if (this._stopped) {   // stop() ran while the command started: it must not outlive the stop
       try { await handle.kill(); } catch { /* already gone */ }
       throw new Error('the model relay was stopped while it started');
@@ -231,10 +232,7 @@ export class ModelRelay {
     else if (f?.t === 'close') this.inflight.get(f.id)?.detach();
   }
 
-  /** Queue one frame; false when its relay process is gone. `gen`: the relay process the request came from. After a
-   *  restart the new process reuses frame ids, so a late frame of an older request must never reach it. Resolves at
-   *  once unless more than sendHighWater chars are queued: then once the queue drains (the caller stops reading its
-   *  upstream meanwhile) or the relay is gone. */
+  // Why: A restarted relay reuses frame ids: a late reply from before would answer another call.
   async _send(frame, gen) {
     if (!this._alive || !this.handle || gen !== this._gen) return false;
     const text = JSON.stringify(frame) + '\n';

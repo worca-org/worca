@@ -188,6 +188,7 @@ export async function crashMidTurn({ workflowId, nodeId }) {
     orch.run().catch(() => {});                                     // never settles: the process "died" mid-turn
     const seen = await atBind;
     const id = orch.getState().id;
+    // Why: Else the hung first run may still write its old state over the row that the resumed run works on.
     orch._persist = async () => {};                                 // a dead process writes nothing more
     orch._stopHeartbeat();
     const db = getDb();

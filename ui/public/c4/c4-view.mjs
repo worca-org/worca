@@ -556,6 +556,7 @@ function layoutGraph(view, dagre) {
       for (const n of view.nodes) if (n.parent && byId[n.parent]) g.setParent(n.id, n.parent);
       for (const e of view.edges) if (e.source !== e.target && isLeaf(e.source) && isLeaf(e.target)) g.setEdge(e.source, e.target, { width: Math.min(160, (e.labels[0] || '').length * 6.2), height: e.labels.length ? 16 : 0, labelpos: 'c' }, e.id);
       dagre.layout(g);
+    // Why: dagre throws on some graphs: uncaught, the whole view is an error instead of plain rows.
     } catch { g = null; }   // a layout dagre cannot do falls back to rows rather than failing the view
   }
   if (g) {
@@ -599,7 +600,7 @@ const depthOf = (byId, n) => (n.parent && byId[n.parent] ? 1 + depthOf(byId, byI
 
 // ───────────────────────────────────────── SVG ─────────────────────────────────────────
 
-// Its own escaper, the same rule as src/shared/html.mjs: the docs site and the architecture viewer ship this file alone.
+// Why: The docs site ships this file alone: an import here breaks its architecture page.
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 const badgesOf = (n, m) => { const t = n.instance ? (n.ownTechnology || '') : (m.deployment[n.id] ? n.technology : ''); return t ? t.split(' · ').map((s) => s.trim()).filter(Boolean) : []; };
 

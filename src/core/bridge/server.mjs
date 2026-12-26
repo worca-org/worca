@@ -44,12 +44,7 @@ export async function startBridge(opts = {}) {
   return { port: state.port, secret: state.secret };
 }
 
-/**
- * The bridge's {port, secret}, starting it on a random loopback port when it
- * is not running yet. Synchronous by contract (resolveModelEnv is sync): the
- * server is listening by the time the spawned CLI makes its first request,
- * and startBridge() at boot is the normal path that makes this a no-op.
- */
+// Why: The first caller needs the URL before the server listens: port 0 would give it a dead address.
 export function ensureBridgeSync({ log, fetch: f } = {}) {
   if (!state) state = createState();
   if (log) state.log = log;
@@ -89,7 +84,7 @@ export function ensureBridgeSync({ log, fetch: f } = {}) {
   return { port: state.port, secret: state.secret };
 }
 
-/** A random port in the private range; the listen retry covers a collision. */
+// Why: Not port 0: the URL is handed out before listen() ends, so a run would be sent to port 0.
 function pickPort() { return 20000 + Math.floor(Math.random() * 40000); }
 
 /** The base URL the CLI gets for a catalog id (optionally tagged with a run's execution id). */
@@ -146,6 +141,7 @@ function authorized(req) {
   const key = typeof h['x-api-key'] === 'string' ? h['x-api-key'].trim() : '';
   if ((bearer && bearer === state.secret) || (key && key === state.secret)) return { brokerToken: null };
   const tok = bearer || key;
+  // Why: With the broker off, any made-up broker token would pass here and spend the stored provider keys.
   if (brokerEnabled() && BROKER_TOKEN_RE.test(tok)) return { brokerToken: tok };
   return null;
 }

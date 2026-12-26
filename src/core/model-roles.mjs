@@ -159,6 +159,7 @@ export function resolveJobModel(jobId, {
     // reader (ask/models.mjs pickDefault: a Chat pick the catalog lacks gives no default model, never another one).
     // A passed slot is checked against the engine's owners.
     const carried = (id) => { try { return !inCatalog || !!inCatalog(id, engine); } catch { return true; } };
+    // Why: A Chat pick the catalog lost goes on to its reader, else the chat runs on another model unasked.
     const ok = slotRead
       ? (row.slot === 'ask' || slotCatalogChecked(row.slot) || carried(slotModel))
       : runs(slotModel);

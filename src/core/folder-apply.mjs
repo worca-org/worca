@@ -387,6 +387,7 @@ async function writeOne(t, manifest, p, kind, skipped, unreadable) {
   // Already in place (the copy's sha1, type and POSIX mode) — decided here, per file, right before its write and after
   // step 4's deletes ran: a case-only rename's add lstats as the deleted file at call time.
   let have;
+  // Why: Look again now: on a disk that folds letter case, the new name was the old file until the delete above.
   try { have = await realFacts(t, p); } catch { changed(); return; }
   if (inPlace(want, have)) return;
   // A-m6: right before the write, the real target still is what the plan saw (an update: the manifest's sha1; an add:
@@ -502,6 +503,7 @@ export async function applyFolderChanges(target, { pipelineId, by = null } = {})
     const abs = real(t, p);
     try {
       if (await lstatMaybe(abs)) {
+        // Why: Checked again right before the delete: an edit the person made since the plan would be lost.
         if (!(await matchesManifest(t, manifest, p))) { skipped.push({ path: p, reason: 'changed-in-folder' }); continue; }
         try { await withReadOnlyRetry(() => unlink(abs), abs); } catch (err) { skipped.push({ path: p, reason: 'failed', message: errText(err) }); continue; }
       }
@@ -551,6 +553,7 @@ export async function discardFolderChanges(target, { pipelineId, by = null } = {
  *  remove the root. */
 export async function releaseFolderCopy(pipelineId, pipelineDir) {
   const runRoot = join(worcaHome(), 'runs', pipelineId);
+  // Why: With run.json gone, both calls below would make a new one and copy it over the run's own ledger.
   if (await readRunManifest(runRoot)) {
     await updateRunManifest(runRoot, { retain: null });
     await copyRunManifestTo(runRoot, pipelineDir);

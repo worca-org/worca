@@ -19,6 +19,7 @@ export function wsShortName(full, wsName) {
 // Review… line up down the list. Text only ever via textContent.
 
 /** Text that is never cut: it may break after / _ or -, and nowhere else unless it must. */
+// Why: Branch names and paths may hold markup: build this from nodes, never through innerHTML.
 export function appendBreakable(node, text) {
   for (const piece of String(text).split(/(?<=[/_-])/)) {
     node.append(piece);

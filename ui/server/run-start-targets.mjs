@@ -173,6 +173,7 @@ async function inWorkspace(start) {
   // creation, where createWorkspace enforced isGitRepo) is rejected the same
   // way, so the client gets a clean 400 instead of a mid-run worktree error.
   const projects = [];
+  // Why: Asks again after a stale "git is missing", or Git members would run as folder copies.
   await gitState();                                   // U4: a stale "missing" re-probes before this returns (a stale "available" is served, then refreshed); memberWorkMode reads it
   for (const dir of ws.projectPaths) {
     if (!fs.existsSync(dir)) {
@@ -349,8 +350,7 @@ async function inProject(start) {
   // The pair against THIS project's catalog (a schedule is checked here too, before it is
   // stored). A ticket firing takes its already-checked pair verbatim, like a CLI --model.
   if (startPair && !internal) {
-    // A Claude run refuses another engine's model (the harness gate does too); another engine drops a Claude
-    // model by design and runs its own default (its gate says so at run start).
+    // Why: Another engine drops a Claude model and runs its default: checking its engine here refuses that run.
     const foreign = runEngine.engine && runEngine.engine !== 'claude' ? null : foreignRunModel(body.model, 'claude', projectDir);
     if (foreign) return bad(foreign);
     const checked = checkStartPair(body, await listModels(projectDir));
@@ -370,7 +370,7 @@ async function inProject(start) {
     if (!r.ok) return bad(r.error);
     sched.afterRef = r.after;
   }
-  // Enforced tags (D9): before pairBody / storedBody copy body, so a schedule stores the pre-filled list.
+  // Why: Fill the tags before the copies below, or a schedule with agent picks is stored without them.
   const untagged = await tagRefusal(body, { projectDir, startedBy, after: sched?.afterRef || null, exempt: tagExempt });
   if (untagged) return untagged;
   // A schedule stores the pair as checked (the catalog's casing, trimmed): its ticket takes it verbatim.

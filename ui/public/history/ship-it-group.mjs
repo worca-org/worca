@@ -254,6 +254,7 @@ export function createShipItGroup({ deps }) {
     const modal = document.getElementById('shipit-modal');
     if (!modal || !modal.classList.contains('hidden')) return false;
     const q = (sel) => modal.querySelector(sel);
+    // Why: The dialog is shared: the last run's id, Try it button and dead Cancel stay unless cleared here.
     delete modal.dataset.pipelineId;                       // a single run's owner check never matches a group
     q('.shipit-into').hidden = false;
     q('#shipit-into-label').textContent = 'Into';
@@ -268,6 +269,7 @@ export function createShipItGroup({ deps }) {
     const closes = q('.shipit-closes'); closes.hidden = true; closes.textContent = '';
     const baseWarn = q('#shipit-base-warn'); if (baseWarn) { baseWarn.hidden = true; baseWarn.textContent = ''; }
     const tryBox = q('.shipit-try'); tryBox.hidden = true; tryBox.replaceChildren();
+    // Why: The dialog is reused: a Try it first left here checks out the single run opened before.
     const tryBtn = q('.shipit-try-btn'); tryBtn.hidden = true; tryBtn.onclick = null;   // Try it first is single-run only
     resetShipItDesc(modal);
     q('.shipit-title-input').value = '';
@@ -290,6 +292,7 @@ export function createShipItGroup({ deps }) {
     const okBtn = q('.shipit-ok');
     const cancelBtn = q('.shipit-cancel');
     okBtn.disabled = false;
+    // Why: This dialog is reused: a single run's created PR leaves Cancel disabled for the next open.
     cancelBtn.disabled = false;                            // a previous open may have parked it mid-POST
     modal.classList.remove('hidden');
     ctl.first().focus();
@@ -562,12 +565,11 @@ export function createShipItGroup({ deps }) {
           }
         }
       }
-      // Deliberately NOT guarded on `closed`: a cancel mid-batch stops further POSTs, but
-      // the PRs that did open are real, so their bodies still get the sibling list (the
-      // crosslink route is idempotent and best-effort; its note is simply not shown).
+      // Why: After a Cancel the pull requests that did open still need their links and their row updated.
       const note = opened.length ? await crossLinkWsPrs(record) : '';
       if (opened.length) { syncWsPrs(record); paintWsMergePills(record, opened); }
       shipping = false;
+      // Why: The dialog may show another run by now: going on would enable its button and paint this alert.
       if (closed) return;                                // cancelled mid-batch: model synced, modal untouched
       for (const r of rows) { r.busy = false; setShipItRowDisabled(r, r.done); }
       openedHere = openedHere || opened.length > 0;

@@ -750,6 +750,7 @@ test('#1067 E4: the time-limit watchdog never holds the process open — a spawn
 // timeout, and the whole CI shard ran into the job's 30 minute limit.
 const hang = (emitEvery) => async (opts) => new Promise((resolve, reject) => {
   const aborted = () => Object.assign(new Error('aborted'), { name: 'AbortError' });
+  // Why: An abort that came before the call fires no event: without this check the fake hangs under load.
   if (opts.signal.aborted) { reject(aborted()); return; }
   const t = setInterval(() => { if (emitEvery) opts.onEvent({ type: 'text', text: 'still here' }); }, emitEvery || 1000);
   opts.signal.addEventListener('abort', () => { clearInterval(t); reject(aborted()); }, { once: true });

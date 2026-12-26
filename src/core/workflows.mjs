@@ -235,6 +235,7 @@ function rowToTpl(r) {
   };
   if (r.version === 2) {
     let graph = {};
+    // Why: One row with broken JSON would make the whole workflow list throw.
     try { graph = JSON.parse(r.graph || '{}') || {}; } catch { graph = {}; }
     base.nodes = Array.isArray(graph.nodes) ? graph.nodes : [];
     base.wires = Array.isArray(graph.wires) ? graph.wires : [];
@@ -343,11 +344,7 @@ export async function writeGraphWorkflow(tpl, opts = {}) {
 
   getDb();
   const existing = prepare('SELECT created_at, archived_at FROM workflows WHERE id = ?').get(id);
-  // MAJ-5: the caller asked for NO id, so wf_<slug(name)> is a GUESS — landing it
-  // on a row that already exists replaced someone else's pipeline and kept the
-  // victim's created_at, leaving no trace. Only LIVE rows collide: an archived
-  // row is invisible in the saved list, so a 409 naming it would be a dead end,
-  // and re-saving an archived name is the documented way to rebuild it.
+  // Why: An archived row is not listed: refusing its id would name a workflow the user cannot see.
   if (opts?.rejectCollision && minted && existing && !existing.archived_at) {
     throw Object.assign(
       new Error(`a pipeline with the id "${id}" already exists; choose another name`),
@@ -697,10 +694,7 @@ export async function resolveGraph(projectDir, workflowId, registry, agentsDir =
   };
   const nodeCfg = mergeMaps(runCfg.nodes, over.nodes);
   const wireCfg = mergeMaps(runCfg.wires, over.wires);
-  // The legacy per-role layer is the Default workflow's storage only (saved rows
-  // use nodeCfg); it is addressed by agent KEY, never by node id.
-  // A defaults-only global export passes projectDir=null and must not touch the config
-  // store (projectKey(null) throws); its legacy per-role layer is empty by definition.
+  // Why: A global export has no project folder, and readConfig throws without one.
   const stepsCfg = (!ignore && capabilitiesOf(workflowId).takesRoleSteps && projectDir) ? (await readConfig(projectDir)).steps : {};
   const firstDefined = (...vals) => vals.find((v) => v !== undefined);
   const engine = MODEL_ENGINES.includes(opts.engine) ? opts.engine : 'claude';
@@ -711,7 +705,7 @@ export async function resolveGraph(projectDir, workflowId, registry, agentsDir =
   // Model roles (D3, D4): the last layer, for a node no other layer names. A run started with its own model keeps it
   // for every unset step (D3's per-run pick); an Auto run owns its tuning and skips it, like the user step slots.
   const runModel = typeof opts.runModel === 'string' && opts.runModel.trim() ? opts.runModel.trim() : null;
-  // D15: the project's team roles join the person's own; a workspace run keeps the person's roles only.
+  // Why: projectDir is one member here: its team's roles must not pick models for the whole workspace.
   const { roles: projectRoleSet } = ignore || runModel ? { roles: undefined } : await projectRolesFor(engine, isWorkspace ? null : projectDir);
   // #1450: an empty role resolves to Worca's default (role-defaults.mjs) instead of the tool's own; a stored
   // "Let <tool> decide" leaves the node with no model. An Auto run skips the person's roles but keeps the Worca default
@@ -821,8 +815,7 @@ export async function resolveGraph(projectDir, workflowId, registry, agentsDir =
     }
     const { prompt, tools } = await loadAgentFile(agentsDir, meta.agentFile ?? null, meta.agentPath ?? null);
     const sel = nodeCfg[node.id] || {};
-    // Legacy per-role config is keyed by the AUTHORED key, so a substituted
-    // variant still inherits the user's model/effort for that role.
+    // Why: Settings are stored under the authored key: by `key`, a workspace run ignores the person's model.
     const legacy = stepsCfg[authored] || {};
     const cfg = node.config && typeof node.config === 'object' ? node.config : {};
     const rr = roleReviewOf(cfg);

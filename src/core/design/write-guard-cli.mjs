@@ -1,15 +1,11 @@
-// src/core/design/write-guard-cli.mjs
-// The Design write guard's hook entry (write-guard.mjs), run by Claude Code as `node write-guard-cli.mjs <dir>...` with
-// the PreToolUse payload on stdin. Only exit 2 blocks a tool call, so the exit code is 2 from the first statement and only
-// an explicit allow sets 0: an exception, no dirs or a payload it cannot read all leave 2. No decision log (L1.5). No
-// is-main check: this file is only ever run, never imported, so a symlinked or preserved path cannot turn the hook into a
-// no-op.
+// Why: No is-main check in this file: started through a link it would skip the guard and allow every write.
 import { evaluateWrite } from './write-guard.mjs';
 
 process.exitCode = 2;
 const UNREADABLE = 'design write guard: the request could not be read, so it is refused.';
 const refuse = (reason) => {
   process.exitCode = 2;
+  // Why: A throw here would end the hook with another exit code, and Claude Code then runs the tool.
   try { process.stderr.write(`${reason}\n`); } catch { /* the code still blocks */ }
 };
 // An uncaught error would exit 1, which Claude Code treats as "no decision" and runs the tool: refuse instead.

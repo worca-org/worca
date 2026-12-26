@@ -32,6 +32,7 @@ const CONFIDENCE_TAG = Object.freeze({ exact: 'EXTRACTED', verified: 'EXTRACTED'
 const INDEX = new WeakMap();
 const ROOTS = new Map(); // `${path}\0${size}\0${mtimeMs}` → graphRoot (one listing per member per process)
 const byStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+// Why: Redact before the cut: a token cut short is no longer recognised, and its head would be stored.
 const msg = (err) => redactSecrets(String((err && err.message) || err || 'unknown error')).slice(0, 300); // redact, then clip (D21)
 const posix = (f) => String(f ?? '').replace(/\\/g, '/').replace(/^\.\//, '');
 const FOLD = process.platform === 'win32' || process.platform === 'darwin';

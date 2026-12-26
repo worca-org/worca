@@ -24,6 +24,8 @@ beforeEach(async () => {
   const whome = tmpDir('worca-conn-whome-');
   dirs.push(home, whome);
   _resetForTests();
+  // Why: settings.json is under HOME, not WORCA_HOME: with HOME left alone
+  // this test writes the person's own settings file.
   process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_HOME = whome;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
 });

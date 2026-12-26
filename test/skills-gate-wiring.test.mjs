@@ -115,6 +115,7 @@ test('detached + ZERO required skills (the default workflow) still assembles the
       // CLAUDE.md lands before the assembled run.json does: a state frame in between still sees setup's minimal
       // manifest, so take the first one that carries the assembly's fields.
       const manifest = text ? await readRunManifest(runRoot) : null;
+      // Why: CLAUDE.md lands before the final run.json: without the `bytes` check this test flakes.
       if (!live && manifest?.bytes) live = { text, manifest };
     });
     const res = await orch.run();

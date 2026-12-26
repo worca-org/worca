@@ -32,8 +32,7 @@ export function createPortFetch(connect) {
       });
       if (opts.signal) {
         opts.signal.addEventListener('abort', () => {
-          // Chrome fires no onDisconnect on the side that calls disconnect(), so end the stream here, or a
-          // reader.read() in streamPinpoint waits forever after a Stop.
+          // Why: Chrome fires no onDisconnect on the side that disconnects: without this a read waits forever.
           try { port.disconnect(); } catch { /* gone */ }
           if (!settled) { settled = true; reject(new DOMException('Aborted', 'AbortError')); }
           else if (!ended) { try { ctl.error(new DOMException('Aborted', 'AbortError')); } catch { /* closed */ } }

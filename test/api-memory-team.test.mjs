@@ -96,7 +96,7 @@ test('an Ask remember on the project is shared through the server sink; a blocke
   mod._testing.askMemoryMutation({ scope: `projects/${shop.key}`, tool: 'remember', name: 'from-ask', threadId: 't1' });
   await writeMemory(memoryRoot(), projectScope(shop.key), 'leaky', '---\nname: leaky\ndescription: Saved by Ask\n---\nDB at 192.168.4.10.\n', { source: 'ask:t1' });
   mod._testing.askMemoryMutation({ scope: `projects/${shop.key}`, tool: 'remember', name: 'leaky', threadId: 't1' });
-  // The sink queues fire-and-forget (the turn never waits on it): poll the status until both verdicts are in.
+  // Why: The sink queues in the background: one drain may come before the note is queued, so poll.
   const state = async (name) => (await call('GET', `/api/memory/team/${shop.key}`)).json.notes.find((n) => n.name === name)?.state;
   for (const t0 = Date.now(); Date.now() - t0 < 10_000;) {
     await drainTeamMemoryFlushes();
@@ -241,7 +241,7 @@ test('D13: a restore is whole-scope — restoring the snapshot a follow took nev
   const had = new Set(await history());
   assert.equal((await call('POST', `/api/memory/team/${shop.key}/sync`)).status, 200);                // followed: its snapshot holds the scope before
   assert.match((await call('GET', path)).json.body, /The teammate's newer version\./);
-  // Not `.at(-1)`: ids are second-resolution stamps, and within one second `…-team` sorts before `…-user-NN`.
+  // Why: Not .at(-1): within one second a team snapshot sorts before a user one, so this would flake.
   const snap = { id: (await history()).find((id) => !had.has(id)) };
   assert.match(snap.id, /-team(-\d+)?$/, 'the follow\'s own snapshot');
   // The user restores it — say, to undo an agent's write to ANOTHER note made since.

@@ -95,8 +95,7 @@ export function paintCostBreakdown(header, seg, b, refocus = false, { agentsUnkn
     }
     return;
   }
-  // A trigger the meta line kept (nothing it says changed) is reused as it is: a <button>
-  // replaced between a press and its release loses the click.
+  // Why: A button replaced between press and release loses the click, so a kept trigger is reused.
   let btn = seg;
   if (!seg.classList.contains('cost-bd-btn')) {
     btn = document.createElement('button');

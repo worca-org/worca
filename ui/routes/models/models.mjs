@@ -215,8 +215,7 @@ app.post('/api/providers/copilot/login', async (req, res) => {
   }
 });
 
-// POST, not GET: a successful poll stores the GitHub token (a gate passes GETs without its
-// cross-origin and revocation checks).
+// Why: A GET would skip the hosting gate's cross-origin and revocation checks, and a poll stores the GitHub token.
 app.post('/api/providers/copilot/login/:deviceCode', async (req, res) => {
   try {
     const r = await pollCopilotLogin(String(req.params.deviceCode));
@@ -251,7 +250,7 @@ app.get('/api/providers/copilot/models', async (req, res) => {
 // saving it first. Same reach as Test connection: the UI is loopback-only.
 app.get('/api/providers/openai/models', async (req, res) => {
   try {
-    // The endpoint's own key (Gemini, Qwen) arrives in a header, never the query string.
+    // Why: A key in the URL ends up in the logs of every proxy on the way.
     const apiKey = typeof req.get('x-worca-endpoint-key') === 'string' ? req.get('x-worca-endpoint-key') : '';
     res.json(await endpointModelsForImport({ baseUrl: typeof req.query.baseUrl === 'string' ? req.query.baseUrl : '', apiKey }));
   } catch (err) {

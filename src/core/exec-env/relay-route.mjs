@@ -51,7 +51,8 @@ export function remoteModelRoute({ spawnEnv = {}, modelEnv = null, serverEnv = {
   if (url.search || url.hash || /[?#]/.test(str(spawnEnv?.ANTHROPIC_BASE_URL))) {
     throw refuse("This model's ANTHROPIC_BASE_URL has a query or fragment, which the relay cannot extend. Pick Local for this model.");
   }
-  // One parse decides both the first-party check and the host contacted.
+  // Why: Decide by the parsed origin, never by the text: a host name that only
+  // starts like Anthropic's would get the server's credential.
   const origin = url.origin;
   const base = url.pathname === '/' ? origin : url.href;
 

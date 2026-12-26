@@ -2,9 +2,7 @@
 /* The Chat home (ui/public/chat/home*.mjs, intent.mjs, design-format.mjs): the heading on the flat --panel page, the
    feature block (tabs and cards), the presets and the composer's intent / format chip.
    Tokens only — every colour token is light-dark(), so both themes follow; never a coloured left edge. */
-/* No stacking context on the home (no isolation, no z-index): the Getting started "Ask Worca" tour rings .ask-input and
-   .ask-send in the hero slot, and its .guide-target (z 45) must reach above the fixed .guide-scrim (z 44). Every child
-   stays positioned (no z-index), so the containing blocks of their absolute descendants do not change. */
+/* Why: A stacking context here or on a child puts the tour's ringed control under the tour's scrim. */
 .chat-home{position:relative;}
 .chat-home > *{position:relative;}
 .chat-home-title{margin:0 0 18px;text-align:center;color:var(--ink);font:600 var(--fs-hero)/var(--lh-title) var(--sans);letter-spacing:-.01em;}

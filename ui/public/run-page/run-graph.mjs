@@ -173,6 +173,7 @@ export function createRunGraph({ deps }) {
       });
       GRAPH_MOUNTS.set(host, slot);
     }
+    // Why: The mount keeps its first callbacks: bound to that first decor they would miss later sessions.
     slot.ctx = decor;                            // callbacks always read the CURRENT bag
     slot.m.update(decor.runId, stepper, decor);
   }

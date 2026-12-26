@@ -34,6 +34,7 @@ export class UnreadableJsonError extends Error {
 
 function problemOf(text) {
   const json = text.replace(/^\uFEFF/, '');
+  // Why: JSON.parse quotes the file's text in its error, and a settings file holds keys.
   try { JSON.parse(json); } catch (err) {
     const at = / JSON at position (\d+)/.exec(err.message)?.[1];   // not in every message
     const lines = json.slice(0, at).split('\n');

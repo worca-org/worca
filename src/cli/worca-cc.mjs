@@ -38,7 +38,7 @@ import { useEnvProxy, reinstallEnvProxy, proxyNotice } from '../core/env-proxy.m
 import { startLiveEgress, egressNotice } from '../core/egress-policy.mjs';
 import { gitState, GIT_MISSING } from '../core/git-available.mjs';
 import { workModeOfRow } from '../core/project-kind.mjs';
-// Static on purpose (issue #841): after `npm i -g` the files on disk are the new version's.
+// Why: npm replaces these files in an update: a later import() would load the new version's code.
 import { superviseUi } from '../core/ui-supervisor.mjs';
 import { SUPERVISOR_ENV, DRY_RUN_ENV, runNpmInstall, readUpdateRecord, writeUpdateRecord } from '../core/ui-update.mjs';
 import { envOptIn } from '../core/model-env.mjs';
@@ -70,10 +70,7 @@ if (process.argv[2] === 'version' || process.argv.slice(2).some((a) => VERSION_F
 }
 // Fail fast on an unsupported Node / missing node:sqlite BEFORE any DB is opened.
 preflightNode();
-// …and on a node_modules that no longer matches package.json (a source checkout
-// after `git pull`), before any command runs — so `worca ui restart` refuses up
-// front instead of stopping a working UI and failing to start the new one. Help
-// stays readable on a broken install, like --version above.
+// Why: Checked before any command: `ui restart` would stop a working UI and then fail to start it.
 if (process.argv[2] !== 'help' && !process.argv.slice(2).some((a) => a === '-h' || a === '--help')) {
   preflightDeps();
 }
@@ -161,6 +158,7 @@ function openBrowser(url) {
     : ['xdg-open', [url]];
   try {
     const p = spawn(cmd, args, { stdio: 'ignore', detached: true });
+    // Why: With no opener installed (a server without xdg-open) the spawn error would crash `worca ui`.
     p.on('error', () => {});
     p.unref();
   } catch { /* no browser opener on this box — the URL is printed anyway */ }
@@ -207,6 +205,7 @@ async function uiStart(a) {
   // Forwarding is safe twice over: a terminal's Ctrl+C already reaches the server too, and the
   // server's shutdown runs once. During an install there is no child: the signal aborts npm
   // instead, and the loop ends.
+  // Why: During an update there is no server to signal: only this abort ends the npm install and the loop.
   const forward = (sig) => () => { ac.abort(); if (child) { try { child.kill(sig); } catch { /* already gone */ } } };
   const handlers = { SIGTERM: forward('SIGTERM'), SIGINT: forward('SIGINT'), SIGHUP: forward('SIGHUP') };
   for (const [sig, fn] of Object.entries(handlers)) process.on(sig, fn);
@@ -580,6 +579,7 @@ async function cmdDoctor() {
       try { db.exec('ROLLBACK'); } catch { /* the throw below is the report */ }
       throw err;
     }
+    // Why: Only after the COMMIT: a rollback brings the rows back, but not the deleted folders.
     const removed = removeClosedFeatureFiles(db);
     const pieces = rec ? rec.features.length + rec.runs.length + rec.tickets.length + rec.schedules.length : 0;
     out(!rec ? 'old Shaper work: none' : pieces ? `closed ${pieces} piece(s) of old Shaper work` : oldShaperClosedText(rec));
@@ -893,9 +893,9 @@ async function main() {
   const rest = name ? argv.slice(1) : argv;
   const command = COMMANDS.get(name);
   const run = async () => (HERE[name] || await command.load())(rest, { out, c, fail });
-  // The egress sidecar (src/egress/main.mjs) is its own process: no settings, no git, no policy proxy of its own.
+  // Why: The sidecar reads its secret from the environment: sealed below first, its API would stay off.
   if (command.standalone) return run();
-  // The sidecar's shared secret leaves the environment before anything is spawned (src/core/egress-sidecar-client.mjs).
+  // Why: Before anything is spawned: every child, an agent too, would inherit the sidecar's secret.
   sealEgressSecret();
   tightenSettingsFileMode();   // settings.json holds provider keys: owner-only (0600) on POSIX, never fatal
   warnSettingsProblem();

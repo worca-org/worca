@@ -16,8 +16,7 @@ import { createGatewayClient } from './gateway.mjs';
 const DISCORD_API = 'https://discord.com/api/v10';
 const MAX_MESSAGE_CHARS = 2000;
 const REACT_TIMEOUT_MS = 10 * 1000;   // one reaction request; the 429 ladder adds its own waits
-/** The longest 429 wait react() sits out itself; a longer one is thrown back to the host. Worst case 3 × 5 s waits +
- *  4 × 10 s requests = 55 s, under channel-host's 60 s react timeout, so a late call never lands after the next one. */
+// Why: Longer waits outlast the 60 s react timeout of the host, and a late call then undoes the next one.
 const REACT_MAX_WAIT_MS = 5 * 1000;
 /** Live status (0.5.0): Discord shows "is typing…" for about 10 s per POST, so the worker refreshes it every 8 s until
  *  the host stops it; one that is never stopped (a host that died) ends on its own. */
@@ -42,6 +41,7 @@ const CONTEXT_READ_TIMEOUT_MS = 5 * 1000;   // one context read (a replied-to me
 const HISTORY_MAX_WAIT_MS = 2 * 1000;
 const HISTORY_MAX = 50;
 const HISTORY_FRAME_BUDGET = 900 * 1024;    // a history answer stays under the 1 MiB protocol frame
+// Why: Never above the limits of the host: it then drops the quote and every file of the message.
 const QUOTE_TEXT_MAX = 4000;                // channel-protocol.mjs INBOUND_LIMITS.text
 const QUOTE_AUTHOR_MAX = 100;
 const ATTACHMENTS_MAX = 10;
@@ -211,8 +211,7 @@ export function createDiscordWorker(ctx, {
   /** Reply context only for a message worca acts on: a mention of this bot, or a message in its own thread. */
   const wantsContext = (m) => mentionsSelf(m) || threads.has(String(m.channel_id));
 
-  /** GET the replied-to message when the event came without it. One try that never blocks the message: any failure
-   *  (403 without Read Message History, 404, 429, network) delivers it without the reply. */
+  // Why: A read that fails or times out must not throw here: the person's own message would be lost.
   async function readReferenced(m) {
     const ch = String(m.channel_id);
     const id = String(m.message_reference.message_id);
@@ -282,7 +281,7 @@ export function createDiscordWorker(ctx, {
     // M7: "open a modal" is decided from the custom_id alone; the spec is a nicety that a restart may have lost.
     const modal = raw.type === 3 && evt.kind === 'button' && parseCustomId(cid)?.opensModal
       ? (pendingModals.get(evt.ref) || fallbackModal(raw, cid)) : null;
-    // Acknowledge first, always inside Discord's window and independent of the host's queues.
+    // Why: Until Discord has this answer it refuses our replies, and after 3 seconds the click has failed.
     await callback(raw, modal ? { type: 9, data: renderModal(evt.ref, modal) } : { type: 6 });
     if (modal) return;   // the modal's SUBMIT (custom_id `w:<ref>`) is the interaction the host acts on
     const now = Date.now();
@@ -423,6 +422,7 @@ export function createDiscordWorker(ctx, {
           { name: options.thread.name, auto_archive_duration: 1440 });
         threadId = String(t?.data?.id || '');
         if (!threadId) throw sendError('plugin', 'thread creation returned no id');
+        // Why: Save it before the first post: an answer that comes at once in an unknown thread is dropped.
         await rememberThread(threadId);   // before the first post: the owner can reply the moment it appears
         target = threadId;
       }

@@ -20,7 +20,7 @@ import { abortError } from '../async-util.mjs';
 /** Every host name, and every IP literal, maps to nothing. */
 const NO_DNS = '--host-resolver-rules=MAP * ~NOTFOUND';
 
-/** How the promo kit's `launch()` starts a Chrome for the capture page. */
+// Why: The request guard misses a WebSocket and a worker's fetch: these two settings stop them.
 export const CAPTURE_CHROME = Object.freeze({ fileAccess: false, args: Object.freeze([NO_DNS]) });
 
 const stopError = () => abortError('the video was stopped');
@@ -46,10 +46,12 @@ export async function guardCapture(browser, htmlPath) {
     const first = frame === null && resourceType === 'Document' && String(request?.url ?? '').split(/[?#]/)[0] === own;
     if (first) {
       frame = frameId;
+      // Why: A page that closes first rejects this call; unhandled, that would crash the render.
       browser.page('Fetch.continueRequest', { requestId }).catch(() => { /* the page went first */ });
       return;
     }
     // `Aborted` is a navigation called off: Chrome keeps the page (any other reason puts its error page there).
+    // Why: Without this catch, a browser that closes first kills the render with an unhandled rejection.
     browser.page('Fetch.failRequest', { requestId, errorReason: 'Aborted' }).catch(() => { /* the page went first */ });
     if (resourceType === 'Document' && frameId === frame && !state.left) {
       state.left = true;

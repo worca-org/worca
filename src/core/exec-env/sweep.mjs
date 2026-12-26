@@ -23,7 +23,7 @@ export async function sweepOrphans({ client, instance, keepRun, dryRun = false, 
 export const sweepOrphanSandboxes = ({ sdk, conn, ...rest }) => sweepOrphans({ client: e2bClient(sdk, conn), ...rest });
 export const countRunningSandboxes = (sdk, conn) => e2bClient(sdk, conn).countRunning();
 
-/** Keep a sandbox while its run row exists and is not terminal. */
+// Why: Paused and interrupted runs count as alive: their sandbox can hold work that is not home yet.
 export function keepRunFromDb(runId) {
   const row = getDb().prepare('SELECT status FROM pipelines WHERE id = ?').get(runId);
   return !!row && !ENDED_SET.has(row.status);
@@ -37,9 +37,7 @@ export async function sweepBackend(backend, { dryRun = false, all = false, env =
 }
 export const sweepConfiguredSandboxes = (o) => sweepBackend(getExecBackend('e2b'), o);
 
-/** Every backend's orphan sweep at server start (docs/e2b.md): keeps each sandbox whose run is not done/error/stopped,
- *  so auto-resumed runs still find theirs; a no-op for a backend without configuration. Backends sweep in parallel
- *  (each with its own 30 s cap); a failed sweep is logged and leaves that backend out. Keyed by backend name. */
+// Why: Catch per backend: one that cannot be reached would end boot maintenance, and no run resumes.
 export async function sweepAllBackends() {
   const out = {};
   await Promise.all(listExecBackends().map(async (backend) => {

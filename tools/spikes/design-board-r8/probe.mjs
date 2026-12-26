@@ -96,8 +96,7 @@ const AUTHORED_CSS = 'deck-stage{display:block;position:relative;width:1920px;he
   + '[data-probe-box],[data-probe-over]{position:absolute;background:rgba(47,128,255,.35)}'
   + `[data-probe-text]{position:absolute;margin:0;left:120px;font-family:Arial,Helvetica,sans-serif;line-height:${LINE};white-space:normal}`;
 
-/* The functions below run in the browser; they are inlined with Function.prototype.toString and use nothing from
- * this module's scope. */
+// Why: Sent to the browser as source text: a name from this module is undefined there.
 
 function docMain(cfg) {
   const de = document.documentElement;

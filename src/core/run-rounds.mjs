@@ -99,7 +99,7 @@ export function cleanOutcome(o) {
 export function setRoundOutcome(pipelineId, outcome) {
   const o = cleanOutcome(outcome);
   if (!pipelineId || !o) return false;
-  // Every json_extract on branch goes through the json_valid guard: SQLite does not promise AND-term order.
+  // Why: SQLite may check either condition first, and json_extract throws on a branch that is not JSON.
   const safe = 'CASE WHEN json_valid(branch) THEN branch END';
   const r = getDb().prepare(`UPDATE pipelines SET branch = json_set(branch, '$.roundOf.outcome', json(?))
     WHERE id = ? AND ${ROUND_OF_EXPR} IS NOT NULL AND json_extract(${safe}, '$.roundOf.outcome') IS NULL`)

@@ -9,6 +9,7 @@
   var VERSION = 1;
   // The section id rule and section cap of src/shared/design-names.mjs; a classic script cannot import them.
   var SECTION_ID_RE = /^[a-z][a-z0-9-]{0,31}$/;
+  // Why: A copy of the cap in src/shared: raised there alone, this frame refuses every larger plan.
   var MAX_SECTIONS = 40;
   var ERR_MESSAGE_MAX = 300;
   var NONCE_RE = /^#n=([^&#]{1,256})/;
@@ -243,8 +244,7 @@
   // `href`, `xlink:href` or any other prefix, as `attributeName` names it.
   var HREF_NAME_RE = /(^|:)href$/;
   var URL_ATTRS = ['href', 'xlink:href', 'src', 'action', 'formaction', 'data'];
-  // The URL parser trims control characters and spaces and drops tabs and newlines inside a scheme, so
-  // all of them go before the scheme test: code points 0 to 32.
+  // Why: A browser also drops control characters here, so testing only spaces would let a script URL through.
   var URL_JUNK_RE = /[\x00-\x20]/g;
   var SCRIPT_URL_RE = /^(javascript|vbscript):/i;
   var EST_HEIGHT_MAX = 20000;
@@ -320,15 +320,13 @@
     'getAttribute', 'setAttribute', 'removeAttributeNode', 'querySelectorAll', 'closest', 'getBoundingClientRect', 'remove',
     'replaceWith', 'animate'];
   var NODE_API = {};
+  // Why: Page markup can shadow DOM members (`<input name="attributes">` in a form, `<img name="body">`
+  // on document). Read directly, they let handlers past strip() and break merges.
   function nodeCall(name, node) {
     return NODE_API[name].apply(node, Array.prototype.slice.call(arguments, 2));
   }
 
-  // The members morphdom (2.7.8, morphdom-umd.js) reads or calls on the elements it merges from a node, but `id`,
-  // which the bridge's `getNodeKey` reads instead (its other reads are of attributes, text, or a string it parses).
-  // A form's named controls override them too, and morphdom then throws part way, walks a control as if it were the
-  // form's child (for ever, when a form and a `form=` control name each other `nextSibling`), or merges stale
-  // attributes and children with no error at all.
+  // Why: All that morphdom reads: leave one out and a form control of that name keeps old text on the page.
   var MORPH_MEMBERS = ['nodeName', 'nodeType', 'attributes', 'firstChild', 'nextSibling', 'parentNode', 'actualize', 'isSameNode',
     'getAttribute', 'getAttributeNS', 'hasAttribute', 'hasAttributeNS', 'setAttribute', 'setAttributeNS', 'removeAttribute',
     'removeAttributeNS', 'appendChild', 'insertBefore', 'removeChild', 'replaceChild'];
@@ -449,8 +447,7 @@
     var greeted = false;
     var kind = null;
     var canvas = null;
-    // Run doc only: the section id the last `visible` named. The deck and the film name their first slide or scene
-    // while the doc boots, before the parent hears `ready` and so before it listens: the first hello says it again.
+    // Why: The deck names its first slide before the parent listens, so the first hello says it again.
     var inView = null;
     // Section id -> element count of its root (the root included). `layers` is their sum: the
     // doc-wide count now, so it drops when a section shrinks.
@@ -893,6 +890,7 @@
           root = next;
         } else {
           try {
+            // Why: morphdom would call document.createElement here, which a section's markup can replace.
             if (!sameTag) {
               // A new root tag. morphdom would make the new root with `document.createElement`, which a
               // section's markup can clobber; it is made here instead, holding the old root's children, as

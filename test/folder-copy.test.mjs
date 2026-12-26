@@ -384,10 +384,7 @@ test('an absolute link to a place in the folder leads into the copy, however the
   assert.deepEqual(asked.mock.calls.map((c) => c.arguments[0]).filter((p) => p.startsWith(away)), [], 'where a link leads out is not asked of the disk: it can be on one that does not answer');
 });
 
-// Hosted isolation: a process the agent left behind can swap a FILE for a link between its lstat and its read. Runs
-// `swap(path)` once, right after the first lstat of a path a key names returns (`before`: right before it runs). A key is
-// a path, or a predicate for a walk's lstat (Linux lstats through the folder's handle, `/proc/self/fd/<fd>/<name>`). The
-// modules' named imports follow syncBuiltinESMExports.
+// Why: A file can also become a FIFO after its lstat: an open without O_NONBLOCK then blocks forever.
 async function afterFirstLstat(swaps, fn, { before = false } = {}) {
   const { createRequire, syncBuiltinESMExports } = await import('node:module');
   const fspCjs = createRequire(import.meta.url)('node:fs/promises');

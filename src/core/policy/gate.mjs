@@ -75,8 +75,7 @@ export async function checkTeamTotalGate(target, { pastTeamCap = false, reason =
  */
 export function checkTeamPipelineGate(caps, { pipelineId, spentSoFar = 0, pastTeamCap = false, reason = null, unattended = false, by = null } = {}) {
   const { pipeline, policy } = caps;
-  // The team SOFT cap is checked whether or not it is the tighter number (the local override
-  // never bypasses it — run-harness._checkCostLimits applies the same rule at every boundary).
+  // Why: Checked also when the local cap is tighter: continuing past that one must not skip the team cap.
   const team = pipeline?.team && pipeline.team.kind === 'soft' ? pipeline.team : null;
   if (!policy || !team) return { blocked: false };
   if (spentSoFar < team.value) return { blocked: false };

@@ -68,6 +68,7 @@ export function runWithInput(file, args, { input = '', timeoutMs = RUN_TIMEOUT_M
       chunks.push(part);
     });
     child.stderr?.on('data', () => {});
+    // Why: Without this handler a PowerShell that exits before it reads the key crashes Worca with EPIPE.
     child.stdin?.on('error', () => {});
     child.on('error', () => finish({ code: null, stdout: '' }));
     child.on('close', (code) => finish({ code, stdout: Buffer.concat(chunks).toString('utf8') }));
@@ -93,7 +94,7 @@ const BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
 export function dpapiOsStore({ home, powershell, run = runWithInput }) {
   const file = join(home, WRAPPED_KEY_FILE);
 
-  // The file's stat, or null when absent. Anything but ENOENT is unavailable.
+  // Why: Any other error read as absent reports the key as lost, and a reset then moves a good vault aside.
   function statOf() {
     try { return lstatSync(file); } catch (err) {
       if (err.code === 'ENOENT') return null;
@@ -148,6 +149,8 @@ export function dpapiOsStore({ home, powershell, run = runWithInput }) {
       const tmp = `${file}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
       try {
         writeFileSync(tmp, blob, { mode: 0o600, flag: 'wx' });
+        // Why: A rename would replace a key that appeared meanwhile, and the
+        // vault sealed with it could never be opened.
         try { linkSync(tmp, file); } catch (err) {
           throw storeError(err.code === 'EEXIST' ? 'exists' : 'unavailable');
         }

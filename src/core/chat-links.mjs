@@ -54,10 +54,8 @@ const isBinary = (buf) => buf.subarray(0, TOOL_FOLDER_LIMITS.sniffBytes).include
 
 export { mapLimit };
 
-/** The first `max` bytes of a blob (`git cat-file blob <sha>`, stopped once enough came). Never throws a raw error.
- *  A raw spawn (listed in test/git-raw-spawn-lint.test.mjs) because runGitCapture decodes stdout as text and a binary
- *  blob must reach the raw route byte-exact. The env is git-guard's (security G2), like worktree.mjs git(); `cat-file
- *  blob` runs no textconv, filter or hook. */
+// Why: runGitCapture decodes stdout as text, which corrupts a binary file. Without the
+// guarded env, git config that an agent wrote could make git run a program.
 async function readBlobHead(repoDir, sha, max, timeoutMs) {
   const gone = () => new ChatLinkError('NOT_FOUND', 'That file cannot be read from the branch.');
   if (!gitAvailable() || !SHA_RE.test(sha)) throw gone();
@@ -289,7 +287,7 @@ export function createChatLinks({ now = () => Date.now(), limits = CHAT_LINK_LIM
         await writeFile(file, buf, { mode: 0o600 });
         fh = await open(file, 'r');
       } catch (e) { cleanup(); throw e; }
-      // Windows cannot remove an open file: remove the copy once the handle closes (sendRawFile closes it).
+      // Why: Windows cannot remove an open file: there the copy goes once its handle is closed.
       if (process.platform !== 'win32') cleanup(); else fh.once('close', cleanup);
       return { fh, cleanup };
     },

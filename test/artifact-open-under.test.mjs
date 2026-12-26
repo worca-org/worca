@@ -1,6 +1,5 @@
-// test/artifact-open-under.test.mjs — V9 (G11): an artifact is read from the file the link check passed, never
-// reopened by path. openArtifactUnder opens first (O_NOFOLLOW, O_NONBLOCK), then checks that `<base>/<rel>` has no
-// link anywhere below the base AND that the open file is that same file (dev/ino), so a swap in either order fails.
+// Why: openArtifactUnder must also refuse a file swapped after the open, or
+// it serves another file; no test covers that swap.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, symlinkSync, rmSync, realpathSync } from 'node:fs';

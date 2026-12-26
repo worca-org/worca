@@ -4,6 +4,7 @@
 //   node tools/attach-run-artifacts.mjs --pipeline-dir DIR --kind KIND [--sub NAME] FILE...
 // Plain node:sqlite and the INSERT of recordArtifact (src/core/runs/artifact-index.mjs): never getDb(), which migrates — a branch's
 // schema must not migrate the host app's database. The run's pipelines row must exist.
+// Why: Never getDb() here: it migrates, and the schema of a branch would then change the database of the installed app.
 import { DatabaseSync } from 'node:sqlite';
 import { copyFileSync, mkdirSync, existsSync, realpathSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';

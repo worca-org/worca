@@ -110,6 +110,7 @@ const listItems = (md) => String(md || '').split('\n').map((l) => l.replace(/^\s
 /** Jira Cloud refuses a search with no clause before ORDER BY ("Unbounded JQL queries are not allowed here"): such a search (the
  *  import's "All projects, recently updated", a task list with no project and no filter) asks for the tickets updated within this
  *  window. */
+// Why: Jira Cloud refuses a search with no clause before ORDER BY.
 const CLOUD_RECENT = 'updated >= -365d';
 
 export default function createTaskSource(ctx, deps = {}) {
@@ -148,6 +149,7 @@ export default function createTaskSource(ctx, deps = {}) {
     if (cached === 'cloud' || cached === 'datacenter') return (known = cached);
     const probed = await probeDeployment();
     if (probed) { await ctx.state.set(DEPLOYMENT_KEY, probed); return (known = probed); }
+    // Why: A guess must not be stored: one outage would fix the wrong kind of site for good.
     return (known = isCloud(base) ? 'cloud' : 'datacenter');   // not remembered: the next op asks the site again
   }
 
@@ -214,8 +216,7 @@ export default function createTaskSource(ctx, deps = {}) {
   async function readBack(key) {
     try {
       const got = await jiraFetch(jira, `/rest/api/2/issue/${enc(key)}?fields=description`, { timeoutMs: afterKey });
-      // jiraFetch answers null for a 200 whose body stalled or does not parse: that read says nothing, and the fingerprint
-      // of nothing would make the next Update warn "edited in Jira". An empty description (fields present) is real.
+      // Why: A 200 with a stalled or broken body says nothing: its fingerprint would show a false edit warning.
       if (!got || typeof got.fields !== 'object' || got.fields === null) throw new Error('the answer had no fields');
       const text = got.fields.description;
       return { text: text ?? '', fingerprint: fingerprintOf(text) };
@@ -302,10 +303,9 @@ export default function createTaskSource(ctx, deps = {}) {
   /** Jira's own words for a refusal, without a trailing full stop; "Jira gave no reason" when it sends none (decided 2026-10-30). */
   const jiraSaid = (e) => ([...(e?.body?.errorMessages || []), ...Object.values(e?.body?.errors || {})]
     .map((m) => String(m).replace(/\s+/g, ' ').trim()).filter(Boolean).join('; ') || 'Jira gave no reason').replace(/\.+$/, '');
-  /** Deviation 3 (decided 2026-10-30): a 4xx refusal of the transition, other than 401 (auth) and 429 (rate limit), is a line;
-   *  a 5xx, network, timeout, 401 or 429 throws, so the write-back fails and Report result retries. */
+  // Why: An outage, 401 or 429 must throw: a returned line counts as reported, so it is never retried.
   const refusedMove = (e) => !!e && e.kind === 'plugin' && e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 429;
-  /** Jira would not let Worca read the ticket's status or transitions (403, 404): a line; anything else throws. */
+  // Why: Only a refusal becomes a line: a server error must throw, or the move is never tried again.
   const unreadable = (e) => !!e && e.kind === 'plugin' && (e.status === 403 || e.status === 404);
   /** What a transition still needs: its Resolution (undefined when not required; the first allowed value named Done, Fixed,
    *  Complete or Completed; null when none fits), and its other required fields without a default (Worca fills none). */
@@ -403,7 +403,7 @@ export default function createTaskSource(ctx, deps = {}) {
     const f = i.fields || {};
     return { key: i.key, title: f.summary || i.key, url: browse(i.key), type: f.issuetype?.name || null, status: f.status?.name || null, updatedAt: f.updated || null };
   };
-  // A6.1 D16: Jira answers 404 for a ticket that does not exist and for one this connection may not see; a Data Center may answer 403
+  // Why: A Data Center may answer 403 for a ticket this connection cannot see.
   const notVisible = async (e) => e.status === 404 || (e.status === 403 && (await deployment()) === 'datacenter');
   // D7: the multi-line text fields named "Acceptance Criteria", when no criteria field is given (multi-line: a textarea custom
   // field, as exportOptions' criteriaFields filters them). A site may have several; importTicket reads them all and takes the
@@ -572,8 +572,7 @@ export default function createTaskSource(ctx, deps = {}) {
     updateTicket: exportOp(async ({ key, ticket } = {}) => {
       const k = requireKey(key);
       const { project, labels, ...fields } = ticketFields(ticket);
-      // Many sites refuse issuetype in an edit (Data Center: a type change is a Move; Cloud: often not on the edit screen), so it
-      // is sent only when it changes. The same read finds a ticket that is gone.
+      // Why: Many Jira sites refuse issuetype in an edit, so send it only when it changed.
       let now;
       try { now = await issue(k, ['issuetype']); }
       catch (e) { if (e.status === 404) return { gone: true }; throw e; }
@@ -611,8 +610,7 @@ export default function createTaskSource(ctx, deps = {}) {
         try { prop = await jiraFetch(jira, `/rest/api/2/issue/${enc(i.key)}/properties/${PROPERTY}`); }
         catch (e) { if (e.status !== 404) throw e; }
         if (!prop || prop.value?.marker !== marker) continue;
-        // the fingerprint of the issue itself, as createTicket and ticketState read it: a search may answer the description
-        // otherwise (Cloud), and a mismatch would show a false "edited in Jira" on the next Update
+        // Why: Cloud's search may answer another form of the description, which would show a false edit warning.
         const back = await readBack(i.key);
         return { key: i.key, url: browse(i.key), fingerprint: back.fingerprint, lastLine: lastLine(back.text ?? i.fields?.description),
           marker: prop.value.marker,
@@ -647,7 +645,7 @@ export default function createTaskSource(ctx, deps = {}) {
       }
       let raw = Array.isArray(f.comment?.comments) ? f.comment.comments : [];
       const total = Number.isFinite(Number(f.comment?.total)) ? Number(f.comment.total) : raw.length;
-      // only a comment Jira rendered: one without (null or absent) falls back to its wiki text below
+      // Why: A comment Jira left unrendered must fall back to its raw text, or its body imports empty.
       const rendered = new Map((r.comment?.comments || []).filter((c) => c && c.body).map((c) => [String(c.id), c.body]));
       if (total > raw.length) {
         const page = await jiraFetch(jira, `/rest/api/2/issue/${enc(k)}/comment?orderBy=-created&maxResults=${IMPORT_COMMENTS}&expand=renderedBody`);

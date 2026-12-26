@@ -58,6 +58,7 @@ async function waitFor(pred, timeoutMs = 20000) {
 before(async () => {
   homeDir = tmpDir('worca-cc-apiact-home-');
   process.env.WORCA_HOME = homeDir;
+  // Why: With WORCA_HOME alone, these tests would read the developer's real settings.json.
   process.env.HOME = homeDir;               // settingsFile() lives under HOME: defaults, never the developer's
   process.env.USERPROFILE = homeDir;
   _resetForTests();
@@ -418,8 +419,7 @@ test('a stack step on a member the run did not change checks it out itself, so t
   assert.equal((await post(`/api/runs/${factsRun.id}/checkout?${scope}`, { members: [cold] })).status, 409);
 
   assert.equal((await post(`/api/runs/${factsRun.id}/stacks/cold/start?${scope}`, {})).status, 200);
-  // The stack can read `running` a moment before the member's checkout record lands: wait for both, but stop at once
-  // on an error so a real failure shows its message below.
+  // Why: The stack can read running before the checkout record lands: wait for both, or this test flakes.
   const model = await waitFor(async () => {
     const m = await getJson(`/api/runs/${factsRun.id}/actions?${scope}`);
     const s = m.stackStates.find((x) => x.stackId === 'cold');

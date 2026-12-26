@@ -7,7 +7,7 @@
 // Pure and browser-safe: its one import is the shared constants table.
 import { KEYED_KINDS } from './constants.mjs';
 
-/** The config keys that ARE topology, per kind (mirrors validate.mjs KNOWN_CONFIG minus the tunables). */
+// Why: A config key missing here lets Auto reuse a saved workflow that runs differently.
 const TOPOLOGY_CONFIG = Object.freeze({
   task: ['planStoreSeed'], agent: ['awaitAll'], script: ['awaitAll', 'ports', 'params'],
   and: ['arity'], or: ['arity'], combine: ['arity'], end: [],

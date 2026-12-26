@@ -150,7 +150,7 @@ async function runDownloadJob(e) {
 const runJob = (e) => (e.kind === 'ask' ? runAsk(e) : e.kind === 'download' ? runDownloadJob(e) : runRead(e));
 function pump() {
   for (;;) {
-    // the first job in order whose file is not busy and whose lane has room: a waiting download never holds a read back
+    // Why: A second job on a busy file would end its entry in `running`, and a round would not wait for the read.
     const i = queue.findIndex((e) => !running.has(e.id) && runningIn(laneOf(e.kind)) < LANE_LIMIT[laneOf(e.kind)]);
     if (i < 0) return;
     const [e] = queue.splice(i, 1);
@@ -493,6 +493,7 @@ export function removeAttachment(owner, id, { by = null } = {}, deps = {}) {
     deleteAttachmentRow(row.id);
     if (owner.type === 'feature') appendTurn(owner.id, { kind: 'file', payload: { action: 'removed', id: row.id, name: row.name } }, { by });
   });
+  // Why: The body goes after the row commits: a failed delete must not leave a file without its body.
   removeBody(row);
   if (release(ownerKey(owner)) && owner.type === 'feature') maybeFollowUpFiles(owner.id, d);   // D8, as settle
   notifyOwner(owner, d);
@@ -592,9 +593,7 @@ export function askAttachment(owner, id, question, { by = null } = {}, deps = {}
   return row;
 }
 
-/** The new body into place after its row committed: a rename, else once more as a copy (Windows refuses a rename onto a
- *  file another reader holds open for a moment); else the file is failed, so the page offers Replace again. The temp
- *  file goes on every path. */
+// Why: Windows refuses a rename onto a file another reader holds open, so a copy is the second try.
 function storeBody(temp, target, id, d) {
   try { d.renameBody(temp, target); return true; } catch { /* once more as a copy */ }
   try {
@@ -646,6 +645,7 @@ export function replaceAttachment(owner, id, upload, { keepSummary = false, by =
   if (stored) {
     // The thread's "replaced" line only for a version that is in place; the replace stands even if the line cannot be written.
     if (owner.type === 'feature') {
+      // Why: If this threw, the new version would stay `reading` with no read queued.
       try { appendTurn(owner.id, { kind: 'file', payload: { action: 'replaced', id: row.id, name: next.name, before: row.name } }, { by }); } catch (x) {
         console.error(`requirements: could not record the replace of file ${row.id}:`, errText(x));
       }

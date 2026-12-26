@@ -98,6 +98,7 @@ export function codexEndpointSpawn(id) {
   const headers = Object.entries(us.headers || {});
   if (headers.length) {
     headers.forEach(([, v], i) => { env[`${HEADER_ENV_PREFIX}${i}`] = v; });
+    // Why: Plain http_headers would put the values on argv, which every local user can read.
     args.push('-c', `${at}.env_http_headers={${headers.map(([k], i) => `${tomlStr(k)}=${tomlStr(`${HEADER_ENV_PREFIX}${i}`)}`).join(',')}}`);
   }
   return { model: us.model, args, env, secrets: Object.values(env), baseUrl: us.baseUrl, apiKey: us.apiKey || '', headers: Object.fromEntries(headers) };

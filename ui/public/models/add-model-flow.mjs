@@ -172,13 +172,14 @@ export function createAddModelFlow({ host: el, deps }) {
     const kept = dlg.form?.mode === 'add' ? dlg.form.formEl : null;
     if (kept) {
       showModelForm(kept, { mode: 'add', from });
-      // Step 1 shows harness tiles for a sign-in only: a provider or a custom endpoint runs on Claude Code, as a new form does.
+      // Why: A provider hides the harness field: a kept Codex form would save the model for Codex unseen.
       const harness = where === 'signin' ? engine || 'claude' : 'claude';
       if ((kept.dataset.engine || 'claude') !== harness) setModelEngine(kept, harness);
       setFormWhere(kept, where);
       const sel = where === 'provider' && provider ? kept.querySelector('.mv-conn-provider') : null;
       if (sel && sel.value !== provider) {
         sel.value = provider;
+        // Why: Setting value fires no change: the old provider's address would stay and get the new provider's key.
         sel.dispatchEvent(new window.Event('change', { bubbles: true }));   // onModelsConnChange: OpenRouter's address, Copilot's pricing
       }
       paintEditorSave(kept);

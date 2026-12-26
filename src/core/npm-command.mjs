@@ -31,6 +31,7 @@ export function npmCommand(npmArgs, { platform = process.platform, env = process
   const candidates = [...(isNpmCli(fromEnv) ? [fromEnv] : []), win32.join(win32.dirname(execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js')];
   const cli = candidates.find((p) => exists(p));
   if (cli) return { file: execPath, args: [cli, ...npmArgs], shell: false };
+  // Why: Windows runs npm.cmd only through a shell, and a shell gets an args array joined unquoted.
   return { file: ['npm', ...npmArgs.map(cmdQuote)].join(' '), args: null, shell: true };
 }
 

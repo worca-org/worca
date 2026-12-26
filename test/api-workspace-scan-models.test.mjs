@@ -53,7 +53,7 @@ before(async () => {
 after(async () => {
   if (srv) await new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); });
   for (const k of Object.keys(prevEnv)) { if (prevEnv[k] === undefined) delete process.env[k]; else process.env[k] = prevEnv[k]; }
-  // The last scan run may still be tearing its checkouts down (ENOTEMPTY flake): retry.
+  // Why: The last scan may still be removing its checkouts: without these retries this rm flakes.
   const RM = { recursive: true, force: true, maxRetries: 10, retryDelay: 100 };
   await rm(sandboxHome, RM);
   await Promise.all(created.map((d) => rm(d, RM)));

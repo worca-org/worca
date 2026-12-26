@@ -14,7 +14,7 @@ const TAG_RE = /\[(\/?)worca\s+(context|event)\]/gi;
 export const plainTags = (s) => String(s).replace(TAG_RE, (_, slash, word) => `(${slash}worca ${word.toLowerCase()})`);
 /** Text that goes between the double quotes of an event line. */
 export const quotable = (s) => plainTags(String(s).replace(/"/g, "'"));
-/** clip, then quotable: a tag split over two lines is one again once the break is a blank. */
+// Why: Cut first: a tag split by a control character is whole only once clip made that character a blank.
 export const eventText = (s, n) => quotable(clip(s, n));
 
 const CODE_MAX = 40;

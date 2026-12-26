@@ -1363,9 +1363,7 @@ test('commitOf / isAncestor / defaultBranchRef take an additive timeout (the bri
   assert.deepEqual(await defaultBranchRef(dir, { timeout: 10_000 }), { branch: 'main', ref: 'refs/heads/main' });
 });
 
-// A slow git (a PATH shim that waits 3 s, then runs the real one) proves the budget is used: with 200 ms the calls give
-// up long before git answers, where git()'s 30 s default would wait and return the commit. Racing a real git against
-// a 1 ms budget flaked on fast CI runners. POSIX only: on Windows spawn('git') finds git.exe, not a script shim.
+// Why: Not a 1 ms limit on the real git: a fast machine can answer in time, and this test flakes.
 test('commitOf / isAncestor / defaultBranchRef give up when git is slower than the timeout', { skip: process.platform === 'win32' }, async () => {
   const { dir, g } = _dbrRepo('main');
   const head = g('rev-parse', 'HEAD');

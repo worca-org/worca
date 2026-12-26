@@ -24,7 +24,7 @@ const run = (cmd, args, { timeoutMs = 5000 } = {}) => new Promise((resolve) => {
   execFile(cmd, args, { timeout: timeoutMs, windowsHide: true, maxBuffer: 256 * 1024 }, (err, stdout) => resolve(err ? null : String(stdout)));
 });
 
-/** One direct (no proxy) Agent: the server's global dispatcher may itself route through the local proxy. */
+// Why: Global fetch can go through Worca's own proxy, where an intranet PAC address may not load.
 let directAgent;
 function directFetch(url, opts = {}) {
   const undici = loadUndici();
@@ -52,7 +52,7 @@ export async function fetchPac(url, { fetchImpl = directFetch, readImpl = readFi
   return text;
 }
 
-/** A PAC address as it may be shown: any user:password@ dropped (an intranet PAC URL can carry a login). */
+// Why: A PAC address can carry a login, also one that is no valid URL: shown as it is, it gives the login away.
 export function safePacUrl(raw) {
   try { const u = new URL(raw); u.username = ''; u.password = ''; return u.href; } catch { return String(raw || '').replace(/\/\/[^@/]*@/, '//'); }
 }
@@ -200,8 +200,7 @@ const STANDARD_VARS = ['https_proxy', 'HTTPS_PROXY', 'http_proxy', 'HTTP_PROXY']
 
 /** The proxy variables as an answer: HTTPS first, like Worca itself reads them (upstream-proxy.mjs). */
 function fromEnv(env, names = {}) {
-  // A name KDE gives (type 4) is read from Worca's own environment too: the pre-swap snapshot holds only the
-  // standard variables, and Worca's local proxy only ever takes those.
+  // Why: process.env's standard names can hold Worca's own proxy (a loop); a name KDE gives is only there.
   const value = (k) => env[k] ?? (STANDARD_VARS.includes(k) ? undefined : process.env[k]);
   const pick = (...ks) => ks.map((k) => [k, value(k)]).find(([, v]) => v);
   const [name, raw] = pick(...[names.https, names.http].filter(Boolean), ...STANDARD_VARS) || [];
@@ -295,6 +294,7 @@ export async function detectSystemProxy({ platform = process.platform, runImpl =
     if (platform === 'win32') return await detectWindows(deps);
     return await detectLinux(deps);
   } catch {
+    // Why: An error text can quote a proxy or PAC address with its login: never put it in the answer.
     return { found: false, source: 'error', line: "Couldn't read this machine's proxy settings." };   // never echo err: a URL may carry a login
   }
 }

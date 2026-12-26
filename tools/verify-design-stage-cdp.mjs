@@ -1,22 +1,5 @@
 #!/usr/bin/env node
-// tools/verify-design-stage-cdp.mjs — proves in a real browser that the Design stage follows a build: its camera, cursors, HUD
-// and frames stay where they belong through whole rounds, change rounds, scrolls, zooms and docs that leave the preview.
-// jsdom has none of what is read here: layout, CSS transitions, `light-dark()`, animations, the opaque frame, real wheels and
-// real timing.
-//
-// 1. Three web designs are seeded, each with a `work/` written here: `stage` (12 sections, each `height:800px`: px, never
-//    `vh`), `change` (a gallery of unsized images above the sections a change round edits) and `leave` (one section whose
-//    script navigates its run doc away: while the doc parses, then from a DOMContentLoaded handler, after its bridge said
-//    `ready`).
-// 2. The server is `node ui/server.mjs`, a child on a free port with WORCA_FLAGS=design and WORCA_MOCK=1. It runs no agents.
-// 3. The page is the real shell at http://localhost:<port>/#design/<id>. A test driver pushes scripted build frames through
-//    `window.__design.pushFrame`, as the app's socket would: no product path records or replays a build, and the frames name
-//    build ids the server does not hold, so a `subscribe` gets no snapshot. The preview frame, its bridge, its `ready`,
-//    `rects` and `applied` are all real.
-//
-// Run: npm run verify:design-stage [-- --browser chromium|firefox|webkit]
-//   --browser NAME  chromium (default) is the system Chrome (CHROME_BIN, else the first one found); firefox and webkit are
-//                   playwright-core's own builds. Playwright drives the browser over a pipe, so there is no CDP port.
+// Usage: npm run verify:design-stage [-- --browser chromium|firefox|webkit]
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -78,7 +61,7 @@ const r1 = (v) => (Number.isFinite(v) ? Math.round(v * 10) / 10 : v);
 const r3 = (v) => (Number.isFinite(v) ? Math.round(v * 1000) / 1000 : v);
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[s.length >> 1] : NaN; };
 
-// Playwright's own signal handlers would exit before the proof has ended what it started.
+// Why: On a signal Playwright's handlers can exit before the proof has ended its server and temp home.
 const NO_SIGNAL_HANDLERS = { handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false };
 function launchOptions(name, env) {
   if (name !== 'chromium') return { headless: true, env, ...NO_SIGNAL_HANDLERS };
@@ -240,6 +223,7 @@ writeWork(leaveWork, {
   files: { 'sections/l0/script.js': "location.href = 'elsewhere.html';" },
 });
 
+// Why: Never the inherited PORT: the POSTs below would change settings in the person's own Worca.
 const port = await freePort();   // never the inherited PORT (the host app's 4317)
 const childEnv = { ...process.env, WORCA_FLAGS: 'design', WORCA_MOCK: '1', PORT: String(port) };
 for (const k of ['FORCE_COLOR', 'WORCA_HOST_PID', 'WORCA_HOST', 'WORCA_AGENT_USER', 'WORCA_AGENT_HOME', 'WORCA_ALLOWED_HOSTS']) delete childEnv[k];
@@ -721,7 +705,7 @@ const scrollRows = [];
 const scrollRun = async (s) => {
   const f = await curFrame();
   if (NAME === 'webkit') {
-    // WebKit runs a sandboxed frame's animation frames every 50 ms until the person clicks in it.
+    // Why: Until a click in it, WebKit draws a sandboxed frame once per 50 ms: the lag check would fail.
     const p = await framePoint();
     await page.mouse.click(p.x, p.y);
   }
@@ -740,7 +724,7 @@ const scrollRun = async (s) => {
     const box = Array.from(document.querySelectorAll('.overlay-doc.is-marks .dz-box')).find((b) => b.classList.length === 1);
     const frame = document.querySelector('iframe.dz-frame:not(.is-next)');
     const clip = document.querySelector('.overlay-clip');
-    // Read after the frame's paints: a timer from the animation frame runs once the frame is drawn.
+    // Why: In the animation frame itself the stage has not painted yet: the box would read a frame late.
     const tick = (ts) => {
       if (!vs.scroll.on) return;
       setTimeout(() => vs.scroll.samples.push([performance.timeOrigin + ts, box.getBoundingClientRect().top, frame.getBoundingClientRect().top, clip.style.visibility === 'hidden']), 0);

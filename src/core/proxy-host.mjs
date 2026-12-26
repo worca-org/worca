@@ -39,7 +39,7 @@ export function createProxyHost({ egress, apply = () => null, io = {} } = {}) {
   const passed = new Map();
 
   const E = () => egress() || null;
-  /** D13: the proxy variables as they were before the local proxy took HTTP(S)_PROXY, never the local URL. */
+  // Why: The local proxy overwrites HTTPS_PROXY, so the settings must read it as it was before.
   const sourceEnv = () => upstreamEnv(E() && E().sourceEnv ? E().sourceEnv : envOf());
   const live = () => (E() && E().connector ? E().connector.status() : null);
 

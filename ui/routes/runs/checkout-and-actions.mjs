@@ -269,13 +269,14 @@ app.post('/api/runs/:id/stacks/:stackId/start', async (req, res) => {
     }
     return { worktreeDir: rec?.worktreeDir || null, branch: rec?.branch || null, action };
   };
-  // One token per start: Stop (or a newer start) replaces it, and the old loop sees it is cancelled.
+  // Why: A fresh token per start: with a plain flag, Stop then Start would revive the cancelled old loop.
   const token = {};
   ctx.stackTokens.set(key, token);
   const live = () => ctx.stackTokens.get(key) === token;
   const onState = (s) => { if (live()) ctx.stackStates.set(key, s); ctx.emitChanged('actions-changed', `stack-${s.status}`); };
   onState({ stackId: stack.id, runId: row.id, status: 'starting', step: 0, error: null, instances: [] });
   runStack({ runId: row.id, stack, aliases, registry: ctx.actions, resolveStep, onState, isCancelled: () => !live() })
+    // Why: Without the catch a stop that fails inside runStack ends the server.
     .catch(() => {});   // not awaited
   res.json(ctx.stackStates.get(key));
 });
@@ -285,6 +286,7 @@ app.post('/api/runs/:id/stacks/:stackId/stop', async (req, res) => {
   const row = ctx.runRowForScope(req, res); if (!row) return;
   const key = `${row.id}:${req.params.stackId}`;
   const cur = ctx.stackStates.get(key);
+  // Why: Before stopStack: a start still in progress would launch its next service after the Stop.
   ctx.stackTokens.delete(key);                                 // a still-starting runStack sees this before its next step
   await stopStack(ctx.actions, cur);
   ctx.stackStates.delete(key);
@@ -559,8 +561,7 @@ app.post('/api/runs/:id/resolve-pipeline', async (req, res) => {
       return res.status(409).json({ error: `\`${m.br.feature}\` is checked out${holders?.[0] ? ` in ${holderText(holders[0])}` : ''}. ${gone ? 'The' : 'Discard that checkout first: the'} new run needs its own worktree.`,
         code: 'BRANCH_CHECKED_OUT', ...(holders?.[0] ? { holder: holders[0] } : {}) });
     }
-    // The parent's MCP opt-outs, night mode and attached files (run-inherit.mjs; the body's fields below win): a resolve
-    // keeps to the design the parent was given. Read before the last state check, which no await may follow.
+    // Why: Before the last PR check: a merge recorded during a later await would be missed.
     const parentInputs = await inheritFromRun({}, row.id);
     // The PR refresh records a merge without the run lock: read the state again after the awaits, before the start.
     try { assertPrNotFinal(row, m); } catch (e) { await parentInputs.drop(); throw e; }
@@ -577,6 +578,7 @@ app.post('/api/runs/:id/resolve-pipeline', async (req, res) => {
       sourceBranch: m.br.source,
       featureBranch: m.br.feature,
       syncBeforeStart: false,
+      // Why: A sandbox cannot bring a merge commit back, so the saved default environment must not apply.
       execEnv: 'local',   // the agent merges the base: a sandbox cannot bring a merge back (docs/e2b.md)
       ...(row.guardrails_id ? { guardrailsId: row.guardrails_id } : {}),
       engine: runEngineOfRow(row),
@@ -586,7 +588,7 @@ app.post('/api/runs/:id/resolve-pipeline', async (req, res) => {
       ...(parentTags.length ? { tags: parentTags } : {}),   // #718: the resolve run is the parent's work
       ...(parentLabels.length ? { labels: parentLabels } : {}),   // s2: and its labels, as a Watch PR fix run's
     };
-    // Mark BEFORE the start: the run's own post-run step settles this mark, so it must exist before the run can end.
+    // Why: Marked before the start: the new run's own end settles this mark, and it can come first.
     const mark = resolveMark('pipeline', rec, { by });
     updateBranchRecords(row.id, [m.projectKey], (br) => { br.baseResolve = mark; });
     // The fix run is the next round of the run it resolves (of round 1 when that run is itself a round), so the Runs
@@ -625,6 +627,7 @@ app.post('/api/runs/:id/resolve-terminal', async (req, res) => {
     if (refuseTestTryRow(res, row)) return;
     assertFinishedRow(row, { isLive: ctx.isLiveRun, isFinishing: ctx.isFinishingRun });
     const m = pickBaseMember(row, bodyMember(req));
+    // Why: Without this, useExisting would link the folder in which a live resolve run is working.
     assertNotResolving(m, resolveRunActive);     // else useExisting would link the resolve run's live worktree
     assertPrNotFinal(row, m);
     assertNoPrFix(row, m);
@@ -651,6 +654,7 @@ app.post('/api/runs/:id/resolve-terminal', async (req, res) => {
       member: tm.projectKey, projectKey: tm.projectKey, branch: tm.branch, workspace: t.workspace, runLive: false, by,
       cols: req.body?.cols, rows: req.body?.rows, actionSnaps: ctx.activeActionSnaps(row.id) });
     // The conflict list on screen: a fixed command, typed once the shell reaches its prompt (Ask's runCommand seam).
+    // Why: A shell without command marks rejects here; an unhandled rejection would end the server.
     ctx.terminals.runCommand(session.id, 'git status', { by, source: 'worca', cwd: tm.cwd }).catch(() => { /* a shell without block marks */ });
     appendAuditById(row.id, `Started merging \`${c.baseRef}\` into \`${m.br.feature}\` in a terminal${byActor(by)} (${merge.files.length} conflicting file(s)).`, { actor: by });
     ctx.emitChanged('pipelines-changed', 'updated');

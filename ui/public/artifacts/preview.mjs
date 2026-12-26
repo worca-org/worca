@@ -19,6 +19,7 @@ export async function highlightPre(pre, text, lang, loader) {
   try {
     const bound = await loader.forLanguage(lang);
     if (!bound || typeof bound.highlight !== 'function') return false;
+    // Why: File text is untrusted: rowsFromHtml refuses every tag but the highlighter's own class spans.
     rows = rowsFromHtml(bound.highlight(src, lang));
   } catch { return false; }
   if (!rows || rows.length !== lines.length) return false;

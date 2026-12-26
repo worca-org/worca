@@ -50,9 +50,7 @@ export function copilotWireModel(id) {
 export const MODEL_ENGINES = [...MODEL_ENGINE_NAMES];
 /** The engines a run's agent nodes can run on (engines/index.mjs). */
 export const RUN_ENGINES = [...ENGINE_NAMES];
-/** The engine a run's helper jobs run on. A run on an own-sign-in engine (OWN_SIGNIN_ENGINES: Cursor, Gemini CLI, Goose,
- *  OpenCode, Qwen Code) hands them to Claude: they read untrusted text, and those engines' shells cannot be switched off (no verified read-only mode). Copilot runs its own on its default model (no helper slots). The memory defrag and
- *  the workspace scan are agent nodes of the run, not helper jobs. */
+// Why: Helpers read untrusted text: on an engine whose shell cannot be switched off, that text could run commands.
 export function helperEngineFor(engine) { return RUN_ENGINES.includes(engine) && ENGINES[engine].helpers ? engine : 'claude'; }
 /** Engines whose models connect through the engine's own sign-in (engine-switch.mjs ENGINES `signin`): a catalog entry
  *  takes no routing env and no upstream, and worca ships none of theirs (cursor-agent's login; gemini's and qwen's own
@@ -169,18 +167,7 @@ export function withProviderModesOff(env) {
   return out;
 }
 
-// What aborts a quiet API response in Claude Code (CLI 2.1.281) as "Request timed
-// out." and retries it FROM SCRATCH: Bun's own fetch timeout (~5 min without a
-// byte), which the CLI lifts only where its stream watchdog runs or when
-// API_FORCE_IDLE_TIMEOUT is falsy — probed against a held request: cut at 360s
-// with every other knob at 30 min, held past 420s with it '0'; the watchdog
-// itself (300s to first byte off first party, +1s per 32 KB of request); and
-// API_TIMEOUT_MS (default 600s), which caps the watchdog and is the only bound
-// left once Bun's timeout is lifted. A gateway that buffers the stream (Vertex
-// behind a corporate gateway, 2026-09-28) sends nothing until a long xhigh
-// turn is done, so every retry died at the same wall. 30 min is the CLI's
-// clamp ceiling for the watchdogs; API_TIMEOUT_MS matches it so it never
-// undercuts them.
+// Why: Some gateways send nothing for minutes: a lower limit cuts the answer, and each retry starts over.
 export const STREAM_TIMEOUT_MS = '1800000';
 export const STREAM_TIMEOUT_ENV = Object.freeze({
   API_FORCE_IDLE_TIMEOUT: '0',
@@ -214,19 +201,7 @@ export function withStreamTimeouts(env) {
   return out;
 }
 
-// Env keys a model entry may NOT set (§4.4): process fundamentals and worca's
-// own runtime knobs, any of which injection could otherwise subvert (mock
-// mode, the claude binary path, the effort flag name). Everything else —
-// including all other ANTHROPIC_* / CLAUDE_* — is allowed: routing them is the
-// point. CLAUDE_CODE_SUBPROCESS_ENV_SCRUB is the CLI-2.1.220 permission-mode
-// landmine documented at claude-runner.mjs#buildSpawnEnv.
-// CLAUDE_CODE_SUBAGENT_MODEL is reserved too: the per-node `subagentModel`
-// prompt policy is the only sanctioned wire for a child's model, and a catalog
-// entry silently flooring every fan-out child would contradict the per-node
-// control the UI shows. CLAUDE_CODE_FORK_SUBAGENT is worca's own: the Claude adapter sets it to 0 on
-// every spawn (engines/claude.mjs CLAUDE_SPAWN_ENV), and an entry that turned forks back on would
-// bypass the pinned investigator and that same per-node policy. CLAUDE_CODE_SIMPLE and CLAUDE_CODE_SAFE_MODE switch
-// every settings hook off, the fail-closed read and write guards included (engines/claude.mjs HOOKS_OFF_ENV_KEYS).
+// Why: A model entry that may set one of these can switch off the guard hooks or change the permission mode.
 export const RESERVED_MODEL_ENV_KEYS = [
   'PATH', 'HOME', 'TMPDIR', 'SHELL', 'USER', 'LOGNAME', 'TERM',
   'NODE_OPTIONS', 'NODE_EXTRA_CA_CERTS',
@@ -519,6 +494,7 @@ export const TRANSLATED_APIS = Object.freeze(['openai-chat', 'openai-responses']
 /** Whether `api` is translated by the bridge (no server tools, no thinking passthrough). */
 export function isTranslatedApi(api) { return TRANSLATED_APIS.includes(api); }
 /** Env keys the bridge owns; rejected in an `env` map beside `upstream`. */
+// Why: With ANTHROPIC_API_KEY set the CLI prefers that key over the bridge's token.
 export const BRIDGE_ROUTING_KEYS = Object.freeze([
   'ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_MODEL',
 ]);

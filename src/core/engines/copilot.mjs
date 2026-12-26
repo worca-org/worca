@@ -103,7 +103,7 @@ export const COPILOT_INVESTIGATOR_AGENT = 'worca-investigator';
 const DEFAULT_INVESTIGATOR_PROMPT = 'You are a read-only investigator dispatched by a worca pipeline agent. Investigate exactly what you were asked, in the directories you were given. Never edit, write, commit, branch or spawn sub-agents. Report concrete findings with file paths, then stop.';
 const DEFAULT_NODE_PROMPT = 'You are an agent of a worca pipeline. Follow the task you are given.';
 
-/** A tool list naming nothing that exists: `--available-tools` with it leaves the model no tools. */
+// Why: Copilot reads an empty --available-tools as no limit: the model would get every tool.
 export const COPILOT_NO_TOOLS = 'worca_no_tools';
 
 // ── permission rules ─────────────────────────────────────────────────────────
@@ -119,6 +119,7 @@ function shellRule(rule) {
   const body = m[1].trim().replace(/(?::\*| \*)$/, '').trim();
   if (!body || /[*?"'`$\\()|;&<>]/.test(body)) return null;
   const words = body.split(/\s+/);
+  // Why: Copilot never matches a flag: a rule with one would be reported as held and block nothing.
   if (words.some((w) => w.startsWith('-'))) return null;
   return words.length === 1 ? `shell(${words[0]}:*)` : `shell(${words.join(' ')})`;
 }
@@ -319,6 +320,7 @@ export function copilotInvestigatorAgent({ agents, subagentSystemPrompt } = {}) 
 export function buildCopilotArgs({ sessionId, resume = false, model, effort, agent, addDirs, mcpConfigFile, disableMcp, availableTools, excludedTools, deny, usageFile, readOnly = false, ask = false, allowMcp } = {}) {
   const allow = [...new Set([...(readOnly ? [] : ['shell', 'write']), ...(Array.isArray(allowMcp) ? allowMcp : [])])];
   const args = ['--output-format', 'json', ...allow.map((t) => `--allow-tool=${t}`), ...(readOnly ? [] : ['--allow-all-urls']),
+    // Why: Without --disable-builtin-mcps its GitHub server would act with the person's GitHub sign-in.
     '--no-ask-user', '--no-auto-update', '--no-color', '--disable-builtin-mcps'];
   if (readOnly) args.push('--disallow-temp-dir');
   if (ask) args.push('--no-custom-instructions');
@@ -661,14 +663,14 @@ export async function runCopilotProcess({
         const from = composeSpawnEnv({ ...envOpts, runEnv: cleanRunEnv(runSpawnEnv) }).env;
         for (const n of mcpEnvRefNames(mcpServers)) if (typeof from[n] === 'string') refEnv[n] = from[n];
       }
-      // An Ask chat hands its spawn env to its MCP servers the way a Claude chat does (the agent-mode command token,
-      // ask/spawn.mjs): a local server inherits copilot's env, and the chat has no shell to read it there.
+      // Why: A pipeline agent's shell would read every registry secret if its spawn env came here too.
       const askEnv = ask ? cleanRunEnv(runSpawnEnv) : null;
       const runEnv = { ...refEnv, ...(askEnv ?? {}) };
       // A workflow test's try brings its outward guard (stand-ins first on PATH, git with no sign-in).
       const { env } = composeSpawnEnv({ ...envOpts, ...(Object.keys(runEnv).length ? { runEnv } : {}), ...(tryGuard ? { tryGuard } : {}) });
       // The run env stays out of this child's env (its shell would read the registry secrets), but the run's scratch
       // folders and the git ceiling of a run without a project are no secret and must reach the agent.
+      // Why: Without this the agent's git could find a repository above a run that has no project.
       carryRunScratch(env, runSpawnEnv);
       env.COPILOT_AUTO_UPDATE = 'false';
       // Either would widen the allow list buildCopilotArgs sets (see the notes at the top).
@@ -729,16 +731,13 @@ export async function runCopilotProcess({
         asAgent: remote ? false : asAgent, stagedDir: remote ? scratch : (asAgent ? { dir: scratch, writable: true } : null),
         ...(route ? { wrapEvents: (on) => remote.meteredEvents(route.id, on) } : {}),
         attempt: () => {
-          // Pause/Resume: the session is named before copilot starts, so a step paused at any point resumes it. (The init
-          // line, with the model copilot runs, follows from the stream.)
+          // Why: Emitted later, a step paused before copilot's first line could not resume its session.
           emit({ type: 'session', sessionId });
           return { args, normalizer: createCopilotNormalizer({ model: model || null, sessionId }) };
         },
       };
     },
-    // An Ask chat's only tools are worca's own server: when copilot reports that it failed to start, the turn stops before
-    // the model answers without them (it would make up an answer, or blame the engine). errorClass null: never retried (the
-    // next spawn starts the same server), and copilot's reason (e.g. "connection closed") is not read as a network failure.
+    // Why: Without errorClass null, a reason such as "connection closed" would be retried as a network fault.
     onLine: ({ normalizer }) => {
       const why = ask ? normalizer.mcpFailure(ASK_MCP_SERVER) : null;
       return why ? Object.assign(new Error(`${bin}: worca's tools did not start on Copilot, so this chat cannot answer: ${why}`), { errorClass: null }) : null;

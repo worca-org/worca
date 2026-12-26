@@ -134,7 +134,7 @@ test('a builder question: waiting, others finish, answer resumes that session', 
   assert.equal(framesOf(before, 'design-agent').filter((f) => f.agentId === q.agentId).at(-1).status, 'waiting', 'the agent frame goes out before the question');
   assert.equal(framesOf(before, 'design-build').at(-1).waiting, 1, 'entering waiting flushes design-build at once');
   await waitUntil(() => ['hero', 'pricing'].every((id) => frames.some((f) => f.type === 'design-section' && f.sectionId === id && f.status === 'done')));
-  // design-build is held to 2 Hz, so .at(-1) mid-round can still be the planning frame: wait for the fact.
+  // Why: design-build frames come twice a second at most: the last one may still be the planning frame.
   await waitForFrame(frames, (f) => f.type === 'design-build' && f.status === 'building' && f.waiting === 1, 2000);
   assert.equal(build.runningCount, 0, 'it waits, with no process running');
   assert.equal(build.waitingCount, 1);

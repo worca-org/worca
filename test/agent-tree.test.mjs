@@ -53,8 +53,7 @@ test('treeBusy: a working tree is busy, an idle one or an empty one is not, an a
   const seq = (...samples) => { let i = 0; return async () => samples[Math.min(i++, samples.length - 1)]; };
   const idle = [[10, 1, 10, 9, 'claude'], [11, 10, 10, 1, 'bash']];
   const working = [[10, 1, 10, 9, 'claude'], [11, 10, 10, 4, 'bash'], [12, 11, 10, 2, 'node']];
-  // The probe's timer is unref'd (it never holds a CLI open); in a run the agent's child keeps the loop alive, here
-  // this interval does, or node:test can see an empty loop while a probe is still pending.
+  // Why: On Linux Node may end the test while a probe is pending: the probe's timer is unref'd.
   const alive = setInterval(() => {}, 1000);
   try {
     assert.equal(await treeBusy(10, { probeMs: 1, rows: seq(idle, working) }), process.platform !== 'win32');

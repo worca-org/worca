@@ -286,6 +286,7 @@ test('state file: an instance with its status, ports and log tail; a dead server
     const [action] = normalizeProjectActions({ actions: [{ id: 'hello', kind: 'task', cmd: 'echo hello-from-action' }] }).actions;
     const snap = await reg.start({ runId: 'r1', member: 'm1', worktreeDir: dir, branch: 'feat', action });
     await reg.waitFor(snap.instanceId, (s) => s.status === 'exited');
+    // Why: The exit is reported before the file is written, so a single read here would flake.
     const st = await waitFor(() => {   // the registry reports the exit just before it writes the file
       const now = readActionsState(stateFile);
       return now.instances.some((s) => s.instanceId === snap.instanceId && s.status === 'exited') && now;

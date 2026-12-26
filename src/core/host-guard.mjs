@@ -36,10 +36,7 @@ export function hostGuardEnabled() {
  *  Runs THIS file with the server's own node; JSON.stringify double-quotes
  *  both paths for the shell. */
 export function hostGuardHookEntry() {
-  // Forward slashes on purpose: JSON.stringify would double every Windows
-  // backslash and the hook shell's unescaping is unverified there, while
-  // CreateProcess and Git Bash both accept forward-slash paths. POSIX node
-  // paths never contain backslashes, so the replace is a no-op off Windows.
+  // Why: On Windows a path with doubled backslashes may not start the hook, and then no kill is blocked.
   const q = (s) => JSON.stringify(String(s).replaceAll('\\', '/'));
   return {
     matcher: 'Bash',

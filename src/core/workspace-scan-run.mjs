@@ -170,8 +170,7 @@ export function resolveScanModels({ engine = 'claude', explicit, stored = null, 
 export async function createWorkspaceWithHomes({ name, projectPaths, description = '', metricsProject = null, policyProject = null, scanModels = null } = {}) {
   checkNewWorkspace({ name, projectPaths });   // createWorkspace re-checks inside its tx
   const explicit = typeof metricsProject === 'string' && metricsProject ? metricsProject : null;
-  // P5: a Folder member has no origin to record on — the home scans read git members only (no git in a Folder's folder).
-  // P6 (S75): and the members whose team repository is known over HTTPS (without git every member is a Folder).
+  // Why: In a Folder member, git answers for the repository around it: that one would become the home.
   const gitPaths = (Array.isArray(projectPaths) ? projectPaths : []).filter((p) => memberHasTeamRepo(p));
   const metrics = explicit ?? await autoMetricsHome(gitPaths);
   let policy = typeof policyProject === 'string' && policyProject ? policyProject : null;
@@ -232,6 +231,7 @@ export async function adoptGraphFile(map, { pipelineDir, storeDir, renameFile = 
       copied = true;
     } catch { /* missing, unreadable or not writable: no graph */ }
   }
+  // Why: A recursive remove would delete a folder at this name with everything in it.
   if (!copied) await rm(dest, { force: true }).catch(() => {});   // not recursive: a folder there is never ours to remove
   return graph ? { ...map, graph: { ...graph, file: copied ? dest : null } } : map;
 }

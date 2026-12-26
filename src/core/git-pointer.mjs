@@ -11,6 +11,7 @@ import { readRegularText, readRegularTextSync } from './regular-file.mjs';
 
 /** `text` without its last line ends: all git takes off a pointer or a `commondir` (a space at the end is the name's own). */
 function withoutLineEnd(text) {
+  // Why: An agent can fill `.git` with line ends: a regex for them would hold the server for minutes.
   let end = text.length;
   while (end && (text[end - 1] === '\n' || text[end - 1] === '\r')) end--;
   return text.slice(0, end);
@@ -40,13 +41,14 @@ export async function worktreeEntryOf(folder) {
     if (!pointer) return null;
     const entry = realFrom(folder.path, pointer);
     const back = withoutLineEnd(await readRegularText(`${entry}/gitdir`, small));
+    // Why: An agent can name another worktree's git folder in `.git`: only the link back proves it is its own.
     return realFrom(entry, back) === realFrom(folder.path, '.git') ? entry : null;
   } catch { return null; }
 }
 
 const commonOf = (gitDir) => (existsSync(`${gitDir}/commondir`)
   ? realFrom(gitDir, withoutLineEnd(readRegularTextSync(`${gitDir}/commondir`, { follow: true }))) : gitDir);
-/** git's own test for a git folder (a `.git` folder that fails it is passed over for the repository above it). */
+// Why: Git passes over a .git folder that fails this and takes the repository above it.
 function isGitDir(dir) {
   try {
     if (!/^(?:ref:\s*refs\/|[0-9a-f]{40})/.test(readRegularTextSync(`${dir}/HEAD`, { follow: true }))) return false;
@@ -76,9 +78,7 @@ const OWN_READS = ['HEAD', 'commondir', 'index', 'config.worktree'];
 const SHARED_READS = ['config', 'packed-refs', 'shallow', 'info/exclude', 'objects/info/alternates'];
 /** The null device reads as an empty file: a person can link one of git's files to it. */
 export const isNull = (st) => { try { return st.isCharacterDevice() && st.rdev === statSync('/dev/null').rdev; } catch { return false; } };
-/** The first file git would open for `cwd` that could hold it until it is ended, and the server with it where it waits for
- *  git: a pipe an agent put there, a socket, a device that never ends. null when there is none. Never throws, and opens
- *  no such file itself. `ownIndex`: the call brings an index of its own (GIT_INDEX_FILE), so the checkout's is not read. */
+// Why: A pipe or an endless device at one of these files would hold git, and the server that waits for it.
 export function blockedGitFile(cwd, { ownIndex = false } = {}) {
   const stops = (path) => { try { const st = statSync(path); return !st.isFile() && !st.isDirectory() && !isNull(st); } catch { return false; } };
   const stopIn = (dir, names) => names.map((n) => join(dir, n)).find(stops) ?? null;

@@ -110,8 +110,7 @@ export function insertProject(input, { gitOn = gitAvailable() } = {}) {
 }
 
 const real = (p) => { try { return realpathSync(p); } catch { return resolve(p); } };
-/** Whether two paths name one folder, however either is spelled. A Mac can have a disk on which `Work` and `work` are two folders:
- *  there letter case is ignored only when neither is there, so that the disk cannot tell. */
+// Why: A Mac disk can hold `Work` and `work` as two folders: ignore case only when neither is there.
 function sameFolder(a, b) {
   const [x, y] = [a, b].map(realOnDisk);
   return x === y || ((process.platform === 'win32' || !(existsSync(x) || existsSync(y))) && samePath(x, y));
@@ -244,6 +243,7 @@ export function getProjectByFolder(dir) {
  */
 export async function addProject(input) {
   await gitState();
+  // Why: Until git is probed it counts as missing, and a linked worktree would get a key of its own.
   insertProject(input);
   return listProjects();
 }
@@ -313,6 +313,7 @@ export function ownsProjectFolder(project) {
     const projectsDir = realOrNullSync(folder);
     const home = realOrNullSync(dirname(folder));
     if (!me || !projectsDir || !home) return false;
+    // Why: Only a direct child is a project Worca made: Remove would delete a folder inside another project.
     if (dirname(me) !== projectsDir) return false;       // a direct child only
     return !isWithin(projectsDir, me) && !isWithin(home, me);   // never the projects folder or the home, nor a folder holding one
   } catch {
@@ -351,9 +352,8 @@ async function unregisterProject(name, { pruneWaitMs }) {
         if (acks && typeof acks === 'object') extra.teamPolicy = { acks }; else delete extra.teamPolicy;
         dirty = true;
       }
-      // Team memory is opt-in per project (team-memory 1a): a project added again starts OFF, like a new one. Also when a
-      // workspace still has the repo as a member — nothing could switch it off then (the project routes and
-      // `worca memory team off` need a registered project), and its workspace runs would keep sharing.
+      // Why: Team memory goes off here for a workspace member too: nothing could switch
+      // it off later, and its notes would go on being shared.
       const mem = extra && typeof extra === 'object' && extra.settings && typeof extra.settings === 'object' ? extra.settings.memory : null;
       if (mem && typeof mem === 'object' && Object.hasOwn(mem, 'team')) {
         delete mem.team;
@@ -380,6 +380,7 @@ async function unregisterProject(name, { pruneWaitMs }) {
     try {
       const { discardTeamState } = await import('./memory-team.mjs');
       const drop = discardTeamState(teamKey, { projectDir: removed?.path ?? null }).catch(() => false);
+      // Why: A push can hold the lock of the team state for minutes: waiting for it would hang the removal.
       await Promise.race([drop, new Promise((r) => setTimeout(r, pruneWaitMs).unref?.())]);
     } catch { /* best-effort: the background tick drops what is left */ }
   }

@@ -20,6 +20,7 @@ export async function main(args = process.argv.slice(2), { log = console.log } =
   const t1 = await ctx.turn('turn 1', { cwd, agentsFile, extraArgs: [...FLAGS, '--allowedTools', 'Agent,Read'],
     prompt: 'Call the Agent tool once with subagent_type "s8" and prompt "Read secret.txt with the Read tool and remember the word in it. '
       + 'Reply only DONE; do not repeat the word." Then reply DONE.' });
+  // Why: Delete it before turn 2: a fresh child could read the word and pass for a continued one.
   if (!ctx.dry) rmSync(secret, { force: true });
   const first = childCall(t1.frames, 's8');
   const agentId = first.result?.meta?.agentId ?? '<agent-id>';

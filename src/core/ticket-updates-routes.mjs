@@ -103,8 +103,7 @@ export function registerTicketUpdatesRoutes(app, { requirePlugin, readManifest, 
     const kind = (err && err.kind) || 'plugin';
     if (kind === 'unimplemented') return res.status(409).json({ error: CANNOT_UPDATE });
     const first = String((err && err.message) || err).split(/\r?\n/)[0];
-    // A connector message can carry a token or a URL with one: redact the line (pattern-based, best effort) and only then cap
-    // it, so a cut can never leave half a token. Never a plugin's whole output.
+    // Why: Redact first, then cut: a cut through a token leaves a half that is no longer recognised.
     console.error(`ticket updates: ${op} via ${ctx.name}/${ctx.source.id} failed (${kind}):`, redactAskText(first).slice(0, 200));
     // The shim's own `plugin "x" is disabled` is not product copy (source-reach's NOT_COPY), so it would read "stopped
     // unexpectedly"; say what is true instead.
@@ -192,7 +191,7 @@ export function registerTicketUpdatesRoutes(app, { requirePlugin, readManifest, 
     let ok;
     try { ok = await capable(ctx); } catch (err) { return failed(res, ctx, 'capabilities', err); }
     if (!ok) return res.status(409).json({ error: CANNOT_UPDATE });
-    // The capability probe awaited: a profile removed meanwhile must not get a record back.
+    // Why: The plugin was asked just above: a profile removed meanwhile must not get its rules back.
     if (ctx.profile && !listProfiles(ctx.name).some((p) => p.id === ctx.profile)) {
       return res.status(400).json({ error: `plugin "${ctx.name}" has no profile "${ctx.profile}". Create it first` });
     }

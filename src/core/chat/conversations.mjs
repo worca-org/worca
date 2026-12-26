@@ -209,6 +209,7 @@ export function pruneChatRows({ now = Date.now() } = {}) {
 
 /** true the FIRST time an event id is seen for this channel; prunes dead rows first. */
 export function markSeen({ plugin, channelId, eventId }, { now = Date.now() } = {}) {
+  // Why: Messages without an id would all count as repeats of the first one and be lost.
   if (typeof eventId !== 'string' || !eventId) return true;   // no id = cannot dedup, never drop
   pruneChatRows({ now });
   return prepare('INSERT OR IGNORE INTO chat_inbound_seen (plugin, channel_id, event_id, seen_at) VALUES (?, ?, ?, ?)')

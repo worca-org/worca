@@ -12,8 +12,7 @@ const tick = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise((r
 const memStore = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)) }; };
 const RUN_A = { view: 'history-detail', pipelineId: 'aaaa1111', projectKey: 'app-0000aaaa' };
 const RUN_B = { view: 'history-detail', pipelineId: 'bbbb2222', projectKey: 'app-0000aaaa' };
-// Every booted panel is destroyed and its window closed after each test: a starting run's view re-follows on a 1.5 s
-// window timer, and a timer left on a jsdom window keeps the file alive forever under npm test (no force-exit).
+// Why: A window left open keeps its timers: `node --test` on this file then never ends.
 const booted = [];
 afterEach(() => { for (const b of booted.splice(0)) { b.panel.destroy(); b.win.close(); } });
 

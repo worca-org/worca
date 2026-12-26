@@ -1,17 +1,6 @@
 #!/usr/bin/env node
-// tools/split-by-feature.mjs — #919: split ui/server.mjs routes, ui/public/style.css and ui/public/index.html
-// into per-feature files. Pure planner + writer; same input → same output (no clocks, sorted output).
-//   --check [--stats [--tree]] plan only; exit 1 on any problem (unmapped, new pin, over cap, bad name, missing part, gate;
-//                              on a split tree: a movable route left in ui/server.mjs, a route above its static mount
-//                              not in central-routes.json, a route in a function of ui/server.mjs, an export of it besides
-//                              app, server and _testing, or a monolith kept next to ui/public/parts.json);
-//                              --tree prints every generated file with its line count
-//   --apply                    write the split into --root (default: cwd) on a clean checkout; a split tree: 0 files changed
-//   --dry-run [--json F] [--tests safety|none]
-//                              git archive HEAD → temp dirs, apply in one, tree hash, second apply, equivalence, tests
-//   --write-caps               rewrite tools/split-by-feature/size-caps.json (only lowers, drops or adds)
-//   --root D                   the repo root to read, feature map, pin baseline and size caps included (default: cwd)
-// Every mode checks that the tree loads Express 4 or 5 first (tools/express-routes.mjs reads both) and exits 1 otherwise.
+// Usage: node tools/split-by-feature.mjs [--check [--stats [--tree]] | --apply |
+// --dry-run [--json F] [--tests safety|none] | --write-caps] [--root D]
 import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync, readdirSync, realpathSync, mkdtempSync, symlinkSync, renameSync } from 'node:fs';
 import { tmpdir, devNull } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -185,10 +174,7 @@ export function packFiles(plan, map) {
   return Object.assign(registrationOrder(files), { oversized });
 }
 
-/**
- * The order route files register in (D8): per segment, features by the first statement they own there, then a
- * feature's files by their first statement. ui/routes/index.mjs and orderFlips both read this one order.
- */
+// Why: Routes register in this order: if orderFlips checks another one, a route hides another unseen.
 export function registrationOrder(files) {
   const rank = new Map();                                  // `${segment} ${feature}` → its earliest statement in the segment
   for (const f of files) { const k = `${f.segment} ${f.feature}`; rank.set(k, Math.min(rank.get(k) ?? Infinity, f.stmtIdx[0])); }
@@ -393,9 +379,7 @@ export function patchDocsAndPackage(root, cssParts, out, map, owned = new Map())
 
 const MANIFEST_REL = 'ui/public/parts.json';
 const manifestLast = ([a], [b]) => (a === MANIFEST_REL) - (b === MANIFEST_REL) || (a < b ? -1 : a > b ? 1 : 0);
-/** Writes only what differs, deletes null entries that exist; returns the changed paths. ui/public/parts.json goes
- *  last (atomically): it is the "already split" signal, so its presence means the whole split was written.
- *  Callers: --apply, the dry run, and readiness's applySplit (tools/readiness/trees.mjs). */
+// Why: parts.json marks the split as finished: written earlier, a killed --apply passes as complete.
 export function writeFiles(root, files, { onWrite = () => {} } = {}) {
   const changed = [];
   for (const [rel, text] of [...files].sort(manifestLast)) {

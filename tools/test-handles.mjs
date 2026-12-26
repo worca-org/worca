@@ -65,10 +65,10 @@ if (dir && isMainThread) {
     if (i > 0 && process.execArgv[i - 1] === '--import') process.execArgv.splice(i - 1, 2);
     // Touch stdio first so its pipes are in the baseline, not reported as held.
     void process.stdout; void process.stderr;
-    // The file's results go to the runner over stdout, and forceExit ends the process as soon as they are written. On macOS
-    // a write to a pipe goes on in the background: while the runner was busy, the last results were lost without a word.
+    // Why: macOS writes to a pipe in the background: the exit would cut off the last results. Linux CI cannot show it.
     process.stdout._handle?.setBlocking?.(true);
     const baseline = process.getActiveResourcesInfo();
+    // Why: A throw here would fail a test file whose tests all passed.
     process.on('exit', () => {
       try {
         const file = process.argv[1];

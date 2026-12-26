@@ -58,6 +58,7 @@ export const canonicalHomePath = (p) => realOnDisk(p);
 function homeHash(home, platform) {
   let canonical = canonicalHomePath(home);
   if (platform === 'win32') canonical = canonical.toLowerCase();
+  // Why: Any other input or hash here names another key item: every existing vault becomes unreadable.
   return createHash('sha256').update(canonical).digest('hex').slice(0, 16);
 }
 

@@ -16,4 +16,5 @@ console.error(`\n${lines.length} test spawn(s) reached the real-claude guard (${
 for (const l of lines.slice(0, 20)) console.error('  ' + l);
 if (lines.length > 20) console.error(`  … ${lines.length - 20} more`);
 console.error('Every claude spawn in the suite must go through claude:{mock:true} / claude:{bin} / WORCA_MOCK=1 / WORCA_CLAUDE_BIN.');
+// Why: A failed title spawn is swallowed: without this check a test that reached the real claude stays green.
 process.exit(1);

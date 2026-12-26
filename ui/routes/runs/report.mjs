@@ -72,18 +72,8 @@ app.post('/api/pipelines/:id/report', async (req, res) => {
   res.json({ payload, issue: prefilledIssue(payload) });
 });
 
-// POST /api/pipelines/:id/report-issue — the same report, but worca FILES it through
-// `gh issue create` instead of handing the browser a prefilled link. That exists
-// because the link cannot carry the report: a prefilled `body=` dies at ~8 KB encoded
-// and half of all real runs serialize larger than that, so the browser path can only
-// ever ask the reporter to paste the JSON in by hand. A --body-file has no such cap.
-//
-// The payload is REBUILT here from the run id; the client's copy is never accepted.
-// The redaction contract (run-report.mjs) has exactly one enforcement point, and a
-// route that trusted a posted payload would be a second, weaker one.
-//
-// A gh failure is a 200 with ok:false, not a 5xx: the response carries the prefilled
-// link so the modal can degrade to today's copy-and-paste flow in one round trip.
+// Why: Never take the report from the request: only the one built here
+// leaves out what the person did not agree to share.
 app.post('/api/pipelines/:id/report-issue', async (req, res) => {
   if (isTestPipeline(String(req.params.id || ''))) return res.status(409).json({ error: TRY_NEVER_SHIPS_TEXT });   // 3a D45
   const payload = await reportPayloadOr(res, req);

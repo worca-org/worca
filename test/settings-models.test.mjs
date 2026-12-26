@@ -13,11 +13,7 @@ import { EFFORTS } from '../src/core/model-env.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// Sandbox the home so settingsFile() resolves into a temp dir. These tests
-// never open the DB, so (unlike settings.test.mjs) no WORCA_HOME/db handling
-// is needed — the settings module reads HOME fresh per call. The catalog
-// read/write guard requires WORCA_TEST_ALLOW_HOME_FALLBACK once HOME is
-// sandboxed (same contract as settings.test.mjs).
+// Why: settings.json follows HOME, not WORCA_HOME: without a temp HOME these tests overwrite the real one.
 async function withSandbox(fn) {
   const home = tmpDir('worca-cc-models-');
   const prev = {

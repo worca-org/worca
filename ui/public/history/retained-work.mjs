@@ -397,6 +397,7 @@ export function createRetainedWork({ deps }) {
     keepEditedRows();
     paintHistory();
     rdRepaintOpenGlance(p.id);
+    // Why: A discard sends no actions-changed frame: without this the run still offers the gone checkout.
     void refreshActionsModel(p.id, scope);
     const patches = Array.isArray(r.data && r.data.patches) ? r.data.patches : [];
     notify({ tone: 'ok', title: m.external ? 'Folder unlinked' : 'Checkout discarded', key: 'wt-release',

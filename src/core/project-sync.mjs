@@ -52,8 +52,7 @@ export function effectiveSyncSettings(projectKey) {
   return normalizeSyncSettings(own || {}, syncDefaults());
 }
 
-/** The remote a run on its source branch (branch.sameAsSource) pushes its source to (POST /api/push): the
- *  run's recorded sync remote, else the project's sync setting. Validated: the value ends up in git's argv. */
+// Why: The name goes into git's argv: one that starts with a dash would be read as an option.
 export function sourcePushRemote(br, projectKey) {
   return isSafeRemoteName(br?.sync?.remote) ? br.sync.remote : (effectiveSyncSettings(projectKey).remote || 'origin');
 }
@@ -70,7 +69,7 @@ export async function sourcePushStatus(repoDir, br, projectKey) {
   if (!tips?.local) return null;
   if (!tips.remote) return { remote, state: 'unpushed' };
   const rel = await tipsRelation(repoDir, tips.local, tips.remote);
-  // null with two different tips: git could not tell, so keep reading it as local commits.
+  // Why: null: git could not compare the tips. Shown as pushed, commits that are only here go unnoticed.
   const ahead = rel === 'ahead' || (rel === null && tips.local !== tips.remote);
   return { remote, state: ahead ? 'ahead' : rel === 'diverged' ? 'diverged' : 'pushed' };
 }
@@ -138,8 +137,7 @@ export async function workspaceSyncBlocks(workspaceId, { mode = 'status', bases 
   // readWorkspace returns `exists[]` aligned with projectPaths: a gone folder runs no git in a dead cwd.
   const blocks = await mapWithCap(members, fanoutCap(), (m) => (ws.exists && ws.exists[m.i] === false
     ? { base: null, remote: null, state: 'unknown', missing: true }
-    // P5: a Folder member (annotated vcs 'none') has no branch and no remote: never git in its folder — nested in a
-    // repository, a fetch / ff there would move THAT repository.
+    // Why: A Folder member can lie inside a repository: a fetch or fast-forward there would move that repository.
     : Array.isArray(ws.vcs) && ws.vcs[m.i] === 'none' ? { base: null, remote: null, state: 'unknown', folder: true }
     : projectSyncBlock({ dir: m.dir, projectKey: m.projectKey, base: bases[m.projectKey] || null, mode, ...act })));
   return members.map((m, i) => ({ projectKey: m.projectKey, ...blocks[i] }));

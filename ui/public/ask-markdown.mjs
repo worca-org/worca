@@ -140,6 +140,7 @@ export function createMarkdownRenderer({ doc, load, hljsLoader }) {
       holder.innerHTML = html;
       if (holder.textContent !== source) continue;
       const els = [...holder.querySelectorAll('*')];
+      // Why: This went in as HTML: a tag or attribute let through here is live markup in the chat.
       const bad = els.some((el) => el.tagName !== 'SPAN'
         || [...el.attributes].some((attr) => attr.name !== 'class')
         || [...el.classList].some((c) => !HLJS_CLASS_RE.test(c)));

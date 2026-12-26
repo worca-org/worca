@@ -19,10 +19,7 @@ import { readWorkspace } from '../../src/core/workspaces.mjs';
 import { errText } from '../../src/shared/error-text.mjs';
 
 export function createAskThreads(ctx) {
-// Threads whose DELETE is past its first await (worktree removal spawns git):
-// POST /messages refuses them so no turn can start against rows that are
-// about to cascade (review of PR #376 — a turn started in that window outlived
-// the delete as a live job holding a global slot).
+// Why: A turn started while its chat is being deleted would outlive the chat and hold a turn slot.
 const askDeleting = new Set();
 const ASK_JOB_MAX_BUFFER = 5000; // same arithmetic as MAX_BUFFER: deltas dominate; eviction ⇒ client seq-gap re-sync
 const askDeferred = new Map();  // threadId → Array<() => Promise>: workflow-card event turns that arrived while a turn was running (PD5/PD26), FIFO
@@ -92,12 +89,14 @@ async function switchThreadScope(threadId, scope, { divider = true } = {}) {
  */
 async function drainAskDeferred(threadId) {
   for (;;) {
+    // Why: Read again each round: an event that came during `next()` is in a new array and would be missed.
     const queue = askDeferred.get(threadId);
     if (!queue || !queue.length) return;
     const next = queue.shift();
     if (!queue.length) askDeferred.delete(threadId);
     let r = null;
     try { r = await next(); } catch (e) { r = { ok: false, error: errText(e) }; }
+    // Why: The end of that turn drains the rest: starting the next one now is refused and its event is lost.
     if (r && r.ok) return;                                        // its settleJob continues the chain
     if (r && r.skipped) continue;                                 // #574: the model already saw that end
     postAskSystemNotice(threadId, `Chat could not reply to an event: ${(r && r.error) || 'unknown error'}`);
@@ -227,7 +226,7 @@ async function deleteAskThreadFully(id) {
   // event turn but no live job entry would otherwise keep its queue forever.
   askDeferred.delete(id);
   await ctx.closeChatTerminals(id, 'chat deleted');        // #574: its Ask terminal sessions
-  // Issue 1064 slice 3: its mirrored tool panel tabs. Best-effort: a throw here must not leave the id in askDeleting.
+  // Why: A throw here, before the `try` below, leaves the chat marked as deleting: it refuses every message.
   try { ctx.toolTabs.dropScope(tabScope('chat', id)); } catch { /* the rows stay; no chat reaches them once it is gone */ }
   try {
     const stopJob = () => {
@@ -249,8 +248,7 @@ async function deleteAskThreadFully(id) {
     // rmSync inside askDeleteThread alone would leave stale `git worktree`
     // registrations in the source repos. Never throws (best-effort per row).
     const { removed } = await askRemoveThreadWorktrees(id);
-    // Re-read the job AFTER the await: askDeleting blocks new turns, but a turn
-    // that was already mid-start is stopped here rather than left running.
+    // Why: Stop again: a turn still starting at the first stop would run on for a deleted chat, unstoppable.
     const job = stopJob();
     const deleted = askDeleteThread(id);
     cancelSuggestion(id);                                     // no next-prompt call outlives a deleted chat

@@ -35,7 +35,7 @@ app.get('/api/proxy/detect', async (req, res) => {
   // In a container the box's own settings point at the sidecar: the sidecar's corporate proxy is the answer.
   const side = ctx.proxyHost.sidecar();
   if (side) { res.set('Cache-Control', 'no-store').json(await side.detect()); return; }
-  // Linux falls back to the HTTPS_PROXY Worca started with: the pre-swap sourceEnv, never its own local proxy URL.
+  // Why: After the proxy swap process.env names Worca's own proxy, so detection needs the start values.
   res.set('Cache-Control', 'no-store').json(await ctx.detectSystemProxyImpl({ env: upstreamEnv(ctx.egressNow()?.sourceEnv ?? process.env) }));
 });
 
@@ -43,9 +43,9 @@ app.post('/api/proxy/login', async (req, res) => {
   if (refuseProxyAgent(req, res)) return;
   const body = req.body || {};
   const login = { domain: body.domain, user: body.user, password: typeof body.password === 'string' ? body.password : '' };
+  // Why: Cleared so that nothing later in this request can log or keep the typed password.
   body.password = undefined;   // the request object never holds it past this point
-  // The native host saves through the vault and maps its refusals itself; the catch makes sure an async
-  // rejection always answers, with only an error code (D12).
+  // Why: An error message can hold the home path, so only its code goes out.
   try {
     const r = await ctx.proxyHost.login(login);
     res.status(r.status).json(r.body);

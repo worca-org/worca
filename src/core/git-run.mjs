@@ -9,8 +9,7 @@ import { existsSync } from 'node:fs';
 import { ENGLISH_GIT, gitAvailable, gitMissingResult, wholeAnswer } from './git-available.mjs';
 import { abortedGit, guardedGitEnv } from './git-guard.mjs';
 
-/** The keys that point git at another repository than the one in `cwd`. A caller whose folder alone must decide takes
- *  them out of its `fullEnv`. Never dropped here: a temporary GIT_INDEX_FILE is how some calls work. */
+// Why: runGit must not drop these by itself: a call that brings its own GIT_INDEX_FILE would then write the real index.
 export const GIT_ENV_DROP = Object.freeze(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_COMMON_DIR', 'GIT_PREFIX']);
 
 /** Whether a failed runGit result says nothing about `dir`: git was ended (too slow, held by a pipe) or never started, so
@@ -36,8 +35,7 @@ const guardBudget = (timeout) => (timeout > 0 && timeout < 10_000 ? timeout : 0)
 const liveGroups = new Set();   // pids of detached groups still running (POSIX)
 let exitHooked = false;
 function trackGroup(pid) {
-  // A detached group leads its own session, so a server exit / Ctrl+C no longer reaches it
-  // (the trap script-runner.mjs measured). Kill what is left, synchronously, on exit.
+  // Why: A group of its own gets no Ctrl+C and no hangup: it would go on running after the server is gone.
   liveGroups.add(pid);
   if (exitHooked) return;
   exitHooked = true;
@@ -96,6 +94,7 @@ export async function runGit(cwd, args, {
       settled = true; clearTimeout(timer); done(answer);
     };
     const end = () => {
+      // Why: On Windows child.kill ends git alone and leaves its ssh running: the whole tree has to go.
       if (group && WIN && child.pid) {
         try { spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }); } catch { /* gone */ }
         return;
@@ -124,8 +123,9 @@ export async function runGit(cwd, args, {
       }
     });
     child.stderr?.on('data', (b) => { err.push(b); });
-    // A group past its limit stays in liveGroups until it really closes, so an exit in that second is covered.
+    // Why: In liveGroups until it closes: a server that stops in the second before SIGKILL would leave git.
     child.on('error', (e) => { liveGroups.delete(child.pid); finish(stopped || { ok: false, stdout: text(out), stderr: text(err) || e.message, code: -1 }); });
+    // Why: A git that was told to stop can still end with 0: what it had said by then is no whole answer.
     child.on('close', (code) => { liveGroups.delete(child.pid); finish(stopped || wholeAnswer({ ok: code === 0, stdout: text(out), stderr: text(err), code: code ?? -1 })); });
   });
 }

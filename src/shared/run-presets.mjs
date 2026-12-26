@@ -4,6 +4,7 @@
 // pastTeamCap, policyReason, syncPolicy, syncOnDiverged) or schedule fields.
 import { overPick } from './graph/role-slots.mjs';
 
+// Why: A per-start consent never goes in here: a preset would then give it again without asking.
 export const PRESET_SETUP_KEYS = Object.freeze([
   'workflowId', 'engine', 'guardrailsId', 'mcpOptOut', 'mock', 'nightMode', 'humanInLoop',
   'sourceBranch', 'sourceBranchByKey', 'sameAsSource', 'syncBeforeStart', 'tags', 'overlay', 'pr',

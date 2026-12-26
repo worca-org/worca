@@ -31,8 +31,7 @@ const ticketOf = (t) => (t ? { id: t.id, status: t.status, runAt: t.after ? null
 
 function pipelineRows(ids) {
   if (!ids.length) return new Map();
-  // Deleted rows are read too: purgePipeline keeps the row and its status, so a deleted member still counts as the run
-  // it was, not fall through runModel to 'stopped' and become the group's current member.
+  // Why: Deleted runs too: without its row, a member that finished would read as stopped.
   const rows = getDb().prepare(`SELECT id, title, status, pr_url, pr_number, pr_state, pr_verdict, pr_base, project_key, elapsed_ms, elapsed_since, branch, pr_auto FROM pipelines
     WHERE id IN (${qs(ids)})`).all(...ids);
   return new Map(rows.map((r) => [r.id, r]));

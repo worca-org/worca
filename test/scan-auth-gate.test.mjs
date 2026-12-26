@@ -58,6 +58,7 @@ before(async () => {
   // A signed-out codex: every turn fails 401. Set here with the claude bin, before db-seed / ui/server.mjs load.
   process.env.WORCA_CODEX_BIN = fakeCodex(scratch, null, { fail: '401 Unauthorized' }).bin;
   clearClaudeAuthCache();
+  // Why: The engine reads its bin at import, so importing the server any earlier starts the real claude.
   ({ seedPipeline } = await import('./helpers/db-seed.mjs'));
   const mod = await import('../ui/server.mjs');
   runs = mod._testing.ctx.runs;

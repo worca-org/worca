@@ -18,7 +18,7 @@ const input = fs.readFileSync(0, 'utf8');
 const exit = process.exit.bind(process);
 const writeOut = (obj) => fs.writeSync(1, `${JSON.stringify(obj)}\n`);
 
-// Wall 3: nothing below needs these, and an escaped script must not find them.
+// Why: On Node 22 `--permission` leaves network and signals open, so a script that escapes would have both.
 for (const k of ['getBuiltinModule', 'binding', '_linkedBinding', 'kill', 'dlopen', 'mainModule', 'report']) {
   try { Object.defineProperty(process, k, { value: undefined, configurable: false, writable: false }); } catch { /* not present */ }
 }
@@ -73,6 +73,7 @@ function evaluate(raw) {
   let req;
   try { req = JSON.parse(raw); } catch { return { error: 'bad input' }; }
   const data = JSON.stringify({ url: String(req.url), host: String(req.host), dns: req.dns || {}, myIp: String(req.myIp || '127.0.0.1') });
+  // Why: Any object of this realm in the context lets a script climb through its constructor to `process`.
   const context = vm.createContext(vm.constants.DONT_CONTEXTIFY, { codeGeneration: { strings: false, wasm: false } });
   try {
     vm.runInContext(`var __in = JSON.parse(${JSON.stringify(data)});${HELPERS}`, context, { timeout: 1000 });
@@ -95,4 +96,5 @@ function evaluate(raw) {
 
 // Exit at once: nothing the script queued (a promise, a timer) runs after the answer.
 writeOut(evaluate(input));
+// Why: Without the exit, code that the script queued runs next, and an endless loop loses the answer.
 exit(0);

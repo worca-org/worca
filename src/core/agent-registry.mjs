@@ -101,8 +101,7 @@ export function vetIconImage(raw) {
   return vetted;
 }
 
-/** Agent keys become filename stems (review basenames, config keys); keep them
- *  identifier-shaped so a key can never escape a directory. */
+// Why: The key becomes part of file names: a slash or a dot in it could lead out of the folder.
 const AGENT_KEY_RE = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 
 /** Coerce one parsed sidecar into a normalized AgentMeta, or null if unusable.

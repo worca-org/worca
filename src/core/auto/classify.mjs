@@ -49,6 +49,7 @@ export class ClassifierError extends Error {
     this.issues = issues;
     this.costUsd = Number.isFinite(Number(costUsd)) ? Number(costUsd) : 0;
     this.usage = usage;
+    // Why: Null, not unset: else a timeout reads as a network error and the run ends on the default workflow.
     this.errorClass = errorClass;
   }
 }
@@ -358,9 +359,7 @@ export async function classifyTask(input, deps = {}) {
         signal: ctrl.signal, bin, mock, envScrub: askLockdown && !onClaude ? true : envScrub, envAllowlist,
         spawnKind: 'aux',                                  // credential broker: a short-lived token (broker-client.mjs)
         onEvent: normalizingOnEvent((e) => {
-          // ONLY the terminal `result` event is booked: its `usage` is the whole call
-          // (per-message usage arrives separately), and it carries the cost — so cost
-          // and tokens come from the same event.
+          // Why: Other events repeat parts of this usage: booking them too would count the tokens twice.
           if (e.type !== 'result') return;
           // The --max-turns cap ends the call with THIS event and an exit 1 whose stderr is
           // empty: the event is the only evidence, so note it here.

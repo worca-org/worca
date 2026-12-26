@@ -31,6 +31,7 @@ function openFolder(path, platform = process.platform) {
   const [cmd, args] = openCommand(platform, path);
   try {
     const p = spawn(cmd, args, { stdio: 'ignore', detached: true });
+    // Why: A missing file manager comes as an event: with no listener it crashes the CLI.
     p.on('error', () => {});
     p.unref();
   } catch { /* no file manager here: the path is printed anyway */ }

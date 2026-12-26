@@ -124,6 +124,7 @@ export function groupPrList(row) {
     if (!pr || !pr.url || pr.id === 'closed' || pr.inBase) return;
     const owner = { key: (mb && mb.pipelineId) || '', name: mb ? `Run ${memberRunNumber(row, mb) ?? mb.position}` : '', position: mb ? mb.position : null,
       pipelineId: (mb && mb.pipelineId) || null };
+    // Why: The group's own PR has no run: put over a member's, Fix conflicts and Watch PR lose their run.
     if (seen.has(pr.url)) { if (mb) Object.assign(seen.get(pr.url), owner); return; }
     const item = { ...owner, number: pr.number, url: pr.url, open: pr.id !== 'merged', merged: pr.id === 'merged',
       conflicts: pr.id === 'conflicts' };

@@ -146,7 +146,7 @@ function suggestionsBox(doc, note, onSuggest) {
       asked = '';   // board 58: "Try again." — the next time the box loses focus asks again
       show(' is-none', [doc.createTextNode((r && r.error) || 'Worca could not get suggestions this time. Try again.')]);
     }
-    // Changed while it was out, and left since (not for a chip or the foot, and never once the dialog closed): ask about the new words.
+    // Why: The answer can land after the dialog closed or during a press on it: asking then is a paid call.
     if (r && Array.isArray(r.suggestions) && note.value.trim() !== text && doc.activeElement !== note && !pressing && box.isConnected) void ask();
   };
   // Fix round 1: a press on a chip or on the dialog's foot (Cancel, Add example) asks nothing. pointerdown comes before the note's blur
@@ -452,7 +452,7 @@ export function openTestVersionDialog({ doc, win, options = [], a = null, b = 'd
     doc, win, kind: 'form', isDirty: () => picks() !== picksAtOpen, title: 'Test a version', confirmLabel: 'Start',
     body: [vs, reuse, row2, conn, quickRow, safe, lock, est, refuse, capField, note],
     onConfirm: async () => {
-      // testDialog gives the button back after a refusal: a pick made meanwhile may have nothing to start.
+      // Why: testDialog enables Start after a refusal, so a newer pick without an estimate could start here.
       if (!estimate || !estimate.total || noVersion() || selA.value === selB.value || sameDraft()) return { ok: false, error: note.textContent || 'Wait for the estimate, then start.' };
       const capUsd = parseUsd(cap.value);   // I2: "15,50" is $15.50, not $1,550
       if (!(capUsd > 0)) { markCap(true); cap.focus(); return { ok: false, error: CAP_ERROR }; }

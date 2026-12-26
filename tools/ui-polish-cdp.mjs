@@ -1,11 +1,5 @@
 #!/usr/bin/env node
-// tools/ui-polish-cdp.mjs — the UI/UX polish measurements (review 2026-10-19, D23): a mock server on a temp HOME, three
-// finished runs with PRs in one run group, and headless Chrome over the 9 review screens, in light and dark at 1280,
-// 375 and 290 px. Each combination runs the one-button audit
-// and the surface audit (tools/button-audit.mjs) and records the measured heights of tabs, segments, tiles, info tips
-// and the page heading. NOT part of `npm test`: it needs Chrome.
-// Run: node tools/ui-polish-cdp.mjs [--out after.json] [--before before.json]
-//   --out writes the measurements as JSON; --before reads an earlier run's JSON (e.g. on b15f0381) for the table.
+// Usage: node tools/ui-polish-cdp.mjs [--out after.json] [--before before.json] [--md table.md]
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -70,6 +64,7 @@ async function main(argv) {
 
   // ---- a sandboxed HOME (settings) and WORCA_HOME (the DB), then the server in process.
   home = await mkdtemp(path.join(tmpdir(), 'worca-polish-home-'));
+  // Why: Settings live under HOME, not WORCA_HOME: without HOME this changes your real settings.
   process.env.HOME = home; process.env.USERPROFILE = home;
   process.env.WORCA_HOME = path.join(home, '.worca-cc');
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';

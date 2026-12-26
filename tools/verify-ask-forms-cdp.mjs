@@ -1,10 +1,5 @@
 #!/usr/bin/env node
-// tools/verify-ask-forms-cdp.mjs — proves in Chrome, in both themes, that an agent's ask form renders and works on the run
-// page: the widget catalog draws, `when` hides without a remount, the rank arrows and the tab keys work, the [hidden]
-// rule survives real CSS, no text sits under 3:1, and Chromium renders a PDF inside the host-owned frame (which jsdom
-// cannot answer).
-// The shots go to ASK_FORMS_SHOTS (default <tmp>/worca-ask-forms-shots, kept after the run).
-// Run: npm run verify:ask-forms [-- --report-only]
+// Usage: npm run verify:ask-forms [-- --report-only] (ASK_FORMS_SHOTS: the folder for the screenshots)
 import { execFileSync } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -40,6 +35,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // ---- a home of the proof's own + the app server in process. It listens with its /ws: the question frame needs it.
 const proj = await proof.tempDir('worca-askforms-proj-');
 const { mod: { _testing, _testing: { ctx: { runs } } }, base } = await startProofServer({ home: await proof.tempDir('worca-askforms-home-'),
+  // Why: Before HOME moves, git reads this machine's config: a signed commit could wait for a key.
   async seed() {   // once HOME has moved: git then reads no setting of this machine
     for (const a of [['init', '-q'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) {
       execFileSync('git', a, { cwd: proj });
@@ -104,9 +100,7 @@ _testing.broadcast({ type: 'question', runId, ...ASK });
 
 for (const theme of ['light', 'dark']) {
   await send('Page.navigate', { url: `${base}/#running/${runId}` });
-  // Wait for the form, not for a fixed time: on a loaded CI runner the page and its socket can take
-  // longer than any fixed sleep, and a question broadcast before the socket is up is lost. The
-  // broadcast is repeated until the form mounts (the reload dropped the frame; a repeat is harmless).
+  // Why: A question sent before the page's socket is up is lost, so it is sent until the form shows.
   const mountedJs = `!!document.querySelector('#run-detail .rd-questions .qpanel .af-form')`;
   for (let t0 = Date.now(); Date.now() - t0 < 15000;) {
     await evalJs(`document.documentElement && document.documentElement.setAttribute('data-theme', ${JSON.stringify(theme)}); true`).catch(() => {});

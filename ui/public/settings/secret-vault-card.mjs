@@ -166,6 +166,7 @@ export async function loadSecretVaultCard(doc, { confirm = async () => false, js
           status = r.status || status;
           const title = !r.moved && name === 'turn-on' ? 'Secret vault on' : 'Keys moved into the vault';
           notify({ tone: 'ok', title, detail: r.note || (r.moved ? `${r.moved} saved ${r.moved === 1 ? 'secret' : 'secrets'} moved.` : 'Nothing was left to move.') }, { doc });
+          // Why: Without this catch a failed read of the notice says "Keys not moved", and they were moved.
           try { notice = (await json('/api/secrets/notice'))?.notice ?? null; } catch { /* keep */ }
         } catch (err) { if (err?.data?.status) status = err.data.status; fail('Keys not moved', err, { lost: 'The keys may not have been moved' }); }
       });

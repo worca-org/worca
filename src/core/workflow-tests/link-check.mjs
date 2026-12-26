@@ -49,9 +49,7 @@ function hostCarriesData(hostname) {
   return hostname.toLowerCase().split('.').slice(0, -2).some((l) => looksLikeData(l, LABEL_WORDY_CHARS) || labelLooksEncoded(l));
 }
 
-/** Ask's data rule (checkWebUrl in web-fetch.mjs): a link whose URL is too long or looks like it carries encoded data is
- *  never opened, and here the host name too (above). Worca would otherwise send whatever a result wrote into a link (an example's
- *  data, say) to any public host. */
+// Why: Worca opens whatever a result wrote: encoded data in the path would send an example's data to any public host.
 export function linkCarriesData(url) {
   const dec = (x) => { try { return decodeURIComponent(x); } catch { return x; } };
   const q = url.search.replace(/^\?/, '');
@@ -61,6 +59,7 @@ export function linkCarriesData(url) {
 
 /** C1: Ask's URL rule for one hop. A URL with credentials, an IP-address host or a port other than 443 is never dialled. */
 export function linkUrlOk(url) {
+  // Why: A link's user and password would be sent to its host in an Authorization header.
   if (url.protocol !== 'https:' || url.username || url.password) return false;
   if (url.port) return false;                                     // the URL parser drops an explicit :443
   return !isIP(url.hostname.replace(/^\[|\]$/g, ''));             // also catches 2130706433 and 0x7f.1 (the parser makes them 127.0.0.1)

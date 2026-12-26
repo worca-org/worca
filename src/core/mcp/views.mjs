@@ -60,8 +60,7 @@ export function resolveSet({ snapshot, catalog, setId, team = null, env, platfor
   });
 }
 
-/** A membership's own values: the user set's member, or the Team member's local state. A member that an
- *  interrupted two-file write left `pending` (§4.5) is off, as the resolver treats it. */
+// Why: A Team member left pending holds old values beside a new secret; read as on, a background Test starts it.
 function membersOf(snapshot, catalog, set) {
   if (set.group !== 'team') {
     return (snapshot.sets[set.id]?.members || []).map((m) => ({ serverId: m.server, enabled: m.enabled === true && !m.pending, values: m.values || {} }));

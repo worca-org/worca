@@ -104,7 +104,7 @@ export function snapshotFromState(state, { now = Date.now(), extras = null, live
     run: { stepper: state.stepper || null, status, steps: state.steps || [], active: state.active || [],
       endReached: !!state.endReached, tokens: state.tokens || {}, progressFacts: state.progressFacts || null,
       pendingQuestion: null, pauseReason: state.pauseReason || '', pr, ...(prUnknown ? { prUnknown } : {}),
-      // Tri-state: a live state carries no flag (it stays resumable); only the saved detail's `false` means never.
+      // Why: No flag does not mean false: false tells the person that the run can never be resumed.
       ...(typeof state.resumable === 'boolean' ? { resumable: state.resumable } : {}),
       // D24: the round marker (branch.roundOf) and the Watch PR fact (extras.watch) pass through; the model words them.
       branch: state.branch && typeof state.branch === 'object' ? state.branch : null, round: state.round || null,

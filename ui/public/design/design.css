@@ -352,8 +352,7 @@ input.dsc-sound-key:focus-visible,input.dsc-sound-music:focus-visible{outline:2p
 .frame-box,.dz-cursor,.dz-box,.dz-line i,.dz-dots button::after,.dsx-bar i{transition:none;}
 .dz-guide-v,.dz-guide-h,.dz-trail{animation:none;}
 }
-/* The chat's composer box is frosted glass, and a backdrop filter makes it the containing block of its fixed popups: the
-   design gear's panel and its model menus would land offset by the box. A composer holding the gear drops the blur. */
+/* Why: A backdrop filter makes this box the origin of its fixed popups: the design menus open off screen. */
 .chat-page .ask-composer-box:has(.dz-set){-webkit-backdrop-filter:none;backdrop-filter:none;}
 .ask-composer-row[data-ext-sets="off"] .ask-sets-btn{display:none;}
 .ask-composer-ext{display:inline-flex;align-items:center;gap:2px;min-width:0;}

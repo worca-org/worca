@@ -1,16 +1,5 @@
 #!/usr/bin/env node
-// tools/verify-tool-panel-head-cdp.mjs — proves in Chrome that the lines of the right-hand tool panel meet the page's lines.
-// At 1440 px, beside a chat, in light and in dark: the tab strip (.tool-head) ends where the top bar (.topnav) ends; each
-// tool's first bar (Terminal .term-context, Browser .tool-browser-bar, Files .tool-crumbs, a design chat's .dz-stage-head)
-// ends where the chat head ends; the +, maximize and hide buttons sit on the selected tab's vertical centre. The 48px strip
-// is read too beside the project page (no chat head), beside a live run page (whose .rd-bar line the panel's first bars must
-// not miss by a pixel: there they keep their content size) and in the full-screen sheet of a narrow window (800 px, below
-// the 880px slide breakpoint). Changes has no icon in the app: it is reported, not measured.
-// The server is the real `worca ui start --mock`, a child on a free port with a home of its own.
-// Run: npm run verify:tool-panel-head [-- --root DIR] [--label NAME] [--report-only]
-//   --root DIR     the tree whose CLI is started and whose store seeds the chats (default: this repo)
-//   --label NAME   the screenshot prefix (default after); shots go to $TOOL_PANEL_SHOTS or <tmp>/worca-tool-panel-shots
-//   --report-only  print the failed checks but exit 0
+// Usage: npm run verify:tool-panel-head -- [--root DIR] [--label NAME] [--report-only] (env: TOOL_PANEL_SHOTS)
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
@@ -36,15 +25,18 @@ const fromRoot = (rel) => import(pathToFileURL(path.join(ROOT, rel)).href);
 const home = await proof.tempDir('worca-toolhead-home-');
 const WH = path.join(home, '.worca-cc');
 await mkdir(WH, { recursive: true });
+// Why: This process opens the stores too: without these variables it writes into the real Worca home.
 Object.assign(process.env, { HOME: home, USERPROFILE: home, WORCA_HOME: WH, WORCA_TEST_ALLOW_HOME_FALLBACK: '1' });
 // A design for the Design tab, seeded before the server starts so only one process runs the first migration.
 const { createDesign } = await fromRoot('src/core/design/store.mjs');
 const design = createDesign({ kind: 'web', title: 'Tool strip proof' });
+// Why: Never the inherited PORT: inside Worca that is the live app, and the proof would change its data.
 const port = await freePort();   // never the inherited PORT (the host app's 4317)
 const childEnv = { ...process.env };
 delete childEnv.FORCE_COLOR; delete childEnv.PORT;
 const cli = spawn(process.execPath, [path.join(ROOT, 'src/cli/worca-cc.mjs'), 'ui', 'start', '--mock', '--port', String(port)],
   { env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] });
+// Why: Never SIGKILL: a killed CLI cannot stop its server, which would live on after the proof.
 proof.atEnd(async () => {   // the CLI passes the SIGTERM on and ends after its server
   if (cli.exitCode !== null || cli.signalCode !== null) return;
   const gone = once(cli, 'exit');
@@ -103,7 +95,7 @@ const shot = async (name) => {
 await send('Page.enable'); await send('Runtime.enable');
 
 let n = 0;
-/** Load a route fresh (a cache-buster: the same URL with a new hash is a fragment navigation, no load), in a theme. */
+// Why: Only the changed ?r= makes this a page load: with just a new hash the old page stays open.
 const load = async (hash, theme, w = 1440) => {
   await send('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 1, mobile: false });
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }, { name: 'prefers-reduced-motion', value: 'reduce' }] });

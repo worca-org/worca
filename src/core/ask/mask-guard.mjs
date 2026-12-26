@@ -65,6 +65,7 @@ function valuesByTag(texts, tagOf) {
       const known = out.get(tag);
       if (known === undefined) out.set(tag, { raw, shown: new Set([shown]), pad: raw.includes('\n') ? padAt(s, at) : null });
       else if (known?.raw === raw) known.shown.add(shown);
+      // Why: Two values can share a tag: taking the first would write a wrong credential into the text.
       else out.set(tag, null);
     }
   }

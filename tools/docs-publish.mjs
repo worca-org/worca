@@ -1,15 +1,5 @@
 #!/usr/bin/env node
-// Publish docs.worca.dev: fast-forward the `docs-live` pointer to a commit on dev.
-//
-//   npm run docs:publish                 # docs-live -> origin/dev
-//   npm run docs:publish -- --to <ref>   # docs-live -> <ref> (must be on origin/dev)
-//   npm run docs:publish -- --dry-run    # every check, no push
-//
-// Cloudflare Workers Builds deploys `docs-live` (docs-site/README.md). Before moving
-// it, this checks that the target is on origin/dev and a fast-forward of docs-live,
-// that its newest changelog entry has its page, and that the site actually builds
-// from the target's tree (docs-site/build.mjs run on a `git archive` of it) — so a
-// broken entry never reaches the pointer.
+// Usage: npm run docs:publish -- [--to <ref>] [--dry-run] pushes docs-live, and Cloudflare then deploys docs.worca.dev
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';

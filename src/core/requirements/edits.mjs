@@ -193,6 +193,7 @@ export function addToBrief(seq, { by = null } = {}) {
   }
   if (o.briefId == null || o.briefId !== b.id) throw new RequirementsError('CONFLICT', 'This code look was made before the product brief. Look again first.');
   const areas = b.sections.areas || [];
+  // Why: Match by feature, not name: an area Worca wrote may have the same name and would be overwritten.
   const own = areas.findIndex((a) => a && a.added && a.added.feature === f.id);
   if (own < 0 && areas.length >= BRIEF_LIMITS.areas) throw new RequirementsError('CONFLICT', `The brief already has ${BRIEF_LIMITS.areas} areas.`);
   const members = f.scopeType === 'workspace' ? (b.sources || []).map((s) => s && s.project).filter(Boolean) : null;

@@ -23,6 +23,7 @@ const extOf = (name) => { const i = String(name).lastIndexOf('.'); return i > 0 
 const NAME_RE = /^(?:acceptance\s+criteri(?:a|on)|ac)$/i;
 function headingName(line) {
   const s = line.trim();
+  // Why: A long run of spaces makes the patterns below quadratic: a huge line would hang the server.
   if (s.length > 200) return null;   // no criteria heading is that long
   const m = /^#{1,6}\s+(.+?)\s*#*$/.exec(s) || /^\*\*(.+?)\*\*\s*:?$/.exec(s) || /^__(.+?)__\s*:?$/.exec(s) || /^([^:]+):$/.exec(s);
   if (!m) return null;
@@ -89,8 +90,7 @@ export const commentsFileName = (key) => `${key} comments.md`;
 export const descriptionFileName = (key) => `${key} description.md`;
 
 export const AUTHOR_MAX = 80;
-// An address, with the brackets around it: "Ann <ann@acme.test>", "Ann (ann@acme.test)", "ann@acme.test".
-// The name is matched from its first character only (the lookbehind), so a long word with no @ is read once.
+// Why: Without the lookbehind a long word with no @ takes quadratic time and hangs the server.
 const EMAIL_RE = /[<([]?\s*(?<![^\s@<>()[\]"',;])([^\s@<>()[\]"',;]+)@[^\s@<>()[\]"',;]+\s*[>)\]]?/g;
 // A Jira Cloud account id ("557058:<uuid>", a bare uuid) or an older 24-hex one.
 const ACCOUNT_ID_RE = /^(?:(?:[a-z0-9]+:){0,2}[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{24})$/i;
@@ -137,7 +137,7 @@ export function processTicket(raw, { tracker }) {
   const red = (s) => { const r = redactCounted(s); redacted += r.hidden; return r.text; };
   const key = String(raw.key);
   const fromField = raw.criteria && Array.isArray(raw.criteria.items) && raw.criteria.items.some((x) => oneLine(x));
-  // Redact BEFORE splitting or clipping, so a secret cut by a line or a limit is still seen whole.
+  // Why: Redact before any split or clip: a secret cut in half no longer matches the patterns and stays readable.
   const desc = red(String(raw.description ?? ''));
   let split;
   let items;

@@ -385,7 +385,7 @@ test('a flush past TEAM_FLUSH_BATCH commits one batch at a time: a failed second
 const NO_CREDS = { GH_TOKEN: undefined, GITHUB_TOKEN: undefined, WORCA_GH_READ_TOKEN: undefined, WORCA_GH_WRITE_TOKEN: undefined,
   WORCA_GH_APP_ID: undefined, WORCA_GH_APP_KEY_FILE: undefined, WORCA_GH_APP_KEY_B64: undefined };
 const projectRec = (id, project, at = '2026-10-05T09:00:00Z') => ({ ...rec(id, at), target: { kind: 'project', project } });
-/** A fetch that never answers the matching requests (until its signal aborts; 3 s at most, so a failure ends the test). */
+// Why: The abort signal's own timer is unref'd: without this one Node 22 cancels this and every later test.
 const hangOn = (re) => (url, init) => (re.test(new URL(url).pathname)
   ? new Promise((_, reject) => { const t = setTimeout(() => reject(new Error('hung')), 3_000); init.signal.addEventListener('abort', () => { clearTimeout(t); reject(init.signal.reason); }); })
   : gh.fetch(url, init));

@@ -63,11 +63,7 @@ function wireAgentGen(entry) {
 function wireScriptBench(entry) {
   const { benchId, orch } = entry;
 
-  // Every frame carries a per-bench sequence number. The page learns its benchId
-  // from the POST answer and THEN subscribes, so for one round trip it receives a
-  // frame both live (the broadcast) and replayed (the buffer): `seq` is what lets
-  // it keep exactly one. It lives on the entry, not on events.length — the ring
-  // buffer is spliced at MAX_BUFFER.
+  // Why: Not events.length: the buffer is cut at MAX_BUFFER, and the page drops a frame whose seq repeats.
   const record = (event) => {
     entry.seq = (entry.seq || 0) + 1;
     const tagged = { ...event, benchId, seq: entry.seq };

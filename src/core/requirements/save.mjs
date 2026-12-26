@@ -35,7 +35,8 @@ export async function saveSpecToCheckout({ projectDir, feature, markdown, overwr
   if (tst && tst.isSymbolicLink()) return { ok: false, status: 409, error: 'refusing to write through a symlink' };
   if (tst && tst.isDirectory()) return IS_A_DIR;
   try {
-    // Looked at above, written past no link here: an agent on a shared server can swap specs/ or the file in between.
+    // Why: An agent can swap specs/ or the file for a link after the checks
+    // above; a plain write would follow it out of the project.
     await inRealFolder(root, real, (folder) => (overwrite ? writeFileAtomic(folder.at(name), markdown, tst ? { mode: tst.mode & 0o777 } : {}) : writeFile(folder.at(name), markdown, { flag: 'wx' })), { create: false });
   } catch (err) {
     if (err && err.code === 'EISDIR') return IS_A_DIR;

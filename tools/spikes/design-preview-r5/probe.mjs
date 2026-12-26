@@ -81,8 +81,7 @@ const ASSETS = {
   'assets/p.js': ['text/javascript; charset=utf-8', Buffer.from(P_JS)],
 };
 
-/* The functions below run in the browser; they are inlined with Function.prototype.toString and use nothing from
- * this module's scope. */
+// Why: Sent to the browser as source text: a name from this module is undefined there.
 
 function parentMain() {
   const q = new URLSearchParams(location.search);
@@ -257,7 +256,7 @@ function createHandler({ token, log, onReport = null }) {
       log.push(entry);
       send(status, type, body, headers);
     };
-    // Negative control: same host, outside the token path. It sends ACAO * too, so only the CSP can stop a fetch.
+    // Why: Without ACAO * here CORS alone would block the fetch, and the probe would pass with a broken CSP.
     if (url.pathname === '/outside.png') {
       return answer(200, 'image/png', PNG, { 'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin', 'Cache-Control': 'no-store' });
     }
@@ -311,8 +310,7 @@ function variantRows({ report, log, token, src }) {
   add(p4, 'p4-path-css-img', `${bf ? `link color=${bf.css.color} sheet=${bf.css.sheet} img naturalWidth=${bf.imgIn.w}` : 'no final report'}; `
     + `server saw p.css ${css.length}x, p.png ${png.length}x`);
 
-  // A CORS font request must carry Origin: null and get ACAO *. WebKit fetches @font-face no-cors: no Origin, and
-  // ACAO is not consulted; such a request still counts when the font loads.
+  // Why: WebKit fetches a font no-cors, without Origin: requiring Origin: null would fail it wrongly.
   const font = asset('build', 'assets/p.woff2');
   const fontShape = (e) => e.acao === '*' && (e.origin === 'null' || (e.origin === null && e.fetchMode === 'no-cors'));
   const p5 = bf && bf.font.faces.includes('loaded') && font.length > 0 && font.every(fontShape);

@@ -331,8 +331,7 @@ export function createModelsView({ host: el, deps }) {
       ]);
       if (!res.status || !pres.status) throw new Error(refusalText(0, null, 'GET'));   // no answer to one: what both hold stays
       if (seq !== modelsLoadSeq) return modelsLoadNewest.then(() => false);
-      // The Providers tab's payload first, so a failed catalogue read still lets that tab draw. A failed read
-      // says so on the tab's own line and leaves the payload null (the tab then draws no card).
+      // Why: Runs before the catalogue's error return, else that failure leaves the Providers tab blank.
       mvState.providers = pres.ok ? pres.data : null;
       if (!pres.ok) setProvidersMsg(refusalText(pres.status, pres.data), 'err-inline');
       else setProvidersMsg('');

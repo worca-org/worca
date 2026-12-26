@@ -60,14 +60,14 @@ export async function findUi() {
   const port = inst && inst.port ? inst.port : DEFAULT_UI_PORT;
   const probe = await probeUi({ host, port });
   if (probe.state !== 'worca' || probe.info?.legacy) return null;
+  // Why: uiUrl would keep 0.0.0.0 here, and the server answers that Host with 403.
   const dial = !host || host === '0.0.0.0' || host === '::' ? DEFAULT_UI_HOST
     : host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
   return `http://${dial}:${port}`;
 }
 
 const HTTP_TIMEOUT_MS = 30_000;   // a server that accepts and then hangs must not hang the terminal
-/** JSON over http.request (agent:false, Connection: close — the ui-instance.mjs choice, never fetch). Sends the
- *  instance file's token, which a server under agent isolation asks of every caller on its own box (G1). */
+// Why: Not fetch: its kept-open socket crashes the CLI on Windows when it exits right after.
 function httpJson(method, url, body) {
   return new Promise((done, reject) => {
     const data = body === undefined ? null : Buffer.from(JSON.stringify(body));

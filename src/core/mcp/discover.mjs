@@ -97,8 +97,7 @@ function embedsSecret(s) {
   return SECRET_NAME_RE.test(h[1]) || AUTH_RE.test(value) || looksSecret(value);
 }
 
-/** NAME=value whose name is secret-looking (API_KEY=…, DB_PASSWORD=…) or whose value is: the form docker -e,
- *  env and --env= pass a variable in an argument. An empty value is not a secret. */
+// Why: The check of the whole argument does not see a URL after NAME=, so its ?token= value would show.
 function pairSecret(s) {
   const m = PAIR_RE.exec(s);
   return !!m && m[2] !== '' && (SECRET_NAME_RE.test(m[1]) || looksSecret(m[2]) || embedsSecret(m[2]));

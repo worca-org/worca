@@ -22,7 +22,9 @@ export function liveRunSlots() {
   for (const n of names) {
     const file = join(slotDir(), n);
     let s;
+    // Why: Another process may be writing this file now: a throw or a delete here would break its slot.
     try { s = JSON.parse(readFileSync(file, 'utf8')); } catch { continue; }   // mid-write: counted next poll
+    // Why: Another process may have removed it first; a throw here would end this run's start.
     if (!processAlive(s?.pid)) { try { unlinkSync(file); } catch { /* another process cleared it */ } continue; }
     live.push(s);
   }
@@ -38,6 +40,7 @@ export function liveRunSlots() {
  */
 export async function acquireRunSlot({ id, max, signal, check, onWait, pollMs = POLL_MS }) {
   const file = join(slotDir(), `${id}.json`);
+  // Why: A throw here would skip the rest of the run's close, the commit of its work included.
   const release = () => { try { unlinkSync(file); } catch { /* already gone */ } };
   let waited = false;
   for (;;) {
@@ -46,6 +49,8 @@ export async function acquireRunSlot({ id, max, signal, check, onWait, pollMs = 
     if (others.length < max) {
       mkdirSync(slotDir(), { recursive: true });
       writeFileSync(file, JSON.stringify({ id, pid: process.pid, at: Date.now() }));
+      // Why: Another process can take the last slot at the same moment: count again after the write.
+      // Why: Two processes can claim the last slot at once: without this second look both would run.
       if (liveRunSlots().findIndex((s) => s.id === id) < max) return { release, waited };
       release();   // lost the race for the last slot
     }

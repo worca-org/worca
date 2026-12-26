@@ -499,9 +499,7 @@ test('absent/empty modelEnv keeps the spawn env byte-identical (inherit path)', 
 //   guardrail env (inherited or scrubbed) < spawnEnv < modelEnv.
 const CAP_KEY = 'CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY';
 
-/** runWithEnvDump with the cap key pinned in the parent env for the call (undefined = unset). The
- *  child's env never leaves this helper whole — a failed assertion would print it, host tokens and
- *  all: `line(key)` is that key's line ('' when unset), `has(text)` a boolean. */
+// Why: A failed assert on the whole env would print the host's tokens into the log: return only line() and has().
 async function dumpWithAmbientCap(ambient, extraOpts, opts) {
   const prev = process.env[CAP_KEY];
   if (ambient === undefined) delete process.env[CAP_KEY]; else process.env[CAP_KEY] = ambient;
@@ -839,8 +837,7 @@ test('no GitHub or Azure DevOps credential reaches claude: scrub off, scrub on w
       await runWithEnvDump({ modelEnv: { GH_TOKEN: 'from-model', ANTHROPIC_BASE_URL: 'http://p' } }),
     ];
     for (const d of dumps) {
-      // Name the leaking variables (never their values), so a failure says which credential got through.
-      // The planted values exactly: CI's own GITHUB_HEAD_REF can name a branch such as feat/secret-vault.
+      // Why: CI puts the branch name in the env: a looser match fails for a branch with secret- in its name.
       const leaked = d.split('\n').filter((l) => /^[^=]+=(secret-[A-Z_]+|from-model)$/.test(l)).map((l) => l.split('=')[0]);
       assert.deepEqual(leaked, [], 'no credential in the child env');
       for (const k of ADO_KEYS) assert.ok(!d.includes(`${k}=`), `${k} is not in the child env`);

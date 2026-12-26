@@ -105,7 +105,7 @@ const pickText = (pick) => (pick.from === 'remote' ? `${pick.remote || 'origin'}
 /** What Start adds for a picked branch: its name, and for one under Remote the sync that starts the run from the
  *  remote's copy (a branch under Local leaves the sync to the project's own setting, as a named branch does). */
 const pickStart = (pick) => ({ sourceBranch: pick.name, ...(pick.from === 'remote' ? { syncBeforeStart: true } : {}) });
-/** Whether a sentence names this branch as a word of its own (never as a part of another name). */
+// Why: A match inside another name (dev in dev-2) would hide a warning that is still true.
 function namesBranch(text, name) {
   if (!text || !name) return false;
   const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -165,7 +165,7 @@ function createBranchBlock({ doc, ctx, projectDir, isIdle, onPick }) {
   let inUse = null;
   const read = (...opts) => (typeof ctx.branchesOf === 'function'
     ? Promise.resolve().then(() => ctx.branchesOf(projectDir, ...opts)).catch(() => null) : Promise.resolve(null));
-  /** The local branches and the checked-out one, read once; a read that failed is made again at the next need. */
+  // Why: A failed read that is kept would leave this card's picker without local branches for good.
   function branches() {
     if (!local) {
       const mine = read().then((b) => { if ((!b || b.status === 'failed') && local === mine) local = null; return b; });
@@ -240,7 +240,7 @@ export async function prefillFromProposal(block, ctx, { sourceBranch = '' } = {}
   const reqs = !card.source && typeof ctx.requirementsFor === 'function' ? (ctx.requirementsFor(block.id) || []) : [];
   const target = cardTarget(card) || 'project';
   const p = { target, workflowId: workflowIdOf(card) };
-  // Only a set the card named; otherwise the install's default of the moment (New run keeps its last pick without one).
+  // Why: A card that named no set still stores Normal: using it would drop a stricter install default.
   if (namedOf(card).includes('guardrails') && card.guardrailsId) p.guardrailsId = card.guardrailsId;
   else {
     const d = typeof ctx.runDefaults === 'function' ? await ctx.runDefaults(targetQuery(card)) : null;

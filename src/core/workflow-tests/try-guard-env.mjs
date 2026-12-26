@@ -27,7 +27,7 @@ const DENIED_COMMANDS = ['git push', 'git push:*', 'git remote add:*', 'git remo
 /** D56: the permission rules a try adds (guardrails.mjs NORMAL_DENY's push and publish pairs, plus the forge CLIs), for
  *  Bash and for the CLI's PowerShell tool (the free proof saw 2.1.304 refuse `PowerShell(git push:*)`). */
 export const TRY_DENY = Object.freeze([...DENIED_COMMANDS.map((c) => `Bash(${c})`), ...DENIED_COMMANDS.map((c) => `PowerShell(${c})`)]);
-// Forward slashes, as host-guard.mjs `hostGuardHookEntry` does: JSON would double each backslash, and both shells accept them.
+// Why: Windows: cmd keeps a doubled backslash, Git Bash does not. A hook that is not found blocks nothing.
 const fwd = (s) => String(s).replaceAll('\\', '/');
 export const standInDir = (home = worcaHome()) => join(home, 'workflow-tests', 'bin');
 /** Final review I3: where the guard records when a try's own log file is not known (its run folder is gone). The guard never
@@ -82,6 +82,8 @@ export function standInFiles(name, { node = process.execPath, script = TRY_GUARD
     '> "%WORCA_STAND_IN_ARGS%" (',
     '  echo on',
     '  for %%a in (1) do (',
+    // Why: cmd fills in %* before it parses the line: after `node`, an & in the arguments
+    // would start a command. The text behind rem is not parsed.
     'rem #%*#',
     ')',
     ')',
@@ -94,8 +96,7 @@ export function standInFiles(name, { node = process.execPath, script = TRY_GUARD
   return { sh: `#!/bin/sh\nexec "${fwd(node)}" "${fwd(script)}" --stand-in ${name} "$@"\n`, cmd };
 }
 
-/** Writes `text` only when the file differs, through a temp file in the same folder and a rename: a try starting while
- *  another refreshes the folder never runs a half-written stand-in. */
+// Why: Another try may start a stand-in right now: a plain write would hand it half a script.
 function writeIfChanged(file, text, mode = null) {
   let same = false;
   try { same = readFileSync(file, 'utf8') === text; } catch { /* missing: write it */ }

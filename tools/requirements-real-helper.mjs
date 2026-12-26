@@ -1,19 +1,6 @@
 #!/usr/bin/env node
-// tools/requirements-real-helper.mjs
-// Real Feature chat calls on a fixture feature (plans/requirements-a3-design.md §8 "Real calls"): five messages on a feature with a
-// product brief, a file and a pending round, each one real helper call through sendMessage and the real runner. Per call: the cost,
-// the cache reads and writes (D4: whether helper calls of one feature share a prefix), and whether the reply parsed. The figures
-// go into the pull request. A sandbox WORCA_HOME (the store lands in <sandbox>/.worca-cc); the real HOME keeps Claude Code signed
-// in; Worca's settings file is the sandbox's own (WORCA_SETTINGS_FILE), so the person's model entries do not apply. Routing to another endpoint (a base URL, Vertex, Bedrock, an API key...) is
-// refused before any call unless --allow-routed, with tools/requirements-real-read.mjs's own checks (imported from there): this
-// shell's environment, Claude Code's user and managed settings, and Worca's model entry. Only key names are printed.
-//
-//   node tools/requirements-real-helper.mjs [--max-usd <n>] [--sandbox <dir>] [--out <file.json>] [--allow-routed] [--yes]
-//
-// Without --yes it is a dry run: it sends nothing and makes no folder. With --yes it calls the model and THIS COSTS MONEY.
-// The cap (--max-usd, default 1.00): every call gets the budget left (the larger of the CLI's reported and Worca's booked spend
-// is taken off) as --max-budget-usd, and no call starts once nothing is left; one call can still overshoot a little. It refuses to run with WORCA_MOCK / ORCH_MOCK set. Exit: 0 every reply parsed; 1 a reply failed or the cap
-// stopped it; 2 usage, mock mode or refused routing.
+// Usage: node tools/requirements-real-helper.mjs [--max-usd <n>] [--sandbox <dir>]
+// [--out <file.json>] [--allow-routed] [--yes]; --yes costs money
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';

@@ -55,6 +55,7 @@ const extOf = (name) => { const b = String(name).split(/[\\/]/).pop() || ''; con
 const sizeOf = async (p) => { try { const s = await stat(p); return s.isFile() ? s.size : null; } catch { return null; } };
 
 const inflight = new Map();          // sha256 -> Promise<void>: one conversion per document, however many ask
+// Why: soffice is heavy: several at once can use up the memory of a small server.
 let queue = Promise.resolve();       // one conversion at a time: soffice is heavy, and two share nothing
 
 /**
@@ -93,12 +94,14 @@ async function convert(buf, ext, { bin, out, cacheDir, timeoutMs }) {
   try {
     const src = join(work, `in${ext}`);
     await writeFile(src, buf);
+    // Why: With the default profile, a running desktop LibreOffice blocks the conversion.
     await runSoffice(bin, ['--headless', '--norestore', '--nologo', '--nodefault', '--nolockcheck',
       `-env:UserInstallation=${pathToFileURL(join(work, 'profile')).href}`, '--convert-to', 'pdf', '--outdir', work, src], { cwd: work, timeoutMs });
     const pdf = join(work, 'in.pdf');
     const size = await sizeOf(pdf);
     if (!size) throw fail('CONVERT_FAILED', 'LibreOffice could not convert this document.');
     if (size > OFFICE_LIMITS.maxPdfBytes) throw fail('TOO_LARGE', 'This document is too large to preview.');
+    // Why: rename needs the same file system, and a copy instead would show a reader half a PDF.
     await rename(pdf, out);                         // same file system: a reader never sees half a PDF
     await prune(cacheDir);
   } finally {
@@ -109,6 +112,7 @@ async function convert(buf, ext, { bin, out, cacheDir, timeoutMs }) {
 // soffice children still running. Each leads its own process group (detached), so a terminal's Ctrl+C never reaches
 // it and a hung one would outlive the server: the group goes down when this process exits (as script-runner's `live`).
 const running = new Set();
+// Why: A detached soffice gets no Ctrl+C from the terminal: a hung one would outlive the server.
 process.on('exit', () => { for (const c of running) killTree(c); });
 
 function runSoffice(bin, args, { cwd, timeoutMs }) {

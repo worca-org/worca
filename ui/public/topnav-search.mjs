@@ -127,7 +127,7 @@ export function createTopnavSearch({ doc, win, root, getSources, loadLazy, onAsk
     return g;
   }
 
-  /** Paint the popover. `keep`: hold the active row (by key) across a repaint the user did not cause. */
+  // Why: Rows also repaint when a late answer lands: without keep, Enter would open another row.
   function render({ keep = false } = {}) {
     if (!st.open) return;
     const query = input.value.trim();

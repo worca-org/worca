@@ -325,8 +325,7 @@ const FACT_SELECT = `
       CASE WHEN p.total_cost_usd > 0 THEN p.total_cost_usd ELSE COALESCE(s.sc, 0) END AS totalUsd${TOTALS_FROM}
     LEFT JOIN projects pj ON pj.key = p.project_key`;
 const FACT_STATUS = { done: 'finished', stopped: 'stopped', error: 'failed', paused: 'paused', interrupted: 'paused' };
-// Ledger spend whose pipelines row is gone (src/core/pipeline-delete.mjs keeps cost_ledger rows): it counts in the
-// totals, so it gets a fact too. `orphan: true` keeps it out of runIds (nothing to open), not out of the chart.
+// Why: A deleted run keeps its ledger rows: without a fact of its own, its money lands on another run.
 const ORPHAN_FACT = Object.freeze({ person: null, project: null, workflow: null, status: null, pr: null,
   usd: 0, hours: 0, inCohort: false, orphan: true, startedMs: null, hourBucket: -1 });
 
@@ -527,6 +526,7 @@ export function getStats({ range = 'month', now = new Date(), from = null, to = 
     prevEnd = windowStart; bucket = 'day';
   } else if (range === 'custom') {
     ({ start: windowStart, end: windowEnd } = customWindow(from, to));
+    // Why: Summer time leaves a fraction here; unrounded, the previous window can start a day off.
     const days = Math.round((windowEnd - windowStart) / DAY_MS);   // DST-safe: whole local days
     prevStart = new Date(windowStart.getFullYear(), windowStart.getMonth(), windowStart.getDate() - days);
     prevEnd = windowStart; bucket = days > 92 ? 'month' : 'day';
@@ -585,8 +585,7 @@ export function getStats({ range = 'month', now = new Date(), from = null, to = 
   // Hourly bars pin terminal outcomes to the hour of the terminal write; the
   // day/month bars keep cohort-by-start. Money is ledger-exact either way.
   const bucketTotalsFn = range === 'today' ? updatedTotals : cohortTotals;
-  // Buckets end at min(now, windowEnd − 1 ms) and are clamped to the window, so a past window
-  // (Last month) is fully drawn and a month bucket of a custom range never counts money outside it.
+  // Why: A month bucket reaches past a custom range: unclamped, it counts money from outside the window.
   const seriesEnd = new Date(Math.min(now.getTime(), windowEnd.getTime() - 1));
   const seriesWindows = buildBuckets(windowStart, seriesEnd, bucket).map(({ startMs: s0, endMs: e0 }) => ({
     startMs: Math.max(s0, windowStart.getTime()), endMs: Math.min(e0, windowEnd.getTime()),

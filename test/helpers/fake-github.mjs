@@ -31,8 +31,7 @@ export async function fakeGithub() {
     run(bare, base ? ['read-tree', base] : ['read-tree', '--empty'], { env });
     for (const e of entries) {
       if (e.remove) { run(bare, ['update-index', '--force-remove', e.path], { env }); continue; }
-      // From a file, not --stdin: on macOS a synchronous spawn's `input` to git sometimes never reaches its end under
-      // parallel load, and git waits on stdin for good.
+      // Why: On macOS under load a sync spawn's `input` to git may never end, and git then waits for ever.
       const file = join(root, `blob-${randomBytes(4).toString('hex')}`);
       writeFileSync(file, e.content);
       const blob = run(bare, ['hash-object', '-w', '--no-filters', '--', file]);

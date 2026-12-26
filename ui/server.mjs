@@ -203,6 +203,7 @@ import { askCardRoute } from './routes/chat/thread-cards.mjs';
 // printer no longer fires (a bare listener would NOT suppress the warning and would
 // double-print every OTHER warning), then attach our single filtering listener.
 // The credential broker's secret leaves process.env before anything can spawn: no child inherits it.
+// Why: Removed from the environment before the first spawn, or every child process inherits them.
 sealBrokerSecret(); sealEgressSecret(); sealGithubAppKey();   // and the egress sidecar's, and the GitHub App key's (read once)
 process.removeAllListeners('warning');
 process.on('warning', (w) => {
@@ -219,9 +220,7 @@ preflightDeps();
 // This process is the worca server: the only one that may build project environments (it holds the backend
 // keys; plans/e2b-execution-design.md §18). A test that imports this module acts as the server.
 markServerProcess();
-// CONTRACT §0: one git answer before anything can spawn git — at import, so every process that loads this module has it:
-// `npm start` / `worca ui`, and the CDP proofs and screenshot tools (tools/verify-*-cdp.mjs) that import the server and call
-// listen themselves. WORCA_GIT=0|1 answers without a probe (the suite runs with 1).
+// Why: Until this answers, git counts as missing: boot sweeps, checkouts and new projects would skip it.
 await gitState();
 
 // What the routes (ui/routes) and the server's own modules (ui/server) read: each name is put on it beside its definition.
@@ -457,6 +456,8 @@ const wss = new WebSocketServer({
   noServer: true,
   path: '/ws',
   verifyClient: (info, done) => {
+    // Why: isLocalRequest below comes too late: an extension token returns
+    // first, so a network caller with one would get in.
     if (!isTrustedPeer(info.req)) return done(false, 403);   // G4: before the extension gate, as for HTTP
     dropUntrustedIdentityHeader(info.req);
     const ext = extensionSocketAuth(info.req);
@@ -484,12 +485,11 @@ const wss = new WebSocketServer({
 // reports it, so this side of the pair only has to not throw.
 wss.on('error', () => {});
 server.on('upgrade', (req, socket, head) => {
-  // Node takes the http server's 'error' listener off an upgraded socket; ws's handleUpgrade adds its own, the 400 below
-  // and a gate's refusal in upgradePreview would not: a client that resets mid-answer (EPIPE) would end Worca.
+  // Why: Node leaves an upgraded socket without an error listener: a client reset during the answer would end Worca.
   socket.on('error', () => socket.destroy());
   const path = String(req.url || '').split('?')[0];
   if (path === '/ws') { wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req)); return; }
-  // No unhandledRejection handler here (F29): a throw inside the upgrade path must end only this socket.
+  // Why: Nothing handles unhandledRejection here: a rejected upgrade would end the whole server.
   if (path.startsWith('/preview/')) { upgradePreview(req, socket, head).catch(() => socket.destroy()); return; }
   socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n', () => socket.destroy());
 });
@@ -520,12 +520,7 @@ function heartbeatTick(set = sockets) {
 const heartbeat = setInterval(() => heartbeatTick(), HEARTBEAT_MS);
 heartbeat.unref();
 
-// server.close() only calls back once every connection is gone, and Node's
-// closeAllConnections() skips UPGRADED sockets — a WebSocket whose close
-// handshake has not completed (a client that vanished, or a test tearing down
-// right after ws.close()) keeps the callback from ever firing; under load that
-// is a hang. Terminate the lingering clients first so close() is deterministic
-// on every OS; the per-socket 'close' handlers below drop them from `sockets`.
+// Why: close() never calls back while an upgraded WebSocket is open: Node's closeAllConnections() skips those.
 {
   const httpClose = server.close.bind(server);
   server.close = (cb) => {
@@ -551,7 +546,7 @@ function acceptExtensionSocket(ws, req) {
     let msg = null;
     try { msg = JSON.parse(String(raw)); } catch { return; }
     const threadId = msg && msg.type === 'subscribe' && typeof msg.threadId === 'string' ? msg.threadId : null;
-    // askSocketSees refuses composer threads for extension sockets, so a running composer turn is never replayed.
+    // Why: Without askSocketSees a paired extension could replay a running workflow composer's chat.
     if (threadId && askJobs.has(threadId) && askSocketSees(ws, threadId)) replayAskJob(ws, askJobs.get(threadId));
   });
 }
@@ -700,11 +695,7 @@ watchReadiness({ projectSyncEvents, policyEvents, emitChanged, broadcast });
 // D6: every open tab rewrites <html data-flags> and #flag-gates, without a reload.
 flagEvents.on('changed', (flags) => broadcast({ type: 'flags', flags }));
 
-// ---------------------------------------------------------------------------
-// The server's parts (ui/server). Each is made once, with the context; what it gives goes on the context, for the routes
-// and the other parts, and what this file uses itself is named here. A part reads the others when it is asked something,
-// not while it is made: the few that read one at once come after it.
-// ---------------------------------------------------------------------------
+// Why: A part that reads another while it is made must come after it, or it silently gets undefined.
 const runEvents = createRunEvents(ctx);
 const runSequences = createRunSequences(ctx);
 provide(ctx, { runEvents, runSequences, ...createSequencePr(ctx), serverMockMode });   // serverMockMode: declared below, and read while routes register
@@ -760,18 +751,8 @@ const { DRAIN, drainServer, bootResumePicks, autoResumeOnBoot } = provide(ctx, c
 provide(ctx, createTeamErrors(ctx));
 const { bootMaintenance } = createBootMaintenance(ctx);
 
-// ---------------------------------------------------------------------------
-// Teams ingress (chat-connectivity-design.md §4.7) — the ONE deliberate,
-// auditable exemption from the loopback guard below: Bot Framework can only
-// deliver inbound Teams activities to a public HTTPS endpoint (via a
-// user-supplied tunnel), so this route is mounted BEFORE express.json and
-// BEFORE the guard. Hardening: capability-URL token (per-channel ingressToken
-// secret, timingSafeEqual, uniform 404 on ANY mismatch), 256 KB raw body cap,
-// 60 req/min bucket, worker-down 503, 10 s forward timeout 504. The worker
-// validates the Bot Framework JWT (issuer/audience/exp/serviceUrl) — bodies
-// and Authorization headers are NEVER logged host-side. Everything outside
-// /api/ingress stays loopback-guarded even through the tunnel.
-// ---------------------------------------------------------------------------
+// Why: The ingress routes are open to the internet: never log a path (the
+// Teams one holds its token), headers or a body.
 const ingressBucket = new TokenBucket(60);
 const INGRESS_ID_RE = /^[a-z][a-z0-9-]{0,63}$/;
 
@@ -816,13 +797,7 @@ app.post('/api/ingress/teams/:plugin/:channelId/:token',
     }
   });
 
-// ---------------------------------------------------------------------------
-// GitHub webhook ingress (#711, docs/git-automations.md): the second exemption from the loopback guard, mounted
-// here for the same reason as Teams'. It answers 404 to everything unless a secret is
-// set (WORCA_GH_WEBHOOK_SECRET) and the body's HMAC-SHA256 matches X-Hub-Signature-256 — so a probe cannot tell it
-// exists. Bodies are never logged. A repeated X-GitHub-Delivery is acknowledged and dropped. The event is handled
-// after the answer: GitHub waits 10 s at most.
-// ---------------------------------------------------------------------------
+// Why: Must stay above the host guard and the sign-in check: GitHub sends a public host name and no sign-in.
 let automationsHeld = false;   // true after a failed graduateAutomations step: runner stopped, webhooks shut (this process)
 const githubIngressBucket = new TokenBucket(120);
 app.post('/api/ingress/github', express.raw({ type: '*/*', limit: '1mb' }), (req, res) => {
@@ -934,8 +909,7 @@ app.use('/design-preview', createPreviewGate({
 }));
 
 app.use((req, res, next) => {
-  // A Browser tab's preview page runs in an opaque origin (Origin: null) by design: /preview/ requests are held to the
-  // Host check here and to their per-tab token in the proxy (issue 1064). S1 itself is unchanged for every other request.
+  // Why: A sandboxed preview page sends the origin "null", so only its host can be checked here.
   const previewOk = isPreviewPath(req.path) && previewHostOk(req);
   if (!previewOk && !req.worcaExtensionRoute && !isLocalRequest(req)) return res.status(403).json({ error: HOST_FORBIDDEN });
   next();
@@ -950,8 +924,8 @@ app.use((req, res, next) => {
 app.use((req, res, next) => {
   if (!identityCheck && !REMOTE_ACCESS_CHECK.errors.length) return next(); // local mode: no await
   if (req.method === 'GET' && req.path === '/api/health') return next();
-  // B2: the platform's drain call carries the heartbeat token, not a person's sign-in (the route
-  // checks the token itself; anything else here still needs a sign-in).
+  // Why: The platform's drain call has no sign-in: refused here, a deploy
+  // would kill running work instead of pausing it.
   if (req.method === 'POST' && req.path === '/api/drain' && process.env.WORCA_HEARTBEAT_TOKEN
     && bearerMatches(req.headers.authorization, String(process.env.WORCA_HEARTBEAT_TOKEN).trim())) return next();
   requestIdentity(req).then((who) => {
@@ -973,17 +947,7 @@ app.use((req, res, next) => {
   });
 });
 
-/**
- * D4: under agent isolation a caller on this machine may be the agent itself. Identity is skipped for a
- * loopback peer + loopback Host (requestIdentity). In local mode the host guard accepts `Host: localhost`
- * from ANY peer, so a peer at one of this machine's own addresses (the container's eth0) counts too.
- * A request that carries a verified sign-in (`req.worcaUser` with an email/sub) is a person: the agent
- * holds no identity token. agentIdentity() reads process.env per call (tests flip it between requests).
- *
- * G1: such a caller is the operator only with the per-boot token (UI_TOKEN_HEADER). It lives in memory
- * and in ui.json (0600, in worca's home): the worca user reads it (the in-box `worca` CLI), an agent user
- * cannot, and it is never put in an environment, so no spawn inherits it.
- */
+// Why: Only the address counts here: with a Host test too, an agent sending a public Host would pass as the operator.
 const UI_TOKEN = newUiToken();
 const hasUiToken = (req) => {
   const got = Buffer.from(String(req?.headers?.[UI_TOKEN_HEADER] || ''));
@@ -993,8 +957,7 @@ const hasUiToken = (req) => {
 const signedInPerson = (req) => !!(req.worcaUser && (req.worcaUser.email || req.worcaUser.sub));
 const thisBoxCaller = (req) => !!(req && agentIdentity() && !signedInPerson(req) && isThisBox(req));
 const agentMayBeCaller = (req) => thisBoxCaller(req) && !hasUiToken(req);
-// What a possible agent still reaches: the healthcheck, and routes that check their own credential
-// (the per-turn Ask relay and command tokens, the shutdown bearer).
+// Why: An agent reaches these without the token: add only a route that checks a credential of its own.
 const AGENT_OPEN_ROUTES = new Set(['GET /api/health', 'POST /api/ask/relay', 'POST /api/ask/commands', 'POST /api/shutdown']);
 const AGENT_CALLER_BLOCKED = 'Worca refuses callers on this machine while agent isolation is on, unless they send the instance token (the worca CLI does). Open Worca through its published address.';
 /** G1 + G17 for one request (HTTP or a WebSocket upgrade): false = refuse it. A caller from this box names
@@ -1009,8 +972,7 @@ app.use((req, res, next) => {
   if (admitThisBoxCaller(req)) return next();
   res.status(403).json({ error: AGENT_CALLER_BLOCKED, code: 'AGENT_CALLER_BLOCKED' });
 });
-// The Browser tab's preview proxy (issue 1064): after the peer, host, identity and agent gates, before any body parser
-// (a proxied POST streams through unread) and the static files.
+// Why: Before the body parsers: a POST body that they have read would never reach the dev server.
 app.use((req, res, next) => (isPreviewPath(req.path) ? handlePreview(req, res) : next()));
 
 // Ask threads have an owner (ask_threads.created_by). On a shared deployment (a real per-person
@@ -1099,6 +1061,7 @@ for (const row of vendorFiles()) app.get(row.path, sendVendorFile(row));
 // Models are no-store: the worker keeps no copy either (speech-worker.mjs), so the disk
 // holds ONE copy — worca's — and "Remove speech models" really frees the space.
 // The runtime (~25 MB) may sit in the HTTP cache: pinned bytes that never change.
+// Why: A model in the browser cache would stay on disk after "Remove speech models".
 const sendSpeechAsset = (res, next, cache = 'no-store') => ({ file, type }) => {
   res.type(type);
   res.set('X-Content-Type-Options', 'nosniff');
@@ -1684,11 +1647,12 @@ if (isMain) {
   await migrateSecretVaultFlag();   // the graduated flag becomes secretVault.enabled, before the secret migration reads it
   try { graduateAutomations({ settings: settingsToChange }); }   // the graduated gitAutomations flag: an install that had it off keeps its rules, turned off
   catch (err) { automationsHeld = true; console.warn(`[worca-ui] automations upgrade: ${err?.code === 'JSON_UNREADABLE' ? 'automations and their webhooks wait until settings.json is corrected and Worca is started again' : err?.message || err}`); }
-  // The vault's start under one deadline (never rejects): the key's prime, since the proxy login, channels, the notifier, plugin models and the
-  // proxy host read vaulted secrets once at start, then the one-time move of file-stored secrets (local install). Settings shows a failed OS-store check.
+  // Why: The proxy login, channels and plugin models read vaulted secrets
+  // once at start: not awaited, they read as empty.
   noteStoreCheck(await startSecretVault({ reason: 'start', deployment: DEPLOYMENT }));
   let fetchProxy = null;
   try {
+    // Why: An agent or a fetch started before this would escape the outbound network policy.
     EGRESS_LIVE = await startLiveEgress({
       vaultSettled: true,   // startSecretVault above: no second wait on the OS key store
       log: (l) => console.log(`[worca-ui] egress: ${l}`),
@@ -1703,8 +1667,7 @@ if (isMain) {
     process.exit(78);
   }
 
-  // Outbound calls honor HTTP(S)_PROXY / NO_PROXY (src/core/env-proxy.mjs). First: the
-  // broker check below is already one.
+  // Why: Before the broker check: that call needs the proxy too, or Worca behind one refuses to start.
   fetchProxy = useEnvProxy();
   const proxyLine = proxyNotice(fetchProxy);
   if (proxyLine) console[proxyLine.level === 'warn' ? 'warn' : 'log'](`[worca-ui] ${proxyLine.text}`);
@@ -1823,8 +1786,7 @@ if (isMain) {
   };
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('SIGTERM', () => shutdown('SIGTERM'));
-  // 'exit' handlers must be synchronous; removeUiInstance is. `ifPid` keeps an
-  // old server exiting late from deleting the file a newer one just wrote.
+  // Why: Another server on this home may own the file by now: without ifPid this exit would delete its token.
   process.on('exit', () => { if (wroteInstanceFile) removeUiInstance({ ifPid: process.pid }); });
 
   server.listen(PORT, HOST, () => {

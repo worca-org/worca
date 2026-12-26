@@ -416,6 +416,7 @@ function byFormOwner(names, reads) {
       const desc = Object.getOwnPropertyDescriptor(win.Element.prototype, name) ?? Object.getOwnPropertyDescriptor(win.Node.prototype, name);
       Object.defineProperty(win.HTMLFormElement.prototype, name, { configurable: true, get() {
         const control = elements.call(this).namedItem(name);
+        // Why: Without the cap, an endless morphdom walk hangs this file instead of failing a test.
         if (control && ++reads.n <= 10000) return control;
         return desc.get ? desc.get.call(this) : desc.value;
       } });

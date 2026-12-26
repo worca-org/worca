@@ -317,6 +317,7 @@ export function createArtifactBrowser({
     if (!hits.length) next.appendChild(h('p', 'afb-empty', `No artifacts match “${st.query.trim()}”`));
   }
 
+  // Why: A key can hold a quote or a backslash: a selector built from it throws or finds nothing.
   const keyed = (k) => [...root.querySelectorAll('[data-focus-key]')].find((n) => n.dataset.focusKey === k) || null;
   /** Focus back where it was after a repaint; a control that went hands it to its folder, then the folder above —
    *  never <body>. Keys are never built into a selector (a Windows path holds `:` and `\`). */

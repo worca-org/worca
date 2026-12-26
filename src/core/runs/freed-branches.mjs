@@ -27,6 +27,7 @@ export function isHandedOver(dir) {
     const terminals = canon(branchWorktreeRoot(worcaHome()));
     if ([dir, canon(dir)].some((d) => pathInside(terminals, d, { strict: true, fold: FOLD }))) return true;
     const up = dirname(dir);
+    // Why: The home may have been another one, or `runs` a link: a miss here lets Archive delete a person's branch.
     const runs = dirname(dirname(up));   // the home can have been another one then, and `runs` can be a link
     const inRunRoot = basename(up) === 'repos' && (basename(runs) === 'runs' || canon(runs) === canon(join(worcaHome(), 'runs')));
     const row = getDb().prepare('SELECT target, project_key, branch, workspace_meta FROM pipelines WHERE id = ?')
@@ -39,7 +40,7 @@ export function isHandedOver(dir) {
 /** The same question of one branch record: whether its `worktreeDir` is one that a person may have work in. */
 export const isPersons = (br) => !!br?.worktreeDir && !!(br.commitFailed || (br.checkout && !br.checkout.external));
 
-/** Notes that the worktree at `dir` held the branch `name` in the repository of `commonDir` until now. Throws when it cannot. */
+// Why: Let this throw: without the note, Archive could delete a branch that holds a person's commits.
 export const noteFreedBranch = (commonDir, name, dir) => writeStoreMeta(metaKey(commonDir, name), 'freed-branch', { dir });
 
 /** The folder of the checkout that held the branch `name` last, noted when its registration went, or null. */

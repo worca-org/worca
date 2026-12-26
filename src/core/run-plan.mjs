@@ -94,15 +94,13 @@ const refuse = (code, ...args) => {
   return new RunPlanError(code, typeof t === 'function' ? t(...args) : t);
 };
 
-/**
- * Read an open handle's text, closing it: refused when it has another hard link, is far over the limit, is empty, or
- * holds more than RUN_PLAN_MAX_CHARS characters. `notThere` is the refusal for a handle that is no longer the file.
- */
+// Why: Agents can write these folders: a link or hard link planted there would hand them a file they cannot read.
 async function readHandle(fh, notThere) {
   try {
     const st = await fh.stat();
     if (!st.isFile() || st.nlink !== 1) throw notThere();
     if (st.size > MAX_BYTES) throw refuse('tooBig');
+    // Why: A file can grow after its stat: without the bound a huge one is read into memory whole.
     const buf = await readAtMost(fh, MAX_BYTES + 1, st.size);
     if (buf.length > MAX_BYTES) throw refuse('tooBig');
     const text = buf.toString('utf8');
@@ -172,6 +170,8 @@ async function readProjectFile(value, { projectDir, workspaceId }) {
     // its last component is checked: a link swapped in ABOVE it is followed. On Linux (the hosted agent isolation)
     // openRegular checks the opened handle against the root, which closes that; off Linux there is no agent isolation,
     // and the path walk is accepted.
+    // Why: An agent can put a link in the project folder's place, and its target would count as the
+    // project. On Linux `root` below also catches a link swapped in above it.
     const base = await lstat(dir);
     if (base.isSymbolicLink() || !base.isDirectory()) throw notThere();
     root = await realpath(dir);

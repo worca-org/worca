@@ -202,8 +202,7 @@ input.wfv-name:focus-visible{box-shadow:0 0 0 2px var(--ink);}
 @media (prefers-reduced-motion:reduce){.wfl{transition:none;}.wfl-item.is-flash{animation:none;}}
 /* Workflow versions (plans/workflow-tests-plan.md Part 1). The Canvas · Versions buttons keep the .seg 28px (A5). */
 .wfv-vstatus{margin:0 4px;white-space:nowrap;color:var(--ink-2);}
-/* The page sits on the stage above the canvas overlay (10) and under the top bars (20); the canvas tools leave while it shows.
-   The bars' room is the page's top border, outside what scrolls: the page's text never passes under them. */
+/* Why: On a layer over the top bars this page covers the buttons that lead out of it. */
 .wfv-versions{position:absolute;inset:0;z-index:calc(var(--z-sticky) + 5);overflow:auto;background:var(--bg);border-top:64px solid var(--bg);padding:8px 32px 48px;}
 .wfv-changes{margin:4px 0 12px;padding-left:18px;}
 .wfv-changes li{margin:2px 0;}

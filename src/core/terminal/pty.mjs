@@ -72,7 +72,7 @@ export function loadPty(env = process.env) {
 }
 export function _resetPtyForTests() { cached = null; }
 
-/** Shells still running, killed synchronously if the host exits without a graceful close. */
+// Why: Without this, open shells and their commands keep running when the server exits without a close.
 const live = new Set();
 process.on('exit', () => {
   for (const h of live) {
@@ -92,6 +92,7 @@ export function spawnTerminal({ file, args = [], cwd, env, cols = 100, rows = 30
 }
 
 function groupSignal(pid, sig, platform, fallback) {
+  // Why: Throws when the group is gone already; uncaught, a close or the kill at server exit stops half way.
   if (platform !== 'win32' && pid) { try { process.kill(-pid, sig); return; } catch { /* not a group leader */ } }
   try { fallback(sig); } catch { /* gone */ }
 }
@@ -102,6 +103,7 @@ function viaPty(pty, { file, args, cwd, env, cols, rows, platform }) {
     pid: p.pid,
     mode: 'pty',
     write: (s) => { try { p.write(s); } catch { /* exited */ } },
+    // Why: node-pty throws here once the shell is gone; a resize just then would crash the server.
     resize: (c, r) => { try { p.resize(c, r); } catch { /* exited */ } },
     signal: (sig) => groupSignal(p.pid, sig, platform, (s) => p.kill(platform === 'win32' ? undefined : s)),
     onData: (cb) => { p.onData((d) => cb(String(d))); },
@@ -118,6 +120,7 @@ function viaPipes({ file, args, cwd, env, platform }) {
   });
   child.stdout?.setEncoding('utf8');
   child.stderr?.setEncoding('utf8');
+  // Why: Without a listener, a write to a shell that just exited (EPIPE) crashes the server.
   child.stdin?.on('error', () => { /* the shell went away mid-write */ });
   const exitCbs = [];
   let ended = false;
@@ -149,7 +152,7 @@ function psRows() {
   return r.stdout.split('\n').map((l) => l.trim().split(/\s+/).map(Number)).filter((a) => a.length === 2 && a.every(Number.isFinite));
 }
 
-/** Every descendant of `pid`, deepest first (a job-control job lives in its own group, so kill(-pid) misses it). */
+// Why: Job control gives each job its own process group: kill(-pid) would leave those jobs running.
 export function descendantPids(pid, rows = psRows) {
   const kids = new Map();
   for (const [p, pp] of rows()) { if (!kids.has(pp)) kids.set(pp, []); kids.get(pp).push(p); }
@@ -176,10 +179,7 @@ export function signalDescendants(pid, sig, platform = process.platform, rows = 
 /** SIGKILL every descendant of `pid` (not `pid` itself). Returns how many were signalled. */
 export const killDescendants = (pid, platform = process.platform, rows = psRows) => signalDescendants(pid, 'SIGKILL', platform, rows);
 
-// ── Windows (Git Bash) ───────────────────────────────────────────────────────────────────────────
-// Git for Windows' bin\bash.exe is a launcher: the shell is its usr\bin\bash.exe child (next to a conhost.exe over
-// pipes). MSYS forks through stubs that exit, so a command's Windows parent is gone: only MSYS's own table (ps.exe)
-// links a command to its shell. Kill = taskkill /PID <literal pid> /T /F, never by image name.
+// Why: MSYS commands are in no Windows process tree; only MSYS's ps.exe lists them while their shell lives.
 
 const validPid = (pid) => Number.isInteger(pid) && pid > 0;
 const LIST_OPTS = { encoding: 'utf8', windowsHide: true, timeout: 15000 };
@@ -306,6 +306,7 @@ export function winReapable(pid, { shell, sinceMs, run = spawnSync } = {}) {
   if (!validPid(pid) || !shell || !Number.isFinite(sinceMs)) return false;
   const r = run('powershell.exe', cimArgs(pid), LIST_OPTS);
   const me = r?.status === 0 && r.stdout ? parseWinRows(r.stdout).find((x) => x[0] === pid) : null;
+  // Why: No creation time means unknown: a kill could then end another program that got this pid.
   if (!me || !me[2]) return false;
   const since = (sinceMs + 11644473600000) * 10000 + 1e7;       // the mtime as a FILETIME, +1 s for clock rounding
   return me[3].toLowerCase() === win32.basename(String(shell)).toLowerCase() && me[2] <= since;
@@ -334,6 +335,7 @@ export function terminalReapOptions(pidFile, {
   const shellOf = (pid) => rows.find((r) => r?.pid === pid)?.shell || null;
   const norm = (f) => win32.normalize(f).toLowerCase();
   const trustedSet = new Set(trustedShells().filter((f) => win32.isAbsolute(f) && !isWslLauncher(f, env)).map(norm));
+  // Why: The pid file is not trusted: ps.exe runs only from a shell folder worca itself would pick.
   const trusted = (s) => (isSafeWinBashPath(s) && trustedSet.has(norm(s)) ? s : null);
   return {
     isGroupLeader: async (pid) => winReapable(pid, { shell: shellOf(pid), sinceMs, run }),

@@ -131,6 +131,7 @@ export function maskAliases(projectDir, masks) {
   const out = [];
   for (const rel of masks) {
     let st; try { st = statSync(join(projectDir, rel)); } catch { continue; }
+    // Why: A case-sensitive Mac volume still opens a name in its other Unicode form, past the mask.
     for (const alias of new Set([swapCase(rel), rel.normalize('NFD'), rel.normalize('NFC')])) {
       if (alias === rel) continue;
       let as; try { as = lstatSync(join(projectDir, alias)); } catch { continue; }
@@ -151,11 +152,7 @@ export function maskAliasRefusal(projectDir, aliased) {
 // compose interpolates `$` in every string, so a literal one is written `$$`.
 const composeValue = (value) => JSON.stringify(value).replaceAll('$', () => '$$');
 
-/**
- * The compose project (`-p`) of a project-scoped box. Its own name gives it its own containers and volumes
- * (worca-home, claude-config): a box that ran other projects keeps their run checkouts, store and database in its
- * worca-home volume, and every agent can read that volume. Stable per real path, and a valid compose project name.
- */
+// Why: One shared compose project would let this project's agents read other projects' runs in its `worca-home` volume.
 export function boxName(projectDir) {
   const slug = basename(projectDir).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30).replace(/-+$/, '') || 'project';
   return `worca-${slug}-${createHash('sha1').update(projectDir).digest('hex').slice(0, 8)}`;

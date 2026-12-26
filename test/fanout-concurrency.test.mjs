@@ -85,6 +85,7 @@ async function childEnvOf(node, ambient) {
   }
   // Only the cap line leaves this helper: a failed assertion prints its value, and the child's whole
   // env can hold a host's tokens.
+  // Why: A failed assert on the whole env would print the host's tokens into the log: return only this line.
   return (await readFile(out, 'utf8')).split(/\r?\n/).filter((l) => l.startsWith('CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY=')).join('\n');
 }
 

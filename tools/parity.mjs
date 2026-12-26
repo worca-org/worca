@@ -1,11 +1,4 @@
-// tools/parity.mjs — #919 slice 2: end-to-end parity of two targets (routes, flows, visuals, timings).
-//   snapshot --target T --out DIR                         one target → DIR/snapshot.json + DIR/shots/*.png
-//   compare  --a DIR --b DIR --out DIR                    two snapshots → report.json + report.md (exit 1 unless PASS)
-//   run      --a T --b T --out DIR [--quick] [--no-timing-gate]   both snapshots (timings interleaved) + compare
-//   crawl    --a T --b T [--b T …] [--b-screens T …] --out DIR [--workers N (4)] [--screens GLOB] [--no-control] [--keep] [--dev SHA]
-//                                                         the differential crawl (tools/parity/crawl.mjs; tree: and package: only;
-//                                                         --b-screens T compares T at screen level: no elements, no key probes)
-// T is tree:DIR | package:DIR (npm pack of that tree) | docker:IMAGE. See docs/parity-harness.md.
+// Usage: node tools/parity.mjs snapshot|compare|run|crawl --out DIR, the flags of each in docs/parity-harness.md
 import { mkdirSync, readFileSync, writeFileSync, realpathSync, existsSync } from 'node:fs';
 import { join, resolve, basename } from 'node:path';
 import { pathToFileURL } from 'node:url';

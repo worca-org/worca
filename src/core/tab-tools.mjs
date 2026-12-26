@@ -19,6 +19,7 @@ import { tabScope, TabMirrorError } from './tool-tabs-mirror.mjs';
 export const TAB_TOOL_KINDS = Object.freeze(['browser', 'terminal', 'files']);
 export const TAB_VIEWPORT = Object.freeze({ width: 1280, height: 800 });
 const TAB_ID_RE = /^tab_[A-Za-z0-9]{1,32}$/;
+// Why: Copy of SELECTOR_MAX in element-snippet.mjs: smaller here, Pick element refuses valid selectors.
 const SELECTOR_MAX = 300;   // = src/shared/element-snippet.mjs SELECTOR_MAX
 export const PRIVATE_SUFFIX_RE = /\.(local|localhost|localdomain|internal|intranet|intra|corp|lan|home|home\.arpa)$/i;
 
@@ -29,7 +30,7 @@ const clip = (s, n) => { const t = String(s ?? ''); return t.length > n ? `${t.s
 const memberList = (keys) => (keys.length > 20 ? `${keys.slice(0, 20).join(', ')}, …` : keys.join(', '));
 const stamp = (ms) => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
 
-/** Every address `host` resolves to, as dns.lookup answers them ([{ address, family }]): the system resolver, as Chrome's. */
+// Why: dns.resolve skips the hosts file that Chrome follows: a name mapped to a private host would pass.
 export const lookupAll = (host) => lookup(host, { all: true });
 
 /**
@@ -148,8 +149,7 @@ export function createTabTools(d) {
     catch (e) { throw new TabToolError(`${tool}: ${e.message}`, e.code === 'not-allowlisted' ? 'NOT_ALLOWLISTED' : 'BAD_URL'); }
     return { ...c, allowedDomains: web.allowedDomains };
   }
-  /** One capture of `url` under the address rules. A local preview's token is revoked when the capture ends: a minted
-   *  token would otherwise live 12 h and push a live Browser tab's token out of the 256 the proxy keeps. */
+  // Why: A token not revoked here lives 12 h and pushes a live tab's token out of the proxy's 256.
   async function captureAt(tool, threadId, url, opts, { model = true } = {}) {
     const c = await checkAddress(tool, threadId, url, { model });
     if (c.kind === 'external') return d.capture({ url: c.url, allow: externalAllow(c.allowedDomains, resolve), viewport: TAB_VIEWPORT, ...opts });
@@ -212,6 +212,7 @@ export function createTabTools(d) {
       // checkout, which can differ from the chat's root — the client's openIn matches the chat scope only too).
       const same = (url || mirrorTarget) ? reachable(threadId, 'open_tab').tabs.find((x) => x.kind === kind
         && (url ? sameUrl(x.url, url) : x.scope === 'chat' && sameTarget(x.target, mirrorTarget))) : null;
+      // Why: `used` is stale after the awaits above: another open_tab call of this turn may have counted.
       if (turn) {   // re-read after the awaits above: another call of this turn may have counted meanwhile
         const n = opens.get(turn) || 0;
         if (n >= ASK_LIMITS.tabs.opensPerTurn) {

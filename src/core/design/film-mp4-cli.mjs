@@ -10,6 +10,7 @@ import { renderFilmJob } from './film-capture.mjs';
 
 const [jobFile, chrome, ffmpeg] = process.argv.slice(2);
 const stop = new AbortController();
+// Why: Without this stop on a closed stdin, its browsers and encoder outlive a server that died.
 for (const ev of ['end', 'close', 'error']) process.stdin.on(ev, () => stop.abort());
 process.stdin.resume();
 

@@ -444,6 +444,7 @@ test('repaint: a frame that changes nothing writes nothing in the slot', async (
   const { ctx, runId, pid, screen } = await live(moment(3));
   const slot = lineHost(screen);
   const rl = slot.querySelector('.rl');
+  // Why: Without this wait the first paint can still hold is-still, and the test flakes.
   await new Promise((r) => setTimeout(r, 40));   // the first paint's is-still drops two 16 ms timers later
   assert.equal(rl.classList.contains('is-still'), false);
   const records = [];

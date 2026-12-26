@@ -17,16 +17,12 @@ import { scanEngineFor, scanModelsForScan } from '../workspace-scan-engine.mjs';
 import { pickEngine, scanRunPrompt, scanRunTitle } from '../workspace-scan-run.mjs';
 import { rootsHash, scanMemberProblems, setWorkspaceScanPick, workspaceSetHash } from '../workspaces.mjs';
 
-/** The run's primary member: the lowest projectKey — the run start sorts members the same way,
- *  and the run resolves its models against THIS member's catalog. checkNewWorkspace returns the
- *  paths in request order, so never take [0]. */
+// Why: The run uses the member with the lowest key; any other one checks the models of another project.
 export function primaryMemberOf(paths) {
   return [...paths].sort((x, y) => { const a = projectKey(x), b = projectKey(y); return a < b ? -1 : a > b ? 1 : 0; })[0];
 }
 
-/** The 8-hex roots hash of the set a run's workspace spans: the stored workspace's CURRENT members
- *  (its id keeps the hash of the set it was created over — members can change since), else the
- *  hash its id ends in (workspaces.mjs workspaceKey; a first scan's workspace does not exist yet). */
+// Why: The id keeps the hash of its first project set: a live run would hold back scans of that old set.
 const setHashOf = (id) => workspaceSetHash(id) ?? String(id).slice(-8);
 
 /** A run entry that still owns its workspace target: any ACTIVE run (no workflowId test — a

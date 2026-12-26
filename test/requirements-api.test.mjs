@@ -27,6 +27,7 @@ after(async () => {
   srv?.closeAllConnections?.();
   if (srv) await Promise.race([new Promise((r) => srv.close(r)), new Promise((r) => setTimeout(r, 500))]);
   for (const k of Object.keys(prev)) { if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k]; }
+  // Why: On Windows rm retries an open SQLite file for minutes: close the database first.
   (await import('../src/core/db.mjs'))._resetForTests();   // release the sqlite handle (Windows cannot unlink an open file)
   await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });

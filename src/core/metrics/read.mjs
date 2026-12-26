@@ -55,8 +55,7 @@ export function parseScopeParam(s) {
 /** Parse every .worca-metrics/runs/**\/*.jsonl under a worktree. Malformed/unknown-v counted, never fatal. */
 export async function readRecordsFromDir(dir) {
   const out = { records: [], files: 0, malformed: 0, unknownV: 0 };
-  // A committed symlink AT .worca-metrics or .worca-metrics/runs would make readdir walk its target
-  // (→ $HOME, → /) and read any *.jsonl there. lstat: isDirectory() is false for a symlink.
+  // Why: Anyone who can push may commit a link at either folder; the walk would then read all of $HOME or /.
   for (const p of [join(dir, METRICS_DIR), join(dir, METRICS_DIR, 'runs')]) {
     const st = await lstat(p).catch(() => null);
     if (!st || !st.isDirectory()) return out;
@@ -69,11 +68,7 @@ export async function readRecordsFromDir(dir) {
   for (const d of ents) {
     if (!d.name.endsWith('.jsonl')) continue;
     out.files += 1;
-    // The branch is writable by anyone with push access: a committed symlink (→ /dev/zero, → a
-    // local secret) must never be followed, and a huge file must not stall the slug lock.
-    // Dirent.isFile() is false for symlinks; lstat re-checks and gives the size. The realpath
-    // containment check also covers a symlinked directory INSIDE runs/ (e.g. runs/2026 → /outside):
-    // lstat only inspects the last component, and readdirSync({recursive}) does walk such a link.
+    // Why: The walk enters a linked folder inside runs/, so what it finds there can lie outside the branch.
     const p = join(d.parentPath ?? d.path, d.name);
     const st = d.isFile() ? await lstat(p).catch(() => null) : null;
     const real = st ? await realpath(p).catch(() => null) : null;
@@ -276,9 +271,7 @@ export async function readScope(scope, { refresh = false, defer = false } = {}) 
   for (const [i, src] of sources.entries()) {
     const { r, err } = settled[i];
     if (err) {
-      // One unreachable member (no worktree yet + offline, lock timeout) must not fail the whole
-      // workspace page: report it in the chip and keep reading the others. A project scope has a
-      // single source, so it still surfaces the error.
+      // Why: One member that cannot be read must not fail the page of the whole workspace.
       if (sources.length === 1) throw err;
       fetchError ||= `${src.slug}: ${err?.stderr || err?.message || err}`;
       sync.push({ ...syncFor(src.slug, readTeamMetricsPrefs(projectKey(src.projectDir)), (await listOutbox(src.slug)).length), fetchedAt: null, error: String(err?.message || err) });

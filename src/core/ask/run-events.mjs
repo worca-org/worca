@@ -18,8 +18,7 @@ export const PLAN_WIDGET_SENTENCE = 'A widget can list the plans, each row openi
 export const RUN_EVENT_NOT_APPLIED = 'Not applied: a reply to a run event does not act. Ask again in this chat.';
 export const RUN_EVENT_PARENT_REFUSED = Object.freeze(['change_setting', 'pause_run', 'resume_run', 'send_direction']);
 
-// Each name was checked against its handler (plan 06 C11): it reads Worca's database, Worca's own files, a run's indexed
-// files or the chat's attachments and calls out to nothing; or it only posts a card; or it is a widget tool or show_files.
+// Why: Nobody asked for this turn: a tool here that acts, writes or calls out would do it without the person.
 export const RUN_EVENT_TOOLS_ALLOWED = Object.freeze([
   // Runs and their files.
   'get_run', 'get_run_diff', 'get_run_progress', 'get_run_logs', 'get_step_transcript', 'get_run_timeline', 'get_run_checkout', 'list_runs', 'list_run_artifacts', 'read_run_artifact',

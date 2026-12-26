@@ -38,6 +38,7 @@ app.get('/api/budget', (_req, res) => {
 // (size-capped) only emits `page-sockets-changed` on the app when a page socket opens or closes, and `draining` when
 // the server starts to drain.
 onUsageLimitsChanged(() => ctx.emitChanged('usage-limits-changed'));
+// Why: Without both guards a test or a mock server with an open page runs the person's real `agy` CLI.
 if (!ctx.serverMockMode() && !process.env.NODE_TEST_CONTEXT) {
   const log = (line) => console.log(`[worca-ui] ${line}`);
   const pollers = [createGeminiQuotaPoller({ log }), createUsagePoller({ engine: 'codex', label: 'Codex limits', run: codexLimitsPoll(), log })];

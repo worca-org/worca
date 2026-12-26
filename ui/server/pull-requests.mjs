@@ -74,6 +74,7 @@ async function shipChainNow(chainId, mode, { actor = null, title = null, body = 
   try {
     const opened = [];
     if (mode === 'stacked') {
+      // Why: One at a time: each pull request needs the previous run's branch on the remote as its base.
       for (const m of todo) {                           // chain order = merge order: each base is the run before it
         const r = await openMemberPr(m.pipelineId, { actor });
         if (!r.ok) {
@@ -355,6 +356,7 @@ async function openMemberPr(pipelineId, { actor = null, draft = false, onDraftFa
  */
 async function createRunPr({ id, state, target, base, memberKey = null, remotes: chosen = {}, description = '',
   draft = false, actor = null, title = null }) {
+  // Why: The ship flows skip the routes' own check: without this one a test try could be pushed.
   if (isTestPipeline(id)) return { ok: false, status: 409, error: TRY_NEVER_SHIPS_TEXT };   // 3a D45: also from the ship flows
   const { repoDir, feature, source } = target;
   if (!repoDir || !feature || !source) return { ok: false, status: 400, error: 'pipeline has no branch info to create a PR' };
@@ -398,10 +400,10 @@ async function createRunPr({ id, state, target, base, memberKey = null, remotes:
   // A run from the Azure Boards source links its work item to the PR.
   const sourceRef = provider.forge === 'azure' ? findPipelineRowById(pipelineIdForPr)?.source_ref ?? null : null;
   let workItemId = provider.forge === 'azure' ? workItemIdFromSourceRef(sourceRef, baseR) : null;
-  // A workspace automation's work item (#711) is linked by the PR of the member it came through only, as only the
-  // issue's own repository's PR closes a GitHub issue.
+  // Why: Only the source repository's pull request links it: Azure can close the item at the first merge.
   if (workItemId && memberKey && !automationSourceIsRepo(sourceRef, baseR)) workItemId = null;
   // The run's GitHub issue, closed on merge: after the description.
+  // Why: The branch is pushed by now: an extra that cannot be read must not fail the pull request.
   const closing = runSourceIssue(pipelineIdForPr, { baseRemote: baseR, memberKey })
     ? issueClosingLine({ sourceUrl: runSourceUrl(pipelineIdForPr), baseRepo: repo, body: description }) : '';
   let prompt = ''; try { prompt = provider.rest || closing ? '' : findPipelineRowById(pipelineIdForPr)?.prompt; } catch { /* no Refs */ }

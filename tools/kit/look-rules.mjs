@@ -155,7 +155,7 @@ const TAGS = new Set(('a abbr article aside b blockquote button canvas caption c
   'h1 h2 h3 h4 h5 h6 header hr i iframe img input kbd label legend li main mark nav ol optgroup option p pre progress section select small span ' +
   'strong sub summary sup svg table tbody td textarea tfoot th thead time tr u ul').split(' '));
 
-/** Whole-line comments only: a `/*` inside a string must not blank live code. Newlines stay, so lines still count. */
+// Why: A pattern across lines would blank live code after a string that holds a comment opener.
 const blankComments = (text) => text.split('\n').map((l) => (/^\s*(?:\/\/|\/\*|\*)/.test(l) ? '' : l)).join('\n');
 
 /** The string starting at the quote at `i`: `{ body, end }`, or null when it is not one (a newline ends '…' and "…"). */
@@ -169,6 +169,7 @@ function stringAt(text, i) {
       for (j += 1; j < text.length; j += 1) { if (text[j] === '{') depth += 1; else if (text[j] === '}') { depth -= 1; if (!depth) break; } }
     } else if (ch === q) return { body: text.slice(i + 1, j), end: j + 1 };
     else if (ch === '\n' && q !== '`') return null;
+    // Why: A stray backtick in a comment or regex would swallow the code after it: its classes go unchecked.
     else if (q === '`' && j - i > 400) return null; // a stray backtick (comment, regex) must not swallow the file
   }
   return null;

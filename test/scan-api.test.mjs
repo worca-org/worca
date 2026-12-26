@@ -61,7 +61,7 @@ after(async () => {
   if (prevHome === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prevHome;
   delete process.env.WORCA_MOCK;
   process.chdir(origCwd);
-  // A run's teardown can still be removing checkouts (the known ENOTEMPTY flake): retry.
+  // Why: A stopped run can still be removing its checkouts: without retries this can fail (ENOTEMPTY).
   const RM = { recursive: true, force: true, maxRetries: 10, retryDelay: 100 };
   if (cwdSandbox) await rm(cwdSandbox, RM);
   await rm(homeDir, RM);

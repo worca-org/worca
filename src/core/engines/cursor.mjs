@@ -91,17 +91,8 @@ function shellWord(rule) {
   const body = m[1].trim().replace(/(?::\*| \*)$/, '').trim();
   return /^[A-Za-z0-9._/-]+$/.test(body) ? body : null;
 }
-// A Claude path rule body as Cursor's glob, or null when Cursor cannot be told it. Claude: `//abs` is absolute, `~/…`
-// the home, `/rel` relative to the project root and `./rel` or a bare pattern relative to the cwd (both the run
-// checkout, Cursor's cwd).
-// Cursor (2026.11.11) matches a deny glob as an anchored regex, `*` any characters, against the path.resolve()d
-// absolute path, separators untouched. So a relative glob as written (`./rel`, `rel`) never matches anything: it is
-// written `**/rel`, any path ending in `/rel` (inside the checkout, and the same name deeper or elsewhere too: it
-// denies more, never less). A `../` body would need the checkout's parent and stays unenforced. On Windows the
-// resolved path is `C:\…`, which no `/` glob ever matches, so there every glob is written with backslashes:
-// `//**/x` as `**\x` (x at any depth, any drive or UNC share), another `//abs` as `*:\abs` (any drive), `~/x` as
-// `~\x` (Cursor expands `~` before a backslash too), a relative `x` as `**\x`. Cursor's `?` is a literal question
-// mark, never Claude's one character, so a `?` is written `*`: it denies more, never less.
+// Why: Cursor matches a glob against the full resolved path (backslashes on Windows) and
+// reads ? as itself: a rule in Claude's own form would block nothing.
 const cursorPath = (body, win) => {
   const sep = (s) => { const g = s.replaceAll('?', '*'); return win ? g.replaceAll('/', '\\') : g; };
   if (body.startsWith('//**/')) return sep(win ? body.slice(2) : body.slice(1));
@@ -165,19 +156,14 @@ export const cursorOwns = (abs) => projectFileOwned('cursor', abs);
 /** Make `cwd`'s Cursor project files match `files` (engines/project-files.mjs writeProjectFiles). */
 export const writeCursorProjectFiles = (cwd, files, opts) => writeProjectFiles('cursor', cwd, files, opts);
 
-/**
- * After a spawn: put back each of `files` that no longer holds worca's text (G14). Cursor reads its deny rules from
- * `<cwd>/.cursor/cli.json`, inside the checkout the agent writes, and no flag is known that points Cursor elsewhere, so
- * an agent can loosen them. What it changed must not reach the next spawn or a resume (engines/project-files.mjs
- * restoreProjectFiles). Mid-spawn the agent's edit may still bind (when Cursor rereads the file is unverified): the
- * rules are deny-list only.
- */
+// Why: The agent can edit its own deny rules in .cursor/cli.json: left so, the next spawn would run without them.
 export const restoreCursorProjectFiles = (cwd, files, opts) => restoreProjectFiles('cursor', cwd, files, opts);
 
 // ── argv ─────────────────────────────────────────────────────────────────────
 
 /** `cursor-agent -p --output-format stream-json --force [--approve-mcps] [--model M] [--resume C] <prompt>`. */
 export function buildCursorArgs({ prompt = '', model, resumeChatId, approveMcps = false } = {}) {
+  // Why: With --force Cursor runs every command that no deny rule matches, and asks nobody.
   const args = ['-p', '--output-format', 'stream-json', '--force'];
   if (approveMcps) args.push('--approve-mcps');
   if (model) args.push('--model', String(model));
@@ -186,7 +172,7 @@ export function buildCursorArgs({ prompt = '', model, resumeChatId, approveMcps 
   return args;
 }
 
-/** One argv string's limit: Linux caps a single argument at 128 KiB (MAX_ARG_STRLEN); Windows a whole command line at 32 K. */
+// Why: Linux refuses to start a program with one argument over 128 KiB, whatever the total limit is.
 export const CURSOR_ARGV_LIMIT = process.platform === 'win32' ? ARGV_INLINE_LIMIT : 100_000;
 
 // ── stream ───────────────────────────────────────────────────────────────────
@@ -430,7 +416,8 @@ export async function runCursorProcess({
       let stagedDir = null;
       let positional = full;
       if (Buffer.byteLength(full, 'utf8') > CURSOR_ARGV_LIMIT) {
-        // One fresh dir per spawn: superviseSpawn shares it with the agent user (stagedDir) when the spawn runs as one.
+        // Why: A folder per spawn: this spawn's agent user gets all of it, so in a
+        // shared one it could read other people's prompts.
         const base = join(worcaHome(), 'tmp', 'cursor-prompts');
         mkdirSync(base, { recursive: true });
         stagedDir = mkdtempSync(join(base, `prompt-${process.pid}-`));

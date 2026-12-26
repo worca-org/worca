@@ -1,8 +1,5 @@
 #!/usr/bin/env node
-// tools/verify-composer-cdp.mjs — proves in Chrome that the Workflows composer's canvas takes the pointer right (drag,
-// pointer capture, wheel and pan, fit, undo) and draws its Library card, top bar, frosted cards, lane wires, menus, a
-// placed script, the chat dock, the tour and the Save button where they belong.
-// Run: npm run verify:composer [-- --report-only]   (PROBE_AGENT=<agent key> picks the agent node, planner by default)
+// Usage: npm run verify:composer [-- --report-only] (PROBE_AGENT=<agent key>, planner by default)
 import { connectCdp, createProof, launchChrome, proofChecks, startProofServer } from './lib/cdp.mjs';
 
 const proof = createProof({ checks: proofChecks(import.meta.url) });
@@ -39,18 +36,14 @@ async function ev(expr) {
   if (r.exceptionDetails) throw new Error(`EVAL: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}\n${expr}`);
   return r.result.value;
 }
-// Headless Chrome does not tick rAF on its own: arm a marker and force frames.
+// Why: Headless Chrome may draw no frame by itself: a frame wait or an input call can then hang.
 const kick = () => cdp('Page.captureScreenshot', { format: 'jpeg', quality: 1, clip: { x: 0, y: 0, width: 16, height: 16, scale: 1 } }, 15000).catch(() => null);
 async function settle(tag = '') {
   await ev('window.__rafHit=0;requestAnimationFrame(()=>{window.__rafHit=1;});0');
   for (let i = 0; i < 10; i += 1) { if (await ev('window.__rafHit')) return; await kick(); }
   throw new Error(`no animation frame after 10 forced frames (${tag})`);
 }
-/** Headless Chrome acks some input dispatches (mouseWheel above all) only once
- *  it produces a frame, and --headless=new emits BeginFrames on demand only — so
- *  a dispatch can sit unacked forever. Pump forced frames while one is in flight.
- *  This cannot perturb any counter: forcing a frame runs the SAME rAF callback
- *  the app already queued, never an extra one. */
+// Why: Headless Chrome answers some input events only once it draws a frame: unpumped, they time out.
 function pumped(promise) {
   let done = false;
   promise.then(() => { done = true; }, () => { done = true; });
@@ -76,16 +69,7 @@ const mup = (x, y, button = 'left') => pumped(cdp('Input.dispatchMouseEvent', { 
 // check (6) fails while reporting delivery as trusted. The run-monitor proof
 // gates on `cancelable` for the same reason; this one now matches it.
 let wheelTrusted = null;        // null = not probed yet
-// Two probe wheels, not one: Chrome latches a wheel SEQUENCE — when the first
-// wheel of a sequence is not cancelled, every later wheel in it is dispatched
-// non-cancelable (preventDefault() becomes a no-op and `defaultPrevented` never
-// reads true), and a sequence outlives the settle() between two of our
-// dispatches. Linux CI Chrome 152 reports the FIRST wheel cancelable, so a
-// one-wheel probe picked the trusted path and then watched every real wheel
-// arrive non-cancelable (the run-monitor proof split on it).
-// Only a runner whose SECOND consecutive wheel is still cancelable can measure
-// `defaultPrevented` through trusted events; everything else runs the same
-// listener over the same layout through the synthetic path.
+// Why: Chrome on Linux can make every wheel after the first uncancelable, so one probe proves nothing.
 async function probeWheel(x, y) {   // x,y come from the caller and are already inside the stage
   await ev('window.__wp=[];window.__wpH=(e)=>{window.__wp.push(e.cancelable);};window.addEventListener("wheel",window.__wpH,{passive:true});0');
   await mmove(x, y, 0);
@@ -153,12 +137,9 @@ try {
   // (1)+(2) 60-move burst: Δframes 1, Δghost ≤ 1, ΔrectReads 0
   const plan = await clientOfAnchor('n_agent', 'plan', 'out');
   await press(plan.x, plan.y); await settle('press');
-  // Drain any pending ResizeObserver callback (it calls readRect) BEFORE the
-  // counters are snapshotted: forcing frames is what makes it run at all here,
-  // and it is app chrome, not the pointer-move path this check measures.
+  // Why: A late resize callback or a toast on screen also reads boxes, and the count below would fail.
   await settle('press-quiesce'); await settle('press-quiesce2');
-  // A toast on screen is placed again (feedback.mjs placeToasts reads rectangles) on the frame after any DOM change,
-  // the ghost wire included, so it goes first: in the same script, so none can arrive before the counter is armed.
+  // Why: A toast still on screen reads rectangles on every DOM change and fails the count below at random.
   await ev(`(()=>{const {c,v}=window.__gv();const st=v.stage;
     const toasts=[...document.querySelectorAll('#toasts > .toast')].map((t)=>{const text=t.textContent;t.remove();return text;});
     window.__s0={f:c.stats.frames,g:v.stats.ghostUpdates,r:c.stats.rectReads,toasts};
@@ -191,11 +172,7 @@ try {
 
   // (6) zoom about the cursor + plain-wheel pan
   await load();
-  // The wheel point must be INSIDE the stage and clear of the floating bars: the stage's centre.
-  // Refresh the composer's rect cache FIRST. Under --headless=new the
-  // ResizeObserver's initial callback only runs once frames are forced, so it can
-  // land BETWEEN the two world-point reads below and shift R.top by a pixel or
-  // two — the invariance then reads as broken when only the harness moved.
+  // Why: The first resize callback can land between the two reads below and shift the stage.
   await settle('rect-quiesce'); await ev('window.__gv().c._internal.readRect()');
   const sr = await ev('window.__gv().v.rect()');
   // INTEGER client coordinates: Chrome rounds Input.dispatchMouseEvent's x/y, so a

@@ -181,6 +181,7 @@ export function createComposer(hostEls, { doc = globalThis.document, api, raf = 
   }
   /** The ONE mutation gate: undo → mutate → dirty → targeted render → one
    *  deferred validate. Nothing on the pointer path may call render/validate. */
+  // Why: Else an Undo marks a rename or a chat-built draft as saved, and Open discards it without asking.
   let metaDirty = false;              // name/domain edits: not part of the structural hash
   function commit(label, mutate) {
     pushUndo();
@@ -429,6 +430,7 @@ export function createComposer(hostEls, { doc = globalThis.document, api, raf = 
     }
     if (g.type === 'session' && g.moved) {
       const to = new Map([...g.starts.keys()].flatMap((id) => { const n = nodeById(id); return n ? [[id, { x: n.x, y: n.y }]] : []; }));   // a redo mid-drag may have removed one
+      // Why: Without this rewind the undo entry holds the new places, and Undo moves no card back.
       for (const [id, st] of g.starts) { const n = nodeById(id); if (n) { n.x = st.x; n.y = st.y; } }   // rewind: ONE undo entry
       finish(g);
       commit('move session', () => { for (const [id, p] of to) { const n = nodeById(id); if (n) { n.x = p.x; n.y = p.y; } } });
@@ -642,6 +644,7 @@ export function createComposer(hostEls, { doc = globalThis.document, api, raf = 
   function splitSession(sid) {
     const spec = sessionById(sid);
     if (!spec) return { ok: false, reason: 'no such session' };
+    // Why: Every subset is tried: each further step doubles the work, and a long session freezes the page.
     if (spec.members.length > 10) return { ok: false, reason: 'too many steps to split' };   // every subset is tried
     const m = spec.members;
     let best = null;
@@ -750,6 +753,7 @@ export function createComposer(hostEls, { doc = globalThis.document, api, raf = 
     // An Escape something else already used — modal-guard closing the pop-up on top, which it does BEFORE
     // this listener runs, so modalUp() no longer sees that pop-up — is not the canvas's to act on too.
     if (ev.key === 'Escape' && ev.defaultPrevented) return;
+    // Why: Below the Space line this check comes too late: no field on the page would take a space.
     if (isTyping(ev.target)) return;              // guard FIRST — before space, before anything
     // ⌘Z / ⇧⌘Z still reach the canvas from a fenced BUTTON (Save, Auto-layout, a Library row, a chat card): a pointer
     // click focuses it, and undo is the one key with no other meaning there. Fields stay theirs (isTyping, above).
@@ -1333,6 +1337,7 @@ export function createComposer(hostEls, { doc = globalThis.document, api, raf = 
   function loadDraft(draft) {
     loadTemplate({ id: '', name: String(draft.name || ''), version: 2, domain: String(draft.domain || ''),
       nodes: draft.nodes, wires: draft.wires, ...(draft.sessions ? { sessions: draft.sessions } : {}) });
+    // Why: Undo sets dirty from the graph alone: without this, a draft could be dropped with no question.
     metaDirty = true;
     dirty = true;
     paintChrome();

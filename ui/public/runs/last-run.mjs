@@ -8,6 +8,7 @@ export function createLastRun({ deps }) {
   const { localStorage, savedRunStanding, parseHistDetailParam, replaceRoute, historyKeyForRun } = deps;
 
   function rememberRun(v) {
+    // Why: setItem throws when browser storage is full: uncaught, the group page would open empty.
     try { localStorage.setItem(RUNS_LAST_KEY, JSON.stringify(v)); } catch { /* private mode */ }
   }
   function readLastRun() {

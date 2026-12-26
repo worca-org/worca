@@ -5,6 +5,7 @@
    layers drift apart as the text grows. */
 .code-editor{position:relative;border:1px solid var(--line-2);border-radius:var(--r-ctrl);background:var(--field);overflow:hidden;}
 .code-editor:focus-within{background:var(--field-focus);border-color:var(--ink);}
+/* Why: If the two layers differ in font or spacing, the caret no longer sits on the text a person sees. */
 .code-editor .code-editor-hl,.code-editor .code-editor-ta{
   margin:0;padding:12px 14px;font-family:var(--mono);font-size:12px;line-height:1.55;
   white-space:pre;tab-size:2;border:0;letter-spacing:normal;}

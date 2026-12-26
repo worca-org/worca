@@ -79,8 +79,7 @@ export async function refreshFinalPrs(row, state) {
   }
 }
 
-/** The run's own checkout folder once it is gone, so git forgets it and lets go of the branch. Null for one that a person may
- *  have work in: gone from there it may only have been moved, with commits of theirs on the branch. */
+// Why: A kept checkout that was moved away must stay known to git, or it is broken once it is back.
 const goneCheckoutOf = (br) => (br?.worktreeDir && !br.checkout && !br.commitFailed ? br.worktreeDir : null);
 /** Whether archive may delete the run's branch at all, by the run's own record: its name, or null. An archive that deleted it,
  *  or was about to, has said so (archiveBranch): whatever has that name since may not be this run's. */
@@ -165,25 +164,7 @@ async function keptWorkText(cannot, members = []) {
   return `${cannot} while retained uncommitted work exists; recover it or discard the worktree first`;
 }
 
-/**
- * @param {{ projectDir?:string, key?:string, workspaceKey?:string, id:string, forGood?:boolean }} args  `forGood`: for Delete (purgePipeline)
- * @returns {Promise<null | { ok, id, archived, pipelineDir, planFiles, reviewFiles, branch, worktree, warnings }
- *                        | { ok, id, alreadyArchived, warnings }>}
- *          null => no pipeline with that id (404). Throws err(code:'RUNNING'|'BAD_REQUEST') for guards.
- *          An already-archived row short-circuits to { alreadyArchived: true } — the FS was
- *          reclaimed by the first call, so a second pass has nothing to do (idempotent). One whose
- *          archive was cut short (the server stopped in it) still has files: this call finishes it.
- *
- * Call it inside `withRunLock(id)`: it looks at the run, waits for the forge, and then removes, so a Check out, an Apply
- * or a Restore in between would lose files, and an archive still at work would read as one that was cut short.
- *
- * When `workspaceKey` is set the pipeline lives in the workspace store
- * (store/workspaces/<workspaceKey>/); branch/worktree cleanup iterates the
- * per-project `state.branches` map (each entry {feature,worktreeDir} keyed by
- * projectKey) against the matching `state.projects[].projectDir`, instead of the
- * single scalar `state.branch`. The state is reconstructed from the DB row by the
- * same reader history uses. Result warnings[] aggregates per-project failures.
- */
+// Why: Call it only inside withRunLock(id): a Check out, Apply or Restore during its slow looks would lose files.
 export async function archivePipeline({ projectDir = null, key = null, workspaceKey = null, id, by = null, forGood = false } = {}) {
   if (!id || typeof id !== 'string') throw err('id is required', 'BAD_REQUEST');
 
@@ -366,6 +347,7 @@ async function reclaimArchived({ row, state, report, targets, tips, runDir, runR
     for (const t of targets) {
       const wt = t.br?.worktreeDir || null;
       const liveWt = wt && existsSync(wt) ? wt : null;                 // skip already-removed worktrees
+      // Why: A dropped name may be a newer run's or a person's branch by now: only liveFeature keeps Archive off it.
       const feature = liveFeature(t.br);        // 07-3 C14: a dropped name may be a newer run's branch
       // Skip merged/deleted. The commit just noted says that it is there: whether it still is, is asked when it is deleted.
       // null: git did not say, so it is not taken for gone, and nothing is said of it that only holds where it is there. A
@@ -430,6 +412,7 @@ async function reclaimArchived({ row, state, report, targets, tips, runDir, runR
   if (runDir && waiting.length) report.warnings.push(`kept the list of its changes: ${waiting.join(', ')} cannot be found now; if it comes back, restore the run to apply or discard them`);
   else if (runDir) {
     await removeFolderTree(join(worcaHome(), 'store'), runDir).catch((e) => {
+      // Why: An agent can leave a link here: without ENOTDIR in this check, such a run could never be archived.
       if (e?.code !== 'ENOTDIR' && !e?.closed) throw e;
       report.warnings.push(`run folder: ${e.message}; what is left of it stays`);   // an agent's link: never followed; or a folder it closed to Worca
     });
@@ -565,6 +548,7 @@ async function releaseRetainedTargets({ row, state, targets, runDir, report, sta
   const runRoot = join(worcaHome(), 'runs', row.id);
   const unsaved = [];
   if (existsSync(runRoot) && runDir) {
+    // Why: Before the checkouts below go: a mounted file that an agent changed and git ignores is saved nowhere else.
     const manifest = await readRunManifest(runRoot, { strict: true }).catch((err) => {
       unsaved.push(RUN_MANIFEST_FILE);
       report.warnings.push(`what an agent changed in the files Worca mounted could not be looked for: ${err.message}`);
@@ -638,6 +622,7 @@ async function releaseRetainedTargets({ row, state, targets, runDir, report, sta
   // P5: a mixed workspace's pending Folder member lives in the same run root: keep it until that member is applied or discarded.
   // So does a checkout whose work nobody committed (the server stopped before the run could)
   const pending = !!folderApplyRetainFor(row) || (await uncommittedCheckoutsOf(findPipelineRowById(row.id))).length > 0;
+  // Why: Without runDir, or with something unsaved, the run root holds the only copy of what an agent changed in it.
   if (existsSync(runRoot) && report.remaining === 0 && runDir && !unsaved.length && !pending) {
     const removal = await removingWorktreesIn(runRoot, reclaimTargets(row, state).map((t) => t.projectDir),
       () => rmGuarded(runRoot, { worcaHome: worcaHome(), pipelineId: row.id }));
@@ -693,9 +678,7 @@ export async function discardRetainedWorktrees({ projectDir = null, key = null, 
     throw err('cannot discard retained work: a member repository could not be resolved', 'SNAPSHOT_FAILED');
   }
 
-  // Snapshot ALL members before deleting ANY member, straight to their final
-  // files. This prevents a later snapshot failure from leaving a half-discarded
-  // workspace, without ever holding a whole patch in memory.
+  // Why: Save all members before any removal: a failed save must leave every checkout in place.
   const patchDir = runDir || await patchDirFor(row.id);
   await mkdir(patchDir, { recursive: true });
   const patches = [];
@@ -787,6 +770,8 @@ export async function applyRetainedWork({ projectDir = null, key = null, workspa
   if (!storeKey) throw err('projectKey, projectDir or workspaceKey is required', 'BAD_REQUEST');
   const found = lookupRow(storeKey, id);
   if (!found) return null;
+  // Why: Without the run lock, a Discard or a Check out at the same time could
+  // remove the worktree while its work is committed.
   const report = await withRunLock(found.id, () => applyRetainedUnderLock({ storeKey, id: found.id, projectDir, by }));
   if (report && report.applied.length) {
     // Teardown's post-run base check (D9) on the branch's new tip, outside the lock (it may fetch). Lazy import, as the harness does.
@@ -807,6 +792,7 @@ async function mountsLeftIn(t, mounts) {
     const rel = e.kind === 'claudeMdSection' || e.kind === 'engineConfig' ? null : gitPathOf(t.worktreeDir, e.path);
     if (!rel || !mayBeThere(join(t.worktreeDir, rel))) continue;
     const has = await headHas(t.worktreeDir, rel);
+    // Why: Taken as missing, a file that the branch has is left out, and the commit deletes it from the branch.
     if (has === null) throw new Error(`git cannot tell whether the branch has ${rel}`);
     if (!has) left.push(rel);
   }
@@ -814,6 +800,7 @@ async function mountsLeftIn(t, mounts) {
 }
 
 async function applyRetainedUnderLock({ storeKey, id, projectDir, by }) {
+  // Why: Read again under the lock: a Discard or a resume may have changed the run while this waited for it.
   const row = lookupRow(storeKey, id);          // re-read under the lock: a Discard may have won the race
   if (!row) return null;
   if (row.is_test) throw err(TRY_STAYS_IN_COPY_TEXT, 'TEST_TRY');   // 3a (final review round 2): a try's work never lands on a branch
@@ -862,7 +849,8 @@ async function applyRetainedUnderLock({ storeKey, id, projectDir, by }) {
         continue;
       }
     }
-    // A sandbox run's retained work came from an untrusted machine: commit it with no repo hook, as teardown does.
+    // Why: A sandbox run's work comes from an untrusted machine: a repo
+    // hook run by this commit could run its code here.
     const remote = !!execEnvOfRow(row) && execEnvOfRow(row) !== 'local';
     const c = await commitStagedWork(t.worktreeDir, { message, exclude: [...exclude], bypassHooks: modeOf(br) === 'detached', hooksOff: remote, branch: t.branch });
     if (!c.ok) {

@@ -71,6 +71,7 @@ export function decorateArtifact({ pinpoint, doc, win, stage, body, root, file, 
 
   const load = () => { try { return readTray(storage ? storage.getItem(key) : null); } catch { return readTray(null); } };
   const save = (t) => {
+    // Why: A full or blocked localStorage throws: uncaught, the change just added never shows in the tray.
     try { if (storage) { if (t.items.length) storage.setItem(key, JSON.stringify(t)); else storage.removeItem(key); } } catch { /* private mode */ }
   };
   let tray = load();

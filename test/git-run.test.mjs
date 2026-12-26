@@ -43,7 +43,7 @@ ${body}
   const lines = () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : []);
   const PATH = `${bin}${delimiter}${process.env.PATH}`;
   const run = (args, { env, ...opts } = {}) => runGit(dir, args, { env: { PATH, ...env }, ...opts });
-  // macOS checks a new script the first time it runs, which can take longer than a row's time limit.
+  // Why: macOS checks a new script on its first run, which can outlast a time limit: call warm() first.
   return { dir, lines, first: (fn) => withEnv({ PATH }, fn), run, warm: () => run(['warm'], { guard: false }) };
 }
 /** checkRows with every row started at once: most of a row here is waiting. */

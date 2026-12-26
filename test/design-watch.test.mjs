@@ -277,7 +277,7 @@ test('drop closes a section folder\'s watch; a folder recreated under the same i
   assert.equal(await watcher.rescan(), 0, 'a dropped folder\'s files send no gone');
   const hero = w.of(join(f.work, 'sections', 'hero'));
   const ino = statSync(f.abs('sections/hero')).ino;
-  // The old folder moves aside before the new one is made, so its inode is still taken (ext4 reuses a freed one).
+  // Why: ext4 gives a freed inode to the next folder: remove the old folder only after the new one is made.
   renameSync(f.abs('sections/hero'), f.abs('sections/aside'));
   mkdirSync(f.abs('sections/hero'));
   rmSync(f.abs('sections/aside'), { recursive: true });

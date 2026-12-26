@@ -67,9 +67,7 @@ export function autoLayout(tpl, portsFn, { x0 = RANK_X0, dx = RANK_DX, y0 = RANK
   const ids = new Set(nodes.map((n) => n.id));
   const edges = nonLoopEdges(tpl, loops, ids);
   const loopFrom = loopOnlyCards(tpl, loops, ids, edges);
-  // A card fed ONLY by loop wires (the OR that collects every reviewer's findings) ranked 0 above: its
-  // wires were cut. Rank it after the cards it collects from, so they reach it as short forward wires and
-  // ONE wire returns. Bounded passes: a loop-only card fed by another settles, a cycle of them cannot hang.
+  // Why: Keep the pass limit: two cards wired only to each other by loop wires would never settle, a hang.
   for (let pass = 0; pass < loopFrom.size; pass += 1) {
     let moved = false;
     for (const [id, srcs] of loopFrom) {

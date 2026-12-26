@@ -100,7 +100,7 @@ export function reqLimits({ owner = 'feature', create = false } = {}) {
   };
 }
 
-/** Bytes (a Uint8Array view) → base64, 32 KB at a time (String.fromCharCode.apply caps its argument count). */
+// Why: String.fromCharCode.apply throws on a long argument list: a larger file must go in chunks.
 export function bytesToBase64(bytes, btoa = globalThis.btoa) {
   let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));

@@ -19,9 +19,10 @@ import { DEFAULT_SECRET_PATHS, HISTORY_ADDED_ARGS, HISTORY_REMEDY, isSecretPath 
 
 const execFileP = promisify(execFile);
 const MAX_BUFFER = 256 * 1024 * 1024;
-// Every call runs in the run's worktree, so it gets git-guard's env (security G2); `env` stands in for it (inScratch).
+// Why: The project's git config can name programs, and git would start them as Worca: git-guard's env turns them off.
 export const git = async (args, cwd, { env, input } = {}) => {
   const run = execFileP('git', args, { cwd, maxBuffer: MAX_BUFFER, env: env ?? await guardedGitEnv(cwd) });
+  // Why: Git can end before it has read all its input; without a handler that error ends the process.
   if (input !== undefined) { run.child.stdin.on('error', () => {}); run.child.stdin.end(input); }   // git may end before it has read it all
   return (await run).stdout;
 };
@@ -124,10 +125,7 @@ export function overlaySecretLines({ masked = [], trackedSecrets = [], historySe
   return lines;
 }
 
-/** tar.gz of `files` (relative to `cwd`). `dereference` (-h) copies a symlinked skill's content;
- *  without it a symlink is archived as a symlink. COPYFILE_DISABLE: macOS tar would otherwise add an
- *  AppleDouble `._<name>` member for every file with extended attributes, which GNU tar in the
- *  sandbox extracts as real files. */
+// Why: Else macOS tar adds a `._name` file for each file with extended attributes, and Linux unpacks them.
 export async function makeTarGz({ cwd, files, outFile, dereference = true }) {
   const list = `${outFile}.list`;
   await writeFile(list, files.join('\0'));
@@ -140,6 +138,7 @@ export async function makeTarGz({ cwd, files, outFile, dereference = true }) {
 // Three settings of the person would make git do other than the patch and the files here say: names composed anew (a pattern
 // matches nothing), attributes taken from a commit, and links written as files (inScratch only: the worktree is theirs).
 const APPLY = ['-c', 'core.precomposeunicode=false', '-c', 'attr.tree=', 'apply', '--binary', '--whitespace=nowarn'];
+// Why: Git reads these names as patterns, so a name with brackets would not match itself.
 const only = (way, paths) => paths.map((rel) => `--${way}=${rel.replace(/[\\*?[\]]/g, '\\$&')}`);   // git reads a pattern
 /** `names` in groups that one command line takes (a Windows one is the shortest). */
 function* commandLines(names) {
@@ -151,9 +150,7 @@ function* commandLines(names) {
   }
   if (some.length) yield some;
 }
-/** The name git on this machine gives a file it finds at `rel`, as a function for these `paths`. A Mac's git composes what it
- *  reads from the disk and from its command line (`core.precomposeunicode`: `e` and an accent become one letter), but not a
- *  name in a patch or a list. Which letters it composes is its own table, neither NFC nor NFD, so git itself is asked. */
+// Why: A Mac's git composes names by a table of its own, not NFC: a check of any other name misses a file.
 async function gitNames(worktreeDir, paths) {
   const names = new Map();
   const parts = process.platform === 'darwin' ? paths.filter((p) => /[^\0-\x7f]/.test(p)) : [];
@@ -196,6 +193,7 @@ export async function applyPatch({ worktreeDir, patchFile, paths, links = [] }) 
   await git([...APPLY, '--check', patchFile], worktreeDir);
   const room = new Set(await makingRoom({ worktreeDir, patchFile, paths }));
   const last = paths.filter((p) => isAttributes(p) && !room.has(p));
+  // Why: Noted before the patch is written: after a crash in between, later checks would miss these links.
   if (links.length) await appendRegularFile(await notedLinksFile(worktreeDir), `\0${links.join('\0')}\0`);
   const takeBack = last.length ? await keepInIndex({ worktreeDir, patchFile, paths: last }) : null;
   try {
@@ -287,8 +285,7 @@ export function runFileRefusal(rel, data = '') {
   return pkg && PACKAGE_HOOK_KEYS.some((k) => Object.hasOwn(pkg, k)) ? 'it configures git hooks' : null;
 }
 const isMcpJson = (rel) => fold(rel) === '.mcp.json';
-/** A name of each kind the rules know below some folder (`skill.md` stands for all a CLI loads from a skill, `.mcp.json` for a
- *  plugin's parts): two folders that get the same answers for all of them get the same answers for every name. */
+// Why: Every rule needs a matching name here, or a second link that only this rule refuses is skipped as already known.
 const BELOW = ['x', 'x.md', 'x.rules', 'settings.json', 'hooks.json', '.mcp.json', 'skill.md', 'x/skill.md', 'hooks/x', 'rules/x.rules'];
 /** The names the rules are asked about for a link at `rel`: its own, and what this machine can read through it. */
 const linkNames = (rel, hooksPath) => [rel, ...BELOW.map((n) => `${rel}/${n}`), ...(isIn(fold(hooksPath), fold(rel)) ? [`${hooksPath}/x`] : [])];
@@ -421,7 +418,7 @@ async function inScratch({ worktreeDir, filters, names, patchFile, rels, also = 
     const patch = async (paths) => {
       for (const some of commandLines(paths)) {
         const found = new Set(numstatPaths(await git(['-c', 'core.symlinks=true', ...APPLY, '--numstat', '-z', '--apply', ...only('include', some), patchFile], dir, { env: inNone })));
-        // Not the name in the patch: git would find nothing there, and the change would read as none.
+        // Why: A name that git does not find in the patch would read as no change, and the checks would pass it.
         const missed = some.find((rel) => !found.has(rel) || rel.includes('\ufffd'));
         if (missed !== undefined) throw new Error(missed.includes('\ufffd') ? `the name ${missed} is not UTF-8` : `git does not find ${missed} in the patch`);
       }
@@ -448,6 +445,8 @@ async function inScratch({ worktreeDir, filters, names, patchFile, rels, also = 
       const later = await ask(asked, ['--cached'], inCommit);
       return new Map(paths.map((p) => {
         const each = [...new Set([p, ...all.get(p)])].map((n) => ({ here: here.get(n), later: (all.get(p).includes(n) ? later : here).get(n) }));
+        // Why: One doubtful name is enough: git can commit the file under any of these,
+        // and a checkout then writes another text than was checked.
         return [p, { ...each.find(isUnsure) ?? each[0], each }];
       }));
     };
@@ -575,7 +574,7 @@ const relIn = (root, abs) => (abs !== null && isIn(fold(abs), fold(root)) ? abs.
 
 /** The name `path`, a place in the folder `to`, has through the link `at` that leads there. */
 const readAs = (at, path, to) => [at, ...path.split('/').slice(to ? to.split('/').length : 0)].join('/');
-/** The links in the folder `rel` of the worktree and below it, none of them followed (readdir's own `recursive` does). */
+// Why: readdir's own recursive follows links: a few loops in a submodule would never end.
 async function linksBelow(root, rel) {
   const found = []; const look = [rel];
   for (const p of look) {
@@ -808,14 +807,7 @@ export const leftOut = (said) => [
   ['the files of a separate git repository', (line) => /^warning: adding embedded git repository: (.*)$/.exec(line)?.[1]],
 ].map(([what, named]) => [what, [...new Set(said.map(named))].filter(Boolean)]);
 const privateIndex = ({ dir, index }) => `set -e; cd ${shq(dir)}; export GIT_INDEX_FILE=${shq(index)}; [ -f "$GIT_INDEX_FILE" ] || git read-tree HEAD; `;
-/** The working tree as a tree object, via a private index (the agent's own index is untouched).
- *  `excludes` (worktree-relative §8.8 injected paths: skills, memory mount) are dropped from the
- *  index after the add — never passed as `:(exclude)` pathspecs, which make `git add` exit 1 for a
- *  literal path an ignore rule matches. Injected files are host-owned and never travel back.
- *  A path that git cannot add stays out and the rest goes on, but only when git names nothing else: such a line each
- *  (NOT_ADDED), and one that says "unable to index". It ends the same way when it cannot write, for example on a full disk;
- *  then the script fails with git's words.
- *  Below the tree id: git's lines about what is not in the tree (leftOut). */
+// Why: `:(exclude)` makes `git add` fail on a path that an ignore rule matches.
 export const treeScript = ({ dir, index, excludes = [] }) =>
   `${privateIndex({ dir, index })}said="$GIT_INDEX_FILE.said"; `
   + `LANGUAGE=en git add -A --ignore-errors >/dev/null 2>"$said" || { [ $? -eq 1 ] && n=$(grep -cE ${shq(NOT_ADDED)} "$said") `

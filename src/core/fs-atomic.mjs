@@ -31,22 +31,7 @@ export function atomicTmpName(path) {
 
 const tryAgain = (err, attempt, { platform, retries }) => platform === 'win32' && RENAME_HELD.has(err?.code) && attempt < retries;
 
-/**
- * Writes `data` (text or bytes) to `path` through a temp file and a rename. The folder must exist. Any throw removes
- * the temp and leaves the old file as it was; a temp name that was already taken is not ours, and stays.
- * @param {string} path
- * @param {string|Uint8Array} data
- * @param {object} [opts]
- * @param {number} [opts.mode] the exact mode, whatever the umask; without it the umask decides
- * @param {(tmp: string) => void} [opts.prepareTmp] runs on the EMPTY temp, already at `mode` (its owner may read and
- *   write it until the content is in, also where `mode` says no): what must be in place
- *   before the content is (a Windows ACL). The write that follows keeps the file, its mode and its ACL.
- * @param {(tmp: string) => void} [opts.beforeRename] runs after the write: a last check, throw to abort
- * @param {string} [opts.tmpName] the temp path, for a folder whose sweeps know another shape, and for tests
- * @param {number} [opts.retries] how often Windows tries a held file again
- * @param {string} [opts.platform] test seam
- * @param {(from: string, to: string) => void} [opts.rename] test seam
- */
+// Why: prepareTmp gets the empty file: a Windows ACL must be in place before the secret is written.
 export function writeFileAtomicSync(path, data, {
   mode, prepareTmp, beforeRename, tmpName = atomicTmpName(path), retries = RENAME_RETRIES,
   platform = process.platform, rename = fs.renameSync,

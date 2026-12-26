@@ -35,7 +35,7 @@ export function pluginIdentity(env = process.env) {
   return agentIdentity({ WORCA_AGENT_USER: env.WORCA_PLUGIN_USER, WORCA_AGENT_HOME: env.WORCA_PLUGIN_HOME, WORCA_AGENT_GID: env.WORCA_AGENT_GID });
 }
 
-/** An absolute path for `bin` from PATH (sudo's secure_path must not change which binary runs). */
+// Why: sudo looks a bare name up in its own secure_path and could run another program.
 export function resolveOnPath(bin, pathVar = process.env.PATH || '', isFile = defaultIsFile) {
   if (isAbsolute(bin)) return bin;
   if (bin.includes('/')) return null;
@@ -65,8 +65,7 @@ export function agentSpawn(bin, args, env, id, { isFile = defaultIsFile, home = 
   };
 }
 
-/** SIGKILL every process of the agent's group `pgid` (the server cannot signal another uid;
- *  sudo relays SIGTERM, but a SIGKILLed sudo would orphan its command). Best effort. */
+// Why: The server cannot signal another user's process, and a killed sudo leaves its command running.
 export function killAgentGroup(pgid, id, spawnImpl = spawn) {
   if (!id || !Number.isInteger(pgid) || pgid <= 1) return;
   try {
@@ -148,9 +147,7 @@ function openOwn(p, flags, uid) {
   } catch (err) { closeSync(fd); throw err; }
 }
 
-/** Give one FILE worca just made to an agent user's own group (`id.runGid`, agent-pool.mjs: worca and that user only),
- *  mode 0640: the relayed Ask turn's MCP config, which holds its relay token (V10). Without a pool group the file keeps
- *  the shared group. Throws when `file` is a link or another user's (1.3): the token must not land there. */
+// Why: In the shared group, every person's agent could read this token.
 export function claimFileForAgent(file, id, { uid = process.getuid?.() ?? null } = {}) {
   if (!id || !Number.isInteger(id.runGid)) return;
   const fd = openOwn(file, constants.O_RDONLY, uid);
@@ -200,6 +197,8 @@ export function claimExtrasDir(dir, id, { uid = process.getuid?.() ?? null, fdOp
   try {
     fdOps.fchown(fd, -1, gid);
     fdOps.fchmod(fd, 0o2750);
+    // Why: Go through the open folder's fd: an agent can swap extras/ for a link after the
+    // check, and a path would then hand worca's own files to it.
     const via = `/proc/self/fd/${fd}`;
     for (const name of readdirSync(via)) {
       try { claimExtraFile(`${via}/${name}`, id, { uid, fdOps }); } catch (error) { failed.push({ name, error }); }
@@ -208,17 +207,7 @@ export function claimExtrasDir(dir, id, { uid = process.getuid?.() ?? null, fdOp
   return failed;
 }
 
-/** Hand one run's own folder to its owner's agent (G19): the pool user's own group (`id.runGid`, which only worca and
- *  that user are in) with setgid 2770, so what either writes inside keeps the group and no other person's agent can
- *  open it; the parent becomes sticky, so an agent can neither rename nor delete a run folder it does not own.
- *  Under agent isolation (`id` set) the folder must be a real folder worca owns, never a link or a folder an agent made
- *  first under the name (1.1): the change goes through an fd opened with O_DIRECTORY|O_NOFOLLOW, and a refusal THROWS,
- *  so the run stops rather than living in someone else's folder. Without a run group (no pool, the shared agent user)
- *  only that check runs; without isolation (a local install) nothing does.
- *  `mode` replaces the run folder's 2770 (a design folder is 2750: its agent may read and traverse, never rename what is
- *  inside). `sharedFallback` gives a folder without a run group the shared agent group (`id.gid`) instead of leaving it
- *  as it is; every pool user is in that group, so only a caller that knows there is no pool may pass it (claimRunDir).
- *  Runs pass neither. */
+// Why: In the shared group, every other person's agent could open this run folder.
 export function claimForAgent(dir, id, { uid = process.getuid?.() ?? null, mode = 0o2770, sharedFallback = false } = {}) {
   if (!id) return;
   const gid = Number.isInteger(id.runGid) ? id.runGid : sharedFallback && Number.isInteger(id.gid) ? id.gid : null;
@@ -232,10 +221,8 @@ export function claimForAgent(dir, id, { uid = process.getuid?.() ?? null, mode 
   try { fchmodSync(pfd, (fstatSync(pfd).mode & 0o7777) | 0o1000); } finally { closeSync(pfd); }
 }
 
-/** Take group and other write off `root` and everything under it (1.4): a folder worca fills for every pool user's
- *  agents to READ (the Ask memory mount), so no person's agent edits what another person's chat loads. A folder loses
- *  write before it is listed, so nothing in it can be swapped meanwhile; a link is never followed (O_NOFOLLOW), a FIFO
- *  never blocks (O_NONBLOCK). Best effort: what cannot be opened or changed keeps its mode. */
+// Why: Take write off a folder before listing it, and follow no link and wait
+// on no pipe: an agent may still swap what is inside.
 export function readOnlyForAgents(root) {
   const walk = (p) => {
     let fd;

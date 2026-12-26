@@ -136,7 +136,7 @@ export const DIMENSIONS = {
   },
 };
 
-/** A record's tags (records come from a branch anyone with push access can write: strings only, valid only). */
+// Why: A teammate's pushed record may hold an invalid tag: unchecked, one crashes the whole page.
 export const recordTags = (r) => (Array.isArray(r?.tags) ? r.tags.filter((t) => typeof t === 'string' && !parseTag(t).error) : []);
 
 /** A fixed GROUP_BYS dimension or 'tag:client' (one value per key per run, so a run lands in exactly one stack). */
@@ -285,9 +285,7 @@ function weekSpan(rs, win, now) {
   for (const r of rs) { const t = startOf(r); if (t < minStart) minStart = t; if (t > maxStart) maxStart = t; }
   const first = win.startMs ?? (rs.length ? minStart : null);
   if (first == null) return [];
-  // Series stop at `now`, but never before the newest record in range (a teammate's clock may run
-  // ahead) — by at most 31 days: records come from a branch anyone with push access can write,
-  // and one record dated year 20000 must not produce ~900k weeks (a 100 MB response / Map overflow).
+  // Why: One record dated far ahead would push every real week out of the chart, hence at most 31 days.
   const cap = Math.max(now, rs.length ? Math.min(maxStart, now + 31 * DAY) : -Infinity);
   const last = Math.min(win.endMs != null ? win.endMs - 1 : cap, cap);
   const to = weekStartMs(Math.max(first, last));

@@ -62,6 +62,8 @@ export function inThreadFolder(threadId, name, fn) {
 /** The real path of a chat's folder `name`, spelled as on the disk, made where missing: the chat's own place, never the place of a link in it. */
 export function threadFolder(threadId, name) {
   inThreadFolder(threadId, name, () => {});
+  // Why: Resolve only the root: a link swapped in after the check would
+  // decide which folder this chat may read and write.
   return join(realpathSync.native(askRoot()), threadId, name);
 }
 /** The chat's output folder as a Files tab root (the tool routes' spec 'out', issue 1064 D7): the folder (lstat: a link
@@ -69,6 +71,7 @@ export function threadFolder(threadId, name) {
 export function askOutRoot(threadId) {
   const dir = askOutDir(threadId);
   let isDir = false;
+  // Why: lstat, not stat: a link the agent put here would open any folder on the disk to the browser.
   try { isDir = lstatSync(dir).isDirectory(); } catch { isDir = false; }
   if (!isDir) return { error: 'This chat has saved no output files yet.', code: 'ROOT_GONE' };
   return { roots: [{ kind: 'dir', dir, root: 'out', member: null, label: 'Chat output' }], root: 'out', label: 'Chat output' };
@@ -567,7 +570,7 @@ export function countThreads({ visibleTo = null, mode = null, query = '', show =
 /** Every thread id, oldest-updated first, NO limit — the bulk delete walks all of them. */
 export function listThreadIds({ ownedBy = null } = {}) {
   getDb();
-  // ownedBy: only that person's threads (a shared deployment's "delete all" never touches others').
+  // Why: Chats with no owner stay out: on a shared deployment they may belong to another person.
   if (ownedBy) return prepare('SELECT id FROM ask_threads WHERE created_by = ? ORDER BY updated_at, id').all(ownedBy).map((r) => r.id);
   return prepare('SELECT id FROM ask_threads ORDER BY updated_at, id').all().map((r) => r.id);
 }
@@ -597,7 +600,7 @@ export function updateThread(id, patch = {}) {
   for (const [k, col] of Object.entries(THREAD_PATCH_COLS)) {
     if (!Object.prototype.hasOwnProperty.call(patch, k)) continue;
     sets.push(`${col} = ?`);
-    // node:sqlite cannot bind a boolean: agentMode is stored 0/1 (NULL = on).
+    // Why: Older Node versions throw when a boolean is bound in SQLite, so it is stored as one or zero.
     vals.push(JSON_PATCH_KEYS.has(k) ? str(patch[k])
       : k === 'agentMode' ? (patch[k] == null ? null : (patch[k] ? 1 : 0))
         : (patch[k] ?? null));
@@ -1055,14 +1058,7 @@ export function getAttachment(threadId, id) {
   return r ? rowToAttachment(r) : null;
 }
 
-/**
- * Thread-scoped read; the file path comes from the row id, never from `name` — and
- * the row is not proof of the id's shape, so `a.id` is checked too: an
- * `ask_attachments` row this store never minted, hung off a legitimate thread,
- * otherwise read any file on disk (`../../../../etc/hosts`). Both failures are the
- * same `null` a missing row returns; the caller (tool-deps.mjs) turns it into a
- * not-found, and a reader must not throw where a 404 is the answer.
- */
+// Why: A row does not prove its id: one with .. in it would read any file the server can, here and in attachmentPath.
 export function readAttachmentText(threadId, id) {
   const a = getAttachment(threadId, id);
   if (!a || !ASK_ID_RE.test(a.id) || a.kind !== 'text') return null; // a binary body is not utf8-readable
@@ -1074,17 +1070,8 @@ export function readAttachmentText(threadId, id) {
   }
 }
 
-/**
- * Absolute on-disk path of an attachment's body — the pointer the read_attachment
- * tool hands the model for binary kinds (its Read tool renders images and PDFs
- * natively; the ask/ subtree is deliberately outside spawn.mjs ASK_DENY_RULES).
- * Same guards as readAttachmentText: row must exist, id must be store-minted —
- * and the body must actually be on disk. A row that outlived its file (DB-only
- * restore, an external sweep of ask/<thread>/att) is the same `null` as a
- * missing row: the model must never be handed a path whose Read fails ENOENT.
- * So is a body, or a folder above it, that is a link: the chat's folder is the
- * agent's to write in, and this path is served, shown and read by the server.
- */
+// Why: The chat's agent can put a link in place of this file or a folder above
+// it: following it would hand out Worca's own files.
 export function attachmentPath(threadId, id) {
   const a = getAttachment(threadId, id);
   if (!a || !ASK_ID_RE.test(a.id)) return null;

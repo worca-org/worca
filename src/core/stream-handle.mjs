@@ -35,21 +35,7 @@ export function streamHandle(fh, res, { start = 0, end } = {}) {
   sendStream(fh.createReadStream({ start, end, autoClose: true }), res);
 }
 
-/**
- * Sends the open file `fh` of `size` bytes as the answer to `req`, honouring one byte range (express's `req.range`).
- * - no Range, a malformed one, or several that do not join into one: 200 and the whole file;
- * - one range: 206; a range the file does not have, or any range of an empty file: 416 with `Content-Range: bytes *\/<size>`;
- * - HEAD and an empty file: the headers and no body.
- * `headers` go out with 200 and 206 only, so a refusal never names or types the file: a header the 416 needs too is set
- * on `res` by the caller first, as is any check of its own (a 304, 412 or 413).
- * `fh` belongs to this function from the call on and is closed on every path: the caller closes it on a return or a throw
- * BEFORE the call and never after it (a second close cuts the stream, an open one ends the server).
- * @param {import('express').Request} req
- * @param {import('express').Response} res
- * @param {import('node:fs/promises').FileHandle} fh
- * @param {{ size: number, headers?: Record<string, string> }} file
- * @returns {Promise<void>}
- */
+// Why: The file is closed here: a second close in the caller cuts the answer off.
 export async function sendRange(req, res, fh, { size, headers = {} }) {
   let streaming = false;
   try {

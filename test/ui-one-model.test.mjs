@@ -19,6 +19,7 @@ import { runPageOn, helloRun } from './helpers/run-page-boot.mjs';
 import * as hd from './helpers/history-detail-boot.mjs';
 import { useSharedApp, restoreAfter } from './helpers/shared-app-boot.mjs';
 
+// Why: `after`, never afterEach: a release after each test also stops the shared app's timers.
 const trackDom = useDomRelease(after);   // this file's own windows, released at its end: never the shared app's per test
 // historyReloadDelayMs: the app re-reads History off the Runs page at most once a second; a millisecond here.
 const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: hd.historyFetch(), hooks: { historyReloadDelayMs: 1 } });

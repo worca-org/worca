@@ -6,7 +6,7 @@ import { stopAfter } from '../../src/shared/text.mjs';
 /** The sentence `lead` ends with the time `t` (epoch ms or an ISO string). */
 export const endsAt = (lead, t) => { const time = clockTime(t); return `${lead} ${time}${stopAfter(time)}`; };
 
-/** endsAt for "now": this minute, or the one before when the test ran over its end. */
+// Why: The minute may turn between the write and this check: one time alone would fail by chance.
 export const endsNow = (lead) => [0, 60_000].map((ago) => endsAt(lead, Date.now() - ago));
 
 /** For the rest of test `t` every time of day reads as `words`, for a language whose times look otherwise. */

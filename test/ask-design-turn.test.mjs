@@ -38,6 +38,7 @@ function makeTurn({ thread, user, asst }, over = {}, deps = {}) {
       onFrame: (f) => frames.push(f),
       onOutOfTurn: (f) => outOfTurn.push(f),
       generateTitle: async () => '',
+      // Why: Without this stub a failed turn asks the real claude CLI whether it is signed in.
       failedBecauseSignedOut: async () => false,   // never ask the real CLI
       claudeAuthState: async () => 'unknown',      // nor for the sign-in it hands the MCP child
       ...deps,

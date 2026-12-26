@@ -111,8 +111,7 @@ async function main() {
       // Over the 1 MiB frame cap: the message without its context still fits.
       if (withContext && writeFrame({ type: 'inbound', msg: base })) ctx.log('warn', 'emitMessage: chat context over the frame cap dropped');
     },
-    // v2 (interactive channels): a component click / select / modal submit the worker has ALREADY acknowledged to the
-    // platform. Only the opaque ref and the chosen values travel; the platform's interaction token stays in the worker.
+    // Why: Named fields only: a platform token the plugin leaves on the event must not reach the host.
     emitInteraction: (evt) => {
       if (!isValidInteraction(evt)) { ctx.log('warn', 'emitInteraction: invalid interaction dropped'); return; }
       writeFrame({ type: 'interaction', evt: {
@@ -341,7 +340,7 @@ async function main() {
         ctx.log('warn', `unexpected host frame "${frame.type}" ignored`);
     }
   }
-  // stdin EOF = host died or closed us: treat as shutdown.
+  // Why: The host is gone: a worker that lives on competes with the next server's for the same bot.
   await shutdown();
 }
 

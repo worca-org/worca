@@ -384,7 +384,7 @@ test('a credential that cannot be read (GitHub App key missing) warns once, with
 test('GitHub App mode: the token is minted through the client\'s fetch, within the timeout of the request that needs it', async () => {
   const pem = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' });
   const seen = { client: [], global: [] };
-  // Never answers: honours the signal (an aborted one too, as fetch does) and gives up by itself after 3 s.
+  // Why: The abort signal's own timer is unref'd: without this one Node 22 cancels this and every later test.
   const hang = (who) => (url, init = {}) => new Promise((resolve, reject) => {
     seen[who].push(`${init.method ?? 'GET'} ${new URL(url).pathname}`);
     if (init.signal?.aborted) return reject(init.signal.reason);

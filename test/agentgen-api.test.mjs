@@ -25,6 +25,7 @@ import { WebSocket } from 'ws';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
+// Why: before() moves WORCA_HOME only: without this line tests read the developer's real settings.json.
 useTempHome(after); // outlives the per-suite hooks (background gen scratch writes)
 
 const origCwd = process.cwd();

@@ -22,6 +22,7 @@ const HOME = useTempHome(after);
 const scratchCwd = tmpDir('worca-cc-cli-script-cwd-');
 after(() => rmSync(scratchCwd, { recursive: true, force: true, maxRetries: 3 }));
 
+// Why: Without mock and scratch cwd, a `script` call read as a prompt starts a real run in this repo.
 export function runCli(args, { cwd } = {}) {
   return new Promise((res) => {
     const child = spawn(process.execPath, [CLI, ...args], {

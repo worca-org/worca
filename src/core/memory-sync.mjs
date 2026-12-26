@@ -17,19 +17,7 @@ import { readRegularText } from './folder-copy.mjs';
 import { inRealFolder, notReal, openFolder, removeTreeEntry } from './real-folder.mjs';
 import { openCheckout } from './mount-folder.mjs';
 
-/**
- * Two copies of the store per run (memory-write-split design, 2026-09-17):
- *  - the READ-ONLY rules copy INSIDE a run's cwd — Claude Code discovers `<cwd>/.claude/rules/**`
- *    recursively, honours `paths:` frontmatter and hands the files to Task sub-agents (probed on
- *    claude 2.1.270). `.claude` is one of Claude Code's PROTECTED paths: a Write/Edit there is refused
- *    under `-p` whatever the allow rules or hooks say (probed 2.1.273), so nothing is ever written here
- *    by an agent; worca refreshes it from the store after every sync that changed the store.
- *  - the WRITABLE copy = the sync-back mount, `<pipeline.dir>/memory/`, outside every checkout and
- *    cwd (no git hygiene, no tracked guard, survives a pause for the resume sync), passed to every
- *    spawn as `--add-dir` so acceptEdits auto-approves edits there by the documented rule.
- * `worca/` namespaces the rules copy away from a project's own committed rules. Forward slashes on
- * purpose: MEMORY_RULES_REL is also the git pathspec of the §8.8 exclusion set.
- */
+// Why: Claude Code refuses agent edits under `.claude`, so agents write in the copy at MEMORY_WORK_REL.
 export const MEMORY_RULES_REL = '.claude/rules/worca';
 /** `<cwd>/.claude/rules/worca` with the platform separator — the read-only copy. */
 export function memoryRulesPath(cwd) { return join(cwd, ...MEMORY_RULES_REL.split('/')); }
@@ -86,6 +74,7 @@ let tmpSeq = 0;   // two writers in one process must never share a temp name
 /** Write `text` at `p` through a fresh temp name beside it (`wx`: never through a link planted at that name), then a
  *  rename, which replaces the entry at `p` itself: a link there is replaced, never followed. */
 async function writeReplacing(p, text) {
+  // Why: A parallel step may be loading this copy: rename the note into place, never remove it first.
   const tmp = `${p}.tmp-${process.pid}-${Date.now()}-${++tmpSeq}`;
   try {
     await writeFile(tmp, text, { encoding: 'utf8', flag: 'wx' });
@@ -181,6 +170,7 @@ async function freshFolder(target, within) {
   const parent = within ?? await openFolder(dirname(target), []);
   if (!parent) throw notReal(dirname(target));
   try {
+    // Why: Not rm by path: an agent can swap a folder for a link during it, and files outside would be deleted.
     await removeTreeEntry(parent, basename(target));
     const made = await parent.child(basename(target), { create: true });
     if (!made) throw notReal(target);
@@ -188,7 +178,8 @@ async function freshFolder(target, within) {
   } finally { if (!within) await parent.close(); }
 }
 
-/** Writes a file that does not exist yet in `folder`; anything standing at `name` (a link planted meanwhile) throws. */
+// Why: An agent can plant a link at this name first: without wx (COPYFILE_EXCL in
+// mountMemory) the write would overwrite the link's target.
 const writeNew = (folder, name, text) => writeFile(folder.at(name), text, { encoding: 'utf8', flag: 'wx' });
 
 /**
@@ -221,7 +212,9 @@ export async function refreshMount({ root, mount, base = mount, dirs, onError, d
         if (text === null) continue;                                  // vanished between the listing and the read
         files++;
         const target = dir.at(`${e.name}.md`);
+        // Why: Before the write: if that fails (a full disk), the sweep below would delete the note's old copy.
         keep.add(`${e.name}.md`);                                     // written below, or kept as the previous copy on failure
+        // Why: A chat may be reading this mount: rename each note into place, never remove or rewrite it first.
         const tmp = `${target}.tmp-${process.pid}-${Date.now()}`;
         try {
           await writeFile(tmp, text, { encoding: 'utf8', mode: fileMode, flag: 'wx' });   // never through a link an agent planted at this name
@@ -496,6 +489,7 @@ export async function writeFrozenCopies({ entries, mount, rules, dirs, rulesIn =
   const fill = async (target, within, notes, first = async () => {}) => {
     const top = await freshFolder(target, within);
     try {
+      // Why: First: a crash half way would leave notes without it, and an agent's git add would commit them.
       await first(top);
       // Every scope dir exists in both copies even when empty, as mountMemory makes them.
       const at = (rel, fn = async () => {}) => inRealFolder(top.at(), join(top.at(), ...rel.split('/')), fn);
@@ -567,7 +561,7 @@ async function restoreRulesCopyUnlocked({ entries, cwd, onError }) {
   const report = (rel, name, kind) => { if (rel || name !== '.gitignore') out.push({ rel, name: name.replace(/\.md$/, ''), kind }); };
   const skip = (folder, name, err) => onError?.(name ? join(folder.path, name) : folder.path, err);
   const absent = (err) => { if (err?.code === 'ENOENT') return null; throw err; };
-  // The bytes of the regular file standing at `p` itself (O_NOFOLLOW: a link swapped in after the lstat never opens).
+  // Why: An agent can swap in a pipe after the lstat: a plain readFile would hang and block this queue.
   const regularBytes = async (p) => {
     let fh;
     try { fh = await open(p, fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0)); } catch { return null; }

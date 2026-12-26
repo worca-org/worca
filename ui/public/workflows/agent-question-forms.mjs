@@ -121,8 +121,8 @@ export function createAgentQuestionForms({ deps }) {
       let parsed = false;
       try { def = JSON.parse(row.__editor.getValue()); parsed = true; }
       catch (e) { msgs.push(`invalid JSON: ${e.message}`); }
-      // The LAST successfully parsed def is what a save carries while the text is
-      // broken, so it is refreshed on every good parse — not only when the form is read.
+      // Why: Without this a save while the JSON is broken sends the form as it
+      // was opened: the good edits between are lost.
       if (def && typeof def === 'object' && !Array.isArray(def)) row.dataset.def = JSON.stringify(def);
       // `parsed`, not `def !== null`: the literal text `null` parses, and gate 1 is what
       // says "a form is an object". Unparseable text is the only case with no verdict.
@@ -178,9 +178,7 @@ export function createAgentQuestionForms({ deps }) {
       // still the row's preview (a later keystroke may already have replaced it).
       bindMarkdownReady().then((ok) => { if (ok && row.__preview === view) view.paintMarkdown(); });
     } catch {
-      // A def that passes JSON.parse but not gate 1 can still reach the renderer
-      // while the author types. The error line already names every failed rule;
-      // the preview simply goes blank rather than throwing the form down.
+      // Why: The renderer can throw on a half-written form: uncaught, the forms below it would go unchecked.
       host.replaceChildren();
     }
     // No `ref`, so the projection carries no `/answer` reply line — there

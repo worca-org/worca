@@ -34,7 +34,7 @@ import { createFileRefs, readCapped, releaseBody, tooBigError } from '../lib/fil
 
 const SEEN_LRU_MAX = 200;
 const MAX_CONVERSATIONS = 200;
-/** One card's text. Teams refuses activities over ~28 KB; 6000 UTF-16 units stay under it even for 3-byte scripts. */
+// Why: Teams refuses a message over about 28 KB, and the reply is lost; one character can take 3 bytes.
 const MAX_CARD_TEXT = 6000;
 const REQUEST_TIMEOUT_MS = 10 * 1000;
 /** How long an invoke waits for the host's notice before answering without it (clarify: about 3-4 s). */
@@ -53,6 +53,7 @@ const FIELD_ID_RE = /^[a-z][a-z0-9_]{0,31}$/;
 const KINDS = new Set(['button', 'select', 'modal']);
 const ACTION_STYLE = { primary: 'positive', success: 'positive', danger: 'destructive' };
 const ATTACHMENTS_MAX = 10;
+// Why: Every 429 wait of an edit must share this budget: past the host's 15 s the reply is posted twice.
 const EDIT_WAIT_BUDGET_MS = 10 * 1000;   // every 429 wait of one status edit: under the host's 15 s send RPC
 const IMAGE_EXT = Object.freeze({ 'image/png': '.png', 'image/jpeg': '.jpg', 'image/jpg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp' });
 const SHAREPOINT_NOTE = 'a SharePoint or OneDrive file link: open it in Teams (worca does not download SharePoint files)';
@@ -101,9 +102,7 @@ export function chatIdOf(activity) {
 
 const seenAt = (ref) => Date.parse(ref?.lastSeen ?? '') || 0;
 
-/** v0.2.0 stored a channel's reference under each post's full `<channel>;messageid=<root>` id, without a
- *  conversationType. Re-key those to the channel (the newest reference wins) and mark them as a channel, so a
- *  stored id from before the upgrade still reaches its channel and never gets a typing indicator. */
+// Why: Older versions stored a channel under a post's id: without this, notifications to it fail.
 export function migrateConversations(all) {
   for (const id of Object.keys(all)) {
     const { base, root } = splitConversationId(id);
@@ -152,11 +151,7 @@ function executeAction(title, ref, kind, ix, style, withInputs) {
   return { type: 'Action.Execute', verb: EXEC_VERB, ...common, fallback: { type: 'Action.Submit', ...common } };
 }
 
-/** NormalizedMessage.controls → Adaptive Card body elements. Buttons and links: ActionSets of ≤ 5. A select: an
- *  Input.ChoiceSet (`w<ix>-choice`) and a Choose button. A button with a `modal`: its fields inline as Input.Text
- *  (`w<ix>-<fieldId>`) and a submit button with the button's label (clarify: no dialogs). Input ids carry the
- *  control's index so two text boxes on one card never share an id. No input is `isRequired`: Teams would then
- *  block every other button of the card; the host checks the answer. */
+// Why: No input may be isRequired: Teams then blocks every other button of the card.
 export function renderControls(controls) {
   if (!Array.isArray(controls) || !controls.length) return [];
   const out = [];
@@ -197,7 +192,7 @@ function cardFor({ title = null, severity = 'info', text = '', controls = null }
   body.push(...extra);
   return {
     contentType: 'application/vnd.microsoft.card.adaptive',
-    // Teams runs Action.Execute only on a 1.5 card; a card without controls stays at 1.2 (widest client support).
+    // Why: Teams runs Action.Execute only on a card of version 1.5.
     content: { type: 'AdaptiveCard', $schema: 'http://adaptivecards.io/schemas/adaptive-card.json', version: extra.length ? '1.5' : '1.2', body },
   };
 }
@@ -248,8 +243,7 @@ export const invokeReply = (text) => ({
   bodyB64: Buffer.from(JSON.stringify({ statusCode: 200, type: 'application/vnd.microsoft.activity.message', value: String(text).slice(0, 2000) })).toString('base64'),
 });
 
-/** The only hosts the bot's Bot Framework token is ever sent to for a file: the conversation's own serviceUrl host
- *  (vouched by the inbound JWT's serviceurl claim), the Bot Connector's attachment host and Teams' image store. */
+// Why: The bot token goes to every host accepted here: strangers can own other trafficmanager.net names.
 export function teamsFileHostOk(contentUrl, serviceUrl) {
   let u;
   try { u = new URL(String(contentUrl)); } catch { return false; }
@@ -655,8 +649,7 @@ export function createTeamsWorker(ctx, {
       return { ok: true };
     },
 
-    /** The bytes of one inline image this worker announced, fetched with the Bot Framework token from a vouched host
-     *  only, with no redirects. Errors never carry the URL or the token. */
+    // Why: Errors must not carry the URL or the token, and no redirect may lead off the vouched host.
     async fetchFile(ref, { maxBytes, signal } = {}) {
       const e = fileRefs.get(ref);
       if (!e) throw refusal(sendError('plugin', 'file reference expired: send the image again'));

@@ -34,6 +34,7 @@ function sweepStages(now = Date.now()) {
   for (const n of names) {
     if (!/^[0-9a-f]{16}(?:\.json|\.git)?$/.test(n)) continue;
     const p = join(stagesDir(), n);
+    // Why: A stage that cannot be removed (a crash left read-only folders) must not fail every later import.
     try { if (now - lstatSync(p).mtimeMs > STAGE_TTL_MS) rmSync(p, { recursive: true, force: true }); } catch { /* raced */ }
   }
 }
@@ -89,8 +90,7 @@ function precheck(src) {
   if (unreadable.length) fail(400, `some files cannot be read: ${unreadable.join('; ')}`, { problems: unreadable });
 }
 
-// Every folder of a stage 0700 (POSIX), so the stage can always be removed: cpSync keeps a read-only source's 0555
-// folders (a Nix store, a Go module cache), and a copy can stop half-way. Never follows a link; a folder gone is skipped.
+// Why: A copy that stops half-way can leave read-only folders, and that stage could never be removed.
 function openTree(dir) {
   if (process.platform === 'win32') return;
   let entries;
@@ -214,7 +214,7 @@ function checkGitSource({ url, ref, subdir }) {
 }
 
 const execFileP = promisify(execFile);
-// plugin-repo.mjs defaultExec's posture: GitHub's read credential and no other secret, no terminal prompt, a hard timeout.
+// Why: The process's own env would hand git, and every helper it starts, Worca's other secrets.
 async function git(args, encoding = 'utf8') {
   const { env } = await githubOnlyEnv('read');
   return execFileP('git', args, { encoding, maxBuffer: 16 * 1024 * 1024, timeout: 120_000, killSignal: 'SIGKILL', env: { ...env, GIT_TERMINAL_PROMPT: '0' } });
@@ -233,9 +233,7 @@ async function gitFetch({ url, ref, subdir, dest, scratch }) {
   // git init on macOS turns on core.precomposeunicode, and git then reads a decomposed (NFD) folder name given as a path
   // below as its composed (NFC) twin: the listing would count, and git archive extract, another folder than the pick.
   await git(['--git-dir', scratch, 'config', 'core.precomposeunicode', 'false']);
-  // The fetched tree's .gitattributes must not change what git archive writes: export-subst, ident and eol
-  // conversion grow files past the sizes counted below (42 KB of `$Format:%<(16000)%H$` exported as 32 MB),
-  // export-ignore hides files, a filter runs a configured smudge program. info/attributes overrides the tree's.
+  // Why: A fetched .gitattributes could run a configured filter or grow files past the counted sizes.
   mkdirSync(join(scratch, 'info'), { recursive: true });
   writeFileSync(join(scratch, 'info', 'attributes'), '* -export-subst -export-ignore -ident -text -eol -filter -working-tree-encoding\n');
   await git(['--git-dir', scratch, 'fetch', '--quiet', '--depth', '1', '--no-tags', '--', url, ref || 'HEAD']);

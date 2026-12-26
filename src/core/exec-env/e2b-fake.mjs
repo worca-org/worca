@@ -37,7 +37,7 @@ export function createFakeE2b({ root, onCommand = null, logFile = null } = {}) {
   const events = [];
   let seq = 0;
   const log = (e) => { const row = { at: Date.now(), ...e }; events.push(row); if (logFile) { mkdirSync(dirname(logFile), { recursive: true }); appendFileSync(logFile, JSON.stringify(row) + '\n'); } };
-  // A command's whole process group: killing only bash would leave e.g. `sleep` holding the pipes open.
+  // Why: Killing only bash leaves its children holding the pipes, and wait() hangs until they end.
   const killGroup = (c) => { try { process.kill(-c.pid, 'SIGKILL'); } catch { c.kill('SIGKILL'); } };
   const toBytes = async (data) => typeof data === 'string' ? Buffer.from(data) : data instanceof Blob ? Buffer.from(await data.arrayBuffer()) : Buffer.from(data);
   const control = (id) => { const sb = live.get(id); if (!sb) throw new SandboxNotFoundError(`sandbox ${id} not found`); return sb; };
@@ -78,6 +78,7 @@ export function createFakeE2b({ root, onCommand = null, logFile = null } = {}) {
         child = spawn('bash', ['-c', cmd], { cwd: cwd || this.pathPrefix, detached: true,
           env: { PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH || ''}`, HOME: join(this.pathPrefix, 'home', 'user'), ...envs } });
         this.children.add(child);
+        // Why: A write after the command closed its stdin (EPIPE) would crash the process.
         child.stdin.on('error', () => {});   // a write after the command closed its stdin (EPIPE) must not crash the process
         child.stdout.setEncoding('utf8').on('data', (d) => { stdout += d; onStdout?.(d); });
         child.stderr.setEncoding('utf8').on('data', (d) => { stderr += d; onStderr?.(d); });

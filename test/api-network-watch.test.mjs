@@ -31,7 +31,7 @@ async function until(fn, ms = 10000) {
 before(async () => {
   for (const k of ENV_KEYS) prev[k] = process.env[k];
   homeDir = tmpDir('worca-cc-netwatch-');
-  // The watch reads effectiveNetworkWait() from user settings (HOME), never the developer's file.
+  // Why: With WORCA_HOME alone, these tests would read the developer's real settings.json.
   userHome = tmpDir('worca-cc-netwatch-user-');
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';

@@ -45,6 +45,7 @@ export function originLabel(origin) {
 // The editor holds the DEFAULT entry; the other entries ride a hidden field so a
 // save never flattens the map. (Moved from scripts-view.mjs.)
 export const commandText = (c) => (typeof c === 'string' ? c : (c && typeof c.default === 'string' ? c.default : ''));
+// Why: A command can differ per system: without the hidden rest, Save deletes the other systems' commands.
 export const commandExtra = (c) => {
   if (!c || typeof c !== 'object') return '';
   const { default: _d, ...rest } = c;
@@ -58,7 +59,7 @@ export function joinCommand(textValue, extraJson) {
 /** A shell script edits a FILE when its meta names one, a command otherwise. */
 export const shellMode = (meta) => (meta.runtime === 'shell' && !meta.file ? 'command' : 'file');
 const csv = (list) => (Array.isArray(list) ? list.join(', ') : '');
-// A BLANK entry is no exit code (`Number('')` is 0, which would list 0 as both clean and blocking).
+// Why: Number('') is 0: a blank entry would make exit code 0 both clean and blocking.
 const ints = (s) => String(s || '').split(',').map((x) => x.trim()).filter((x) => x !== '').map(Number).filter((n) => Number.isInteger(n));
 
 const chip = (doc, cls, label) => h(doc, 'span', `chip ${cls}`, label);
@@ -308,6 +309,7 @@ export function renderInterfacePanel({
   }
 
   panel.append(hidden(doc, 'iface:verdict', verdict ? '1' : ''), hidden(doc, 'iface:routing', routing ? '1' : ''),
+    // Why: A repaint without the saved name here makes the next Save rename the script's verdict file.
     hidden(doc, 'iface:verdictFilename', verdictFilename || ''),
     hidden(doc, 'iface:config', configPorts ? JSON.stringify(defaultPorts || { inputs: [], outputs: [] }) : ''));
   return panel;
@@ -397,7 +399,7 @@ export function renderEditorPanel(doc, data, { readOnly, highlight, srcMode, src
   const mount = h(doc, 'div', 'script-editor-mount');
   mount.appendChild(editor.el);
   panel.appendChild(mount);
-  // The half that is not on screen still reaches the server on Save (the hidden-mirror idiom).
+  // Why: Save sends every half of the script: without these copies, the half not on screen is deleted.
   for (const [name, value] of [['script:source', data.source], ['script:sourceWin32', data.sourceWin32],
     ['meta:command', commandText(meta.command)], ['meta:commandExtra', commandExtra(meta.command)]]) {
     if (panel.querySelector(`[data-field="${name}"]`)) continue;
@@ -470,7 +472,7 @@ export function renderWorkspace(data, {
 /** Read the workspace back as the wire body `POST /api/scripts` / `PUT` take (S17, S20). Pure over `root`. */
 export function collectScriptDraft(root) {
   const val = (name, scope = root) => { const n = scope.querySelector(`[data-field="${name}"]`); return n ? String(n.value) : ''; };
-  // A CLEARED box is '' and Number('') is 0: blank = the default, never a 1 s timeout or order 0.
+  // Why: Number('') is 0: a cleared Timeout box would save a script that is stopped after one second.
   const num = (name, fallback) => { const raw = val(name).trim(); const n = Number(raw); return raw !== '' && Number.isFinite(n) ? n : fallback; };
   const runtime = val('meta:runtime') || 'node';
   const key = (val('meta:key') || root.dataset.scriptKey || '').trim();
@@ -496,8 +498,7 @@ export function collectScriptDraft(root) {
   const verdictFilename = val('iface:verdictFilename', iface);
   const built = interfaceToMeta(rows, { key, runtime, verdict: val('iface:verdict', iface) === '1', routing: val('iface:routing', iface) === '1', verdictFilename });
   const config = val('iface:config', iface);
-  // A key this form can CLEAR is always sent, `null` when cleared: the store merges the sent meta
-  // over the stored one and reads null as "remove" (script-store.mjs stripNullKeys).
+  // Why: The store merges this over the saved file: a key left out instead of null keeps its old value.
   if (config) {
     let dp = null;
     try { dp = JSON.parse(config); } catch { dp = null; }

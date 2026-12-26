@@ -680,6 +680,7 @@ export function createProjectPage({ host: el, deps }) {
     const sec = projDetail && projDetail.screen && projDetail.screen.querySelector('.pd-sec[data-sec="memory"]');
     if (!sec || !sec.querySelector('.mem-team-host')) return;
     projDetail.memView = view;
+    // Why: Only hidden, never emptied: an unsaved note would be lost by a look at Team.
     sec.querySelector('.mem-host').hidden = view === 'team';
     sec.querySelector('.mem-team-host').hidden = view !== 'team';
     for (const b of sec.querySelectorAll('.mem-view')) { const on = b.dataset.view === view; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); }

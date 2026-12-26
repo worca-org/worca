@@ -1775,6 +1775,7 @@ async function until(fn, ms = 10000) {
   }
 }
 const auditOf = (id) => getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(id).map((r) => r.text);
+// Why: The comment is sent after the answer, so a mock that ends with the POST may miss it.
 const withMockSource = (responses, fn) => withEnv({ WORCA_MOCK: '1' }, async () => {
   setMockSourceResponses(responses);
   try { return await fn(); } finally { setMockSourceResponses(null); }

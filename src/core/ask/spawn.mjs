@@ -34,14 +34,7 @@ import { homeConfigsAllowed } from '../mcp/discover.mjs';
 /** Absolute path of the worca MCP server script — the `serverPath` of buildMcpConfig (P2 never guesses it). */
 export const ASK_MCP_SERVER_PATH = fileURLToPath(new URL('./mcp-stdio.mjs', import.meta.url));
 export const ASK_PERMISSION_MODE = 'dontAsk';
-// 2026-08-30 (user decision): the chat holds the native READ-ONLY file tools —
-// Read, Grep, Glob — instead of a worca-side reader. Known, ACCEPTED limits of
-// the permission engine (gate E1, probed on claude 2.1.241, see
-// askWorktreeAllowRules): a path in neither list is readable (`unmatched ⇒
-// allow`), so the grant is effectively disk-wide minus ASK_DENY_RULES, and Grep
-// was seen to ignore path denies (re-probed on 2.1.251: `unmatched ⇒ allow`
-// persists; Grep DID honour a Read path deny that time). Never Bash/Write/Edit:
-// a read cannot mutate.
+// Why: Claude Code reads any path that no deny rule names: only ASK_DENY_RULES keeps a file from the chat.
 export const ASK_BUILTIN_TOOLS = Object.freeze(['Task', 'Read', 'Grep', 'Glob']);
 export const ASK_MCP_GRANTS = Object.freeze(['mcp__worca']);
 // The deny list lives in deny-rules.mjs, shared with the Codex file tools (one matcher, D13).
@@ -268,9 +261,7 @@ function buildLockedAskOptions({ chat, thread, turn, mcpConfigPath, scratchDir, 
     // An engine that names MCP tools by the server's per-spawn alias (`threadServerAlias`: OpenCode) keeps that alias
     // stable per thread, so a resumed session's learned `<alias>_<tool>` names stay callable across spawns.
     ...(chat.threadServerAlias && thread.id ? { serverAliasSeed: String(thread.id) } : {}),
-    // The MCP child needs them (ssh-remote git fetch; the web search key; the engine's own sign-in, for the Auto
-    // classifier it runs on this engine): the adapter hands them on (codex through env_vars, copilot's MCP children inherit its env —
-    // all but its BYOK COPILOT_PROVIDER_* names —, Gemini CLI, Qwen Code, Goose and OpenCode by ${VAR} reference).
+    // Why: Some engines hand the MCP child only these names: without the sign-in its Auto classifier fails.
     envAllowlist: ['SSH_AUTH_SOCK', ...(keyVar ? [keyVar] : []), ...(relayed ? [] : chatSignInEnv(chat, turn.model, env)), ...(stdio ? keepListNames() : [])],
     ...(thread.sessionId ? { resumeSessionId: thread.sessionId } : {}),
     ...(chat.turnImages && Array.isArray(turn.images) && turn.images.length ? { images: [...turn.images] } : {}),
@@ -316,11 +307,7 @@ export function webMcpEnv(web) {
     ...(s ? { search: { url: s.url, keyHeader: s.keyHeader || '', keyPrefix: s.keyPrefix || '', keyVar: webKeyVar(web) } } : {}) }) };
 }
 
-/**
- * The per-turn --mcp-config document (spec §6.4). `homeBase` is the RAW base
- * (path.resolve(process.env.WORCA_HOME) or dirname(worcaHome())) — never
- * worcaHome() itself. The argv twins make the child independent of env forwarding.
- */
+// Why: With worcaHome() itself as homeBase, the chat tools open a second, empty home inside it.
 export function buildMcpConfig({ homeBase, threadId, execPath = process.execPath, serverPath, env = process.env, reader = null, relay = null, web = null, extraServers = null, commands = null, proxy = null, tabs = null, engine = 'claude', model = null, skillRoot = null, designRoots = null, claudeAuth = null, git = undefined, widgets = false, turnOrigin = null }) {
   if (!serverPath) throw new Error('buildMcpConfig: serverPath is required');
   if (typeof homeBase !== 'string' || !homeBase.trim()) throw new Error('buildMcpConfig: homeBase is required');

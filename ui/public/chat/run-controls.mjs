@@ -20,6 +20,7 @@ export function createRunControls({ deps, chatDeps, latestPipelineRun, pokeAskRu
   /** The run a chat card names, in THIS tab: the pipeline's current lineage first (a resume moves the runId), else the runId. */
   function chatLiveRun(ref) {
     if (!ref) return null;
+    // Why: After a resume ref.runId names the old copy: taken first, the new question cannot be answered.
     const byPipeline = ref.pipelineId ? latestPipelineRun(ref.pipelineId) : null;
     if (byPipeline) return byPipeline;
     const r = ref.runId ? runs.get(ref.runId) : null;

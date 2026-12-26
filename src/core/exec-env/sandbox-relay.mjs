@@ -1,18 +1,8 @@
-// src/core/exec-env/sandbox-relay.mjs
-// The in-sandbox half of the model relay (plans/model-relay-design.md §3). Worca uploads this file and
-// runs `node <this> [maxBodyBytes] [port]` with stdin open. It listens on 127.0.0.1 (port 0 picks one; a restart
-// passes the first one, which spawn envs already name), turns each HTTP request into one JSON line on stdout
-// and replays worca's answer frames from stdin. It holds no
-// credential and decides nothing: worca (model-relay.mjs) answers every request, the probe included.
-// node:* imports only — this runs on whatever Node the sandbox image has.
-//
-// stdout: {t:'ready', port} | {t:'req', id, method, path, headers, b64, over?} | {t:'close', id}
-// stdin:  {t:'head', id, status, headers} | {t:'data', id, b64} | {t:'end', id, error?}
+// Why: Runs on the image's own Node, which may be old: newer syntax or APIs would stop the relay.
 import http from 'node:http';
 import readline from 'node:readline';
 
-// Past this many body bytes the body is dropped and the frame says `over` (worca answers 413); it only keeps
-// one oversized request from becoming one oversized line.
+// Why: Without this cap one huge request makes a frame so long that worca stops the relay for every call.
 const MAX_BODY = Number(process.argv[2]) > 0 ? Number(process.argv[2]) : 32 << 20;
 const PORT = Number.isInteger(Number(process.argv[3])) && Number(process.argv[3]) > 0 ? Number(process.argv[3]) : 0;
 const pending = new Map();

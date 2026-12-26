@@ -38,6 +38,7 @@ import { badRequest, parseRunScope, sendError } from '../http.mjs';
  * (a resume): the caller's own live check then answers. `ms` 0 only checks.
  */
 const liveInProcess = (ctx, id) => [...ctx.runs.values()].some((r) => (r.pipelineId === id || r.id === id) && LIVE_SET.has(String(r.status || '').toLowerCase()));
+// Why: An ended run still writes into its run dir: an rm then fails, or the dir comes back after it.
 async function untilRunSettled(ctx, id, ms = 60000) {
   const deadline = Date.now() + ms;
   for (;;) {
@@ -239,8 +240,10 @@ app.post('/api/runs/bulk', async (req, res) => {
     if (action !== 'restore' && t.pipelineId && !(await untilRunSettled(ctx, t.pipelineId, Math.max(0, waitUntil - Date.now())))) {
       throw new Error(liveInProcess(ctx, t.pipelineId) ? 'it is running' : 'it is still finishing. Try again in a moment');
     }
+    // Why: A yes counts only for the run it was given for: another run's
+    // uncommitted work would be deleted without a question.
     const told = yes.filter(([, ids]) => ids.includes(t.pipelineId)).map(([kind]) => kind);
-    // Before its checkout goes, and again with the archive. In the lock: an Apply that is at work ends first.
+    // Why: Ask before the checkout goes: an Archive refused later would have removed the person's folder.
     if (action !== 'restore') await withRunLock(t.pipelineId, async () => refuseUntold(t.pipelineId, told));
     // A clean checkout goes with the run (one click); one with uncommitted edits refuses with its folder named.
     if (action === 'archive' && t.pipelineId) await releaseCheckoutForArchive({ id: t.pipelineId, stopServices: ctx.stopCheckoutServices, by });
@@ -291,8 +294,7 @@ app.delete('/api/runs/:id', async (req, res) => {
 
   // Never tear down a pipeline that is still live in this server process.
   if (liveInProcess(ctx, id)) return res.status(409).json({ error: 'cannot delete a running pipeline' });
-  // A stopped or done run is still in its teardown for a moment (it copies run.json into the run dir and
-  // flushes its log there): archive after it, or the rm of the run dir fails with ENOTEMPTY.
+  // Why: A stopped run still writes into its folder for a moment: an rm beside it fails with ENOTEMPTY.
   if (!(await untilRunSettled(ctx, id))) {
     return res.status(409).json({ error: liveInProcess(ctx, id) ? 'cannot delete a running pipeline' : 'the run is still finishing; try again in a moment' });
   }
@@ -301,7 +303,8 @@ app.delete('/api/runs/:id', async (req, res) => {
     const archBy = actorOf(req);
     const told = LOST_KINDS.filter((kind) => req.query[kind] === '1');
     await withRunLock(id, async () => refuseUntold(id, told));   // an Apply that is at work ends first
-    // Outside the run lock (discardCheckout takes it): a clean checkout is released here rather than refused.
+    // Why: Not under the run lock: this takes that lock itself and would wait for it for ever.
+    // Why: Never inside withRunLock: releaseCheckoutForArchive takes the same lock, and the request would hang.
     await releaseCheckoutForArchive({ id, stopServices: ctx.stopCheckoutServices, by: archBy });
     let closedFirst = false;   // a pending Folder run's terminals were closed before its copy went
     // P1: under the run lock, so an Archive never removes a copy an Apply holding the same lock is reading.
@@ -384,7 +387,7 @@ app.post('/api/runs/:id/discard-worktree', async (req, res) => {
   if (liveActive) return res.status(409).json({ error: 'cannot discard a running pipeline worktree' });
 
   try {
-    // The run lock (checkout.mjs) serialises this with Apply to branch, Check out and Discard of the same run.
+    // Why: Without the run lock, an Apply or a Check out could use this worktree while it is being deleted.
     const report = await withRunLock(id, () => discardRetainedWorktrees({
       workspaceKey: scope.workspaceId || null,
       key: scope.workspaceId ? null : (scope.projectKey || null),

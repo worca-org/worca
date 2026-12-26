@@ -95,7 +95,7 @@ app.post('/api/models/export-plugin', async (req, res) => {
       if (!entry.env || !(k in entry.env)) return badRequest(res, `model ${JSON.stringify(entry.id)} has no env key ${JSON.stringify(k)}`);
       if (mode === 'omit') continue;
       if (mode === 'include') {
-        // A vault reference is omitted like a literal provider key: it means nothing on another machine.
+        // Why: A vault reference opens only on this machine: exported, it gives teammates a key that cannot work.
         if (isVaultRef(entry.env[k])) omitted.push({ id: entry.id, what: `env ${k}` });
         else env[k] = entry.env[k];
         continue;

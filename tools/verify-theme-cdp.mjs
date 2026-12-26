@@ -1,35 +1,6 @@
 #!/usr/bin/env node
-// tools/verify-theme-cdp.mjs — proves in Chrome that every screen of the app keeps its text, icons and outlines readable
-// in light, dark and both system themes, and draws its buttons, fields and text on one button, size and type scale.
-//
-//   npm run verify:theme                     audit both themes; exit 1 on a dark violation or a light one
-//                                            outside the committed baseline
-//   … -- --snapshot [FILE]   write the LIGHT computed-style identity snapshot; no contrast gate runs
-//   … -- --compare  [FILE]   compare the light rendering with FILE; exit 1 on a difference outside
-//                            ALLOW_DRIFT; no contrast gate runs
-//   … -- --write-baseline    (re)write test/fixtures/contrast-baseline-light.json
-//   … -- --out DIR           where the per-theme JSON reports go
-//   … -- --states a,b        run only these state ids (debugging). Most states build on
-//                            the screen the previous one left (new-error←new, running-list-
-//                            compact←running-list, ask-*-picker←ask-sheet,
-//                            modal-*←modal-confirm): pick a CONTIGUOUS run. The identity
-//                            compare is skipped under --states (a skipped state would read
-//                            as "every row vanished").
-//   … -- --report-only       print the failed checks but exit 0
-// --snapshot and --compare are mutually exclusive (writing first would compare the file
-// with itself). The button, size, type and stray audits, the design checks and the
-// page-error gate run in every mode.
-//
-// FILE / DIR default to <git common dir>/worca-theme/ — shared by every worktree of
-// this repo, never seen by git, created on demand (the identity snapshot is ~3 MB and
-// is never committed).
-//
-// Determinism: every sample is taken (1) under an EXPLICIT prefers-color-scheme
-// emulation (headless Chrome on a Mac follows the system's dark mode), (2) after the
-// webfonts and the two mask assets have loaded (an unloaded CSS mask paints its
-// element unmasked), and (3) with every transition and animation frozen — the app
-// transitions colours over .12-.18 s and one rAF after a theme flip getComputedStyle
-// returns interpolated values (measured 2026-09-05: 478 spurious cells per run).
+// Usage: npm run verify:theme -- [--snapshot|--compare [FILE]]
+// [--write-baseline] [--out DIR] [--states a,b] [--report-only]
 import { execFileSync } from 'node:child_process';
 import { writeFile, readFile } from 'node:fs/promises';
 import { existsSync, readFileSync, mkdirSync } from 'node:fs';
@@ -101,6 +72,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // THEME, budget caps and root out of every sample and out of the committed light baseline.
 const proj = await proof.tempDir('worca-theme-proj-');
 const { mod: { _testing: { ctx: { runs } } }, base, load } = await startProofServer({ home: await proof.tempDir('worca-theme-home-'),
+  // Why: Keep git in here, after HOME has moved: the person's own signing or hooks could stop the proof.
   async seed() {   // once HOME has moved: git then reads no setting of this machine
     for (const a of [['init', '-q'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) {
       execFileSync('git', a, { cwd: proj });
@@ -109,8 +81,7 @@ const { mod: { _testing: { ctx: { runs } } }, base, load } = await startProofSer
     execFileSync('git', ['add', '-A'], { cwd: proj });
     execFileSync('git', ['commit', '-qm', 'init'], { cwd: proj });
   } });
-// The real server seeds the builtin marketplace at startup (ui/server.mjs), which an import skips. Seed it here, from the
-// local proof project so the Marketplace view's background refresh stays offline: the catalogue checks measure its row.
+// Why: The default source is on GitHub: opening the Marketplace would then reach the network.
 (await load('src/core/marketplaces.mjs')).seedBuiltinMarketplace({ source: { url: proj, ref: null } });
 // These proofs measure the full UI, so pin the interface mode to Expert (docs/ui-levels.md) —
 // a fresh WORCA_HOME would otherwise serve Simple and hide what they measure.
@@ -191,6 +162,7 @@ async function until(expr, tag, tries = 100) {
 const READY = `(async()=>{await document.fonts.ready;
   await Promise.all(['/assets/worca-logo.svg','/assets/worca-favicon.svg','/assets/worca-favicon.png'].map((src)=>new Promise((r)=>{const i=new Image();i.onload=i.onerror=r;i.src=src;})));return 1;})()`;
 const FREEZE_CSS = '*,*::before,*::after{transition:none!important;animation:none!important;caret-color:transparent!important}';
+// Why: One frame is not enough: getComputedStyle can still answer colours from inside a transition.
 async function freeze(tag) {
   await ev(`(()=>{let s=document.getElementById('theme-freeze');if(!s){s=document.createElement('style');s.id='theme-freeze';s.textContent=${JSON.stringify(FREEZE_CSS)};document.head.appendChild(s);}
     (document.getAnimations?.()||[]).forEach((a)=>{try{a.cancel();}catch{}});return 1;})()`);
@@ -205,6 +177,7 @@ async function go(hash) {
   // The routed section must be the visible one. #running/… and #history/… render the Runs section.
   const view = ['running', 'history'].includes(route) ? 'runs' : route;
   await until(`document.querySelector('[data-view=${JSON.stringify(view)}]:not(.hidden)')`, `view ${view}`);
+  // Why: Lists still load after the view shows: without this wait the audit samples half-filled pages.
   await sleep(400);                                                       // async list loads (projects, agents, stats, plugins) land here
   await ev(READY);
   await freeze(hash);
@@ -363,6 +336,7 @@ function pumped(promise) {
   (async () => { for (let i = 0; i < 60 && !done; i += 1) { await kick(); if (!done) await sleep(50); } })();
   return promise;
 }
+// Why: Only a real Tab key shows the focus ring: after a script focus() this pass finds nothing.
 const tab = async () => {
   for (const type of ['keyDown', 'keyUp']) await pumped(cdp('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 }));
 };
@@ -896,12 +870,9 @@ const report = { light: [], dark: [], 'system-dark': [], 'system-light': [] };  
 const identity = {};                                                             // light identity rows per state
 let sampleCount = 0; let cappedStates = [];
 async function auditCurrent(stateId) {
-  // The Runs list is aria-busy while /api/history is in flight — sampling through a reload
-  // made the snapshot bistable (measured: 4 cells flipping between runs).
+  // Why: Without these two waits a sample lands inside a repaint, and correct code fails at random.
   await until(`!document.querySelector('#runs-list[aria-busy="true"]')`, 'the history refresh to settle');
-  // The run sheet's PR button morphs in from its spinner on a timer (PR_CTA_MORPH_MS): mid-morph
-  // the button is transparent over a sibling fill the walker cannot see as its background, so a
-  // sample there read white on white (history-list, intermittently). Wait the morph out.
+  // Why: Freezing does not end the PR button's morph: a sample mid-morph reads white on white, at random.
   await until(`!document.querySelector('.rd-pr-slot:is(.is-morph,.is-out)')`, 'the PR button morph to finish');
   for (const theme of THEMES) {
     await setTheme(theme);

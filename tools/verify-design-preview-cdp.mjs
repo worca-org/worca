@@ -1,20 +1,5 @@
 #!/usr/bin/env node
-// tools/verify-design-preview-cdp.mjs — proves in a real browser that the Design preview's frame loads and merges a design in
-// isolation: no hostile content runs or leaves it, and the sections a build streams land where they belong, in time.
-// jsdom has none of what is read here: CSP, the opaque origin, real layout, animations, media and timing.
-//
-// 1. Four designs are seeded: a hostile one, a clean one (with assets/p.woff2, assets/p.webm and a hero script.js), the
-//    `fine` one (40 sections, 20 of their slots nested in grid rows) and the `form` one (`form=` controls in its shell and in
-//    a finished section).
-// 2. The server is `node ui/server.mjs`, a child on a free port with WORCA_FLAGS=design and WORCA_MOCK=1. Tokens come from
-//    the real POST /api/design/:id/preview-token, by Node's fetch (no Origin).
-// 3. The page is the real shell at http://localhost:<port>/, so the parent runs under the shell's own CSP. Each doc goes in a
-//    frame added there with sandbox="allow-scripts" and referrerpolicy="no-referrer", beside a collector that keeps every
-//    message whose e.source is that frame's contentWindow.
-//
-// Run: npm run verify:design-preview [-- --browser chromium|firefox|webkit]
-//   --browser NAME  chromium (default) is the system Chrome (CHROME_BIN, else the first one found); firefox and webkit are
-//                   playwright-core's own builds. Playwright drives the browser over a pipe, so there is no CDP port.
+// Usage: npm run verify:design-preview [-- --browser chromium|firefox|webkit]
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
@@ -88,7 +73,7 @@ const freePort = () => new Promise((resolve, reject) => {
 });
 const round = (v) => Math.round(v * 10) / 10;
 
-// Playwright's own signal handlers would exit before the proof has ended what it started.
+// Why: On a signal Playwright's handlers can exit before the proof has ended its server and temp home.
 const NO_SIGNAL_HANDLERS = { handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false };
 function launchOptions(name, env) {
   if (name !== 'chromium') return { headless: true, env, ...NO_SIGNAL_HANDLERS };
@@ -194,6 +179,7 @@ writeFileSync(formShell, readFileSync(formShell, 'utf8').replace('<header>H</hea
 await mkdir(path.join(formWork, 'sections', 'other'), { recursive: true });
 writeFileSync(path.join(formWork, 'sections', 'other', 'index.html'), FORM_OTHER);
 
+// Why: Never the inherited PORT: the POSTs below would change settings in the person's own Worca.
 const port = await freePort();   // never the inherited PORT (the host app's 4317)
 const childEnv = { ...process.env, WORCA_FLAGS: 'design', WORCA_MOCK: '1', PORT: String(port) };
 for (const k of ['FORCE_COLOR', 'WORCA_HOST_PID', 'WORCA_HOST', 'WORCA_AGENT_USER', 'WORCA_AGENT_HOME', 'WORCA_ALLOWED_HOSTS']) delete childEnv[k];

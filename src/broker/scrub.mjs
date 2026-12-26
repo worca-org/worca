@@ -27,6 +27,8 @@ function escapeRe(s) {
  * @param {string} text
  * @param {string[]} [secrets]
  */
+// Why: An upstream error can echo the key it refused, whole, masked or cut
+// short: scrub it before it is sent, stored or shown.
 export function scrubText(text, secrets = []) {
   let out = String(text ?? '');
   for (const secret of secrets) {

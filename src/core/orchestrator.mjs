@@ -119,9 +119,11 @@ export class GraphOrchestrator extends RunHarness {
     this._resumeSessions = null; // Map executionId -> sessionId (one-shot)
     this._graphError = null;     // first genuine execution error (identity preserved)
     this._planVersion = 0;       // {vsuffix} ticks, carried across a resume
+    // Why: Saved with the resume point, a typed secret would stand in the database in clear text.
     this._secretEnv = {};        // typed `secret` form fields, MEMORY ONLY: never persisted, so a resume after a restart falls back to the environment
     this._humanCursor = null;          // cumulative worktree numstat at the last agent/script terminal (money-saved §3.1)
     this._humanCursorReady = false;    // baseline measured at the first agent/script start, or restored from the resume point
+    // Why: Measured at the same time, two steps that end together would both be credited the same code.
     this._humanRun = serialQueue();    // measure-then-credit is atomic per execution: slices that end together split, never double
     this._taskArtifact = null;   // the pre-rendered task document
     this.extrasFiles = [];
@@ -137,6 +139,7 @@ export class GraphOrchestrator extends RunHarness {
     // The run's `bin` only on a Claude run: on any other run it is another CLI's (cursor-agent on a Cursor run), and the
     // probe reads Claude's own sign-in. With no run `bin`, the binary a spawn would use (WORCA_CLAUDE_BIN).
     this._claudeAuthInjected = typeof opts?.claudeAuth === 'function';
+    // Why: On another engine `bin` is that engine's program: Claude's sign-in probe would run the wrong one.
     this._claudeAuth = this._claudeAuthInjected ? opts.claudeAuth
       : () => probeClaudeAuth({ bin: ((this.claude.engine || 'claude') === 'claude' && this.claude.bin) || configuredClaudeBin() });
     Object.assign(this.state, {
@@ -669,6 +672,7 @@ export class GraphOrchestrator extends RunHarness {
         this._log('orchestrator', 'info', `auto: saved workflow "${late.candidate.name}" (${late.candidate.id}) appeared while the proposal was open; reusing it`);
         match = late;
         tunables = remapTunables(tunables, late.nodeMap);
+        // Why: The twin has its own node ids: without this the person's model picks are silently lost.
         answer = { ...answer, nodes: remapTunables(answer.nodes || {}, late.nodeMap) };
         template = late.candidate;
       }
@@ -686,8 +690,7 @@ export class GraphOrchestrator extends RunHarness {
     const overlayNodes = {};
     for (const [nodeId, sel] of Object.entries(tunables || {})) overlayNodes[nodeId] = { ...sel };
     for (const [nodeId, sel] of Object.entries(answer.nodes || {})) overlayNodes[nodeId] = { ...(overlayNodes[nodeId] || {}), ...sel };
-    // I2: run exactly the graph the twin was matched on. autoCandidates offers a versioned row as its version in use
-    // (runnableOf); pinning that number keeps the node ids the tunables were remapped onto, even if Use moved meanwhile.
+    // Why: Another version can come into use meanwhile; the chosen settings would then name the wrong nodes.
     const use = match && Number.isInteger(match.candidate.versionNo) ? match.candidate.versionNo : 'live';
     const resolved = await resolveGraph(this.projectDir, workflowId, registry, this.agentsDir, {
       use, engine: this.claude.engine || 'claude', runModel: this.claude.model || null, isWorkspace: this.isWorkspace, overlay: { nodes: overlayNodes }, ignoreProjectOverrides: true, scripts: this.scriptRegistry,
@@ -719,14 +722,7 @@ export class GraphOrchestrator extends RunHarness {
     await this._preflightScriptRuntimes();
     await this._preflightMediaTools();
     this.state.stepper = manifest;
-    // PR #434 review, finding 3: the pending proposal is kept until HERE. A throw before the
-    // workflowId swap above (mintAutoWorkflowId, writeGraphWorkflow, resolveGraph) unwinds
-    // through _decideTopology's catch, which rebuilds the point WITH it, so the resume replays
-    // the same proposal for free instead of paying a second classifier round. (The answer
-    // itself is not persisted: with a proposal open the user answers the replay again. That
-    // catch runs only while the workflow still decides its topology: a throw after the swap leaves the
-    // point as it was — the B6 stamp when a proposal was open, none otherwise — and the steps
-    // between are bookkeeping over the graph resolveGraph just resolved.)
+    // Why: Cleared only here: when a save above fails, the resume must still offer the accepted proposal.
     this._auto.pending = null;
     this.state.resumePoint = null;                  // decided: the engine's onSnapshot owns the point from here
     this._emit('state', this.getState());
@@ -910,14 +906,7 @@ export class GraphOrchestrator extends RunHarness {
     return this._pickWarnings;
   }
 
-  /**
-   * The template the SCHEDULER runs: the resolved template with every loop wire's
-   * EFFECTIVE budget folded into `wire.config.maxCycles`. The scheduler reads
-   * budgets from the template's wire config only (dataflow.mjs `initialAllowance`), so an
-   * overlay from config_workflow_wires would be silently ignored without this.
-   * The manifest (above) carries the same effective values, so Running, the
-   * resume point and the engine agree.
-   */
+  // Why: The scheduler reads loop limits only off the wires; a limit set for this run would be ignored.
   _schedulerTemplate() {
     const tpl = this.resolved.template;
     const budgets = this.resolved.wires || {};
@@ -1029,8 +1018,7 @@ export class GraphOrchestrator extends RunHarness {
     const resuming = resume != null;
     if (resume?.manifest?.auto?.status === 'deciding') resume = null;
     if (resume) await this._restoreFromResumePoint(resume);   // Task 6 (hook-4 companion)
-    // Session groups (C19): a resumed run resolves its sessions here, once its graph is back (the resume site's engine
-    // gate runs before the restore); a fresh run did it beside the engine gate. Either way, once.
+    // Why: `resume` is null here for an Auto run decided on this resume: its sessions would be skipped.
     if (resuming) for (const line of await this._sessionGate()) await appendAudit(this.pipeline.dir, line);
     const { ports, loops } = this.resolved;
     // Plan 03 C5: a run given a plan reads its copy on every _engineRun (a resumed run renders the same bytes); the
@@ -1080,6 +1068,7 @@ export class GraphOrchestrator extends RunHarness {
         // already says `done`, and waiting for the next _execStep left the point one
         // completion behind — a crash in between re-ran a finished node, and nothing
         // starts next while a gate is held.
+        // Why: Saved at once: a crash before the next step starts would otherwise run a finished step again.
         this.state.resumePoint = this._buildResumePoint(snap);
         void this._persist();
       },
@@ -1095,7 +1084,7 @@ export class GraphOrchestrator extends RunHarness {
         void appendAudit(this.pipeline.dir, line);
       },
       sliceWorkKept: (row) => this._sliceWorkKept(row),
-      // 4.1: a failure or stop waits for siblings to take their SIGTERM→SIGKILL before teardown.
+      // Why: If this is shorter than the SIGKILL grace, a step still writes while its worktree is removed.
       settleGraceMs: sigkillGraceMs() + 2000,
     });
     this._scheduler = sched;
@@ -1115,8 +1104,7 @@ export class GraphOrchestrator extends RunHarness {
       this._scheduler = null;
       this.state.active = [];
       this._syncSchedulerState(sched);
-      // After the scheduler returned (on Stop or a failure it does not wait for running steps; close() lets a turn in
-      // flight settle first) and before a pause builds its resume point, so the snapshot already says 'paused'.
+      // Why: Built before the sessions have closed, the resume point would miss the cost of a turn cut short.
       if (this._sessions) await this._closeSessions(outcome, runErr);
       // C36 + C9 (Task 47): the kill switch's counterpart of close(): the held cuts ride on in this run's points, and only a
       // run that ends un-paused books them.
@@ -1174,6 +1162,7 @@ export class GraphOrchestrator extends RunHarness {
       }
       out[sid] = c ? { ...S, openCut: null } : S;
     }
+    // Why: The point drops the cuts first: a crash after a booking would otherwise book them again on the resume.
     this._sessionRestore = out;
     if (this.state.resumePoint) this.state.resumePoint = { ...this.state.resumePoint, sessionHosts: out };
     for (const b of held) {
@@ -1243,7 +1232,7 @@ export class GraphOrchestrator extends RunHarness {
     const d = payload?.decision;
     if (d === 'stop') { this.stop(this.answeredBy(id)); this._checkAbort(); return; }
     if (d === 'approve') this.attachedRequirements = applyAgreement(this.attachedRequirements, payload.agreedSeqs);
-    // Fail closed: the scheduler never starts while a feature is still unagreed, whatever the answer was.
+    // Why: Without this, any other answer to the ask starts the run on requirements that nobody agreed to.
     if (pendingAgreement(this.attachedRequirements).length) throw new Error('attached requirements were not agreed');
     await stamp();
   }
@@ -1290,6 +1279,8 @@ export class GraphOrchestrator extends RunHarness {
       // setup or in the capacity queue) the kind alone, so the run never resumes as local. A resumed run that
       // pauses again before it reconnected keeps the saved record (its parked sandbox).
       ...(this.execEnv ? { execEnv: this.execEnv.resumeRecord() }
+        // Why: Without the saved record, a run that pauses before it reconnects
+        // loses its parked sandbox and any work only there.
         : this._savedExecEnv ? { execEnv: this._savedExecEnv }
         : this.execEnvKind && this.execEnvKind !== 'local' ? { execEnv: { kind: this.execEnvKind } } : {}),
       workflowId: this.workflowId,
@@ -1440,9 +1431,7 @@ export class GraphOrchestrator extends RunHarness {
     if (payload.status === 'done' && payload.result !== undefined) {
       this.state.result = payload.result;
       this.state.endReached = true;
-      // End arrival withdraws every pending gate in the scheduler; the QUEUED
-      // question is the orchestrator's to dismiss, or the run blocks on an
-      // answer nobody can give any more.
+      // Why: The end drops every gate; a question left open here would block the run and all later questions.
       this._dismissPendingAsk();
       // The End-bound path is a first-class artifact (GET /api/runs/:id/artifact
       // serves exactly what listArtifacts() carries).
@@ -1478,8 +1467,7 @@ export class GraphOrchestrator extends RunHarness {
    * and reattach() re-asks it on resume. On stop the scheduler is aborted.
    */
   _schedulerAsk(q) {
-    // A gate takes exactly "another" or "continue" (2.1): anything else leaves the question open
-    // (answer() refuses it), so a typo or a wrapper object can never continue past open issues.
+    // Why: Without `validate`, a mistyped answer closes the question and fails the run.
     const ask = q.kind === 'gate' ? { ...q, validate: gateAnswer } : q;
     return this._enqueueAsk(() => this._ask(ask)).then(
       (payload) => {
@@ -1487,6 +1475,7 @@ export class GraphOrchestrator extends RunHarness {
         return payload;
       },
       (err) => {
+        // Why: Nothing else tells the scheduler of a pause while a gate is open: without this the run hangs.
         if (isPause(err) || this.pauseRequested) this._scheduler?.pause();
         else {
           // Keep the real cause (an Away mode refusal, a lost sandbox): without it the run rethrows the generic
@@ -1499,8 +1488,7 @@ export class GraphOrchestrator extends RunHarness {
     );
   }
 
-  /** Slice 3: the primary project's house brief for the Project fit reviewer, rebuilt only when a source hash changed.
-   *  '' when there is none or the build fails: a broken source never stops a review. */
+  // Why: The brief is optional: a source that cannot be read would otherwise pause every review run.
   async _fitHouseBrief() {
     const m = this.members?.[0];
     if (!m?.projectKey || !m.projectDir) return '';
@@ -1660,16 +1648,11 @@ export class GraphOrchestrator extends RunHarness {
       endMark = 'error';
       this._graphError ||= markTerminal(err);   // preserve identity for the base catch
       this._logStepFailure(nc, ctx, err);
-      // A sibling slice parked on an interactive recovery prompt is not
-      // signal-reachable (_ask settles only via answer()/pause()/stop()), so a
-      // genuine slice failure rejects that prompt — the phase is failing and must
-      // not wait on a now-meaningless answer.
+      // Why: Nothing else closes the open prompt of a sibling task: the failing phase would wait for it for ever.
       if (ctx.slice && this.pendingQuestion?.kind === 'recovery') {
         const pq = this.pendingQuestion;
         this.pendingQuestion = null;
-        // Stamped terminal: the released sibling's catch must ENACT this verdict
-        // (its row ends 'error' with the phase), never re-decide it at the flow site
-        // as a pause with the detail 'aborted'.
+        // Why: Not marked terminal, the released task would pause a run that is ending with an error.
         pq.reject(markTerminal(abortError()));
       }
       throw err;
@@ -1758,9 +1741,10 @@ export class GraphOrchestrator extends RunHarness {
     };
     const engineOpts = this._engineNodeOpts(nc, slice?.role ?? null);
     // P1 (v3, defence in depth): a Folder run's nodes never start on the REAL folder, whatever reattach path left runCwd unset.
+    // Why: When the path of the copy is lost, the fallback below is the person's real folder: agents would edit it.
     if (this.workMode === 'folder' && !this.runCwd) throw new Error('a Folder run has no copy to work on');
     const { resumeSessionId, coldRedispatch } = this._reattachFor(executionId, node.id);
-    // The agent's TMPDIR points here, and a TMPDIR that does not exist fails every tool that reads it.
+    // Why: The agent gets this folder as TMPDIR; when it is missing, every tool that needs temp files fails.
     const scratch = runScratchDir(this.runRoot);
     if (scratch) mkdirSync(scratch, { recursive: true });
     return {
@@ -1773,8 +1757,7 @@ export class GraphOrchestrator extends RunHarness {
       // detached workspace run, the member worktree on a detached single run,
       // today's workDir under legacy.
       projectDir: this.runCwd || this.workDir,
-      // The user's own project folder, whose approvals decide the run checkout's committed `.mcp.json` servers on
-      // Claude (claude-runner.mjs). A workspace run's cwd is the run root, which has no `.mcp.json` of a member.
+      // Why: Not the checkout: an agent could write a settings.local.json there that approves its own MCP servers.
       mcpjsonProjectDir: this.isWorkspace ? undefined : this.projectDir,
       runRoot: this.runRoot,
       mcpConfigPath: this.mcpConfigPath,
@@ -1792,6 +1775,7 @@ export class GraphOrchestrator extends RunHarness {
       ...(this._testConnectors() ? { testConnectors: this._testConnectors(), mcpStrict: this._testConnectors() === 'pretend',
         ...(this._testConnectors() === 'pretend' ? { pluginsOff: true } : {}) } : {}),
       // Workflow tests 3a (D56): nothing leaves a try: its spawns carry the hook and the guard env, its script steps the env.
+      // Why: Without this, the steps of a workflow test run unguarded: they could push, or write outside the copy.
       ...(this._tryGuard() ? { tryGuard: this._tryGuard() } : {}),
       // The run log's Thinking rows (_recordCapabilities): set only on a Claude Code that takes --thinking-display.
       ...(this._thinkingDisplay ? { thinkingDisplay: this._thinkingDisplay } : {}),
@@ -1821,10 +1805,7 @@ export class GraphOrchestrator extends RunHarness {
       checkpointRef: this.checkpointRef,
       workMode: this.workMode,
       workspace: this.isWorkspace ? this._workspaceChannel() : undefined,
-      // A composite slice ALSO honors the scheduler's signal, which folds in its
-      // phase-local controller: a sibling's failure cancels it (v1's third
-      // signal). An ordinary execution keeps today's two, so the fail-fast blast
-      // radius is unchanged.
+      // Why: Without the phase's signal a slice keeps running and editing after a phase-mate failed the run.
       signal: slice && args.signal
         ? AbortSignal.any([this.abort.signal, this.pauseAbort.signal, args.signal])
         : AbortSignal.any([this.abort.signal, this.pauseAbort.signal]),
@@ -1907,6 +1888,7 @@ export class GraphOrchestrator extends RunHarness {
    *  (a member's synthetic init carries its definition's model and would false-pause). `confirmed` is the run's live list. */
   _modelGuardOpts(nc, node, executionId, modelPair, slice = null) {
     if (nc.kind !== 'agent' || this._stepEngine(nc, slice?.role ?? null) !== 'claude') return {};
+    // Why: A session member's first event names its definition's model, so the guard would pause the run.
     if (this._sessions?.hostFor(node.id, { slice, role: slice?.role ?? null })) return {};
     const pair = modelPair || this._nodeModelPair(nc);
     return { modelGuard: {
@@ -1944,6 +1926,7 @@ export class GraphOrchestrator extends RunHarness {
       planVersion: () => (this._planVersion += 1),
       // ONE object for the whole run, shared by every execution's runCtx: where the clarifier
       // parks a typed `secret` form field (memory only) and the script runner reads it back.
+      // Why: Never pass a copy: a secret typed in one step would not reach the scripts of later steps.
       secretEnv: this._secretEnv,
       // S52: a non-git run's plans and reviews live under its stored key (members[0].projectKey), which can differ
       // from projectKey(projectDir) (a key registered while git worked, P3's NO_PROJECT_KEY). Git runs: unchanged.
@@ -1991,6 +1974,7 @@ export class GraphOrchestrator extends RunHarness {
     const changes = {};
     for (const [key, from] of Object.entries(before)) {
       const dir = this.workDirs.get(key);
+      // Why: A partial record would hide lost work: a resume would skip a task whose edits are gone.
       if (!from || !after[key] || !dir) return null;
       changes[key] = await treeChanges((a, o = {}) => this._git(a, { ...o, cwd: dir }), from, after[key]);
       if (!changes[key]) return null;
@@ -2003,6 +1987,7 @@ export class GraphOrchestrator extends RunHarness {
    *  is read ONCE, before any task of this attempt runs, so a task re-run here cannot hide a later task's loss. */
   async _sliceWorkKept(row) {
     if (!row?.worktree) return false;
+    // Why: Read once: after one task runs again, a fresh read could take a later task's lost edits for kept.
     this._sliceWorkNow ??= this._sliceWorkCheck();
     const check = await this._sliceWorkNow;
     return Boolean(check) && !workLost(row.worktree, check.earlier, check.current);
@@ -2146,6 +2131,8 @@ export class GraphOrchestrator extends RunHarness {
         workDirs: this.workDirs, checkpointRefs: this.checkpointRefs,
         excludeFor: (k) => this._excludePathspecs(k),
         // Workflow tests 3a (final review I2): a try's measure runs no fsmonitor of the copy, under the guard.
+        // Why: Without this env, git runs programs that the config of the copy
+        // names outside the guard of the workflow test.
         numstat: (d, b, h, p) => diffNumstat(d, b, h, p, this._tryGitEnv() ? { env: this._tryGitEnv() } : {}),
         stage: () => this._stageWorkingTree({ ignoreAbort: true, refreshFolders: false }),
       });
@@ -2274,6 +2261,7 @@ export class GraphOrchestrator extends RunHarness {
     // one (a host that degrades during the attempt still owned it), and a degraded session's plain run only when it resumes the
     // member's own plain session (C30): a host id it was handed is dropped by the plain run, so nothing was resumed.
     const h = ctx.sessionHost;
+    // Why: Decide this before the run: after a session breaks in it, a fresh run would do its work twice.
     const resumes = !h || (h.mode === 'separate' && h.resumesPlain?.(ctx.resumeSessionId) === true);
     try {
       return await runExecution(ctx, { runners: this._runners });
@@ -2342,6 +2330,7 @@ export class GraphOrchestrator extends RunHarness {
     // its output (the deck bundler's single-file deliverable) gets them indexed like
     // an agent's.
     for (const port of ctx.ports?.outputs || []) {
+      // Why: Keep this before the return for scripts, or a script's extra files are missing from the run's files.
       if (Array.isArray(port?.extraFiles) && port.extraFiles.length) await this._indexExtraFiles(ctx, port);
     }
     if (nc.kind === 'script') {
@@ -2358,6 +2347,7 @@ export class GraphOrchestrator extends RunHarness {
     }
     // Agent memory (§5): sync the mount back after EVERY execution, slices included.
     await this._syncMemory(nc, ctx);
+    // Why: Slices edit one checkout in parallel: staging in each would race for git's index lock.
     if (nc.meta?.sideEffect === 'code' && !ctx.slice) {
       await this._stageWorkingTree();
       // The sandbox's own index in step (same pathspecs): the next node's `git diff` there sees new files.
@@ -2688,8 +2678,7 @@ export class GraphOrchestrator extends RunHarness {
           validate: formAnswerValidator(formAsk),  // gate 3
         }));
         this._checkAbort();
-        // A producer's resumed prompt carries `values` (ctx.formAnswers below), so a `secret` field must
-        // be swapped for its marker BEFORE anything reads them; the real value is held in memory only.
+        // Why: `values` goes into the database and the resumed prompt, so a typed secret must be split off first.
         const { values, held } = splitSecretAnswers((answered && typeof answered === 'object' && answered.values) || {}, formSecrets);
         Object.assign(this._secretEnv, held);
         const formBy = this.answeredBy(`questions-${stepKey}-r${round}`);
@@ -2724,6 +2713,7 @@ export class GraphOrchestrator extends RunHarness {
         executionId: ctx.executionId,
       }));
       this._checkAbort();
+      // Why: Save the answers before the agent resumes: a crash in that run would lose what the person typed.
       const answers = normalizeClarifyAnswer(payload, questions);
       const byId = new Map(questions.map((q) => [q.id, q]));
       const enriched = answers.map((a) => ({ id: a.id, question: byId.get(a.id)?.question || '', choice: a.choice }));
@@ -3124,11 +3114,13 @@ export class GraphOrchestrator extends RunHarness {
     this._graphSnapshot = rp.snapshot || null;
     // Session groups (Task 46): the hosts' snapshots for createSessionHosts' restore (Task 47) and the re-attach rule (C42).
     // Before any preflight: a re-preflight that pauses again builds its point from these fields (_engineLastPoint).
+    // Why: Set this before any preflight: one that pauses again would save a point without the sessions.
     this._sessionRestore = rp.sessionHosts && typeof rp.sessionHosts === 'object' ? rp.sessionHosts : null;
     this._planVersion = Number.isFinite(rp.planVersion) ? rp.planVersion : 0;
     this.state.roleReviews = rp.roleReviews && Array.isArray(rp.roleReviews.rounds) ? rp.roleReviews : undefined;
     if (rp.humanCursor && typeof rp.humanCursor === 'object') { this._humanCursor = rp.humanCursor; this._humanCursorReady = true; }
     // The saved point's reason is spent; a pause THIS resume already took (a SIGTERM or a drain while it set up) keeps its own.
+    // Why: A pause can land during this setup: without its reason, no restart would resume the run.
     if (!this.pauseRequested) this._clearPauseReason();
     // A resume that switched harness drops every step's pin from the manifest it adopts and keeps: a later plain resume
     // keeps the switch.

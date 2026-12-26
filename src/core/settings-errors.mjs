@@ -200,6 +200,7 @@ const CREDENTIAL_URL = /(\/\/)[^/\s:@]+(?::[^/\s@]*)?@/g;
  * internal key — a line that names one becomes the label's "has a value Worca can’t use" sentence.
  */
 export function userLine(text, label = 'This setting') {
+  // Why: Cut to length first, a login in a URL at the cut loses its @, is not recognised and stays readable.
   const t = String(text ?? '').replace(CREDENTIAL_URL, '$1').trim().slice(0, 300);
   return INTERNAL_KEY.test(t) ? sentence(`${quote(label)} has a value Worca can’t use`) : sentence(t || 'Something went wrong');
 }

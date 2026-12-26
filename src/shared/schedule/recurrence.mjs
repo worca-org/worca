@@ -265,6 +265,7 @@ function* instantsAfter(rule, afterMs) {
       const hh = Math.floor(min / 60), mm = min % 60;
       const t = zonedToUtc({ y, m, d, hh, mm }, rule.tz);
       if (t <= afterMs) continue;
+      // Why: Without this a slot in the spring clock gap moves onto or past a later slot, and that run is lost.
       if (strict) { const p = zonedParts(t, rule.tz); if (p.hh !== hh || p.mm !== mm) continue; }
       yield t;
     }

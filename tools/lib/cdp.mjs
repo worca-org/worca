@@ -182,15 +182,18 @@ export async function launchChrome({ args = [], env = process.env } = {}) {
     proc.once('error', (e) => { gone ||= e.message; resolve(); });
     proc.once('close', (code, signal) => { gone ||= signal ? `signal ${signal}` : `exit code ${code}`; resolve(); });
   });
+  // Why: Keep reading: a full stderr pipe stops Chrome.
   proc.stderr.on('data', (d) => { words = (words + d).slice(-4000); });   // read, or a full pipe stops Chrome
   async function close() {
     if (gone) return;
-    // On Windows its helper processes outlive the one that is killed.
+    // Why: On Windows the helper processes of Chrome outlive a plain kill.
     if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore', timeout: 20_000, windowsHide: true });
     proc.kill('SIGKILL');
     await within(4000, ended);
   }
+  // Why: Listed before Chrome answers: a proof stopped during the wait would else leave Chrome running.
   atEnd(close);
+  // Why: A cold Chrome on a busy CI runner has needed more than 15 s.
   const until = Date.now() + 60_000;   // a cold Chrome on a busy CI runner has needed more than 15 s
   while (!gone && Date.now() < until) {
     try {

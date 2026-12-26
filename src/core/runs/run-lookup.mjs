@@ -93,6 +93,8 @@ export function runRootSweepLookups() {
   // resumed. Read as row-less, a root whose run.json went first would be renamed out of
   // every later Delete's reach. Nothing of it is rescued, and only work that Archive could
   // not see is retained (cameBackFor).
+  // Why: A lookup that fails must throw: read as 'no such run' or 'nothing kept',
+  // it lets the sweep delete work that was never saved.
   const anyRow = (id) => getDb().prepare('SELECT * FROM pipelines WHERE id = ?').get(id) || null;
   const rowById = (id) => { const row = anyRow(id); return row?.archived_at ? null : row; };
   return {
@@ -105,8 +107,7 @@ export function runRootSweepLookups() {
     membersOf: async (id) => {
       const row = anyRow(id);
       if (!row) return null;
-      // rowToState issues further queries (steps, sub-agents, store meta); a failure
-      // there is also a lookup failure, not "this run has no members", so it throws.
+      // Why: Do not catch this: read as a run with no members, the sweep would delete checkouts with work in them.
       const state = rowToState(row);
       if (!state) return null;
       if (state.target === 'workspace') {

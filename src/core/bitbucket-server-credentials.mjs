@@ -12,6 +12,7 @@ import { stripBitbucketCredentials } from './bitbucket-credentials.mjs';
 import { withGitConfig } from './git-guard.mjs';
 
 /** Every variable worca reads (or sets for one git call) as its own Bitbucket Server credential. Never reaches an agent. */
+// Why: A token variable missing from this list reaches every agent's environment.
 export const BITBUCKET_SERVER_CREDENTIAL_KEYS = Object.freeze([
   'WORCA_BB_SERVER_TOKEN', 'WORCA_BB_SERVER_READ_TOKEN', 'WORCA_BB_SERVER_WRITE_TOKEN',
 ]);

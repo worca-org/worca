@@ -13,8 +13,7 @@ const BITBUCKET_REF_RE = /^\s*(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[^@/\s]*@)?(?:[a-z0-
 /** The "needs git" message for a slug, URL or remote: Bitbucket's own, else GIT_MISSING's. Code stays GIT_MISSING. */
 export function gitMissingMessage(ref) { return BITBUCKET_REF_RE.test(String(ref ?? '')) ? BITBUCKET_NEEDS_GIT : GIT_MISSING.message; }
 export const GIT_PROBE_TIMEOUT_MS = 5_000;
-/** For every git call the server waits for (execFileSync): git reads .git and the checkout, where an agent can put a pipe
- *  that would hold git, and with it the whole server, for good. */
+// Why: Git hangs on a pipe an agent plants in the checkout, and a synchronous call hangs the server with it.
 export const SYNC_GIT_LIMIT = Object.freeze({ timeout: 10_000, killSignal: 'SIGKILL' });
 /** Whether a git call that threw is git's own "no" (it ran and ended by itself). Anything else, a git that was too slow and
  *  was ended or one that could not start, is no answer: never read it as "no", and never keep it for good. */
@@ -37,8 +36,7 @@ export const notSeenBy = (r) => { const said = NOT_SEEN.exec(r.stderr); return s
  *  calls clean may hold work. `answers`: git's to `status` and, where it ran, to `add -A`: status looks into a new folder only
  *  as far as the first file in it. */
 export const unseenIn = (...answers) => (answers.some(notSeenBy) ? { unseen: true } : {});
-/** How long an answer worked out without git stands before git is asked again: a git that is held up holds the server for
- *  SYNC_GIT_LIMIT each time. */
+// Why: A git that is held up blocks the whole server on every try, so it is not asked again at once.
 export const NO_ANSWER_MS = 60_000;
 const MAC_SHIM = '/usr/bin/git';
 // worca's macOS stub (nogit-stub.mjs) leads PATH in every terminal, agent and script started while git was missing.
@@ -62,15 +60,13 @@ export async function probeGit({ env = process.env, platform = process.platform,
   exec = defaultExec, exists = defaultExists, realpath = defaultRealpath } = {}) {
   const f = forced(env, Date.now());
   if (f) return f;
-  // win32: only what a shell-less spawn('git') can start — libuv appends .com then .exe, never .cmd/.bat
-  // (lower case: the name git for Windows ships, and what a case-insensitive stat answers).
-  // libuv also accepts a quoted entry ("C:\Program Files\Git\cmd"): unquote, so the lookup sees what spawn sees.
+  // Why: Windows starts only git.com or git.exe by name, never git.cmd, and also reads quoted PATH entries.
   const winEnv = () => ({ ...env, PATH: String(env.PATH ?? env.Path ?? '').split(';').map((d) => d.replace(/^"(.*)"$/, '$1')).join(';'), PATHEXT: '.com;.exe' });
   const hit = findOnPath('git', { env: platform === 'win32' ? winEnv() : env, platform, exists });
   if (!hit) return { ...NOT_PROBED, reason: 'not-on-path', checkedAt: Date.now() };
   const done = (reason, extra = {}) => ({ ...NOT_PROBED, path: hit, reason, checkedAt: Date.now(), ...extra });
   if (platform === 'darwin' && realpath(hit).toLowerCase() === MAC_SHIM) {
-    // The CLT shim opens the install dialog whenever it runs without the tools: ask xcode-select, never the shim.
+    // Why: Without the developer tools, running /usr/bin/git makes macOS open an install dialog.
     const xs = await exec('/usr/bin/xcode-select', ['-p'], { env, timeoutMs: GIT_PROBE_TIMEOUT_MS });
     if (xs.timedOut) return done('probe-failed', { timedOut: true });   // a slow xcode-select is not a missing git
     const dir = xs.code === 0 ? xs.stdout.trim() : '';
@@ -90,6 +86,7 @@ const listeners = new Set();
 function commit(next) {
   const prev = state;
   state = Object.freeze({ ...next });
+  // Why: A listener that throws here would turn a found git into a missing one.
   if (state.available !== prev.available) for (const fn of [...listeners]) { try { fn(state); } catch { /* a listener never breaks the flip */ } }
   return state;
 }

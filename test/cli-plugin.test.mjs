@@ -35,6 +35,7 @@ after(() => Promise.all(created.map((d) => rm(d, { recursive: true, force: true 
 
 function run(args, { home, cwd, extraEnv } = {}) {
   return new Promise((res) => {
+    // Why: Without mock and scratch cwd, a `plugin` call read as a prompt starts a real run in this repo.
     const env = { ...process.env, WORCA_MOCK: '1' };
     if (home) env.WORCA_HOME = home;
     if (extraEnv) Object.assign(env, extraEnv);
@@ -503,12 +504,7 @@ test('plugin validate --run-cases streams the script\'s lines, WHOLE, to a reade
   let stderr = '';
   child.stdout.on('data', (b) => (stdout += b.toString()));
   const exited = new Promise((res) => child.on('close', (code) => res(code)));
-  // ~210 KB of lines against a 64 KiB pipe: nothing is read until the CLI has printed
-  // its last line (the summary, on stdout), so whatever the CLI had not flushed when it called process.exit is lost.
-  // The lag is a PAUSED stream with its listener already on, never a listener added
-  // late: when the CLI exits first (Linux's pipe plus this side's read buffer can
-  // hold it all), child_process resumes every stdio stream nobody reads, and with no
-  // listener yet that drops the whole output here: "0 of 3000" with nothing cut.
+  // Why: Listen before pause(): when the CLI exits, Node drains an unread stream and its output is lost.
   child.stderr.on('data', (b) => (stderr += b.toString()));
   child.stderr.pause();
   await waitFor(() => /^1 passed/m.test(stdout) || child.exitCode !== null, { timeout: 30_000 });

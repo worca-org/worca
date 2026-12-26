@@ -65,6 +65,7 @@ export async function bootDesignChat(after) {
     // Close the sqlite handle first: Windows cannot unlink an open file. A stopped turn still flushes for a few
     // ticks, so the rm retries and never fails the file.
     closeDbForTests();
+    // Why: A stopped turn still writes here for a moment: a plain rm would fail the file now and then.
     const reap = (dir) => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => {});
     await reap(cwdSandbox);
     await reap(homeDir);
@@ -72,7 +73,7 @@ export async function bootDesignChat(after) {
 
   gitInit(cwdSandbox);
   process.chdir(cwdSandbox);
-  // settings.json lives under HOME, not WORCA_HOME: a setting a test writes never reaches the real home.
+  // Why: settings.json lives under HOME, not WORCA_HOME: without HOME here a test reads the real one.
   Object.assign(process.env, { WORCA_HOME: homeDir, HOME: homeDir, USERPROFILE: homeDir, WORCA_MOCK: '1', WORCA_FLAGS: 'design' });
   closeDbForTests();
   mod = await import('../../ui/server.mjs');

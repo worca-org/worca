@@ -65,8 +65,10 @@ async function supersedeRescans(id) {
   for (const r of ctx.runs.values()) {
     if (r.workspaceId !== id || !r.autoRescan || !ownsWorkspaceTarget(r)) continue;
     r.superseded = true;
+    // Why: A stop that fails must not fail the member change: that is stored already.
     stops.push(ctx.stopRun(r.id, 'worca').catch(() => { /* best-effort: its save refuses a changed set anyway */ }));
   }
+  // Why: Awaited: a paused re-scan owns the workspace until its stop ends; the new one would be refused.
   await Promise.all(stops);
 }
 
@@ -107,8 +109,10 @@ function prunedNote(rec) {
  * @returns {Promise<{mode:'none'|'partial'|'full', runId?:string, skipped?:string, needsModel?:boolean, note?:string}>}
  */
 async function afterMembersChanged(workspace, added = [], { rescan = 'full', seedPick = false } = {}) {
+  // Why: Keep both catches: a failed discovery that nobody handles ends the whole server.
   for (const dir of added) {
     if (getProjectByPath(dir)?.vcs === 'none') continue;   // P5: a Folder member has no origin of its own (nested in a repository it would take that one's)
+    // Why: Nobody awaits these two: without a catch, a failed discovery ends the server.
     discoverProject(dir, { force: true }).then(() => ctx.emitChanged('team-metrics-changed', 'discovered')).catch(() => { /* retried hourly */ });
     discoverPolicy(dir, { force: true }).then(() => ctx.emitChanged('team-policy-changed', 'discovered')).catch(() => { /* retried hourly */ });
   }

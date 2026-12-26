@@ -12,8 +12,7 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
-// Discovery reads HOME (os.homedir), and XDG_CONFIG_HOME / APPDATA / CODEX_HOME besides: without these deletes it
-// reads the developer's real Codex / VS Code / Claude Desktop files, and a container test host turns homeConfigs off.
+// Why: Left set, these let discovery read the developer's real Codex, VS Code and Claude Desktop files.
 const ENV_KEYS = ['HOME', 'USERPROFILE', 'CODEX_HOME', 'XDG_CONFIG_HOME', 'APPDATA', 'WORCA_ALLOWED_HOSTS', 'WORCA_CONTAINER',
   'WORCA_DATA_DIR', 'WORCA_ASK_NO_HOME_CONFIGS', 'WORCA_AGENT_USER', 'WORCA_AGENT_HOME'];
 const savedEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));

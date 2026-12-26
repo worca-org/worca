@@ -17,7 +17,7 @@ import { currentBillTo } from './billing.mjs';
 import { personGithubToken } from './broker-client.mjs';
 import { withGitConfig } from './git-guard.mjs';
 
-/** Every variable that carries a GitHub credential. Never reaches an agent. */
+// Why: A key missing here reaches every agent and script: they start with a copy of this environment.
 export const GITHUB_CREDENTIAL_KEYS = Object.freeze([
   'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN',
   'WORCA_GH_READ_TOKEN', 'WORCA_GH_WRITE_TOKEN', 'WORCA_GIT_TOKEN',
@@ -88,6 +88,8 @@ export async function githubEnv(role, { base = process.env, repo = null, fetchIm
   // writes). Only reads that act on a project for that person opt in: shared installs (plugins,
   // skills), the git-free API and metrics keep worca's own credential, so one person's token never
   // decides what everyone on the deployment gets.
+  // Why: Installs, metrics and other reads everyone shares never set readAsPerson:
+  // one person's access would decide what all others get.
   if (role === 'read' && asPerson && readAsPerson) {
     const p = await personReadEnv(base, person === undefined ? currentBillTo() : person, now);
     if (p) return p;

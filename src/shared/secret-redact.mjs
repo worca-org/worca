@@ -1,12 +1,4 @@
-// src/shared/secret-redact.mjs
-// Credential redaction for text worca carries out of a checkout or hands to an agent. The workspace map passes every
-// string it carries out of a checkout (static facts, verified LLM facts, candidate literals, aliases, roles, synthesis
-// text) through redactSecrets; readers that go line by line use redactLines. It keeps the text recognisable — a
-// redacted URL still names its host, a redacted `API_TOKEN=***` still reads as config — so evidence stays useful.
-// Chat, ticket and CI-log text takes only redactCredentialShapes: the key=value rules of redactSecrets would blank
-// ordinary prose there ("Password: must be 8 chars").
-// Pure, idempotent and LINEAR: every run below is bounded (unbounded runs made a 1 MiB line of hex or letters take
-// over a minute), so a minified or generated file can never stall a scan.
+// Why: Bound every run: an unbounded one takes minutes on a long minified line and hangs the reader.
 
 const SECRET_WORDS = 'pass(?:word)?|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|auth|account[_-]?key|signature';
 const KEY = `[\\w.-]{0,120}(?:${SECRET_WORDS})[\\w.-]{0,120}`;
@@ -28,9 +20,7 @@ const TOKEN_TABLE = [
 const TOKEN_SHAPES = TOKEN_TABLE.map(([prefix, tail]) => `(${prefix})${tail}`).join('|');
 const PEM_BLOCK = /-----BEGIN ([A-Z0-9 ]{1,64})-----(?:(?!-----BEGIN )[\s\S]){0,65536}?-----END \1-----/g;
 const PEM_LINE = /-----(BEGIN|END) [A-Z0-9 ]{0,64}[A-Z0-9]-----/g;
-// Userinfo starts at `://` (the scheme in front is untouched text): no scheme-shaped run is scanned at
-// every position, and no letter run in front can hide it (`aaaa…postgres://app:s3cr3t@db`).
-// The user may hold '@' (Azure `user@server:pass@host`); a password may be a long OAuth token.
+// Why: Some OAuth tokens in a URL exceed 256 characters: a smaller password bound leaves them in clear.
 const USERINFO = /(:\/\/)[^\s/:'"`]{0,256}:[^\s/'"`]{0,2048}@/g;
 /** Connection strings without `://`: Go MySQL DSN `user:pass@tcp(…)`, Oracle `jdbc:oracle:thin:user/pass@…`,
  *  `curl -u user:pass`, Python `auth=('u', 'p')` / `HTTPBasicAuth('u', 'p')`. */
@@ -66,21 +56,20 @@ const CRED_SEGMENT = /(?:pass(?:w(?:or)?d|phrase)?|pwd|secret|token|key|signatur
 const CONTAINER_SEGMENT = /^(?:events?|exchanges?|topics?|queues?|channels?|streams?|bus|subjects?|reset|rotation|rotated|revoked|revocation|issued|issuer|audience|expired|changed|refreshed|created|updated|deleted|invalidated|invalidation|requested|cache|store|broker|mailer|manager)$/;
 const pairNamesCredential = (k) => {
   const segs = k.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/([A-Za-z])(\d)/g, '$1_$2').toLowerCase().split(/[-_.]+/);
+  // Why: Read from the end: a message word before the credential word
+  // (`cache_password`) must still hide the value, or a password leaks.
   for (let i = segs.length - 1; i >= 0; i -= 1) {
     if (CRED_SEGMENT.test(segs[i])) return true;
     if (CONTAINER_SEGMENT.test(segs[i])) return false;
   }
   return false;
 };
-/** A name that ENDS in a credential word (`api_key`, `DB_PASSWORD`, `secret_key_base`): under it LINE_KV's code run
- *  keeps no literal for being dotted or host-shaped (`api_key = Key("abc.def123")`). Narrower than
- *  pairNamesCredential on purpose: `token_client = TokenClient("auth-svc:8080")` keeps its host. */
+// Why: pairNamesCredential here would hide a token client's host, and the map would lose that link.
 const CREDENTIAL_NAME = /(?:pass(?:word|phrase)?|pwd|secret|token|key|signature|authorization)(?:[-_.]?(?:value|base|id|hash|str|string|b64|bytes|pem|data))?$/i;
 const NAME_VALUE = new RegExp(`(\\b(?:name|key)\\s{0,4}=\\s{0,4}(["'])(${KEY})\\2\\s{1,16}value\\s{0,4}=\\s{0,4})(["'])([^"'\\n]{0,4096})\\4`, 'gi');
 /** A whole-line `KEY=value` / `key: value` (.env, properties, YAML): the value runs to whitespace, so a
  *  password holding `&`, `,` or `;` is not cut short. Anchored at the start of the text: one attempt, linear. */
-// A value that is a CLOSED backtick / prefixed string (`f"…"`, `b'…'`) is left to BARE_KV's quoted branch; an
-// unclosed one stays LINE_KV's (BARE_KV would cut it short and a second pass redact the rest: idempotency).
+// Why: An unclosed backtick or f" string must match here: BARE_KV stops at & , ; and leaks the rest.
 const LINE_KV = new RegExp(`^(\\s{0,64}(?:export\\s{1,8}|-\\s{1,8})?(${KEY})(?:\\s{0,8}=\\s{0,8}|:\\s{1,8}))((?!["']|[fFrRbBuU]{0,2}(["'\`])(?:\\\\[\\s\\S]|(?!\\4)[^\\\\]){0,4096}\\4)[^\\s]+)`, 'i');
 /** A value under a locator-named key (…_HOST, …Address, …_URL, …_TOPIC, …_PORT, …_PATH, …Service,
  *  …_TARGET, …destination, …_NAME) that is shaped like a host[:port], a port or a path is what the map
@@ -146,12 +135,9 @@ function codeRun(v, strict = false) {
   }
   return out;
 }
-/** LINE_KV keeps a URL only when the value STARTS as one (a `${VAR:-default}` wrapper allowed): a `://`
- *  further along the run (`pw,x&next=http://…`) proves nothing, and keepUrl may remove it (idempotency). */
+// Why: includes('://') here would take a password with a URL further along for a URL and leak it.
 const URL_START = /^(?:\$\{[\w.]{1,64}:-?)?[a-z][\w+.:-]{0,64}:\/\//i;
-/** A user-only userinfo that is a token: a known shape, or any run of ≥ 16 `[A-Za-z0-9_-]` mixing letters and
- *  digits (a classic 40-hex GitHub PAT, an Azure DevOps PAT, a Sentry DSN key). A name stays (`git@`, `deploy@`,
- *  `gitlab-ci-token@`, `oauth2@`); a long one holding digits (`svc-billing-prod-01@`) is masked too. */
+// Why: Tokens can hold - and _ too: sparing long service names here would leak such a token as a URL user.
 const USER_TOKEN = new RegExp(`(:\\/\\/)(?:${TOKEN_SHAPES}|(?=[A-Za-z0-9_-]{0,255}[0-9])(?=[A-Za-z0-9_-]{0,255}[A-Za-z])[A-Za-z0-9_-]{16,255})@`, 'g');
 /** NATS token auth puts the token where the user goes (`nats://<token>@host`), however short: a user-only
  *  userinfo of a nats:// URL is always a credential. No `\b` before it: a key id just before (`ASIA…nats://`)
@@ -271,7 +257,7 @@ export function redactSecrets(text) {
     .replace(AUTH_SCHEME, '$1$2 ***')
     .replace(TOKEN, tokenMark)
     .replace(JWT, 'eyJ***')
-    // After TOKEN: a glued token ahead of the call (`npm_…Buffer.from(`) is a boundary in THIS pass (idempotency).
+    // Why: Runs after TOKEN: a key glued in front of btoa( hides the call, and its password would stay.
     .replace(BASIC_ENCODED, '$1***$2')
     .replace(QUERY_CRED, '$1***')
     .replace(AUTH_TUPLE, (all, pre, _q, second, _q2, sep, third) => `${pre}${tupleLit(second)}${third ? `${sep}${tupleLit(third)}` : ''}`)
@@ -321,9 +307,7 @@ export function redactCredentialShapes(text) {
 
 /** The tag src/core/ask/mark-tags.mjs may put behind a mask, to tell one hidden value from another: `ghp_***#1f3a9c20`. */
 export const MARK_TAG = '#[0-9a-f]{8}';
-/** Every mask redactCredentialShapes writes: `ghp_***` (each token prefix), `AKIA***`, `eyJ***`, a URL's `://***@` and npm's
- *  `/:_auth=***`, with or without a tag. A bare `***` is none of them, so text that uses stars for itself holds no mask. For a writer that takes
- *  back text a redactor showed (src/core/ask/mask-guard.mjs). A /g constant: use it with match, or copy it before .test or .exec. */
+// Why: With the g flag a reused .test() misses every second mask, and that mask is then stored over the credential.
 export const CREDENTIAL_MASK_RE = new RegExp(`(?:${TOKEN_TABLE.map(([prefix]) => prefix).join('|')}|AKIA|ASIA|eyJ)\\*{3}(?:${MARK_TAG})?|:\\/\\/\\*{3}(?:${MARK_TAG})?@|\\/:_(?:authToken|auth|password)="?\\*{3}(?:${MARK_TAG})?`, 'g');
 
 /** redactSecrets for a file's lines, one line at a time — and every line INSIDE a multi-line PEM
@@ -347,10 +331,7 @@ export function redactLines(lines) {
   });
 }
 
-/** The context-free credential shapes above, plus `curl -u user:pass`, any `Authorization:` scheme and an encoded `user:pass` (`btoa('…')`), as [rule, label, RegExp] — for
- *  src/core/secret-scan.mjs, a detector that REPORTS instead of redacting (the team-memory gate). The key/value heuristics (QUOTED_KV, BARE_KV, LINE_KV,
- *  NAME_VALUE, HEADER_PAIR, …) stay private: they are tuned for config files and flag prose such as
- *  "design tokens: `--space-*`". The RegExps are the /g constants themselves: copy one before .test or .exec. */
+// Why: Shared /g patterns, like CREDENTIAL_MASK_RE: a bare .test() starts at lastIndex and misses a secret.
 export const CREDENTIAL_SHAPES = Object.freeze([
   ['api-token', 'an API token', TOKEN],
   ['aws-key', 'an AWS access key id', AWS_KEY],

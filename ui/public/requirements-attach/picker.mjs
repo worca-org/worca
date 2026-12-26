@@ -39,6 +39,7 @@ export function openAttachPicker({
     let settled = false;
     let features = [];
     let selected = new Map();     // seq -> feature item
+    // Why: An older search answer can land after a newer one and would replace its list.
     let seq = 0;                  // search generation: only the latest response paints
     let timer = null;
     let loading = false;

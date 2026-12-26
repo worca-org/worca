@@ -153,6 +153,7 @@ export function attachHashSearch({
     switch (e.key) {
       case 'ArrowDown': e.preventDefault(); move(1); return true;
       case 'ArrowUp': e.preventDefault(); move(-1); return true;
+      // Why: Claim Enter even when nothing can be attached, or the page sends the message or starts the run.
       case 'Enter': e.preventDefault(); attachAt(sel); return true;
       case 'Tab':
         e.preventDefault();

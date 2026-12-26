@@ -52,10 +52,7 @@ export const _testing = { set({ superviseSpawn: sup = _ov.superviseSpawn } = {})
 // a reserved model-env key, so no catalog entry sets it.
 export const CLAUDE_SPAWN_ENV = Object.freeze({ CLAUDE_CODE_FORK_SUBAGENT: '0' });
 
-// Env switches under which Claude Code fires no settings-file hook: CLAUDE_CODE_SIMPLE (what `--bare` sets) and
-// CLAUDE_CODE_SAFE_MODE (`--safe-mode`). A spawn with a fail-closed guard hook (readGuard, writeGuard) never carries
-// them, so a server started from a `claude --bare` session cannot ship a guard that never runs. Both are reserved
-// model-env keys too.
+// Why: With either of these set, Claude Code runs no hooks, so no guard hook would block anything.
 const HOOKS_OFF_ENV_KEYS = Object.freeze(['CLAUDE_CODE_SIMPLE', 'CLAUDE_CODE_SAFE_MODE']);
 
 // Settings keys a caller's extraSettings never sets (skills registry §4.1): the runner's own guardrail `permissions`
@@ -122,6 +119,7 @@ export function buildSettingsPayload(permissionRules, { hostGuard = false, extra
     settings.hooks.PreToolUse = [...(settings.hooks.PreToolUse ?? []), guard];
   }
   addTryHooks(settings, t.tg, tryGuard);   // D56: beside the host guard (and a Pretend try's settings canary)
+  // Why: Without the explicit false, a user's own disableAllHooks setting would switch these guards off.
   if (hostOnly) {
     settings.hooks = settings.hooks ?? {};
     settings.hooks.PreToolUse = [...(settings.hooks.PreToolUse ?? []), ...hostOnly];
@@ -289,18 +287,8 @@ export function isHookEvent(evt) {
     (evt.subtype === 'hook_started' || evt.subtype === 'hook_progress' || evt.subtype === 'hook_response');
 }
 
-/**
- * The ONE --settings seam. Telemetry hook settings (gated, default off) and the
- * guardrails `permissions` rules merge into a SINGLE inline JSON — two --settings
- * flags would be last-wins at the CLI, silently dropping one payload.
- * [] when there is nothing to say, so the baseline argv is byte-identical.
- * @param {{deny?:string[],allow?:string[],ask?:string[]}|null|undefined} permissionRules
- * @param {string|null} [settingsFile] staged path (GH #380): `--settings <path>` carries the same JSON
- * @param {{hostGuard?:boolean, extraSettings?:object|null, readGuard?:string|null, readGuardLog?:string|null, writeGuard?:{allowedDirs:string[]}|null}} [opts]
- *   host-process guard (runClaudeProcess sets it; see buildSettingsPayload), extra settings merged into the same payload
- *   (skills registry §4.1), the A8 file-read guard's one allowed file and its decision log, a workflow-test try's guard, the Design write guard's folders
- * @returns {string[]}
- */
+// Why: The CLI keeps only the last --settings flag: a second one would
+// silently drop the guard hooks and the deny rules.
 export function buildSettingsArgs(permissionRules, settingsFile = null, { hostGuard = false, extraSettings = null, memoryLoadLog = null, readGuard = null, readGuardLog = null, tryGuard = null, signInSettings = null, safetySettings = null, mainThreadGuard = null, writeGuard = null } = {}) {
   const payload = buildSettingsPayload(permissionRules, { hostGuard, extraSettings, memoryLoadLog, readGuard, readGuardLog, tryGuard, signInSettings, safetySettings, mainThreadGuard, writeGuard });
   if (!payload) return [];
@@ -445,11 +433,7 @@ export function buildClaudeArgs({
   // --forward-subagent-text (session host spawns, M-11): the member's text reaches the host's stream, where the demux
   // re-roots it onto the member's row. Absent/false ⇒ nothing, so every other argv stays byte-identical.
   if (forwardSubagentText === true) args.push('--forward-subagent-text');
-  // Sub-agent definitions. Ungrouped spawns (the pinned investigator, phases.mjs investigatorAgents) pass them as inline
-  // JSON on BOTH branches: Claude Code reads `--agents <file>` only from 2.1.281, and a user's own CLI may be older
-  // (docker/CLAUDE_CODE_VERSION pins 2.1.294, which reads both). A session host spawn (agentsViaFile, floor-checked by
-  // chooseSessionMode) passes `agentsFile`, the agents.json planClaudeInvocation writes into the spawn's own staging
-  // dir (C3); the file wins. The investigator definition is ~600 chars. Before --add-dir (LAST).
+  // Why: A Claude Code before 2.1.281 cannot read --agents from a file, so the JSON stays the default.
   if (typeof agentsFile === 'string' && agentsFile) {
     args.push('--agents', agentsFile);
   } else if (agents && typeof agents === 'object' && Object.keys(agents).length) {
@@ -574,6 +558,7 @@ export function runClaudeProcess({ cwd, systemPrompt, prompt, allowedTools, perm
   // A remote spawn's model route adds its upstream credential to the list below (once it is open).
   const baseRedactValues = [...(Array.isArray(redactValues) ? redactValues : []), ...carryRedactValues(carry)];
   let redactor = baseRedactValues.length ? createRedactor(baseRedactValues) : null;
+  // Why: A remote spawn gets its redactor later; unwrapped, its events could leak the model credential.
   if (redactor || execEnv?.remote) { const emit = onEvent; onEvent = (e) => emit(redactor ? redactor.deep(e) : e); }
   return new Promise((resolveRaw, rejectRaw) => {
     const resolveP = (r) => resolveRaw(redactor ? { ...r, text: redactor.text(r.text) } : r);
@@ -864,6 +849,7 @@ export function runClaudeProcess({ cwd, systemPrompt, prompt, allowedTools, perm
           // discuss a limit must remain normal output. superviseSpawn terminates
           // the CLI (and its tool tree) before rejecting, after which the existing
           // recovery policy turns this structured class into a graceful pause.
+          // Why: Without the <synthetic> check, an answer that only talks about a usage limit would stop the run.
           if (evt?.type === 'assistant' && evt?.message?.model === '<synthetic>' && text
               && classifyError(text) === 'usage_limit') {
             const err = new Error(`${bin} reported: ${text.trim()}`);
@@ -996,6 +982,7 @@ async function runViaBroker(opts) {
   const owner = normalizeBillTo(currentOwner()) || billTo;
   // A remote spawn runs in its run's own sandbox, which holds no token (the relay keeps it in worca): isolated
   // when the paying person owns the run, not when a teammate resumes or answers it (model-relay-design §7).
+  // Why: If this is wrongly true, another person's agent can read a token that spends a Claude subscription.
   const isolated = opts.execEnv?.remote ? owner === billTo
     : opts.asAgent
       ? owner === billTo && !!agentIdentityFor(owner)?.dedicated

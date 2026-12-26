@@ -202,6 +202,7 @@ function checkUrl(parts, byKey, err) {
   if (refs.length) { // literal secrets beside field refs (a plain string url is screened by mcpLiteralFindings)
     const literal = (v) => !!v && !refsIn(v, refs).length;
     let q = null;
+    // Why: A throw here would fail the whole catalog: a bad URL must come back as one more error.
     try { q = new URL(probe, 'https://base.invalid'); } catch { /* reported below */ }
     if (q && (literal(q.password) || [...q.searchParams].some(([k, v]) => QUERY_SECRET_RE.test(k) && literal(v)))) {
       err('url: looks like a secret; make it a secret field');
@@ -212,6 +213,7 @@ function checkUrl(parts, byKey, err) {
     // parsed against a stand-in origin, the query still shows which field a secret-named parameter takes.
     if (refs.some((r) => byKey[r.field].secret)) err('url: a URL that starts with a field cannot use a secret field');
     let rel = null;
+    // Why: Text after a field may not parse (<field>://[): a throw here fails the whole team policy.
     try { rel = new URL(probe, 'https://base.invalid'); } catch { /* the resolver rejects the materialized URL */ }
     if (rel) querySecretFields(rel, refs, byKey, err);
     return;

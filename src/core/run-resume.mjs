@@ -20,6 +20,7 @@ export class ResumeError extends Error {
 /** The onboarded project dir for a pipelines.project_key, or null. */
 export async function projectDirForKey(key) {
   const list = await listProjects();
+  // Why: One loop would let another project, whose path now gives this key, win over the one that stored it.
   for (const p of list) if (p.key === key) return p.path;            // the stored key wins
   for (const p of list) if (projectKey(p.path) === key) return p.path;
   return null;

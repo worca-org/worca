@@ -10,8 +10,7 @@ import { gitDir } from './helpers/git-dir.mjs';
 import { stopAndSettle } from './helpers/stop-and-settle.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// after hooks run FIFO: every run's launch (preflight's pip3 probes write into the sandbox HOME) settles
-// before useTempHome swaps WORCA_HOME and before the file's own after() deletes HOME.
+// Why: Hooks run in this order: stop the runs first, or their probes write into the real home folder.
 after(() => runs && stopAndSettle(runs));
 useTempHome(after);   // outer isolation: mock runs below finish ASYNC in-process
 

@@ -51,9 +51,7 @@ const STALE = 'The spec changed since the preview. Look at the preview again.';
 /** How long a lost create's marker that the tracker's search does not find yet is kept (Jira Cloud's search lags a create
  *  by a few seconds): meanwhile an export answers BUSY instead of making a second ticket. */
 export const PENDING_SEARCH_GRACE_MS = 120_000;
-/** Failure kinds after which the tracker certainly made no ticket (it refused the request: the token, the rate limit, an op
- *  it does not have). After any other kind (a timeout, a protocol failure, a network failure that may have come after the
- *  request was sent, an error the tracker answered with) the outcome is unknown and the search grace applies. */
+// Why: Add a kind only if the tracker surely made no ticket: a wrong one here creates a duplicate ticket.
 const CERTAIN_NO_TICKET = new Set(['auth', 'rate-limit', 'unimplemented']);
 /** A one-line field in the ticket (the Export anyway reason, a file name): its line breaks cannot make Markdown structure. */
 const oneLine = (v) => String(v).replace(/\s+/g, ' ').trim();
@@ -274,9 +272,7 @@ export async function runExport(seq, body = {}, { by = null, target } = {}, d = 
     let found = false;
     const row = getExportLink(f.seq);
     if (row && row.pendingMarker) {
-      // D10: a first export's row holds its own connection; a pending new ticket was made through the setup's. (Accepted gap:
-      // a New ticket whose answer was lost, then a setup changed to another connection, is looked for through the new one;
-      // no match there means the marker goes and a ticket is made.)
+      // Why: A lost New ticket was made through the setup: searched through the old link, it is made twice.
       const where = row.key && plan.setup ? { conn: connOf(plan.setup), project: plan.setup.trackerProject } : { conn: connOf(row), project: row.trackerProject };
       const hit = await trackerCall(d, plan.name, where.conn, 'findTicket', { project: where.project, label, marker: row.pendingMarker });
       if (hit && typeof hit.key === 'string' && hit.key && hit.marker === row.pendingMarker && Array.isArray(hit.labels) && hit.labels.includes(label)
@@ -312,6 +308,7 @@ export async function runExport(seq, body = {}, { by = null, target } = {}, d = 
     if (mode === 'create' || mode === 'new') {
       const conn = connOf(plan.setup);
       const marker = mintMarker();
+      // Why: Stored before the call: a crash during it would leave a ticket that no later export finds.
       setPendingExport(f.seq, { ...conn, trackerProject: plan.setup.trackerProject, marker }, { by });
       createFailures.delete(f.seq);
       let r;
@@ -391,7 +388,7 @@ function viewTracker(f, setup, trackers) {
   return { name: trackers.length === 1 ? trackers[0].name : null };
 }
 
-/** The feature view's `export` (§6). Never throws: a failure is "no tracker". */
+// Why: A throw here would take down the whole feature page, not only its export part.
 export async function exportView(f, turns = [], d = {}) {
   try {
     const trackers = await exportTrackers(d);
@@ -404,7 +401,7 @@ export async function exportView(f, turns = [], d = {}) {
       hasSetup: !!setup && trackers.some((t) => t.plugin === setup.plugin && t.sourceId === setup.sourceId),
       link: link ? { key: link.key, url: webUrl(link.url), createdAt: link.createdAt, exportedAt: link.exportedAt, ...linkDates(link), tracker: sourceName(connOf(link)) } : null,
       exporting: isExporting(f.seq),
-      // Report back moves the ticket only to the status its own connection names (D15)
+      // Why: Without sameConn, Report back would move this ticket to a status of another tracker.
       doneStatus: link && setup && sameConn(setup, link) ? setup.doneStatus || null : null,
       // Ticket updates (D14): what Report back will do, by the rule of the link's connection and tracker project (write-back's
       // own moveFor), when its connector can hear a move; null with the flag off or nothing saved, and the hint keeps its two lines

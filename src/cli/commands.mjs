@@ -156,6 +156,7 @@ Options:
  * @property {boolean} standalone   a process of its own: it starts before any of the above, with no settings read (off)
  */
 
+// Why: Without `flush`, process.exit cuts an output over 64 KiB that goes to a pipe.
 const row = (name, load, traits = {}) => [name, Object.freeze({
   load, primesVault: CLI_PRIME_COMMANDS.includes(name), egress: true, git: true, flush: false, standalone: false, ...traits,
 })];

@@ -75,7 +75,7 @@ export function pictureSources({ issue = null, comments = [], filter = {}, ownLo
   for (const c of Array.isArray(comments) ? comments : []) {
     if (!c?.body_html) continue;
     const from = `a comment by @${c.user?.login || 'unknown'}`;
-    // Never a bot's, an App's or one of Worca's logins (when in doubt, a picture is left out, never let in).
+    // Why: A trusted bot can repeat an outsider's picture, so its comments are left out before the trust check.
     if (isBotComment(c) || isOwnComment(c, { ownLogins })) continue;
     if (isTrustedCommenter(c, filter)) sources.push({ from, html: c.body_html });
     else if (hasPicture(c.body_html)) skipped.push({ from, why: 'untrusted commenter, not loaded' });
@@ -97,6 +97,7 @@ export function createGithubIssuePictures({ ghApi, fetch: doFetch = globalThis.f
     if (!issue.ok) return none();
     const c = await newestItems(ghApi, { repo, path: `repos/${repo}/issues/${Number(number)}/comments`, accept: FULL, want: PICTURE_COMMENTS });
     const posted = postedCommentIds(repo, (c.ok ? c.items : []).map((x) => x?.id));
+    // Why: Worca can post as a trusted person, and its comment can quote an outsider's picture.
     const comments = (c.ok ? c.items : []).filter((x) => !(x?.id != null && posted.has(String(x.id))));   // Worca's own: no pictures
     const picked = pictureSources({ issue: issue.json, comments, filter, ownLogins, issueTrusted });
     const got = await downloadIssueImages(picked.sources, { fetch: doFetch, allowHost });

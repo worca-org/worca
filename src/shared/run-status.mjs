@@ -19,8 +19,7 @@ export const TERMINAL_SET = Object.freeze(new Set(TERMINAL));
 export const PARKED = Object.freeze(['paused', 'interrupted']);
 export const PARKED_SET = Object.freeze(new Set(PARKED));
 
-/** One of the lists above as the inside of an SQL `status IN (…)`, so that no query carries a copy of its own. For these
- *  fixed words only: a value from outside is bound, never written into the text. */
+// Why: Not escaped: a value from outside must be bound in the query, never passed to this.
 export const sqlStatuses = (list) => list.map((s) => `'${s}'`).join(', ');
 
 /**

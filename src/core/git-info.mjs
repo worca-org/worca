@@ -34,12 +34,8 @@ import { forgetPrStatus, _testing as prStatusTesting } from './pr-status-cache.m
 export { parseRemoteUrl, remoteRepoSlug, sameRepo } from './forge.mjs';
 export { prHeadRef, normalizeMergeable, prVerdictOf, latestChecks, rollupChecks, prMergeStatus, baseChecks, PR_WATCH_LOG_BYTES, tailBytes } from './pr/github.mjs';
 
-/** Default runner: `cmd args` in `cwd`, resolve { ok, stdout, stderr, code }. `env` is the whole environment.
- *  git runs through runGit; gh in a checkout (it runs `git status`, `git push` there) gets git-guard's env too: no
- *  repository-local hook or config command runs (security G2).
- *  `timeout` 0 = no bound, the default: a push may take long. The diff helpers pass one: `-M -l0` (unlimited rename
- *  detection) can run for minutes on a huge diff, and they sit on the Stop/error terminal path (review of PR #376),
- *  where a stop must not hang on git. */
+// Why: gh runs git in the checkout, where the repository's own config can start programs: it
+// needs the guard too. No limit by default: a large push takes minutes.
 async function defaultRun(cmd, args, { cwd, timeout = 0, env = null } = {}) {
   if (cmd === 'git') {
     const r = await runGit(cwd, args, { timeout, fullEnv: env });
@@ -292,6 +288,8 @@ export async function diffNumstat(projectDir, base, head, pathspecs = [], { env 
  */
 export async function diffPatch(projectDir, base, head, pathspecs = [], { env = null } = {}) {
   if (!projectDir || !base) return '';
+  // Why: Past git's rename limit, a rename out of a credential file turns into a delete
+  // and an add, and its content shows under the new harmless name.
   const args = ['-c', 'core.quotePath=false', 'diff', '-M', '-l0', '--no-color', '--no-ext-diff', '--submodule=short',
     '--src-prefix=a/', '--dst-prefix=b/',
     base, ...(head ? [head] : []), '--', ...pathspecs];
@@ -320,6 +318,8 @@ export async function untrackedFiles(projectDir, pathspecs = [], { env = null } 
  * @returns {Promise<{patch:string, added:number, binary:boolean}>}
  */
 export async function untrackedPatch(projectDir, relPath, { env = null } = {}) {
+  // Why: Without these options a person's diff settings drop the file's header,
+  // and a secret file passes as part of the one before it.
   const args = ['-c', 'core.quotePath=false', 'diff', '--no-index', '--no-color', '--no-ext-diff',
     '--src-prefix=a/', '--dst-prefix=b/', '--', '/dev/null', relPath];
   const r = await _run('git', args, { cwd: projectDir, timeout: DIFF_TIMEOUT_MS, ...(env ? { env } : {}) });
@@ -345,6 +345,7 @@ export async function untrackedPatch(projectDir, relPath, { env = null } = {}) {
 export async function uncommittedPatch(dir, { base = 'HEAD', outFile, scratchObjects = false } = {}) {
   if (!dir || !outFile) return { ok: false, step: 'path', message: 'dir and outFile are required' };
   const env = { ...process.env };
+  // Why: Started from a git hook, Worca has GIT_DIR set: these calls would then read another repository.
   for (const k of GIT_ENV_DROP) delete env[k];   // the temporary-index commands below stay in `dir`'s own repository
   let tmp = null;
   try {
@@ -355,9 +356,7 @@ export async function uncommittedPatch(dir, { base = 'HEAD', outFile, scratchObj
       await rm(env.GIT_INDEX_FILE, { force: true });
       return run(['read-tree', base]);
     };
-    // Seed from the real index: its stat cache keeps `add -A` fast, and its skip-worktree / assume-unchanged
-    // bits keep what the person hides out of the patch. `--git-path` is per worktree. Ask BEFORE setting
-    // GIT_INDEX_FILE: git answers `--git-path index` with $GIT_INDEX_FILE whenever it is set.
+    // Why: Once GIT_INDEX_FILE is set, git answers this with that path and not with the folder's own index.
     const real = await _run('git', ['rev-parse', '--git-path', 'index'], { cwd: dir, env });
     const realPath = real.ok ? real.stdout.trim() : '';
     // Workflow tests 3a (D53): the blobs `add -A` hashes go to a scratch object folder that reads through to the
@@ -370,6 +369,8 @@ export async function uncommittedPatch(dir, { base = 'HEAD', outFile, scratchObj
       await mkdir(env.GIT_OBJECT_DIRECTORY, { recursive: true });
       env.GIT_ALTERNATE_OBJECT_DIRECTORIES = isAbsolute(objPath) ? objPath : join(dir, objPath);
     }
+    // Why: add -A must go to a copy of the index: on the real one it would stage a
+    // person's work and mark merge conflicts as resolved.
     env.GIT_INDEX_FILE = join(tmp, 'index');
     let seeded = false;
     if (realPath) {
@@ -389,8 +390,7 @@ export async function uncommittedPatch(dir, { base = 'HEAD', outFile, scratchObj
     }
     if (!add.ok) return fail('add', add);
     const part = `${outFile}.part`;
-    // Fixed a/ b/ prefixes, no textconv and short submodule hunks: a person's diff.noprefix / diff.mnemonicPrefix /
-    // textconv driver / diff.submodule would otherwise produce a patch `git apply` cannot use.
+    // Why: A person's textconv driver would put converted text in the patch, and `git apply` would fail on it.
     const diff = await run(['-c', 'core.quotePath=false', 'diff', '--cached', '--binary', '--no-color', '--no-ext-diff',
       '--no-textconv', '--submodule=short', '--src-prefix=a/', '--dst-prefix=b/', `--output=${part}`, base, '--']);
     if (!diff.ok) {
@@ -980,6 +980,7 @@ export async function ghItemSummaries({ repo, numbers, timeout = GH_CHIP_TIMEOUT
   const aliases = list.map((n) => `p${n}: pullRequest(number: ${n}) { title state isDraft } i${n}: issue(number: ${n}) { title state }`);
   const query = `query { r: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${aliases.join(' ')} } }`;
   const cred = await githubEnv('read', { repo: `${owner}/${name}` });
+  // Why: A failed token must not fall back to the gh login of the person who runs the server.
   if (cred.error) return out;                      // a failed App mint: never fall back to the server user's own gh login
   // --hostname: these refs are github.com ones even when the server's GH_HOST names an Enterprise host.
   const r = await ghRead('graphql', ['api', 'graphql', '--hostname', 'github.com', '-f', `query=${query}`], { timeout, env: cred.env });
@@ -1352,8 +1353,8 @@ export async function checkConflictMerge(projectDir, { baseSha, from, to } = {})
 export async function refHoldsCommit(projectDir, { ref, sha } = {}) {
   if (!projectDir || !ref || !sha) return { ok: false, error: 'projectDir, ref and sha are required' };
   const failed = (r) => ({ ok: false, error: (r.stderr || '').trim() || `git exited ${r.code}` });
-  // Both reach git as arguments, so their shape is checked: neither can read as an option. No `--end-of-options`,
-  // whose exit 1 on a git that does not know it would read as "not contained".
+  // Why: Without this check a value with a leading dash is an option to git. --end-of-options is no
+  // way out: an older git ends with 1 on it, which reads as "not contained".
   if (!ref.startsWith('refs/') || !/^[0-9a-f]{4,64}$/i.test(sha)) return { ok: false, error: 'not a full ref name and a commit sha' };
   for (const name of [ref, sha]) {
     const r = await _run('git', ['rev-parse', '--verify', '-q', `${name}^{commit}`], { cwd: projectDir });

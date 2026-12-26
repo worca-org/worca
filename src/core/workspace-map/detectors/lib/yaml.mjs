@@ -200,7 +200,7 @@ export function walkScalars(y, doc, root, cb, budget = {}) {
       return;
     }
     const down = (k) => len + (path.length ? 1 : 0) + String(k).length; // the flattened key's length one level down
-    // down(i) never shrinks as i grows: stop at the first item over KEY_MAX (every later one is too), never iterate the rest
+    // Why: Stop at the first item over the limit: a file that aliases one long list many times would loop for minutes.
     if (isSeq(n)) { for (let i = 0; i < n.items.length && down(i) <= KEY_MAX; i += 1) visit(n.items[i], [...path, i], down(i), depth + 1); return; }
     if (isMap(n)) for (const e of entries(doc, n, budget, depth)) if (down(e.key) <= KEY_MAX) visit(e.value, [...path, e.key], down(e.key), depth + 1);
   };

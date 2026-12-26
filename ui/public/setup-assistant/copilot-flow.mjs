@@ -47,6 +47,7 @@ export function createCopilotFlow(shell) {
     const r = await call('/api/providers');
     S.cpChecking = false;
     if (closed()) return;
+    // Why: An answer overtaken by a load or a save would put the older sign-in back on screen.
     if (refreshBlocked() || seq !== S.provSeq) { if (S.answers && S.step === 'models') paintBody(); return; }
     if (!r.ok) {
       if (manual) { S.error = r.data?.error || CHECK_FAILED; paintBody(); paintFoot(); }
@@ -117,6 +118,7 @@ export function createCopilotFlow(shell) {
       if (seq === S.cpSeq) { S.error = r.data?.error || "Couldn't save the GitHub Copilot plan"; S.errField = tenant && HOST_REFUSAL.test(r.data?.error || '') ? HOST_FIELD : null; }
       return false;
     }
+    // Why: Also for an overtaken save: the server has stored it, and S.saved must not keep the old plan.
     S.provSeq++; S.saved.providers = r.data;   // the server's truth, even when this save was overtaken meanwhile
     S.cpSavedHost = host;
     // Saved, so no longer a change to discard (a pick made while the save was out still is one).
@@ -163,6 +165,7 @@ export function createCopilotFlow(shell) {
     const start = await call('/api/providers/copilot/login', { method: 'POST', body: {} });
     if (closed()) return;
     S.cpBusy = false;
+    // Why: Polling an overtaken code would sign in an account for the plan the person has left.
     if (seq !== S.cpSeq) { paint(); return; }   // overtaken: the code is dropped and never polled
     if (!start.ok) { S.error = start.data?.error || 'Sign-in did not start'; paint(); return; }
     const flow = { ...start.data, status: `Waiting for approval on ${start.data.host || copilotAnswerHost(S.answers.access)}…` };
@@ -192,11 +195,14 @@ export function createCopilotFlow(shell) {
   async function signOut() {
     if (S.cpBusy) return;
     const a = S.answers.access;
+    // Why: signIn() refuses without a usable host: signing out first would leave the person signed out.
     if (!copilotAnswerHost(a)) { refuseHost(); return; }   // sign out only when a sign-in can follow
     const named = { host: copilotBlockHost(S.saved.providers?.copilot), login: a.copilotLogin };
     cancelFlow(); const seq = S.cpSeq; S.cpBusy = true; paint();
     const now = await call('/api/providers');
     if (closed()) return;
+    // Why: Cancel works while this is read: going on would sign out an account the person chose to keep.
+    // Why: Cancel can come while that read is out: without this check the account is signed out anyway.
     if (seq !== S.cpSeq || !S.cpSwitch) { S.cpBusy = false; paint(); return; }   // cancelled, or another pick, meanwhile
     if (!now.ok) { S.cpBusy = false; S.error = now.data?.error || CHECK_FAILED; paint(); return; }
     const cp = now.data?.copilot;
@@ -210,6 +216,7 @@ export function createCopilotFlow(shell) {
     S.cpBusy = false;
     if (!r.ok) { if (seq === S.cpSeq) S.error = r.data?.error || "Couldn't sign out of GitHub Copilot"; paint(); return; }
     S.cpSwitch = false; a.copilotConnected = false; a.copilotLogin = '';
+    // Why: Skip step reads this: still true, it would show the signed-out account as connected.
     if (S.saved.providers?.copilot) S.saved.providers.copilot.connected = false;   // a Skip now keeps "signed out", the truth
     paint();
     if (seq === S.cpSeq) await signIn();
@@ -235,6 +242,7 @@ export function createCopilotFlow(shell) {
     if (closed()) return;
     if (!saved) { S.cpBusy = false; paint(); return; }
     syncCopilotSignIn();   // what the save answered, written to the answers on screen
+    // Why: A sign-in the server kept has the same login, so syncCopilotSignIn() leaves the old host's list.
     S.copilotModels = []; S.copilotModelsAsked = false; S.cpSwitch = false;   // the old account's list
     // A sign-in the server kept (a token from the shell env) is the truth: connected, nothing to sign in to.
     if (seq !== S.cpSeq || S.answers.access.copilotConnected) { S.cpBusy = false; paint(); return; }

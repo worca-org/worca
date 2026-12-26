@@ -114,7 +114,7 @@ export default function createTaskSource(ctx, deps = {}) {
     const type = String(f['System.WorkItemType'] || '');
     const project = String(f['System.TeamProject'] || ref.project);
     const from = String(f['System.State'] || '?');
-    // Work Item Type States - List is a preview endpoint in 7.1: pin its version, as closeOnComplete does.
+    // Why: Azure refuses this endpoint without the -preview version that adoFetch does not add.
     const states = ((await adoFetch(ado, `${base}/${enc(ref.project)}/_apis/wit/workitemtypes/${enc(type)}/states?api-version=7.1-preview.1`))?.value || [])
       .filter((s) => s && s.name);
     let to;

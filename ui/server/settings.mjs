@@ -81,7 +81,7 @@ const slotPicks = (key, patch) => Object.entries(patch).flatMap(([engine, slots]
  *  Returns the patch with each model rewritten to the catalog's canonical id. `pending`: the catalog rows
  *  this setup apply's own imports will create (pendingImportIds); POST /api/settings passes none. */
 async function checkModelRolesPatch(patch, { pending = [] } = {}) {
-  // Model and harness only: the role effort is mapped when used (effortOn), never refused here (A7).
+  // Why: A role's effort is mapped to its model when used: checking it here would refuse roles that work.
   await assertSlotModels(slotPicks('modelRoles', patch).map((item) => ({ ...item, value: { model: item.value.model } })), { pending });
   await canonicaliseModelIds(Object.values(patch).flatMap((roles) => Object.values(roles)), pending);
   return patch;

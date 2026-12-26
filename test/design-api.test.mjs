@@ -515,6 +515,7 @@ test('P5: a restore holds the design: a second restore, a Continue and a Delete 
   const v = await mkApp({ designBuilds, versions: { list: async () => [], restore: async (id, n) => {
     if (n === 7) throw Object.assign(new Error(leak), { code: 'EEXIST' });
     entries += 1;
+    // Why: A second restore that waited on the gate would hang this test instead of failing it.
     if (entries > 1) return { version: 5, restoredFrom: n };   // never parks a second one: an unheld route fails, not hangs
     entered(); await gate; return { version: 4, restoredFrom: n };
   } } });

@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { worcaHome } from '../projects.mjs';
 import { maskTagged } from './redact.mjs';
 
-/** The tags' secret, for this user's eyes only. The chat's own reads refuse it by name (deny-rules.mjs). */
+// Why: Under another name the chat could read this secret: deny-rules.mjs refuses the file by its name.
 export const MARK_KEY_FILE = 'chat-marks.key';
 const ownKeys = new Map();   // worca home → a key for this process alone, where the file can be neither read nor made
 

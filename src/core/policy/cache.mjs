@@ -37,7 +37,7 @@ function homeRows() {
   const out = new Map();
   for (const { r, tp, slug } of found) {
     if (out.has(slug)) continue;
-    // Re-normalise: the cache was written by this or an older build; the reader is the contract.
+    // Why: An older Worca may have written this copy, so its shape and limits are checked again on each read.
     const norm = tp.unknownSchema || !tp.doc ? null : normalizePolicyDoc(tp.doc);
     // `warnings`: what the discovering read and this re-read dropped. An `mcp.required` entry this build cannot read
     // is still listed (MCP registry spec §11.2; registry.mjs mcpListComplete).

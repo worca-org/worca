@@ -80,9 +80,7 @@ export async function writeStepQuestions(pipelineId, stepKey, round, { agentKey,
       }
     });
   } catch (err) {
-    // Defensive: mirrors writeClarify — a transient lock must not crash a run.
-    // Anything OTHER than lock contention (e.g. schema drift that once left
-    // step_questions missing) is silent Q&A loss, so at least say so.
+    // Why: A throw here would stop the run whose questions this only records, so a failed write is dropped.
     const msg = err && err.message ? err.message : String(err);
     if (!/locked|busy/i.test(msg)) console.warn(`[artifacts] step_questions write dropped: ${msg}`);
   }
@@ -129,13 +127,7 @@ function formAnswerOf(aWrap) {
   return { form: aWrap.form, version: aWrap.version, values: aWrap.values && typeof aWrap.values === 'object' ? aWrap.values : {} };
 }
 
-/**
- * All ask-then-resume rounds of a pipeline, unwrapped to plain arrays, in
- * chronological insert order (rowid — lexicographic step_key would mis-order
- * '10:' before '2:' on big workflows). Always returns an array.
- * @param {string} pipelineId
- * @returns {Array<{stepKey:string, round:number, nodeId:string, agentKey:string, questions:Array, answers:Array}>}
- */
+// Why: Sorted by step_key, the tenth step would come before the second; rowid keeps the order of asking.
 export function readStepQuestions(pipelineId) {
   const rows = getDb().prepare(
     'SELECT step_key, round, node_id, agent_key, questions, answers FROM step_questions WHERE pipeline_id = ? ORDER BY rowid'
@@ -565,6 +557,7 @@ export function persistMemberPrState(pipelineId, memberKey, pr) {
           pr_state = excluded.pr_state, pr_checked_at = excluded.pr_checked_at
       `).run(pipelineId, memberKey, pr.url, pr.number ?? null, String(pr.state || 'OPEN').toUpperCase(), now);
       const rollup = rollupMemberPrs(readMemberPrStates(pipelineId));
+      // Why: The statistics date a run by updated_at, so a PR that is seen later must not move it.
       if (rollup) {
         getDb().prepare('UPDATE pipelines SET pr_url = ?, pr_number = ?, pr_state = ?, pr_checked_at = ? WHERE id = ?')
           .run(rollup.url, rollup.number, rollup.state, now, pipelineId);

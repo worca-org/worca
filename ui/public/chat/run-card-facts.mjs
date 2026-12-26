@@ -113,6 +113,7 @@ export function createRunCardFacts({ runStore = null, fetch, reads = null, now =
   async function readRun(id, e, how = 'fresh') {
     e.inflight = true;
     e.again = false;
+    // Why: Take the key before the await: a run resumed meanwhile would show its old ending as the new one.
     const forStatus = e.want;
     const { status, body } = await reader[how](id);
     if (destroyed || rest.get(id) !== e) return;
@@ -353,6 +354,7 @@ export function createRunCardFacts({ runStore = null, fetch, reads = null, now =
     e.soon = !settled;                                  // a failed read is asked again soon while this card says Finishing
     if (ofThis && isObj(r) && r.terminal && r.status === held.status && isObj(r.run)) {
       const s = { ...serverRun(held, r), runId: held.runId, finishing: r.finishing === true };
+      // Why: Without the read's number, a later ending can show the steps and files of the one before.
       readNo.set(s, readNo.get(r) || 0);                // the line cache's sequence is the read's
       return s;
     }
@@ -512,6 +514,7 @@ export function createRunCardFacts({ runStore = null, fetch, reads = null, now =
     for (const f of wanted) {
       if (f.run) next.add(f.run);
       if (f.liveId) next.add(f.liveId);
+      // Why: Without the held run's pipeline id, its ended card is not read again and can stay Finishing.
       const h = f.liveId ? heldOf(null, f.liveId) : null;   // a run linked before its pipeline id: the held one's
       if (h && h.pipelineId) next.add(h.pipelineId);
     }

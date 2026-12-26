@@ -14,7 +14,7 @@ export const MCP_IMPORT_MAX = 10;
 /** discover_mcp_servers lists at most this many servers; moreServers counts the rest (import still finds them by id). */
 export const MCP_VIEW_MAX = 100;
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
-/** Text from another program's file: one line, none of Worca's own tags. */
+// Why: Another program's file could forge a [worca event] tag, and the chat acts on those.
 const clean = (s, n) => plainTags(clip(s, n));
 const idText = (v) => clean(v, 100);
 
@@ -98,6 +98,7 @@ const plain = (s) => (isObj(s) ? MASK : clean(scrub(s), DISCOVER_LIMITS.argChars
 
 /** discover_mcp_servers: what was found, with every env / header value masked and no free text. */
 export function discoveryView(disc, catalog) {
+  // Why: The secret check can miss one, so harmless-looking values from other tools' files are masked too.
   const values = (m) => Object.fromEntries(Object.entries(m || {}).map(([k, v]) => [clean(scrub(k), 80),
     { value: MASK, secret: !!(v && v.secret), ...(v && v.ref ? { ref: clean(v.ref, 80) } : {}) }]));
   return {

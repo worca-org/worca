@@ -5,6 +5,7 @@ import { CASE_ID_RE, MAX_CASE_NAME } from '../../../src/shared/graph/script-case
 /** `commit(caseId, name)`: the person is done with the name. */
 export function createCaseRename({ doc, commit }) {
   let open = null;       // { id, box } while a name is typed
+  // Why: Some browsers fire blur on a focused box that is removed: the half-typed name would be saved.
   let moving = false;    // a repaint takes the box away: that blur is not the person leaving it
 
   /** Enter commits, Escape cancels, blur commits. No prompt. `typed`: goes on with a rename in a repainted row. */

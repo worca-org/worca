@@ -525,7 +525,7 @@ test('copilotAskSupport: every lockdown flag must be in --help', POSIX, async ()
 test('WORCA_COPILOT_BIN set after import is the bin of the spawn, the preflight and the chat', POSIX, async () => {
   const dir = tmp();
   const was = { bin: process.env.WORCA_COPILOT_BIN, path: process.env.PATH };
-  // A stand-in first on PATH, so a default read at import time fails here instead of starting the real CLI.
+  // Why: Without this stand-in, a bin name read too early would start the developer's real copilot.
   const stand = join(dir, 'path');
   mkdirSync(stand);
   writeFileSync(join(stand, 'copilot'), '#!/bin/sh\necho "the default bin was read at import time" >&2\nexit 3\n', { mode: 0o755 });

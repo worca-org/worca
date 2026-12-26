@@ -29,7 +29,7 @@ function directFetch(url, opts = {}) {
   const undici = loadUndici();
   if (!undici) return fetch(url, opts);       // no undici: Node's default dispatcher, as env-proxy.mjs falls back
   directAgent ??= new undici.Agent();
-  // undici's own fetch: Node's built-in one refuses an Agent of another undici major ("invalid onRequestStart method").
+  // Why: Node's own fetch refuses an Agent of another undici major, so every direct check would fail.
   return undici.fetch(url, { ...opts, dispatcher: directAgent });
 }
 
@@ -121,8 +121,7 @@ export const DETECT_CHECKS = Object.freeze([
       : facts.signedIn ? ['ok', 'GitHub CLI is installed and signed in.', facts]
         : ['warn', 'GitHub CLI is installed but not signed in.', facts];
   } },
-  // Next to the egress sidecar the box's HTTPS_PROXY is the sidecar itself (http://egress:3128), never the corporate proxy:
-  // the Network step reads the sidecar's proxy from GET /api/proxy/status instead.
+  // Why: Beside the egress sidecar HTTPS_PROXY is the sidecar, and Setup would save it as the company proxy.
   { id: 'proxyEnv', label: 'Proxy in your environment', run: (p) => (sidecarConfigured(p.processEnv ? p.processEnv() : {}) ? {} : p.sourceEnv()), read: (env) => {
     const raw = env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy;
     const host = raw ? proxyHostOf(raw) : null;

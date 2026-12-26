@@ -56,6 +56,7 @@ export async function readPrStatusFor({ projectDir, head, prUrl = null, known = 
     }
     // A never-pushed branch holds its answer a day (only worth a git call when there is a store to hold it).
     const noRemote = !recorded && storeTracking() && !(await pushed());
+    // Why: Taken after the lookup, this would let an answer older than a PR write of Worca be stored as new.
     const startedAt = stamp();                    // a PR write by Worca after this makes the answer stale
     const got = await lookupPrForBranch({ projectDir, head, prUrl, withVerdict, includeClosed: true });
     // A failed lookup on a project no PR host here can read is "no PR", held like any answer.

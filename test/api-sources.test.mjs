@@ -17,9 +17,7 @@ import { seedPipeline } from './helpers/db-seed.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// Outer isolation that outlives the per-suite before/after (api-workflows
-// pattern): /api/run finishes ASYNC in-process, so a late store write must
-// land in temp, never in ~.
+// Why: before() moves WORCA_HOME only: without this line tests read the developer's real settings.json.
 useTempHome(after);
 
 let homeDir, prevHome, srv, base, pluginDir;
@@ -79,9 +77,7 @@ async function waitFor(fn, what, { timeoutMs = 15000, everyMs = 100 } = {}) {
   }
 }
 
-// /api/run fires orch.run() fire-and-forget; a mock run can still be writing
-// into <projectDir>/.git when the test's cleanup rm races it -> ENOTEMPTY.
-// Bounded retry, same pattern as workspaces-api.test.mjs#rmWithRetry.
+// Why: A mock run may still write into these folders: without the retries their removal flakes.
 async function rmWithRetry(dir, { attempts = 12, stepMs = 25 } = {}) {
   for (let i = 0; ; i++) {
     try {

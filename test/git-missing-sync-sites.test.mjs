@@ -83,6 +83,7 @@ test('sync call sites while git is missing: the graphify sentinel and a submodul
     { name: 'graphify: a repo that commits graphify-out/ still gets the ignore sentinel while git is missing (git never asked)', run: async () => {
       const g = templateRepo('p0-graph', { files: { 'graphify-out/graph.json': '{}\n' } });
       const sentinel = join(g, 'graphify-out', '.gitignore');
+      // Why: A folder that exists would start the machine's real graphify here.
       const noCwd = join(g, 'no-such-cwd');          // graphify itself never starts: its spawn fails on the missing cwd
       gitArrives();
       await runGraphifyUpdate({ dir: g, cwd: noCwd, timeoutMs: 5000 });

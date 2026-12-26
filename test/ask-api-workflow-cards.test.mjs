@@ -94,14 +94,7 @@ after(async () => {
   if (prevProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = prevProfile;
   delete process.env.WORCA_MOCK;
   process.chdir(origCwd);
-  // A stopped orchestrator still flushes artifacts for a few ticks, so a plain
-  // recursive rm races those writes and ENOTEMPTYs under full-suite load (seen
-  // once in ~2 `npm test` runs; never in isolation). Retry, and never let
-  // teardown hygiene fail the file.
-  // Windows cannot unlink an open file: with the sqlite handle still open the
-  // recursive rm retries at EVERY directory level (rimraf compounds maxRetries
-  // per level) and the worker never exits — the suite "hung" there. Close the
-  // handle first so the reap is a plain delete.
+  // Why: On Windows rm retries an open SQLite file at every folder level and never ends: close it first.
   closeDbForTests();
   const reap = (dir) => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => {});
   if (cwdSandbox) await reap(cwdSandbox);
@@ -219,8 +212,7 @@ test('save (new row): writes origin=auto with the node tunables baked in, flips 
   const runCard = (last.blocks || []).find((b) => b.kind === 'card' && !b.card.type);
   assert.ok(runCard && runCard.state === 'proposed', 'the mock event arm proposed a run');
   assert.equal(runCard.card.workflowId, body.block.workflowId, 'with the saved workflow');
-  // The first turn's D13 title job is fire-and-forget (turn.mjs _kickoffTitle, never awaited) and may land AFTER that turn's
-  // ask-done, so "unchanged since before" is a flake; what must hold is that the EVENT turn (firstTurn:false) never titles the thread from the event line.
+  // Why: The first turn's title may land after its ask-done: a check that it did not change would flake.
   assert.ok(!/worca event|workflow card/i.test(snap.thread.title || ''), `an event never titles the thread (got ${JSON.stringify(snap.thread.title)})`);
   w.ws.close();
 });

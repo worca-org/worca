@@ -112,6 +112,7 @@ test('canonicalProjectRoot: no repository above answers its fallback without a g
 async function quietRepo() {
   const repo = tmp(); git(repo, 'init', '-q');
   const globalConfig = join(tmp(), 'gitconfig'); writeFileSync(globalConfig, '');
+  // Why: A config file written in the listing's own millisecond is listed again: without this wait it flakes.
   await new Promise((r) => setTimeout(r, 5));
   return { repo, env: { ...process.env, GIT_CONFIG_GLOBAL: globalConfig } };
 }

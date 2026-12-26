@@ -1,20 +1,4 @@
-// src/core/plugin-shim.mjs
-// Ephemeral child-process shim for task-source connector operations (spec §7.2).
-// One spawn per op: the child (plugin-shim-child.mjs) imports the connector
-// through <plugin>/current/, runs ONE op, writes ONE JSON frame to stdout, exits.
-//   stdin  : { apiVersion, module, op, config, state, args }
-//   stdout : { ok:true, result, stateDelta, logs }
-//          | { ok:false, error:{ kind, message }, logs }
-// Config+secrets+state travel via STDIN — never argv (visible in `ps`), never env
-// (inherited by grandchildren). The child env is scrubbed to {PATH, HOME}, the
-// proxy variables (never a proxy URL with credentials) and the CA bundle paths, so
-// plugin Y's secrets and the host environment are not handed to plugin X. That is
-// all the env does: on a single-user install the child runs as worca, and its code
-// can still open every plugins/*/data/secrets.json from disk. Only a container
-// with a plugin user (pluginChildSpawn) puts a uid boundary there. stateDelta
-// is applied HOST-side via writePluginState (the child has no WORCA_HOME and
-// never touches the store). WORCA_MOCK=1 short-circuits the spawn with canned
-// per-op responses so smoke/tests run offline with zero plugins installed.
+// Why: Secrets go over stdin: arguments show in ps, and every grandchild inherits the environment.
 
 import { redactAskText } from './ask/redact.mjs';
 import { crashLine, crashWords } from '../shared/error-text.mjs';
@@ -300,7 +284,7 @@ export async function callSource({ plugin, sourceId, op, args = {}, profile, tim
   // profiles). Absent -> DEFAULT_PROFILE, which is what every single-profile
   // source uses, so this parameter is invisible unless a plugin opts in.
   const prof = profile || DEFAULT_PROFILE;
-  // A vaulted secret in the config below is read synchronously: load the vault key first (only with a vault file).
+  // Why: Loads the vault key first: without it the config read below sees a vaulted secret as unset.
   await (await import('./settings.mjs')).primeSettingsVaultIfEnabled();
 
   if (mockMode()) {
@@ -385,7 +369,9 @@ export async function callSource({ plugin, sourceId, op, args = {}, profile, tim
       settle(rejectFrame, new PluginOpError('protocol',
         `plugin "${plugin}" op "${op}": non-JSON on stdout (stdout is protocol-reserved; use ctx.log); got: ${redactAskText(stdout).slice(0, 200)}`));
     });
+    // Why: A child that ends without reading its input raises EPIPE here, which would crash the server.
     child.stdin?.on('error', () => {});   // it ended without reading its input: 'close' or 'error' answers
+    // Why: Any user can read process arguments and child processes inherit the env, so secrets go only over stdin.
     child.stdin?.end(payload); // config/secrets/state via stdin only
   });
 

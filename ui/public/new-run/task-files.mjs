@@ -81,6 +81,7 @@ export function createTaskFiles({ host: el, deps, form }) {
             if (e.file.name === f.name && !(await canReadFile(e.file))) { target = e; break; }
           }
         }
+        // Why: A file removed during the wait above shifts the list: an older index would overwrite another file.
         const at = target ? extrasFiles.indexOf(target) : -1;   // found again: it may have been removed meanwhile
         const othersBytes = extrasFiles.reduce((n, e, i) => (i === at ? n : n + e.file.size), 0);
         if (othersBytes + f.size > EXTRAS_MAX_BYTES) { refused.push(f.name); continue; }
@@ -92,6 +93,7 @@ export function createTaskFiles({ host: el, deps, form }) {
     } finally {
       // Painted after a failure too: the files taken before it are in the list a Start sends.
       if (refused.length) extrasRefusal = `Not added: ${refused.join(', ')}. Extra files are limited to ${EXTRAS_MAX_BYTES / (1024 * 1024)} MB in total.`;
+      // Why: If this throws, every later pick and every Start fails until the page is loaded again.
       try { renderExtrasPills(); } catch { /* a failed paint must not stall the picks queued behind this one */ }
       extrasQueued -= 1;
     }
@@ -134,6 +136,7 @@ export function createTaskFiles({ host: el, deps, form }) {
     });
     el.extras.addEventListener('change', () => {
       const picked = el.extras.files ? [...el.extras.files] : [];
+      // Why: Browsers fire no change event for the same file again, so an edited file could not be re-attached.
       el.extras.value = ''; // so picking the same file again still fires `change`
       extrasQueued += 1;
       extrasAdding = extrasQueued > 1 ? extrasAdding.then(() => addPickedExtras(picked)) : addPickedExtras(picked);

@@ -64,7 +64,7 @@ function execSafe(cmd, args, { timeout = 4000 } = {}) {
     child.stdout?.on('data', (d) => {
       out += d.toString();
     });
-    // Drain stderr so the child can't block on a full pipe.
+    // Why: An unread stderr pipe fills up: the child then blocks until the timeout and its answer is lost.
     child.stderr?.on('data', () => {});
     child.on('error', () => done(null));
     child.on('close', (code) => done(code === 0 ? out.trim() : null));
@@ -355,7 +355,7 @@ export function runGraphifyUpdate({ dir, cwd, timeoutMs = 120000, signal, probe 
       kill();
       done({ ok: false, code: -1, timedOut: true, stderr: 'graphify update timed out' });
     }, timeoutMs);
-    // signal: the caller stops the build (a run's teardown); resolves once the process has exited.
+    // Why: Resolve on 'close', not on the abort: the caller then deletes the folder graphify still writes in.
     const onAbort = () => kill();
     if (signal?.aborted) kill(); else signal?.addEventListener('abort', onAbort, { once: true });
     child.stdout?.on('data', () => {});
@@ -495,7 +495,7 @@ export async function probeClaudeCapabilities(bin = 'claude') {
   return { mcpConfig: !!help && help.includes('--mcp-config'), pluginDir: !!help && help.includes('--plugin-dir'), version,
     forwardSubagentText: !!help && help.includes('--forward-subagent-text'),
     agentsFile: !!version && cmpVersions(version, '2.1.281') >= 0,
-    // By version: the flag is hidden from --help, and an older CLI refuses it (the spawn would fail).
+    // Why: claude --help does not list this flag and an older one refuses it, so only the version can tell.
     thinkingDisplay: !!version && cmpVersions(version, CLAUDE_THINKING_DISPLAY_MIN) >= 0,
     // Same again for the file variant of a sub-agent system prompt: hidden from --help, refused when too old.
     subagentPromptFile: !!version && cmpVersions(version, CLAUDE_SUBAGENT_PROMPT_FILE_MIN) >= 0 };

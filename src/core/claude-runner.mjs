@@ -145,11 +145,7 @@ export function mockEnabled(opts) {
  * @returns {Promise<{text:string, exitCode:number}>}
  */
 export async function runClaude(o = {}) {
-  // NOTE: this destructure + the engine.run call below are the GATE, not a
-  // pass-through. Every field must be named in BOTH places or it is silently
-  // dropped before runClaudeProcess sees it — a field added only to buildClaudeArgs would
-  // never reach argv while a builder-only test still passed
-  // (test/spawn-args.test.mjs asserts the forwarding end to end).
+  // Why: An option not named both here and in the engine.run call below is dropped without an error.
   const {
     cwd = process.cwd(),
     systemPrompt = '',

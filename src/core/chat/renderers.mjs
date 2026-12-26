@@ -21,8 +21,7 @@ import { proseHead, redactAskText, redactProse } from '../ask/redact.mjs';
 
 const md = (value) => ({ kind: 'markdown', value });
 
-/** Text a tool or an engine wrote (an error, a cause) as a chat app may see it: it can quote a credential, so it is
- *  redacted, and before the cut, which could leave half of one. */
+// Why: Redact before the cut: half a credential matches no pattern and would go to the chat.
 const outside = (value, max = Infinity) => cut(redactAskText(value), max);
 /** A name, a question or an answer to pick, the same way, with its ordinary words whole. */
 const said = (value, max = Infinity) => cut(redactProse(value), max);

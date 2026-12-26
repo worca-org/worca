@@ -179,6 +179,7 @@ async function writableScopeDir(root, scope) {
   await mkdir(dir, { recursive: true });
   const [realRoot, realDir] = await Promise.all([realpath(root), realpath(dir)]);
   const rel = relative(realRoot, realDir);
+  // Why: On Windows relative() between two drives is absolute, so isAbsolute(rel) also means outside.
   if (rel === '' || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
     throw new MemoryError('EESCAPE', `memory: ${dir} resolves to ${realDir}, outside the memory store; refusing to write`);
   }
@@ -381,6 +382,7 @@ export async function writeMemory(root, scope, name, text, { source, now, caps, 
   if (before === null && caps?.maxFilesPerScope && existing >= caps.maxFilesPerScope) {
     throw new MemoryError('EFULL', `memory: scope is full (${caps.maxFilesPerScope} files)`);
   }
+  // Why: Before the snapshot too: each refused write would else push the oldest undo copy out.
   await assertUnchanged(target, name, expectHash);   // before the snapshot too: a refused write leaves none
   if (typeof snapshot === 'function') await snapshot();
   else if (snapshot !== false) await snapshotScope(root, scope, { source, now: when });

@@ -49,9 +49,11 @@ async function startCloneJob(req) {
       applyCreationSourceBranch(project.path, req.chatSourceBranch, req.chatSourceBranchFixed);   // checked by the route, before the job started
       Object.assign(job, { state: 'done', project });
       ctx.emitChanged('projects-changed', 'created');
+      // Why: Nobody awaits these two discoveries: one that rejects without its catch ends the whole server.
       discoverProject(project.path, { force: true })
         .then(() => ctx.emitChanged('team-metrics-changed', 'discovered'))
         .catch(() => { /* offline or not a git repo: discovery retries hourly */ });
+      // Why: Nothing awaits this: without the catch, a discovery that fails would end the server.
       discoverPolicy(project.path, { force: true }).catch(() => { /* offline: the background discovery retries */ });
       void evaluateAddedProject(project.path);
       detectTeamMemorySoon(project.path);

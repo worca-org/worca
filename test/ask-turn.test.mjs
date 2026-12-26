@@ -70,6 +70,7 @@ function makeTurn({ thread, user, asst }, over = {}, deps = {}) {
       onFrame: (f) => frames.push(f),
       onOutOfTurn: (f) => outOfTurn.push(f),
       generateTitle: async () => '',
+      // Why: Without these stubs a plain node --test run asks the developer's real claude CLI for its sign-in.
       failedBecauseSignedOut: async () => false,   // never ask the real CLI
       claudeAuthState: async () => 'unknown',      // nor for the sign-in it hands the MCP child
       ...deps,
@@ -2045,6 +2046,7 @@ test('1.4: the turn claims its thread folder first; a refused claim never spawns
     claimThreadDir: (id) => order.push(`claim:${id}`),
     runClaudeImpl: async () => { order.push('spawn'); throw Object.assign(new Error('claude exited with code 1: boom'), { errorClass: 'api' }); },
   }).turn.run();
+  // Why: This does not see a claim moved below the skill mount, which writes into the thread's folder.
   assert.deepEqual(order.slice(0, 2), [`claim:${s.thread.id}`, 'spawn']);
   const s2 = seed();
   let spawned = false;

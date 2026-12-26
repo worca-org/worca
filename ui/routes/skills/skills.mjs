@@ -130,6 +130,7 @@ app.get('/api/skills/:id/skill-md', async (req, res) => {
     const root = await fsp.realpath(entry.dir);
     const real = await fsp.realpath(path.join(entry.dir, 'SKILL.md'));
     if (!real.startsWith(root + path.sep)) return res.status(404).json({ error: 'SKILL.md not found' });
+    // Why: A link swapped in after the realpath would show an outside file; a FIFO would hang the open.
     fh = await fsp.open(real, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0) | (fs.constants.O_NOFOLLOW ?? 0));
     const st = await fh.stat();
     if (!st.isFile()) return res.status(404).json({ error: 'SKILL.md not found' });

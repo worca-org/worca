@@ -49,6 +49,7 @@ export const BUTTON_SPEC = Object.freeze({
  * [{ sig, rule, got, text }]. `env` (tests only) supplies { style(el), rect(el), coarse }; in the page it is null and
  * the real getComputedStyle / getBoundingClientRect are used.
  */
+// Why: The page runs each audit from its source text: a name from this module's scope fails there.
 export function auditButtons(root, spec, env) {
   const win = root.ownerDocument.defaultView;
   const style = (env && env.style) || ((el) => win.getComputedStyle(el));

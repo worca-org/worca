@@ -19,7 +19,7 @@ before(async () => {
   real = templateRepo('wftrestart', { branch: 'main', user: true, files: { 'README.md': '# r\n' } });
 });
 after(async () => {
-  // Close the store first: on Windows an open SQLite file makes rm retry for minutes.
+  // Why: On Windows rm retries an open SQLite file for minutes, so the database is closed first.
   const { _resetForTests } = await import('../src/core/db.mjs');
   _resetForTests();
   if (prevHome === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prevHome;

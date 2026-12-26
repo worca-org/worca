@@ -34,6 +34,7 @@ const PROMPTS = Object.freeze({
   plugin: 'Select the plugin folder',
   repos: 'Select repositories or a folder of repositories',
 });
+// Why: A closed set: the title goes into a script command line, where a caller's text could run as code.
 const promptFor = (purpose) => PROMPTS[purpose] || PROMPTS.project;
 // A dialog waits on a human; give it a long leash, then kill the process so a
 // forgotten dialog cannot pin server resources forever.
@@ -173,6 +174,7 @@ const MAC_REPOS_JXA = [
   'panel.setCanCreateDirectories(false);',
   "panel.setAllowedFileTypes($(['code-workspace']));",
   "panel.setMessage($('Select repositories, folders of repositories or a .code-workspace file'));",
+  // Why: osascript hands NSInteger constants over as strings: with `===` every pick would read as a cancel.
   "panel.runModal == $.NSModalResponseOK ? ObjC.unwrap(panel.URLs).map((u) => u.path.js).join('\\n') : '';",
 ].join('\n');
 
@@ -196,6 +198,7 @@ async function pickWindows(run, prompt) {
     '$o = New-Object System.Windows.Forms.Form; $o.TopMost = $true; $o.ShowInTaskbar = $false; ' +
     "$o.FormBorderStyle = 'None'; $o.Opacity = 0; $o.StartPosition = 'CenterScreen'; " +
     '$o.Size = New-Object System.Drawing.Size(1, 1); $o.Show(); ' +
+    // Why: Windows opens a dialog without an owner behind the browser; the owner must be shown, not only TopMost.
     '$d = New-Object System.Windows.Forms.FolderBrowserDialog; ' +
     `$d.Description = '${prompt}'; $d.ShowNewFolderButton = $true; ` +
     "if ($d.ShowDialog($o) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.WriteLine($d.SelectedPath) }";

@@ -67,7 +67,7 @@ export function createChecker(deps = {}) {
       r = await d.modelCall({ model: round.model, system: copySystemPrompt(tag, { still: !!still }),
         prompt: copyPrompt({ criterion: criterion.text, result: text, ways: plants.map((p) => p.how), tag, still }) }, { timeoutMs: COPY_TIMEOUT_MS });
     } catch (e) { if (Number(e && e.costUsd) > 0 || (e && e.costKind === 'unknown')) book(Number(e.costUsd) || 0, e.costKind || 'billed'); }
-    // Outside the try (final review M1): a booking that fails after a paid call surfaces and fails the round, never goes unnoticed.
+    // Why: A failed booking must end the round: caught above, paid calls would go on unrecorded.
     if (r && (r.costUsd > 0 || r.costKind === 'unknown')) book(r.costUsd, r.costKind);   // P4-Q17: an unknown cost books a $0 row
     const copy = r ? parseCopyReply(r.text, tag) : null;
     return { copy, why: r ? copyProblem(text, copy, plants, { proof }) : 'failed' };
@@ -163,6 +163,7 @@ export function createChecker(deps = {}) {
       const b = d.budgetStatus();
       if (b && b.blocked) throw store.testError(LIMIT_TEXT, 'NOT_READY');
     }
+    // Why: A second start can get here while the good result is read: two paid rounds would run.
     if (making.has(key)) throw store.testError('Worca is already checking this criterion.', 'BUSY');   // goodResultOf awaited
     // Fix round 2 (N2): a delete during that await found no 'making' row: no round, no call, no row for a gone example. Synchronous
     // from here to createRound, so a later delete sees the round and is refused (store.deleteExample).
@@ -176,6 +177,7 @@ export function createChecker(deps = {}) {
     const job = make(round, ex, criterion, good)
       .catch((e) => {   // the error is logged, never shown: the page says board 58's sentence
         console.warn(`[workflow-tests] check-the-checker round ${round.id} failed: ${firstLine(e)}`);
+        // Why: Nobody awaits this job: a throw here is an unhandled rejection and ends the server.
         try { cs.updateRound(round.id, { status: 'failed', detail: ROUND_NOT_FINISHED_TEXT }); } catch { /* the round stays making until the next boot */ }
       })
       .finally(() => {

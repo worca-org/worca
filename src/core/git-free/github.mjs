@@ -150,8 +150,7 @@ export function createGithubClient({ owner, repo, role = 'read', fetchImpl, time
       const e = await httpError(res, slug, !tok);
       if (e.code === 'GITHUB_RATE_LIMITED') {
         limited.set(cred, e.resetAtMs);
-        // Every reader of github.com's API with worca's token (gh too) waits it out. An anonymous limit is the address's
-        // own bucket, and a fetch that is not the network's says nothing about GitHub.
+        // Why: An anonymous limit is the address's own: noting it would hold every other reader that has a token.
         if (tok && !(fetchImpl ?? fetchOverride)) noteLimited({ host: 'github.com', resource: 'core' }, { resetAt: e.resetAtMs });
       }
       return { status: res.status, error: e };
@@ -203,7 +202,7 @@ export function createGithubClient({ owner, repo, role = 'read', fetchImpl, time
   return { owner, repo, slug, json, text, contents, archive, anonymous };
 }
 
-// A resolved sha names folders (snapshots, versions/<sha7>, `<dir>@sha`): an answer that is not one is refused.
+// Why: This commit id becomes a folder name, so any other answer could name a folder somewhere else.
 const COMMIT_RE = /^[0-9a-f]{40}$/;
 const noCommit = () => new GithubError('GITHUB_HTTP', 'GitHub answered no commit');
 

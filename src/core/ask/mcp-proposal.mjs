@@ -155,7 +155,7 @@ function storedRef(where, v, ctx, at) {
   return ref;
 }
 
-/** An empty secret field for env / header `key`; an edit reuses the stored secret field of the same label. */
+// Why: A new key here can drop the secret that every set already stores for this field.
 function secretField(key, prefix, ctx) {
   const kept = (ctx.stored?.fields || []).find((f) => f.secret && f.label === key && !ctx.fields.some((x) => x.key === f.key));
   const f = kept || { key: fieldKeyFor(key, ctx.fields.map((x) => x.key)), label: key, secret: true, required: true };

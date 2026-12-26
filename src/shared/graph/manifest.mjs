@@ -98,8 +98,7 @@ export function buildGraphManifest(tpl, agentsByKey, opts = {}) {
       // An uploaded image icon, copied in like the SVG one so History needs no registry; absent otherwise (cells stay byte-equal).
       if (isIconImageUrl(meta?.iconImage)) cell.iconImage = meta.iconImage;
       cell.model = over.model ?? cfg.model ?? '';
-      // The resolver names an agent node's effort on purpose (undefined = none: an effort only travels with the model
-      // that named it, workflows.mjs), so the template's own effort is a fallback only when no resolution was handed in.
+      // Why: An undefined effort means none: the template's would go to a model it was not chosen for on resume.
       cell.effort = Object.hasOwn(over, 'effort') ? (over.effort ?? '') : (cfg.effort ?? '');
       // The step's harness, only off the run's default harness (absent = the default), so a one-harness run's cells
       // stay byte-equal. The template's own pin counts only beside its model. A role entry keeps its own (cell.roles).

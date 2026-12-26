@@ -276,8 +276,7 @@ test('a preset saved from a run equals one saved in New run from the same picks;
   for (const k of ['prompt', 'title', 'featureBranch', 'allowUnguardedEngine']) assert.equal(k in setup, false, k);
   assert.ok(Object.keys(setup.overlay.nodes).length >= 4, 'full picks at start');
 
-  // Each body is read once, with no clone: on Node 22.19.0 (undici 6.21.2) a drained clone() that is garbage-collected
-  // cancels the original's body, so reading fromRun after the next request failed with "Body is unusable" on CI.
+  // Why: On Node 22 a garbage-collected clone() can cancel this body: read each body once, as text.
   const fromRun = await post(`/api/pipelines/${pid}/preset`, { name: 'From run', scope: { kind: 'project' } });
   const fromRunText = await fromRun.text();
   assert.equal(fromRun.status, 201, fromRunText);

@@ -19,7 +19,7 @@ import { dotenvValue, isLoopbackProxy, boxProxyEnv, gitConfigValue, composeValue
 import { splitInline } from './args.mjs';
 import { readHidden } from './proxy.mjs';
 
-/** The overlays after compose.yml, in order. compose.ca.yml (with a CA) goes after `hardened`, compose.proxy.yml last. */
+// Why: Compose: the last file wins, so `proxy` before `egress` would start a sidecar without the login.
 export const HARDENED_OVERLAYS = Object.freeze(['broker', 'isolation', 'egress', 'hardened', 'proxy']);
 export const HARDENED_PROJECT = 'worca-hardened';
 export const PLAIN_PROJECT = 'worca';
@@ -358,7 +358,7 @@ export function detectProxy({ env = process.env, settings, login } = {}) {
 // ── Posture ────────────────────────────────────────────────────────────────────────────────────────
 
 const envMap = (c) => Object.fromEntries((c?.Config?.Env || []).map((l) => { const i = l.indexOf('='); return [l.slice(0, i), l.slice(i + 1)]; }));
-/** The value of whichever regex matches last in `text` (the newest start-up line wins), or null. */
+// Why: The logs hold earlier starts too: an old line must not report a protection that is off now.
 const lastMatch = (text, pairs) => {
   let best = null; let at = -1;
   for (const [re, v] of pairs) {

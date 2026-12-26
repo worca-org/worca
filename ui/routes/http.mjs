@@ -70,6 +70,7 @@ export function parseRunScope(query) {
   const workspaceId = typeof query.workspaceId === 'string' ? query.workspaceId.trim() : '';
   const projectKey = typeof query.projectKey === 'string' ? query.projectKey.trim() : '';
   const projectDir = normalizeProjectPath(query.projectDir);
+  // Why: The store joins an id or key to its path as it is, so a malformed one could leave the store folder.
   if ((workspaceId && !WORKSPACE_KEY_RE.test(workspaceId)) || (projectKey && !PROJECT_KEY_RE.test(projectKey))) {
     return { ok: false, status: 404, error: 'pipeline not found' };
   }

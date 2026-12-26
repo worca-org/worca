@@ -42,8 +42,7 @@ export function createAgentWizard({ host: el, deps }) {
   }
 
   async function enterAgentWizard({ draft = null } = {}) {
-    // A re-entry of the same hash with no new draft must not wipe a chat draft sitting at the review step
-    // (a draft leaves genId empty, so the old guard alone would reset it to step 1).
+    // Why: Entering the same address again would wipe a chat's draft, and the edits made to it, off the review step.
     const keepDraft = !draft && (wizard.opening || (wizard.draft && wizard.step === 3));
     // A chat's draft takes the place of a generation still running, which would land its own draft over the edits made here.
     if (draft) { leaveAgentWizard(); wizard.opening = true; }   // until its fields are filled in, below
@@ -55,8 +54,7 @@ export function createAgentWizard({ host: el, deps }) {
     buildChipChecks(el.agwBefore, keys, []);
     buildChipChecks(el.agwAfter, keys, []);
     if (draft && draft.meta) {
-      // A composer-chat draft: straight to the review step, exactly as an agentgen-done draft lands.
-      // Step 1's fields are filled too, so Regenerate posts the draft's name and purpose, not empty ones.
+      // Why: Without these fields Regenerate posts an empty name and purpose for a chat's draft.
       if (el.agwName) el.agwName.value = draft.meta.displayName || draft.meta.key || '';
       if (el.agwPurpose) el.agwPurpose.value = draft.meta.description || '';
       wizard.draft = draft;
@@ -203,6 +201,7 @@ export function createAgentWizard({ host: el, deps }) {
       if (el.agwMsg) { el.agwMsg.textContent = ICON_STAGED_MSG; el.agwMsg.className = 'form-msg err'; }
       return;
     }
+    // Why: The store cannot see two forms under one id: without this stop the second one is lost without a word.
     if (problems.length) {   // two rows with one form id never reach the store
       if (el.agwMsg) { el.agwMsg.textContent = problems.join(' · '); el.agwMsg.className = 'form-msg err'; }
       return;

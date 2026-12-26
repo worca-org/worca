@@ -1,18 +1,5 @@
 #!/usr/bin/env node
-// tools/smoke-plugin.mjs
-// Offline plugin-system SMOKE (spec §12). Proves, with $0 spend and no network:
-//   link the mock-source fixture plugin -> registry serves its agent (origin
-//   plugin:mock-source) -> listTaskSources/resolveTaskInput serve the mock
-//   source under WORCA_MOCK canned frames -> a full mock pipeline runs FROM
-//   that source -> the pipelines row carries source_type/source_ref -> the
-//   post-done write-back invoked reportResult (observable: the lastReport key
-//   in ~/.worca-cc/plugins/mock-source/data/state.json via readPluginState).
-//
-// ISOLATION (mirrors tools/smoke-workspace.mjs): a THROWAWAY mkdtemp
-// WORCA_HOME — set BEFORE any core call, superseding the npm script's
-// .worca-cc-smoke default so repeated runs never accrete a linked plugin into
-// the home `npm run smoke` uses for its zero-plugin feature-off bar — plus a
-// throwaway git repo as the target project. Both reaped in a finally block.
+// Usage: npm run smoke:plugin
 
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -20,6 +7,7 @@ import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { applyIsolatedHome } from '../src/core/isolated-home.mjs';
+// Why: Until this probe has run, the process takes git for missing and every run pauses.
 await (await import('../src/core/git-available.mjs')).gitState();   // P0: a process that never probes reads git as missing
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -46,6 +34,7 @@ async function freshRepo() {
 async function main() {
   process.env.WORCA_MOCK = process.env.WORCA_MOCK || '1'; // offline everywhere
   const home = await mkdtemp(join(tmpdir(), 'worca-cc-smoke-plugin-home-'));
+  // Why: Started without npm, the smoke would else link its plugin into your own Worca home.
   applyIsolatedHome(home); // BEFORE any core import runs a query — worcaHome()/getDb() resolve lazily
 
   const scratch = [home];

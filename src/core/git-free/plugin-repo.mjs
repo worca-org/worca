@@ -62,7 +62,7 @@ function recordRev(root, rev, sha) {
 function prune(root, keep) {
   let list;
   try { list = readdirSync(root, { withFileTypes: true }); } catch { return; }
-  // A folder an overlapping prune removed since the listing is skipped (ENOENT).
+  // Why: Another process can remove a folder after this listing: its failed stat must not fail the read.
   const shas = list.filter((e) => e.isDirectory() && SHA_RE.test(e.name))
     .map((e) => { try { return { name: e.name, t: statSync(join(root, e.name)).mtimeMs }; } catch { return null; } }).filter(Boolean)
     .sort((a, b) => b.t - a.t || (a.name === keep ? -1 : 1));
@@ -97,8 +97,7 @@ export async function pluginSnapshot(repoUrl, rev) {
   }
   const dest = join(root, sha);
   if (existsSync(dest) && existsSync(metaFile(root, sha))) return dest;
-  // A folder without its meta file is a removal cut short (prune removes the meta first): never reused — the rename
-  // below would take it for a concurrent build's folder.
+  // Why: A folder left by a half done removal would be taken for a whole snapshot by the rename below.
   rmSync(dest, { recursive: true, force: true });
   const tree = await c.json('GET', `/git/trees/${sha}?recursive=1`);
   if (tree.truncated) throw new GithubError('GITHUB_HTTP', 'the repository is too large to read without git');
@@ -162,6 +161,7 @@ export async function inventoryHttps(repoUrl, sha, subdir) {
     // A folder with no manifest at that commit is not in the snapshot (it holds plugin folders only): nothing to list.
     const src = nativeJoin(snap, subdir);
     if (existsSync(src)) cpSync(src, tmp, { recursive: true, verbatimSymlinks: true });
+    // Why: The snapshot keeps links that leave the plugin's folder but stay in the repository: drop them here.
     for (const rel of findEscapingSymlinks(tmp)) rmSync(join(tmp, rel), { force: true });
     const inv = buildInstallInventory(tmp);
     if (Array.isArray(inv.setupCommands)) {
@@ -239,10 +239,7 @@ function treeEntries(dir) {
   return out;
 }
 
-// The update review's jsdiff budget for all its files together: each file gets what is left of it (at most
-// PATCH_DIFF_TIMEOUT_MS), diffed in a worker thread (diff-worker.mjs) while the loop yields before each file, so N large
-// files never block the server and diff for at most this long. A file past it is one whole-file hunk, as a file past
-// jsdiff's own budget is.
+// Why: Diffs of large files would block the whole server here: a worker makes them, with one time budget.
 const REVIEW_DIFF_BUDGET_MS = 2_000;
 let reviewBudgetMs = REVIEW_DIFF_BUDGET_MS;
 const nextTurn = () => new Promise((r) => setImmediate(r));
@@ -401,9 +398,7 @@ export async function fetchCandidateHttps(name, { fullDiff = false } = {}) {
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
-// git's C quoting of a shown path (core.quotepath on, git's default; worca's git calls keep it): a name holding a
-// control character, DEL, `"`, `\` or a byte past ASCII prints as "…" with \a \b \t \n \v \f \r \" \\ or \ooo (octal),
-// so a newline cannot forge a row and no escape sequence reaches a terminal. Only the display: matching uses the raw name.
+// Why: Unquoted, a line break in a file name could forge a row of the review, or an escape reach a terminal.
 const C_ESCAPES = new Map([[0x07, 'a'], [0x08, 'b'], [0x09, 't'], [0x0a, 'n'], [0x0b, 'v'], [0x0c, 'f'], [0x0d, 'r'], [0x22, '"'], [0x5c, '\\']]);
 function quotePath(name) {
   const bytes = Buffer.from(name);

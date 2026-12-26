@@ -170,7 +170,7 @@ app.delete('/api/ask/threads', async (req, res) => {
     }
   }
   res.json({ ok: true, removed, failed });
-  // Shared: name the deleted threads, so other people's tabs keep theirs open.
+  // Why: Without the ids every other person's tab would also drop the chat it shows.
   ctx.broadcast({ type: 'ask-history-cleared', ...(viewer ? { threadIds: deleted } : {}) });
 });
 
@@ -245,7 +245,7 @@ app.get('/api/ask/threads/:id/overview', async (req, res) => {
     listRunLinks: askListRunLinks, isPrFix: ctx.askLinkIsPrFix, findPipelineRowById, scheduleRunIds, readPrState,
     listMessages: askListMessages, listAttachments: askListAttachments, outDir: askOutDir, followedRunOf: ctx.followedRunOf,
     sourcePathOf: askAttachmentSourcePath, prFixOf, roundsOf,
-    // Artifacts › designs: only the designs this viewer may see (listDesigns' rule: unowned, or theirs).
+    // Why: A chat's text can name another person's design: this viewer gets only designs they may see.
     designIdsOfThread: (tid) => designIdsForThread(tid),
     originDesignIds: (tid) => listDesignsByOrigin(tid).map((d) => d.id),
     getDesign: (did) => { const d = getDesign(did); const who = ctx.askViewer(req); return d && (!who || !d.createdBy || d.createdBy === who) ? d : null; },
@@ -376,7 +376,7 @@ app.get('/api/ask/threads/:id/attachments/:attId', async (req, res) => {
   const att = askGetAttachment(id, attId);
   const file = att ? askAttachmentPath(id, attId) : null;
   if (!file) return res.status(404).json({ error: 'attachment not found' });
-  // The chat's folder is the agent's to write in: the body itself, never a file behind a link swapped in for it.
+  // Why: An agent may swap the file for a link after the check above: a plain open would hand out what it points to.
   const openBody = () => openArtifactUnder(askRoot(), path.relative(askRoot(), file));
   // Text bodies serve as utf-8 text/plain (pre-#398, byte-for-byte: the body
   // was UTF-8-validated at upload and stored verbatim) whatever their mime —

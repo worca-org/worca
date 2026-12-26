@@ -264,7 +264,7 @@ async function writeCheckoutManifest(row, kept, policy) {
   const entries = kept.map((k) => ({ projectKey: k.m.projectKey, projectName: k.m.projectName, projectDir: k.m.projectDir, worktreeDir: k.target }));
   const retainMembers = kept.map((k) => ({ projectKey: k.m.projectKey, worktreeDir: k.target, branch: k.feature, policy, at: now }));
   const merge = (a = [], b) => [...a.filter((x) => !b.some((y) => y.projectKey === x.projectKey)), ...b];
-  // updateRunManifest is a SHALLOW merge: `retain` is always written whole.
+  // Why: updateRunManifest replaces `retain` whole: a checkout left out here can be deleted with its edits.
   if (!cur) {
     await writeRunManifest(runRoot, { pipelineId: row.id, runRootMode: 'detached', isWorkspace: row.target === 'workspace',
       members: entries, retain: { reason: RETAIN_REASONS.CHECKOUT, at: now, members: retainMembers } });
@@ -297,8 +297,8 @@ export async function patchDirFor(id) {
 /** The patches in a run's folder that may be the only copy of what they hold: of a checkout or of kept work that was discarded,
  *  and of what a sandbox run could not give back. */
 const SAVED_PATCH_RE = /^(checkout-discard-.+|retained-work.*|e2b-unapplied-.+)\.patch$/;
-/** Copies them out of `runDir`, the run's folder in the store, before something removes that folder. Not the patch of kept
- *  work that is on the branch since. Throws when one cannot be copied. @returns {Promise<string|null>} where they are, or null when there is none */
+// Why: A patch that cannot be copied must throw: the caller deletes the run
+// folder next, maybe with the only copy of that work.
 export async function keepSavedPatches(row, runDir) {
   const store = join(worcaHome(), 'store');
   const from = runDir ? await openFolder(store, relative(store, runDir).split(sep)) : null;
@@ -338,6 +338,7 @@ export function discardCheckout({ id, members = null, force = false, stopService
       const where = unsaved.includes(rec.worktreeDir) ? '' : ` in ${rec.worktreeDir}`;
       return { refused: cerr(`Could not save uncommitted changes${where} (${unsaved}). Discard anyway to lose them.${savedText()}`, 'SNAPSHOT_FAILED') };
     };
+    // Why: Stop first: what a service writes after its checkout was saved is lost with the folder.
     for (const rec of recs) await stopServices(rec.projectKey, row.id);     // FIRST (acceptance); the cap evicts other runs
     // Of several, none goes unless the changes of each can be saved. This only finds that out: an edit can come in while the
     // others are looked at, so each is saved again right before it goes.
@@ -372,7 +373,8 @@ export function discardCheckout({ id, members = null, force = false, stopService
       // undefined: nobody can tell for now which other checkouts it names, so all of it stays for the next sweep
       const cur = existsSync(runRoot) ? await readRunManifest(runRoot, { strict: true }).catch(() => undefined) : undefined;
       if (cur !== undefined) {
-        // P5: a pending Folder member of a mixed workspace keeps the root by its copyDir (it has no worktreeDir)
+        // Why: A Folder project counts by its copyDir, it has no worktreeDir: miss it
+        // and the run folder goes with work nobody applied.
         const left = liveRetainMembers({ members: (cur?.retain?.members || []).filter((x) => !removed.includes(x.projectKey)) });
         // Its copy keeps the root on the row's word too: an end that never tore the run down wrote no retain for it.
         const copies = folderApplyRetainFor(findPipelineRowById(row.id));
@@ -468,7 +470,7 @@ export async function fastForwardSource({ projectDir, base, to, message = null, 
     return { ...r, holder: id, error: `${base} is checked out in the local copy of run ${id}, which has a running action or an open terminal` };
   }
   return withRunLock(id, async () => {
-    // A Discard that took the lock first removed the checkout: the branch is free, so the plain fast-forward runs.
+    // Why: A Discard that held the lock first took the folder away: without this second look the merge back fails.
     if (ownedCheckoutsAt({ projectDir, branch: base, holder }).length !== 1) return fastForwardTo(projectDir, { base, to, message });
     const inCopy = await fastForwardTo(holder, { base, to, message });
     return { ...inCopy, holder: id, ...(inCopy.ok || (Array.isArray(inCopy.paths) && inCopy.paths.length) ? {} : { paths: [holder] }) };
@@ -489,12 +491,7 @@ export async function freeBranchCheckout({ projectDir, branch, busy = new Set(),
   return { released: true, runId: row.id, projectKey: rec.projectKey };
 }
 
-/**
- * Archive's one-click path: a checkout with nothing uncommitted is released first (services stopped, folder
- * removed, a linked folder only unlinked), so Archive never asks the person to Discard by hand. A checkout with
- * uncommitted edits is left as it was and refused (RETAINED_WORKTREE): Archive never takes work of the person's.
- * No checkout: a no-op. Call it OUTSIDE withRunLock (not re-entrant).
- */
+// Why: Never call this inside withRunLock: discardCheckout waits for the same lock, for ever.
 export async function releaseCheckoutForArchive({ id, stopServices = async () => {}, by = null }) {
   const row = findPipelineRowById(id);
   // A live, test or archived row is left to archivePipeline's own refusal; nothing is touched first.
@@ -506,7 +503,8 @@ export async function releaseCheckoutForArchive({ id, stopServices = async () =>
   if (untold.has(dirty)) throw cerr(`cannot archive: ${cannotTellText(`the checkout at ${dirty}`)}; look there, then discard the checkout first`, 'RETAINED_WORKTREE');
   if (dirty) throw cerr(`cannot archive: the checkout at ${dirty} has uncommitted changes; commit or discard them first`, 'RETAINED_WORKTREE');
   const out = await discardCheckout({ id, force: false, stopServices, by });
-  // An edit landed between the check and the discard.
+  // Why: An edit can land between the check and the discard: without this
+  // stop Archive goes on over work the person just made.
   if (out.patches.length) throw cerr(`cannot archive: uncommitted changes were found and saved as ${out.patches.join(', ')}; archive again to go on`, 'RETAINED_WORKTREE');
   return { released: [...out.removed, ...out.unlinked] };
 }

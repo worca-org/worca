@@ -1,12 +1,5 @@
 #!/usr/bin/env node
-// tools/verify-setup-guide-cdp.mjs — proves in Chrome that every step of the setup guide (ui/public/setup-assistant/) fits
-// its card, takes the keyboard and leads from Welcome to Finish, at 1440 and at 390 px.
-// The home is fresh and the server's detect probes and role test are fixed, so nothing depends on this machine. Each step is
-// checked at 1440x900, then resized in place to 390x844 and checked again. The shots (light at both widths, one dark set) are
-// for a person to look at: they go to SETUP_GUIDE_SHOTS (default: a new temp folder, printed) and stay.
-// Run: npm run verify:setup-guide [-- --root DIR] [--report-only]
-//   --root DIR     the tree whose server is used and whose ui/public is served (default: this repo)
-//   --report-only  print the failed checks but exit 0
+// Usage: npm run verify:setup-guide [-- --root DIR] [--report-only], shots in SETUP_GUIDE_SHOTS
 import { mkdtemp, writeFile, mkdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -37,7 +30,7 @@ const TITLES = {};
 const SHOTS = process.env.SETUP_GUIDE_SHOTS ? path.resolve(process.env.SETUP_GUIDE_SHOTS) : await mkdtemp(path.join(tmpdir(), 'worca-sg-shots-'));
 await mkdir(SHOTS, { recursive: true });
 const home = await proof.tempDir('worca-sg-home-');
-// /api/proxy/status and the model sources read these: none may leak in from the shell.
+// Why: From the shell these would bring the person's own keys, proxy and Claude folder into the proof.
 const UNSET = ['HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'NO_PROXY'].flatMap((k) => [k, k.toLowerCase()])
   .concat('CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'OPENAI_API_KEY', 'E2B_API_KEY');
 const { mod: { _testing }, base } = await startProofServer({ root: ROOT, home, env: {

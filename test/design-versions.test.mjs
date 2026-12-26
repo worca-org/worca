@@ -109,6 +109,7 @@ test('restore route: 409 while a build runs, 400 on a bad n or round, notice row
   delete mod._testing.ctx.designBuilds.live;
   const r = await call('POST', `/api/design/${d.id}/versions/1/restore`, { round: 2 });
   assert.deepEqual([r.status, r.body], [200, { ok: true, version: 3, restoredFrom: 1 }]);
+  // Why: The frame can land after the response: with the socket closed first, this test turns flaky.
   await waitFrame(frames, (f) => f.type === 'design-restored' && f.designId === d.id);   // before close: the frame may land after the response
   ws.close();
   const snap = (await call('GET', `/api/ask/threads/${d.threadId}`)).body;

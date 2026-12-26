@@ -29,6 +29,7 @@ export function createChatRoute({ deps, page, side, latestPipelineRun }) {
     const designAlias = head === 'new' && parts[1] === 'design' && flagOn('design');
     const designAll = designAlias && parts.length === 3 && parts[2] === 'all';
     if (head && !threadId && (head !== 'new' || parts[1] !== 'run')) {
+      // Why: replaceState can throw (Safari limits how often it may run); the chat must still open.
       try { window.history.replaceState(null, '', '#chat'); } catch { /* sandboxed */ }
       deps.wfvReturn = 'chat';
       parts.length = 0;

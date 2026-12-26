@@ -1,9 +1,4 @@
-// ui/public/automations-view.mjs — Git event automations (docs/git-automations.md).
-//   renderAutomations          a project's or a workspace's Automations tab: the Auto-handle switches, the rules, what
-//                              they did (a workspace's watches every member's repository)
-//   renderAutomationsOverview  Settings › Automations: which projects automate what, delivery, recent activity
-// app.js owns the fetches and the dialogs; this module only renders and calls back. Every string from GitHub or Azure
-// DevOps (titles, logins) goes through textContent.
+// Why: Any stranger can write an issue title or login: set as HTML, it would run a script in this page.
 import { makeSwitch } from './switch.mjs';
 import { h, button } from './dom.mjs';
 import { icon, setRunButton } from './icons.mjs';

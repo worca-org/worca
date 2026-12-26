@@ -157,7 +157,7 @@ function holdsWorcaFolders(dir, projectsRoot) {
   return [wh, projectsRoot ?? getProjectsRoot()].some((p) => p && holds(realOnDisk(p)));
 }
 
-/** `dev:ino` of a folder, or null (missing, or a file system without stable inodes: ino 0). */
+// Why: Some file systems give every folder inode 0: any two folders would then count as the same one.
 function folderId(p) {
   try { const s = statSync(p, { bigint: true }); return s.ino ? `${s.dev}:${s.ino}` : null; } catch { return null; }
 }

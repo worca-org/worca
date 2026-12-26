@@ -28,6 +28,7 @@ beforeEach(async () => {
 // unref'd timer, so a fake run must hold the loop the same way: with every try held and only that timer pending, Node
 // 22 ended the event loop mid-test ('Promise resolution is still pending but the event loop has already resolved').
 const holders = new Set();
+// Why: The runner's cost poll is unref'd: without this timer Node 22 ends the event loop mid-test.
 const holdLoop = () => { const h = setInterval(() => {}, 60_000); holders.add(h); return () => { clearInterval(h); holders.delete(h); }; };
 after(() => { for (const h of holders) clearInterval(h); holders.clear(); });
 after(async () => { _resetForTests(); delete process.env.WORCA_HOME; await Promise.all(homes.map((d) => rm(d, { recursive: true, force: true }))); });

@@ -149,7 +149,7 @@ export function createDesignChatActions({ designBuilds, receipts, flagOn, broker
   async function handOff({ ask, change, design, thread, threadId, by, soundDecided, from }) {
     const refusal = await brokerRefusal(thread, designBuildModels(design));
     if (refusal) return notice(refusal);
-    // Read after the await: another design of the chat may have started its round meanwhile.
+    // Why: Check after the await: another design of this chat can start its round meanwhile.
     if (openBuildInThread(threadId, { exceptDesignId: design.id })) return notice('Another design in this chat is building: wait for it, or press Resume or Stop.');
     if (!change && !soundDecided && soundCards) {
       if (soundCards.holding(threadId)) return notice('The sound card above starts the build when it is answered.');
@@ -161,6 +161,7 @@ export function createDesignChatActions({ designBuilds, receipts, flagOn, broker
         // The kept request names its design: answered after a switch, the card still starts this one.
         const block = soundCards.askBlock({ design: fresh, pending: { ...ask, designId: design.id, ...(from ? { fromDesignId: from } : {}) } });
         updateDesign(design.id, { sound: { on: false } });
+        // Why: Last: a throw after the hold would leave it, and every later start in this chat is refused.
         soundCards.hold(threadId);   // last: a throw above leaves no hold
         return {
           ok: true,

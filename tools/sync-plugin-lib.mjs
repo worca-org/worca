@@ -34,6 +34,7 @@ for (const plugin of readdirSync(PLUGINS)) {
     const from = join(canon, 'lib', file);
     const to = join(PLUGINS, plugin, 'lib', file);
     if (!existsSync(to) || readFileSync(to).equals(readFileSync(from))) continue;
+    // Why: This overwrites the other plugins' copies: an edit made there, and not in the canon, is lost.
     copyFileSync(from, to);
     copied += 1;
     console.log(`copied ${relative(ROOT, to)}`);

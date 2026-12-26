@@ -11,8 +11,7 @@ export function sameDir(a, b) {
   try { return realpathSync.native(a) === realpathSync.native(b); } catch { return false; }
 }
 
-/** `dir` is `root` or a folder under it, through symlinks (a link inside the root that points out is outside).
- *  Paths that do not resolve compare as written, normalised; a path that resolves only on one side is outside. */
+// Why: A link inside the root can point out of it; by its text path Ask would run a command outside.
 export function insideDir(dir, root) {
   if (!dir || !root) return false;
   const real = (p) => { try { return realpathSync.native(p); } catch { return resolve(p); } };

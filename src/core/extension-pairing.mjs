@@ -87,6 +87,7 @@ export function decideExtensionRequest(req, { remoteMode, verify }) {
   // web page cannot send it cross-origin without a CORS preflight, which only extension origins pass; a request with
   // no Origin comes from a non-browser local caller, which can already reach the API (S1). Both present and differing:
   // refused, with no CORS for either.
+  // Why: Chrome sends some GETs of an extension without an Origin, so the extension also names itself in a header.
   const named = req.headers['x-worca-extension'];
   const origin = extensionOrigin(req.headers.origin ?? named);
   if (req.headers.origin != null && named != null && extensionOrigin(named) !== extensionOrigin(req.headers.origin)) {
@@ -133,11 +134,13 @@ export function createExtensionPairing({ file, now = () => Date.now() } = {}) {
 
   // Throws for a file that cannot be read. A change starts from this, not from `paired`: what a person corrected in the
   // file counts without a restart.
+  // Why: A change starts from the file, not from memory: a person may have corrected it since it was read.
   const stored = () => (readJsonToChange(file(), HOLDS).paired ?? []).filter(validEntry);
   /** Nobody while a file that was not read before cannot be read. */
   const known = () => { try { return paired ??= stored(); } catch { return []; } };
   /** On disk first, then kept: a write that fails has changed nothing. */
   function save(entries) {
+    // Why: Written first: after a failed write, a browser removed only in memory is paired again on restart.
     writeJsonAtomic(file(), { version: 1, paired: entries }, { mode: 0o600 });
     paired = entries;
   }
@@ -219,6 +222,7 @@ export function createExtensionPairing({ file, now = () => Date.now() } = {}) {
     // Re-pairing rotates the token. The ids it replaces go back to the server, which closes their open sockets
     // (4003) exactly as revoke does, so a socket opened with the old token stops receiving ask-* frames (review m3).
     // `known` as well: an entry whose file was moved away since still counts until here.
+    // Why: Counts pairings known only from memory too: their open sockets must close when the token is replaced.
     const replaced = [...new Set([...before, ...known()].filter((e) => e.origin === p.origin).map((e) => e.id))];
     save([...before.filter((e) => e.origin !== p.origin), entry]);
     p.state = 'approved';
@@ -231,6 +235,7 @@ export function createExtensionPairing({ file, now = () => Date.now() } = {}) {
   function touch(e) {
     const t = now();
     if (e.lastUsedAt && t - Date.parse(e.lastUsedAt) < TOUCH_EVERY_MS) return;
+    // Why: Without the catch a stamp that cannot be saved fails the request, and from a socket ends Worca.
     e.lastUsedAt = new Date(t).toISOString();
     try {
       const before = stored();   // a file moved away to be corrected names nobody: a stamp must not make that count

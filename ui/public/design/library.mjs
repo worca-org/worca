@@ -146,6 +146,8 @@ export async function makeDesign({ doc, fetch: fetchFn, body, engine = () => nul
       overridable: answer.overridable === true,
       reasons: Array.isArray(answer.reasons) && answer.reasons.length ? answer.reasons : [errorOf(answer, '')],
       notes: answer.notes,
+      // Why: Consent binds to the engine the 409 named: read again from
+      // Settings, it could allow one the person never saw.
       onAllow: () => { void again({ allowUnguarded: true, engine: answer.engine }); },
       ...(answer.engine !== 'claude' ? { onClaude: () => { void again({ engine: 'claude' }); } } : {}),
       onCancel: () => { onGate(null); resolve({ ok: false, error: '', canceled: true }); },

@@ -124,12 +124,14 @@ export async function openRaster({ timeoutMs = 20000 } = {}) {
   const profile = mkdtempSync(join(tmpdir(), 'worca-c4-'));
   const args = ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
     '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--hide-scrollbars', '--mute-audio',
+    // Why: Without these two flags Chrome asks for the macOS login keychain, and its dialog can block the run.
     '--use-mock-keychain', '--password-store=basic', 'about:blank'];   // never the macOS login keychain (a temp HOME raises a dialog)
   if (process.platform === 'linux' && (process.getuid?.() === 0 || process.env.CHROME_NO_SANDBOX === '1')) args.unshift('--no-sandbox', '--disable-dev-shm-usage');
   const child = spawn(exe, args, { stdio: 'ignore', windowsHide: true });
   const cleanup = async () => {
     try { child.kill(); } catch { /* gone */ }
     for (let i = 0; i < 20 && child.exitCode === null; i += 1) await sleep(50);
+    // Why: Windows can hold the profile for a moment: a throw here would fail a render that is already done.
     try { rmSync(profile, { recursive: true, force: true }); } catch { /* Windows may hold a lock briefly */ }
   };
   let ws;

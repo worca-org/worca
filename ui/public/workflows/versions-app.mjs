@@ -80,7 +80,7 @@ export function createWorkflowVersions(deps) {
     // Another workflow is open now: the page drops the rows of the one that left at once ("Reading the versions…").
     if (!wfvVersionsOverview || wfvVersionsOverview.workflowId !== t.id) paintPage();
     const r = await gvApi.versionsRead(t.id);
-    // Another workflow opened while this one was asked for: its own refresh paints the line, not this late answer.
+    // Why: A late answer for the workflow that left would leave this page stuck on "Reading the versions…".
     const now = composer().template();
     if (!now || now.id !== t.id) return null;
     wfvVersionsOverview = r.ok ? r.overview : null;
@@ -102,6 +102,7 @@ export function createWorkflowVersions(deps) {
     if (els.tests) els.tests.hidden = page !== 'tests';
     // Pre-merge QA (B4): under the Versions or Tests page the canvas is inert, so Tab never walks its hidden nodes.
     doc.getElementById('wfv-canvas')?.toggleAttribute('inert', page === 'versions' || page === 'tests');
+    // Why: With focus on the page body, Delete still removes a node left selected on the hidden canvas.
     if (page === 'tests') {
       composer()?.select(null);
       els.tests?.focus();
@@ -236,8 +237,7 @@ export function createWorkflowVersions(deps) {
   /** initWorkflows, once the shell and the composer exist: the page switch, Save version, and the version line. */
   function mount() {
     const e = wfvEls();
-    // Pre-merge QA (B5): leaving an example with changes not saved (Canvas, Versions, or Tests back to the list) asks first.
-    // Without such changes the page switches at once, as before.
+    // Why: Leaving the Tests page drops the unsaved changes of an open example, so the switch asks first.
     e.pages?.addEventListener('click', (ev) => {
       const b = ev.target.closest('button[data-page]');
       if (!b) return;
@@ -262,9 +262,7 @@ export function createWorkflowVersions(deps) {
       versionsEnabled: (w) => flagOn('workflowTests') && workflowCanHaveVersions(w),
     };
   }
-  // ⌘Z / ⇧⌘Z reach the canvas even from a fenced button (composer.mjs onKeyDown, before its data-canvas-keys fence).
-  // While the Versions page covers the canvas, an undo there would edit a graph nobody sees: it does nothing. Capture
-  // phase, so the composer's document listener sees defaultPrevented and returns. Fields keep their own undo.
+  // Why: Undo ignores the key fence: here it would change a canvas that nobody sees.
   doc.addEventListener('keydown', (ev) => {
     if (!(ev.metaKey || ev.ctrlKey) || (ev.key !== 'z' && ev.key !== 'Z')) return;
     const page = ['wfv-versions', 'wfv-tests'].map((x) => doc.getElementById(x)).find((p) => p && !p.hidden && !p.closest('.view.hidden'));
@@ -273,7 +271,7 @@ export function createWorkflowVersions(deps) {
     if (t && ((t.matches && t.matches('input, textarea, select')) || t.isContentEditable)) return;
     ev.preventDefault();
   }, true);
-  // The flag flips live: off leaves the Versions page (its markup hides, the canvas tools come back); on paints the line.
+  // Why: With the flag off the open page is hidden, but the canvas under it would stay inert and dead.
   onFlagChange('workflowTests', (on) => { if (!on) wfvShowPage('canvas'); void wfvRefreshVersions(); });
   return { refresh: wfvRefreshVersions, showPage: wfvShowPage, mount, libraryActions };
 }

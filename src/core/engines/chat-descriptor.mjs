@@ -109,6 +109,7 @@ export function composerBinaryWords(label, { images = false, pdfs = false } = {}
 /** The names in `env` that a chat on `d` signs in with for `model` (its descriptor's `signIn`; never a WORCA_ name). */
 export function chatSignInEnv(d, model, env = process.env) {
   const want = d ? d.signIn(model, env) : [];
+  // Why: A provider named worca would otherwise pull Worca's own WORCA_ secrets into the chat.
   return Object.keys(env).filter((k) => !/^WORCA_/.test(k) && typeof env[k] === 'string' && env[k] !== ''
     && want.some((w) => (w.endsWith('_') ? k.startsWith(w) : k === w))).sort();
 }

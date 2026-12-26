@@ -193,6 +193,7 @@ export async function startEgressPolicy({ env = process.env, log = () => {}, unr
   const allowMode = policy.enforced && policy.mode === 'allow';
   if (allowMode) { try { setExtraAllow(extraAllow()); } catch { /* the base list stands */ } }
   const server = createProxy({
+    // Why: The proxy reads this same object: with a copy, a host removed in Settings stays allowed.
     policy: policy.enforced ? policy : OPEN_POLICY,
     connector,
     limits: limitsOf(usable),
@@ -271,6 +272,7 @@ export async function startEgressPolicy({ env = process.env, log = () => {}, unr
     try { await listenOn(side, nextPort); } catch (err) { throw fixedPortError(nextPort, err); }
     if (unref) side.unref();
     server.addSelfPort(nextPort);
+    // Why: Earlier ports stay open: running children were given that address when they started.
     extras.push({ side, sup: superviseProxy(side, nextPort, { log }) });
     url = `http://127.0.0.1:${nextPort}`;
     boundFixed = nextPort; fixedPortShared = false;
@@ -332,8 +334,7 @@ export const liveKeyOf = (np) => { const { fixedPort: _p, ...rest } = np && type
 /** Auto-start chains to the HTTP(S)_PROXY that carries the login, never to an upstream left in settings.json. */
 export const viaEnvUrl = (np) => { const { upstream: _u, ...rest } = np && typeof np === 'object' ? np : {}; return rest; };
 const networkProxyOf = (s) => (s && typeof s === 'object' && s.networkProxy && typeof s.networkProxy === 'object' ? s.networkProxy : {});
-/** The networkProxy a settings object asks for, with `enabled` resolved (a leftover flag still counts, Decision 3).
- *  Unset stays unset: it is not `false`, which alone stops an auto-started proxy (startEgressPolicy autoStart). */
+// Why: Unset must stay unset: false would stop a proxy that runs for the login in HTTP(S)_PROXY.
 const wantedOf = (s) => {
   const np = networkProxyOf(s);
   return { ...np, enabled: typeof np.enabled === 'boolean' || networkProxyEnabled(s) ? networkProxyEnabled(s) : undefined };
@@ -391,6 +392,7 @@ export async function startLiveEgress({ settings = readSettings, readStrict = re
   /** Serialised; the stored tail swallows a rejection so a refused apply never goes unhandled. */
   function apply(np) {
     const run = tail.then(() => applyNow(np));
+    // Why: Without the catch one failed apply would make every later one fail too.
     tail = run.catch(() => {});
     return run;
   }

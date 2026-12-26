@@ -219,6 +219,7 @@ export function createScheduler(opts) {
   function freeSlot(pool = 'agent') {
     const p = pools[pool];
     const next = p.queue.shift();
+    // Why: The waiter takes over this slot; lowering the count here would start more agents than the cap.
     if (next) { next(); return; }             // handed straight over: the count is unchanged
     p.active -= 1;
     wake();                                   // a freed slot may unblock a queued launch
@@ -471,6 +472,7 @@ export function createScheduler(opts) {
       freshPorts: (entry.trigger.freshPorts || []).filter((p) => p !== portId),
     };
     delete entry.expandsPort;
+    // Why: settle() frees the slot of a plain execution only; a slot never freed can end the run too early.
     h.composite = false;                    // … so settle() frees the slot taken here
     await takeSlot('agent');
     h.args = argsFor(node, entry);
@@ -592,9 +594,7 @@ export function createScheduler(opts) {
       // What the task changed in the working tree (the adapter's record, read back by sliceWorkKept on resume).
       if (sub.status === 'done' && res && 'worktree' in res) sub.worktree = res.worktree;
       emitExec(node, sub, sub.status);
-      // A finished slice is a clean completion: snapshot it, so the point a later pause (or a crash)
-      // keeps already says `done` for it and the resume skips it. A pause freezes the point at the
-      // last clean snapshot (orchestrator onSnapshot), and without this one that was before the fan-out.
+      // Why: Without this snapshot, a crash during the fan-out makes the resume run finished tasks again.
       if (sub.status === 'done') snap();
       return res;
     } catch (err) {
@@ -830,6 +830,7 @@ export function createScheduler(opts) {
    *  wire and rides the snapshot with the rest of the wire state, so a resume keeps
    *  counting. The first hold keeps the original `gate-<wireId>-<deliveryNo>`. */
   function holdAt(wire, token, verdict, node, executionId) {
+    // Why: Keep the first hold: replacing it would apply the answer to findings the person never saw.
     if (held.has(wire.id)) return;
     const st = wireState.get(wire.id);
     const deliveryNo = st.deliveries + 1;           // the delivery this hold stands in for
@@ -933,9 +934,7 @@ export function createScheduler(opts) {
   // --- snapshot ------------------------------------------------------------
 
   function snapshotObject() {
-    // `held` is a Map — N loop wires can block in ONE drain (two verifiers into an
-    // OR, both at allowance). Every hold is serialized; `gate`/`ask` keep their
-    // singular spec shape as the FIRST hold.
+    // Why: Several wires can hold at once; a hold left out here is never asked again after a resume.
     const gates = [...held.values()].map((g) => ({
       wireId: g.wireId, nodeId: g.nodeId, executionId: g.executionId,
       token: g.token, issues: g.issues, askId: g.askId,
@@ -987,8 +986,7 @@ export function createScheduler(opts) {
     for (const e of s.execs || []) execs.set(e.executionId, { ...e });
     ended = s.ended ? { ...s.ended, result: { ...s.ended.result } } : null;
     stopped = s.stopped && typeof s.stopped.reason === 'string' ? { ...s.stopped } : null;
-    // Every hold comes back (reattach re-asks all of them). A pre-plural resume point
-    // carries only the singular `gate`; read it as a one-element list.
+    // Why: A run paused by an older Worca has only `gate`; ignoring it loses the open question on resume.
     const gates = Array.isArray(s.gates) ? s.gates : (s.gate ? [s.gate] : []);
     if (!ended && !stopped) for (const g of gates) held.set(g.wireId, { ...g });
     // A point written before approval stops were removed may still carry `approvals` / `approvalRounds`: ignored.
@@ -1127,8 +1125,7 @@ export function createScheduler(opts) {
     }
     if (!awaitAll) return inputs.some((inp) => isFresh(inp.id));
 
-    // awaitAll: a fresh loop token alone always re-fires (the loop path is the point). An extra input is context
-    // (ports.mjs extraInputsOf): it never holds a re-fire.
+    // Why: awaitAll must not wait for loop or extra inputs: fix rounds would never run and the run would end.
     if (inputs.some((inp) => isLoopPort(node.id, inp) && isFresh(inp.id))) return true;
     let barrier = false;
     for (const inp of inputs) {
@@ -1145,6 +1142,7 @@ export function createScheduler(opts) {
     for (;;) {
       let fired = false;
       for (const nodeId of order) {
+        // Why: A flow card can end or stop the run mid-pass; without this, agents still start afterwards.
         if (halted()) return;                 // pause/abort/End checked at every launch decision
         const node = nodeById.get(nodeId);
         if (!node || running.has(nodeId) || !isReady(node)) continue;
@@ -1174,9 +1172,7 @@ export function createScheduler(opts) {
     return result;
   }
 
-  /** 4.1: on a failure or a stop, let the executions still running take their abort (the
-   *  controller is already aborted) and settle, bounded by settleGraceMs, so nothing is still
-   *  writing into the worktree while the harness commits and removes it. */
+  // Why: Without this wait, running agents still write while the harness commits and removes their checkout.
   async function settleRunning() {
     controller.abort();
     const until = Date.now() + settleGraceMs;

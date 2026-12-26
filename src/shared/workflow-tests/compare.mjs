@@ -63,8 +63,7 @@ export function agoText(iso, now = Date.now()) {
   return d === 1 ? 'yesterday' : `${d} days ago`;
 }
 
-/** How many of the given tries missed each Basic, check or deciding criterion (label → count). Part 4 (D98): a criterion that does
- *  not decide (not checked, unreliable) is never "missed". */
+// Why: An unchecked or unreliable criterion counted here is shown as the reason why a version did worse.
 function missCounts(list) {
   const counts = new Map();
   for (const t of list) {

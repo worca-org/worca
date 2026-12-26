@@ -31,9 +31,7 @@ export function encodeArgs({ list, out, fps = 30, width, height, cameraCmds = nu
     '-c:v', 'libx264', '-preset', 'slow', '-crf', '18', '-movflags', '+faststart', out];
 }
 
-/** Size the real browser window so its content area is exactly `width`×`height`. Headless Chromium with an extension
- *  keeps ~139 px of hidden browser UI inside --window-size, and viewport emulation does not fix it: the screencast then
- *  crops the bottom and real input below that line is dropped. So: no emulated viewport, a measured window instead. */
+// Why: No emulated viewport: headless Chromium then cuts off the bottom of the page and drops clicks there.
 export async function fitWindow(page, { width, height }) {
   const cdp = await page.context().newCDPSession(page);
   try {

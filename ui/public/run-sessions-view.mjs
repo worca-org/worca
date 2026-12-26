@@ -461,6 +461,7 @@ export function paintSessionsTab(sec, opts = {}) {
       .then((data) => {
         c.failed = !data;
         if (data) {
+          // Why: Set it for a failed read and reopening the tab asks nothing until the run writes a trace record.
           c.seq = asked;
           const text = JSON.stringify(data);
           if (text !== c.text) { c.data = data; c.text = text; }   // the same report keeps its object: nothing repaints

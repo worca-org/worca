@@ -22,7 +22,7 @@ export {
 } from '../src/core/elevenlabs.mjs';
 
 export const KEY_ENV = 'ELEVENLABS_API_KEY';
-/** Test/proxy override of the API origin. Environment only — never a param or a wire. */
+// Why: Read this only from the environment: a workflow that could set it would receive the user's API key.
 export const BASE_ENV = 'WORCA_PROMO_ELEVENLABS_BASE';
 
 export const TONES = Object.freeze(['Playful', 'Professional', 'Bold', 'Calm']);

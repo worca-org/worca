@@ -214,7 +214,7 @@ async function speakAll({ script, setup, voice, key, call, paths, log, notes }) 
     try {
       res = await tts(voiceId);
     } catch (e) {
-      // A shared-library voice is spoken only once it is in the account: add it, then try again.
+      // Why: A shared library voice can be spoken only after it is added to the account.
       if (!added && voiceId === voice.id && voice.entry?.source === 'library' && voice.entry.publicOwnerId && [400, 404].includes(e?.status)) {
         added = true;
         const got = await call(`/v1/voices/add/${encodeURIComponent(voice.entry.publicOwnerId)}/${encodeURIComponent(voice.id)}`,
@@ -296,12 +296,7 @@ function decodedSeconds(file, runFfmpeg) {
   return n / 2 / 8000;
 }
 
-/**
- * Peak-normalise, trim, fade one SFX clip (the film's foley sits well under the voice).
- * Normalise FIRST so the silence thresholds act on a known level: a quiet, short clip used to be trimmed to a bare
- * header (pop-high, 2026-10-16), and one undecodable clip failed the whole mix. The result must decode to ≥ 30 ms;
- * otherwise retry without the tail trim, and as a last resort keep the generator's own file.
- */
+// Why: Normalise first: a quiet, short clip would otherwise be trimmed to nothing.
 export function finishSfx({ raw, file, keep, ffmpeg, runFfmpeg }) {
   if (!ffmpeg || !runFfmpeg) { copyFileSync(raw, file); return; }
   const probe = runFfmpeg(['-hide_banner', '-i', raw, '-af', 'volumedetect', '-f', 'null', '-']);

@@ -134,5 +134,6 @@ export function evaluateWrite(payload, allowedDirs, { platform = process.platfor
   if (!fields.length) return no;
   const dirs = dirSpellings(allowedDirs, platform, real);
   if (!dirs.length) return no;
+  // Why: Every path field must pass: with some(), one allowed path would let another write anywhere.
   return fields.every((k) => pathAllowed(input[k], dirs, { platform, real, lstat })) ? null : no;
 }

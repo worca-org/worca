@@ -87,6 +87,7 @@ export async function allTagDimensions(io = {}) {
   const lists = [];
   for (const p of await projects()) {
     if (!p.exists) continue;
+    // Why: One project whose policy cannot be read would leave every page without tag dimensions.
     try { const d = dimensionsFromPolicy(await resolveProject(p.path, { discover: false })); if (d) lists.push(d); } catch { /* local settings apply */ }
   }
   let local = [];

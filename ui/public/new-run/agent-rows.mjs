@@ -70,9 +70,7 @@ export function createAgentRows({ host: el, deps, form }) {
     const lostEffort = !m && model && effort ? effort : '';
     effortSel.innerHTML = '';
     effortSel.appendChild(lostEffort ? option(lostEffort, lostEffort) : option('', m ? '(default effort)' : '(pick a model first)'));
-    // A model on two harnesses keeps its own efforts; a soft pick offers them mapped onto the run's harness (effortsOn).
-    // A pinned pick offers its own efforts and the ones its harness maps (pickEffortsOn), so a stored own-only effort
-    // still shows.
+    // Why: A pinned pick may store an effort effortsOn leaves out: not offered here, the next save drops it.
     const offered = m ? (engine ? pickEffortsOn(m, engine) : effortsOn(m, state.engine || 'claude')) : [];
     offered.forEach((e) => effortSel.appendChild(option(e, e)));
     effortSel.value = lostEffort || (effort && offered.includes(effort) ? effort : '');

@@ -29,7 +29,7 @@ export const SOUND_MANIFEST = 'sound.json';
 const SOUND_PARTS = SOUND_DIR.split('/');
 /** The longest a scene may be, in seconds: plan.mjs's MAX_DURATION, which it does not export. */
 const MAX_SCENE = 600;
-/** The manifest is an agent's file: never followed (no such flag on Windows: lstat first), never waited on as a FIFO. */
+// Why: An agent can swap this file after the lstat: never follow a link, never wait on a pipe.
 const OPEN_MANIFEST = fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0);
 const SOUND_EXTS = Object.freeze(['mp3', 'wav']);
 const CLIP_FILE_RE = /^voice-[a-z][a-z0-9-]{0,31}\.(mp3|wav)$/;
@@ -76,6 +76,7 @@ function readManifestFile(path) {
   try {
     const seen = lstatSync(path);
     if (!seen.isFile() || seen.size > max) return null;
+    // Why: An agent can swap in a link or a pipe after the lstat: a plain open would follow it or hang.
     fd = openSync(path, OPEN_MANIFEST);
   } catch {
     return null;
@@ -152,6 +153,8 @@ function isThere(base, file) {
  */
 function look(workDir) {
   try {
+    // Why: An agent can make assets/ or sound/ a link, so each folder is held open, never joined by path.
+    // Why: An agent can make assets/ or sound/ a link: read by path, another design's sound would play.
     return readFolder(workDir, SOUND_PARTS, (base) => {
       const manifest = cleanManifest(readManifestFile(join(base, SOUND_MANIFEST)));
       if (!manifest) return null;
@@ -254,6 +257,7 @@ export function fitDurations(plan, clips) {
 }
 
 /** Removes `<base>/<file>`, setting aside what cannot be removed; a throw is logged and the write goes on. */
+// Why: A throw here would skip the manifest write that follows and lose a clip already paid for.
 function removeQuietly(designId, base, file) {
   try {
     removeWorkEntry(designId, base, file, { aside: true });
@@ -278,6 +282,7 @@ function writeSound(designId, text, { put = null, drop = [] } = {}) {
       placeWorkBytes(designId, base, put.file, put.bytes);
       removeQuietly(designId, base, put.other);
     }
+    // Why: The manifest goes last: a crash in between must not list new words over an old voice file.
     placeWorkBytes(designId, base, SOUND_MANIFEST, Buffer.from(text));
   });
 }
@@ -398,8 +403,7 @@ export async function makeSound({ designId, workDir, plan, sound, speak, compose
         }
         return;
       }
-      // The bytes arrived and were paid for: booked, checked and written whatever the signal says meanwhile (a booking
-      // may itself pause the round).
+      // Why: Paid for: book and save it even when the signal has aborted meanwhile.
       bookQuietly(got, `the voice for ${job.id}`);
       if (!isSound(got)) {
         voiceFail(job.id, REASONS.notSound);
@@ -429,6 +433,7 @@ export async function makeSound({ designId, workDir, plan, sound, speak, compose
       if (held) sem.release();
     }
   };
+  // Why: A stop is thrown only after every call settled: a late clip would be written after the round.
   await Promise.all(todo.map(makeClip));
   if (aborted) throw aborted;
   if (signal?.aborted) throw stopError();
@@ -515,5 +520,6 @@ export async function makeSound({ designId, workDir, plan, sound, speak, compose
  *  removeSectionDir idiom). Nothing there is no error; a folder worca cannot empty (an agent's locked folder inside it)
  *  is set aside, as every other removal of an agent-writable folder is. */
 export function removeSound(designId) {
+  // Why: An agent can make assets/ a link: removed by path, the files of another folder would be gone.
   inWorkFolder(designId, ['assets'], {}, (assets) => removeWorkEntry(designId, assets, 'sound', { aside: true }));
 }

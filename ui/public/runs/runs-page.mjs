@@ -205,8 +205,7 @@ export function createRunsView({ host: el, deps }) {
       if (back) back.focus({ preventScroll: true });
     }
     roveRunsList();   // every rebuild keeps the list one Tab stop
-    // Only once the section is actually shown: `inRunsView()` reads the hash, which already says
-    // #runs before its hashchange routes, and a WS frame painting in that gap must not use it up.
+    // Why: A frame can paint before the route shows the list: the scroll to the section would be used up unseen.
     if (runsUi.reveal && RUNS_VIEWS.has(router.currentShownView)) {
       const section = `.runs-sec[data-section="${cssEscape(runsUi.reveal)}"]`;
       runsUi.reveal = '';
@@ -493,7 +492,7 @@ export function createRunsView({ host: el, deps }) {
     runsUi.sel.clear();
     runsUi.sel.selectAll(keys);
     runsUi.selecting = keys.length > 0;
-    // A ticked row in a folded project/date section would be selected but unseen: unfold those sections and repaint.
+    // Why: A ticked run in a folded section is not seen, yet Archive and Delete would take it too.
     const hitKeys = new Set(keys);
     const folded = (runsUi.lastModel?.sections || []).filter((s) => s.collapsed && s.rows.some((r) => hitKeys.has(r.key)));
     if (folded.length) {
@@ -572,8 +571,7 @@ export function createRunsView({ host: el, deps }) {
       if (node) { node.focus({ preventScroll: true }); return; }
     }
   }
-  // Un-inert the list pane ahead of a focus hand-off into it: focus() is a no-op inside an inert
-  // subtree. syncRunsPane() then settles both panes.
+  // Why: focus() does nothing in an inert list: without this, Back leaves the keyboard on no row.
   function releaseRunsList() {
     const list = el.runsListPane;
     if (list) { list.removeAttribute('inert'); list.removeAttribute('aria-hidden'); }

@@ -3,12 +3,14 @@
 export function pendingSaves() {
   const out = new Map();   // item → its saves still out
   const has = (key) => out.has(key);
-  /** Resolves once no save of the item is out, whatever became of it. */
+  // Why: A save can start while this waits; one wait only would open the editor on text about to change.
+  // Why: A save can start while this waits: an editor read before it ends would later write the old text back.
   const settled = async (key) => { while (has(key)) await Promise.allSettled(out.get(key)); };
   return {
     has,
     settled,
-    /** Runs `write`, a save of the item `key`, and gives its answer. What it must leave behind for the next editor belongs in it. */
+    // Why: What the next editor starts from must be set inside `write`: done after
+    // it, a waiting read can come first and show old text.
     async save(key, write) {
       const answer = write();
       const all = out.get(key) || new Set();

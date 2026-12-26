@@ -22,18 +22,10 @@ import {
 } from '../src/core/chat/channel-host.mjs';
 
 useTempHome(after);
-// The developer's own proxy variables never reach these real children (the proxy
-// tests set their own) or spend the once-per-process withheld-proxy warning early.
+// Why: setProxyEnv runs at once: a proxy in the developer's shell would reach the real workers below.
 after(setProxyEnv({}));
 
-// The fake child processes below (makeFakeProc) are plain EventEmitters over
-// in-memory PassThroughs: unlike a real spawned child, they hold no libuv
-// handle. channel-host's rpc() unrefs its timeout timer — correct in
-// production, where an in-flight RPC must not keep the process alive — so with
-// nothing else ref'd the loop drains before the timer can fire, and any test
-// awaiting an RPC timeout is cancelled with "Promise resolution is still
-// pending but the event loop has already resolved". Hold one ref'd handle for
-// the lifetime of the file to model what a real child would keep open.
+// Why: Older Node cancels a test that waits only on unref'd timers, as channel-host's RPC timers are.
 const keepLoopAlive = setInterval(() => {}, 60_000);
 after(() => clearInterval(keepLoopAlive));
 

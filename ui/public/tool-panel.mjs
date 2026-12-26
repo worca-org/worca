@@ -67,7 +67,7 @@ export function createToolPanel({ doc, win, registry, model, getPageContext, ref
     if (!v.side && !v.project) return 'Open a run, a chat or a project to use its tools.';
     return typeof def.unavailable === 'function' ? def.unavailable(v) : null;
   }
-  /** A tab's scope plus the view's run lookup keys (a shell synced from the server carries only its run id). */
+  // Why: A tab synced from the server has only its run id; without the view's keys run calls are refused.
   function scopeFor(tab) {
     const side = currentView().side;
     return side && scopeKey(side) === scopeKey(tab.scope) ? { ...side, ...tab.scope } : tab.scope;
@@ -78,8 +78,7 @@ export function createToolPanel({ doc, win, registry, model, getPageContext, ref
     win.clearTimeout(st.pendingTimer);
     const ctx = getPageContext ? getPageContext() : {};
     const next = viewOf(ctx);
-    // A live run gets its pipeline id a moment after it starts: look again until it has one, while the panel is open
-    // (the old terminal pane's schedulePending); a closed panel looks again when it opens or the page's context moves.
+    // Why: No event says a starting run got its pipeline id: without this its tools stay blocked.
     if (next && next.blocked === BLOCKED.pending && st.open) st.pendingTimer = win.setTimeout(() => { if (!st.destroyed) follow(); }, 1500);
     const carry = st.carry;
     st.carry = null;
@@ -729,6 +728,7 @@ export function createToolPanel({ doc, win, registry, model, getPageContext, ref
     return true;
   }
   /** The assistant's new tabs of a chat that is not the page's own (the side column's): in the strip as guests. */
+  // Why: A Terminal tab starts a shell when it mounts, so the assistant's terminal tab waits for a person.
   async function pullChat(threadId) {
     if (!mirror || !threadId) return;
     const added = await mirror.pull({ type: 'chat', id: threadId }, { keep: keepIds() });

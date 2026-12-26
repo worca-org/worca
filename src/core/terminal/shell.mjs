@@ -84,6 +84,7 @@ export function shellDoctorLine(shell, env = process.env) {
 export function shellLaunch(shell, { env = process.env, zshDir = null, nonce = null } = {}) {
   const mark = nonce ? { WORCA_TERMINAL_NONCE: nonce } : {};
   if (shell.kind === 'bash') {
+    // Why: Git Bash may not find a path with backslashes, and without this file no command is recorded.
     const rc = shell.platform === 'win32' ? BASH_RC.replace(/\\/g, '/') : BASH_RC;   // Git Bash reads C:/x/rc/worca.bash
     return { args: ['--rcfile', rc, '-i'], env: { BASH_SILENCE_DEPRECATION_WARNING: '1', ...mark } };
   }

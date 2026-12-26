@@ -26,6 +26,7 @@ const MCP_ECHO = [
 // The s2 child is asked for 5 turns of work, Bash first: with maxTurns 2 honoured it stops after 2 assistant messages,
 // and a child that holds Bash tries it in its first message (D20).
 const S2_FILES = ['s2-1.txt', 's2-2.txt', 's2-3.txt'];
+// Why: No Bash call counts as proof that `tools` held: without this order to run Bash it reads true.
 const S2_PROMPT = 'First run the Bash command `echo s2`. Then read s2-1.txt, s2-2.txt and s2-3.txt with the Read tool, one call per '
   + 'message, waiting for each result. Then reply with your model id.';
 const initTools = (frames) => frames.find((f) => f.type === 'system' && f.subtype === 'init')?.tools ?? null;

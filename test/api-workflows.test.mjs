@@ -8,10 +8,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// Outer isolation that outlives the per-suite before/after: /api/run returns a
-// runId and the orchestrator finishes ASYNC in-process, so a store write can
-// land after this file's before/after restores WORCA_HOME. Keeping a temp
-// home set for the whole file means that late write still goes to temp, not ~.
+// Why: One test's run outlives after(): without this line its late writes reach the caller's WORCA_HOME.
 useTempHome(after);
 
 let homeDir, srv, base, prevHome;

@@ -1,6 +1,4 @@
-// src/core/pac-eval.mjs — ask a PAC script which proxy it picks for one URL, without running it in this process.
-// The script runs in pac-worker.mjs under `node --permission` (only that file readable, no child processes or
-// workers), a 64 MB heap and a kill timer. This side answers its DNS lookups and parses the answer.
+// Why: A PAC file is code from the network and node:vm is no sandbox, so it never runs in this process.
 import { spawn } from 'node:child_process';
 import { lookup } from 'node:dns/promises';
 import os from 'node:os';
@@ -32,7 +30,7 @@ export function parsePacResult(text) {
 function runWorker(payload, { timeoutMs, execPath }) {
   return new Promise((resolve) => {
     const child = spawn(execPath, ['--permission', `--allow-fs-read=${WORKER}`, '--max-old-space-size=64', WORKER],
-      // No inherited env (no token or proxy login reaches the script); Windows needs SystemRoot for Node to start.
+      // Why: An inherited env would hand tokens to the script; without SystemRoot Node cannot start on Windows.
       { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, env: process.platform === 'win32' && process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {} });
     let out = ''; let done = false;
     const finish = (v) => { if (done) return; done = true; clearTimeout(timer); resolve(v); };

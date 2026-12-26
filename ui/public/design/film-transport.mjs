@@ -283,7 +283,7 @@ export function createFilmBar({ doc, host, onSeek, onPlay, onPause, onMute, colo
     try {
       if (pointerId !== null && pointerId !== undefined) bar.releasePointerCapture?.(pointerId);
     } catch {
-      // The capture already ended with the pointer.
+      // Why: releasePointerCapture throws for a pointer that is gone: uncaught, the bar would stay held.
     }
     held = false;
     pointerId = null;

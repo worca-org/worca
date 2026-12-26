@@ -65,7 +65,7 @@ export function createAwayReader({ userLayer, toggle, hereSince = () => null, ef
   };
 }
 
-/** A registry key, or the store key a row / get_away_mode reports (they differ after a git-root move). */
+// Why: The registry key and the key of runs and settings differ once a project's git root moved.
 async function findProjectByKey(key) {
   const list = await listProjects();
   return list.find((p) => p.key === key)
@@ -110,6 +110,7 @@ export function createAwaySwitch({ liveRun, runs, emitChanged, now = Date.now,
       try { assertNightModeToggleInput(req.toggle); } catch { return { ok: false, error: `unknown status "${req.toggle}"` }; }   // auto | on | off | here
       await setToggle(req.toggle, { now: now() });
       emitChanged('settings-changed');
+      // Why: A run that throws here must not keep the others from hearing of the switch.
       for (const e of runs.values()) { try { e.orch?.nightConfigChanged?.(); } catch { /* one run must not stop the rest */ } }
       const { config } = resolveNightConfig({ user: userLayer() });
       return { ok: true, line: describeAwayMode({ config, toggle: readToggle(), hereSince: readHereSince(), now: now(), surface: 'chat' }).lines[0] };

@@ -31,22 +31,11 @@ beforeEach(() => { freshHome(); });
 after(() => {
   _resetForTests();
   delete process.env.WORCA_HOME;
-  // Teardown hygiene never fails the file: Windows EPERMs while a just-closed handle lingers.
+  // Why: On Windows a just-closed handle can still block the delete: that must not fail the file.
   for (const d of homes) { try { rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); } catch { /* best effort */ } }
 });
 
-// ── fixture builder ────────────────────────────────────────────────────────────
-// Writes a realistic legacy JSON+markdown tree under the CURRENT WORCA_HOME.
-// Returns the key info the assertions need (project keys, the home path). The
-// shapes are copied verbatim from the live store (see Phase 4 §2).
-//
-// A12 (DATA-DESTRUCTION GUARD): the two registered projects are THROWAWAY
-// git-initialized temp dirs (tempGitRepo), NEVER process.cwd(). This is required
-// because the per-project config import writes <projA>/.worca-cc/config.json and a
-// later task archives→removes it; pointing projA at the real repo would delete the
-// developer's actual <repo>/.worca-cc/config.json. The temp dirs are git-initialized
-// so projectKey() resolves a stable git-based key and the dirs exist (config import
-// skips gone dirs); both are pushed to `homes` for cleanup.
+// Why: Never register a real checkout in these tests: the import moves its .worca-cc/config.json away.
 function tempGitRepo(label) {
   const dir = tmpDir(`worca-cc-fsmig-${label}-`);
   homes.push(dir); // reuse the same cleanup list

@@ -15,8 +15,7 @@
 :is(.switch.on.disabled,.switch.on:disabled,.switch.on[aria-disabled="true"],.sw-input:checked:disabled + .switch,.sw-item[aria-checked="true"][aria-disabled="true"] .switch){background:var(--switch-on-locked);box-shadow:none;}
 :is(.switch.on.disabled,.switch.on:disabled,.switch.on[aria-disabled="true"],.sw-input:checked:disabled + .switch,.sw-item[aria-checked="true"][aria-disabled="true"] .switch)::after{background:var(--panel);}
 .switch:focus-visible,.sw-input:focus-visible + .switch{outline:2px solid var(--ink);outline-offset:2px;}
-/* The checkbox is position:absolute; without a positioned wrapper its containing block is the viewport, so clicking
-   the switch focuses it and the browser scrolls it into view. Anchor it to its own row. */
+/* Why: Without it a click on a switch scrolls the page: the browser moves to the absolute checkbox. */
 .sw-input{position:absolute;width:1px;height:1px;opacity:0;margin:0;pointer-events:none;}
 :where(label, div, span):has(> .sw-input){position:relative;}
 .switch-label,.switch-row > .txt{font:500 var(--fs-body)/var(--lh-body) var(--sans);color:var(--ink);}

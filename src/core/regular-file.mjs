@@ -13,6 +13,8 @@ import { join, sep } from 'node:path';
 import { atomicTmpName } from './fs-atomic.mjs';
 
 const READ_THROUGH = fsc.O_RDONLY | (fsc.O_NONBLOCK ?? 0);
+// Why: An agent can put a link to one of Worca's own files here after the
+// check by path: the open itself must refuse it.
 const READ = READ_THROUGH | (fsc.O_NOFOLLOW ?? 0);
 const WRITE = fsc.O_WRONLY | fsc.O_CREAT | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0);
 const OVERWRITE = WRITE | fsc.O_TRUNC;
@@ -31,8 +33,7 @@ const isIn = (root, p) => {
   return top !== '' && (at === top || at.startsWith(top.endsWith(sep) ? top : top + sep));
 };
 const sameFile = (a, b) => a.dev === b.dev && a.ino === b.ino;
-/** Where an open handle's file is: Linux says it, and agents run as another OS user only there. Elsewhere the path is
- *  asked, and must lead to the very file the handle holds, twice, so a link swapped in and out again shows. */
+// Why: Ask the open handle where its file is: a link swapped in and out again fools any check by path.
 const HELD = process.platform === 'linux' ? '/proc/self/fd' : null;
 
 /** Throws EOUTSIDE unless the file `st` that `fd` holds is in `root`, a real path taken before the open: a folder on the
@@ -59,8 +60,7 @@ async function opened(path, { follow = false, root = null } = {}) {
   } catch (err) { await fh.close(); throw err; }
 }
 
-/** An open handle on the folder at `path`, links followed, which is in `root` (openRegularFile), and the path to list it
- *  and reach what is in it by: through the handle on Linux, so what is swapped above it afterwards changes nothing. */
+// Why: On Linux the folder is read through its handle, so a link swapped in above it later is not followed.
 export async function openFolderIn(root, path) {
   const fh = await open(path, fsc.O_RDONLY | (fsc.O_DIRECTORY ?? 0));
   try {
@@ -83,10 +83,7 @@ export function openRegularFileSync(path, { follow = false, root = null } = {}) 
   } catch (err) { closeSync(fd); throw err; }
 }
 
-/** At most `limit` bytes of an open handle from offset 0, however large the file is or grows while it is read. `size` is what
- *  the file said it holds: the buffer is one byte larger, not `limit` long, and that byte left empty is the end of the file.
- *  A file that holds more than it said is read on. One that says 0 gets a page: the files under /proc say so, and some of
- *  them answer the first read only. */
+// Why: Files under /proc say they hold 0 bytes and some answer only the first read, so 0 asks for a page.
 export async function readAtMost(fh, limit, size = limit) {
   let buf = Buffer.allocUnsafe(Math.min(limit, (size || 4095) + 1));
   let got = 0;
@@ -156,8 +153,7 @@ export async function appendRegularFile(path, text) {
   } finally { await fh.close(); }
 }
 
-/** appendRegularFile for a caller that cannot wait: a pipe at `path` throws, it never stops the process. `follow`: a link
- *  at the file's own name is followed (readRegularBytes), and one that leads nowhere gets its file. */
+// Why: Opened without waiting: a pipe an agent put here would stop the whole server, not only this call.
 export function appendRegularFileSync(path, text, { follow = false } = {}) {
   const fd = openSync(path, follow ? APPEND & ~(fsc.O_NOFOLLOW ?? 0) : APPEND);
   try {
@@ -188,6 +184,8 @@ export async function copyRegularFile(src, dest, { keepMode = false, keepTime = 
     try {
       if (size) for await (const chunk of from.createReadStream({ start: 0, end: size - 1, autoClose: false })) await to.writeFile(chunk);
       if (keepMode) await to.chmod(mode & 0o777);
+      // Why: Git takes a changed file for unchanged when the copy of its
+      // index is newer: keep the old time, rounded down.
       if (keepTime) { const at = Math.floor(mtimeMs / 1000); await to.utimes(at, at); }
     } finally { await to.close(); }
   };

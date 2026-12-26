@@ -70,24 +70,7 @@ function fmField(yaml, key) {
   return unquote([head, ...items].filter(Boolean).join(' '));
 }
 
-// What Claude Code takes from a SKILL.md frontmatter (2.1.292, its frontmatter reader): `hooks` and `shell` feed the
-// consent badges and `name` the name check, so they are read the way it reads them. It drops a BOM; cuts the block
-// from the first `---` line to the next `---` anywhere, even inside a line (CLI_FRONTMATTER_RE, tried only when a
-// second `---` exists, which keeps it linear); parses it with Bun.YAML — merge keys (`<<`) merged (by bunObject: the
-// `yaml` package's own merge is off), a duplicate key's last value kept (YAML_OPTIONS), a lone CR a line break, every
-// key named by its JS text (bunObject); when that throws, parses it once more after quoting each plain `key: value`
-// line whose value holds YAML syntax and turning leading tabs into spaces (cliRetryText, its own retry); reads a
-// document that is not a map as {}; and names the skill by String(name), untrimmed, when it is set and at most
-// CLI_NAME_MAX characters long. The `yaml` package and Bun do not refuse the same blocks (Bun takes a `!<!>` tag, two
-// merge keys in one map and any number of aliases, and refuses an escaped lone surrogate), and the retry can read other
-// keys than the first parse (a quoted anchor line moves an alias to an earlier anchor), so Worca cannot know which text
-// Claude Code reads: it reads both (cliFrontmatter), shows a badge either reading declares, and checks a name only when
-// the two cannot name the skill differently. A block over FRONTMATTER_PARSE_MAX, one that parses neither way, one whose
-// two readings name the skill differently, or one Bun reads in a way the `yaml` package cannot follow (a throw) is
-// unknown: it shows both badges (a false badge, never a hidden one), and its name cannot be checked, so the skill is
-// invalid (the line reader still gives the name, for display; no real SKILL.md comes near). The cap bounds the CPU on
-// the event loop (the `yaml` package's error path costs ~50 ms per 16 KB; the CLI caps no plugin skill's block, and
-// real ones are a few KB).
+// Why: Read other than Claude Code reads it, a hooks or shell key could run with no consent badge.
 const CLI_FRONTMATTER_RE = /^---\s*\n([\s\S]*?)---\s*\n?/;
 const FRONTMATTER_PARSE_MAX = 16384;
 // resolveKnownTags off: Bun leaves YAML 1.1's explicit tags (!!binary, !!timestamp, !!set, !!omap, !!pairs) as text or a
@@ -183,6 +166,7 @@ function cliRetryText(y) {
     const [, key, value] = m;
     if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) return line;
     if (value.startsWith('[') && value.endsWith(']')) {
+      // Why: This parse throws on a value like [a] [b]: uncaught, a skill Claude Code can read is refused.
       try { if (Array.isArray(parseYaml(value, YAML_OPTIONS))) return line; } catch { /* quoted below */ }
     }
     return CLI_RETRY_SYNTAX_RE.test(value) ? `${key}: "${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"` : line;
@@ -257,6 +241,7 @@ export function readSkillMd(absDir) {
   try {
     const file = join(absDir, 'SKILL.md');
     const st = lstatSync(file);
+    // Why: Reading a SKILL.md that is a FIFO or a link to /dev/zero would block the server.
     if (!st.isFile() || st.size > SKILL_LIMITS.fileBytes) return null;
     return skillMdFields(readFileSync(file, 'utf8'));
   } catch { return null; }

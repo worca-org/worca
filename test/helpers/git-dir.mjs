@@ -21,10 +21,7 @@ process.on('exit', () => {
   }
 });
 
-/** Run a synchronous template build with git's auto-maintenance off. A commit, fetch or merge
- *  otherwise starts `git maintenance run --auto --detach`, which takes `.git/objects/maintenance.lock`
- *  in the background while copyOf is still copying the template: cpSync then fails with ENOENT on a
- *  file that vanished mid-copy. Set through the environment so a build's own git calls inherit it. */
+// Why: Git's background maintenance removes files while a template is copied: the copy then fails.
 function withoutAutoMaintenance(build) {
   const keys = ['GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0'];
   const prev = Object.fromEntries(keys.map((k) => [k, process.env[k]]));

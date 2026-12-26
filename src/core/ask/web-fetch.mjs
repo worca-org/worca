@@ -21,9 +21,7 @@ export const WEB_LIMITS = Object.freeze({
   searchQueryMaxChars: 200, searchMaxBytes: 1024 * 1024, searchMaxResults: 10,
 });
 const USER_AGENT = 'worca-ask/1 (+https://github.com/worca-org/worca)';
-// Pages get a browser-style agent that still names Worca: some sites (chatgpt.com share links, for
-// one) answer any non-browser agent with an empty crawler stub, so the page read came back blank.
-// Keep the Chrome major roughly current: some bot defences flag an old one.
+// Why: Some sites answer a non-browser agent with an empty page, and some block an old Chrome version.
 export const PAGE_USER_AGENT = `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 ${USER_AGENT}`;
 const FETCH_HEADERS = Object.freeze({ 'user-agent': PAGE_USER_AGENT, accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,application/json;q=0.8,*/*;q=0.1', 'accept-encoding': 'gzip, deflate, br' });
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
@@ -129,7 +127,7 @@ const TUNNEL_HEAD_MAX = 16 * 1024;
 export function openTunnel(proxyUrl, host, { signal } = {}) {
   let p;
   try { p = new URL(proxyUrl); } catch { p = null; }
-  // Never echo the proxy URL: it often carries user:password.
+  // Why: The proxy URL often holds a user name and a password: never put it into an error.
   if (!p || (p.protocol !== 'http:' && p.protocol !== 'https:')) return Promise.reject(new WebAccessError('HTTPS_PROXY / HTTP_PROXY is not a valid proxy URL', { code: 'network' }));
   return new Promise((resolve, reject) => {
     const hostname = p.hostname.replace(/^\[|\]$/g, '');
@@ -168,11 +166,15 @@ export function openTunnel(proxyUrl, host, { signal } = {}) {
 export async function httpsTransport({ url, signal, lookup = guardedLookup, headers, env = process.env, ca, method = 'GET' }) {
   const host = url.hostname;
   const proxy = httpsProxyFor(host, { env });
+  // Why: A reused socket skips the lookup that refuses private addresses, so no agent and no keep-alive here.
+  // Why: The socket must dial what this lookup checked: asked again, DNS can answer
+  // with a private address, and a reused socket skips the check.
   if (!proxy) return get(url, { method, headers, lookup, signal, agent: false, ca });
   const blocked = await refusedByLookup(host, lookup, signal);
   if (blocked) throw blocked;
   const socket = await openTunnel(proxy, host, { signal });
-  // No agent: the request runs on this one TLS socket (a global proxy agent never sees it).
+  // Why: Never `agent: false` here: Node then ignores createConnection and
+  // connects directly, past the proxy and the address check.
   return get(url, { method, headers, signal, ca, createConnection: () => tlsConnect({ socket, host, servername: host, ca, ALPNProtocols: ['http/1.1'] }) });
 }
 

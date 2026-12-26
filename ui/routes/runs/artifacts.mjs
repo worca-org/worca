@@ -112,10 +112,7 @@ app.get('/api/runs/:id/recovery-patch', async (req, res) => {
   const scope = ctx.resolveRunScope(req, res);
   if (!scope) return;
   const key = scope.key; // the body's readRunArtifactText(key, …) calls stay unchanged
-  // Prefer a retained-work snapshot (any member's, incl. workspace-suffixed
-  // names) over the done-path diff. Resolved through the artifacts INDEX, which
-  // only gains a row on a SUCCESSFUL snapshot — a truncated or missing file can
-  // never shadow the diff-patch fallback.
+  // Why: Ask the index, not the folder: a snapshot cut short on disk would hide the good diff.
   const arts = await listArtifacts(id).catch(() => []);
   const retainedRel = arts.find((a) => a && a.kind === 'retained-work-patch')?.relPath || null;
   let filename = null;

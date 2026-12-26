@@ -245,7 +245,7 @@ test('runCommand on a Windows shell without bash: NO_BLOCKS says to install Git 
 
 test('Windows pid file rows record the shell (the boot reap checks it before killing)', async () => {
   const file = join(work, 'win-live.json');
-  // kind 'other' and a fake pid: no CIM lookup starts, and this manager is never closed (close would taskkill the pid).
+  // Why: Never close this manager: on Windows, close runs taskkill on whatever process has pid 4242.
   const m = new TerminalManager({ platform: 'win32', pidFile: file, ptyInfo: () => ({ pty: null }),
     shell: () => ({ file: 'C:\\Windows\\system32\\cmd.exe', kind: 'other', platform: 'win32' }),
     spawnImpl: () => ({ pid: 4242, mode: 'pipes', write() {}, resize() {}, signal() {}, onData() {}, onExit() {} }) });
@@ -293,6 +293,7 @@ test('Windows: Git Bash records Ask\'s commands as blocks, reports C:/ folders; 
     assert.ok(ps, `no MSYS ps.exe next to ${GIT_BASH}`);
     const cmds = await waitFor(async () => {
       const text = spawnSync(ps, ['-a'], { encoding: 'utf8', windowsHide: true }).stdout || '';
+      // Why: MSYS lists a short-lived fork stub first; its pid may be gone before the check below.
       if (!/\/usr\/bin\/sleep\s*$/m.test(text)) return null;
       const list = msysCommandPids(await winShellPid(s.pid), parseMsysPs(text));
       return list.length ? list : null;
@@ -304,8 +305,7 @@ test('Windows: Git Bash records Ask\'s commands as blocks, reports C:/ folders; 
   } finally { await win.closeAll(); }
 });
 
-// The manager's waits are unref'd (they never hold a process open). A real shell's child keeps the loop alive; a fake
-// shell has none, so this interval does, or node:test on Node 22 sees an empty loop while a wait is still pending.
+// Why: Without this, Node 22 ends the file while a wait is pending: the manager's timers are unref'd.
 const keepAlive = setInterval(() => {}, 1000);
 after(() => clearInterval(keepAlive));
 

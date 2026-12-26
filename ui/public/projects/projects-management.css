@@ -143,6 +143,7 @@
    tab, Add project) above the scrim by z-index — which cannot escape a transformed ancestor.
    none ↔ translateX() still animates (none is the identity). */
 .proj-screen-list .topbar{padding-top:26px;}
+/* Why: A transform at rest is a stacking context: the tour's ringed control stays under its scrim. */
 .proj-screen-list{transform:none;}
 .proj-screen-detail{transform:translateX(100%);padding:0;background:var(--bg);}
 .proj-shell.detail-open .proj-screen-list{transform:translateX(-100%);}

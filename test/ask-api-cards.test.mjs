@@ -90,14 +90,7 @@ after(async () => {
   if (prevHome === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prevHome;
   delete process.env.WORCA_MOCK;
   process.chdir(origCwd);
-  // A stopped orchestrator still flushes artifacts for a few ticks, so a plain
-  // recursive rm races those writes and ENOTEMPTYs under full-suite load (seen
-  // once in ~2 `npm test` runs; never in isolation). Retry, and never let
-  // teardown hygiene fail the file.
-  // Windows cannot unlink an open file: with the sqlite handle still open the
-  // recursive rm retries at EVERY directory level (rimraf compounds maxRetries
-  // per level) and the worker never exits — the suite "hung" there. Close the
-  // handle first so the reap is a plain delete.
+  // Why: On Windows rm retries an open SQLite file at every folder level and never ends: close it first.
   closeDbForTests();
   const reap = (dir) => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => {});
   if (cwdSandbox) await reap(cwdSandbox);

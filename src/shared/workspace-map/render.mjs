@@ -30,6 +30,7 @@ const TAG_OPEN = /<(?=[A-Za-z!?/])/g;
  *  `\\<textarea>`: one more would turn it into an escaped backslash and a live tag). Idempotent. */
 const noTag = (s) => s.replace(/(?:https?:\/\/|ftp:\/\/|www\.)\S*/gi, (u) => u.replace(TAG_OPEN, '&lt;'))
   .replace(/(?<!\\)((?:\\\\)*)<(?=[A-Za-z!?/])/g, '$1\\<');
+// Why: Redact first: once a tag is escaped, the redactor no longer sees the secret inside it.
 const oneLine = (s) => (typeof s === 'string' ? noTag(redactSecrets(s.replace(/\s+/g, ' ').trim())) : '');
 /** One line for a PATH: only line breaks become spaces, so a quoted path keeps its inner spacing
  *  (`C:\Users\Jane  Doe\…` must stay copyable). */

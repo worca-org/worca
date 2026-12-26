@@ -278,7 +278,7 @@ async function readResults(pipelineDir) {
   try { return JSON.parse(await readRegularText(join(pipelineDir, RESULTS_FILE))); } catch { return null; }
 }
 
-// results.mjs: summary.filesChanged already includes deletions (filesDeleted counts the same rows).
+// Why: filesChanged counts the deleted files already; adding filesDeleted would count them twice.
 const changedFiles = (s) => (s ? (s.filesNew | 0) + (s.filesChanged | 0) : 0);
 
 /** Graph engine: step.phase is the agent key (orchestrator.mjs "legacy column"). Map to the UI phase. */
@@ -377,11 +377,7 @@ export async function snapshotFromHarness(harness, { status, error = null } = {}
     steps: withUiPhases(st.steps || [], st.stepper?.graph),
     subAgents: st.subAgents || [],
     workflow: {
-      // `||`, NOT `??`: buildGraphManifest stores `template: { id: tpl?.id ?? '', name: tpl?.name ?? '' }`
-      // (shared/graph/manifest.mjs) and manifestTemplate repeats the `?? ''`. An EMPTY STRING is
-      // not nullish, so with `??` a run that died while the stepper still held the Auto bootstrap
-      // manifest recorded `{id:'', name:''}` and never fell through to harness.workflowId. The
-      // orchestrator guards the same value the same way (orchestrator.mjs, `… .name || name`).
+      // Why: `||`, not `??`: a run that ended early has an empty id and name here, and they must fall through.
       id: tpl?.id || stepperTpl?.id || harness.workflowId || null,
       name: tpl?.name || stepperTpl?.name || null,
       version: tpl?.version ?? null,

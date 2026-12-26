@@ -17,8 +17,7 @@ app.get('/api/fs/pick-folder', (req, res) => {
   res.json({ available: !ctx.REMOTE_MODE && nativeDialogAvailable() });
 });
 app.post('/api/fs/pick-folder', async (req, res) => {
-  // Limited: a native dialog would open on the server with the whole disk in it; the UI
-  // falls back to the in-app browser, which stays inside the allowed folders.
+  // Why: On a hosted Worca this would open a dialog on the server's screen, with its whole disk in it.
   if (ctx.fsLimitedHere(req)) return res.json({ status: 'unsupported' });
   // `purpose` only picks the dialog title from a closed set (folder-dialog.mjs);
   // `multiple` (strictly true) asks for a multi-select dialog where the OS has one.

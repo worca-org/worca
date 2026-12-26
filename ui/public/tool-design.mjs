@@ -55,6 +55,7 @@ export function createDesignKind({ doc, studioFor, onFocus = null }) {
     const designId = idOf(w.tab);
     let r = null;
     try { r = onFocus ? await onFocus(w.tab.scope.id, designId) : { ok: false, code: 'NOT_HERE' }; } catch (e) { r = { ok: false, error: e?.message }; }
+    // Why: All tabs share one host: a late refusal would replace what the tab shown now has drawn.
     if (waiting !== w || r?.ok) return;   // the tab left, or the chat follows (ready gives the stage)
     if (r?.code === 'NOT_IN_CHAT') { line(w.host, 'No design here', DESIGN_GONE); return; }
     const again = doc.createElement('button');

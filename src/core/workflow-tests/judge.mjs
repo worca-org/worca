@@ -15,7 +15,8 @@ import { judgeSystemPrompt, fenceTag, SUBJECT_MAX, CONTEXT_MAX, clipText, judgeP
 import { firstLine as firstErrLine } from '../../shared/error-text.mjs';
 
 export const JUDGE_TIMEOUT_MS = 120_000;
-/** D88: an empty folder of Part 4's own, so no project's settings, skills or CLAUDE.md load into a call. */
+// Why: This folder must stay empty: in any other, that folder's settings,
+// hooks and CLAUDE.md would load into every check.
 export function judgeScratch() {
   const d = join(worcaHome(), 'tmp', 'workflow-tests', 'judge');
   mkdirSync(d, { recursive: true });

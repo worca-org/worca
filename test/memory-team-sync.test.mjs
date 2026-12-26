@@ -220,6 +220,7 @@ test('a flush waiting on the lock when the switch goes off pushes nothing (D1: n
     await writeA('leak-check', note('Queued before the switch', 'Must never reach the team.'));
     waiting = flushTeamMemory(keyA, noSleep);   // passes the on-check now, then waits for this flush's lock
     writeProjectSettings({ projectDir: dirA }, { 'memory.team': null });
+    // Why: Never await this here: it needs the lock that the running flush holds, so the test would stall.
     offDone = teamMemorySettingChanged(keyA, dirA);   // never awaited here: it needs the lock this flush holds
   } } });
   assert.equal(r.ok, true, JSON.stringify(r));

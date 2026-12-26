@@ -119,8 +119,8 @@ export function checkRemoteAccessConfig(cfg, { bindHost = '127.0.0.1', gateways 
     if (!secureUrl(id.issuer)) errors.push('WORCA_IDENTITY_ISSUER must be an https URL (http only for localhost)');
     if (!secureUrl(id.jwksUrl)) errors.push('WORCA_IDENTITY_JWKS_URL must be an https URL (http only for localhost)');
     if (!id.audience.length) errors.push('WORCA_IDENTITY_ISSUER is set but there is no audience: set WORCA_IDENTITY_AUDIENCE or an exact host in WORCA_ALLOWED_HOSTS');
-    // W2: with a shared issuer, a suffix entry would accept the Origin of every other instance
-    // under the same domain. The issuer's audience check stops their tokens, not their pages.
+    // Why: Instances of one issuer share a domain: a suffix entry would let
+    // the pages of every other instance call this one.
     const suffixes = cfg.allowedHosts.filter((h) => h.startsWith('.'));
     if (suffixes.length) errors.push(`WORCA_ALLOWED_HOSTS: with WORCA_IDENTITY_ISSUER, list exact hosts only (remove ${suffixes.join(', ')})`);
   } else if (cfg.identity) {
@@ -206,11 +206,7 @@ export function isLoopbackPeer(address) {
   return a === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(a);
 }
 
-/** The IPv4 gateway of the default route (destination and mask 0, flags UP and GATEWAY) in a /proc/net/route
- *  table (Linux, hex little-endian). Other routes are left out: a second network, a VPN or a static route can
- *  name a LAN router, which is a network caller, not Docker's published-port proxy (V15). Under
- *  `network_mode: host` the default route itself is the LAN's, so the image must bind 127.0.0.1 there
- *  (docs/docker.md "Network"). */
+// Why: Only the default route counts: a VPN or a second network names a LAN router, whose callers are not Docker's.
 export function routeGateways(table) {
   const out = [];
   for (const line of String(table || '').split('\n').slice(1)) {
@@ -229,14 +225,7 @@ export function readRouteGateways(read = () => fs.readFileSync('/proc/net/route'
   try { return routeGateways(read()); } catch { return []; }
 }
 
-/**
- * G4: who may talk to a local-mode server at all. The Host guard reads header text, so on a
- * non-loopback bind (WORCA_HOST=0.0.0.0) a network caller could send `Host: localhost` and get the
- * whole API, terminal included. Local mode therefore also needs a loopback TCP peer, or one of
- * `gateways`: in the worca image Docker's published port arrives from the container's gateway, while
- * a sidecar on the same network keeps its own address. Remote mode is unchanged: every caller there
- * passes the identity check, and isInContainer still requires a peer on this box (isThisBox).
- */
+// Why: On an open bind anyone can send "Host: localhost", so the address of the caller has to be checked as well.
 export function createPeerGuard(cfg, { gateways = [], relays = null } = {}) {
   if (isRemoteMode(cfg)) return () => true;
   const trusted = new Set(gateways.map(unmapV4));
@@ -260,10 +249,13 @@ export function watchRelayPeers(env = process.env, { lookup, intervalMs = 15_000
   const look = lookup || ((h) => dns.promises.lookup(h, { all: true }));
   const refresh = async () => {
     const next = new Set();
+    // Why: The relay may not be up yet: a failed lookup that gets out of here would end the server.
     for (const h of hosts) { try { for (const r of await look(h)) next.add(unmapV4(r.address)); } catch { /* not up yet */ } }
     addrs = next;
   };
   refresh();
+  // Why: A restarted relay gets a new address: looked up only once, the new
+  // relay stays shut out and the old address trusted.
   const t = setInterval(refresh, intervalMs);
   t.unref?.();
   return { has: (a) => addrs.has(unmapV4(a)), stop: () => clearInterval(t), refresh };

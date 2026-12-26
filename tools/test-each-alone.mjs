@@ -107,7 +107,7 @@ function eachAlone(file) {
     console.error(`${file}: cannot run each test alone by name: ${refuse.join('; ')}`);
     return 2;
   }
-  // The child's report is read as plain text: no colours from an agent shell's FORCE_COLOR.
+  // Why: An agent shell's FORCE_COLOR colours the report: judge() then reads 0 tests and fails each one.
   const env = { ...process.env };
   delete env.FORCE_COLOR;
   delete env.NODE_TEST_CONTEXT;

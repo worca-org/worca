@@ -117,6 +117,7 @@ const result = (errors, value) => ({ ok: errors.length === 0, errors, value });
  *  names the item — and the rest, whose path may still quote an agent-written member key, is
  *  redacted and clipped to 300 chars. The checker CLI keeps printing the full message to the agent. */
 export function storedCheckError(message) {
+  // Why: Redact before the cut: a secret cut in half no longer looks like one and would be stored.
   return redactSecrets(String(message ?? '').replace(/: unknown (entry|member) [\s\S]*$/, ': unknown $1')).slice(0, 300);
 }
 

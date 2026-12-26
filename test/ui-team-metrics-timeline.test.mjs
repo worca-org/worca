@@ -43,9 +43,7 @@ async function boot({ fetchHandler, url = 'http://localhost:4317/' } = {}) {
 }
 
 const respond = (body, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) });
-// The timeline opens on the current calendar month, so records a few hours old fall into the
-// previous month shortly after midnight on the 1st. Pin the clock (Date only; timers stay real)
-// to a mid-month, mid-week noon in local time so every fixture sits inside the shown period.
+// Why: The page shows the current month: on the real clock these records fall out of it early on the first.
 mock.timers.enable({ apis: ['Date'], now: new Date(2026, 5, 17, 12).getTime() });
 const now = Date.now();
 const iso = (t) => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z');

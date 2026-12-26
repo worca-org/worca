@@ -159,8 +159,7 @@ async function storedRequestOf(body, stageId, projectDir, startedBy = null, pres
   const request = { ...body };
   // presetId: the link lives in the ticket's preset_id column (v63), never in the replayed body.
   for (const k of ['scheduledFor', 'repeat', 'after', 'afterPolicy', 'sourceFromPrevious', 'ifMissed', 'graceMin', 'extras', 'internal', 'presetId', ...(body.repeat ? ['rerunOf'] : [])]) delete request[k];   // a one-off fire keeps rerunOf; a repeat's fires are not reruns
-  // Text the user authored is part of the request: a prompt FILE is frozen now, so a
-  // file deleted or half-edited overnight cannot fail an unattended run.
+  // Why: The file can be gone or half edited when the ticket fires with nobody there, so its text is kept.
   if (request.source && request.source.type === 'markdown' && request.source.promptFile && !request.source.promptText) {
     const promptText = await readPromptFile(projectDir, request.source.promptFile);
     request.source = { type: 'markdown', promptText };
@@ -206,8 +205,7 @@ async function scheduleRequest({ body, sched, title, askLink, budget, projectDir
     const id = randomUUID();
     const request = await storedRequestOf(body, id, projectDir, startedBy, preset, plan, startedBySource);
     const moved = cardMoved(id); if (moved) return moved;
-    // Both arms carry ifMissed / graceMin: parseScheduleRequest filled them with the Settings defaults
-    // (an after body may not name them), and a chained ticket later moved to a time shows them.
+    // Why: Without these, a chained run moved to a time ignores Settings: a slot set to be skipped starts late.
     const chain = sched.after ? {
       after: { kind: sched.afterRef.kind, id: sched.afterRef.id }, afterPolicy: sched.afterPolicy, sourceFromPrevious: sched.sourceFromPrevious, ifMissed: sched.ifMissed, graceMin: sched.graceMin,
     } : { runAtMs: sched.runAtMs, ifMissed: sched.ifMissed, graceMin: sched.graceMin };
@@ -309,6 +307,7 @@ async function fireResumeTicket(ticket, pipelineId) {
       by: scheduledBy || 'local',
       mock: ctx.serverMockMode(),
       ...(engine ? { engine } : {}),
+      // Why: Without auto here, a run started with --yes stops at its next question and nobody answers it.
       ...(internal.autoLimitResume ? { autoLimitResume: true } : {}), ...(saved.resumePoint?.runAuto === true ? { auto: true } : {}),   // --yes stays
     });
     // The feed learns how the resumed run ends through the same recordOutcome hook a
@@ -376,7 +375,7 @@ async function fireTicket(ticket) {
       if (!gitAvailable()) return { ok: false, error: GIT_MISSING.message, transient: false };
       if (fromPid && workModeOfRow(findPipelineRowById(fromPid)) !== 'git') return { ok: false, error: "a Folder project run cannot start from the previous run's branch", transient: false };
       const prev = p.pipelineId ? previousBranchesOf(p.pipelineId) : null;
-      // Backstop only: the gate already waits for a merge back (pipelineGate). A FORCED ticket skips the gate.
+      // Why: A forced ticket skips the gate: without this it fails for good while that run still merges back.
       if (prev && prev.pending) return { ok: false, error: 'the run before it is still merging its work back', transient: true };
       if (!prev) return { ok: false, error: 'the run before it left no branch to start from', transient: false };
       if (prev.sourceBranch) {
@@ -434,6 +433,7 @@ async function fireTicket(ticket) {
 function liveProbe({ id, pipelineId }) {
   const e = ctx.liveRunEntry(id) || (pipelineId ? ctx.liveRunEntry(pipelineId) : null);
   const pid = e?.pipelineId || pipelineId;
+  // Why: A run commits its work after its done frame: a chained run started on that frame would miss it.
   return (!!e && !ctx.SETTLED_RUN.has(String(e.status || ''))) || (!!pid && ctx.isFinishingRun(pid));
 }
 
@@ -447,6 +447,7 @@ function afterRunSettled(orch) {
   // Git event automations (#711): a finished event run writes back now, not at the next tick.
   ctx.kickAutomations();
   try {
+    // Why: Not caught, a throw here is an unhandled rejection in launchEntry, which ends the whole server.
     const st = orch.getState?.();
     // PR when the run finishes; never throws.
     card = Promise.resolve().then(() => prAutoFinisher()?.afterSettled(st)).catch((err) => console.error(`[worca-ui] PR when done failed: ${err?.message || err}`));

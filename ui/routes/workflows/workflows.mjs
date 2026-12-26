@@ -76,14 +76,7 @@ app.get('/api/workflows', async (req, res) => {
 
 app.get('/api/workflows/:id', async (req, res) => {
   try {
-    // ONE gate, ONE message: an archived id explains itself instead of reading
-    // as a plain 404 (assertRunnableWorkflow owns both texts). checkGraph:false —
-    // this is a READ (the Composer's Open): a template stranded by an agent-port
-    // edit must still load, or the user could never repair it. The RUN path keeps
-    // the graph check.
-    // ?use=live (flag workflowTests; plans/workflow-tests-plan.md D2): what a RUN uses — the version in use — for
-    // the screens before a run (New run, the Ask run card), so they show the graph that will run. The default stays
-    // the draft (the Composer's Open); with the flag off, 'live' is the row anyway.
+    // Why: A graph that no longer validates must still open here, or nobody could repair it.
     const use = req.query.use === 'live' && flagEnabled('workflowTests') ? 'live' : 'draft';
     const wf = await assertRunnableWorkflow(req.params.id, { checkGraph: false, use });
     // Settings › Memory: the built-in reads with the pair every defragment run will use, so New

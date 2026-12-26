@@ -87,8 +87,7 @@ function pendingStopOf(id) {
  *  settle it here, through the same action the UI and chat use (stop-paused.mjs). */
 async function stopPaused(row, { json, out, c, commandId = null, consumed = null }) {
   const title = row.title || row.id;
-  // The row reads paused before the owner has finished its pause (audit, results, task-source report,
-  // teardown), and two harnesses must never work one run: wait until the owner lets go.
+  // Why: The row reads paused before its owner has let go: stopping now would put two processes on one run.
   const readOwner = () => getDb().prepare('SELECT status, owner_pid, owner_host, heartbeat_at FROM pipelines WHERE id = ?').get(row.id);
   const held = (r) => r?.status === 'paused' && r.owner_pid != null && !isDeadOwner(r);
   const release = Date.now() + confirmMs();

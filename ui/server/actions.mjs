@@ -54,7 +54,7 @@ function refuseAgentCaller(res) { res.status(403).json(ACTIONS_AGENT_REFUSAL.bod
 function noRawCommand(req, res) {
   try { assertNoRawCommand(req.body); return true; } catch (e) { res.status(400).json({ error: e.message, code: e.code }); return false; }
 }
-/** D12: live actions of this server plus any other process that shares the pid file. */
+// Why: Another Worca process may run a service in a checkout: its run must not be released as idle.
 const busyActionRunIds = (extra = []) =>
   new Set([...actions.running().map((s) => s.runId), ...busyRunIdsFromPidFile(actionsPidFileNow()),
     // #573: open terminals too. The terminals are made after this; it only runs at request/boot time.
@@ -87,6 +87,7 @@ function recordActionFrame(instanceId, frame) {
 actions.on('line', ({ instanceId, stream, text }) => recordActionFrame(instanceId, { type: 'action-line', stream, text }));
 actions.on('status', (snap) => {
   const e = actionEntry(snap.instanceId);
+  // Why: The page drops a frame whose seq is not above the last one: a re-run must not start at 0 again.
   if (snap.status === 'starting' && e.status !== 'starting') { e.events = []; }   // re-run: fresh buffer, seq keeps rising
   e.status = snap.status; e.forRun = snap.runId; e.endedAt = snap.endedAt;
   recordActionFrame(snap.instanceId, { type: 'action-status', snapshot: snap });
@@ -102,18 +103,12 @@ function runRowForScope(req, res) {
   return row;
 }
 const isLiveRun = (id) => ctx.liveRunIds().includes(id);
-/**
- * D30: this process is still inside the run's orch.run()/orch.resume() promise. liveRunIds() drops a run
- * the moment its status reads 'done', and that happens BEFORE the harness's finally (teardown + keep
- * policy). `settled` is set by the .finally at each launch site, so a run torn down long ago, or one whose
- * teardown skipped the worktreeRemoved stamp, never reads as finishing. A paused run being stopped
- * (STOPS_IN_FLIGHT) is finishing too: its entry settled long ago, its row and its done frame read
- * stopped, and its teardown is still committing and removing the worktree.
- */
+// Why: `settled`, not the status: a run already reads done while its worktree is still being saved and removed.
 const isFinishingRun = (id) => ctx.STOPS_IN_FLIGHT.has(id) || [...ctx.runs.values()].some((r) => r.kind !== 'action' && r.kind !== 'scriptbench' && r.pipelineId === id && !r.settled);
 const memberFor = (row, key) => { const ms = membersOfRow(row); return key ? ms.find((m) => m.projectKey === key) : (ms.length === 1 ? ms[0] : null); };
 const checkoutRecOf = (runId, pk) => checkoutRecordsFor(findPipelineRowById(runId))?.members.find((x) => x.projectKey === pk) || null;
 async function stopMemberServices(runId, projectKey) {
+  // Why: First: a stack between two steps would check the run out again and start the next one.
   for (const k of [...stackTokens.keys()]) if (k.startsWith(`${runId}:`)) stackTokens.delete(k);   // cancel starting stacks first
   // stop() awaits a pending spawn, so a stack step that was mid-launch is caught here too.
   await actions.stopWhere((s) => s.runId === runId && (!projectKey || s.member === projectKey));
@@ -124,13 +119,7 @@ async function stopMemberServices(runId, projectKey) {
 const stopCheckoutServices = (pk, runId) => stopMemberServices(runId, pk);
 const activeActionSnaps = (runId) => actions.listFor(runId).filter((s) => ['starting', 'running', 'ready'].includes(s.status));
 
-/**
- * D25: one setup per checked-out member. Concurrent callers share the promise.
- * Resolves true when actions may start (setup ok / none / skipped), false otherwise. Never throws.
- * `enabled` is the D4 gate, computed by the CALLER while it still holds the live request
- * (`actionsEnabledHere(req)`): the job outlives the response, and isInContainer(req) reads req.socket.
- * Taking a value, not `req`, lets the stack loop (which runs after its response) call it too.
- */
+// Why: Callers share one job: two setups at once in one checkout would overwrite each other.
 function ensureSetup(runId, pk, { enabled, rerun = false }) {
   const key = `${runId}:${pk}`; let settled = false;   // settled: this job wrote a setup state (none / skipped / ok / failed)
   if (setupJobs.has(key)) return setupJobs.get(key);
@@ -151,6 +140,7 @@ function ensureSetup(runId, pk, { enabled, rerun = false }) {
       const snap = await actions.start({ runId, member: pk, worktreeDir: rec.worktreeDir, branch: rec.branch,
         action: { id: SETUP_ACTION_ID, label: 'Setup', kind: 'task', cmd: cfg.setup, cmdWin32: null, cwd: '.', env: [], openUrl: null, ready: { kind: 'immediate' } } });
       end = await actions.waitFor(snap.instanceId, (s) => ['exited', 'failed', 'stopped'].includes(s.status), 3_600_000);
+    // Why: Without this catch a setup that cannot start stays 'running', and its card says Setting up for good.
     } catch { /* start failed or timed out → failed below */ }
     const ok = end?.status === 'exited' && end.exitCode === 0;
     const ms = Date.now() - t0;

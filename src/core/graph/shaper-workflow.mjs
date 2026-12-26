@@ -36,6 +36,5 @@ export const GRAPH_SHAPER_WORKFLOW = deepFreeze({
   ],
 });
 
-/** Every shape this workflow has been SHIPPED as before the current one, newest last. Empty: the first shape is the
- *  constant above. When the shape changes, append the OUTGOING fingerprint here and bump SCHEMA_VERSION. */
+// Why: Installs keep the old graph unless its fingerprint is added here and SCHEMA_VERSION is bumped.
 export const SHAPER_SHIPPED_FINGERPRINTS = Object.freeze([]);

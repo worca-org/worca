@@ -45,6 +45,7 @@ function prefillModelEditor(editor, pre) {
   if (efforts.size) {
     for (const cb of editor.querySelectorAll('.mv-effort-cb')) cb.checked = efforts.has(cb.value);
   }
+  // Why: A global entry hides the plugin's price, so a copy saved without it is priced by the CLI.
   setModelCost(editor, pre.cost || null);
   // A bridged source (Edit a copy of a plugin model): the upstream
   // travels, but a MASKED key echo must not — create mode stores literally.
@@ -95,11 +96,7 @@ async function copyModelEnvValue(btn) {
   }
 }
 
-// "Show values" toggle: swap every UNTOUCHED masked input to the real stored
-// value (fetched raw), and back. User-edited inputs are never clobbered in
-// either direction. dataset.original tracks what "untouched" means so the
-// write-only PATCH semantics keep working: a revealed raw value echoed on
-// save just rewrites the same value. `fill`: the close guard's, for a swap is no change of the person's.
+// Why: Show and Hide must skip a value the person typed over, or the key they typed is lost.
 async function toggleModelEnvReveal(btn, fill) {
   const editor = btn.closest('.mv-editor');
   // A copy reveals its source's values (data-copy-from): the rows it shows are the source's masks.
@@ -130,6 +127,7 @@ async function toggleModelEnvReveal(btn, fill) {
         const v = row.querySelector('.mv-env-val');
         const key = row.dataset.key;
         if (!v || !(key in data.env)) continue;
+        // Why: Without this, Show values replaces a key the person just typed with the stored one.
         if (v.value !== v.dataset.original) continue; // user edited — keep their text
         v.dataset.masked = v.dataset.original;
         v.value = data.env[key];
@@ -482,7 +480,7 @@ export function createModelDialog({ host: el, deps }) {
     if (!t || !el.modelEditorModal.contains(t)) return;
     const c = t.classList;
     if (c.contains('mv-cancel') || c.contains('mvx-cancel') || c.contains('mdl-close')) { modelEditorGuard?.cancel(); return; }
-    // A Save or an import is out: every screen stays as it is (a synthetic click reaches a disabled button too).
+    // Why: While a Save is out no button may change the screen: its refusal would land on a form nobody sees.
     if (modelDialogBusy()) return;
     if (c.contains('mdl-next')) addStep1Next(t.closest('.mdl-add'));
     else if (c.contains('mv-back')) modelDialogBack();

@@ -29,7 +29,7 @@ export function buildSummaryPrompt(redacted) {
 /** The model's reply → one clean line, or null for empty / refusal / question. */
 export function parseSummary(raw, max = ASK_LIMITS.commandSummaryMaxChars) {
   const first = String(raw || '').split('\n').map((l) => l.trim()).find(Boolean) || '';
-  // Each end is matched from the first character of its run only: a long run is read once, not once per character.
+  // Why: Without the lookbehind a reply of 100,000 quotes blocks the server for seconds.
   const line = first.replace(/^["'`“]+/, '').replace(/(?<!["'`”])["'`”]+$/, '').replace(/(?<!\.)\.+$/, '').trim();
   if (!line || isRefusalTitle(line)) return null;
   return cleanCommandSummary(line, max);
@@ -86,7 +86,7 @@ export function createCommandSummariser({ pickModel, run, onCost, now = Date.now
   return { summarise, size: () => cache.size };
 }
 
-/** The server's side, per command card: gate → summarise → patch the stored card → tell the open chat. Never throws. */
+// Why: The caller does not wait for this: an error that gets out ends the server.
 export async function summariseCommandCard({ threadId, cardId, blockId, command }, { enabled, summariser, flipCard, broadcast }) {
   try {
     if (!enabled()) return null;

@@ -471,8 +471,7 @@ test('GET /api/ask/history counts threads, worktrees, attachments and in-flight 
   const thread = store.createThread();
   const msg = store.appendMessage(thread.id, { role: 'user', text: 'x' });
   store.addAttachment(thread.id, msg.id, { name: 'n.md', text: 'hello' });
-  // An earlier test's mock turn may still be settling — wait for the table to go quiet
-  // so the fake job below is the ONLY running one.
+  // Why: An earlier test's mock turn may still run: without this wait the job count below flakes.
   await new Promise((res, rej) => {
     const t0 = Date.now();
     (function tick() {

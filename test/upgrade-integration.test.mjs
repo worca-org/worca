@@ -65,6 +65,7 @@ before(async () => {
   await writeFile(join(md, 'settings.json'), JSON.stringify({ note: 'bootstrap stays' }, null, 2));
 
   // ── 1) legacy registries ───────────────────────────────────────────────────
+  // Why: Never register a real checkout here: the import moves its .worca-cc/config.json away.
   await writeFile(join(md, 'projects.json'),
     JSON.stringify([{ name: 'Repo A', path: repoA }, { name: 'Repo B', path: repoB }], null, 2));
 

@@ -1,12 +1,5 @@
 #!/usr/bin/env node
-// tools/verify-schedules-cdp.mjs — proves in Chrome that the Schedules page is laid out, coloured and worked as its mockup
-// boards say, at 1440 and at 390 px (docs/scheduled-runs.md).
-// Two homes are seeded: Home A with every kind of schedule, Home B empty. The checks run in the light scheme; the dark one
-// is only shot. The shots go to SCHEDULES_SHOTS (default: a new temp folder, printed) and stay, for a person to compare
-// with boards 1, 2, 3, 4, 5, 9 and 10, which are not in the repository: the proof checks values, not pixels.
-// Run: npm run verify:schedules [-- --root DIR] [--report-only]
-//   --root DIR     the tree whose server and store are used and whose ui/public is served (default: this repo)
-//   --report-only  print the failed checks but exit 0
+// Usage: npm run verify:schedules [-- --root DIR] [--report-only], shots in SCHEDULES_SHOTS
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -42,6 +35,7 @@ const code = path.join(home, 'code');
 const PROJ = {};
 const { base, load, switchHome } = await startProofServer({ root: ROOT, home,
   env: { WORCA_HOME: homeA, WORCA_TEST_ALLOW_HOME_FALLBACK: '1' },
+  // Why: Only in seed: under the real HOME git may ask for a signing key and hang, or run personal hooks.
   async seed() {   // once HOME has moved: git then reads no setting of this machine
     for (const name of ['lumen-docs', 'nimbus-crm']) {
       const dir = path.join(code, name);

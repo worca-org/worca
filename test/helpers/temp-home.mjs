@@ -56,23 +56,18 @@ export function useTempHome(after, prefix = 'worca-cc-home-') {
   process.env.HOME = home;
   process.env.USERPROFILE = home;
   process.env.WORCA_HOME = home;
+  // Why: An open database keeps its old home: without this reset the tests would write into that store.
+  // Why: Without this reset a database opened earlier stays on its old home, which may be a live store.
   _resetForTests(); // db reopens at this home on the next getDb()
   after(() => {
-    // NEVER re-expose the real ~/.worca-cc. node:test runs after-hooks FIFO, so
-    // this cleanup can fire BEFORE a suite's own after() that stops background
-    // orch.run() work — and a late status write re-resolves worcaHome() at
-    // write time. So park the env on a quarantine path under tmpdir instead of
-    // restoring the previous value: late writes land in throwaway /tmp junk.
-    // Never restore `prev` — a direct `node --test file.mjs` inherits the
-    // shell's WORCA_HOME, which may be a live store (an agent run under
-    // `WORCA_HOME=… worca ui` left its mock runs in that store's database).
+    // Why: node:test runs after hooks in the order they were added, so a run may still write
+    // here: never put back the old WORCA_HOME, it can be a live store.
     process.env.WORCA_HOME = quarantineHome();
     if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
     if (prevProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = prevProfile;
     if (prevSettingsFile === undefined) delete process.env.WORCA_SETTINGS_FILE; else process.env.WORCA_SETTINGS_FILE = prevSettingsFile;
     _resetForTests(); // next getDb() reopens against the restored home
-    // Throwaway tmp: on Windows a lingering handle (Defender, a just-closed
-    // sqlite file) EPERMs the delete — retry, and never fail the file over it.
+    // Why: On Windows a just-closed handle can still block the delete: that must not fail the file.
     try { rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); } catch { /* best effort */ }
   });
   return home;

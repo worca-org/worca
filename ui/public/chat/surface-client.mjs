@@ -73,6 +73,7 @@ export function createSurfaceChatClient({ fetch: fetchFn, sendWs = () => {}, onC
     if (!snap.thread || !isOwn(snap.thread)) { drop(); return false; }
     model = createThreadModel({ threadId: id });
     model.load(snap);
+    // Why: Else a reply that ended while the socket was down leaves busy() true and blocks every send.
     awaiting = null;                             // the snapshot's inFlight speaks for any turn in progress
     if (snap.inFlight) sendWs({ type: 'subscribe', threadId: id });
     onChange('structure');

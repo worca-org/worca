@@ -140,6 +140,7 @@ test('max decisions reached → the run pauses with night_guardrail', async () =
   // pause() is a no-op unless the run is 'running' (a fresh harness is 'idle').
   orch.state.status = 'running';
   const p6 = orch._ask({ id: 'c6', kind: 'clarify', questions: Q });
+  // Why: Attached after the tick, the rejection would be unhandled and fail this file.
   const rejected = assert.rejects(p6, (e) => isPause(e));   // attach before the tick rejects it
   await clock.tick(0);
   await rejected;

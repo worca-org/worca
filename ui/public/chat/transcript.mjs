@@ -144,6 +144,7 @@ export function createTranscript(ctx) {
   }
   function disposeCardEntry(c) {
     try { if (c.cancelAnim) c.cancelAnim(); } catch { /* ignore */ }
+    // Why: A card whose dispose throws would stop every later repaint of the chat.
     try { if (c.dispose) c.dispose(); } catch { /* a dead mount never breaks a render */ }
   }
   /** Drop cached card elements whose block is gone (keep = the live ids), or every one. */
@@ -299,7 +300,7 @@ export function createTranscript(ctx) {
    *  when none is left. */
   function ensureRunTick() {
     if (runTick || st.destroyed) return;
-    // Bare setInterval, unref'd — the startElapsed() precedent (a jsdom window timer has no unref()).
+    // Why: Without unref() the tick holds a test process open after its last test.
     runTick = setInterval(onRunTick, RUN_TICK_MS);
     if (runTick && typeof runTick.unref === 'function') runTick.unref();
   }
@@ -684,8 +685,7 @@ export function createTranscript(ctx) {
 
   function buildMessage(row) {
     const wrap = make('div', `ask-msg ask-msg-${row.role}`);
-    // The model REPLACES a row object on upsert (ask-model upsertRow), so every
-    // closure below reads the latest one through this, never the captured `row`.
+    // Why: The model replaces the row object: a closure that reads `row` instead of `cur` shows old data.
     let cur = row;
     let patch = null;   // the in-place update for an assistant row; null ⇒ update() rebuilds
     let relevel = null; // re-decides the activity's toggle after a mode change (assistant rows only)
@@ -871,9 +871,7 @@ export function createTranscript(ctx) {
       patch = (row2) => { cur = row2; activity.update(row2); renderTail(); };
       relevel = () => activity.update(cur);
     }
-    // A card the row should hold but no longer does. buildCard hands back the cached element (its cache rule
-    // still runs: a stale card is rebuilt, once per pass through cardMemo) or a fresh one; either one outside
-    // `wrap` means the row must be painted again. A user row renders no cards, so it never asks.
+    // Why: Without this, an older draft card keeps Save and Edit after a newer draft lands in a later answer.
     const cardsAway = (r) => r.role !== 'user' && (r.blocks || []).some((b) => {
       if (!b || b.kind !== 'card' || b.id == null) return false;
       const c = buildCard(b);

@@ -420,11 +420,7 @@ test('formatIssue names the offending node or wire', () => {
   assert.equal(formatIssue(null), '?: ');
 });
 
-// MAJ-2: buildContext (port resolution + classifyLoops -> condensationTopo,
-// O(n^2)) used to run on the RAW input and the ceilings were only consulted
-// afterwards inside V1, so an oversized POST blocked the event loop for seconds
-// and then answered with an N+3-entry error array. The ceilings now short-circuit
-// BEFORE any context is built, and the issue list is capped at that one V1.
+// Why: Nothing here sees the limits move behind the port lookup: a huge graph would block the server.
 test('MAJ-2: an over-limit graph short-circuits to a single V1 error', () => {
   const over = { ...ok(), nodes: [...ok().nodes, ...Array.from({ length: 3 }, (_, i) => A(`x${i}`, 'clarify'))] };
   const r = V(over, { limits: { maxNodes: 4, maxWires: 99 } });

@@ -39,7 +39,7 @@ async function repo(name) {
   return dir;
 }
 
-// The started scan fails fast on the fake CLI; let it settle before teardown removes its home.
+// Why: A scan still running when teardown deletes its folders makes this file fail at random.
 async function settled(runId) {
   for (let i = 0; i < 200; i++) {
     const e = runs.get(runId);

@@ -118,6 +118,7 @@ export function createThumbs({
       const part = `${thumbFile(id)}.tmp-${randomBytes(4).toString('hex')}`;
       try {
         await copyFile(pngPath, part);
+        // Why: A restore can rebuild dist/ during the copy: without this check the old picture would stay.
         if (!current(id, stamp)) { rmSync(part, { force: true }); return; }
         renameSync(part, thumbFile(id));
       } catch (e) {

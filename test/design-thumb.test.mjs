@@ -189,6 +189,7 @@ test('a render checks the round again when its turn comes: a round begun, a newe
 });
 test('a dist rebuilt while Chrome runs (a restore): the old round never lands, and the next ensure draws the new one', async () => {
   const d = seedDone(); const w = designWorkDir(d.id); const frames = [];
+  // Why: A coarse file clock can give the rebuild this build's own time: without an old stamp it flakes.
   const past = new Date(Date.now() - 60_000); utimesSync(join(distDir(d.id), 'index.html'), past, past);   // the queued stamp: a coarse clock cannot give the rebuild the same one
   const t = createThumbs({ chrome: () => '/c', queue: inline, notify: (f) => frames.push(f), run: async (c, a, o) => {
     writeFileSync(join(w, 'sections/hero/index.html'), '<section data-section="hero">BACK TO BEFORE</section>');

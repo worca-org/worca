@@ -53,7 +53,7 @@ onSequenceEvent((e) => { if (e && e.type === 'ended') sequencePrStep(e.id); });
 /** Cards whose door is between its first check and its flip ("<thread>:<card>"): a second press meets it. */
 const cardsStarting = new Set();
 
-/** A member's run is alive while it runs or still commits its work (Δ1: liveProbe takes an object). */
+// Why: A done run still commits its work: with isLiveRun the sequence's one pull request would miss it.
 const isLive = (id) => ctx.liveProbe({ id, pipelineId: id });
 
 /**
@@ -289,9 +289,7 @@ async function tellSequenceStop(view, stop) {
   // An ordinary stop of a growing sequence's planning run: no Skip (nothing to build without its plans).
   const planning = !grown && (view.members || []).some((m) => m.plans && m.position === stop.position);
   const text = grown ? growStopText(view) : '';
-  // A new planning run is refused while the build workflow cannot take the plans or the planning workflow can no longer
-  // leave them (retryMember): the card then offers only Cancel the rest. A failed read offers Plan again; its press is
-  // checked again.
+  // Why: A failed read must not throw: a stop is told only once, so this one would never be told.
   const noRetry = (grown || planning) && view.grow
     ? Boolean(await planAgainRefusal(view.id, view.grow, growDeps()).catch(() => null)) : false;
   const head = endSentence(sequenceStopHead({ title: stop.title, reason: stop.reason, reviewReason: stop.reviewReason }));

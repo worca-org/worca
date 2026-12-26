@@ -34,9 +34,7 @@ export { userScriptsDir };   // single source: the registry's layer resolver
 export const SCRIPT_KEY_RE = AGENT_KEY_RE;
 /** The reserved keys live in the shared module so the page refuses exactly what the store does. */
 export { RESERVED_SCRIPT_KEYS };
-/** Windows resolves these stems as devices even with an extension (`con.mjs` IS
- *  the console), so a script keyed like one writes to the device on a Windows
- *  host and can never be read back. */
+// Why: Windows opens con.mjs as the console device too, so such a program could never be read back.
 const WIN_DEVICE_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 export const MAX_SOURCE_BYTES = 262144;
 
@@ -63,11 +61,7 @@ export function stripNullKeys(raw) {
   return raw;
 }
 
-// Line endings are the STORE's business, not the editor's: a <textarea> hands
-// back LF whatever it was given (the HTML value API normalises CRLF away), so
-// the page can never send a CR. cmd.exe wants CRLF in a .cmd (a lone LF breaks
-// multi-line constructs on older Windows), and a CR inside a .sh is a syntax
-// error to /bin/sh — each file gets its own platform's ending on every write.
+// Why: cmd.exe breaks multi-line blocks on a lone LF, and /bin/sh fails on a CR.
 const toCrlf = (s) => String(s).replace(/\r\n|\r|\n/g, '\r\n');
 const toLf = (s) => String(s).replace(/\r\n|\r/g, '\n');
 /** A program's text as it must sit ON DISK: CRLF for a shell script's win32
@@ -86,10 +80,7 @@ function requireUserDir() {
 }
 
 /** The merged registry as the engine sees it (agent keys already dropped, D16). */
-// A registry is a PLAIN object, so `reg[key]` reaches Object.prototype: `constructor`,
-// `toString`, `valueOf` and `hasOwnProperty` all pass SCRIPT_KEY_RE (it is the agent
-// key shape, D16) and answer with a Function every guard below then reads as an
-// existing script — a 200 where the contract says 404, and a write on the PUT paths.
+// Why: `reg[key]` alone finds `constructor` on the prototype, and a missing script would be saved to.
 const pick = (reg, key) => (Object.hasOwn(reg, key) ? reg[key] : null);
 function registryNow() {
   return loadScriptRegistry({ agentKeys: Object.keys(loadAgentRegistry()) });
@@ -126,12 +117,7 @@ const writeAtomic = (path, text) => writeFileAtomic(path, text, { platform: 'win
 // cannot throw here: deleteScript removes the meta first, so a throw on the
 // program left the script gone from worca, the junk on disk, and the retry a 404.
 const removeFile = (path) => rm(path, { force: true, recursive: true, maxRetries: RENAME_RETRIES });
-// ...but ONLY for a name the store mints itself. A name READ OFF the sidecar on disk
-// is user-editable: the basename rule admits ".", and the registry's containment
-// check covers the host platform's entry alone, so `{ default: "x.sh", win32: "." }`
-// loads on macOS — and a recursive forced rm of join(dir, ".") deletes EVERY user
-// script while answering { ok: true }. Such a name is removed as a plain file; a
-// directory in its place is left where it is.
+// Why: Not recursive: a hand-edited sidecar can name "." as its file, and that would delete every user script.
 const removeNamedFile = async (path) => {
   try { await rm(path, { force: true, maxRetries: RENAME_RETRIES }); }
   catch (e) { if (e?.code !== 'ERR_FS_EISDIR' && e?.code !== 'EISDIR') throw e; }
@@ -237,9 +223,7 @@ export async function readScript(key) {
   if (!meta) return null;
   const { def, win32 } = platformNames(meta.file);
   const dir = meta.scriptsDir;
-  // Read by NAME, not by the host-resolved scriptPath: `source` must be the
-  // DEFAULT entry and `sourceWin32` the win32 one on every host, or the Source
-  // tab would show the .cmd to a Windows user and call it the .sh.
+  // Why: By name: on Windows scriptPath is the .cmd, and the next save would write its text over the .sh.
   let source = '';
   let sourceTruncated = false;
   let sourceUnreadable = false;
@@ -256,6 +240,7 @@ export async function readScript(key) {
     // The .cmd rides the same cap, and the same flags: the page saves back the pair
     // it was handed, so a short win32 variant must block the save just as loudly.
     if (read.truncated) sourceTruncated = true;
+    // Why: A .cmd that could not be read must block the save too, or that save deletes it.
     if (read.unreadable) sourceUnreadable = true;
   }
   const { own, overlay } = await bothCaseLists(meta);
@@ -405,11 +390,11 @@ async function writeCasesFile(dir, key, cases) {
   else await removeFile(path);
 }
 
-/** Write one script's files in the crash-safe order: source -> cases -> meta. Called under the key's lock.
- *  `cases` null leaves the stored ones. */
+// Why: Meta after the program, old programs last: a crash must not leave a script whose program is gone.
 async function writeFiles(key, meta, files, { cases = null, drop = [] } = {}) {
   const dir = requireUserDir();
   await mkdir(dir, { recursive: true });
+  // Why: A damaged cases file must stop the save before the program is overwritten.
   if (cases) assertCasesReadable(dir, key);   // before the program is written
   if (files.def) await writeAtomic(join(dir, files.def), files.source);
   if (files.win32) await writeAtomic(join(dir, files.win32), files.sourceWin32);
@@ -417,6 +402,7 @@ async function writeFiles(key, meta, files, { cases = null, drop = [] } = {}) {
   await writeAtomic(join(dir, `${key}.meta.json`), JSON.stringify(meta, null, 2) + '\n');
   // Only AFTER the meta names the new program: a file the sidecar no longer uses
   // (a runtime change, a dropped win32 variant) is dead weight, never a gap.
+  // Why: Last: a crash before the meta names the new program would leave the script without one.
   for (const name of drop) if (name) await removeFile(join(dir, name));
 }
 
@@ -513,8 +499,7 @@ async function deleteNow(key) {
   }
   const dir = requireUserDir();
   const { def, win32 } = platformNames(existing.file);
-  // meta FIRST: after this line the registry no longer lists the script, so a
-  // crash leaves orphan files, never a sidecar naming a program that is gone.
+  // Why: Meta first: a crash after it leaves stray files, never a script whose program is gone.
   await removeFile(join(dir, `${key}.meta.json`));
   await removeFile(join(dir, casesFileFor(key)));
   // Every entry the sidecar names (not just default + win32), each by the rule above.

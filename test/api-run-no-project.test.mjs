@@ -32,9 +32,7 @@ async function rmWithRetry(dir, { attempts = 12, stepMs = 25 } = {}) {
     }
   }
 }
-// A mock run parks at wf_default's HITL gates: answer them as auto mode would (the api-run-tags / api-schedules pattern).
-// And wait for entry.settled, not for entry.status: the status reads 'done' from the state frame BEFORE the harness's
-// finally tears the run root down, and the work/ harvest (the `work` artifacts) happens in that teardown.
+// Why: A run reads done before its teardown saves the work files: wait for settled, or this flakes.
 const answered = new Set();
 async function untilLanded(runId, ms = 120000) {
   const t0 = Date.now();

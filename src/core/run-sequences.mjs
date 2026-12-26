@@ -63,6 +63,7 @@ export function removeSequenceFiles(id, positions = null) {
   try {
     const dirs = positions === null ? [sequenceFilesDir(id)] : positions.map((p) => sequenceFilesDir(id, p));
     for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  // Why: Do not let this throw: one busy folder and the end of the sequence is never announced.
   } catch { /* best-effort: a bad id or a busy folder leaves it */ }
 }
 
@@ -181,6 +182,7 @@ export function onSequenceEvent(fn) {
 /** run-sequence-verbs.mjs tells the listeners; one that throws never stops the others. */
 export function emitSequenceEvent(event) {
   for (const fn of [...sequenceListeners]) {
+    // Why: A throw here would end the scheduler's pass before the other sequences are read.
     try { fn(event); } catch { /* a listener bug never breaks the tick */ }
   }
 }

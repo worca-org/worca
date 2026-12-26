@@ -1,17 +1,5 @@
 #!/usr/bin/env node
-// tools/vendor-opendeck.mjs — bring assets/deck-kit/'s OpenDeck files up to a
-// released OpenDeck version, and re-pin them.
-//
-// assets/deck-kit/ holds two layers. The OpenDeck layer (VENDORED below) is a
-// byte-for-byte copy of a release and is never edited here — a fix goes upstream
-// and comes back through this script. The pipeline layer (deck-pipeline.js,
-// deck-audit.js, CONTRACT.md) is ours and is not touched. UPSTREAM.json records
-// the version and a SHA-256 per vendored file; test/deck-upstream-pin.test.mjs
-// fails when a file no longer matches.
-//
-//   node tools/vendor-opendeck.mjs --tag v1.3.0            # fetch from GitHub
-//   node tools/vendor-opendeck.mjs --from ~/dev/opendeck   # a local checkout
-//   node tools/vendor-opendeck.mjs --tag v1.3.0 --check    # verify only
+// Usage: node tools/vendor-opendeck.mjs (--tag vX.Y.Z | --from <opendeck checkout>) [--check]
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';

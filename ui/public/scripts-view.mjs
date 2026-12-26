@@ -83,8 +83,7 @@ function caseDotState(caseCount, states) {
   return 'ran';
 }
 
-/** A script's card (spec §5.1). Every string is textContent — a plugin's display
- *  name and description are untrusted text. */
+// Why: A plugin writes the name and description: set as HTML, they could run script in this page.
 export function buildScriptCard(s, { doc = globalThis.document, runtimes = {}, caseState = new Map() } = {}) {
   const card = h(doc, 'section', 'card script-card');
   card.dataset.scriptKey = s.key || '';
@@ -183,6 +182,7 @@ export function scriptPayload(data) {
  *  differs from a taken key only in case answers 409 on every press, and the
  *  Duplicate button has no other key to offer. */
 export function nextCopyKey(key, list) {
+  // Why: The store refuses a key that differs only in case: an exact match here answers 409 every time.
   const taken = new Set((list || []).map((s) => String((s && s.key) || '').toLowerCase()));
   for (let i = 1; ; i += 1) {
     const candidate = i === 1 ? `${key}Copy` : `${key}Copy${i}`;
@@ -289,8 +289,7 @@ export function createScriptsController({
     st.verdict = verdict || (!st.isNew && meta.runtime !== 'shell' && Boolean(meta.verdict));
   }
 
-  /** A typed param default lives in the DOM until the panel repaints: pull it into the rows first.
-   *  Only a CHANGED value is taken, so an untouched inferred default keeps following the code. */
+  // Why: A repaint loses a default typed here, so it is read first; an unchanged one must keep following the code.
   function syncRowsFromDom() {
     if (!st.root || !st.rows) return;
     for (const r of st.rows.params) {
@@ -426,6 +425,7 @@ export function createScriptsController({
 
   function isDirty() {
     if (!st.root || st.mode === 'list') return false;
+    // Why: Without this the runtime picker counts as clean: leaving it drops the draft without asking.
     if (!onWorkspace()) return st.stepDirty;        // the picker: what step 2 was when we left it
     try { return JSON.stringify(collectScriptDraft(st.root)) !== st.baseline; } catch { return false; }
   }
@@ -461,6 +461,8 @@ export function createScriptsController({
     const tree = renderBench(st.data, { doc, projects: st.projects, caseState: st.caseState, highlight, unsaved: st.isNew });
     slot.replaceChildren(tree);
     st.bench = createBenchController({
+      // Why: The bench writes saved test cases into this object: put another one into
+      // st.data while it is mounted, and the next case save drops them.
       root: tree, data: st.data, api, doc, ws, confirm, renderMarkdown, highlight, modal,
       onCaseState: (key, caseId, state) => {
         if (!caseId) return;
@@ -491,6 +493,7 @@ export function createScriptsController({
       command: rt === 'shell' ? (commandText(base.meta.command) || SHELL_COMMAND_TEMPLATE) : null,
       ...(wasDefaultLook ? { color: d.color, icon: iconSvgOf(d.icon) } : {}),
     };
+    // Why: Only an untouched template may be replaced: a written program would be lost with the old runtime.
     if (untouched) base.source = SCRIPT_TEMPLATES[rt] || '';
     base.sourceWin32 = '';
     st.data = base;
@@ -526,8 +529,7 @@ export function createScriptsController({
         st.data = null; st.savedMeta = null; st.keyTouched = false; st.stepDirty = false; st.runtime = 'node'; st.baseline = ''; st.created = ''; st.pendingCases = [];
       }
       if (parsed.step === 1) {
-        // Leaving step 2 for the picker: what is typed lives in the DOM, and paintRuntimeStep
-        // disposes it — keep it (and whether it was dirty) so a hop back loses nothing.
+        // Why: The draft lives in the page's fields: without this copy, the runtime picker throws it away.
         if (onWorkspace()) { st.stepDirty = isDirty(); st.data = snapshot(); }
         st.step = 1;
         paintRuntimeStep();
@@ -683,12 +685,14 @@ export function createScriptsController({
       }
       if (!here()) return;
       if (parseScriptsParam(st.param).mode === 'new') navigate(scriptRoute(key));
+      // Why: Its page was read before this Save: without a new read it shows the old text and saves it back.
       else if (target) await route(st.param);              // its page is on its way with the text before this Save: read it again
       return;
     }
     if (!here()) { flash(`Saved "${key}".`, 'ok'); return; }
     const warnings = Array.isArray(r.data.warnings) ? r.data.warnings : [];
     st.baseline = JSON.stringify(draft);
+    // Why: With the old saved file kept here, the next edit brings back ports that this Save removed.
     st.savedMeta = { ...st.savedMeta, ...draft.meta };     // the sidecar on disk is what the page just sent (origin kept)
     st.removed = new Set();
     syncDirty();
@@ -729,11 +733,13 @@ export function createScriptsController({
     const snap = snapshot();
     if (next.mode === 'file' && !snap.source) snap.source = SCRIPT_TEMPLATES[snap.meta.runtime] || '';
     if (next.tab === 'win32' && !snap.sourceWin32) snap.sourceWin32 = SCRIPT_WIN32_TEMPLATE;
+    // Why: The test bench stores its cases in this object: with a new one here, a later save drops cases.
     Object.assign(st.data, snap);                          // in place: the mounted bench holds this object
     if (next.mode) st.srcMode = next.mode;
     if (next.tab) st.srcTab = next.tab;
     syncRowsFromDom();
     repaintEditor();
+    // Why: The program on screen changed: without a new read, Save stores the ports of the other one.
     refreshInterface();                                    // the visible half changed (S15)
   }
 

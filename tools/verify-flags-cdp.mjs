@@ -1,9 +1,5 @@
 #!/usr/bin/env node
-// tools/verify-flags-cdp.mjs — proves in Chrome that a feature flag turned on or off in one tab shows or hides what it
-// gates in another tab at once, through the `flags` WebSocket frame, with no reload (docs/feature-flags.md).
-// The flag is turned on with its Labs switch in tab A and off again through window.__np.flags.set; the page names it:
-// the first [data-flag][data-flag-chip] element of Settings whose flag is off.
-// Run: npm run verify:flags [-- --report-only]
+// Usage: npm run verify:flags [-- --report-only]
 import { connectCdp, createProof, launchChrome, proofChecks, startProofServer } from './lib/cdp.mjs';
 
 const proof = createProof({ checks: proofChecks(import.meta.url) });

@@ -1,36 +1,6 @@
 #!/usr/bin/env node
-// tools/verify-requirements-cdp.mjs — proves in Chrome, against the real server in mock mode, that a feature goes through
-// the Requirements page from its flag to a started run (plans/requirements-design.md §6).
-// Checks: with the `requirements` flag off there is no nav row; flipping it on shows the row without a reload;
-// the new-feature form renders; creating a feature in mock mode shows round 1's question card; answering it
-// (Skip, use recommended) fills the spec with R-po-1, finishes the interview (the header's "Interview done ·
-// N rounds" chip and its Decide / Ready badge); the answered rounds stay on the page in the Earlier rounds card
-// with their answer and a Change; the Ready panel shows the server's six checks with Start enabled exactly when
-// the feature is Ready; the Export menu opens and Escape closes it; the Decide card, the start-before-Ready
-// dialog (focus on the reason, Escape returns it; its button is disabled until a reason is typed), Confirm the N
-// left leading to the Ready to build card; Start in Worca on that card gives one run row linking to #running/<id>
-// and the API's starts[0].runId (the mock run is then stopped); the feature page has no context panel and its
-// menu's Your notes for Worca opens the project's brief page with the notes; the product brief flow
-// (Create, the code moved on, New feature knows the brief, Look closer, Add this to the brief); files (New feature with
-// two files, Reading 2 files…, the Files card, an edit, the ⋯ menu, Ask (Asking…) and Replace, a source tag, a file
-// added after the interview offered as Decide's Ask about <file>, Remove, the Ready row's chips, Start sends the files,
-// the brief's Documents card; at 390 px the Files card fits, its ⋯ menu holds the pencil's entry, 44 px targets);
-// Feature chat (the toggle and the right column, Help me answer, a draft in the question card, Accept, a stale card
-// and Ask again, Answering… and Stop, the dark theme, the 390 px sheet with Back keeping the draft, Clear chat, Submit
-// sending the draft); export to a tracker (jira-source linked in mock mode; the Export menu's items, the setup, the
-// preview and its dark theme, Create with the chip, the History card and Created SHOP-123, Export again with the comment
-// preview, Export anyway, the 390 px sheet with its phone title, Back, Show all, 44 px targets and the page inert until the
-// view is left, Tab kept inside a dialog, AA text in light and dark, the states of a tracker that cannot be reached, Start
-// with Report back writing back to the ticket); start from a ticket (jira-source linked in mock mode; New feature › From
-// a ticket…, the search, the preview, Use this ticket, Start the interview with the files downloaded and read, the
-// feature linked to SHOP-124, Export to Jira… on it, the 390 px sheet); who interviews (the harness and model choice);
-// no page errors.
-// REQ_SHOTS=<dir> also writes the Feature chat, export and start-from-a-ticket screens there (a3-*.png, a6-*.png,
-// a61-*.png) for a human look.
-// Run: npm run verify:requirements [-- --only a6|a61|9c] [--report-only]
-//   --only a6   the boot, the flag and the export to a tracker alone, then the page-error gate
-//   --only a61  the boot, the flag and the start from a ticket alone, then the page-error gate
-//   --only 9c   the boot, the flag and who interviews alone, then the page-error gate
+// Usage: npm run verify:requirements [-- [--only a6|a61|9c] [--report-only]] (a6: export to a tracker, a61:
+// start from a ticket, 9c: harness and model; env: REQ_SHOTS=DIR, VERIFY_PORT, CHROME_BIN)
 import { execFileSync } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import { existsSync, readdirSync, writeFileSync } from 'node:fs';
@@ -64,6 +34,7 @@ const { mod: { _testing: { ctx: { runs } } }, base } = await startProofServer({ 
     WORCA_MOCK_READ_MS: String(READ_MS),
     WORCA_MOCK_DOWNLOAD_MS: '2500',   // a mock download waits, so "Downloading…" can be seen
     WORCA_FLAGS: undefined,
+    // Why: An inherited CODEX_HOME outranks the moved HOME: the model list would be the person's own.
     CODEX_HOME: undefined,   // the Codex model list comes from $CODEX_HOME/models_cache.json: the sandboxed HOME's, never the developer's
   },
   async seed(load) {
@@ -79,7 +50,7 @@ const { MEMO_MS, STALENESS_TIMEOUT_MS, BRIEF_PRESS_PROBE_MS } = await import(new
 const BRIEF_WAIT_MS = STALENESS_TIMEOUT_MS + 10_000;
 log(`server on ${base}`);
 
-// ---- Chrome. A call has no time limit: some wait on a mock run.
+// Why: On a busy machine the first calls wait for the page's load: the default limit would fail them.
 const cdp = await connectCdp(await launchChrome({ args: ['--headless=new', '--disable-gpu', '--use-mock-keychain', '--window-size=1400,1000'] }),
   { timeoutMs: 0 });
 
@@ -395,8 +366,7 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
   await A.evalJs(`location.hash = ${JSON.stringify(briefHash)}`);
   await until(() => A.evalJs(`!!document.querySelector('#requirements-host .req-docs')`), BRIEF_WAIT_MS);
   await pickFiles('#requirements-host .req-docs input[type="file"]', [['tone.md', 'Tone: friendly and short.\n', 'text/markdown']]);
-  // The upload's POST and the refresh it triggers each wait for the brief's git probes (up to STALENESS_TIMEOUT_MS), so the
-  // card can take two of the server's bounds on a busy machine, not one.
+  // Why: The upload and the refresh after it each wait for git: one bound is too short on a busy machine.
   check("the brief's Documents card lists the document, read, with Send with every run, and the header says 1 document",
     await until(() => A.evalJs(`(() => { const r = document.querySelector('#requirements-host .req-docs .req-file');
       return !!r && /What Worca took from it/.test(r.textContent) && !!r.querySelector('[aria-label="Send tone.md with every run"]')
@@ -510,6 +480,7 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
         && [...document.querySelectorAll('.req-help-msg-po')].some((m) => m.textContent.endsWith('Propose this again for the current spec.'))
         && !!c && !c.querySelector('.btn'); })()`), 10000));
   await until(() => A.evalJs(`!document.querySelector('.req-help-waiting')`), 10000);
+  // Why: Held longer than the check below waits, or a slow machine finds no reply left to stop.
   process.env.WORCA_MOCK_HELPER_MS = String(AFTER_HOLD_MS);   // held longer than the check below waits, so Stop always finds it answering
   await A.evalJs(`(() => { const ta = document.querySelector('[data-ui="helper-in"]'); ta.value = 'What edge cases am I missing?';
     ta.dispatchEvent(new Event('input')); document.querySelector('[data-ui="helper-send"]').click(); })()`);
@@ -537,6 +508,7 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {   // --only=a6 / --only=a61 / --only=9c
   const lightPanel = await panelColor();
   await A.evalJs(`document.documentElement.dataset.theme = 'dark'`);
   await until(async () => (await panelColor()) !== lightPanel);
+  // Why: Without this wait the contrast check reads colours inside a transition and fails at random.
   await until(() => A.evalJs(`document.getAnimations().length === 0`));   // the colours have finished changing
   const darkC = await helpColors();
   const darkLow = await lowContrast(A3_TEXT);
@@ -1301,9 +1273,7 @@ if (!ONLY_A6 && !ONLY_A61) {
   await shot('9c-board7-new-phone');
   await A.send('Emulation.setDeviceMetricsOverride', DESKTOP);
 
-  // Start a feature on Codex in the project that has no brief: the mock round asks, the mock code look is a step row.
-  // orders9c was added behind the page's back: wait for the For list to offer it, and reload once if it never comes
-  // (CI ran ahead of the project list once).
+  // Why: Stored directly, this project sends the page no event: its cached list can miss it for a while.
   const has9c = () => A.evalJs(`[...(document.getElementById('req-new-target')?.options || [])].some((o) => o.text === 'orders9c')`);
   if (!(await until(has9c, 5000))) {
     await A.evalJs('location.reload()');

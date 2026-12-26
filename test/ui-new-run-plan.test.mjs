@@ -8,6 +8,7 @@ import { RUN_PLAN_ERRORS, RUN_PLAN_MAX_CHARS } from '../src/shared/plan-input.mj
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 
+// Why: `after`, never afterEach: a release after each test also stops the shared app's timers.
 const trackDom = useDomRelease(after);   // the pane tests' own windows, released at the file's end: never the shared app's
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 10) => { for (let i = 0; i < n; i++) await tick(); };

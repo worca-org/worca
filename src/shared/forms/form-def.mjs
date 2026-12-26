@@ -24,8 +24,7 @@ const bindKeys = (item) => BINDS[item.widget] || (item.bind !== undefined ? ['bi
 /** Widgets that cannot render without a data path. */
 const NEEDS_BIND = new Set(['markdown', 'image', 'gallery', 'pdf', 'code', 'diff', 'table', 'json', 'file-list', 'media',
   'rank', 'table-select', 'review-list']);
-/** Widgets that draw ROWS: their `bind` lands on a list of objects. (`table` is not here: spec
- *  §6.2 lets the text display widgets bind a `file` instead.) */
+// Why: `table` is left out on purpose: it may bind a `file`, and as a row widget such a form is refused.
 const ROW_WIDGETS = new Set(['rank', 'table-select', 'review-list', 'gallery', 'file-list']);
 /** Widgets that show ONE file. Only a `file` value is snapshotted at ask time (spec §7), so a
  *  path that lands on anything else leaves them nothing to show. */
@@ -184,9 +183,7 @@ export function validateFormDef(def, { id } = {}) {
       if (typeof eff.field !== 'string') errors.push(err(at, 'unknown-field', `"${eff.widget}" needs a "field"`));
       else if (!s) errors.push(err(at, 'unknown-field', `"${eff.field}" is not an answer property`));
       else if (!widgetAcceptsType(eff.widget, s)) errors.push(err(at, 'bad-pairing', `"${eff.widget}" cannot fill "${eff.field}" (${s.type})`));
-      // A secret never has a value the schema could hold: a default or an enum would put
-      // it in the sidecar, the stored ask or a prompt, and `required` would make an empty
-      // field ("use the environment's") unanswerable.
+      // Why: A secret with a default or enum, also one taken from data, would be stored in the ask and the prompt.
       if (s && eff.secret === true) {
         if (s.type !== 'string') errors.push(err(at, 'bad-pairing', `"${eff.field}" is secret, so it is a string`));
         for (const k of ['default', 'defaultFrom', 'enum', 'enumFrom']) {
@@ -292,6 +289,7 @@ export function nestsDeeperThan(v, max) {
 export function normalizeAskBlock(raw) {
   if (raw === undefined || raw === null) return { forms: {}, dropped: [] };
   if (!isObj(raw) || !isObj(raw.forms)) return { forms: {}, dropped: [{ id: '*', reason: '"ask" is { forms: { <id>: <form> } }' }] };
+  // Why: Keep before the size check: on Node 22 JSON.stringify overflows the stack on deep nesting.
   if (nestsDeeperThan(raw, MAX_JSON_DEPTH)) return { forms: {}, dropped: [{ id: '*', reason: `"ask" is nested deeper than ${MAX_JSON_DEPTH} levels` }] };
   // bytes, not UTF-16 units: a block of non-Latin text is up to three times its `.length`
   if (new TextEncoder().encode(JSON.stringify(raw)).length > ASK_LIMITS.askBlockBytes) return { forms: {}, dropped: [{ id: '*', reason: `"ask" is larger than ${ASK_LIMITS.askBlockBytes} bytes` }] };

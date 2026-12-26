@@ -1,8 +1,5 @@
 #!/usr/bin/env node
-// tools/check-pack.mjs — the @worca/app tarball rule for the browser extension (docs/RELEASING.md §4.4):
-// the three production builds extension/dist/{chrome,edge,firefox}/ and nothing else from extension/ or e2e/
-// (no source, no *-test build, no zip).
-//   npm pack --dry-run --json --ignore-scripts | node tools/check-pack.mjs --require-extension
+// Usage: npm pack --dry-run --json --ignore-scripts | node tools/check-pack.mjs [--require-extension]
 import { readFileSync, realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 

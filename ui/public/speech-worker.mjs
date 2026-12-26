@@ -18,8 +18,8 @@ const TTS_VOICE_RE = /^[ab][fm]_[a-z]+$/;
 const TTS_DEFAULT_VOICE = 'af_heart';
 const TTS_RATE = 24000;
 
-// transformers.js fetches models from huggingface.co: route every such request
-// through worca's pinned, allow-listed cache instead.
+// Why: Without this the browser loads the models straight from
+// huggingface.co: at no pinned commit, and that site sees the user.
 const netFetch = self.fetch.bind(self);
 self.fetch = (input, init) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -78,8 +78,7 @@ async function loadKokoro() {
   env.allowLocalModels = false;
   env.backends.onnx.wasm.wasmPaths = LIB;
   env.backends.onnx.logLevel = 'error';
-  // Measured: WebGPU needs fp32 (fp16 and q8 come out garbled there) and runs several
-  // times faster than real time; WASM q8 is correct but only about real time.
+  // Why: On WebGPU the fp16 and q8 weights of Kokoro give garbled speech.
   const gpu = await webgpu();
   const [model, tokenizer] = await Promise.all([
     StyleTextToSpeech2Model.from_pretrained(TTS_MODEL, { dtype: gpu ? 'fp32' : 'q8', device: gpu ? 'webgpu' : 'wasm', progress_callback: progress }),
@@ -143,8 +142,7 @@ async function run(msg) {
   throw new Error(`unknown op ${msg.op}`);
 }
 
-// One job at a time: inference is CPU/GPU bound, and the controller already
-// prefetches only a sentence or two ahead.
+// Why: The WebGPU backend of onnxruntime throws when a second run starts before the first one ends.
 let chain = Promise.resolve();
 self.onmessage = (ev) => {
   const msg = ev.data || {};

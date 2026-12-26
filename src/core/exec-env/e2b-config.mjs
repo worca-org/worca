@@ -18,12 +18,7 @@ export const FILE_REQUEST_TIMEOUT_MS = 10 * 60_000;    // bundle/overlay uploads
 export const DEFAULT_E2B_MAX_SANDBOXES = 4;
 export const DEFAULT_E2B_MAX_WAIT_MIN = 240;
 
-/** The proxy the e2b SDK must be given, or null. The SDK sends every request through its own undici Agent, never
- *  fetch's global dispatcher (env-proxy.mjs), so without it E2B is reached direct, past the corporate proxy and
- *  the egress policy. The env proxy, as worca's own fetch() picks it (https falls back to http, as undici's
- *  EnvHttpProxyAgent does). One proxy covers the API and every sandbox: none when NO_PROXY (or loopback) sends
- *  either host direct, read as worca's own fetch reads it, so a self-hosted E2B on the LAN or in a local VM stays
- *  direct. */
+// Why: The SDK ignores the proxy that fetch uses: without this, E2B is reached past the company proxy.
 export function e2bProxy(env = process.env) {
   const domain = env.E2B_DOMAIN || 'e2b.app';
   // An entry's :port in NO_PROXY counts only for that port, so each host goes with the port its URL dials.

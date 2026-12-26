@@ -104,8 +104,7 @@ export function createLivePage({ host: el, deps }) {
 
   function renderRunningView({ skipDetail = false } = {}) {
     if (!skipDetail) scheduleRunsPaint();   // a log line changes nothing a row shows
-    // An open saved run whose pipeline is still live: its bar's Pause / Stop / Resume follow the
-    // run. Only once the detail landed: setupHdActions binds them after that fetch.
+    // Why: The saved data is null until its fetch lands; painting it then throws on every frame.
     if (!skipDetail && historyDetail.histDetailState && historyDetail.histDetailState.screen && historyDetail.histDetailState.data) {
       paintHdLive(historyDetail.histDetailState.screen, historyDetail.histDetailState.record, historyDetail.histDetailState.data);
     }
@@ -119,9 +118,7 @@ export function createLivePage({ host: el, deps }) {
       if (!skipDetail) { repaintRunDetail(r); noteLastRun(r); }
       return;
     }
-    // Open on an id the runs Map does not know: before `hello` a deep-link boot mid-flight,
-    // after it a genuinely unknown run -> its saved page if remembered, else the list. The hash
-    // check keeps a navigation already in flight (resume writes running/<newId>) from being clobbered.
+    // Why: A resume has already set the next address here: a bounce of the old run would overwrite it.
     const [view, param] = parseHash();
     if (runStore.helloSeeded && view === 'running' && runDetailParts(param).runId === runDetailState.runId) bounceUnknownRun(runDetailState.runId);
   }

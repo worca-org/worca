@@ -338,7 +338,7 @@ test('runCodexProcess: a stderr tracing line does not hide the usage limit the t
 test('WORCA_CODEX_BIN set after import is the bin of the spawn, the preflight and the chat', POSIX, async () => {
   const dir = tmp();
   const was = { bin: process.env.WORCA_CODEX_BIN, path: process.env.PATH };
-  // A stand-in first on PATH, so a default read at import time fails here instead of starting the real CLI.
+  // Why: Without this stand-in, a bin name read too early would start the developer's real codex.
   const stand = join(dir, 'path');
   mkdirSync(stand);
   writeFileSync(join(stand, 'codex'), '#!/bin/sh\necho "the default bin was read at import time" >&2\nexit 3\n', { mode: 0o755 });

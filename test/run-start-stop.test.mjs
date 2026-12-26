@@ -47,6 +47,7 @@ exec '${REAL}' "$@"
   };
   try {
     await fn({ stopAt });
+    // Why: The stopped run leaves this git at work, and it may still write while the test looks.
     await waitFor(() => existsSync(ended), { timeout: 20_000 });   // the run does not wait for it
   } finally { writeFileSync(goOn, ''); process.env.PATH = path; guardTesting.clearMemo(); }
   return lines().slice(before);

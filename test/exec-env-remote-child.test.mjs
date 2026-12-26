@@ -224,7 +224,7 @@ const CODEX_STREAM = [
   { type: 'item.completed', item: { id: 'item_0', type: 'agent_message', text: 'done' } },
   { type: 'turn.completed', usage: { input_tokens: 10, cached_input_tokens: 0, output_tokens: 2 } },
 ].map((l) => JSON.stringify(l));
-// The host CLI overrides name nothing: a test that goes red never starts this machine's real codex, copilot or cursor-agent.
+// Why: Without these paths, a broken step would start this machine's real codex, copilot or cursor-agent.
 const HOSTILE = { WORCA_MOCK: undefined, ORCH_MOCK: undefined, WORCA_HOST_GUARD: '1', WORCA_HOST_PID: String(process.pid), GH_TOKEN: 'ghp_host',
   E2B_API_KEY: 'e2b_k', WORCA_E2B_TEMPLATE: 't', WORCA_HEARTBEAT_TOKEN: 'hb', ANTHROPIC_API_KEY: 'sk-ant-host', CLAUDE_CODE_OAUTH_TOKEN: 'oat-host',
   WORCA_CODEX_BIN: '/nonexistent/worca-test/codex', WORCA_COPILOT_BIN: '/nonexistent/worca-test/copilot', WORCA_CURSOR_BIN: '/nonexistent/worca-test/cursor-agent' };

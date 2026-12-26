@@ -93,7 +93,7 @@ const norm = (key) => {
 };
 const valueOf = (e) => (e.value == null ? 'true' : e.value);
 
-// Pick a key only: `ssh` plus -i/-p/-o IdentitiesOnly|IdentityFile|Port, every word shell-inert.
+// Why: Any other ssh option in a repository's config, like ProxyCommand or -F, could run a command.
 const SAFE_WORD = /^[A-Za-z0-9_./~@%+=:,-]+$/;
 const SAFE_SSH_OPT = /^(IdentitiesOnly=(yes|no)|IdentityFile=.+|Port=\d+)$/i;
 export function safeLocalSshCommand(v) {
@@ -117,6 +117,7 @@ const NAMED = [
   [/^diff\.external$/, ''],
   [/^filter\..+\.(clean|smudge|process)$/, ''],
   [/^diff\..+\.textconv$/, 'cat'],
+  // Why: An empty diff command makes a diff fail, but without this row the command an agent planted can run as worca.
   [/^diff\..+\.command$/, ''],
   [/^merge\..+\.driver$/, 'git merge-file --marker-size=%L %A %O %B'],
   [/^http\..+\.sslverify$/, 'true'],
@@ -148,6 +149,7 @@ export function guardEntries(list, { env = process.env, hooks = false, isolated 
   const lastOf = (rows, ...keys) => { let v; for (const e of rows) if (keys.includes(e.key)) v = valueOf(e); return v; };
   const refused = local.find((e) => FIRST_WINS.some((re) => re.test(e.key)))?.key ?? null;
   const worktrees = local.filter((e) => e.key === 'core.worktree').map((e) => ({ scope: e.scope, value: valueOf(e) }));
+  // Why: Git reads this flag from the shared file alone, so a later false elsewhere never turns it off.
   const worktreeConfig = local.some((e) => e.key === 'extensions.worktreeconfig' && !/^(false|no|off|0|)$/i.test(valueOf(e).trim()));
   const entries = [];
   const pin = (key, fallback) => entries.push([key, lastOf(trusted, key) ?? fallback]);
@@ -169,7 +171,7 @@ export function guardEntries(list, { env = process.env, hooks = false, isolated 
   pin('gpg.ssh.defaultKeyCommand', '');
   pin('http.sslVerify', 'true');
   entries.push(['http.curloptResolve', '']); replay((k) => k === 'http.curloptresolve');
-  // An empty helper clears every helper read so far; then the trusted ones again, in order.
+  // Why: Git runs every helper it finds: without the empty one first, the repository's own would run too.
   entries.push(['credential.helper', '']); replay((k) => /^credential\.(.+\.)?helper$/.test(k));
   entries.push(['protocol.ext.allow', 'never']);
   pin('submodule.recurse', 'false');
@@ -198,6 +200,8 @@ export function guardEntries(list, { env = process.env, hooks = false, isolated 
 }
 
 /** `env` plus `entries` as GIT_CONFIG_* (after any the env already has, so they win over it but not over `-c`). */
+// Why: System config stays trusted: with GIT_CONFIG_NOSYSTEM git can lose git-lfs and the
+// credential helper, so checkouts hold bare LFS pointers and pushes fail.
 export function withGitConfig(env, entries) {
   const out = { ...env };
   const n = Number.parseInt(out.GIT_CONFIG_COUNT, 10);
@@ -254,8 +258,7 @@ const realOr = (p) => { try { return realpathSync.native(p); } catch { return re
 const memoKey = (cwd, env) => [realOr(cwd), ...Object.keys(env).filter((k) => /^GIT_/.test(k)
   || ['HOME', 'XDG_CONFIG_HOME', 'USERPROFILE', 'PREFIX'].includes(k)).sort().map((k) => `${k}=${env[k]}`)].join('\0');
 
-/** A file's identity and change stamp; '-' when it does not exist, 'dir' for a directory (a `.git` folder, whose
- *  mtime moves with every lock file); null when it cannot be read (no memo). */
+// Why: An agent can put a file's size and mtime back, never its ctime: without ctime a planted command stays unseen.
 function stampOf(p) {
   try {
     const s = statSync(p, { bigint: true });
@@ -268,6 +271,7 @@ function stampOf(p) {
 
 /** Every file the listing in `cwd` read or could read; null when one cannot be named (the call lists every time). */
 function dependsOn(cwd, env, list) {
+  // Why: With GIT_DIR set git reads another repository than the one watched below, so a planted command goes unseen.
   if (env.GIT_DIR || env.GIT_WORK_TREE || env.GIT_COMMON_DIR) return null;   // not the repository the walk below finds
   const files = new Set();
   let place;
@@ -284,11 +288,13 @@ function dependsOn(cwd, env, list) {
     let from = null;
     if (e.origin?.startsWith('file:')) {
       from = e.origin.slice(5);
+      // Why: join() drops a `link/..` that git follows: the wrong file is watched, and a planted command goes unseen.
       from = isAbsolute(from) ? from : `${top}/${from}`;   // never joined: stat follows a link before the `..` after it, as git does
       files.add(from);
     } else if (e.origin !== 'command line:') return null;   // a blob, stdin, …: not a file to watch
     if (!/^include(if\..*)?\.path$/i.test(e.key)) continue;
     const v = String(e.value ?? '');
+    // Why: An include that cannot be located (`~user/…`) can gain a planted command unseen, so nothing is reused.
     if (!v || !from || v.startsWith('%') || (v.startsWith('~') && !v.startsWith('~/'))) return null;
     files.add(v.startsWith('~/') ? join(home, v.slice(2)) : isAbsolute(v) ? v : `${dirname(from)}/${v}`);
   }
@@ -305,7 +311,7 @@ function memoPut(key, cwd, env, list, listedAtMs) {
   const files = dependsOn(cwd, env, list);
   if (!files) return;
   const stamps = files.map(stampOf);
-  // Changed close to the listing (or after it started): a write in the same timestamp tick would look unchanged.
+  // Why: A file written in the same clock tick as the listing would look unchanged later.
   const floor = BigInt(Math.floor(listedAtMs - RACY_MS)) * 1_000_000n;
   if (stamps.some((s) => !s || s.ns >= floor)) return;
   if (memo.size >= MEMO_MAX) memo.delete(memo.keys().next().value);
@@ -362,6 +368,7 @@ async function listOnce(key, cwd, env, timeout, exec, platform) {
   });
   let startedAt = Date.now();
   let r = await list();
+  // Why: On Windows git cannot read a config file while another process replaces it: list it once more.
   if (r.err && platform === 'win32' && LIST_BUSY.test(String(r.stderr || ''))) {
     await new Promise((res) => setTimeout(res, LIST_RETRY_MS));
     startedAt = Date.now();
@@ -390,8 +397,7 @@ export function guardedGitEnvSync(cwd, { env = process.env, hooks = false, timeo
     : { stdout, error: error ? listFailure(error, error?.stderr) : null });
 }
 
-/** The answer for a git that is not started, because its signal is aborted already: a child gets the signal only after its
- *  start, and can have done its work by then. */
+// Why: execFile starts git even when its signal is aborted already, so git could still write after a stop.
 export const abortedGit = () => ({ ok: false, code: -1, stdout: '', stderr: 'The operation was aborted' });
 
 export const _testing = {
@@ -450,10 +456,14 @@ export async function guardedWorktreeAdd(projectDir, dir, commitish, {
     const parent = await openCheckoutParent(dir);
     const folder = parent && await parent.child(basename(dir)).finally(() => parent.close());
     if (!folder) return other;
+    // Why: An agent can swap the folder while the guard lists its config: look again right
+    // before git writes, or git writes into what stands there now.
     const stillThere = async () => { if (!(await folder.same())) throw new Error(replaced); };
     try {
       const entry = await worktreeEntryOf(folder);
       if (!entry || existsSync(join(entry, 'index'))) return other;
+      // Why: Another worktree can take this place at any moment: reset --hard or
+      // checkout -f here would destroy the uncommitted work in it.
       const r = await run(folder.at(), ['read-tree', '-m', '-u', 'HEAD'], { place: { GIT_DIR: entry, GIT_WORK_TREE: '.' }, ready: stillThere });
       return await folder.same() ? r : other;
     } finally { await folder.close(); }

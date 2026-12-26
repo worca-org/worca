@@ -1,16 +1,9 @@
-// src/core/file-read-guard.mjs
-// The file-read guard (plans/requirements-a8-design.md D3, D15): a PreToolUse hook that confines one Requirements file
-// read, or one question about a file, to the single copy in its read folder. The engine reads a path its allow list does
-// not name (Ask's measured `unmatched => allow`, src/core/ask/spawn.mjs), so the call's allow rule is intent; this hook
-// is the enforcement. It runs on every tool (matcher '*'): Read may open only the copy, every other tool is refused.
-// Unlike the host guard (host-guard.mjs) it is fail-CLOSED: its CLI (file-read-guard-cli.mjs) exits 2, which blocks the
-// call, unless it explicitly allows. Each decision is appended to a log the server names, so the caller can tell that
-// every tool call of a read was decided by the guard (guardDecisionsCover) rather than trusting that the hook ran.
+// Why: Claude Code also reads paths its allow list does not name, so only this hook confines a read.
 import { readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// Forward slashes, JSON-quoted: the host guard's form (its comment says why).
+// Why: Backslashes of a Windows path may not survive the hook's shell, and a hook that cannot start blocks nothing.
 const q = (s) => JSON.stringify(String(s).replaceAll('\\', '/'));
 
 /** The CLI by its real path: a symlinked install (or --preserve-symlinks-main) can never point the hook elsewhere. */

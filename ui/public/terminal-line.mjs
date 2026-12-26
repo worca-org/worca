@@ -6,8 +6,7 @@
 // as many cells as the terminal drew for it.
 const ESCAPES = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|O.|.)/g;
 
-// Cell widths as xterm.js draws them by default (its Unicode 6 table): zero-width marks, East Asian wide
-// and fullwidth ranges take two cells, everything else one (an emoji is one cell there).
+// Why: xterm draws an emoji in one cell: with two here, Backspace also wipes a character that is still sent.
 const ZERO = [[0x0300, 0x036f], [0x0483, 0x0489], [0x0591, 0x05bd], [0x0610, 0x061a], [0x064b, 0x065f], [0x0e31, 0x0e31],
   [0x0e34, 0x0e3a], [0x0e47, 0x0e4e], [0x1160, 0x11ff], [0x1ab0, 0x1aff], [0x1dc0, 0x1dff], [0x200b, 0x200f], [0x202a, 0x202e],
   [0x2060, 0x2063], [0x206a, 0x206f], [0x20d0, 0x20ef], [0x302a, 0x302f], [0x3099, 0x309a], [0xfe00, 0xfe0f], [0xfe20, 0xfe23],

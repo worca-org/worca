@@ -181,6 +181,7 @@ export function parseShell(command) {
           lines.push(line);
         }
         const body = lines.join('\n');
+        // Why: A << with no end word may be a shift in (( )): the lines below it then run, so read them as commands.
         if (ended) heredocs.push({ body, quoted: h.quoted });
         else merge(parseShell(body));
       }

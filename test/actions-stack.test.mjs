@@ -103,7 +103,7 @@ test('Stop during start: later steps never start, started ones are stopped', asy
 
 test('Stop during a step\'s ready wait stops that step at once, not after its timeout', async (t) => {
   const reg = fakeRegistry({ neverReady: ['api-1'] });           // waitFor never resolves for api-1
-  // runStack's cancel poll is unref'd; a never-settling fake wait holds no handle, so keep the loop alive here.
+  // Why: On Linux Node may end the test while it waits: every other timer here is unref'd.
   const keepAlive = setInterval(() => {}, 1000);
   t.after(() => clearInterval(keepAlive));
   let cancel = false;

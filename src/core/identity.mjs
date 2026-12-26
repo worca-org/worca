@@ -24,6 +24,8 @@ const clean = (v) => {
 export function resolveIdentity(req, env = process.env) {
   const verified = clean(req?.worcaUser?.email);
   if (verified) return { name: verified, source: 'access' };
+  // Why: Anyone can send any header, so only one the operator names counts: a
+  // built-in default would let people act under another name.
   const header = String(env.WORCA_IDENTITY_HEADER || '').trim();
   if (HEADER_NAME_RE.test(header)) {
     const v = req?.headers?.[header.toLowerCase()];

@@ -299,8 +299,7 @@ export async function listEndpointModels(baseUrl, { apiKey = '', fetch: f = glob
   let models = [];
   let props = null;
 
-  // `realBaseUrl`: the provider URL when `baseUrl` is the credential broker's slot for it —
-  // what the server IS (OpenRouter or not) is decided by the real one.
+  // Why: A broker slot's address hides OpenRouter: judged by it, paid models are imported as free.
   if (isOpenRouter(realBaseUrl || base)) {
     // A hosted API: probing it for llama.cpp / Ollama / LM Studio would cost three requests for
     // three 404s. Its own /models is the whole answer.

@@ -80,6 +80,7 @@ async function connectBackground() {
   const pinned = TEST_BUILD && params.has('tabId') ? Number(params.get('tabId')) : null;
   bg.postMessage({ type: 'hello', windowId, pinnedTabId: pinned });   // windowId: set by boot()
 }
+// Why: Chrome stops an idle service worker after 30 seconds, which closes Pinpoint and a capture.
 setInterval(() => { try { bg?.postMessage({ type: 'ping' }); } catch { /* reconnecting */ } }, 20_000);   // keeps the SW awake while open
 // A capture started from here (the camera, or the shortcut while typing) leaves focus in the sidebar, so the page's
 // overlay never sees Esc: while one is up, Esc here cancels it through the service worker (review M1).
@@ -112,7 +113,7 @@ function saveDraft() {
   draftTimer = setTimeout(() => { api.storage.session.set({ [draftKey()]: st.draft }).catch?.(() => {}); }, 250);
 }
 function setDraft(v) { st.draft = v; saveDraft(); }
-// Closing the side panel kills the page before the 250 ms debounce fires. Flush on pagehide so the last keystrokes survive (D23, v7).
+// Why: The page dies before the delay in saveDraft ends: write now, or the last typed words are lost.
 addEventListener('pagehide', () => { clearTimeout(draftTimer); try { api.storage.session.set({ [draftKey()]: st.draft })?.catch?.(() => {}); } catch { /* closing */ } });
 /** Append Pinpoint's wording to the draft without losing what is typed (ask-panel.mjs appendToComposer). */
 function appendToDraft(text) {
@@ -132,6 +133,7 @@ async function boot() {
   void api.storage.local.remove([...LEGACY_STORAGE_KEYS]).catch?.(() => {});
   void renderer.ensure();
   windowId = await resolveWindowId();
+  // Why: Keep this order: the draft key needs windowId, and a late load overwrites text a quote just added.
   st.draft = await loadDraft();                    // D23: survives a sidebar reload / reopen (review m12)…
   await connectBackground();                       // …and is in place BEFORE a quote / Use-this text can arrive (m7)
   await probe();
@@ -164,8 +166,7 @@ async function probe() {
   }
 }
 
-// v8: one pairing loop at a time. A double click on Connect, or Settings → Save while a loop polls, starts a new
-// generation; the stale loop stops instead of seeing 410 for its replaced request and painting "expired" over the live code.
+// Why: Only the newest pairing loop may go on: an older one would paint its own screen over the live code.
 let pairGen = 0;
 async function startPairing() {
   const gen = ++pairGen;
@@ -187,8 +188,7 @@ async function startPairing() {
         st.token = p.token;
         resetActionMatch();
         await api.storage.local.set({ [STORAGE_KEYS.token]: p.token, [STORAGE_KEYS.pairedId]: p.id });
-        // Paired, but a follow-up call (e.g. /api/ask/models) may fail. Retry through probe(), which shows
-        // "offline"/offlineReason, instead of falling into the outer catch and showing "Connect" again (v7).
+        // Why: Already paired: without a retry here a failed first load leaves the pairing code on screen forever.
         return enterPaired().catch(() => probe());
       }
       return setPhase('expired');
@@ -260,9 +260,7 @@ async function openSocket() {
     if (st.ws !== ws) return;          // a superseded socket's late frames never apply twice
     let f = null;
     try { f = JSON.parse(ev.data); } catch { return; }
-    // A fresh socket forgot every subscription and may have missed frames, including an ask-done (review M6a). Re-sync
-    // over REST like chat/stream.mjs onHello → resync(): openThread re-fetches the snapshot, rebuilds the
-    // model and re-subscribes (the server replays a job only while it is still in askJobs).
+    // Why: Frames sent while the socket was down are lost: only a new snapshot ends a turn that finished then.
     if (f.type === 'hello') { if (st.threadId) void openThread(st.threadId).catch(reportLoadError); return; }
     // A title lands for ANY of this user's threads (AskTurn._kickoffTitle → broadcast; extension sockets get every ask-*
     // frame the viewer filter lets through): repaint the head's list (review M1).
@@ -281,6 +279,7 @@ async function openSocket() {
     if (f.type === 'ask-scope') adoptServerScope(f.scope, f.label);
     renderTranscript();
   };
+  // Why: Closing the old socket fires this later: without the check it drops the new socket and its frames.
   ws.onclose = (ev) => {
     if (st.ws !== ws) return;
     st.ws = null;
@@ -294,17 +293,17 @@ async function openSocket() {
  *  may have just re-paired (that is what closed us) and stored a fresh token in the shared storage.local. */
 async function onPairingEnded() {
   const used = st.token;
-  // A re-pair from ANOTHER window closes this socket (4003) up to one poll (1.5 s) before that window stores the new
-  // token. Give it 2 s, so this window adopts the new token instead of forgetting it (plan review cycle 4, minor).
+  // Why: Another window may have re-paired and stores its token up to 1.5 s
+  // later: wait, and never delete that new token.
   await new Promise((res) => setTimeout(res, 2000));
   const s = await api.storage.local.get(STORAGE_KEYS.token);
+  // Why: Another window may have paired again and stored its new token here; removing that ends its pairing.
   if (s[STORAGE_KEYS.token] === used) await forgetToken();
   else { st.token = s[STORAGE_KEYS.token] || null; resetActionMatch(); }
   await probe();   // no token → Connect; the fresh token → paired again
 }
 
-// Load generation, as chat/stream.mjs loadThread: a hello resync and a user's switch can overlap; only the
-// newest load may install its model (review m6).
+// Why: A slow answer for the chat before must not put its messages into the chat that is open now.
 let loadGen = 0;
 
 /** Open a thread (id) or a new chat (null). Resolves once the newest load is installed; a superseded load is dropped. */
@@ -377,8 +376,7 @@ async function send() {
   st.error = null;
   patchComposer();
   const files = st.files;                                        // the chips as they are now (user files and screenshots)
-  // The scope is captured BEFORE any await (v7). A WS `hello` during the POST or collectContext calls
-  // openThread(st.threadId), which re-adopts the thread's stored (still empty) context as st.scope.
+  // Why: openThread resets st.scope, and a reconnect can call it during any wait below: keep the chosen one.
   const scope = st.scope;
   try {
     if (!st.threadId) {
@@ -391,10 +389,13 @@ async function send() {
       // (ask-panel.mjs sendMessage aborts the same way). The empty thread stays listed; DELETE is not on the allowlist.
       if (loadGen !== gen0) { st.posting = false; patchComposer(); return; }
       await openThread(r.thread.id);
+      // Why: Another chat may have been opened meanwhile, and this message would then be sent into it.
       if (st.threadId !== r.thread.id) { st.posting = false; patchComposer(); return; }   // a later load won the loadGen race
+      // Why: openThread set the new chat's empty scope: left so, the next message takes it off its project.
       st.scope = scope;
       patchHead();
     }
+    // Why: The user can open another chat during the waits here: the message must not land in that one.
     const threadId = st.threadId;                                // the thread this message goes to, whatever loads next (m6)
     const ctx = await collectContext(st.withText);
     const quote = st.quote;
@@ -411,11 +412,11 @@ async function send() {
     // follows even when the ask-scope frame was missed. Only for the chat still open (review M1).
     const sw = r && r.scope;
     if (st.threadId === threadId && sw && typeof sw === 'object' && sw.pinned === true && typeof sw.projectKey === 'string') adoptServerScope(sw, sw.label);
-    // Only now: a failed send keeps the draft (M4). The state is cleared first. `el` may be null when the socket
-    // dropped during the POST and setPhase('offline') unmounted the composer (v7); the message was still sent, so a
-    // remount must not restore the text and invite a double send.
+    // Why: Clear only after the message is sent, or a failed send loses the text. And clear the state
+    // before the input: el can be null here, and the sent text would come back.
     setDraft('');
     st.quote = null;
+    // Why: A file or screenshot added while the message was on its way is not sent yet: keep it.
     st.files = st.files.filter((f) => !files.includes(f));   // sent; a chip added during the POST stays
     st.withText = false;           // the page-text chip is per message (Clarify: page-context-default)
     if (el) { el.input.value = ''; sizeInput(el.input); }   // an assignment fires no input event (m10)
@@ -577,6 +578,7 @@ async function matchAction() {
     actionCache.set(origin, { at: t, match });
     while (actionCache.size > ACTION_CACHE_MAX) actionCache.delete(actionCache.keys().next().value);
   }
+  // Why: The tab can change during the lookup: the run of the old page would pin the chat to its project.
   if (st.actionOrigin !== origin) return;          // the tab moved on meanwhile
   st.action = match;
   await maybeAutoPin();

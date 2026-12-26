@@ -18,6 +18,7 @@ before(async () => {
   prev = {};
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_HOME', 'WORCA_TEST_ALLOW_HOME_FALLBACK',
     'WORCA_PROJECTS_ROOT', 'WORCA_IDENTITY_HEADER']) prev[k] = process.env[k];
+  // Why: With WORCA_HOME alone, these tests would overwrite the developer's real settings.json.
   process.env.HOME = home; process.env.USERPROFILE = home; delete process.env.WORCA_HOME;
   delete process.env.WORCA_PROJECTS_ROOT;
   delete process.env.WORCA_IDENTITY_HEADER;

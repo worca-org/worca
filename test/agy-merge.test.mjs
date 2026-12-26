@@ -13,6 +13,7 @@ const prevEnv = {
   HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_HOME: process.env.WORCA_HOME,
   WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK,
 };
+// Why: With WORCA_HOME alone, these tests would overwrite the developer's real settings.json.
 process.env.HOME = home; process.env.USERPROFILE = home;
 process.env.WORCA_HOME = whome;
 process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';

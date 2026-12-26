@@ -41,8 +41,7 @@ export const BRIEF_MAX_TURNS = 40;
 export const BRIEF_TIMEOUT_MS = 600_000;
 /** Bounds the git calls the brief page makes on load (D9). */
 export const STALENESS_TIMEOUT_MS = 10_000;
-// Each git call of a page load gets a little longer than the page's race, so a git timeout never reads as an
-// answer ("the branch is gone") before the race has said "slow"; it only reaps the process.
+// Why: If git timed out before the page gave up, a slow check would read as a missing branch.
 const GIT_TIMEOUT_MS = STALENESS_TIMEOUT_MS + 2_000;
 /** Bounds the default-branch probes of a Create / Refresh press: longer than a page load's, as a member read too
  *  late there is refused by name (a brief is never made from the rest without saying so). */
@@ -302,7 +301,7 @@ export async function makeBrief(scopeType, scopeKey, { by = null, choice = null 
     picked = ok.choice;
   }
   const target = await briefTarget(scopeType, scopeKey, d, { probeMs: BRIEF_PRESS_PROBE_MS });
-  // From here to the job's start nothing awaits: two presses cannot both pass the checks below.
+  // Why: No await from here to the job: two presses would both pass the checks and pay for two looks.
   assertSwitchOn();   // again: it may have been turned off while the target was read
   const slow = target.slow || [];
   // A workspace member still unread after the press's probe budget is refused by name: a brief made from the rest

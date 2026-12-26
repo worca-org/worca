@@ -1,5 +1,4 @@
-// tools/kit/describe.mjs — pure functions over the registry's component list (tools/kit/registry.mjs). The only home
-// of both; the jig is served this file as it is. No imports, no file access.
+// Why: The jig loads this file in the browser: an import from the repo is not served there and stops it.
 
 const GROUPS = ['variants', 'sizes', 'shapes', 'tones'];
 /** Part names too short or too common to mean the library on their own. */

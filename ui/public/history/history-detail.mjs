@@ -397,6 +397,7 @@ export function createHistoryDetail({ host: el, deps }) {
       if (err) { err.hidden = false; err.textContent = `Could not load run: ${e.message}`; }   // the failed load is said here
       return;
     }
+    // Why: An answer for a run that was left would give the open page that run's record: Archive would hit it.
     if (!histDetailState || histDetailState.screen !== screen) return;   // navigated away mid-fetch
     histDetailState.data = data;
 
@@ -459,9 +460,7 @@ export function createHistoryDetail({ host: el, deps }) {
       // Honor the click-time facts instead of re-deriving (else the intent is dropped on
       // essentially every cache-warm navigation).
       if (rec.target === 'workspace' && hasWsMembers(rec)) {
-        // The card's click proved per-member facts, not "no PR": a workspace card offers
-        // Create PR while SOME members already have OPEN/MERGED PRs. Restore exactly what
-        // it saw for members the cache stripped; anything it did not see stays pending.
+        // Why: A member the click did not see stays undefined: read as none, it could get a second pull request.
         const seen = ship.memberPrs && typeof ship.memberPrs === 'object' ? ship.memberPrs : {};
         for (const m of histWsMembers(rec)) {
           if (m.pr === undefined && Object.prototype.hasOwnProperty.call(seen, m.memberKey)) m.pr = seen[m.memberKey];
@@ -484,21 +483,12 @@ export function createHistoryDetail({ host: el, deps }) {
       //    own detail button paintHdPr just deliberately hid (gh gone, branch deleted
       //    between paint and click), and confirming fires a POST /api/pr that fails.
       //  - a workspace run never auto-opens while any member PR is unresolved.
+      // Why: The row may have got a pull request since the click: unchecked, the dialog could make a second.
       if (histCanShip(rec)) openShipItModal(rec, data);
     }
   }
 
-  // THE record accessor for detail-screen click handlers. `setupHdActions` binds
-  // Resume and Archive exactly once and is deliberately NEVER re-run (re-running it
-  // would double-bind), while `refreshHdFromRow` REPLACES histDetailState.record —
-  // with the authoritative list row on the deep-link path, and with a freshly-minted
-  // row object after any forced reload. Closing over the load-time `record`
-  // therefore means acting on a superseded object: on a deep link that object is the
-  // minimal {id, projectKey} stub, so Resume would land a running card titled with
-  // the raw run id and projectDir '' (blank project name, branch label lost) and
-  // Archive would put the raw id where the fixed copy wants the run title.
-  // Resolve at CLICK time instead; `record` stays only as the fallback for the
-  // (impossible-in-practice) case of a click after the state was cleared.
+  // Why: Rows replace the open record later: a handler's own copy can lack the title, project and work mode.
   function hdCurrentRecord(fallback) {
     return (histDetailState && histDetailState.record) || fallback;
   }

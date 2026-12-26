@@ -53,6 +53,7 @@ export async function readCapped(res, cap) {
 
 /** Release an unread response body now instead of at GC. */
 export function releaseBody(res) {
+  // Why: cancel() rejects on a broken body, and an unhandled rejection ends the worker.
   try { res?.body?.cancel?.()?.catch?.(() => {}); } catch { /* already consumed */ }
 }
 

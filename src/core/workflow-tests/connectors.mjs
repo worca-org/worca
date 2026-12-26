@@ -96,6 +96,7 @@ export async function pretendServers({ servers = {}, copies = [] } = {}, { pipel
     }
     n += 1;
     const file = `${String(n).padStart(2, '0')}-${name.replace(/[^A-Za-z0-9_-]/g, '_')}.json`;
+    // Why: An agent can leave a link here: a write by path would follow it and overwrite a file outside the run folder.
     await inRealFolder(pipelineDir, dir, (folder) => writeFileAtomic(folder.at(file), JSON.stringify(tools)));   // never through a link an agent planted there
     out[name] = standInDef(name, join(dir, file), join(pipelineDir, CONNECTOR_CALLS_FILE));
     pretend.push(name);

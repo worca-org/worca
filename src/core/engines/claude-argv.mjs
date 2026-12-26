@@ -5,28 +5,10 @@
 //
 // LEAF MODULE: imports nothing.
 
-/**
- * Largest command line we hand to spawn() inline (GH #380). Windows caps the
- * whole CreateProcess command line at 32,767 chars and Linux caps a single
- * argument at 128 KiB, and a real task prompt (a 1000-line markdown plus the
- * rendered channel artifacts) sails past both — `spawn ENAMETOOLONG` / E2BIG at
- * the first node. Above this limit the prompt travels on stdin and the system
- * prompt / settings as files (planClaudeInvocation); below it the argv is
- * byte-identical to what it always was. The figure leaves ~12K of headroom
- * under the Windows cap for the exe path and anything this measure cannot see
- * (argvLength now counts the escaping of embedded quotes, so the quoting of the
- * arguments themselves is in the measure, not in the headroom), and is
- * deliberately platform-independent so the offload path is exercised (and
- * testable) everywhere, not only on Windows.
- */
+// Why: Windows refuses a command line over 32,767 characters, and Linux one argument over 128 KiB.
 export const ARGV_INLINE_LIMIT = 20000;
 
-/** Largest command line we hand to spawn() at all. Windows caps the whole
- *  CreateProcess command line at 32,767 chars; 30,000 leaves ~2,700 chars of
- *  headroom under it for the exe path and whatever argvLength cannot see. The
- *  escaping of embedded quotes is counted by argvLength, so this margin is a
- *  real margin rather than a hidden quote budget. Other platforms have no
- *  default final-argv cap: the child is started as before the PR. */
+// Why: Windows refuses a command line over 32,767 characters, and the path of the exe counts too.
 export const ARGV_FINAL_LIMIT = process.platform === 'win32' ? 30_000 : null;
 
 /** Largest sub-agent system prompt (the memory block) that may ride the command

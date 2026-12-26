@@ -37,6 +37,7 @@ export function cleanChatsView(v, { designOn = true } = {}) {
 export function loadChatsView(storage, opts) {
   try { const raw = storage.getItem(CHATS_VIEW_KEY); return raw ? cleanChatsView(JSON.parse(raw), opts) : { ...DEFAULT_CHATS_VIEW }; } catch { return { ...DEFAULT_CHATS_VIEW }; }
 }
+// Why: setItem throws when browser storage is full or blocked, and then no view could be picked.
 export function saveChatsView(storage, v) {
   try { storage.setItem(CHATS_VIEW_KEY, JSON.stringify(cleanChatsView(v))); } catch { /* private mode: the view lasts the session */ }
 }

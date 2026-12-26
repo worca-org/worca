@@ -44,6 +44,7 @@ export function runCardResults(raw, { top = RUN_CARD_TOP_FILES } = {}) {
       ...(f.binary ? { binary: true } : {}), ...(projectKey ? { projectKey } : {}),
     }));
   return {
+    // Why: Deleted files are in filesChanged already: adding filesDeleted counts them twice.
     filesChanged: (Number(s.filesNew) || 0) + (Number(s.filesChanged) || 0),
     additions: Number(s.linesAdded) || 0,
     deletions: Number(s.linesRemoved) || 0,

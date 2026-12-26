@@ -88,8 +88,7 @@ export async function main(args = process.argv.slice(2), { log = console.log } =
   };
   // Only a budget stop counts: an unrelated early error must not set HOST_BUDGET_IS_CUMULATIVE (D18).
   facts.budgetCountsSessionTotal = facts.budgetStoppedBeforeAgent && /budget/i.test(facts.budgetSubtype ?? '');
-  // Every term is compared with true: a null fact (no evidence) fails the verdict. It must never print pass:null, which
-  // Convention 6 reads as a skip and which leaves the exit code at 0 (D25).
+  // Why: Without === true an unknown fact gives pass:null, which reads as a skip and exits with 0.
   verdict('S4', facts.cumulativeAcrossResume && facts.includesChildSpend === true && facts.childUsagePresent
     && facts.resumeAfterDanglingToolUse === true, facts, { log });
 }

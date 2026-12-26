@@ -95,6 +95,7 @@ export function noteLimited({ host, resource } = {}, { retryAfter = null, resetA
     for (const [k, w] of Object.entries(state)) if (k !== 'v' && !(w?.until > now)) delete state[k];
     state[key] = { until, at: now, source: source || (after != null ? 'retry-after' : Number.isFinite(resetAt) ? 'reset' : 'fallback') };
     writeJsonAtomic(path, state);
+  // Why: If this threw, a disk that refuses the write would fail the pull request call that hit the limit.
   } catch { /* a window that cannot be written only costs one more call */ }
   return { until };
 }

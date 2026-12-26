@@ -176,13 +176,13 @@ export function createGuideSpot({
     const centre = rect.left + rect.width / 2;
     const left = Math.max(8, Math.min(centre - box.width / 2, Math.max(8, vw - box.width - 8)));
     const gap = 14;
-    // "Fits" means inside the viewport, not merely on that side of the control: a control
-    // scrolled out of view has no room on either side.
+    // Why: With the balloon off screen, Next and Skip are gone and the scrim swallows all other clicks.
     const fitsBelow = vh > 0 && rect.bottom + gap >= 8 && rect.bottom + gap + box.height <= vh - 8;
     const fitsAbove = rect.top - gap - box.height >= 8 && rect.top - gap <= vh - 8;
     // Neither edge has room (a run card taller than the window): the balloon is PINNED inside
     // the viewport, over the target, arrow off — never parked off-screen where "the guide is
     // stuck" is all the user can see.
+    // Why: A control taller than the window would put the balloon, with Skip and Next, off screen.
     const pinned = vh > 0 && !fitsBelow && !fitsAbove;
     const above = !pinned && !fitsBelow && fitsAbove;
     balloon.classList.toggle('above', above);

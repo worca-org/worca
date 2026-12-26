@@ -352,7 +352,7 @@ test('stop() aborts the running lead and the round ends stopped', async () => {
 });
 
 test('semaphore: FIFO, an aborted waiter leaves the queue, resize never touches a holder', async () => {
-  // Every grant is read through a settled flag after a tick, never awaited, so a broken queue fails instead of hanging.
+  // Why: Never await a grant here: with a broken queue the test would hang instead of failing.
   const s = createSemaphore(1);
   const a = track(s.acquire());
   const bAbort = new AbortController();

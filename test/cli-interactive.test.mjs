@@ -78,12 +78,7 @@ function freshRepo(prefix = 'worca-cc-cliix-repo-') {
  * @returns {Promise<{code:number|null, signal:string|null, stdout:string,
  *                    stderr:string, sent:number, timedOut:boolean, ms:number}>}
  */
-// The deadline is a hang detector, not a performance budget. Each e2e run is a
-// real CLI process doing git + worktree work; on the Windows 11 VM that is ~5x
-// macOS alone and worse under full-suite load, where a 30 s kill turned the
-// questions-arm run into a timeout whose hard-killed `running` row then failed
-// the two stdin tests after it. Give win32 the headroom the same hang detector
-// still catches on POSIX.
+// Why: Only a hang detector: on a loaded Windows machine one good run takes far longer than 30 s.
 const DRIVE_TIMEOUT_MS = process.platform === 'win32' ? 120000 : 30000;
 function driveCli(args, {
   script = [], env = {}, mock = true, stdin = 'pipe',
@@ -97,10 +92,7 @@ function driveCli(args, {
       env: childEnv,
       stdio: [stdin, 'pipe', 'pipe'],
     });
-    // A cue that matches stdout the child emitted just before it exited fires a
-    // write into a dead pipe; with no 'error' listener that EPIPE / 'write after
-    // end' is an UNCAUGHT exception and takes the whole file down. Registered
-    // before any write below. (`child.stdin` is null under stdin: 'ignore'.)
+    // Why: Without a listener, a write just after the CLI exits is an uncaught EPIPE that ends this file.
     child.stdin?.on('error', () => {});
     const t0 = Date.now();
     let stdout = '';

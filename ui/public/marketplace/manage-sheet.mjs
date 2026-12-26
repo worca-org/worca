@@ -43,6 +43,7 @@ export function createManageSheet({ doc, win, page, deps, wait = (ms) => new Pro
 
   const enc = (n) => encodeURIComponent(n);
   const url = (tail = '') => `/api/plugins/${enc(name)}${tail}`;
+  // Why: Without the token check a late answer for one plugin fills another plugin's sheet, and Save writes it there.
   const live = (t = token) => sheet.isOpen() && sheet.panel.dataset.mode === 'manage' && t === token;
   const baselineOf = (g) => JSON.stringify(collectSetupFields(g.setup));
   const changed = (g) => !!g.setup && baselineOf(g) !== g.baseline;
@@ -175,8 +176,7 @@ export function createManageSheet({ doc, win, page, deps, wait = (ms) => new Pro
     return { parts, setup: null };
   }
 
-  // PUT null for every broker-held key still saved, then re-read the config and repaint this group only (typed edits in
-  // the other groups stay).
+  // Why: Repaint only this group: repainting the others drops what the user typed in them.
   async function clearSecrets(t, g, btn) {
     const keys = Object.entries(g.section.values || {}).filter(([, v]) => v?.set === true).map(([k]) => k);
     if (!keys.length) return;
@@ -265,6 +265,7 @@ export function createManageSheet({ doc, win, page, deps, wait = (ms) => new Pro
     try {
       const b = JSON.parse(g.baseline);
       delete b.values[key];
+      // Why: Never take a fresh baseline here: unsaved edits elsewhere in the group would count as saved and be lost.
       g.baseline = JSON.stringify(b);   // typed edits elsewhere in the group stay changes
     } catch { g.baseline = baselineOf(g); }
   }
@@ -304,6 +305,7 @@ export function createManageSheet({ doc, win, page, deps, wait = (ms) => new Pro
     if (!out || !g.setup || saving === t) return;
     const run = (Number(out.dataset.run) || 0) + 1;
     out.dataset.run = String(run);
+    // Why: Without the run check a second click leaves two polls running, and an old answer can win.
     const owns = () => live(t) && out.isConnected && out.dataset.run === String(run);
     const show = (el) => out.replaceChildren(...el.childNodes);
     const n = name;
@@ -318,8 +320,7 @@ export function createManageSheet({ doc, win, page, deps, wait = (ms) => new Pro
       if (!owns()) return;
       if (!put?.ok) { show(renderTestResult(doc, { ok: false, errors: [{ message: put?.data?.error || 'save failed' }] })); return; }
       g.baseline = JSON.stringify(c);   // what was sent: an edit typed while the PUT was out stays a change
-      // S13 (decided 2026-10-30): the PUT may have just saved the connection (D12), so the section reads it again and state A
-      // turns into the live section without reopening; a section with unsaved changes is left as it is
+      // Why: Remount only a section without unsaved changes: a remount drops them.
       if (g.tu && !g.tu.dirty()) mountTicketUpdates(g);
     }
     const profile = g.setup.dataset.profile || null;
@@ -432,7 +433,7 @@ export function createManageSheet({ doc, win, page, deps, wait = (ms) => new Pro
       if (todo.reduce((n, g) => n + (changed(g) ? flagMissing(g.setup) : 0), 0)) return { ok: false };
       let sent = false;
       for (const g of todo) {
-        // the section Save was pressed on: a profile switch while a PUT is out repaints g.tu, and only this one is marked
+        // Why: Read before the PUT: a profile change meanwhile replaces g.tu, and these edits would be lost.
         const tu = g.tu;
         if (changed(g)) {
           const c = collectSetupFields(g.setup);

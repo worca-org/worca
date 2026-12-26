@@ -32,11 +32,12 @@ const askCommands = createAskCommands({
   store: { getBlock: getTerminalBlock, listRecentBlocks: listRecentTerminalBlocks },
   hostPid: process.pid,
   serverPort: () => ctx.server.address()?.port || Number(ctx.PORT) || null,
+  // Why: Read at each command: Settings can move this folder, and commands must not reach the new one.
   home: () => worcaHome(),                                   // lazily: tests set WORCA_HOME after importing this module
   threadTitle: (id) => askGetThread(id)?.title || '',
   resolveTarget: (...a) => ctx.askCommandTarget(...a),
-  // broadcast (not terminalFanout.toAllowed): its askFrameOwner filter keeps one person's command output in
-  // their own chat; app.js routes ask-* frames to the Ask panel.
+  // Why: broadcast sends an ask- frame only to the owner of the chat: a loop over the
+  // sockets would show one person's command output to everybody.
   onUpdate: (threadId, command) => ctx.broadcast({ type: 'ask-command', threadId, command }),
   onOpen: (threadId, target) => {
     if (target.runId) appendAuditById(target.runId, `Terminal opened by Chat in ${target.projectName || target.projectKey}.`, { actor: `ask:${threadId}` });

@@ -110,6 +110,8 @@ export function createLibrary({ doc, host, actions }) {
   const svg = (body, viewBox = '0 0 24 24') => {
     const s = svgNode(doc, 'svg', { viewBox, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round',
       'stroke-linejoin': 'round', 'aria-hidden': 'true' });
+    // Why: innerHTML: a user's or plugin's icon is foreign markup that can run
+    // scripts, so it must come through safeAgentIcon.
     s.innerHTML = body;                                 // repo-shipped glyphs or safeAgentIcon output only
     return s;
   };

@@ -40,9 +40,7 @@ export async function projectByKey(key) {
   return p ? { key: p.key, name: p.name || '', path: p.path } : null;
 }
 
-/** A workspace as the chat path needs it, members sorted by projectKey; null for no/unknown id.
- *  Members are named basename(dir) as the run path names them and need not be registered projects; the
- *  code-unit sort (not workspaceMembers' localeCompare) makes members[0] the primary a run uses (D-W3). */
+// Why: members[0] must be the primary of a run: code-unit order, while workspaceMembers sorts by locale.
 export async function workspaceTarget(id) {
   if (typeof id !== 'string' || !id) return null;
   const ws = await readWorkspace(id);
@@ -216,6 +214,7 @@ export function defaultWorkflowDeps({ threadId = null, signal = null, classify =
         let costUsd = 0;
         let r;
         if (mode === 'task') {
+          // Why: Never the user's checkout: the engine CLI would run that project's hooks and settings in it.
           const cwd = join(worcaHome(), 'tmp', 'ask');           // the ask scratch dir — never the user's checkout (spec §4.5)
           await mkdir(cwd, { recursive: true });
           // The classifier job (model-jobs.mjs `classifier`) on the chat's engine: its slot, its role (the project's team
@@ -248,8 +247,7 @@ export function defaultWorkflowDeps({ threadId = null, signal = null, classify =
                 checkout: look && look.members.includes(m.projectKey) ? `./repos/${m.projectKey}` : null })),
             } } : {}),
           };
-          // Every failure AFTER money may have been spent resolves {ok:false, costUsd} (v7): ClassifierError carries what its
-          // failed attempts cost (classify.mjs); a ShapeError after the retry means two billed classifier calls.
+          // Why: From here on a throw loses the spend: the chat books only the costUsd of an answer.
           const spent = (err) => ({
             ok: false, mode, ...target,
             error: flat(err && err.message ? err.message : String(err), 300), costUsd: Math.round((costUsd + (Number(err && err.costUsd) || 0)) * 1e6) / 1e6,

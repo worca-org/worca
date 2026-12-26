@@ -37,6 +37,7 @@ export async function releaseFolderMember({ worcaHome, pipelineId, pipelineDir, 
   const runRoot = join(worcaHome, 'runs', pipelineId);
   const copy = join(runRoot, 'repos', memberKey);
   let removed = true;
+  // Why: On Windows the removal itself would follow a link that stands above the copy.
   if (await folderCopyRoot(copy, { pipelineId, key: memberKey, home: worcaHome }).catch(() => null)) {
     try { await removeFolderTree(join(worcaHome, 'runs'), copy); } catch (e) {
       removed = false;
@@ -47,7 +48,7 @@ export async function releaseFolderMember({ worcaHome, pipelineId, pipelineDir, 
     console.warn(`[worca] folder run ${pipelineId}: left ${copy} in place: it is not the run's own copy folder (a link?)`);
   }
   const man = await readRunManifest(runRoot);
-  // No manifest: the root is already gone (both calls below would create it) — the copy is all there was to remove.
+  // Why: With run.json gone, the calls below would make a new one and copy it over the run's own ledger.
   if (!man) return { removed, runRootRemoved: false };
   const left = (Array.isArray(man.retain?.members) ? man.retain.members : []).filter((m) => m?.projectKey !== memberKey);
   const retain = left.length ? { ...man.retain, members: left } : null;

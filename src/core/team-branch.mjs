@@ -53,8 +53,7 @@ export async function metricsGitEnv(cwd) {
 /** An empty hooks directory. It sits under metrics/, where the first team branch put it; all of them use it. */
 const noHooksDir = () => join(worcaHome(), 'metrics', 'no-hooks');
 
-/** Applied to EVERY call: no project hooks (reference-transaction fires on fetch/reset too), no signing prompts.
- *  A hooksPath that does not exist yet simply has no hooks. */
+// Why: A signing prompt nobody can answer would hold a team commit until git is killed.
 function hookFreeArgs() {
   let dir;
   try { dir = noHooksDir(); } catch { return ['-c', 'commit.gpgsign=false', '-c', 'push.gpgSign=false']; } // no worcaHome (bare unit test): nothing to write anyway
@@ -65,8 +64,7 @@ function hookFreeArgs() {
 function gitBaseEnv(base) {
   const out = { ...base };
   for (const k of STRIP_ENV) delete out[k];
-  // No GIT_SSH_COMMAND override: it would silently beat the user's core.sshCommand (agents, keys).
-  // A passphrase prompt is bounded by the per-command timeout instead.
+  // Why: GIT_SSH_COMMAND set here would silently beat the user's core.sshCommand, with its key and agent.
   return { ...out, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_PAGER: 'cat', GIT_ASKPASS: '', SSH_ASKPASS: '' };
 }
 
@@ -82,6 +80,7 @@ async function defaultGit(cwd, args, { timeoutMs = 60_000, env = null } = {}) {
     if (cred.error) console.warn(`[worca] metrics/policy git ${args[0]}: ${cred.error}`);
     base = cred.env;
   } else {
+    // Why: Local git commands get no token: a program that the repository's config starts would inherit it.
     base = stripHostCredentials(process.env);
   }
   // The worktree shares the project's .git: no planted hook or config command runs (git-guard.mjs).
@@ -182,8 +181,7 @@ export async function ensureBranchWorktree(dir, projectDir, branch, { onRecreate
     if (!gitAvailable()) return dir;   // no git: a health check that cannot run finds no broken checkout — keep the cache
     const top = await runTeamGit(dir, ['rev-parse', '--show-toplevel'], { timeoutMs: 10_000 });
     let healthy = false;
-    // .native on both sides: JS realpathSync keeps the caller's case, git reports the on-disk case
-    // (a WORCA_HOME spelled with different case / 8.3 names would otherwise recreate it on every flush).
+    // Why: realpathSync keeps the typed letter case, git gives the disk's: a good checkout would be remade.
     try { healthy = top.ok && realpathSync.native(top.stdout.trim()) === realpathSync.native(dir); } catch { healthy = false; }
     if (healthy) return dir;
     await removeWorktreeDir(dir, projectDir);

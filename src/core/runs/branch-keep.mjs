@@ -59,6 +59,8 @@ function neededByRun(row, t, name) {
     for (const [k, b] of branchRecordsOf(r)) {
       if (k !== t.key) continue;
       if (live && keepsSource(b, name)) return `run ${r.id} committed onto it (run on the source branch)`;
+      // Why: Not only for live runs: a person may have moved an archived run's
+      // checkout, with commits only this branch has.
       if (liveFeature(b) === name && isPersons(b) && !existsSync(b.worktreeDir)) return `the checkout of run ${r.id} was ${holderText(b.worktreeDir)}`;
       if (live && liveFeature(b) === name && !b.archiveBranch?.gone) return `run ${r.id} works on it too`;
       if (early && b && !b.worktreeDir && [b.plannedFeature, b.source, b.start?.source].includes(name)) return starts;
@@ -115,6 +117,7 @@ export async function onlyOnThisBranch(repoDir, feature, at = `refs/heads/${feat
     const { stdout } = await run('git', ['for-each-ref', '--contains', at, '--format=%(refname)', 'refs/heads', 'refs/remotes'],
       { cwd: repoDir, env, timeout: 30_000, maxBuffer: 8 * 1024 * 1024 });
     return !stdout.split('\n').some((r) => r && r !== `refs/heads/${feature}`);
+  // Why: When git fails here, answer true: a false deletes the branch, maybe with commits that nothing else holds.
   } catch { return true; }                                        // cannot tell: keep it
 }
 
@@ -123,6 +126,7 @@ export async function onlyOnThisBranch(repoDir, feature, at = `refs/heads/${feat
 export async function branchNeeded(row, t, name) {
   if (isPersons(t.br) && !existsSync(t.br.worktreeDir)) return `its checkout was ${holderText(t.br.worktreeDir)}`;
   const common = await gitCommonDir(t.projectDir);
+  // Why: A person may have moved the checkout by hand: what they committed there can be on this branch only.
   const freed = common && freedBranchDir(common, name);
   if (freed) return `a checkout that had it was deleted or moved away by hand from ${freed}, and what was committed there may be nowhere else; delete it yourself when nothing needs it`;
   return neededByRun(row, t, name) || neededByWaitingRun(row, t, name);

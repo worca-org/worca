@@ -21,9 +21,7 @@ const contents = new Map();        // tabId -> content Port
 const queuedQuotes = new Map();    // windowId -> [{quote}] until the sidebar connects
 const pending = createPendingCaptures();
 
-// No setAccessLevel call (v7): Chrome offers it on storage.session only, and storage.local is always readable from the
-// extension's own content scripts, on every browser. That is acceptable because ours never reads storage, and page
-// scripts cannot reach extension storage. The token stays out of the content script's messages (D7, D12).
+// Why: The page's process can read all that a content script holds, so the token is never sent to one.
 const getConfig = async () => {
   const s = await api.storage.local.get([STORAGE_KEYS.baseUrl, STORAGE_KEYS.token]);
   return { baseUrl: s[STORAGE_KEYS.baseUrl] || DEFAULT_BASE_URL, token: s[STORAGE_KEYS.token] || null };
@@ -45,6 +43,7 @@ const activateMsg = () => ({ type: 'activate', autoSelect });
 /** Start a capture now when the tab's script is live and active; else leave it pending for its hello. */
 const startPendingCapture = (tabId) => { if (pending.take(tabId)) toContent(tabId, { type: 'capture-start' }); };
 
+// Why: The browser opens a sidebar only inside the click or key press: after an await it stays shut.
 function openPanel(windowId) {   // must run synchronously inside the user gesture
   // v8: choose by build, not by feature detection (a future Firefox sidePanel shim must not win over sidebarAction).
   if (BROWSER === 'firefox') api.sidebarAction.open().catch?.(() => {});
@@ -58,8 +57,7 @@ async function tabBasics(tabId) {
 
 async function inject(windowId, tabId) {
   if (contents.has(tabId)) {
-    // A tab switch back to an already-injected tab: the content script sends no new hello, so ask it for the tab info
-    // here — otherwise the page chip and "Sends with your message" keep describing the previous tab (review cycle 1).
+    // Why: A script already in the tab sends no new hello: without this the sidebar shows the last tab's page.
     await autoReady;
     toContent(tabId, activateMsg());
     toContent(tabId, { type: 'collect', id: 'tab', withText: false });
@@ -88,7 +86,7 @@ function onMenuClick(info, tab) {
   const quote = { text: clipQuote(info.selectionText || ''), src: hostOf(info.frameUrl || info.pageUrl || tab.url) };
   if (sidebars.has(tab.windowId)) toSidebar(tab.windowId, { type: 'quote', quote });
   else queuedQuotes.set(tab.windowId, [...(queuedQuotes.get(tab.windowId) || []), { quote }]);
-  // As the toolbar handler: use the fresh activeTab grant to (re-)inject even when the panel already shows this tab.
+  // Why: After a navigation only this click gives access to the page: without inject it stays unread.
   if (state.isOpen(tab.windowId)) void focus(tab.windowId, tab.id).then((did) => { if (!did) return inject(tab.windowId, tab.id); });
 }
 
@@ -163,7 +161,7 @@ function onSidebar(port) {
     }
   });
   port.onDisconnect.addListener(() => {
-    // A late disconnect of a replaced port (sidebar reload) must not tear down the new port's registration (v7).
+    // Why: After a sidebar reload the old port can close last: it must not shut the new sidebar down.
     if (windowId == null || sidebars.get(windowId) !== port) return;
     sidebars.delete(windowId);
     const tabId = state.close(windowId);
@@ -179,6 +177,7 @@ function onContent(port) {
     if (!m || typeof m.type !== 'string') return;
     const windowId = state.windowOfActiveTab(tabId);
     if (m.type === 'hello') {
+      // Why: In-page navigation untracks a script that still runs: without this no message reaches it again.
       contents.set(tabId, port);   // a live script re-announcing itself (re-inject hit its guard) is tracked again
       if (windowId != null) {
         await autoReady;

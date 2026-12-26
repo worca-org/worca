@@ -111,6 +111,7 @@ export async function startChainAnyway(chainId, { by, now = Date.now(), isLive =
   if (!r || r.status !== 200 || !(r.body && STARTING.has(r.body.status))) return r;
   const through = (i) => missed(rows[i].t && getTicket(rows[i].t.id));
   for (const i of successorsOf(chain.members, n, through)) {
+    // Why: Read each ticket again: someone may have given it a new time while runNow was awaited.
     const t = rows[i].t && getTicket(rows[i].t.id);
     if (!t || t.status !== 'missed' || !t.after) continue;
     updateTicket(t.id, { after: { kind: t.after.kind, id: t.after.id }, afterPolicy: t.after.policy }, { now, by });

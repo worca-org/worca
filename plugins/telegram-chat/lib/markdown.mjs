@@ -21,10 +21,7 @@ function escHtml(text) {
     .replace(/>/g, '&gt;');
 }
 
-/**
- * Slack mrkdwn requires &, <, > escaped in ALL text (they delimit links and
- * control sequences like <!channel>); everything else passes through.
- */
+// Why: Slack reads <!channel> as a control sequence: unescaped text, code too, can notify everyone.
 export function escapeSlackText(text) {
   return String(text)
     .replace(/&/g, '&amp;')

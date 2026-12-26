@@ -94,6 +94,7 @@ export function registerCriteriaRoutes(app, { runner = null, criteriaJudge = nul
     if ((deps.budgetStatus || realBudgetStatus)().blocked) {
       throw store.testError(LIMIT_TEXT, 'NOT_READY');
     }
+    // Why: Nothing catches this promise: if the runner let a failed check reject, the server would end.
     void runner.checkCriteriaLater(run);   // throws BUSY synchronously; never rejects afterwards (it logs)
     res.status(202).json({ checking: true });
   });

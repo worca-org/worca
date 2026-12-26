@@ -20,7 +20,7 @@ const NONCE_RE = /^[A-Za-z0-9+/_-]+={0,2}$/;
  */
 const LEADING_DOCTYPE = /^[\t\n\f\r ]*<!doctype[^>]*>/i;
 
-/** A `<link` opener left after the strip pass, as a browser reads one: HTML whitespace, `/`, `>` or the end next. */
+// Why: A browser also opens a link tag at a slash or a form feed; one left in lets the page call out.
 const LINK_OPEN = /<(?=link(?:[\t\n\f\r />]|$))/gi;
 /** Every Chrome the server runs resolves no host name: a page it renders cannot look one up (DNS carries data out). */
 const NO_DNS = '--host-resolver-rules=MAP * ~NOTFOUND';
@@ -111,6 +111,7 @@ export function captureDoc(html, { script }) {
 
 /** Every Chrome still running, with the `kill` it was started with: killed when the host exits. */
 const liveChildren = new Map();
+// Why: Without this a Chrome still running outlives worca: on macOS it may never exit by itself.
 process.on('exit', () => {
   for (const [child, kill] of liveChildren) { try { kill(child, 'SIGKILL'); } catch { /* gone */ } }
 });

@@ -25,6 +25,7 @@ export function displayUrl(url) {
     return /^\/[A-Za-z]:[\\/]/.test(p) ? p.slice(1) : p.startsWith('/') ? p : `//${p}`;
   }
   if (isLocalPath(s)) return s;
+  // Why: Cut up to the last @: with a raw @ in a password, a stricter pattern would show the rest of it.
   return s.replace(/^[a-z][a-z0-9+.-]*:\/\/(?:[^\s/]*@)?/i, '').replace(/\.git$/, '');
 }
 export const repoWebUrl = (url) => {

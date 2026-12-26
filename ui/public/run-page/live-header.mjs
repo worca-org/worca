@@ -279,10 +279,7 @@ export function createLiveHeader({ deps }) {
     // Where its agents execute (run-sandbox-note.mjs): a backend, its slot wait or first-use image build (none for Local).
     const execSeg = runExecEnvSeg(r, { label: execEnvLabel, titleWithArticle: execEnvTitleWithArticle });
     if (execSeg) segs.push(execSeg);
-    // Rebuilt only when what it says changed. Every frame of every run repaints this header, and a
-    // <button> rebuilt between a press and its release loses the click (the two land on different
-    // nodes). The elapsed segment changes on every frame, so it is written in place instead (the
-    // 1 s ticker writes it too).
+    // Why: A button rebuilt between press and release loses the click; every frame repaints this header.
     const metaSig = JSON.stringify([r.runId, r.totalCostUsd || 0,
       segs.map(([cls, txt]) => (cls.includes('run-time') ? [cls, !!txt] : [cls, txt]))]);
     const rebuild = meta.dataset.sig !== metaSig;

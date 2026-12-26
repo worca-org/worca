@@ -51,9 +51,8 @@ export async function readMountLinks(root, { home, projectDir }) {
   return out;
 }
 
-/** How far above a checkout the folder stands that no agent can rename an entry of, by the names on the way:
- *  `<home>/runs/<id>/repos/<name>`, `<home>/runs/<id>/work`, `<home>/ask/<thread>/wt/<name>` and, for a run started the old
- *  way, `<project>/.worca-cc/worktrees/<id>`. Any other folder is one the person chose, and is trusted itself. */
+// Why: If a checkout layout is missing here, an agent can swap a parent
+// folder for a link, and Worca deletes what it leads to.
 function levelsBelowTrusted(dir) {
   const [d, c, b, a] = resolve(dir).split(sep).slice(-4).reverse();
   if ((a === 'runs' && c === 'repos') || (a === 'ask' && c === 'wt') || (b === '.worca-cc' && c === 'worktrees')) return 3;
@@ -97,6 +96,7 @@ export async function mountFolder(root, rel, { links = null, create = false } = 
   const refuse = () => { throw notReal(join(typeof root === 'string' ? root : root.path, dirname(String(rel)))); };
   if (isAbsolute(String(rel)) || parts.some((p) => !p || p === '.' || p === '..')) refuse();   // run.json may name anything
   parts.pop();
+  // Why: The finally below closes every held folder: a caller's open folder goes in as a second handle.
   const first = typeof root === 'string' ? await openCheckout(root) : await root.again();
   if (!first) return null;
   const held = [first];                       // the real folders from the checkout down to the open one
@@ -115,12 +115,14 @@ export async function mountFolder(root, rel, { links = null, create = false } = 
         const out = await openFolder(own.real, []);
         if (!out) refuse();
         held.push(out);
+        // Why: The folder can be swapped for a link after the stat, so the opened one must have the id too.
         if (out.id !== own.id) refuse();
         left = true;
         continue;
       }
+      // Why: Past the project's own link, a planted relative link could lead a removal to other files behind it.
       if (left) refuse();
-      // A link inside the checkout: its target walked level by level through the open folders, never above the checkout.
+      // Why: An agent can swap a folder for a link after a realpath, so the target is walked folder by folder.
       const todo = [parts[i]];
       for (let hops = 0; todo.length;) {
         const name = todo.shift();
@@ -158,8 +160,7 @@ export function gitPathOf(root, rel) {
   return rel;
 }
 
-/** Which file or folder stands at `p` (a link: the link itself), whatever its name; null when nothing does. With the time it was
- *  made: a Linux disk (ext4) gives the number of a folder that was removed to the next one made, which would pass for it. */
+// Why: A Linux disk (ext4) gives the number of a removed folder to the next one made: compare the time too.
 export const entryId = (p) => { try { const st = lstatSync(p, { bigint: true }); return `${st.dev}:${st.ino}:${st.birthtimeNs}`; } catch { return null; } };
 
 /** A path in a checkout in the `/` form its record has on every platform, the form git names it in too: `join` gives `\` on

@@ -73,11 +73,11 @@ const teamCap = (value, extra = {}) => writeTeamPolicyPrefs(projectKey(proj), {
 });
 
 before(async () => {
-  // A stdin that is /dev/null: a run that passes every check ends at the last one, before it asks or writes anything.
+  // Why: With any other stdin the last check passes and this file hangs, waiting for an answer.
   fs.fstatSync = (fd, ...rest) => (fd === 0 ? { isCharacterDevice: () => true } : realFstat(fd, ...rest));
   syncBuiltinESMExports();
   const home = tmpDir('worca-bare-run-home-');
-  // A run that a broken check lets through is a mock run: it never starts the real Claude Code.
+  // Why: Without WORCA_MOCK, a run that a broken check lets through starts the real Claude Code.
   const env = { HOME: home, USERPROFILE: home, WORCA_TEST_ALLOW_HOME_FALLBACK: '1', WORCA_MOCK: '1' };
   for (const [k, v] of Object.entries(env)) { saved[k] = process.env[k]; process.env[k] = v; }
   proj = gitDir('bare-run');

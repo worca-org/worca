@@ -19,11 +19,8 @@ export { refsDropped } from './settings-resolver.mjs';
 const FALLBACK_CODES = Object.freeze(['store-unavailable', 'store-locked', 'item-missing']);
 const NO_RECHECK = () => {};
 
-/**
- * How long a lockless store's dropped entry stays (marked `droppedAt`) before a later release of its field removes it.
- * The lockless stores (settings, plugin, proxy) have no cross-process lock, so a stale writer in another process can
- * write a dropped reference back after the release; the grace keeps its entry for that window.
- */
+// Why: Settings, plugin and proxy files have no cross-process lock: a stale writer can
+// put a dropped reference back, so its entry must stay a while.
 export const LOCKLESS_GRACE_MS = 10 * 60 * 1000;
 
 /**
@@ -81,22 +78,8 @@ export async function copyStoreRefs(store, items, { home, env, subject = 'The se
   }
 }
 
-/**
- * Remove the vault entries a store write dropped, after that write landed. `dropped` = `[{ ref, field }]` (store
- * `settings` allowed). In ONE vault transaction each reference that `stillReferenced(ref)` (a sync re-read of the
- * owner's files) denies is removed for its own owner; a still-referenced or `cross-owner` one is kept. With `sweep`
- * (the MCP store only, under its lock) every entry of `store` that `stillReferenced` denies is removed too, so earlier
- * failed releases heal. With `graceMs` (the lockless stores: LOCKLESS_GRACE_MS) a denied entry is marked `droppedAt`
- * instead of removed, and every marked entry of `store` on a dropped field is settled too: still referenced (a stale
- * writer wrote it back) clears its mark, marked `graceMs` ago or more removes it; the result then carries `marked`.
- * `scope(field)` widens that settling to every marked entry of `store` on a field it accepts (the writer's whole file:
- * every settings or proxy field, or one plugin's own fields), so an owner deleted for good still loses its entry on
- * the writer's next release; `stillReferenced` must then cover every field in scope.
- * An empty list and no sweep make no store call. Never rejects: any failure is `{ removed: 0, kept: 0, error }` (the
- * VaultError code, else `io`) plus one log line naming only the code. On every path, after its own transaction closed,
- * it retries the home's pending prime settle (settleDroppedOnPrime); the result is its own, unchanged by the retry.
- * @returns {Promise<{ removed: number, kept: number, marked?: number, error?: string }>}
- */
+// Why: `stillReferenced` must know every field `scope` accepts: a marked entry
+// it denies is removed though a file still names it.
 export async function releaseStoreRefs(store, dropped, opts = {}) {
   const out = await releaseOwn(store, dropped, opts);
   await retryPendingSettle(opts.home ?? worcaHome(), opts.env);
@@ -141,8 +124,7 @@ function releaseFailed(err, log) {
   return { removed: 0, kept: 0, error };
 }
 
-// releaseStoreRefs with `graceMs`: mark, unmark or remove, in one transaction. Only entries of `store` on a field of
-// `dropped` or in `scope` are looked at, so `stillReferenced` (a re-read of the writer's own file) covers every one.
+// Why: Never settle a marked entry out of scope: another plugin's file may still use it, and it would be lost.
 async function releaseAfterGrace(store, dropped, { home, env, stillReferenced, graceMs, scope, now, log }) {
   try {
     const vault = await vaultForHome({ home, env });

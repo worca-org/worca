@@ -64,6 +64,7 @@ export async function downloadPatch({ url, branch, btn }) {
   document.body.appendChild(a);
   a.click();
   a.remove();
+  // Why: Firefox can cancel a download whose URL is revoked at once.
   setTimeout(() => URL.revokeObjectURL(href), 1000);   // not 0: Firefox can cancel a download whose URL is revoked at once
   if (leftOut) notify({ tone: 'warn', title: 'The patch is not whole', detail: leftOut, key: 'wt-diff' });
 }
@@ -159,7 +160,7 @@ export async function scheduleResumeAt({ pipelineId, title, projectDir = null, w
     : { scheduledFor: res.scheduledFor, ifMissed: res.ifMissed, ...(res.ifMissed === 'run' && res.graceMin != null ? { graceMin: res.graceMin } : {}) };
   const { data, failed } = await postResumeTicket({
     pipelineId, ...when,
-    // Only a switch names an engine: a scheduled plain resume of a mixed run keeps each step on its own harness.
+    // Why: Naming the saved engine would move every step of a run with several engines onto it.
     ...(res.engine && res.engine !== saved ? { engine: res.engine } : {}),
   });
   if (btn) btn.disabled = false;

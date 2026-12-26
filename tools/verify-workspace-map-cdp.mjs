@@ -1,12 +1,5 @@
 #!/usr/bin/env node
-// tools/verify-workspace-map-cdp.mjs — proves in Chrome that the workspace page's Map tab paints a real stored map, in
-// light and dark and at 420 px, and that its edits go through the real routes into the real store.
-// The deep link paints coverage, graph and table from the stored map; the graph's real geometry puts providers left of
-// consumers; kind colours and node fills resolve from the theme tokens in light AND dark; at 420 px the graph scrolls
-// inside its card; Enter on a focused pair filters the table; Reject, Add edge and Regenerate go through the real routes
-// into the real store and hand the keyboard back (Chrome drops the focus of a busy button).
-// WM_SHOTS=<dir> also writes light.png, dark.png and narrow.png there for a human look.
-// Run: npm run verify:workspace-map [-- --report-only]
+// Usage: npm run verify:workspace-map [-- --report-only] (env: WM_SHOTS=<folder> keeps screenshots)
 import { execFileSync } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -21,6 +14,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const reposRoot = await proof.tempDir('worca-wsmap-repos-');
 const repoPaths = {};
 const { base, load } = await startProofServer({ home: await proof.tempDir('worca-wsmap-home-'),
+  // Why: Keep git in here, after HOME has moved: the person's own signing or hooks could stop the proof.
   async seed() {   // once HOME has moved: git then reads no setting of this machine
     for (const name of ['billing-api', 'shared-lib', 'web']) {
       const dir = path.join(reposRoot, name);

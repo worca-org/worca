@@ -235,8 +235,7 @@ export function createWorkspaceOverview({ deps }) {
     }
     buildWdOverview(sec, deps.wsDetail.id);
   }
-  // The description is markdown; the bundle loads lazily, so the first paint may be plain. Repaint
-  // the view alone once it is ready — not the page, so the editor state survives.
+  // Why: Repaint the text alone: rebuilding the tab drops what is typed in an open editor.
   function repaintWsDescription() {
     if (!deps.wsDetail || !deps.wsDetail.screen) return;
     const w = workspaceById(deps.wsDetail.id);

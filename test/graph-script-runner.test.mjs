@@ -616,16 +616,7 @@ test('…and the flush is BOUNDED: a program that mutes or corks stderr still re
 });
 
 test('…and the bound never outlives the FRAME: a 250 KiB frame survives a host stalled past it', { timeout: 60000 }, async () => {
-  // The child's stdout is a PIPE and the kernel buffer is 64 KiB: whatever does not
-  // fit waits for the parent to read it. A bound armed BESIDE the frame write therefore
-  // races the frame — the moment the parent's loop is blocked longer than the bound,
-  // `process.exit(0)` fires mid-write, the parent receives 65 536 bytes of half a JSON
-  // document and reports `no result frame (exit 0) — stdout is not JSON` for a run that
-  // succeeded at the checkpoint. `frame.logs` and the returned `outputs` are UNCAPPED
-  // (only FRAME_MAX, 8 MiB, catches them), and an ordinary chatty script on a busy host
-  // (a run-log writer, a WS broadcast per line) produces the same lag with no stall at
-  // all. The pin must exceed BOTH the bound and the pipe buffer: the 40-byte frame and
-  // 400 ms stall of the test above cannot see any of this.
+  // Why: log() lines go to stderr, not into the frame: this frame is small, so a cut one is not noticed.
   const ports = { ...PORTS, outputs: PORTS.outputs.filter((o) => o.id !== 'report') };
   const prog = writeProgram(tmp('worca-sr-prog-'), `export default async function ({ outputs, log }) {
   const fs = await import('node:fs'); fs.writeFileSync(outputs.log.path, 'x');

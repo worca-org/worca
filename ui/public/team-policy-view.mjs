@@ -612,6 +612,8 @@ function readCatalogItem(item) {
   let orig = {}; try { orig = JSON.parse(item.dataset.orig || '{}') || {}; } catch { orig = {}; }
   const id = item.querySelector('.tp-cat-id')?.value.trim();
   if (!id) return null;
+  // Why: Keys the form does not show (a model's engine) would otherwise be lost when the policy is published.
+  // Why: The form shows only some keys: without `orig` the next Publish drops the others from the policy.
   const out = { ...orig, id };
   const text = (cls, key) => { const v = item.querySelector(cls)?.value.trim() || ''; if (v || key in orig) out[key] = v; };
   const bool = (cls, key) => { const on = !!item.querySelector(cls)?.checked; if (on || key in orig) out[key] = on; };
@@ -869,7 +871,7 @@ function ensureKind(row) {
   if (first) { first.classList.add('on'); seg.dispatchEvent(new (row.ownerDocument.defaultView.Event)('click', { bubbles: true })); }
 }
 
-/** The controls that hold a row's value: an edit there picks the row's kind (roles and records included, webui-2). */
+// Why: An edit in a value control missing here picks no kind, and Publish leaves the typed value out.
 const VALUE_CONTROLS = ['tp-val', 'tp-null', 'tp-role-model', 'tp-role-effort', 'tp-rec-val'];
 const isValueControl = (t) => VALUE_CONTROLS.some((c) => t.classList.contains(c));
 

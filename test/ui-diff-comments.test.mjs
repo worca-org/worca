@@ -19,6 +19,7 @@ const { detail: savedPage } = detailOn(app);
 async function savedRun({ pokes = false, ...options } = {}) {
   go(app.window, '');
   await settle(app.window);
+  // Why: A frame inside the poke window an earlier test opened is held back: without this wait tests flake.
   if (pokes) await new Promise((r) => setTimeout(r, 300));
   return savedPage(options);
 }
@@ -828,10 +829,7 @@ test('a burst of pokes collapses into two passes, not one per frame', async () =
   const t0 = Date.now();
   for (let i = 0; i < 20; i++) ctx.wsBox.ws.dispatch('message', { data: frame });
   await settle(ctx.window, 8);
-  // Eight timer ticks are normally a few ms, but a loaded runner (the Windows VM
-  // mid-suite) can stretch them past COMMENT_POKE_MS, at which point the ONE
-  // trailing pass has legitimately fired already. The leading-edge claim holds
-  // either way: 1 pass before the window closes, never more than 2 in total.
+  // Why: On a loaded machine the settle above can outlast the poke window: the trailing pass then ran already.
   const lateTail = Date.now() - t0 >= 250;
   const lead = cmtCalls() - m0;
   assert.ok(lead === 1 || (lateTail && lead === 2), `the leading frame runs immediately; the other 19 are queued (got ${lead}, ${Date.now() - t0}ms elapsed)`);

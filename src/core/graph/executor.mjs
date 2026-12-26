@@ -759,6 +759,7 @@ async function spawnAgent(full, { role, prompt, systemPrompt, allowedTools }) {
   const run = full.sessionHost ? (o) => full.sessionHost.run(o, memberInfo(full)) : (_testing.runClaude || runClaude);
   try {
     const { text } = await watchSpawns(limit.watch, () => run(opts));
+    // Why: A runner may finish despite the abort: without this throw the step passes on an unchosen model.
     if (modelGuard?.error) throw modelGuard.error;   // a runner that finished despite the abort still pauses
     directions.answered();
     return { text, sessionId, scope: scope.result({ sessionId }) };
@@ -863,6 +864,7 @@ function timeLimitGuard({ wallMs, idleMs }, outer, nodeId) {
   let idle = null;
   let stopped = false;
   let pid = null;
+  // Why: Output can arrive during the busy probe: without this count a working agent is stopped as idle.
   let armed = 0;   // bumped by every arm: output during the busy probe wins over its answer
   let lastOutput = Date.now();
   // The probe takes a quarter of a short idle limit, at most a minute: a 1 min limit is not stretched to 2.
@@ -1032,11 +1034,8 @@ export async function runClarifierExecution(ctx) {
         })
         // No gate at all (auto): D10's auto answer, exactly what _ask would return.
         : Promise.resolve({ form: gate.ask.form, version: gate.ask.version, values: gate.autoValues || {} }));
-      // A `secret` text field never leaves this function as typed: the stored answer, the
-      // port file below and the value returned to the scheduler carry a marker, and the real
-      // value is held on the run context — in memory only — for script children (see
-      // script-runner's env merge). Typed wins over the field's `envDefault`; an empty answer
-      // means "use the environment's", which is also what an unattended run gets.
+      // Why: The stored answer, the answers file and the returned value must
+      // carry the marker, or a typed key is saved to disk.
       const rawValues = (answered && typeof answered === 'object' && answered.values) || {};
       const { values, held } = splitSecretAnswers(rawValues, gate.secrets);
       if (ctx.runCtx?.secretEnv && Object.keys(held).length) Object.assign(ctx.runCtx.secretEnv, held);

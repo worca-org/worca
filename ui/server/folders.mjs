@@ -5,9 +5,8 @@ import { defaultRoot, getProjectsRoot, projectsRootSource } from '../../src/core
 import { realRoots, realOrNull, checkInside, insideRoots, outsideAllowedMessage, FS_OUTSIDE_ALLOWED } from '../../src/core/fs-scope.mjs';
 
 export function createFolders(ctx) {
-/** These routes push notes off the machine or rewrite them: a browser page must be served by THIS Worca —
- *  isLocalRequest checks the hostname, never the port, and a body-less POST needs no CORS preflight (decision E8).
- *  A possible agent is refused too, as on the Update routes: seeding is the person's consent (E3). */
+// Why: The host guard also lets in pages of every other allowed host: without
+// this check any of them could read or push team notes.
 function teamOriginOk(req, res) {
   // An <img> or a link from another page sends no Origin, but a browser marks it with Sec-Fetch-Site (another localhost
   // port is `same-site`): the seed preview GET fetches and follows, so it must not be triggered that way either.

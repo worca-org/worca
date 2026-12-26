@@ -96,6 +96,7 @@ test('derive: what the broker cannot serve is refused by name, never routed', ()
   assert.match(d.routes.get('hdr').error, /not ANTHROPIC_CUSTOM_HEADERS/);
   assert.match(d.routes.get('plain-http').error, /https/);
   // The first model on a secret wins its host; the second can't send that secret elsewhere.
+  // Why: Only one accepted model uses this secret, so a second host for the same secret is not tried here.
   assert.ok(d.routes.get('same-secret-other-host').slot);
   // A model with no plugin secret is left alone (a keyless local server, say).
   assert.equal(derivePluginSlots([{ plugin: 'x', id: 'local', env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:11434' } }]).slots.length, 0);

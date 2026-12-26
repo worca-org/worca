@@ -154,6 +154,7 @@ export function createGatewayClient({
       // INVALID_SESSION already handled resumability) keep the session; every other
       // 4xxx close — including Discord's 4007 "invalid seq", which it documents as
       // "start a new session" — invalidates it so the next connect re-identifies.
+      // Why: 4009 and 4901 are our own closes: dropping the session for them loses the messages sent meanwhile.
       if (![4900, 4901, 4009].includes(code) && code >= 4000) { sessionId = null; resumeUrl = null; }
       onState('disconnected', `gateway closed (${code || 'socket error'})`);
       await _sleep(RECONNECT_DELAYS[Math.min(reconnects++, RECONNECT_DELAYS.length - 1)]);

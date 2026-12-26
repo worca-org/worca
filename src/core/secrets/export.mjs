@@ -105,7 +105,7 @@ export async function exportSecrets({ home, env, store, confirm = async () => fa
     if (!(await confirm())) return result('cancelled');
 
     return await withMigrateLock(h, lockWaitMs, refused, async () => {
-      // The app may have started while confirm waited.
+      // Why: An app that started during the confirm can save a reference into the vault that is deleted here.
       if (serverRunning()) return refused('server-running');
       return underLock({ h, e, s, store, owns, timeoutMs, restored, files, result, refused, say });
     });
@@ -187,6 +187,7 @@ async function underLock({ h, e, s, store, owns, timeoutMs, restored, files, res
     }
     return { snapshot: snap, values: byRef };
   });
+  // Why: A reference pasted into another setting must not hand out the secret it was made for.
   const own = (r) => { const v = values.get(r.ref); return v && v.store === r.store && v.field === r.field ? v.value : null; };
   const held = (ref, field) => own({ store: 'settings', ref, field }) !== null;
   const refs = storeRefs(h, owns, held);
@@ -220,7 +221,8 @@ async function underLock({ h, e, s, store, owns, timeoutMs, restored, files, res
   }
   crashPoint('after-restore');
 
-  // Step 7: zero references left, and every restored value in place.
+  // Why: A slot can still hold its reference (a login file open to others is
+  // not restored): its secret would go with the vault.
   const after = storeRefs(h, owns, held);
   if (after.length) return refused('changed');
   const total = Object.values(restored).reduce((a, b) => a + b, 0);

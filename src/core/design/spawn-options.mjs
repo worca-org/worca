@@ -1,13 +1,4 @@
-// src/core/design/spawn-options.mjs
-// How a Design agent is spawned (SPEC C-3): the runClaude options for one lead or builder process, its model and
-// effort, and its deny rules (the builder caps are limits.mjs's, P8). Design has no spending limit of its own (M13): `maxBudgetUsd` is
-// whatever the caller computed from worca's limits, or null. P8: the design's engine, by its `DESIGN_ENGINES` row. Off
-// the hook row there is no write guard, extra folder, budget flag, tool list or partial stream (C-3, L8.26): the cwd
-// holds the writes and git stays off; a builder reads its `.ctx` copies. A Design agent has what a workflow agent
-// has, the shell included, plus the web: it reads the picked project, copies its pictures, and the lead starts the
-// product to shoot its screens. Nothing is denied but the build's own rules (the read denies, a project's guardrails).
-// Import cycle (spawn-options → engines → build → spawn-options): imports are read inside functions only, and
-// read-bundle.mjs is never imported here (it would pull the assembler into the cycle).
+// Why: Use the imports inside functions only: engines.mjs and build.mjs import this file back.
 
 import { join } from 'node:path';
 import { ASK_DENY_RULES } from '../ask/deny-rules.mjs';
@@ -25,12 +16,7 @@ import { builderSystemPrompt, leadSystemPrompt } from './prompts.mjs';
 /** Lead and builder tools: files, the shell and the web (docs/design.md "What the agents can use"). No MCP, skills
  *  or Agent. */
 export const DESIGN_TOOLS = Object.freeze(['Read', 'Write', 'Edit', 'Bash', 'Glob', 'Grep', 'WebSearch', 'WebFetch']);
-/** `maxTurns` per `<role>:<stage>` (C-3): backstops against an agent stuck in a loop, not the size of the job. With no
- *  per-run cost limit set nothing else stops a looping process, but normal work must never reach them: a change lead
- *  that edits the shared files one `Edit` a turn used all of an earlier 20 (#1707). Each sits far above the stage's
- *  normal work, the plan stage highest (it looks through the project, copies its pictures, starts the product and
- *  shoots its screens). A rework or a retry of a section runs as its section's stage: `builder:first`, or
- *  `builder:change` in a change round. */
+// Why: With no cost limit set only this stops an agent in a loop; normal work must never reach it.
 export const DESIGN_MAX_TURNS = Object.freeze({ 'lead:plan': 150, 'builder:first': 60, 'lead:integrate': 120, 'lead:change': 100, 'builder:change': 50 });
 
 
@@ -85,8 +71,7 @@ export function designSpawnOptions(ctx) {
     strictMcpConfig: true,
     settingSources: ['project'],
     disableSlashCommands: true,
-    // C1: no CLAUDE.md under the design library loads as instructions, whoever put it there (the write guard refuses
-    // agents one; a kit or an attachment could still carry it). Absolute globs with forward slashes, as the CLI matches.
+    // Why: Claude Code matches these globs with / only: with \ on Windows a planted CLAUDE.md would load.
     extraSettings: { autoMemoryEnabled: false, claudeMdExcludes: [`${designRoot().replaceAll('\\', '/')}/**`] },
     maxTurns,
     // Claude only: its partial stream, its budget flag, its write hook and extra folders. Off the hook row the cwd
@@ -154,6 +139,7 @@ export function designRoleRefusalNow({ engine = 'claude', design = null } = {}) 
 /** The refusal of a Design start or Continue whose lead or builder has no model (the async gate: the Claude sign-in is
  *  read first), else null. */
 export async function designRoleRefusal({ engine = 'claude', design = null } = {}) {
+  // Why: Skipped, a signed-out Claude Code counts as unknown and a design starts that nothing can run.
   await warmDesignAuth(engine);
   return designRoleRefusalNow({ engine, design });
 }

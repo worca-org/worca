@@ -46,14 +46,7 @@ export function createPageContext({ deps, page }) {
     if (p.workspace) ctx.workspaceId = p.projectKey.slice('workspaces/'.length);
     else ctx.projectKey = p.projectKey;
     ctx.runPage = runPagePart(screen, mode);
-    // The file open in the Diff tab, so "this file" / "the comments here" resolve
-    // without the user naming a path. A repo-relative path is server-resolvable
-    // data — the "never a title, never a name" rule above holds.
-    // Scoped to the LIVE screen, not a global selector: getPageContext reads the
-    // hash, which can already name a detail that is mid-teardown.
-    // The VISIBLE Diff section only: initDetailTabs hides sections with
-    // `sec.hidden`, it never tears them down, so an unscoped query would report
-    // a file the user last looked at three tabs ago.
+    // Why: Hidden tabs keep their nodes: without :not([hidden]) the chat is told of a file no longer on screen.
     const diffSec = screen?.querySelector('.hd-sec[data-sec="diff"]:not([hidden])');
     const selected = diffSec?.querySelector('.hd-diff-file.active');
     if (selected && selected.dataset.path) {

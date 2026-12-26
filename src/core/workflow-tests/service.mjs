@@ -238,7 +238,7 @@ export async function resolveProjectInput(was, input) {
   // P4: the same start, when the project's repository (re-added under another key, say) still has that commit.
   const keepSha = prev && ref === undefined && input.repin !== true && !wantsChanges && prev.key !== key
     && await commitExists(reg.path, prev.startSha) ? prev.startSha : null;
-  // Not a repin and no new branch: the pin follows the branch it followed (the changes switched).
+  // Why: Switching the changes on or off lands here: null would move the start to the folder's branch.
   const pinRef = keepSha ? prev.startRef : ref !== undefined ? ref : input.repin !== true && prev && prev.key === key ? prev.startRef : null;
   const pin = await pinStart({ key, name: reg.name, projectDir: reg.path, ref: pinRef,
     sha: keepSha, includeChanges: wantsChanges });

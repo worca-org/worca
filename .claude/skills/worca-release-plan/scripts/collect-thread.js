@@ -13,6 +13,7 @@ const scroller = [...document.querySelectorAll('[class*="scroller"]')].find((e) 
 if (!scroller) return 'NO_MESSAGES: the thread is not open or has not loaded yet';
 {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Why: Discord keeps only the messages near the screen in the page: one read at the end misses the rest.
   const seen = new Map();
   const ghRe = /github\.com\/([\w.-]+\/[\w.-]+)\/(pull|issues)\/(\d+)/;
   const grab = () =>

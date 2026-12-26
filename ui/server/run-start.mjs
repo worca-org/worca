@@ -120,6 +120,7 @@ async function startRun(body, origin) {
   } catch (err) {
     return errorResponse(err);
   } finally {
+    // Why: Not earlier: until the run is registered, a second defragment of this scope would start beside it.
     start?.releaseScope?.();   // the run is registered by now, or there is none
     // A refused conflict fix gives its round number back, so the next start does not skip it.
     if (!started && start?.continued) releaseRound(start.continued.pipelineId, start.continued.round);
@@ -253,7 +254,7 @@ async function readStart(body, origin) {
   }
 
   const given = { sourceBranch: body.sourceBranch, sourceBranchByKey: body.sourceBranchByKey };
-  // Chat runs: source branch — a chat card's Start/Schedule with no branch is re-checked now (never a fired ticket or a sourceFromPrevious chain), before anything is written.
+  // Why: Not for a fired ticket: a branch setting changed since would refuse a run already accepted.
   const refused = askLink && !internal && !sched?.sourceFromPrevious && !body.sourceFromPrevious   // also fills a Fixed branch into the body
     ? await chatCardBranchGate(body, { workspace: !!hasWorkspace, resolveRef: fixedBranchRef }) : null;
   if (refused) return answer(400, refused);
@@ -529,7 +530,7 @@ async function readStart(body, origin) {
     policy: body.syncPolicy === 'origin' || body.syncPolicy === 'last-fetch' ? body.syncPolicy : null,
     onDiverged: body.syncOnDiverged === 'origin' || body.syncOnDiverged === 'fail' ? body.syncOnDiverged : null,  // schedules
   };
-  // Scans are read-only (C10) and memory defrag is a reserved workflow: never sync them.
+  // Why: Sync fast-forwards a person's own branch, and a scan or a defragment must not touch it.
   const syncAllowed = !scanTarget && !memoryScope && !workflowTest;   // 3a: a try never syncs (Worca's copy has no remote)
 
   return {
@@ -563,11 +564,7 @@ async function goLive(start, { orch, entry }) {
   ctx.wireRun(entry);
   try { holdTryOrch(workflowTest, orch, runId); } catch (err) { ctx.runs.delete(runId); void planStart.plan?.drop(); ctx.syncKeepAwake(); throw err; }   // correction 7
   if (askLink) {
-    // Card-state TOCTOU: awaits (source-ref check, budget) sit between Hunk
-    // B's `proposed` check and here — a concurrent Start may have flipped
-    // the card already. That is a LOST RACE, not a detail to log: the loser
-    // must not launch a second pipeline for the same card (review of PR #376).
-    // Withdraw the run entry (nothing has run or been announced yet) and 409.
+    // Why: Await nothing from this check to the flip: a second Start would launch a second run for the card.
     const still = askFindCard(askLink.threadId, askLink.cardId);
     const stillOwn = !!internal && !!still && cardOwnedByTicket(still.block, internal.ticket);
     if (!still || (still.block.state !== 'proposed' && !stillOwn)) {
@@ -582,10 +579,7 @@ async function goLive(start, { orch, entry }) {
     try {
       askLinkRun(askLink.threadId, { runId, cardId: askLink.cardId, status: entry.status, origin: 'card' });
       if (!series) ctx.flipCard(askLink.threadId, askLink.cardId, { state: 'started', runId, starting: null, held: null });   // C4: Worca's start or a click, either clears both
-      // The card's pending comment ids move onto the link row, keyed by the minted
-      // UUID exactly as pipeline_id is before it exists. Consumed one-shot: a card
-      // launches at most once (a series card's FIRST occurrence takes them). Own try/catch — comment bookkeeping must never
-      // abort the card flip or the run.
+      // Why: Its own catch: a throw here would skip attachAskFollower, and the chat never hears the run end.
       try {
         // Read, WRITE, then consume — not consume-then-write. A combined take()
         // deletes the rows it returns, so if askUpdateRunLink throws in between (its
@@ -596,6 +590,7 @@ async function goLive(start, { orch, entry }) {
         const pendingComments = peekPendingCardComments(askLink.cardId);
         if (pendingComments.length) {
           askUpdateRunLink(askLink.threadId, runId, { commentIds: pendingComments });
+          // Why: Cleared last: the update above can throw, and ids cleared before it are lost.
           clearPendingCardComments(askLink.cardId);
         }
       } catch (e) { console.error('[diff-comments] pending-card handoff failed:', e && e.message ? e.message : e); }
@@ -671,6 +666,7 @@ function dropStagedOnceCopied(runId, drop) {
  *  has its own copy. `viewer` is the person Worca starts for. `internal` is the due ticket, or null. */
 async function invokeStartRun(body, internal, { startedBy = null, startedBySource = null, runId = null, prWatchRunId = null, roundOf = null, extrasFiles = null, reportTo = null, automation = false, mergeIn = null, workflowTest = null, viewer = null } = {}) {
   const files = Array.isArray(extrasFiles) && extrasFiles.length ? extrasFiles : null;
+  // Why: The run must get this id: under another one its staged files are deleted before it copies them.
   const id = files ? (runId || randomUUID()) : runId;   // the extras folder is named by the run id
   const caller = resolveIdentity(viewer ? ctx.chatActorReq(viewer) : { headers: {} });
   const run = async (extrasPaths, staged = null) => {

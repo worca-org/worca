@@ -97,6 +97,7 @@ export function maybeMigrateFromFs(db) {
   if (alreadyMigrated(db)) return;         // DB already holds migrated data
 
   const plan = collectLegacy(home);        // pure reads -> in-memory rows + consumed-file list
+  // Why: No rows can mean an unreadable file: marking the import done would never read it again.
   if (!plan.hasRows) return;               // corrupt-only tree: leave JSON, no-op
 
   db.exec('BEGIN');
@@ -108,8 +109,7 @@ export function maybeMigrateFromFs(db) {
     throw err;                             // DB left empty -> safe to retry on next open
   }
 
-  // Commit succeeded -> the DB is authoritative. Archive consumed JSON best-effort;
-  // an interrupted archive is harmless (the row-count guard no-ops the re-run).
+  // Why: Archiving before COMMIT would lose the legacy data when the commit fails or the process dies between the two.
   archive(home, plan.consumed);
 }
 
@@ -123,12 +123,8 @@ function legacyPresent(home) {
   );
 }
 
-/**
- * SELF-GUARD (M3): the fs->db import already completed when the one-time marker row
- * exists. This is a real latch (stamped in the same tx as the import), NOT the old
- * row-count proxy — so a legacy JSON file reappearing after a partial-looking DB
- * (e.g. projects>0 but pipelines==0) is still imported until the marker is present.
- */
+// Why: Without this check a legacy file still on disk is imported again at every
+// open: deleted projects return and run events double.
 function alreadyMigrated(db) {
   return db.prepare('SELECT 1 FROM store_meta WHERE key = ?').get(MIGRATION_MARKER_KEY) !== undefined;
 }

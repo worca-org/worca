@@ -232,9 +232,7 @@ export function syncStageTitle(record, base = '') {
   }
 }
 
-// ── DOM helpers ────────────────────────────────────────────────────────────
-// Built with the global `document` (as schedule-sheet.mjs is). Untrusted text (branch names,
-// commit subjects, authors) only ever goes through textContent.
+// Why: Branch names and commit subjects come from the remote: set as HTML, one could run a script in this page.
 
 const h = (tag, props, ...kids) => hx(document, tag, props, ...kids);
 

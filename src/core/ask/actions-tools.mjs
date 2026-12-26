@@ -31,6 +31,7 @@ export function actionsToolFamily({ deps, SCHEMA, str, AskToolError, pinnedScope
         note: SCHEMA.s('one line shown on the card: why (≤ 200 chars)') }, ['kind']) },
   ];
 
+  // Why: Commands and logs can hold keys: an answer that skips redactDeep hands them to the model.
   const handlers = {
     async get_project_actions(input) {
       const a = deps.actions;

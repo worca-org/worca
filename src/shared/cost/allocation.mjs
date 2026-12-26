@@ -31,6 +31,7 @@ const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 export function valueOf(run, dim) {
   if (dim.startsWith('tag:')) {
     const v = run.tags ? run.tags[dim.slice(4)] : undefined;
+    // Why: '' is the value of a plain tag: read as missing, the tag's spend lands in Unallocated.
     return typeof v === 'string' ? v : null;
   }
   const v = run[dim];

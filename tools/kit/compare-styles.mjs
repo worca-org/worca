@@ -238,6 +238,7 @@ async function main() {
             await page.evaluate(async ([m, st]) => { document.getElementById('cs-pair')?.remove(); const d = document.createElement('div'); d.id = 'cs-pair'; d.innerHTML = m;
               if (st === 'disabled') d.querySelectorAll('button,input,select,textarea,fieldset').forEach((e) => { e.disabled = true; });
               if (st === 'held') d.querySelectorAll('button,[role=button]').forEach((e) => e.setAttribute('aria-pressed', 'true'));
+              // Why: A font loads only once layout needs it: without both, a side may be measured in the fallback font.
               document.body.append(d); void d.offsetWidth; await document.fonts.ready; }, [markup, state]);   // a glyph's font loads on first use
             const off = ['hover', 'focus'].includes(state) ? await force(cdp, '#cs-pair, #cs-pair *', state === 'hover' ? ['hover'] : ['focus', 'focus-visible']) : async () => {};
             const maps = await page.evaluate(`window.__cs.asMaps(window.__cs.root('#cs-pair'), ${old})`);

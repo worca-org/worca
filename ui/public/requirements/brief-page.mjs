@@ -80,6 +80,8 @@ export function createBriefPage({ host, paintHost, paintOver, route, say, fail, 
     const look = host.querySelector('[data-ui="notes-look"]');
     if (area && look && notesBase) {
       const v = { body: area.value, look: look.checked };
+      // Why: Keep the notes only when the person changed them, else a repaint
+      // holds old text and Save overwrites newer notes.
       notesDraft = v.body !== notesBase.body || v.look !== notesBase.look ? v : null;
     }
     const ed = host.querySelector('[data-ui="brief-edit-text"]');
@@ -129,7 +131,7 @@ export function createBriefPage({ host, paintHost, paintOver, route, say, fail, 
     }
   }
   const redrawBrief = () => { if (briefShown && briefData) paintBrief(briefData); };
-  // Paint a brief route's answer (the GET body) when the page still shows that scope.
+  // Why: Else a late answer paints this brief on another scope's page, and Save there overwrites its notes.
   function paintAnswer(s, data) {
     if (!briefShown || scopeId(briefShown) !== scopeId(s)) return;
     paintOver(`brief/${scopeId(s)}`, () => paintBrief(data));

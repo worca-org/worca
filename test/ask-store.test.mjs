@@ -743,6 +743,7 @@ test('an id the store never minted is refused by deleteThread (rm -rf never leav
       const good = addAttachment(t.id, m.id, { name: 'k.md', text: 'keep' });
       db.prepare('INSERT INTO ask_attachments (id, thread_id, message_id, name, bytes, created_at) VALUES (?, ?, ?, ?, ?, ?)')
         .run('../../../../etc/hosts', t.id, m.id, 'hosts', 0, old);
+      // Why: No file stands at this path, so the read gives null even when the id check is gone.
       assert.equal(readAttachmentText(t.id, '../../../../etc/hosts'), null, 'a traversal attachment id reads nothing');
       assert.deepEqual(readAttachmentText(t.id, good.id), { ...good, text: 'keep' }, 'a real attachment still reads');
 

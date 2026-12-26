@@ -76,8 +76,7 @@ test('the holder heartbeats, so a long critical section is not judged stale', as
   const first = (await readLock(lock)).at;
   await new Promise((r) => setTimeout(r, 120));
   assert.notEqual((await readLock(lock)).at, first);
-  // staleMs must stay several heartbeats wide: at staleMs:60 with heartbeatMs:20 a single missed
-  // tick under load flips this from LOCK_TIMEOUT to a successful acquire, i.e. a red test.
+  // Why: Keep this several heartbeats wide: under load one late beat makes the lock look stale.
   await assert.rejects(acquireLock(lock, { staleMs: 250, timeoutMs: 150 }), { code: 'LOCK_TIMEOUT' });
   await release();
 });

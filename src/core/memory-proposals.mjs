@@ -78,6 +78,8 @@ export async function captureProposals({ root, runId, mount, dirs, baseline, ent
   async function collect(d, folder) {
     const junk = [];
     const current = await listMemoryDir(folder.at(), { hashOf: syncHash, onError: (p, err) => { if (err?.code === 'ENAME') junk.push(p); else onWarn?.(`memory: cannot read ${folder.shown(p)}: ${err?.code || err?.message || err}`); } });
+    // Why: An agent can swap this folder for a link while it is read; the
+    // notes there would be proposed and then deleted.
     if (!(await folder.same())) { onWarn?.(`memory: mount dir ${d.rel} changed while it was read; nothing in it became a proposal`); return; }
     for (const p of junk) {
       rejected.push({ scope: d.rel, name: p.split(/[\\/]/).pop().replace(/\.md$/i, ''), reason: 'invalid name (letters, digits, ".", "_", "-" only)' });

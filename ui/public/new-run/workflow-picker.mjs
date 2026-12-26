@@ -117,6 +117,7 @@ export function createWorkflowPicker({ host: el, deps, form }) {
     try {
       // use=live (workflow tests D2): the version a run uses once it has versions, never the draft; flag off: the row, as before.
       const q = capabilitiesOf(id).takesMemoryScope ? `&engine=${state.engine}${state.projectDir ? `&projectDir=${encodeURIComponent(state.projectDir)}` : ''}` : '';
+      // Why: Without use=live the form shows the draft, while the run uses the version in use.
       const res = await fetch(`/api/workflows/${encodeURIComponent(id)}?use=live${q}`);
       const data = await safeJson(res);
       // Shape gate, both engines: a v2 graph carries `nodes`, a v1 template
@@ -187,6 +188,7 @@ export function createWorkflowPicker({ host: el, deps, form }) {
     const stale = bumpGen(sel);
     await loadEnabledPluginNames();
     const workflows = await listWorkflowsApi();
+    // Why: An older list that answers late would put back the workflow chosen before this one.
     if (stale()) return;                     // a newer rebuild of this picker was issued meanwhile
     if (workflows === null) {
       // List fetch failed: keep whatever the dropdown already shows (do NOT

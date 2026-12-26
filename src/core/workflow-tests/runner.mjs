@@ -118,12 +118,14 @@ const validCap = (v) => Number.isFinite(v) && v > 0 && v <= 10000;
 /** @param {object} deps see the Interfaces of Task 7 */
 export function createTestRunner(deps) {
   const live = new Map();       // test run id → { stopping, detail, running: Map<key, {runKey}>, done }
+  // Why: start() waits before its run row exists: without this set, two starts at once would both run.
   const starting = new Set();   // workflow ids between the BUSY check and their run row (a start awaits fingerprints)
   const pollMs = deps.pollMs ?? COST_POLL_MS;
   /** 3b (D75): a before run's key in a test: one example's one command check. */
   const beforeKey = (exampleId, checkId) => `${exampleId}|${checkId}`;
   const notify = (run, extra = {}) => {
     // D33: `testRunId`, never `runId`: a tab turns any frame with a runId into a run.
+    // Why: A frame that cannot be sent must not stop the test that is running.
     try { if (deps.notify) deps.notify({ type: 'workflow-tests-changed', workflowId: run.workflowId, testRunId: run.id, ...extra }); } catch { /* a frame only */ }
   };
 
@@ -246,7 +248,7 @@ export function createTestRunner(deps) {
       const fps = {};
       for (const [side, use] of sides) fps[side] = await deps.fingerprintOf(workflowId, use);   // NOT_FOUND: a version that is gone
       const mock = !!(deps.mockMode && deps.mockMode());
-      // One transaction: a half-written test would hold the workflow BUSY until a restart.
+      // Why: If only some tries were written, the workflow would stay busy with a test that nothing runs.
       const run = tx(() => {
         const row = store.createTestRun({ workflowId, kind, a, b, aFp: fps.a ?? null, bFp: fps.b, exampleIds: ids, tries,
           quick: quickCheck ? { status: 'waiting' } : null, capUsd, connectors, by });
@@ -304,6 +306,7 @@ export function createTestRunner(deps) {
           live.delete(runId);   // always: a test that is not live never answers BUSY from memory
         }
         let run = null;
+        // Why: Nothing catches st.done: a throw in this finally would end the server.
         try { run = store.readTestRun(runId); } catch { /* the frame is only a hint */ }
         if (run) notify(run, { finished: true, status: run.status });
       });
@@ -349,6 +352,7 @@ export function createTestRunner(deps) {
         if (!st.stopping && run.capUsd !== null && costOf(runId) > run.capUsd) requestStop(st, 'cap');
       }
     } catch (e) {
+      // Why: Without this stop the running tries go on and nothing watches the cost limit.
       requestStop(st, 'error', errText(e));   // its running tries are stopped, never left to run unwatched
     } finally {
       await Promise.allSettled([...inflight]);
@@ -449,7 +453,7 @@ export function createTestRunner(deps) {
     l = deps.liveRun(rec.runKey);
     const pipelineId = out.body.pipelineId || (l && l.pipelineId) || null;
     if (!(l && String(l.status) === 'paused')) return { refused: false, pipelineId, pause: null, liveState: null };
-    // U-T2: where the run was when it paused (its setup stage stays set until the setup ends), read before it is stopped.
+    // Why: Read before the stop: afterwards the live run no longer has the setup stage it paused in.
     const liveState = { setupStage: (l.orch && l.orch.state && l.orch.state.setupStage) || null };
     await Promise.resolve().then(() => deps.stopRun(rec.runKey)).catch(() => {});
     const pause = { ...pauseVerdict(l.pauseReason ?? null, l.pauseDetail ?? null), raw: l.pauseDetail ?? null };
@@ -625,9 +629,7 @@ export function createTestRunner(deps) {
       ...(outcome.setup ? { setup: outcome.setup } : {}) };
   }
 
-  /** D61: a project try's checkout, branch and run folder go once its run has settled. Never throws: the boot sweep
-   *  takes whatever a failure leaves. U-T1 (F1): then the copy the try held (ensureStartCommit) is released, however the
-   *  cleanup went; a try that never got its copy (no copyKey) releases nothing. */
+  // Why: A clean-up that fails must not stop the test: the start-up sweep removes what is left.
   async function cleanUp(rec) {
     try {
       if (rec.runKey) { const l = deps.liveRun(rec.runKey); if (l && l.launch) await Promise.resolve(l.launch).catch(() => {}); }

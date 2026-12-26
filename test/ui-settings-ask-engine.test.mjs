@@ -7,6 +7,7 @@ import { renderAskEngineSection, readAskEngineSection, askPatchToSettingsBody } 
 import { setEngineLocks } from '../ui/public/engine-locks.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 
+// Why: `after`, never afterEach: a release after each test also stops the shared app's timers.
 const trackDom = useDomRelease(after);   // this file's own windows, released at its end: never the shared app's per test
 const CATALOG = [
   { id: 'claude-opus-5-5', label: 'Opus 5.5', engine: 'claude', efforts: ['medium', 'high', 'xhigh', 'max'] },

@@ -26,7 +26,7 @@ export { reapAgentGroupsAtBoot } from '../agent-groups.mjs';
  *  the Claude normalizer turns them into that vocabulary here, once. */
 const normalized = (run) => (opts) => {
   const onEvent = typeof opts.onEvent === 'function' ? opts.onEvent : () => {};
-  // One throwing listener call must not swallow the rest of that frame's events.
+  // Why: Without this, one throwing listener loses the other events of the same frame (tool calls, usage).
   const safe = (e) => { try { onEvent(e); } catch { /* listener errors never break the stream */ } };
   // A session host turn (session groups, Task 39) reads the RAW envelopes: its demux routes them itself.
   return run({ ...opts, onEvent: opts.rawEvents === true ? safe : normalizingOnEvent(safe) });
@@ -37,6 +37,7 @@ const normalized = (run) => (opts) => {
 const claudeRun = normalized(runClaudeAdapter);
 function runClaudeEngine(opts) {
   if (typeof opts.resumeSessionId === 'string' && /^[a-z]+:/.test(opts.resumeSessionId)) {
+    // Why: A listener that throws here would stop the turn before it starts.
     try { opts.onEvent?.({ type: 'stderr', stream: 'err', text: `[worca] claude: stored session ${JSON.stringify(opts.resumeSessionId.slice(0, 16))}… belongs to another engine; starting a fresh session` }); } catch { /* listener errors never break the stream */ }
     return claudeRun({ ...opts, resumeSessionId: undefined });
   }

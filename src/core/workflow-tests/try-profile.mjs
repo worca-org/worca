@@ -45,12 +45,11 @@ function createTryProfile(host) {
     /** Every try's outward guard writes to its connector-calls.ndjson; null for every other run. */
     guard() {
       if (!host.pipeline?.dir || !host._isTestTry()) return null;
-      // structuredDeny only once the probe saw a CLI that reads it (_recordCapabilities); until then, and for any other
-      // version, the hook blocks with stderr + exit 2.
+      // Why: An older Claude Code ignores the structured deny and runs the command, so only a probed version gets it.
       return { logFile: join(host.pipeline.dir, CONNECTOR_CALLS_FILE), ...(host._tryGuardStructured === true ? { structuredDeny: true } : {}) };
     },
 
-    /** Whether the hook may answer with a structured deny: only on a CLI version known to read it. */
+    // Why: An older Claude Code may ignore the JSON deny, and exit 0 then lets the command run.
     readsStructuredDeny(version) { return claudeReadsStructuredDeny(version); },
 
     /** The env Worca's own git runs with in a try's copy (its config is written by the
@@ -63,7 +62,8 @@ function createTryProfile(host) {
       return host._tryGitEnvOf.env;
     },
 
-    /** The arguments that go with gitEnv(): the same settings once more, after the caller's own `-c` pairs. */
+    // Why: Repeats gitEnv() on purpose: a caller's own -c beats that, and git
+    // before 2.31 ignores it, so a hook of the copy would run.
     gitArgs(args) { return withSafeGitArgs(args); },
 
     /** "Before each try, run", in the try's checkout, before any step. A failure ends the run as an
@@ -84,6 +84,7 @@ function createTryProfile(host) {
       if (!r.ok) host._checkAbort();
       if (r.ok) {
         host._trySetupPaths = await host._untrackedDirs(cwd);
+        // Why: A Real try, or one with nothing to switch off, never reaches the later save in pluginsOff().
         await writeTryExcludes(host.pipeline.dir, { setup: host._trySetupPaths, plugins: host._tryPluginPaths ?? null });
       }
       await writeTrySetup(host.pipeline.dir, { cmd, ok: r.ok, exitCode: r.exitCode, timedOut: r.timedOut, ms: r.ms, tail: r.tail });

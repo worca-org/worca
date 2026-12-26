@@ -41,8 +41,7 @@ const localBranches = twice(listLocalBranches);
 const syncsBase = (host, m, replay) => host.syncOpts.memberFor(m.projectKey).enabled && !replay
   && !host._isWorkspaceScan() && !host.memoryScope;
 
-/** The error a set-up of `members` ends with. Git that gave no answer is a pause, but not while one of them was to sync and
- *  has no start on record: a resume never syncs, so it would start from the old base, and past onDiverged 'fail'. */
+// Why: A resume never syncs: a pause here would start from the old base and get past onDiverged 'fail'.
 const setupError = (host, members, err, replay) => (err.code === 'NO_ANSWER'
   && members.some((m) => host._memberWorkMode(m.projectKey) === 'git' && syncsBase(host, m, replay) && !host.state.branches[m.projectKey])
   ? markTerminal(new Error(`${err.message}. Start the run again.`, { cause: err })) : err);
@@ -102,8 +101,7 @@ export async function setupRunRoot(host, { replay = false } = {}) {
   }
   // Never for a read-only Workspace scan or a memory defragment: neither lands work anywhere.
   const sameAsSource = host.branchOpts.sameAsSource === true && !host._isWorkspaceScan() && !host.memoryScope;
-  // A resume REPLAY keeps the mode the row recorded — never the live flag — unless
-  // the paused run never got far enough to record one (then this IS run()'s read).
+  // Why: The live setting here would split a resumed run over two run roots.
   if (!replay || !host._modeRecorded) host.runRootMode = runRootMode(); // §10 flag, read ONCE, here, per pipeline
   // P5: a Folder member's copy lives in the run root — never inside the folder it copies.
   if (host.members.some((m) => host._memberWorkMode(m.projectKey) === 'folder') && host.runRootMode !== 'detached') {
@@ -126,13 +124,7 @@ export async function setupRunRoot(host, { replay = false } = {}) {
   }
 
   host._log('worktree', 'info', `Resolving source/feature branches for ${host.members.length} member(s)…`);
-  // Settle EVERY member before propagating any failure — carried VERBATIM from
-  // _setupWorktreeAll. mapWithCap is Promise.all: it rejects the instant one
-  // member throws and would abandon an in-flight sibling whose worktree
-  // materializes AFTER run()'s finally has snapshotted branchInfos — an orphaned
-  // checkout on disk. Under legacy that orphan sits INSIDE the user's repo with
-  // the legacy sweep disabled, i.e. permanent. The partial-setup test
-  // (test/orchestrator-workspace.test.mjs) guards exactly this.
+  // Why: Throwing at once would leave a sibling's checkout that is still being made on disk, on no record.
   const setupFailures = [];
   const folderWarns = [];
   try {
@@ -170,9 +162,7 @@ export async function setupRunRoot(host, { replay = false } = {}) {
           ? await host._resolveMemberBranches(m, { replay, named })   // member-suffixed names; creates a remote-only source itself
           : await host._resolveSingleBranches({ replay, named });   // single: today's exact semantics
         const source = (pending && pending.source) || resolved.source;
-        // Resume also passes no `title`, so a replay re-derives ANOTHER feature name. Take the
-        // first attempt's planned name, so `pending.reuse` below describes the branch this
-        // replay really uses.
+        // Why: Derived again on a resume, the name can be another one: even a person's own branch.
         const featureRaw = (pending && pending.plannedFeature) || resolved.featureRaw;
         const { fellBack = false } = resolved;
         // Single mode never validated the source (workspace mode does it in _resolveMemberBranches):
@@ -190,9 +180,7 @@ export async function setupRunRoot(host, { replay = false } = {}) {
           throw markTerminal(new Error(`featureBranch and sourceBranch both resolve to "${sanitizeBranchName(source)}"; they must differ`));
         }
         const synced = await host._syncMemberBase(m, source, { replay, fellBack, sameAsSource });
-        // Run on the source branch: the work is fast-forwarded into `source` at teardown, so it must
-        // be a real local branch — never a workspace member's silent fallback, a tag or a SHA.
-        // isSafeBranchName: the merge back's syncStatus refuses any other name (bad-base), after all the work.
+        // Why: A member's fallback branch must be refused: the run would land its work on a branch nobody named.
         if (sameAsSource && (fellBack || !isSafeBranchName(source)
             || !(await localBranches(resolve(m.projectDir))).includes(source))) {
           throw markTerminal(new Error(fellBack
@@ -238,9 +226,7 @@ export async function setupRunRoot(host, { replay = false } = {}) {
         const mergeIn = mergeInRef
           ? { ref: mergeInRef, at: pending?.mergeIn?.at ?? await commitOf(resolve(m.projectDir), mergeInRef) }
           : null;
-        // Pending record, persisted with the checkpoint if createWorktree fails pausably (mirrored
-        // into state.branch before the throw, below). It has no worktreeDir: that marks it pending.
-        // `plannedFeature`, not `feature`: readers treat `feature` as "a branch this run owns".
+        // Why: Archive deletes the branch a record calls `feature`: here that could be a person's.
         host.state.branches[m.projectKey] = { source, plannedFeature: sanitizeBranchName(featureRaw), reuse: willReuse,
           ...(startRef ? { startRef } : {}),
           ...(baseMoved ? { baseMoved: true } : {}),
@@ -264,7 +250,7 @@ export async function setupRunRoot(host, { replay = false } = {}) {
           featureBranch: featureRaw,
           signal: host.abort.signal,
         });
-        // Register EAGERLY (Map.set is synchronous) so teardown always sees it.
+        // Why: Listed before anything below can throw: the teardown removes only checkouts it finds here.
         host.workDirs.set(m.projectKey, info.worktreeDir);
         host.branchInfos.set(m.projectKey, info);
         // `source` stays the LOCAL branch name (PR base, chains, metrics read it — C4);
@@ -274,13 +260,9 @@ export async function setupRunRoot(host, { replay = false } = {}) {
         // existed BEFORE this run (willReuse) ignored sourceBranch.
         const freshStart = !willReuse;
         const baseSha = freshStart ? await worktreeHead(info.worktreeDir) : null;
-        // A replayed reuse whose branch vanished while paused: createWorktree just re-created it
-        // from the source, so its real start is the worktree HEAD, not the recorded fork point.
+        // Why: The reused branch can vanish during a pause: the recorded fork point is then not its start.
         const recreated = !freshStart && !info.reusedExisting;
-        // THE diff base: where this worktree started — never the project checkout's HEAD, which can
-        // sit on any other branch (sync off, up-to-date, no-upstream, a tag/SHA source, a workspace
-        // fallback). A reused branch diffs from its fork point (above); with no common history, from
-        // its tip, so upstream commits can never read as this run's changes.
+        // Why: With no common commit only the tip will do: else upstream commits read as this run's changes.
         const diffBase = freshStart ? baseSha
           : recreated ? await worktreeHead(info.worktreeDir)
           : (reuseBase?.sha || await worktreeHead(info.worktreeDir));
@@ -614,11 +596,7 @@ export function pendingStart(host, key) {
   return b && typeof b === 'object' && !b.worktreeDir && b.source ? b : null;
 }
 
-/** The diff base of a reused feature branch (see reusedBranchBase): measured against the remote the
- *  sync used (its record), else the member's configured sync remote (default origin) — even with
- *  sync off: the remote-tracking ref is read, never fetched. A replay keeps the first attempt's
- *  recorded answer: nothing was fetched since, and on a resume opts.sync is absent, so memberFor()
- *  would default the remote to origin. */
+// Why: A resume does not know the sync remote: worked out again, the base would come from origin.
 export async function reuseBaseOfMember(host, m, source, featureRaw, pending = null, syncRecord = null) {
   // Only for the SAME planned name — the rule willReuse already follows for pending.reuse.
   if (pending && pending.diffBase && pending.plannedFeature === sanitizeBranchName(featureRaw)) {

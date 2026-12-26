@@ -103,7 +103,7 @@ function waitOn(k, job, signal, onPhase) {
       leave();
       job.waiting -= 1;
       if (job.waiting === 0) {
-        // Nobody waits for it any more: stop it, and let a later caller start a new one.
+        // Why: Left in the map, the stopped run would answer the next caller 'stopped' too.
         if (inflight.get(k) === job) inflight.delete(k);
         job.ac.abort();
       }
@@ -138,15 +138,14 @@ async function runFresh(spec, { signal = null, onPhase = () => {}, run = runShel
     if (stopped()) return { ran: false, reason: 'stopped' };
     if (spec.setupCmd) {
       onPhase('setup');
-      // The setup's env (3a D56): the person's own command, before any change: it keeps the package-registry tokens.
+      // Why: Without the registry tokens an install of private packages fails.
       const s = await run({ command: spec.setupCmd, cwd: dir, env: tryShellEnv({ keepRegistryAuth: true }), timeoutMs: SETUP_TIMEOUT_MS, signal });
       if (stopped()) return { ran: false, reason: 'stopped' };
       if (!s.ok) return { ran: false, reason: 'setup' };
     }
     onPhase('command');
     const reader = createTestOutputParser();
-    // The full guard env (a try's check gets the same): no forge, CI, publish or registry token. What the guard stops goes
-    // to the scratch log: a before run is not the workflow's, so it is not "Would have sent".
+    // Why: With registry tokens the project's command could leak them, and would differ from a try's check.
     const r = await run({ command: spec.cmd, cwd: dir, env: tryShellEnv(), timeoutMs: spec.timeoutMin * 60_000, signal, onLine: (line) => reader.line(line) });
     if (stopped()) return { ran: false, reason: 'stopped' };
     const rec = { v: BEFORE_VERSION, key: spec.key, startCommit: spec.startCommit, setupCmd: spec.setupCmd || null, cmd: spec.cmd, timeoutMin: spec.timeoutMin,

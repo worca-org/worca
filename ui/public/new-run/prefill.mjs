@@ -36,6 +36,7 @@ export function createPrefill({ host: el, deps, form }) {
     const visit = router.newFormVisit;   // a rerun hold belongs to this visit of the form only
     if (!state.projectsLoaded) {         // its project is picked from the list, and a later list would pick the last one used
       try { await deps.bootProjects; } catch { /* not loaded: the list as it is */ }
+      // Why: Else a card opened on a later visit is filled in as this old one and loses its preset picks.
       if (visit !== router.newFormVisit) return;   // left meanwhile: a hand-off is for the visit it opened
     }
     const p = newPipelinePrefill;
@@ -45,6 +46,7 @@ export function createPrefill({ host: el, deps, form }) {
     state.askLink = p.askLink && typeof p.askLink.threadId === 'string' && typeof p.askLink.cardId === 'string'
       ? { threadId: p.askLink.threadId, cardId: p.askLink.cardId } : null;
     state.pinWorkflowId = p.pinWorkflow ? p.workflowId : null;
+    // Why: Else a branch that an earlier card asked for stays wanted, and this run starts from it.
     form.wantBranches();   // what an earlier hand-off asked for ends here
     const targetLoad = form.setRunTarget(p.target === 'workspace' ? 'workspace' : p.target === 'none' ? 'none' : 'project');
     // The card's engine pick (none: the defaults the project change loads decide). Touched, so they keep off it.
@@ -82,6 +84,7 @@ export function createPrefill({ host: el, deps, form }) {
       else if (p.rerun) el.projectSelect.selectedIndex = 0;
       // AWAITED: onProjectChanged → loadConfig → loadWorkflowsInto/loadGuardrailsInto — un-awaited, that tail lands after our own awaits and resets both pickers.
       const configLoad = form.onProjectChanged();
+      // Why: Start can be pressed during the wait below, and would send the wrong source branch.
       form.wantBranches({ branch: p.sourceBranch });   // before any wait: Start can be pressed from here on
       await configLoad;
     } else {
@@ -89,6 +92,8 @@ export function createPrefill({ host: el, deps, form }) {
       if (p.pinWorkflow) await targetLoad;   // U-T4: its config tail must land before the chosen workflow is set
     }
     // The card's Runs in pick, AFTER the target change (it clears the touched flag); touched, so the defaults keep off it.
+    // Why: A run-defaults answer that lands late would move this run back
+    // to Local, outside the sandbox the card picked.
     if (p.execEnv) { state.execEnvTouched = true; form.setRunExecEnv(p.execEnv); }
     // Its engine again, for the same reason: the change cleared engineTouched, and its defaults read would swap it (05-6).
     if (p.engine) { state.engineTouched = true; form.setRunEngine(p.engine); }
@@ -181,7 +186,7 @@ export function createPrefill({ host: el, deps, form }) {
     if (p.schedule || card) {
       const { sourceFromPrevious: chains, ...pick } = p.schedule || {};
       form.setPendingSchedule(p.schedule ? pick : null);
-      // An after-run card that does not chain keeps its own source branch: a new pick defaults to the run before it.
+      // Why: Without this a card that does not chain would start from the branch of the run before it, not its own.
       if (pick.after && !chains) {
         if (state.runTarget === 'workspace' && el.wsSourcePrevious) el.wsSourcePrevious.dataset.off = '1';
         else if (p.sourceBranch) form.wantBranches({ branch: p.sourceBranch });

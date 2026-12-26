@@ -1,16 +1,5 @@
 #!/usr/bin/env node
-// tools/verify-run-line-cdp.mjs — proves in Chrome that the run page's one-line status bar is laid out, moves and answers the
-// pointer as designed, in run screens 1150, 760, 350 and 270 px wide, in light and dark.
-// The runs are built here from test/helpers/run-line-fixtures.mjs (every tone, the last round, a step the ink passed, a step
-// running beside the bubble, 6 and 11 steps, a 60-character name) and painted in the page by the app's own
-// runs/run-line module. What needs a real layout: which names show and where they are cut; the check's fold; every bubble
-// inside its zone and clear of the arrow's upright; the zone 52 or 84px tall; the glide's distance, and that it never replays
-// when its run screen is shown again; the still paint let go two frames later with the halo running; nothing running under
-// reduced motion; the hover slots; in dark, every colour under the bar a neutral grey, transparent or a status base; the group
-// and its list in the accessibility tree.
-// Run: npm run verify:run-line   (env: SHOTS_DIR, VERIFY_PORT, CHROME_BIN)
-//   SHOTS_DIR  where the PNGs and run-line-measure.json go (default: a new temp folder); its verdict reads "incomplete" until
-//              the proof ends.
+// Usage: npm run verify:run-line [-- --report-only] (env: SHOTS_DIR=DIR, VERIFY_PORT, CHROME_BIN)
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

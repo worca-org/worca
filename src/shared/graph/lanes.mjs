@@ -240,6 +240,7 @@ export function routeLanes(cards, wires, { scale = 1, obstacles = [] } = {}) {
   const orderCost = (ord, Lc, Rc) => { const r = place(ord, Lc, Rc); return { c: crossCost(ord) + Math.max(0, (10 * s - r.sp) / s), r }; };
   function bestOrder(list, Lc, Rc) {
     const init = [...list].sort((p, q) => (p.edgeL != null ? 0 : 1) - (q.edgeL != null ? 0 : 1) || p.y1 - q.y1);
+    // Why: Trying every order costs n!: a dozen wires that share one gap would freeze the page.
     if (init.length > 6) {   // greedy insertion past six legs (Heap's walk would be 7! orders and up)
       const out = [];
       for (const b of init) {

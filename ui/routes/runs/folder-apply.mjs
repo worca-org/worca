@@ -31,6 +31,7 @@ async function folderRouteTarget(req, res, { finished = false } = {}) {
   if (!row || row.archived_at) { res.status(404).json({ error: 'pipeline not found' }); return null; }
   const pipelineDir = await runDirForRow(row);
   const t = folderMemberTarget(readPipelineStateById(row.id), req.query.memberKey || null, pipelineDir);
+  // Why: The status reads ended while the teardown still works in the copy: an Apply or Discard would race it.
   if (finished && (ctx.isFinishingRun(row.id) || !ENDED_SET.has(row.status))) {
     res.status(409).json({ error: 'The run has not finished.', code: 'RUN_NOT_FINISHED' });
     return null;

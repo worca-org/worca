@@ -27,6 +27,7 @@ const PLATFORM_ALLOW = 'app.worca.dev,worca-run-broker.railway.internal';
 // Settings and the saved proxy login live under HOME, which the whole suite shares: this file reads its own, so a
 // proxy another test file saves there cannot change these results.
 const OWN_HOME = tmpDir('worca-egress-home-');
+// Why: A proxy login another test file saves in the suite's shared HOME would change these results.
 process.env.HOME = OWN_HOME; process.env.USERPROFILE = OWN_HOME;
 after(() => rmSync(OWN_HOME, { recursive: true, force: true }));
 

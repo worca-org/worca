@@ -134,7 +134,7 @@ export function createPrStatus({ deps }) {
     try { c = await readPrStatus(key, q); }
     finally { host._prLoading = false; }
     if (host._prScope?.checks === false) return;     // the PR merged or closed meanwhile: its chip alone (D11)
-    // A change announced while this read was in flight: read once more, the answer may predate it.
+    // Why: Without a second read, a change announced during this one is lost and the old status stays.
     if (host._prAgain && host.dataset.key === key) { void loadRdPrStatus(host, host._prScope || scope); return; }
     const next = prStatusFrom(c);
     prStatusCache.set(key, next);
@@ -142,8 +142,7 @@ export function createPrStatus({ deps }) {
     renderPrHost(host, scope, next);
     if (next.checks?.state === 'pending') {
       host._prTimer = setTimeout(() => {
-        // The card's .rd-pr-feed is hidden (no offsetParent of its own): it polls while its card head shows. A bare head (no
-        // button of the branch's own: the PR control is the header group's since run page restyle 10) does not show.
+        // Why: The feed is hidden, so its own offsetParent is always null: asking it would end the polling.
         if (host.dataset.key === key && host.isConnected && (host._prRender ? host.parentElement && host.parentElement.offsetParent : host.offsetParent)) void loadRdPrStatus(host, scope);
       }, PR_STATUS_POLL_MS);
     }

@@ -94,8 +94,7 @@ export function builtinLaunch(key, dir, detected, { platform = process.platform,
   if (key === 'terminal') {
     if (d.kind === 'mac') return { file: 'open', args: ['-a', 'Terminal', dir], opts: base };
     if (d.kind === 'wt') return { file: d.cmd, args: ['-d', dir], opts: base };
-    // Verbatim command line: Node's default quoting would turn the empty title "" into \"\",
-    // which `start` would then take as the program to run.
+    // Why: Node's own quoting would escape the empty title, and `start` would run it as the program.
     if (d.kind === 'cmd') return { file: env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', `start "" /D "${dir}" cmd.exe`], opts: { ...base, windowsVerbatimArguments: true } };
     return { file: d.cmd, args: d.argv(dir), opts: { ...base, cwd: dir } };
   }
@@ -115,7 +114,7 @@ export function revealLaunch(file, dir, detected) {
   const d = detected.fileManager;
   if (!d) { const e = new Error('no file manager was found on this machine'); e.code = 'NOT_AVAILABLE'; throw e; }
   if (d.kind === 'mac') return { file: 'open', args: ['-R', file], opts: base };
-  // Explorer takes `/select,"<path>"` as ONE argument: Node's own quoting would wrap the whole thing in quotes.
+  // Why: Node's own quoting would wrap this argument whole, and Explorer would not select the file.
   if (d.kind === 'win') return { file: 'explorer.exe', args: [`/select,"${file}"`], opts: { ...base, windowsVerbatimArguments: true }, okExitCodes: EXPLORER_OK_CODES };
   return { file: d.cmd, args: [dir], opts: base };
 }

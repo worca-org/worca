@@ -1,14 +1,4 @@
-// ui/public/memory-view.mjs
-// Pure DOM renderers for the Memory view (agent-memory-design.md §10). Every function takes the
-// target `document` via opts (defaults to the browser global) and returns DETACHED elements — no
-// fetch, no listeners outside the returned tree (guardrails-view.mjs posture). settings/memory-controllers.mjs owns
-// the endpoint calls and the mounting; node:test drives these via jsdom. Interactive elements carry a
-// routing class (mem-new, mem-save, mem-cancel, mem-delete, mem-restore, mem-defrag, mem-prop-approve, mem-prop-reject; the Team view:
-// mem-view, mem-team-load, mem-team-sync, mem-team-seed, mem-team-dismiss, mem-team-undo,
-// mem-team-compare, mem-team-remove; the project Overview's offer: mem-team-turn-on, mem-team-not-now; the seeding dialog: mem-seed-check, mem-seed-all, mem-seed-clash)
-// plus data-name / data-id, so the controller wires ONE delegated listener per host. The namespace is
-// `mem-*`: `mv-*` belongs to the Models page (models-view.mjs). Every string that came from disk
-// (names, hooks, bodies, reasons) is a textContent / value — never innerHTML.
+// Why: Notes come from sandboxed runs and teammates: as HTML, their text could run script in this page.
 
 import { button, h, svg } from './dom.mjs';
 import { setRunButton, icon } from './icons.mjs';

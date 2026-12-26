@@ -1,14 +1,4 @@
-// tools/suite-guard.mjs — the suite regression guard. A test file may not boot ui/public/app.js inside each of its
-// tests, and it may not read product source (.js, .mjs, .cjs, .css under ui/ or src/) as text: such a test fails when
-// code moves, with no change in behaviour. Today's offenders sit on test/suite-guard-offenders.json, two shrink-only
-// lists: "perTestBoot", and "sourceText" with the reason each reader stays. Beside them, "seams" is how many test seams
-// product code has; that number only shrinks too. A new test file may not cost more than BUDGET_S seconds, read from
-// test/timings.json (the per-file wall seconds CI's shards measure). And no test file may await at its top level once a
-// test is registered: the tests below such an await can be lost without a word.
-// Pure functions first; all I/O sits in readRepo and the CLI entry. Run by test/suite-guard.test.mjs.
-//   node tools/suite-guard.mjs                     print each problem; exit 1 when there is one, 2 on a base or read error
-//   node tools/suite-guard.mjs --list              print the sorted JSON array of the files that boot per test today
-//   node tools/suite-guard.mjs --list sourceText   the same for the files that read product source as text
+// Usage: node tools/suite-guard.mjs [--list [perTestBoot|sourceText]]
 import * as acorn from 'acorn';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';

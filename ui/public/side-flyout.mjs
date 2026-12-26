@@ -20,11 +20,7 @@ function stackOf(doc) {
   if (st) return st;
   st = { list: [] };
   stacks.set(doc, st);
-  // Capture phase on the document, added by the first createFlyout — app.js creates its popups
-  // before any page-level handler exists, so this listener runs first. A consumed Escape stops
-  // there: preventDefault, and stopImmediatePropagation so no later handler acts on the same key
-  // (a run's Details would step back, a wizard would close, the phone drawer would close). Focus
-  // goes back to the trigger only when it was in the popup, on its trigger or nowhere.
+  // Why: Must be added before the page-level handlers: added later, one Escape also closes the page below.
   doc.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || e.defaultPrevented) return;
     for (let i = st.list.length - 1; i >= 0; i--) {

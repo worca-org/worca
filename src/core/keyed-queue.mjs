@@ -12,6 +12,7 @@
 export function createKeyedQueue() {
   const tails = new Map();   // key → the end of its last call; no entry while the key is idle
   return {
+    // Why: Not re-entrant: a job that waits for run() with its own key waits for ever.
     run(key, fn) {
       const run = (tails.get(key) ?? Promise.resolve()).then(() => fn());
       // The tail holds no failure: that is the caller's, and the next call runs whatever happened to this one.

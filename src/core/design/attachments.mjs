@@ -16,8 +16,8 @@ import { WINDOWS_RESERVED } from './ids.mjs';
 
 const STEM_MAX = 60;
 const POSIX = process.platform !== 'win32';
-/** Linux copies through the open `assets/att` folder (`/proc/self/fd/<fd>/<name>`, as claimExtrasDir reads): a swap
- *  of any level after it was opened cannot redirect a copy. */
+// Why: After attStill an agent can still swap a folder for a link; a copy
+// through the open folder cannot be sent elsewhere.
 const VIA_FD = process.platform === 'linux';
 const EXT_RE = /\.([A-Za-z0-9]{1,8})$/;
 const EDGES_RE = /^[.\-_ ]+|[.\-_ ]+$/g;
@@ -27,8 +27,7 @@ const NAME_TRIES = 64;
 /** Per `taken` set, the next number to try for each `<stem>/<ext>`: every lower one is taken, and the set only grows. */
 const NEXT = new WeakMap();
 
-/** An entry's identity on its disk, the same under every name the disk finds it by (case, Unicode normalisation, the
- *  code points HFS+ ignores): its device and inode; null when the stats carry none. */
+// Why: Never by name: a disk can find one entry under several names (case, Unicode forms).
 const idOf = (st) => (st?.dev == null || st?.ino == null ? null : `${st.dev}:${st.ino}`);
 /** listAttDir's count of the listed entries it could not identify: an lstat that failed (on HFS+ a name of ~749 bytes
  *  of ignorables puts `<att>/<name>` past macOS's 1024-byte path limit, ENAMETOOLONG, while the disk finds that entry
@@ -92,6 +91,7 @@ async function openAttDir(workDir, io) {
   if (!VIA_FD) return { st, base: dir, fh: null };
   const fh = await io.open(dir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
   try {
+    // Why: O_NOFOLLOW guards only the last name: with `assets` swapped for a link this opens a folder outside work/.
     const now = await fh.stat();
     if (now.dev !== st.dev || now.ino !== st.ino) throw replaced();
   } catch (err) {
@@ -122,6 +122,7 @@ async function groupUsable(file, io) {
   const fh = await io.open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     if (!(await fh.stat()).isFile()) throw Object.assign(new Error('an attachment copy is not a regular file'), { code: 'EINVAL' });
+    // Why: copyFile keeps the upload's mode: a private one would be closed to the agent's own system user.
     await fh.chmod(0o660);
   } finally {
     await fh.close();

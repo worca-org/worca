@@ -27,8 +27,7 @@ export function sidecarConfigured(env = process.env) {
 
 let sealed = null;   // { value, error, file } once sealEgressSecret moved it out of process.env
 
-/** Move the sidecar secret out of process.env (WORCA_EGRESS_SECRET, or the file WORCA_EGRESS_SECRET_FILE names, read
- *  once here) and delete both variables. ui/server.mjs and the CLI call this before anything can spawn. */
+// Why: Call this before anything is spawned, or the child inherits the secret.
 export function sealEgressSecret({ env = process.env, readFile = readFileSync } = {}) {
   const has = typeof env[EGRESS_SECRET_VAR] === 'string' || String(env[`${EGRESS_SECRET_VAR}_FILE`] || '').trim();
   if (!has) return;
@@ -39,12 +38,7 @@ export function sealEgressSecret({ env = process.env, readFile = readFileSync } 
   delete env[`${EGRESS_SECRET_VAR}_FILE`];
 }
 
-/**
- * The variables that hand this process's sealed secret to the one child that needs it: `worca ui` seals it before it
- * starts ui/server.mjs, which talks to the sidecar (the Settings card, the move of an old login) and seals it again
- * itself. The file's name when it came from a file (the server reads and checks that file), else the value; {} when
- * nothing was sealed. Never pass this to any other child.
- */
+// Why: Only for the child that runs the UI server: an agent or script with this secret can change the proxy login.
 export function egressSecretChildEnv() {
   if (!sealed) return {};
   if (sealed.file) return { [`${EGRESS_SECRET_VAR}_FILE`]: sealed.file };

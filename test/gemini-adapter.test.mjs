@@ -193,6 +193,7 @@ test('createAgyThinkingReader reads thinking by step from transcript_full.jsonl,
   writeFileSync(file, readFileSync(file, 'utf8') + ' done"}\nnot json\n' + line({ step_index: 4, thinking: '   ' }));
   assert.equal(read(cid, 3), 'half done');
   assert.equal(read(cid, 4), '');
+  // Why: No file is there, so this passes without the id check: an id with `..` could read another folder.
   assert.equal(read('../etc', 1), ''); // never a path outside the brain folder
 });
 

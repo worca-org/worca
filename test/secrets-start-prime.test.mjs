@@ -266,7 +266,7 @@ test('a real server start with a hung store and a vaulted proxy login reaches li
     let out = '';
     child.stdout.on('data', (b) => { out += b; });
     child.stderr.on('data', (b) => { out += b; });
-    // The store's part is timed from the first question to it: loading the server comes before and takes long on a busy machine.
+    // Why: Loading the server is slow on a busy machine: timed from the spawn, this limit fails at random.
     assert.ok(await waitFor(() => readFakeCalls(sb.state).length > asked, 60_000), out);
     const t0 = Date.now();
     assert.ok(await waitFor(() => out.includes('[worca-ui] listening on'), 30_000), out);

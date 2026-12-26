@@ -48,15 +48,7 @@ const VALUE = /["']([^"']+)["']|[^\s>]+/y;
 /** Passes after which a page that still changes is refused: one or two settle any real page. */
 const SAFE_PASSES = 4;
 
-/**
- * The matches of an `open` followed by each of `steps` in turn, as a lazy regex finds them (`<!--[\s\S]*?-->`), in one
- * linear scan: a match runs from an `open` to the first of each step after it, and once a step is found nowhere after,
- * no later `open` can match either. Every regex is global; `open` and each step must not backtrack. `{ index, end, at }`,
- * `at` the end of `open` and then where each step starts.
- * @param {string} text
- * @param {RegExp} open
- * @param {...RegExp} steps
- */
+// Why: A lazy regex here is quadratic on a page of openers that never close, and it blocks the server.
 function spans(text, open, ...steps) {
   const out = [];
   open.lastIndex = 0;
@@ -180,6 +172,7 @@ function unsafeEdits(page) {
     if (!STYLESHEET.test(tag)) continue;
     for (const h of valuesAt(tag, HREF_AT, { offset: t.index })) if (!bundlerRemote(h.value) && !h.value.startsWith('#')) edits.push({ ...h, to: '"#"' });
   }
+  // Why: Overlapping reads here are quadratic: a model's page of `/src=/src=` would freeze the server.
   const values = [...valuesAt(page, ATTR), ...valuesAt(page, ATTR_ALSO, { overlap: false })];
   for (const v of values) if (v.value.includes('\\') && !bundlerRemote(v.value)) edits.push({ ...v, to: '"#"' });
   return edits;
@@ -197,16 +190,8 @@ function applyEdits(text, edits) {
   return out + text.slice(at);
 }
 
-/**
- * The page the bundler gets, with nothing in it that sends the bundler to the disk outside its own folder (review C1).
- * The bundler resolves every local reference with `realpathSync` before its confinement check, and on Windows a
- * `\\host\share` value is an SMB connection, with the user's credentials, to a host the model chose. P1 never embeds
- * such a value (`classifyRef` calls it `escaped`), and that problem stays reported. The edits run until a pass finds
- * none, by the same matchers: a page that still needs one after `SAFE_PASSES` is refused, never bundled.
- * @param {string} html
- * @returns {string}
- * @throws {DesignError} `IO` for a page the passes could not settle
- */
+// Why: On Windows a `\\host\share` reference makes the bundler log in, with
+// the user's credentials, at a host the model chose.
 function bundlerSafe(html) {
   let page = html;
   for (let pass = 0; pass < SAFE_PASSES; pass++) {
@@ -220,18 +205,7 @@ function bundlerSafe(html) {
 /** The bundler embeds the first link whose href starts with this, once its fetch succeeds (build-standalone.mjs `embedFonts`). */
 const FONT_CSS = 'https://fonts.googleapis.com/css2';
 
-/**
- * The remotes of `problems` the export no longer loads (review cycle 4). Only two kinds can go: a preconnect link
- * `bundlerSafe` removes, and the Google Fonts link the bundler embeds. A ref P1 reads in one of them is gone when the
- * output, read as P1 reads a page, holds it nowhere, so a ref P1 also met elsewhere (an `@import` of the same fonts, an
- * `<img>` with an entity in its URL) stays. Every other remote stays whatever the output says: the passes can reshape a
- * value without unloading it. One walk of the removed links and one of the output, never a search per problem; an
- * output the walk cannot read whole (too deep, or longer than HTML_MAX_SCAN_LENGTH) loses nothing.
- * @param {string} raw P1's page
- * @param {{ ref: string, why: string }[]} problems P1's problems
- * @param {string} html the bundler's output
- * @returns {Set<string>}
- */
+// Why: Read the output once for all refs: one read per ref is quadratic with many preconnect links.
 function lostRemotes(raw, problems, html) {
   const lost = new Set();
   eachStandaloneRef(preconnectLinks(raw).map((m) => raw.slice(m.index, m.end)).join(''), (ref) => lost.add(ref));

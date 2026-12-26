@@ -17,7 +17,7 @@ const SKIP_SCHEME = /^(?:data|blob|about|mailto|tel):/i;
 const REMOTE = /^(?:https?:|\/\/)/i;
 const ANY_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 const DRIVE = /^[a-z]:/i;
-/** A URL parser drops every ASCII tab and newline, so `jav&#9;ascript:` is still a scheme. */
+// Why: Browsers drop tabs and newlines in a URL, so a scheme with a tab in it still runs.
 const URL_DROPPED = /[\t\n\r]/g;
 const CSS_SPACE = /[ \t\n\r\f]/;
 const HTML_SPACE = /[ \t\n\f\r]/;
@@ -42,11 +42,7 @@ const RESERVED_PREFIX = 'data-worca-';
 /** At-rules whose block holds style rules that lint judges; every other at-rule body is skipped. */
 const CSS_GROUP_RULES = new Set(['media', 'supports', 'container', 'layer']);
 const CSS_KEYFRAMES = /^(?:-[a-z]+-)?keyframes$/;
-/**
- * A viewport-height length (`vh`, `svh`, `lvh`, `dvh`), matched on text with comments, strings and URLs blanked.
- * The plan's `(?:\d+\.?\d*|\.\d+)` with `\d+(?:\.\d*)?` for its first branch: the same matches, and linear on a
- * long run of digits, where `\d+\d*` splits the run every way before failing.
- */
+// Why: A simpler number pattern backtracks: quadratic time on a long run of digits.
 const CSS_VH = /(?<![\w#.])(?:\d+(?:\.\d*)?|\.\d+)[sld]?vh\b/i;
 /**
  * The bounds of every scan of a file an agent writes (as in ../ask/html-text.mjs): these run on the server thread.
@@ -70,17 +66,13 @@ const DIVERGES = new Set(['svg', 'math', 'select', 'frameset', 'template']);
 const SELF_ENDING = new Set(['option', 'optgroup']);
 /** What may follow `</name` in a browser's end of raw text (htmlparser2's isEndOfTagSection: whitespace, `/`, `>`). */
 const RAW_END = /[\t\n\f\r />]/;
-/** htmlparser2 matches a raw-text end tag on `c | 0x20`, so it reads U+001C as `<` and U+000F as `/`. */
+// Why: htmlparser2 takes two control characters for `<` and `/` in a raw-text end tag; a browser does not.
 const CONTROL = /[\x0F\x1C]/;
 /** Written after a file's text: htmlparser2 reads it as this comment, at that place, only when the file ends between tokens. */
 const END_PROBE = '<!--worca-end-->';
 const RESERVED_TEXT = /data-worca-/gi;
 
-/**
- * True when an end tag holds a quote before its first `>`: htmlparser2 ends every end tag there, while a browser reads
- * an end tag's attributes as a start tag's, so a quoted value holding `>` ends it later. Linear: each `>` and quote
- * is found once.
- */
+// Why: A regex rescans to the end from each end tag: quadratic time on a file of open end tags.
 function quotedEndTag(text) {
   const tags = /<\/[A-Za-z]/g;
   let gt = -2;

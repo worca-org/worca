@@ -111,7 +111,7 @@ test('a Cursor catalog model is an unknown model to Ask: refused before anything
 });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-/** The thread's turn is over (askJobs no longer says running): never end a test with a turn alive. */
+// Why: A turn that outlives after(), which drops WORCA_MOCK, starts the real engine CLI.
 async function idle(id) {
   for (let i = 0; i < 500 && mod._testing.askJobs.get(id)?.status === 'running'; i++) await sleep(10);
   assert.notEqual(mod._testing.askJobs.get(id)?.status, 'running', 'the turn settled');

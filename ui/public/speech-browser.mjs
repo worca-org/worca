@@ -52,6 +52,7 @@ export function createBrowserSpeech(win, kind) {
       try { await call({ op: 'load' }); } finally { onProgress = null; }
     },
     async transcribe(audio, language, signal) {
+      // Why: A transferred buffer is emptied: without the copy the caller's audio would be gone.
       const copy = new Float32Array(audio);           // the VAD may reuse its buffer; ours is transferred
       return (await call({ op: 'transcribe', audio: copy, language }, { transfer: [copy.buffer], signal })).text;
     },

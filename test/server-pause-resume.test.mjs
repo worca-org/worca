@@ -175,9 +175,7 @@ test('resumeRun re-attaches the Ask follower of a linked paused run: link moves 
   const notified = () => listMessages(t.id).some((m) => /Run finished|Run failed/.test(m.text));
   while (Date.now() - t0 < 15000) {
     const st = listRunLinks(t.id)[0].status;
-    // The link row turns terminal on the STATE event, which the harness emits before
-    // _buildResults; the follower posts its finish line on the DONE event after it.
-    // Wait for the notice too, or this races whatever _buildResults happens to do.
+    // Why: The link turns terminal before the finish notice is posted: without notified() this test flakes.
     if (/^(done|error|stopped)$/.test(st) && notified()) break;
     const pq = runs.get(out.runId)?.pendingQuestion;
     if (pq && pq !== last) {
@@ -229,6 +227,7 @@ test('resumeRun: a resumed run that fails leaves its applied Changes card applie
     assert.equal(out.ok, true);
     runs.get(out.runId).orch.emit('error', { message: 'boom' });
     const failedWakes = () => woke.filter((w) => w.threadId === t.id && / failed$/.test(w.notice || ''));
+    // Why: The wake reads start late: put back too early, start is the real one and runs a real claude turn.
     for (let i = 0; i < 200 && !failedWakes().length; i++) await new Promise((r) => setTimeout(r, 25));
     await new Promise((r) => setTimeout(r, 50));
     assert.equal(failedWakes().length, 1, 'the failure wakes the chat once');

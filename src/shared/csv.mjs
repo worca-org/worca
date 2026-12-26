@@ -5,7 +5,7 @@
 export function csvCell(v) {
   if (v == null) return '';
   let s = String(v);
-  // spreadsheet formula injection guard; a finite number cannot carry a formula, and a negative Saved must stay numeric
+  // Why: Spreadsheets run a text cell that starts with = + - @, a tab or a CR as a formula.
   if (!(typeof v === 'number' && Number.isFinite(v)) && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }

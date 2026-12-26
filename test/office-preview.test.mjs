@@ -15,7 +15,7 @@ const fake = posix ? makeFakeSoffice() : null;
 const cacheDir = tmpDir('worca-office-cache-');
 after(() => { fake?.cleanup(); rmSync(cacheDir, { recursive: true, force: true }); });
 const doc = (s) => Buffer.from(`PK\u0003\u0004 ${s}`);
-// A killed process may linger as a zombie until something reaps it (a container whose pid 1 does not): count that as gone.
+// Why: In a container a killed process can stay as a zombie that kill(pid, 0) still finds.
 const gone = (pid) => {
   try { process.kill(pid, 0); } catch (e) { return e.code === 'ESRCH'; }
   const ps = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' });

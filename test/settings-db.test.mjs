@@ -33,6 +33,8 @@ test('readSettings still reads settings.json from the fixed bootstrap path', asy
   // the developer's home.
   const fakeHome = homes[homes.length - 1];
   const prevHome = process.env.HOME;
+  // Why: WORCA_HOME does not move settings.json: without this HOME the raw
+  // write replaces the developer's real settings.
   process.env.HOME = fakeHome;
   try {
     await mkdir(join(fakeHome, '.worca-cc'), { recursive: true });

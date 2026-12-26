@@ -63,8 +63,8 @@ export function composerToolFamily({ deps, SCHEMA, str, AskToolError, composerMo
   ];
 
   const handlers = {
-    // B24: what the model READS is redacted (a script card's command, a saved graph, an agent prompt), as get_script does.
-    // The card-making tools below are not: the browser applies their ops as they are.
+    // Why: Never redact the answers of the card tools below: the browser
+    // applies them, so *** would replace the credential.
     async get_canvas() { return redactDeep(await deps.composer.canvas()); },
     async edit_canvas(input) {
       const c = deps.composer;

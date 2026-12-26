@@ -135,8 +135,7 @@ function runningActions() {
  */
 export async function applyActionsChange(card, io = {}) {
   const c = card.change || {};
-  // The card saves the whole list it was made with: a change made since (a new token in a command) would be undone.
-  // Checked right before the write, nothing awaited in between. A card from before `expect` has none and applies.
+  // Why: Await nothing between this check and the write: a change saved meanwhile would be undone.
   const unchanged = (stored, what) => {
     if (c.expect !== undefined && defDigest(stored) !== c.expect) throw Object.assign(new Error(`${what} changed since this card was made; ask the chat again`), { code: 'STALE' });
   };

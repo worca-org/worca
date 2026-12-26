@@ -116,6 +116,8 @@ main()
       // the answer is out, so the exit is 0 whichever way the child ends.
       process.exitCode = 0;
       clearInterval(hold);
+      // Why: On Windows, process.exit() right after a connector's HTTPS fetch
+      // can crash Node, so it ends by itself first.
       setTimeout(() => process.exit(0), EXIT_GRACE_MS).unref();
     });
   });

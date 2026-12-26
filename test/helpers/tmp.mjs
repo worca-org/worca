@@ -21,6 +21,7 @@ export function tmpDir(prefix) {
     hooked = true;
     process.once('exit', (code) => {
       if (code) { console.error(`tmpDir: kept for the failed run: ${[...made].join(' ')}`); return; }
+      // Why: A process still writing there fails the delete, and a throw in an exit hook fails the whole file.
       for (const d of made) try { rmSync(d, { recursive: true, force: true }); } catch { /* best effort */ }
     });
   }

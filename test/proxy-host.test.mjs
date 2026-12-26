@@ -78,7 +78,7 @@ test('test(): NOT_CONFIGURED, UPSTREAM_INVALID, a candidate host, TEST_RUNNING',
   assert.equal((await other.h.test({ auth: 'kerberos' })).status, 400);
   let release; let checks = 0;
   const done = { ok: true, upstream: { upstream: 'proxy.acme.test:8080' }, results: [] };
-  // Only the first check blocks: the one after the release must answer, or the test never ends.
+  // Why: Only the first check may block: if every one did, this test would never end.
   const slow = host({ egress: running('proxy.acme.test:8080'), check: () => (checks++ ? Promise.resolve(done) : new Promise((r2) => { release = () => r2(done); })) });
   const first = slow.h.test();
   assert.equal((await slow.h.test()).body.code, 'TEST_RUNNING');

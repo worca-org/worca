@@ -39,7 +39,7 @@ export function keepFocus(root, doc) {
       doc.addEventListener('pointerdown', press, true);
     }
   }
-  // Chrome blurs a control that is being moved (focusout, no relatedTarget): that is not the user leaving it.
+  // Why: Chrome fires focusout with no relatedTarget when a repaint moves the control: nobody left it.
   function onOut(e) { if (e.relatedTarget && !root.contains(e.relatedTarget)) stop(); }
   root.addEventListener('focusin', onIn);
   root.addEventListener('focusout', onOut);

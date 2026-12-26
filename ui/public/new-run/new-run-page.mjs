@@ -101,9 +101,7 @@ export function createNewRunPage({ host: el, deps }) {
       setTimeout(() => { void form.openAfterForNew(ref); }, 0);
     }
     if (form.newPipelinePrefill) {
-      // An Ask handoff reloads BOTH pickers itself (with the card's ids) at the
-      // end of its own awaits — a second, un-awaited refresh here would race it
-      // and could reset the selection it just made.
+      // Why: Both at once race: the refresh can land last and put back the guardrail set the card replaced.
       form.applyAskPrefill();
     } else if (prevView && prevView !== 'new') {
       // Coming BACK to the form (not boot — loadConfig owns the first fill): a

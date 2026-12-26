@@ -233,6 +233,7 @@ export function createSharedHead({ deps }) {
       if (title.id !== id) title.id = id;
       if (where.getAttribute('aria-labelledby') !== id) where.setAttribute('aria-labelledby', id);
     }
+    // Why: With site data blocked, reading the global localStorage throws: this is the safe one from deps.
     renderRoute(routeHost, route, { ...h, storage: localStorage, onCopy: (btn, name) => copyFromButton(btn, name), acts, actsHome: home,
       fold: false, labelEl: title, iconSize: 14 });
     // With its buttons on the route, or none left (a hidden group goes home), the Where card's head row is gone (a

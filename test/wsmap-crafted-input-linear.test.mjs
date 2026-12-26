@@ -18,6 +18,7 @@ const fill = (unit, n) => unit.repeat(Math.ceil(n / unit.length)).slice(0, n);
 const js = (s) => `${'// ok\n'.repeat(700)}${s}`; // short first lines: no bundle, so the file is read
 const member = { key: 'm', name: 'm', dir: '/w/m', projectDir: '/w/m' };
 
+// Why: Wall time grows on a loaded machine and would break the bounds, so rows are timed in CPU time.
 function run(id, rel, text, members = [member]) {
   const d = detectorById(id);
   assert.ok(d.claims(rel), `${id} claims ${rel}`);
@@ -105,8 +106,7 @@ test('http-clients: a client path its annotation does not hold verbatim is searc
   linear([['Micronaut @Get("/a{?x}/b") ×2000', 'http-clients', 'A.java', micronaut(true), 1000]]);
 });
 
-/** [label, detector id, rel, text, bound ms], timed in CPU time (process.cpuUsage): load cannot inflate a row. The
- *  detector must also report the cut (the file's node budget ran out). */
+// Why: CPU time, not wall time: on a loaded machine wall time fails this test for nothing.
 function linearCpu(rows) {
   for (const [label, id, rel, text, bound] of rows) {
     const d = detectorById(id);

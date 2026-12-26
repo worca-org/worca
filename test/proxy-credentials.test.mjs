@@ -233,8 +233,7 @@ test('watchProxyLogin fires on a new save and on a marker for the same id', asyn
 });
 
 test('watchProxyLogin sees a save made right after it starts, even with the thread pool busy', async (t) => {
-  // fs.watchFile took its baseline from a first stat queued on the pool, so a save made before
-  // that stat ran became the baseline and was never reported (the Linux CI failure).
+  // Why: fs.watchFile takes its baseline late: a login saved right after the watch starts is never reported.
   const home = tempHome(t);
   const jobs = Array.from({ length: Number(process.env.UV_THREADPOOL_SIZE) || 4 },
     () => new Promise((r) => pbkdf2('x', 'y', 200000, 32, 'sha512', r)));

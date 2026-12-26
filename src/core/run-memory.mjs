@@ -61,18 +61,8 @@ function toolResultText(result) {
 /** Absolute `<pipeline.dir>/memory.json` — the durable memory ledger (amendment A2). */
 export function memoryLedgerPath(host) { return join(host.pipeline.dir, 'memory.json'); }
 
-/**
- * The ledger a resume or a stop syncs from, checked (C8). memory.json lives in the pipeline dir, which the run's agents
- * can write, so it never picks the folder a sync reads nor the scope it writes. `cwd` is the run cwd (null on a stop
- * without one), `mount` the recomputed writable path, `dirs` the run's own mountDirs. Answers null when there is no
- * usable ledger (missing, a link, a FIFO, not `{ baseline: {…}, dirs: […] }`), else
- * `{ mount, legacyMount, dirs, dropped, baseline, changes }`:
- *  - `mount`: the recomputed writable path, or — the one exception, a run paused before the write split — the run's own
- *    `memoryRulesPath(cwd)` when the ledger names exactly it and it is a real folder below the cwd (`legacyMount`);
- *  - `dirs`: the run's own dir objects (the scope is the RUN's) whose rel the ledger names, in the run's order;
- *    `dropped`: the ledger rels this run does not mount, each warned once;
- *  - `baseline`: the ledger's baseline without the keys outside the kept rels; `changes`: its change list.
- */
+// Why: An agent can write memory.json: taken at its word, a sync could read
+// any folder and write into another project's notes.
 export async function checkedMemoryLedger(host, { cwd, mount, dirs }) {
   let ledger;
   try { ledger = JSON.parse(await readRegularText(host._memoryLedgerPath())); } catch { return null; }
@@ -88,7 +78,7 @@ export async function checkedMemoryLedger(host, { cwd, mount, dirs }) {
   const baseline = Object.fromEntries(Object.entries(ledger.baseline).filter(([key]) => keptRels.has(relOf(key))));
   const rules = cwd ? memoryRulesPath(cwd) : null;
   const legacyMount = !!rules && ledger.mount === rules && existsSync(rules) && await realDirsBelow(cwd, MEMORY_RULES_REL);
-  // D24: memory.json is agent-writable; memoryTotals throws on a null entry, and the state carries memorySummary() from the restore on.
+  // Why: An agent can write a null in here: unfiltered, the resume crashes before the paused step's notes are stored.
   return { mount: legacyMount ? rules : mount, legacyMount, dirs: kept, dropped, baseline, changes: Array.isArray(ledger.changes) ? ledger.changes.filter(isObj) : [] };
 }
 
@@ -100,9 +90,7 @@ export async function checkedMemoryLedger(host, { cwd, mount, dirs }) {
  *  paused/error with setupIncomplete, so a retryable mount failure can resume. */
 export async function mountRunMemory(host, { resume = false } = {}) {
   if (!host.pipeline?.dir) return;
-  // D19: a test try uses no memory. Nothing is mounted, so host.memory stays null and _syncMemory never writes back.
-  // The row check covers a resumed try (its opts no longer carry workflowTest). A plain run started without memory
-  // (#943 `noMemory`) is not a try: it takes the memoryOff arm below, which writes the audit line once.
+  // Why: Notes of a try would be synced into the real store. A resumed try is known by its row only.
   if (host.opts.workflowTest === true || isTestPipeline(host.pipeline.id)) return;
   if (host.memoryOff) {
     if (!resume) await appendAudit(host.pipeline.dir, 'Memory: off for this run (started without memory).');
@@ -141,7 +129,7 @@ export async function mountRunMemory(host, { resume = false } = {}) {
  */
 export async function mountRunMemoryUnguarded(host, { resume }) {
   const root = memoryRoot();
-  // Pre-setup there is no run cwd, and the LIVE checkout must never take a rules copy.
+  // Why: In the project's own folder the mount would replace the user's .claude/rules/worca.
   const cwd = host.runCwd || null;
   if (!cwd || (cwd === host.projectDir && host.workMode !== 'none')) throw new Error('no run cwd to mount into');
   if (!host.pipeline?.dir) throw new Error('no pipeline dir for the writable memory copy');
@@ -162,6 +150,7 @@ export async function mountRunMemoryUnguarded(host, { resume }) {
   const onError = (p, err) => host._memoryReadWarn(p, err);
   // I4: `{ baseline }` when this resume keeps the writable copy; null rebuilds both copies from the frozen set.
   let keep = null;
+  // Why: Sync first: a check below can fail, and the interrupted step's notes would never be stored.
   if (resume) {
     // C8: the checked ledger — the run's own scopes, read from the run's own writable copy, never a path from the file.
     const ledger = await host._checkedMemoryLedger({ cwd, mount, dirs });
@@ -178,14 +167,11 @@ export async function mountRunMemoryUnguarded(host, { resume }) {
         // baseline of its own.
         synced = await host._syncMemoryWith({ mount: prev, dirs: ledger.dirs, baseline: ledger.baseline, nodeId: 'resume', executionId: null, agentKey: null, label: 'the interrupted execution' });
       } catch (err) {
-        // Defensive — syncBack does not reject today (every fs error is per-file or routed
-        // through onError). If it ever does: do NOT remount over unsynced writes; keep the
-        // PREVIOUS mount + baseline so the next execution's sync retries them.
+        // Why: A remount here would delete the interrupted step's notes before they are stored.
         host._log('memory', 'warn', `memory: the interrupted execution's writes could not be synced (${err?.message || err}); keeping the previous mount`);
         host.memory = { root, mount: prev, rules: null, dirs: ledger.dirs, baseline: ledger.baseline };
         host.state.memoryMount = prev; host.state.memoryRules = null;
-        // Register in every case: the rules copy of the interrupted segment (if any) is still inside
-        // the checkout and must stay excluded from the commit and removed at teardown. Idempotent.
+        // Why: The old rules copy still stands in the checkout: unregistered, the notes would go into the run's commit.
         await host._registerMemoryMount(scope);
         host._refreshMemoryBlock();
         return;
@@ -203,15 +189,14 @@ export async function mountRunMemoryUnguarded(host, { resume }) {
     const manifest = host._memberWorkMode(scope) === 'folder' ? await readFolderManifest(host._folderFilesFor(scope).manifest) : null;
     if (manifest && manifestHas(manifest, MEMORY_RULES_REL)) throw new Error(`the folder has its own ${MEMORY_RULES_REL}; rename it`);
   } else if (scope !== 'runRoot') {
+    // Why: Without icase a repo that tracks `.Claude/rules/worca` loses those files on a case-insensitive disk.
     const tracked = await host._git(['ls-files', '--', `:(icase)${MEMORY_RULES_REL}`], { cwd });
     if (!tracked.ok) throw new Error(`cannot tell whether the checkout tracks ${MEMORY_RULES_REL} (git ls-files: ${tracked.stderr.trim() || `exit ${tracked.code}`})`);
     // The way out differs: an ordinary run has nowhere else to go (its checkout IS the project's),
     // a defragment targets a scope and can be started from any other project's checkout.
     if (tracked.stdout.trim()) throw new Error(`the checkout tracks ${MEMORY_RULES_REL}; untrack it${host.memoryScope ? ' (or start the defragment from another project)' : ''}`);
   }
-  // Register BEFORE anything touches the disk: a mount that fails half-way (EACCES, a Windows
-  // EBUSY past the retries) leaves files under the cwd, and only the §8.8 entry keeps them out
-  // of the commit and gets them removed at teardown. Idempotent, harmless on failure.
+  // Why: Register first: a mount that fails half-way leaves notes here that would go into the run's commit.
   await host._registerMemoryMount(scope);
   if (!host.memoryScope) { await host._mountFrozenMemory({ root, mount, rules, dirs, onError, keep, scope }); return; }
   // ── a Memory defragment run: mounted from the store, synced straight back (its writes ARE the new content) ──
@@ -227,10 +212,7 @@ export async function mountRunMemoryUnguarded(host, { resume }) {
   // syncBack diffs it against this baseline). Outside git — no sentinel.
   const ownSource = host._memorySource();   // a sandbox run reads back its own held writes (memory-store isHeldSource)
   const m = await mountMemory({ root, mount, dirs: loadDirs, onError, ownSource });
-  // The READ-ONLY rules copy: the same files where the CLI discovers them. Its baseline is
-  // irrelevant (nothing syncs back from it). `<rules>/.gitignore` = `*` keeps it out of an agent's
-  // own `git add -A`, a staging pre-commit hook, snapshotWorktreePatch's bare `git add -A` and the
-  // reviewer's `git status`; the §8.8 `:(exclude)` pathspec stays as defence in depth.
+  // Why: Without the ignore file an agent's own `git add -A` would commit the notes.
   await host._inRulesFolder(cwd, scope, (within) => mountMemory({ root, mount: rules, dirs: loadDirs, onError, gitIgnore: true, ownSource, within }));
   // …then the team folder(s) of the READ-ONLY copy only (decision D2): an agent changes a team note by writing a
   // same-named local note, which shadows it here and is shared on sync. A defragment run works on local notes only.
@@ -247,8 +229,7 @@ export async function mountRunMemoryUnguarded(host, { resume }) {
   host._log('memory', 'info', `Memory mounted: ${m.files} file(s) across ${dirs.length} scope(s); loaded from ${rules}, written to ${mount}`);
 }
 
-/** Runs `fn(folder)` with the folder that holds the rules copy in the run's cwd, made where missing. Throws when a link an
- *  agent put on the way to it stands there: the copy is removed first, and never through one. */
+// Why: The old copy is removed first: through a link an agent planted on the way it would delete files elsewhere.
 export async function inRulesFolder(host, cwd, scope, fn) {
   const folder = await mountFolder(cwd, MEMORY_RULES_REL, { links: scope === 'runRoot' ? false : host._mountLinks(scope), create: true });
   if (!folder) throw new Error(`the run's cwd ${cwd} is missing`);
@@ -268,8 +249,7 @@ export async function mountFrozenMemory(host, { root, mount, rules, dirs, onErro
   const loaded = memoryLoadedPath(host.pipeline.dir);
   const resumed = existsSync(loaded);
   if (!resumed) {
-    // Team memory (phase 1a): bring each opted-in project's team layer up to date FIRST — following the team rewrites
-    // this machine's unedited tracked copies, and the set must already carry that. Bounded; never throws.
+    // Why: Refresh first: the set is frozen for the whole run and would hold the team's old notes.
     await host._refreshTeamMemory(dirs);
     // What each project loads (team-memory-load-choice.md): a project whose team memory loads team notes only mounts
     // just its local notes that are team notes.
@@ -298,17 +278,7 @@ export async function mountFrozenMemory(host, { root, mount, rules, dirs, onErro
   host._log('memory', 'info', `Memory ${resumed ? 'mounted again from the set this run started with' : 'frozen for this run'}${keep ? ' (the writable copy keeps what the run wrote)' : ''}: ${entries.length} file(s) across ${dirs.length} scope(s), ${always} bytes load into every agent; set ${host.memory.manifest.set.slice(0, 12)}`);
 }
 
-/**
- * The Resume rule (I4): `{ baseline }` — keep the writable copy as the interrupted execution left it, with the baseline
- * its resume sync returned (`synced`: it remembers the bytes it synced from that copy, so the two describe each other) — only when
- * ALL hold: (1) an ordinary local run; (2) a checked ledger whose mount is the recomputed writable path, not the
- * in-checkout one of a run paused before the write split; (3) the resume sync ran (a throw returned earlier); (4)
- * `memory-loaded` exists; (5) the ledger named every dir of the run and dropped none, and every scope folder is a real
- * folder under the mount. Else null: both copies are rebuilt from the frozen set. It lists what must hold, not what must
- * not: a kept copy with a baseline that does not describe it would re-write and re-stamp every frozen note `run:<id>`
- * at the next sync. When (1) holds and another fails, one warn line names it — except on a run that never mounted
- * (no ledger, no frozen set), which has nothing to lose.
- */
+// Why: Kept with a baseline that does not describe it, the copy would overwrite the notes in the store.
 export async function resumeKeep(host, { ledger, synced, mount, dirs }) {
   if (!host._ordinaryLocalRun()) return null;
   const loaded = existsSync(memoryLoadedPath(host.pipeline.dir));
@@ -396,11 +366,7 @@ export async function registerEngineConfig(host) {
   if (host.runRoot) await updateRunManifest(host.runRoot, { injectedPaths: map }).catch(() => {});
 }
 
-/**
- * The §8.8 entries of `key` (a member's projectKey, or 'runRoot'), minus any `engineConfig` path whose file exists
- * and is not worca's (engines/project-files.mjs removableEntry). Nor any path a link leads to the project's own files (_leadsElsewhere). Every reader of the set for REMOVAL uses this; the commit and the diffs never
- * see an engineConfig pathspec (_excludePathspecs) and use _engineConfigState instead.
- */
+// Why: What is left out here is the user's or an agent's own file: the teardown would delete it.
 export function injectedFor(host, key, dir = null) {
   const entries = host.injectedPaths?.[key] ?? [];
   if (!Array.isArray(entries)) return [];
@@ -442,10 +408,7 @@ export function memoryWarn(host, text) {
   host._log('memory', 'warn', text);
 }
 
-/** After ONE execution (orchestrator._afterExecution) — never rejects, and serialised per
- *  run: the job reads `host.memory` when the PREVIOUS sync has published its baseline.
- *  (Composite slices and parallel branches finish together; two syncs diffing against one
- *  baseline would both write and both report the same files.) */
+// Why: Two syncs on one baseline would both write and report the same notes: each waits for the last.
 export function syncMemory(host, nc, ctx) {
   if (!host.memory) return Promise.resolve(null);
   const job = async () => {
@@ -514,8 +477,7 @@ export async function queueTeamMemory(host, res, dirs) {
   }
 }
 
-/** The provenance this run's memory writes carry. A remote run's agents ran in a sandbox, so what they wrote is
- *  held for review (`sandbox:`, memory-store isHeldSource; security evaluation 2026-10-21, E5). */
+// Why: A sandbox agent may act on an attacker's text: not held, its notes would load into every later run.
 export function memorySource(host) {
   if (host.execEnvKind !== 'local') return `${SANDBOX_SOURCE_PREFIX}${host.pipeline.id}`;
   return `${host.memoryScope ? 'defrag' : 'run'}:${host.pipeline.id}`;
@@ -565,7 +527,7 @@ export async function syncMemoryWith(host, o) {
     root: memoryRoot(), mount, dirs, baseline, source, now,
     caps: memoryCaps(host._settingsScope()), onWarn: (w) => host._log('memory', 'warn', w),
     onError: (p, err) => host._memoryReadWarn(p, err),
-    // Team memory (phase 1a): a note's `team:` marker is worca's, never the writable copy's line from mount time (D10).
+    // Why: The copy's `team:` line is from mount time: stored, a later team delete could remove a local note.
     prepare: teamClientText,
   });
   // `mount` equals host.memory.mount for every in-run sync and for a same-process resume;
@@ -605,16 +567,12 @@ export async function syncMemoryWith(host, o) {
     // The sync's own dirs: the resume sync runs before host.memory is set.
     await host._recordFailedWrites([...failed, ...refused], now, dirs);
   }
-  // Never a defragment run's result (D15). A project note this sync stored is queued for the team, one it emptied as a
-  // removal (D2): the push needs no person.
+  // Why: A defragment's rewrites and deletions would reach every teammate, and no person is asked.
   if (res.total && !host.memoryScope) await host._queueTeamMemory(res, dirs);
-  // A defragment run's rules copy carries what this sync stored, for its next execution (I6). Non-destructive and
-  // per-file atomic, so a Task sub-agent spawning right now never reads a torn file; never touches the sentinel. An
-  // ordinary run's rules copy keeps the frozen set (I2): a refresh would load the run's own notes, every role note and
-  // a mid-run Chat write into each later agent. The writable copy keeps what the run wrote — its baseline stays valid.
+  // Why: Only for a defragment run: an ordinary run must keep loading the set it started with.
   if (res.total && host.memoryScope && host.memory && host.memory.mount === mount && host.memory.rules) {
     try {
-      // the rules copy lives in the cwd: a Folder copy swapped for a link is never written through
+      // Why: An agent can swap the run's folder for a link: the notes would then be written outside the run.
       if (host.workMode === 'folder' && !(await host._folderCopyIntact())) throw new Error(`the run's copy is not the run's own folder: ${host.runCwd}`);
       const { failed: stale } = await withStoreLock(memoryRoot(), () => refreshMount({ root: memoryRoot(), base: host.runCwd, mount: host.memory.rules, dirs, ownSource: source, onError: (p, err) => host._memoryReadWarn(p, err) }));
       if (stale.length) host._log('memory', 'warn', `memory: the rules copy could not be refreshed for ${stale.join(', ')}; the next agent loads the previous text`);
@@ -778,9 +736,7 @@ export function takeFailedMemoryWrites(host, executionId) {
 export async function writeMemoryLedger(host, { neutralised = false } = {}) {
   if (!host.pipeline?.dir || (!host.memory && !neutralised)) return;
   const file = host._memoryLedgerPath();
-  // `neutralised` (after a mount failure) keeps the change history but writes no dirs and
-  // no baseline, so a later resume has nothing stale to diff against (a missing mount dir
-  // must never read as "the run deleted every file").
+  // Why: A half-made mount against the old baseline would read as deletions, and the store would lose notes.
   const payload = neutralised
     ? { mount: null, rules: null, dirs: [], baseline: {}, changes: host.memoryChanges }
     : { mount: host.memory.mount, rules: host.memory.rules, dirs: host.memory.dirs, baseline: host.memory.baseline, changes: host.memoryChanges,

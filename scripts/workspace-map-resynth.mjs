@@ -31,8 +31,7 @@ export default async function ({ outputs, ctx, log }) {
   if (want !== have) throw new Error('workspaceMapResynth: the frozen map covers a different member set than this run');
   const graphOk = isObj(map.graph) && map.graph.file === GRAPH_FILE && existsSync(join(dir, GRAPH_FILE));
   const next = { ...map, graph: graphOk ? map.graph : { ...NO_GRAPH }, resynthesizedAt: new Date().toISOString() };
-  // The overrides the run froze at start — the brief's pairs follow the edges a review left standing.
-  // Read from ctx directly: workspaceOf() does not carry them.
+  // Why: workspaceOf() drops the overrides: read from ws, links a person rejected come back in the brief.
   const overrides = ctx?.workspace?.overrides ?? null;
   await writeJson(mapPath, next);
   await writeText(briefPath, synthBrief(next, { mapPath, checkerCmd: checkerFor('synthesis', mapPath), overrides }));

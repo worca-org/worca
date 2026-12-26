@@ -34,6 +34,7 @@ export function recoverDesignBuilds({ isLive = () => false } = {}) {
   for (const build of listOpenBuilds()) {
     if (build.status === 'paused' || isLive(build.id)) continue;
     try {
+      // Why: Without this catch, one bad row leaves every later build marked as running after a restart.
       closeBuildRow(build, { status: 'interrupted', reason: 'restart', agentStatus: 'interrupted' });
       n += 1;
     } catch (err) {

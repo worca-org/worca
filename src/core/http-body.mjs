@@ -42,7 +42,7 @@ export async function readBodyCapped(body, cap, { declaredLength, signal, trunca
     await release(src);
     return { buf: null, tooBig: true, truncated: false };
   }
-  // A stop must end a read that is waiting: an injected body is not tied to the caller's signal.
+  // Why: An injected body ignores the caller's signal: without this race a stop waits for the next chunk.
   let onAbort = null;
   const stopped = signal ? new Promise((_, reject) => { onAbort = () => reject(signal.reason); }) : null;
   stopped?.catch(() => {});
@@ -65,6 +65,7 @@ export async function readBodyCapped(body, cap, { declaredLength, signal, trunca
       n += b.length;
     }
   } catch (err) {
+    // Why: Not awaited: a generator still waiting in its read never answers the cancel, so a stop would hang.
     release(src);   // not awaited: after a stop the read it raced may never settle
     throw err;
   } finally {

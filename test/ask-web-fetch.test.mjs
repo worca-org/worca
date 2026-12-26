@@ -11,6 +11,7 @@ import { checkWebUrl, looksLikeData, isBlockedAddress, makeGuardedLookup, create
 // awaiting only that deadline ends with "the event loop has already resolved" (a real socket keeps
 // the loop alive in production).
 const hangUntilAbort = ({ signal }) => new Promise((_, rej) => {
+  // Why: Node 22 does not stay up for AbortSignal.timeout(): without this timer the test ends too early.
   const keepAlive = setTimeout(() => {}, 60_000);
   signal.addEventListener('abort', () => { clearTimeout(keepAlive); rej(signal.reason); });
 });

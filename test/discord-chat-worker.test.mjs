@@ -288,7 +288,7 @@ class BeatWS extends FakeWebSocket {
 }
 
 test('gateway: the INVALID_SESSION delayed close hits only the socket that received it', async (t) => {
-  // The connect loop runs on promises: timers.settle() lets it through, a timer-based waitFor would hang here.
+  // Why: The timers are mocked here: the shared waitFor sleeps on them for ever, so use timers.settle().
   const timers = useAppTimers(t);
   const clientRun = async (body) => {
     const sockets = [];

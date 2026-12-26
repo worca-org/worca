@@ -467,7 +467,7 @@ export function createSettingsView({ host: el, deps }) {
         el.settingsProjectsRootBrowse.disabled = true;
         const card = document.getElementById('root-settings-card');
         cardAlert(card, null);
-        // A picked path is a write without an event: tell the card's tracker.
+        // Why: Setting .value fires no input event: without the refresh, Save stays greyed out after a pick.
         const use = (p) => { el.settingsProjectsRoot.value = p; settingsCardDirty('settingsSave')?.refresh(); };
         try {
           const data = await pickFolder();

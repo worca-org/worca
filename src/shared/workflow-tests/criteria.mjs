@@ -10,7 +10,7 @@ const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:[\]-]{0,99}$/;
 
 /** The words as shown: single spaces, trimmed. */
 export const criterionText = (s) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim() : '');
-/** How two criteria compare, and what trust is kept by (D95): normText without a closing full stop or exclamation mark. */
+// Why: People's answers are stored under a hash of this key: change its form and they no longer count.
 export const criterionKey = (s) => normText(criterionText(s)).replace(/[.!]+$/, '').trim();
 
 /**

@@ -41,12 +41,14 @@ async function readIndexText(runId) {
   if (!indexed.some((a) => a.relPath === PLAN_INDEX_FILE)) return { refusal: noIndex(runId) };
   const hit = await resolveIndexedArtifactFileForRow(row, PLAN_INDEX_FILE);
   if (!hit || hit.rel !== PLAN_INDEX_FILE) return { refusal: noIndex(runId) };
+  // Why: An agent can swap the file for a link after the lookup: only openArtifactUnder refuses that.
   const fh = await openArtifactUnder(hit.base, hit.rel);
   if (!fh) return { refusal: noIndex(runId) };
   try {
     const st = await fh.stat();
     if (!st.isFile() || st.nlink !== 1) return { refusal: noIndex(runId) };
     // One bounded read: never more than the cap and one byte, however large the file is or grows.
+    // Why: An agent can make this file huge: reading it whole could fill the server's memory.
     const buf = Buffer.alloc(PLAN_INDEX_MAX_BYTES + 1);
     let n = 0;
     while (n < buf.length) {

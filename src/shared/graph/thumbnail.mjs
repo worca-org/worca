@@ -18,6 +18,7 @@ const round = (v) => Math.round(v * 100) / 100;
  *  non-object wire find a `from` and throw on `w.from.port` below. */
 const isNode = (n) => Boolean(n) && typeof n === 'object' && !Array.isArray(n) && typeof n.id === 'string';
 
+// Why: This markup goes into innerHTML unescaped: a name or other author text in it could run as script.
 export function thumbnailSvg(tpl, portsFn, opts = {}) {
   const { width, height, pad, radius } = { ...DEFAULTS, ...opts };
   const nodes = (Array.isArray(tpl?.nodes) ? tpl.nodes : []).filter(isNode);

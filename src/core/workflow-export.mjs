@@ -893,10 +893,7 @@ export async function applyExport(opts) {
     }
   }
 
-  // Final per-target decision, computed ONCE (reused by the consistency guard AND the write
-  // loop). A conflict resolves to its per-path choice, else the blanket policy; anything not in
-  // {create,update,overwrite} leaves the file as-is (fail closed — an unrecognized resolution
-  // like the typo "Overwrite" must never clobber a user's file).
+  // Why: With the blanket choice read first, a file the user chose to keep is overwritten.
   const decisionFor = (t) => t.action === 'conflict'
     ? (resolutions[t.path] || (blanket === 'overwrite' ? 'overwrite' : 'keep'))
     : t.action;
@@ -1249,8 +1246,8 @@ export async function exportWorkflowPlugin({ workflowId, targetDir, pluginName, 
   for (const t of targets) {
     if (t.action === 'noop') continue;
     await mkdir(dirname(t.path), { recursive: true });
-    // dep skill: copy the whole source dir; SKILL.md is absent by construction (fill:true), but
-    // the dir may hold unrelated user files — force:false leaves those untouched.
+    // Why: The skill folder can hold a person's own files without a
+    // SKILL.md: a copy without force:false overwrites them.
     if (t.copyFrom) await cp(dirname(t.copyFrom), dirname(t.path), { recursive: true, force: false, errorOnExist: false });
     else await writeFileAtomic(t.path, t.text);
     plan.written.push(t.path);

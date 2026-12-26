@@ -86,8 +86,7 @@ export async function recoveredSetupOf(row) {
 const PLAN_CHANGED = 'The plan\'s source has changed or is gone: this run gets the copy the earlier run was given.';
 const PLAN_GONE = 'The earlier run\'s plan is gone. Choose a plan before you start.';
 
-/** The run's own copy of its plan (`extras/worca-plan-<sha8>.md`), read only through the indexed, link-free reader;
- *  null when it is gone or unreadable. The run folder is agent-writable, so the copy is never trusted to be small. */
+// Why: An agent can write this folder: the copy may be a link to another file, or too big for memory.
 async function planCopyText(row, ref) {
   const hit = await resolveIndexedArtifactFileForRow(row, `extras/${planCopyName(ref.sha256)}`);
   const fh = hit ? await openArtifactUnder(hit.base, hit.rel).catch(() => null) : null;

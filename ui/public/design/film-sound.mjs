@@ -83,6 +83,7 @@ export function createFilmSound({ doc, fileUrl }) {
     each(elements(), (el) => {
       el.pause();
       el.removeAttribute('src');
+      // Why: Dropping src alone does not stop the fetch: without load() an unattached <audio> keeps loading.
       el.load();
     });
     tracks = null;

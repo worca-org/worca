@@ -164,6 +164,7 @@ export function createLevelController({ doc, save, onError = null, onClose = nul
   const cards = $('#mode-cards');
   const msg = $('#mode-msg');
   let confirmed = currentLevel(d);   // the last SERVER-confirmed mode
+  // Why: Newest pick only: a late answer to an earlier one would undo it.
   let seq = 0;                       // out-of-order saves never repaint a stale answer
   let saving = 0;                    // picks whose save has not answered yet
   let opener = null;
@@ -225,6 +226,7 @@ export function createLevelController({ doc, save, onError = null, onClose = nul
     saving += 1;
     try { out = await save(level); } catch (e) { out = { ok: false, error: (e && e.message) || 'network error' }; }
     saving -= 1;
+    // Why: Two quick picks can answer out of order; without this the older answer repaints the wrong mode.
     if (mine !== seq) return false;               // a later click owns the paint now
     if (!out || !out.ok) {
       paint(previous);

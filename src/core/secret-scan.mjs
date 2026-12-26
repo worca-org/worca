@@ -41,8 +41,7 @@ const ELIDED = /^[^\s.…]{0,16}(?:\.{3}|…)$|^\W*redacted\W*$/i;
 const placeholderValue = (v) => UPPER_WORDS.test(v) || SNAKE_WORDS.test(v) || PLACEHOLDER_WORDS.test(v) || TEMPLATE.test(v) || ELIDED.test(v);
 /** A reference to the environment is no credential (`$(…)` and `${…}` never start a value). */
 const ENV_REF = /^(?:process\.env|import\.meta\.env|os\.environ|os\.getenv|env)\b/i;
-/** Code, not a literal: a call or a subscript (`getToken()`, `os.environ["X"]`, `config('X')`, `z.string().min(1)`) —
- *  a password with brackets in it (`yourStrong(!)Password`) is no call. */
+// Why: A password can hold a bracket: a looser pattern takes it for a call and lets it out to the team.
 const CODE_VALUE = /^[A-Za-z_][\w.]*(?:::[A-Za-z_][\w.]*)*(?:<[\w:, ]{1,64}>)?(?:\((?:["'`\w)$]|$)|\[)/;
 /** A filler, a number, code, a reference or a placeholder is no credential. */
 const notACredential = (v) => /^(.)\1*$/.test(v) || /^\d+$/.test(v) || CODE_VALUE.test(v) || ENV_REF.test(v) || placeholderValue(v);
@@ -117,9 +116,11 @@ const SEP = '(?:\\*{1,2})?\\s{0,32}(:=|\\?=|[=:])(?:\\*{1,2})?\\s{0,32}';
 const kvAllowed = (m) => {
   const [, name, sep, raw] = m;   // groups: name, separator, value
   const inQuery = /[?&]/.test(m.input[m.index - 1] || '');
+  // Why: A password can hold a comma, & or ;. Cut there with no next name= after it, the
+  // short rest passes as harmless and the password goes to the team.
   const v = inQuery ? raw.split(/[&#,;]/)[0] : raw.split(/[&,;](?=[\w.-]{1,64}=)/)[0];
-  // An allowed value may hold a second pair: scanning resumes after its first `&`, `,` or `;` (`#` too in a URL query)
-  // — `?token=abc&secret=…`, `--set a.token=x,a.password=…`, `password: see_vault,token: …`.
+  // Why: Scan on after the first separator, # too in a query: a second
+  // secret behind an allowed value would leave unseen.
   const cut = raw.search(inQuery ? /[&#,;]/ : /[&,;]/);
   if (cut >= 0) m.resume = m.index + m[0].length - raw.length + cut + 1;
   return (name === 'PASS' && sep === ':') || (/signature/i.test(name) && !inQuery)   // a signature is a credential only in a signed URL
@@ -145,7 +146,8 @@ const proseAllowed = (m, name, sep, raw) => {
   const v = raw.replace(/[;,.]+$/, '');
   return allowed || (sep !== ':' && sep !== '=' && !PASSWORD_NAME.test(name.replace(/[ _-]?(?:access[ _-]?)?key$/i, '')) && !strongSecret(v));
 };
-/** A window of the line around a match: a per-match check never reads the whole (≤ 1 MiB) line. */
+// Why: Not the whole line: a long one would block the server for seconds, and
+// a far word such as "commit" would clear a real key.
 const around = (m, n) => m.input.slice(Math.max(0, m.index - n), m.index + m[0].length + n);
 // Kotlin's `this@MainActivity.x` is a label; a service account (`…@…gserviceaccount.com`) is no person.
 const EMAIL_OK = /^(?:noreply|no-reply|git|this|super)@|@(?:(?:[\w-]+\.)*example\.(?:com|org|net)|users\.noreply\.github\.com|(?:[\w-]+\.)*gserviceaccount\.com|(?:[\w-]+\.)*(?:test|example|invalid|localhost))$/i;
@@ -160,6 +162,8 @@ const CODE_ROOT = /^(?:this|self|module|exports|window|document|globalThis|globa
 /** A package or namespace declaration opening a line (`package com.acme.shop.internal;`, `namespace Acme.Shop.Internal;`,
  *  `from shop.payments.internal import x`) — "pull logs from logs.prod.internal" is prose. */
 const CODE_DECL = /^\s*(?:[-*]\s+)?`?(?:package|import|namespace|using|module)\s+$/;
+// Why: "from" counts as code only with an import after it: a line that starts
+// "from db.prod.internal" is prose with a real host.
 const codeDecl = (m) => CODE_DECL.test(m.input.slice(0, m.index))
   || (/^\s*(?:[-*]\s+)?`?from\s+$/.test(m.input.slice(0, m.index)) && /^\s+import\b/.test(m.input.slice(m.index + m[0].length)));
 const GENERIC_IP = new Set(['169.254.169.254', '169.254.170.2', '172.17.0.1', '10.0.2.2', '10.0.2.3', '10.0.2.15', '10.96.0.1', '10.96.0.10', '192.168.49.2', '100.100.100.100']);
@@ -205,8 +209,8 @@ const RULES = [
     re: /(?<![A-Za-z0-9])(?:[0-9a-f]{64}|[0-9A-F]{64})(?![A-Za-z0-9])/ },
   // Provider prefixes no redactor knows yet: DigitalOcean (`dop_v1_`, `doo_v1_`, `dor_v1_`) and Twilio API keys (`SK`).
   { rule: 'api-token', kind: 'secret', label: 'an API token', re: /(?<![A-Za-z0-9])do[opr]_v1_[a-f0-9]{64}(?![A-Za-z0-9])|(?<![A-Za-z0-9])SK[0-9a-f]{32}(?![A-Za-z0-9])/ },
-  // A certificate is public; a PGP armor says `PRIVATE KEY BLOCK`. Base64 of the armor (kubeconfig `client-key-data:`,
-  // a Secret's `tls.key:`) starts `LS0tLS1CRUdJTi` and spells PRIVATE KEY in one of three alignments.
+  // Why: PRIVATE KEY has three base64 spellings, by its offset: with one
+  // alone, many encoded private keys go out unseen.
   { rule: 'private-key', kind: 'secret', label: 'a private key block', re: /-----BEGIN [A-Z0-9 ]{0,64}PRIVATE KEY(?: BLOCK)?-----|LS0tLS1CRUdJTi[A-Za-z0-9+/]{0,40}?(?:UFJJVkFURSBLRV|QUklWQVRFIEtFW|BSSVZBVEUgS0VZ)/ },
   // `$CI_JOB_TOKEN@gitlab.com` is a reference and `https://user:pw@host`'s `pw@host` a URL's password (url-credentials
   // judges it), not an address.

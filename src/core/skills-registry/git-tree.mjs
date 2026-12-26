@@ -2,8 +2,7 @@
 // (import.mjs gitFetch) and the HTTPS one (git-free/skills.mjs fetchGitHttps). Moved verbatim out of import.mjs (P6).
 import { SKILL_LIMITS, SKILL_LINKS_AND_FOLDERS_MAX } from './inspect.mjs';
 
-// A repository folder: '/'-joined segments, none empty, `.` or `..`, none starting with `-` (an option) or `:`
-// (pathspec magic), none holding a glob character, a backslash or a control character. Spaces and letters are fine.
+// Why: git archive reads a glob character here as a pattern: it would extract folders that the limits never counted.
 export const PATH_SEGMENT_RE = /^(?![-:])[^\x00-\x1f\x7f*?[\]\\]+$/;
 export const isRepoFolder = (p) => p.split('/').every((seg) => PATH_SEGMENT_RE.test(seg) && seg !== '.' && seg !== '..');
 

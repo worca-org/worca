@@ -80,6 +80,7 @@ export function endToEndHeaders(headers) {
 export function sendBody(req, up) {
   const drained = () => up.emit('drain');
   const idle = () => up.destroy();   // before that the caller's own `timeout` runs first and says why
+  // Why: A client may leave once it has sent its whole body: the server must still get the rest.
   const gone = () => { if (!req.complete) up.destroy(); };   // the rest of the body never comes; a whole one still goes out
   up.on('socket', (s) => s.on('drain', drained).on('timeout', idle));
   up.on('response', () => req.socket.on('close', gone));
@@ -299,6 +300,7 @@ export function createProxy({ allow, policy = null, log = () => {}, limits = {},
     const cur = current;
     pin(cur, res);
     const { connector, L } = cur;
+    // Why: Without this the short limit for the head stays on and cuts every answer that takes longer.
     req.socket.setTimeout(L.idleTimeoutMs);   // the head is in: from now on, only idleness counts
     req.on('error', () => res.destroy());
     let url;
@@ -385,12 +387,14 @@ export function createProxy({ allow, policy = null, log = () => {}, limits = {},
   const server = http.createServer({
     maxHeaderSize: L.maxHeaderSize,
     headersTimeout: L.headersTimeoutMs,
+    // Why: Node ends a request after 5 minutes by default, which would cut a long upload.
     requestTimeout: 0,   // a large upload (git push) may take long; idleness is bounded below
   }, (req, res) => {
     try { onRequest(req, res); } catch { try { res.destroy(); } catch { /* gone */ } }
   });
   server.maxConnections = L.maxConnections;
   server.addSelfPort = (p) => { selfPorts.add(p); };
+  // Why: Add no 'timeout' listener here: with one, Node leaves an idle socket open and they pile up.
   server.setTimeout(L.idleTimeoutMs);   // no 'timeout' listener: an idle socket is destroyed
   // A new connection gets headersTimeout to send its first head (slow loris), enforced on the socket
   // itself: Node's own headersTimeout check did not drop a half-sent first head. onRequest and
@@ -436,7 +440,7 @@ function isEntryPoint() {
 if (isEntryPoint()) {
   const port = Number(process.env.WORCA_EGRESS_PORT) || 3128;
   const policy = readEgressPolicy(process.env);
-  // The sidecar keeps its overlay meaning unless a platform mode is set; `open` relays everything.
+  // Why: With no mode the policy reads as open: passing it here would let every host through.
   const opts = String(process.env.WORCA_EGRESS_MODE ?? '').trim()
     ? { policy }
     : { allow: parseAllow(process.env.WORCA_EGRESS_ALLOW) };

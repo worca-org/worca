@@ -456,6 +456,7 @@ test('fixed branch gone: 400 source-branch-fixed-missing, and nothing is queued'
 // instead of running git in it (a `git remote remove` there met a held config.lock on CI).
 test('a branch only on the remote starts: the Fixed branch on the card door, a named one on the API door; a nowhere branch is still refused', async () => {
   const bare = await mkdtemp(join(tmpdir(), 'worca-cc-seq-card-origin-'));
+  // Why: Stopped runs may still hold this repository's config.lock: a shared one would make this flake.
   const rdir = gitDir('seq-card-remote');
   const { addProject } = await import('../src/core/projects.mjs');
   const rKey = (await addProject({ name: 'Remote app', path: rdir })).find((p) => p.name === 'Remote app').key;

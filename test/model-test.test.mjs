@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { testModel, hintFor, bridgeHintFor, CLAUDE_SIGNED_OUT_HINT, CODEX_SIGNED_OUT_HINT } from '../src/core/model-test.mjs';
 
-// Never ask the real CLI whether it is signed in (the failure paths would).
+// Why: Left out, a failing testModel asks the developer's real claude CLI whether it is signed in.
 const notSignedOut = async () => false;
 import { bridgeEvents } from '../src/core/bridge/telemetry.mjs';
 import { checkRows } from './helpers/rows.mjs';

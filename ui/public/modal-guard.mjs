@@ -61,6 +61,7 @@ async function dismiss(entry, how) {
     if (how === 'outside') return;                             // never on a backdrop click
     if (!o.stops() && o.isDirty()) {
       if (!(await askDiscard(entry.modal.ownerDocument, o.discardMessage))) return;   // Keep editing
+      // Why: A request can start while the question is up: closing now would drop its answer.
       if (!isShown(entry.modal) || o.busy()) return;          // closed, or submitting, meanwhile
     }
   }
@@ -96,6 +97,7 @@ function routerFor(doc) {
     if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
     const top = topOf(r);
     if (!top) return;
+    // Why: Else the browser acts on the same Escape too and closes the question this has just opened.
     e.preventDefault();                                        // a native <dialog> does not close itself too
     void dismiss(top, 'escape');
   });
@@ -161,8 +163,7 @@ export function guardModal(modal, base = {}) {
       held.forEach(([field, value], i) => { if (value !== start[i]) mine.set(field, start[i]); });
       fn();
       const now = snapshot(modal);
-      // They added or removed a row, or their field was drawn anew: which start is whose is not known, so all of it stays. One
-      // that `fn` put under [data-dirty-ignore] (its row is sent) has nothing left to lose.
+      // Why: With a row added or removed, starts no longer match fields: a guess would hide a change.
       if (held.length !== start.length || [...mine.keys()].some((field) => !now.has(field) && !field.closest('[data-dirty-ignore]'))) return;
       entry.baseline = new Map([...now].map(([field, value]) => [field, mine.has(field) ? mine.get(field) : value]));
     },
@@ -225,6 +226,7 @@ export function askDiscard(doc, message = DISCARD_MESSAGE) {
     keep.addEventListener('click', left);
     go.addEventListener('click', () => finish(true));
     doc.body.append(dlg);
+    // Why: Without showModal() this sits hidden under an open native <dialog>, and nobody can answer it.
     if (typeof dlg.showModal === 'function') {
       try { dlg.showModal(); } catch { dlg.setAttribute('open', ''); }
     } else dlg.setAttribute('open', '');

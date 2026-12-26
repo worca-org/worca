@@ -598,8 +598,7 @@ test('a "Save & add" whose add the canvas refuses still saves, and the card says
   dom.window.close();
 });
 
-// The dock starts a 4.2 s placeholder interval on the jsdom window: a window left open keeps `node --test` (and
-// `npm test`, which runs without forceExit) alive forever. Destroy every dock and close its window after each test.
+// Why: A dock left open keeps its interval: `node --test` on this file then never ends.
 const docks = [];
 afterEach(() => { for (const x of docks.splice(0)) { x.dock.destroy(); x.win.close(); } });
 

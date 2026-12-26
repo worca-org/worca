@@ -235,6 +235,7 @@ function detect({ rel, text }, ctx) {
       const name = sg && m[sg] ? `${m[sg]}.${m[g]}` : m[g];
       if (label === 'Django db_table') {
         // class Meta: managed = False → never owned here, even by a member with migrations
+        // Why: Reading from the file start instead lets one crafted models file stall the scan for half a minute.
         const from = Math.max(0, m.index - 600); // bounded windows: linear on a file of 70 000 db_table lines
         const meta = code.slice(from, m.index).lastIndexOf('class Meta');
         const tail = code.slice(m.index, m.index + 600).search(/\n[ \t]*(?:class|def)\s/);

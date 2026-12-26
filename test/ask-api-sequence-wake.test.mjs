@@ -23,6 +23,7 @@ let homeDir, srv, base, mod, wake, seqs, dispose;
 
 before(async () => {
   homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-seqwake-'));
+  // Why: HOME must be a temp folder: the home guard is off, so the person's own settings.json is used.
   Object.assign(process.env, { HOME: homeDir, USERPROFILE: homeDir, WORCA_HOME: join(homeDir, 'wh'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1',
     WORCA_MOCK: '1' });
   delete process.env.WORCA_FLAGS;

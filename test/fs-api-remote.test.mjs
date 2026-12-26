@@ -348,8 +348,7 @@ test('remote mode: a project card adding a folder outside Worca\'s folders fails
   assert.equal(r.body.block.state, 'failed');
   assert.equal(r.body.block.card.result.code, 'FS_OUTSIDE_ALLOWED');
   assert.equal(existsSync(join(dir, '.git')), false, 'no git init outside');
-  // The failed card starts an event turn whose spawn reads WORCA_MOCK: let it end before after() restores the env
-  // (else, under load, it spawns the real claude binary).
+  // Why: The event turn must end first: once after() puts WORCA_MOCK back, it would start the real claude.
   const turnId = r.body.turn && r.body.turn.assistantMessageId;
   for (const t0 = Date.now(); turnId && store.getMessage(turnId)?.status === 'streaming';) {
     if (Date.now() - t0 > 10000) throw new Error('the event turn did not end');

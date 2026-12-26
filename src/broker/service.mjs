@@ -14,9 +14,7 @@ import { gheTenantOfUrl } from '../core/ghe-host.mjs';
 import { fetchUpstream } from './upstream-request.mjs';
 import { MAX_REQUEST_BYTES, UPSTREAM_IDLE_MS, CLIENT_DRAIN_MS, OAUTH_BETA, mergeBetas, upstreamRequestHeaders, agentResponseHeaders } from './wire.mjs';
 
-// Every request body is held in memory until its upstream call ends, so the bodies of all
-// calls in flight, across every token, share one budget sized for the container's
-// `mem_limit: 256m` (docker/compose.broker.yml): two bodies at the size cap fit.
+// Why: The container has 256 MB (docker/compose.broker.yml): a larger budget gets the broker OOM-killed.
 export const INFLIGHT_BODY_BYTES = 64 << 20;
 // A 2xx answer to a GET (model lists, OpenRouter's key info) is read whole and scrubbed.
 const MAX_SCRUBBED_BODY = 8 << 20;
@@ -54,6 +52,8 @@ function readBody(req, limit, take = null, { idleMs = 0, totalMs = 0 } = {}) {
   return new Promise((resolveP, rejectP) => {
     const parts = []; let n = 0; let stopped = false;
     let idle = null;
+    // Why: The idle deadline alone is not enough: a body that trickles in would hold the shared budget for good.
+    // Why: Without the total deadline a client that drips bytes holds the shared budget for good.
     const total = totalMs > 0 ? setTimeout(() => stop('E_TIMEOUT'), totalMs) : null;
     const clear = () => { clearTimeout(idle); clearTimeout(total); };
     const arm = () => { if (idleMs > 0) { clearTimeout(idle); idle = setTimeout(() => stop('E_TIMEOUT'), idleMs); } };
@@ -345,6 +345,7 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
           store.resealCredential(r.bill_to, r.slot, seal(config.vaultKey, secret, { billTo: r.bill_to, slot: r.slot }));
           rotated++;
           continue;
+        // Why: One row that cannot be opened must not throw here: the broker would not start for anybody.
         } catch { /* fall through */ }
       }
       unreadable++;
@@ -372,7 +373,7 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
     // authentication_error, and recoverable-error.mjs reads `worca-broker:` as `auth`.
     const refuseAuth = (message) => fail(403, 'authentication_error', message);
 
-    // The CLI's connectivity probe: answered here, never forwarded, no token needed.
+    // Why: Without a 200 here the claude CLI's connection probe fails; it sends no token.
     if (req.method === 'HEAD' && rest === '/api/hello') { res.writeHead(200, { 'content-length': '0' }); res.end(); return; }
     if (pathIssue(rest) || !isAllowedPath(slot, req.method, rest)) {
       fail(403, 'permission_error', `${req.method} ${rest} is not allowed for slot ${slot.id}`);
@@ -435,7 +436,7 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
     }
 
     const baseHeaders = { ...upstreamRequestHeaders(req.headers, slot.headers), 'content-length': String(body.length) };
-    // Copilot's gateway answers from a Chat Completions or a Messages endpoint on one slot.
+    // Why: Copilot's slot also serves Messages: read as OpenAI, a reply loses its model and input tokens.
     const tapProtocol = /\/v1\/messages$/.test(rest) ? 'anthropic' : slot.protocol;
 
     // Calls with no per-call price record tokens and book no dollars: a Claude subscription,
@@ -467,6 +468,7 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
     let up = null;
     // Once a streamed answer has started, every way it ends books what the tap read (V7), never $0.
     let tap = null; let tapStatus = 0;
+    // Why: A Copilot token has no known key shape: only this list scrubs it from an echoed error.
     let authSecrets = [];   // derived credentials (a Copilot token) to scrub along with the stored one
     // A client that hangs up does not end the upstream call: the response is read to its end
     // and booked in full. Cutting it short would book only the output counted at
@@ -501,9 +503,7 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
       });
       up.on('response', (ur) => onResponse(ur, attempt));
       up.end(body);
-      // The body is forwarded: its bytes leave the shared budget now, not when a long stream ends (V13),
-      // and the reference goes with them, so a long stream does not keep an uncounted Buffer alive.
-      // Copilot may send it again after a 401, so its bytes stay until the answer is past that.
+      // Why: Without `body = null` a long stream keeps a body in memory that the budget no longer counts.
       if (slot.auth !== 'copilot') { body = null; hold.release(); }
     };
 
@@ -532,6 +532,7 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
             store.setVerify(tok.bill_to, slot.id, { ok: false, error: `${status} from the provider`, now: now() });
             credCache.delete(`${tok.bill_to}|${slot.id}`);
             let detail = text;
+            // Why: An error page may be HTML: a throw in this event handler ends the whole broker.
             try { const j = JSON.parse(text); detail = j?.error?.message || detail; } catch { /* text */ }
             refuseAuth(`your ${slotName(slot)} was rejected by the provider (${String(detail).slice(0, 200)}). Replace it: ${whereToAdd(slot)}`);
             return;
@@ -544,10 +545,8 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
         return;
       }
       if (req.method === 'GET') {
-        // A metadata read can echo the key (OpenRouter's /api/v1/key labels it, masked), so it
-        // is read whole and scrubbed like an error. Calls that make the model write stream
-        // through untouched: the model never sees the key, and scrubbing key shapes there
-        // would rewrite what it wrote.
+        // Why: A metadata answer can echo the key, so it is scrubbed whole; a model
+        // never sees the key, and its answer must stream.
         const parts = [];
         ur.on('data', (c) => {
           if (settled) return;
@@ -586,6 +585,7 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
         }
       });
       ur.on('end', () => { if (!clientGone) res.end(); finish(status, tap.end()); });
+      // Why: A stream that breaks off was still paid for: booked as null, it would cost nothing.
       ur.on('error', () => { finish(status, tap.end()); res.destroy(); });
     };
     await send(0);

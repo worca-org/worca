@@ -384,8 +384,7 @@ test('deleting a chat whose mirrored tabs cannot be dropped still deletes it (ne
 });
 
 // ── The tool panel's tabs for the chat (issue 1064 slice 3) ──
-/** A loopback page Worca did not start, in a range of its own: minting probes the port (another Worca is refused), so
- *  these tests never depend on what this machine runs on 4400–4499. */
+// Why: On the default range these tests would depend on what this machine runs on those ports.
 async function withQuietPort(fn) {
   const quiet = http.createServer((q, s) => { s.writeHead(200, { 'content-type': 'text/plain' }); s.end('quiet'); });
   await new Promise((r) => quiet.listen(0, '127.0.0.1', r));

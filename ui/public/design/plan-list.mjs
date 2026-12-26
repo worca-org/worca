@@ -212,7 +212,7 @@ export function createPlanList({ doc, onRetry, onDetails }) {
     return out;
   }
 
-  /** Put `kids` into `parent` in order, moving only what is out of place. */
+  // Why: Re-adding a row that is in place drops the focus and a click in progress on its buttons.
   function order(parent, kids) {
     let prev = null;
     for (const kid of kids) {

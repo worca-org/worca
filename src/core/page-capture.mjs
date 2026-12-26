@@ -68,12 +68,13 @@ export async function defaultLaunch({ env = process.env } = {}) {
   if (!exe) throw new CaptureError(NO_CHROME, 'NO_CHROME');
   const { chromium } = await import('playwright-core');
   return chromium.launch({ executablePath: exe, headless: true, env: cdp.chromeEnv(env),
+    // Why: playwright's SIGINT handler exits Worca mid-shutdown; its `proxy` option proxies 127.0.0.1 too.
     handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
     args: ['--hide-scrollbars', '--mute-audio', '--disable-extensions', '--no-first-run', '--force-color-profile=srgb',
       ...cdp.chromeProxyArgs(env), ...cdp.CHROME_SAFE_ARGS] });
 }
 
-/** Whether `req` navigates the page's top frame (a service worker's request has no frame: not top). */
+// Why: req.frame() throws for a popup's first request; uncaught here, that ends the whole server.
 function isTop(page, req) {
   try { return req.isNavigationRequest() && req.frame() === page.mainFrame(); } catch { return false; }
 }
@@ -115,7 +116,9 @@ export function createPageCapture({ launch = defaultLaunch, limits = CAPTURE_LIM
   }
 
   async function once({ url, allow, viewport, shot = false, text = false, selector = null, scale = 1 }) {
+    // Why: A capture queued before close() would otherwise start a new Chrome during shutdown.
     if (closed) throw new CaptureError('Worca is shutting down.', 'CLOSED');   // queued before close(): never relaunch
+    // Why: The last capture's idle timer would otherwise close the browser in the middle of this one.
     clearTimer(idle);                                                           // the last capture's idle close must not fire mid-capture
     const b = await getBrowser();
     const ctx = await b.newContext({ viewport, deviceScaleFactor: scale, serviceWorkers: 'block', acceptDownloads: false });
@@ -171,6 +174,7 @@ export function createPageCapture({ launch = defaultLaunch, limits = CAPTURE_LIM
         out.png = await page.screenshot({ type: 'png' });
         Object.assign(out, { width: viewport.width, height: viewport.height });
       }
+      // Why: A redirect during the screenshot would otherwise put a refused page into the image.
       await checkHops();   // a late redirect (a frame navigating during the screenshot) still refuses the capture
       return out;
     } catch (e) {

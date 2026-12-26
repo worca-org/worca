@@ -29,9 +29,7 @@ const perFile = {}; // sum of top-level tests: the fallback when a file reports 
 const wall = {};
 const rootRun = {}; // the file's own test run (its summary): first test registered to exit, so the tail is in it
 const TAIL_WARN_S = 2;
-// Fail closed: only the run's final summary (the one without a `file`) turns this green.
-// It decides exactly like `node --test` (a failing `todo` test emits test:fail yet stays
-// green), and a run that dies before its summary stays red.
+// Why: A run that ends before its final summary must be red, and Node would exit 0.
 process.exitCode = 1;
 // Workers: the list's concurrency (tools/test.mjs parseArgs: --concurrency, else WORCA_TEST_CONCURRENCY, its only
 // reader), else all cores but one (also for a direct `node tools/test-run.mjs LIST` with concurrency null).
@@ -71,6 +69,7 @@ const failed = new Set();
 const noteFailed = (f) => {
   if (failed.has(f)) return;
   failed.add(f);
+  // Why: Written at each failure: a suite killed at its time limit never gets to write a list at the end.
   if (failuresOut) writeFileSync(failuresOut, JSON.stringify([...failed].sort()));
 };
 stream.on('test:fail', (ev) => { if (ev.nesting === 0 && ev.file && !ev.todo) noteFailed(rel(ev.file)); });

@@ -4,6 +4,7 @@
 // WORCA_ALLOW_LIVE_CLAUDE=1. Agents run only `--dry`: every planned spawn prints as one `dry <label>: …` line and
 // nothing is spawned or written. child_process is used ONLY through its default import (`cp.spawn`,
 // `cp.execFileSync`), so test/spikes-session-host-lib.test.mjs can mock it and prove a --dry run spawns nothing.
+// Why: A named import escapes the test's mock: a --dry run could then start a paid CLI unnoticed.
 import cp from 'node:child_process';
 import { accessSync, constants as FS, existsSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
@@ -79,6 +80,7 @@ export function runJsonl({ bin, argv, cwd, env = {}, input = null, signal = null
     child.stderr?.setEncoding('utf8').on('data', (chunk) => { stderr += chunk; });
     child.on('error', (err) => { stderr += `${err.name}: ${err.message}\n`; if (child.pid === undefined) finish(-1, null); });
     child.on('close', (code, sig) => finish(code, sig));
+    // Why: A CLI may exit before it reads its input: without this handler, that write ends the whole spike.
     if (input != null) { child.stdin.on('error', () => {}); child.stdin.end(input); }
   });
 }
@@ -186,7 +188,7 @@ export function childCall(frames, type) {
   return { call, result: call ? toolResult(frames, call.id) : null, frames: call ? frames.filter((f) => f.parent_tool_use_id === call.id) : [] };
 }
 
-/** Distinct assistant messages (stream-json may split one message over frames). `parent` undefined = all, null = the host. */
+// Why: stream-json can split one message over frames: counted per frame, its tokens and turns double.
 export function assistantMessages(frames, parent) {
   const byId = new Map();
   for (const f of frames) {
@@ -212,11 +214,7 @@ export function median(xs) {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 }
 
-// Text-bearing keys (plan Task 1) plus path- and output-bearing keys: the S9 fixture is committed to the repo.
-// `output` is a hook_response's whole hook payload (worca's sub-agent hook is `cat`: transcript_path, cwd, the prompt
-// and the child's reply); a string `tool_use_result` is a tool error, which can print the cwd. `signature` is a thinking
-// block's encrypted signature (tools/ask-capture-fixtures.mjs blanks it too); `message` and `error` here are only string
-// values (plugin_errors[].message, an error frame's text), never a frame's message object.
+// Why: A string tool_use_result is a tool error and can hold any text: the fixture made from these frames is committed.
 const STRIP_KEYS = new Set(['text', 'thinking', 'content', 'prompt', 'command', 'description', 'result', 'stdout',
   'stderr', 'cwd', 'path', 'file_path', 'filePath', 'pattern', 'old_string', 'new_string', 'output', 'tool_use_result',
   'transcript_path', 'scratchpad_dir', 'scratchpad_path', 'messaging_socket_path', 'output_file', 'summary', 'detail',
@@ -226,11 +224,8 @@ const STRIP_KEYS = new Set(['text', 'thinking', 'content', 'prompt', 'command', 
 // tool names): every string in it.
 const BLANK_KEYS = new Set(['memory_paths', 'filenames', 'skills', 'slash_commands', 'agents', 'plugins', 'mcp_servers', 'tools']);
 
-/**
- * [root, placeholder] pairs replaced inside every string strip() keeps, longest first (tools/ask-capture-fixtures.mjs
- * createSanitizer): the home dir, the tmpdir and the cwd, each also as its realpath (macOS: /var → /private/var) and in
- * the dashed form Claude names a project folder by (~/.claude/projects/-Users-…).
- */
+// Why: Longest root first: with the home folder replaced first, the rest of
+// the repo path stays readable in the committed fixture.
 function stripRoots() {
   const real = (p) => { try { return realpathSync(p); } catch { return p; } };
   const pairs = [[homedir(), '/HOME'], [tmpdir(), '/TMP'], [real(tmpdir()), '/TMP'], [process.cwd(), '/REPO'],

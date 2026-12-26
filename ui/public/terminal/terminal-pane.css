@@ -160,7 +160,7 @@ body.view-chat :is(.tool-browser-bar,.tool-changes-bar){height:var(--chat-head-h
   background:var(--field);color:var(--ink);font:12px/1.3 var(--mono);}
 .tool-browser-url input:focus-visible{outline:2px solid var(--ink);outline-offset:-1px;}
 .tool-browser-view{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;}
-/* No background of its own: a framed page whose colour scheme differs from the panel's gets an opaque canvas from the browser */
+/* Why: A white background here hides a dark page that sets none: its text is white on white. */
 .tool-browser-frame{flex:1;width:100%;min-height:0;border:0;}
 body.tool-resizing iframe{pointer-events:none;}
 .tool-browser-slow{position:absolute;left:12px;right:12px;bottom:12px;margin:0;padding:8px 10px;border-radius:var(--r-ctrl);background:var(--panel);display:flex;align-items:center;gap:10px;}

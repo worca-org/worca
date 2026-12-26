@@ -517,6 +517,8 @@ test('memo: an include named through a link is watched where git reads it', POSI
   assert.equal(await listingsFor(async () => assert.equal(pinsFilter(await guardedGitEnv(repo)), true)), 1);
 });
 
+// Why: An agent can keep a config's size and mtime, never its ctime. Here the size
+// changes too, so this test passes even when the ctime is not compared.
 test('memo: a config rewritten with its old mtime put back still lists again (ctime)', POSIX, async (t) => {
   const repo = await memoRepo(t);
   await guardedGitEnv(repo);

@@ -53,6 +53,7 @@ export async function setupNoProjectRoot(host) {
   host.runRoot = join(worcaHome(), 'runs', host.pipeline.id);
   const work = join(host.runRoot, WORK_DIR_NAME);
   await mkdir(host.runRoot, { recursive: true });
+  // Why: Claim it while it is empty: only what is made in it afterwards gets the group the run's agent can write with.
   claimRunDir(host.runRoot);                            // G19: this run's owner's agent only
   await mkdir(work, { recursive: true });
   host.workDirs.set(NO_PROJECT_KEY, work);
@@ -152,6 +153,7 @@ export function refreshFolderChanges(host, key, files) {
       return null;
     }
   };
+  // Why: Scans take turns: of two at once, the older one could write its list of changes last.
   const p = (host._folderTail || Promise.resolve()).then(run, run);
   host._folderTail = p.catch(() => {});
   return p;
@@ -250,9 +252,7 @@ export async function teardownFolderMember(host, key) {
     if (!host._folderRecord(key)?.changes) await host._finalizeFolderMember(key, files, { stage: true });
   }
   const now = host._folderRecord(key) || {};
-  // Kept unless settled: a copy whose changes were never listed (every scan failed, or a teardown before the copy
-  // was re-attached) stays under folder-apply; only discarded / applied, or no manifest (setup never finished), lets go.
-  // P5 (S51): a read-only scan writes no Changes and keeps no copy — never pending, so the run root goes with rmGuarded.
+  // Why: mayBeThere, not existsSync: on a disk error the copy and the run's changes in it would be removed.
   const pending = !host._isWorkspaceScan() && exists && mayBeThere(files.manifest) && now.changes?.state !== 'discarded' && now.changes?.state !== 'applied';
   if (pending && !now.changes) await host._recordRunWarning(`changes could not be listed; the copy is kept at ${copyDir}`);
   if (!exists && now.changes?.state === 'pending') await host._settleFolderState(key, files, 'discarded');

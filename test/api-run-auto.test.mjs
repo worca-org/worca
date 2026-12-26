@@ -47,13 +47,7 @@ const api = async (method, path, body) => {
   return { status: res.status, body: await res.json().catch(() => null) };
 };
 const newestRow = () => getDb().prepare('SELECT id, status, stepper FROM pipelines ORDER BY started_at DESC, rowid DESC LIMIT 1').get();
-/**
- * The newest pipelines row once `pred` holds, polling ≤ 60 s. `notId` is the row
- * that was newest BEFORE this test's POST: /api/run answers 200 before the new
- * row is inserted, so without it a `status === 'done'` wait could return the
- * previous test's already-settled row, leave THIS test's run alive, and let the
- * next test (or the after-hook's rm of the home) trip over it.
- */
+// Why: The answer comes before the row: without notId this returns the previous test's finished run.
 async function waitForRow(pred, notId = null) {
   for (let i = 0; i < 600; i += 1) {
     const row = newestRow();
@@ -97,6 +91,7 @@ test('humanInLoop falls back to the project switch, and a question can be answer
   // pipeline of this test measured flaky (1 failure in 3 full-suite runs).
   let row = null;
   let seen = null;
+  // Why: Not fewer tries: while the whole suite runs, a 60 s limit failed now and then.
   for (let i = 0; i < 1800 && !row; i += 1) {
     const a = await api('POST', '/api/answer', { runId: r2.body.runId, id: 'auto-1', payload: { decision: 'cancel' } });
     assert.ok(a.status === 200 || a.status === 409, `answer status ${a.status}`);

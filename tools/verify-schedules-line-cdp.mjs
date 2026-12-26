@@ -1,15 +1,5 @@
 #!/usr/bin/env node
-// tools/verify-schedules-line-cdp.mjs — proves in Chrome that the Schedules page draws runs that wait in line as the mockup
-// boards do: their words, rails, marks and buttons, at each board's width and at 390 px (docs/scheduled-runs.md).
-// Seven homes, one per mockup state (s1-s7), are seeded through the real store functions; s1 is read at 960 px, s2-s7 at
-// 720 px, and every state again at 390 px (board 8 is s3 at 390), all in the light scheme. The page shots
-// (page-<state>-<width>.png) go to --out, else to SCHEDULES_LINE_SHOTS, else to a new temp folder (printed), and stay. With
-// --boards, compare-<state>.html puts each mockup board beside its page shot, and compare-<state>.png shows it.
-// Run: npm run verify:schedules-line [-- --root DIR] [--out DIR] [--boards DIR] [--report-only]
-//   --root DIR     the tree whose server and store are used and whose ui/public is served (default: this repo)
-//   --out DIR      where the page shots and compare pages go
-//   --boards DIR   the folder holding the mockup boards (board<N>-*.png)
-//   --report-only  print the failed checks but exit 0
+// Usage: npm run verify:schedules-line [-- --root DIR] [--out DIR] [--boards DIR] [--report-only]
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, writeFile, mkdir, readFile, readdir } from 'node:fs/promises';
 import { tmpdir, hostname } from 'node:os';
@@ -35,6 +25,7 @@ const homeOf = (id) => path.join(home, id);
 const DIR = path.join(home, 'code', 'worca');
 const { base, load, switchHome } = await startProofServer({ root: ROOT, home,
   env: { WORCA_HOME: homeOf('s1'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1' },
+  // Why: Only in seed: under the real HOME git may ask for a signing key and hang, or run personal hooks.
   async seed() {   // once HOME has moved: git then reads no setting of this machine
     await mkdir(DIR, { recursive: true });
     for (const a of [['init', '-q', '-b', 'main'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) execFileSync('git', a, { cwd: DIR });

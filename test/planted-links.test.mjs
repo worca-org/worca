@@ -173,7 +173,7 @@ test('a pipe in place of a file of git\'s, of an engine\'s config, of the projec
   mkfifo(join(config, '.cursor', 'cli.json'));
   const mcp = tmpDir('worca-pipe-mcp-');
   mkfifo(join(mcp, '.mcp.json'));
-  // What git fetched last, and a `git gc` at work, are read off the main thread: four stuck reads hold every file thread.
+  // Why: Four reads stuck on a pipe hold every file thread: no other file work goes on.
   const fetched = projectRepo();
   mkfifo(join(fetched, '.git', 'FETCH_HEAD'));
   mkfifo(join(fetched, '.git', 'gc.pid'));

@@ -118,6 +118,7 @@ export function readTeamSetupFile({ env = process.env, path = null } = {}) {
   const base = { found: true, path: at.path, source: at.source };
   let fd;
   // O_NONBLOCK is undefined on Windows (no FIFOs there): `?? 0` keeps a plain read-only open.
+  // Why: Without O_NONBLOCK a named pipe at this path blocks the open and hangs all of Worca.
   try { fd = openSync(at.path, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0)); } catch (e) {
     if (e?.code === 'ENOENT') return { found: false, path: at.path, source: at.source };
     if (e?.code === 'EISDIR') return { ...base, ok: false, field: null, error: 'The team setup path is not a file.' };

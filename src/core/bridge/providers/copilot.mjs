@@ -25,6 +25,7 @@ export const GITHUB_SCOPES = 'read:user';
 export const GITHUB_BASE = 'https://github.com';
 export const GITHUB_API = 'https://api.github.com';
 export const COPILOT_API_VERSION = '2025-04-01';
+// Why: Copilot's gateway serves only known editors: with Worca's own name here it refuses every call.
 const EDITOR_VERSION = 'vscode/1.104.0';
 const PLUGIN_VERSION = 'copilot-chat/0.31.0';
 const USER_AGENT = 'GitHubCopilotChat/0.31.0';

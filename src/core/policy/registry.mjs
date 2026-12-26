@@ -473,9 +473,7 @@ function normalizeModels(raw, warnings) {
       if (bad) { warnings.push(`catalogs.models: ${m.id}: ${bad}; entry dropped`); continue; }
       entry.env = env;
     }
-    // A bridged model (model-bridge-design.md §6.3): a policy may ship the
-    // upstream shape but never a credential — the apiKey must be a ${VAR} ref
-    // and a copilot entry resolves against each developer's own sign-in.
+    // Why: The whole team can read the policy branch, so the key may only be a ${VAR} name here, never the key itself.
     if (m.upstream != null) {
       let upstream;
       try {

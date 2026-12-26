@@ -39,6 +39,8 @@ const deepFreeze = (o) => {
 
 // Credential-material file patterns every non-permissive level protects: the one secret-path list
 // (secret-paths.mjs: .env*, *.pem, *.key, .npmrc, .netrc, id_*) plus this module's own additions.
+// Why: A protected path with a slash must start at the root, the home or with two stars: else it holds
+// only in the run's folder. A Bash rule needs its `:*` twin to catch arguments.
 const NORMAL_PROTECTED = [
   ...DEFAULT_SECRET_PATHS,
   '*.p12', '*.pfx',        // bundled cert+key stores
@@ -134,6 +136,7 @@ export const GUARDRAIL_PRESETS = deepFreeze({
       ...SECRET_FILES_PROTECTED,
       '*.tfstate*',                  // terraform state embeds raw secrets
       '*.keystore', '*.jks',
+      // Why: A path with a slash but no any-depth, root or home prefix guards only the run's own folder.
       '**/secrets/**',               // slash-containing ⇒ needs **/ (anchoring)
       '**/.git/config',              // can embed https://user:token@ remotes
       '~/.git-credentials',          // git credential-store: plaintext https://user:token@ lines

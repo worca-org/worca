@@ -219,6 +219,7 @@ export function createPinpoint({ doc = document, win = doc.defaultView, fetch: f
     X.over = narrow ? btns.slice(4) : [];
     const btn = ([k, label, kbd, lab]) => `<button type="button" class="pp-b${lab ? ' pp-lab' : ''}" data-k="${k}" aria-label="${esc(label)}" aria-keyshortcuts="${kbd}" title="${esc(label)} (${kbd})">${icon(k)}${lab ? `<span>${esc(label)}</span>` : ''}</button>`;
     const bar = el(`<div class="pp-bar" role="toolbar" aria-label="Selection actions">${X.items.map((s) => (s[0] === '|' ? '<i class="pp-sep" aria-hidden="true"></i>' : btn(s))).join('')}${X.over.length ? `<i class="pp-sep" aria-hidden="true"></i><button type="button" class="pp-b" data-k="more" aria-label="More" aria-haspopup="menu" aria-expanded="false" title="More">${icon('more')}</button>` : ''}<i class="pp-arr" aria-hidden="true"></i></div>`);
+    // Why: A press on the bar can clear the selection, and the bar then closes before its click arrives.
     bar.addEventListener('pointerdown', (e) => e.preventDefault());   // keep the selection
     bar.addEventListener('click', (e) => { if (!honoured(e)) return; const b = e.target.closest('[data-k]'); if (b) act(b.dataset.k, b); });
     layerOf(sel).appendChild(bar);
@@ -592,7 +593,7 @@ export function createPinpoint({ doc = document, win = doc.defaultView, fetch: f
   doc.addEventListener('keyup', onKeyUp);
   doc.addEventListener('selectionchange', onSelChange);
   doc.addEventListener('pointerdown', onPointerDown, true);
-  // On the window, capturing: ahead of the artifact viewer's own Escape / Tab handling (registered later, on open).
+  // Why: If the artifact viewer saw Escape first, it would close itself, not the open popover.
   win.addEventListener('keydown', onKeyDown, true);
   doc.addEventListener('scroll', onScroll, { capture: true, passive: true });
   win.addEventListener('resize', onScroll);

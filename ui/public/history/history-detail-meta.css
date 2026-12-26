@@ -93,7 +93,7 @@
    above beats the UA's `[hidden]{display:none}`, and this button ships hidden. */
 .hd-report[hidden]{display:none;}
 
-/* The bar (sticky, z-index 5, BEFORE the tabs in the DOM) while its Resume split menu is open. */
+/* Why: At equal layers the tabs, later in the document, paint over the open menu and take its clicks. */
 .rd-bar:has(.btn-split-menu:not([hidden])),.hd-bar:has(.btn-split-menu:not([hidden])){z-index:7;}
 /* The header (the full page's bar controls end its title row) while a menu of theirs is open: over the pinned tabs. */
 :is(.rd-header,.hd-header):has(.btn-split-menu:not([hidden]),.menu:not([hidden])){position:relative;z-index:6;}
@@ -107,8 +107,7 @@
 .cost-bd-btn{all:unset;cursor:pointer;font:inherit;border-bottom:1px dotted var(--ink-3);}
 .cost-bd-btn:focus-visible{outline:2px solid var(--ink);outline-offset:2px;border-radius:var(--r-sm);}
 .rd-header:has(> .cost-pop:not([hidden])),.hd-header:has(> .cost-pop:not([hidden])){position:relative;z-index:6;}
-/* The page's sticky top bar (z-index 5) stays above that lifted card: scrolling closes nothing, and an
-   open panel must never cover Back, Pause or Stop. */
+/* Why: The bar must stay over the lifted header, or its open panel covers Back, Pause and Stop. */
 .rd:has(> .rd-details > .rd-header > .cost-pop:not([hidden])) > .rd-bar,.hd:has(> .hd-details > .hd-header > .cost-pop:not([hidden])) > .hd-bar{z-index:7;}
 .cost-pop{position:absolute;z-index:1;box-sizing:border-box;min-width:220px;max-width:calc(100% - 16px);padding:10px 12px;
   background:var(--menu);color:var(--ink);border:1px solid var(--line-2);border-radius:var(--r-card);

@@ -34,6 +34,7 @@ test('M6: the parameter and .NET BaseAddress scans stay linear on 1 MiB adversar
   const member = { key: 'm', name: 'm', dir: '/none', projectDir: '/none' };
   for (const [i, [rel, text]] of INPUTS.entries()) {
     const ctx = { member, members: [member], files: [rel], state: {} };
+    // Why: CPU time, not wall time: on a loaded machine wall time fails this test for nothing.
     const c0 = process.cpuUsage();
     assert.doesNotThrow(() => { detector.detect({ rel, text }, ctx); detector.finish(ctx); }, `INPUTS[${i}] ${rel}`);
     const { user, system } = process.cpuUsage(c0);

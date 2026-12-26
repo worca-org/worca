@@ -19,6 +19,7 @@ export function createGuardrailPicker({ host: el, deps, form }) {
       if (!res.ok || !Array.isArray(data.guardrails)) return null;
       if (typeof data.default === 'string' && data.default) state.guardrailsDefault = data.default;
       return data.guardrails;
+    // Why: An empty list here would fall back to Permissive: a failed read must stay null.
     } catch { return null; }
   }
 
@@ -43,6 +44,7 @@ export function createGuardrailPicker({ host: el, deps, form }) {
     if (!sel) return;
     const stale = bumpGen(sel);
     const sets = await listGuardrailsApi();
+    // Why: An older read that lands last would put back the set picked before: the run gets the wrong policy.
     if (stale()) return;                     // a newer rebuild of this picker was issued meanwhile
     if (sets === null) {
       // List fetch failed: keep whatever the dropdown already shows (do NOT
@@ -62,7 +64,7 @@ export function createGuardrailPicker({ host: el, deps, form }) {
     // and SAY so via the form's message line: a vanished selection must never
     // silently revert while the user believes it is still selected.
     if (activeSetup() && !list.some((g) => g.id === want)) {
-      // Preset mode (#712): no silent fallback to Permissive — the gone set stays selected, and the broken card names it.
+      // Why: A preset's missing set stays picked: a fallback would start the run under another policy.
       state.guardrailsId = want;
       const o = option(want, '');
       o.textContent = `(missing) ${want}`;
@@ -77,6 +79,7 @@ export function createGuardrailPicker({ host: el, deps, form }) {
     }
     sel.value = state.guardrailsId;
     updateGuardrailsHint();
+    // Why: At the Simple level this note is the only sign that another guardrail set applies to the run.
     form.paintHiddenSettings();   // a restored set that is not the default is named even where the mode hides the picker
   }
 
@@ -85,6 +88,7 @@ export function createGuardrailPicker({ host: el, deps, form }) {
     if (el.guardrailsSelect) {
       el.guardrailsSelect.addEventListener('change', () => {
         state.guardrailsId = el.guardrailsSelect.value || 'permissive';
+        // Why: Without this the team's default set replaces the install default a person picked on purpose.
         state.guardrailsTouched = true;         // a team default never overrides a deliberate pick
         form.showEngineRefusal(null); // the refusal and any consent were for the OLD guardrail set
         updateGuardrailsHint();

@@ -32,9 +32,7 @@ const TELEGRAM_API = 'https://api.telegram.org';
 const LONG_POLL_TIMEOUT_SEC = 25; // < the host's 30s ping interval
 const MAX_MESSAGE_CHARS = 4096;
 const STALE_AFTER_MS = (LONG_POLL_TIMEOUT_SEC * 2 + 20) * 1000;
-// Telegram: "if there are no new updates for at least a week, the identifier of
-// the next update will be chosen randomly" — a stored offset above it would
-// confirm (discard) every new update unseen.
+// Why: After a week without updates Telegram picks new ids at random: an old cursor would discard them.
 const CURSOR_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
 // Sent on every poll: Telegram otherwise reuses whatever the LAST client set. Never message_reaction (it needs an
 // admin bot, and worca never reads people's reactions) and never edited_* (replayed edits are a command foot-gun).
@@ -43,8 +41,7 @@ const ALLOWED_UPDATES = encodeURIComponent(JSON.stringify(['message', 'channel_p
 /** Mark a send error Telegram refused for good, so the host does not retry the same call. */
 const refusal = (err) => Object.assign(err, { permanent: true });
 
-/** Telegram's stand-in senders for anonymous group admins (GroupAnonymousBot) and channel posts (Channel_Bot): flagged
- *  is_bot, but a person acts through them, so their commands keep working. Fixed ids, not in the Bot API docs. */
+// Why: Telegram flags these senders as bots, but anonymous admins and channel posts come through them.
 const STAND_IN_SENDERS = new Set([1087968824, 136817688]);
 
 /** worca's receipt marks (src/core/chat/receipts.mjs MARK, variation selectors dropped) → reactions Telegram accepts.
@@ -57,6 +54,7 @@ const REACT_MAX_WAIT_MS = 5 * 1000;
 /** The most a conversation start waits out 429s in all (topic, header post, pointer). channel-host's sendMessage RPC
  *  gives up after 15 s and binds nothing, so a start that succeeded later would leave its topic bound with no
  *  conversation: past this budget the start fails instead, inside openSurface's rollback. */
+// Why: After 15 s the host gives up and binds nothing: a later success leaves a dead topic.
 const START_WAIT_BUDGET_MS = 10 * 1000;
 const QUOTE_TEXT_MAX = 4000;
 const QUOTE_AUTHOR_MAX = 100;
@@ -67,6 +65,7 @@ const TG_DOWNLOAD_MAX = 20 * 1024 * 1024;     // getFile serves files up to 20 M
 const FILE_PATH_RE = /^[A-Za-z0-9_./-]{1,256}$/;
 const TYPING_REFRESH_MS = 4 * 1000;           // Telegram shows a chat action for ~5 s
 const TYPING_MAX_MS = 30 * 60 * 1000;
+// Why: Every 429 wait of an edit must share this budget: past the host's 15 s the reply is posted twice.
 const EDIT_WAIT_BUDGET_MS = 10 * 1000;        // every 429 wait of one status edit: under the host's 15 s send RPC
 
 /** A press is answered (the client's spinner stops) when the host replies (its text becomes the toast), or without text
@@ -75,8 +74,7 @@ export const CALLBACK_ACK_MS = 2000;
 const TOAST_MAX = 200;                       // answerCallbackQuery text: 0-200 characters
 /** Select options per keyboard page; a longer select gets ◀ Back / More ▶. */
 export const SELECT_PAGE = 8;
-/** callback_data holds 1-64 bytes: `s:<ref>:<index>` fits refs up to 56 characters (host refs are 24); a longer ref
- *  rides as a stored `~<20>` alias. */
+// Why: Telegram refuses a button whose callback_data is over 64 bytes.
 const INLINE_REF_MAX = 56;
 const PROMPT_TTL_MS = 24 * 60 * 60 * 1000;   // a typed-answer prompt lives as long as a card control
 const STALE_TEXT = 'This control is no longer valid. Use the newest message.';
@@ -183,7 +181,7 @@ export function renderKeyboard(controls, { pages = {}, alias = (r) => r } = {}) 
   return rows;
 }
 
-/** The keyboard minus its URL buttons (Telegram refuses a button whose address it will not open, e.g. localhost). */
+// Why: Telegram refuses a whole keyboard for one address it will not open, such as localhost.
 function withoutUrlButtons(rows) {
   return rows.map((r) => r.filter((b) => !b.url)).filter((r) => r.length);
 }
@@ -539,6 +537,7 @@ export function createTelegramWorker(ctx, {
       }
       const surface = topicSurface(s.chat, topic);
       const wasBound = topics.has(surface);
+      // Why: Bind before the first post: an answer can come at once and would miss the conversation.
       topics.set(surface, 1);
       mark('topics');
       await flushState();   // before the first post: the owner can reply the moment it appears
@@ -672,7 +671,7 @@ export function createTelegramWorker(ctx, {
       ...(replyTo ? { replyTo } : {}),
     };
     const group = typeof m.media_group_id === 'string' && attachments.length ? `${chat}:${m.media_group_id}` : null;
-    // An album the chat sent before this message goes out first, so the host sees the chat's messages in order.
+    // Why: A waiting album must go out before this message, or the host sees them in the wrong order.
     for (const [key, a] of [...albums]) if (a.chat === chat && key !== group) flushAlbum(key);
     if (!group) { ctx.emitMessage(out); return; }
     holdAlbum(group, chat, out, raw.trim() !== '');
@@ -828,11 +827,7 @@ export function createTelegramWorker(ctx, {
           return; // a restart cannot fix a bad token; wait for config reload
         }
         if (res.status === 409) {
-          // A webhook is set on this bot, or another getUpdates client (a second
-          // worca, `worca plugin channel`, an old adapter) holds the long poll.
-          // Outbound still works, so this is the "notifications fine, replies
-          // lost" shape — say why. Never deleteWebhook here: it is the bot's
-          // remote config and may belong to another deployment.
+          // Why: Never call deleteWebhook here: the webhook can belong to another installation that uses this bot.
           const data = await res.json().catch(() => ({}));
           setStatus('disconnected', `HTTP 409 — another client or a webhook is using this bot token; replies will not arrive until it stops${data.description ? ` (${data.description})` : ''}`);
           if (running) await _sleep(5000);
@@ -895,6 +890,7 @@ export function createTelegramWorker(ctx, {
       clearInterval(staleTimer);
       for (const p of pending.values()) if (p.timer) clearTimer(p.timer);
       for (const s of [...typingFor.keys()]) stopTyping(s);
+      // Why: Flush, do not only clear the timers: the cursor is saved, so Telegram never sends these again.
       for (const key of [...albums.keys()]) flushAlbum(key);   // a waiting album still reaches the host
     },
 
@@ -966,8 +962,7 @@ export function createTelegramWorker(ctx, {
       return { ok: true };
     },
 
-    /** The bytes of one photo or document this worker announced: getFile, then the file URL. That URL holds the bot
-     *  token, so it is built here, fetched with no redirects, and never put into an error or a log. */
+    // Why: The file URL holds the bot token: never put it, or a fetch error with it, in a message or log.
     async fetchFile(ref, { maxBytes, signal } = {}) {
       const e = fileRefs.get(ref);
       if (!e) throw refusal(sendError('plugin', 'file reference expired: send the file again'));

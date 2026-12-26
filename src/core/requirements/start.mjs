@@ -257,6 +257,7 @@ export function createRunEventHook({ notify }) {
  *  (#history/<projectKey | workspaces/<key>>/<pipelineId>). `settled`: the statuses that no longer wait on anyone. */
 export function createRunSummary({ liveRunEntry, readPipelineStateById, settled }) {
   return ({ runId, pipelineId }) => {
+    // Why: A resumed run can leave its stopped entry behind, so the pipeline id must be looked up first.
     const live = (pipelineId && liveRunEntry(pipelineId)) || liveRunEntry(runId);
     const id = pipelineId || (live && live.pipelineId) || null;
     let state = null;

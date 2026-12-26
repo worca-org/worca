@@ -1,10 +1,5 @@
 #!/usr/bin/env node
-// tools/verify-scripts-cdp.mjs — proves in Chrome, in both themes, that a node script can be made, run and tested from
-// the Scripts page and its test bench, with a real child process behind the bench.
-// It covers the rail entry and the list, the no-prose rule, creating a node script from the page, running it in the bench
-// (a streamed line, the output tab, the rendered markdown), saving a case, Run all against a real expectation, and the
-// `[hidden]` rule.
-// Run: npm run verify:scripts [-- --report-only]
+// Usage: npm run verify:scripts [-- --report-only]
 import { execFileSync } from 'node:child_process';
 import { writeFile, readFile, readdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -19,6 +14,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // streams over it (checks 4-7). Nothing here spawns claude; the bench ignores the mock mode.
 const proj = await proof.tempDir('worca-scripts-proj-');
 const { base, load } = await startProofServer({ home: await proof.tempDir('worca-scripts-home-'),
+  // Why: Only in seed: under the real HOME git may ask for a signing key and hang, or run personal hooks.
   async seed() {   // once HOME has moved: git then reads no setting of this machine
     for (const a of [['init', '-q'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) {
       execFileSync('git', a, { cwd: proj });
@@ -71,7 +67,7 @@ async function ev(expr) {
   if (r.exceptionDetails) throw new Error(`EVAL: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}\n${expr}`);
   return r.result.value;
 }
-// Headless Chrome does not tick rAF on its own: arm a marker and force frames.
+// Why: Headless Chrome may draw no frame by itself, so a plain wait for one can time out.
 const kick = () => cdp('Page.captureScreenshot', { format: 'jpeg', quality: 1, clip: { x: 0, y: 0, width: 16, height: 16, scale: 1 } }, 20000).catch(() => null);
 async function settle(tag = '') {
   await ev('window.__rafHit=0;requestAnimationFrame(()=>{window.__rafHit=1;});0');
@@ -100,7 +96,7 @@ const setField = (name, value, evName = 'input') => ev(
   `(()=>{const n=document.querySelector('${VIEW} [data-field="${name}"]');if(!n)throw new Error('no field ${name}');`
   + `n.value=${JSON.stringify(value)};n.dispatchEvent(new Event(${JSON.stringify(evName)},{bubbles:true}));return 1;})()`);
 const clickIn = (sel) => ev(`(()=>{const n=document.querySelector('${VIEW} ${sel}');if(!n)throw new Error('no ${sel}');n.click();return 1;})()`);
-// A select fades its background in .15s: the colours are read once every transition has ended.
+// Why: A select fades its colour: read too soon, it can still show the old theme.
 const setTheme = async (attr) => {
   await ev(`document.documentElement.dataset.theme=${JSON.stringify(attr)};0`);
   await settle(`theme ${attr}`);

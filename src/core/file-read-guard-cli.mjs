@@ -1,9 +1,4 @@
-// src/core/file-read-guard-cli.mjs
-// The file-read guard's hook entry (file-read-guard.mjs; plans/requirements-a8-design.md D3, D15), run by Claude Code as
-// `node file-read-guard-cli.mjs <allowed file> [<decision log>]` with the PreToolUse payload on stdin. Only exit 2 blocks
-// a tool call, so the exit code is 2 from the first statement and only an explicit allow sets 0: an exception, a missing
-// argument, a payload it cannot read or a log it cannot write all leave 2. No is-main check: this file is only ever run,
-// never imported, so a symlinked or preserved path cannot turn the hook into a no-op.
+// Why: Claude Code runs the tool on any exit code but 2, and when this hook times out: every way out must refuse.
 import { appendFileSync } from 'node:fs';
 import { evaluateFileRead, decisionEntry } from './file-read-guard.mjs';
 
@@ -16,6 +11,7 @@ const refuse = (reason) => {
 // An uncaught error would exit 1, which Claude Code treats as "no decision" and runs the tool: refuse instead.
 process.on('uncaughtException', () => { refuse(UNREADABLE); process.exit(2); });
 // A payload that never ends must not outlive Claude Code's own hook timeout (also "no decision").
+// Why: Claude Code runs the tool when a hook times out, so this refuses long before that.
 setTimeout(() => { refuse(UNREADABLE); process.exit(2); }, 20_000).unref();
 
 const [allowed, log] = process.argv.slice(2);

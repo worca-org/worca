@@ -116,7 +116,7 @@ test('GET /api/projects/:key/readiness returns {readiness: null} when the folder
 });
 
 test('GET /api/projects carries a cache-only readiness summary, null until a report is cached', async () => {
-  // Added with the kill switch off, so the on-add background evaluation leaves the cache cold.
+  // Why: Adding a project starts a readiness check in the background, which can fill the cache first.
   process.env.WORCA_READINESS = '0';
   let p;
   try { p = await addProject(freshRepo()); } finally { delete process.env.WORCA_READINESS; }

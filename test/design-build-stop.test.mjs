@@ -208,6 +208,7 @@ test('M6: an end state the store cannot write still closes the row, in the drive
     const now = () => { if (broken) throw new Error('clock gone'); return Date.now(); };
     const a = hung('MOCK_SECTIONS=1', { now, snapshotVersion: async () => { broken = true; } });
     assert.deepEqual(await within(a.build.run()), { status: 'error', reason: 'engine-error' });
+    // Why: Not redundant: a pending frame timer that reads the broken clock throws, and this test flakes.
     broken = false; // the frame throttle's timers read the clock later
     assert.deepEqual([getBuild(a.build.id).status, getBuild(a.build.id).reason], ['error', 'engine-error'], 'the row is closed too');
     // A Stop of a settled paused build: its close throws, never out of stop(), and the row is closed anyway.

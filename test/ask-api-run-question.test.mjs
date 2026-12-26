@@ -43,9 +43,7 @@ const idle = async () => {
 };
 
 after(async () => {
-  // A card's question wakes its chat (run-events.mjs): a mock turn no test here waits for. With no live run every wake
-  // that has not started is refused (its question is not open); the turns that did start must end BEFORE WORCA_MOCK
-  // goes: a turn reads it when it is built, a few awaits after it starts, and without it spawns the real claude.
+  // Why: Clear the runs, then wait: a turn built after WORCA_MOCK is gone starts the real claude.
   mod._testing.ctx.runs.clear();
   await idle();
   for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }

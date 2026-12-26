@@ -170,7 +170,7 @@ async function writeLoginVaulted(fields, { home, platform, exec, env, now, upstr
     hash = r.values[0];
     recheck = r.recheck;
   }
-  // From here to the write: one sync section.
+  // Why: No await before the write: a vault made in between would leave this hash in the file as plain text.
   recheck();
   const previous = vault ? storedRef(home) : null;
   const record = newRecord(fields, hash, { now, upstream, newId });
@@ -217,8 +217,7 @@ function readLoginRecord({ home = defaultHome(), platform = process.platform, ui
   const notPlain = { error: `${PROXY_LOGIN_FILE} is not a plain file; run worca proxy login again` };
   const cannot = (err) => (err && err.code === 'ENOENT' ? null
     : { error: `${PROXY_LOGIN_FILE} cannot be read (${err && err.code ? err.code : 'error'})` });
-  // D4: open once, check and read through the SAME fd, so nothing can be swapped in between.
-  // O_NOFOLLOW refuses a link at the file's own name (ELOOP); win32 has none, so lstat stands in there.
+  // Why: Check and read through one handle: a file swapped in after a check by path would pass as the login.
   if (platform === 'win32') {
     try { if (lstatSync(file).isSymbolicLink()) return notPlain; } catch (err) { return cannot(err); }
   }
@@ -250,10 +249,7 @@ function readLoginRecord({ home = defaultHome(), platform = process.platform, ui
   return { record: r };
 }
 
-/**
- * The vault reference the login file holds, or null: the release decision only, so a file that fails the owner-only
- * check still names its entry (it is never used as a credential here). A link or anything but a plain file is none.
- */
+// Why: A file that others can read still names its vault entry: skipped, a logout would leave the secret in the vault.
 export function storedRef(home = defaultHome()) {
   const file = proxyLoginFile(home);
   try {
@@ -320,6 +316,7 @@ export function clearProxyLoginPlain({ home = defaultHome() } = {}) {
   return true;
 }
 
+// Why: Thrown when the file changed before the rename: without that check a login saved meanwhile is lost.
 const STALE = Symbol('stale login');
 
 /**
@@ -355,8 +352,8 @@ export function proxyLoginLiteral({ home = defaultHome(), platform = process.pla
   const raw = readLoginRecord({ home, platform, uid });
   if (!raw) return null;
   if (raw.error) return { insecure: true };
-  // A login bound to an upstream was saved by the egress sidecar (saveProxyLoginHash and the sidecar's own api): it
-  // belongs to the sidecar, and the vault never takes it.
+  // Why: A login with an upstream belongs to the egress sidecar, which
+  // cannot read the vault: moved there it is lost to it.
   if (keptUpstream(raw.record).upstream) return null;
   const hash = raw.record.ntHash;
   return hash && !isVaultRef(hash) ? { id: String(raw.record.id || ''), value: hash } : null;
@@ -422,14 +419,12 @@ export function loginView(r) {
     savedAt: r.savedAt, rejected: r.rejected || null };
 }
 
-/** Call `onChange()` when the login file changes (polled; never keeps the process alive). Returns stop(). */
+// Why: The vault state is part of the key: a login read while the vault was locked is read again once it opens.
 export function watchProxyLogin(onChange, { home = defaultHome(), intervalMs = 1000 } = {}) {
   const file = proxyLoginFile(home);
   if (!file) return () => {};
-  // Our own poll with the baseline taken here, not fs.watchFile: its baseline is its first stat,
-  // done later on the thread pool, so a save landing before that stat ran was never reported.
-  // The vault reader's `loaded` joins the key (D14): a vaulted login read as locked before the vault key arrived is
-  // read again once it does, with no file change.
+  // Why: fs.watchFile takes its first look late and misses a save made before it. The vault
+  // state counts too: a login read while it was locked must be read again.
   const sig = () => {
     const vault = settingsVaultState().loaded ? 'v' : '-';
     try { const st = statSync(file); return `${st.ino}|${st.mtimeMs}|${st.ctimeMs}|${st.size}|${vault}`; } catch (err) { return `${err && err.code ? err.code : 'error'}|${vault}`; }
@@ -439,6 +434,7 @@ export function watchProxyLogin(onChange, { home = defaultHome(), intervalMs = 1
     const cur = sig();
     if (cur === last) return;
     last = cur;
+    // Why: A throw in this timer has nobody to catch it and would end the server.
     try { onChange(); } catch { /* ignore */ }
   }, intervalMs);
   timer.unref();

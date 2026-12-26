@@ -110,7 +110,7 @@ test('main() runs when tools/test.mjs is reached through a symlink (else npm tes
   try {
     const link = join(dir, 'tools');
     symlinkSync(TOOLS, link, 'junction'); // a junction needs no admin rights on Windows; the type is ignored elsewhere
-    // A bad shard exits 2 before main() touches .worca-cc-test or runs anything.
+    // Why: A valid shard would wipe .worca-cc-test under the suite that is running this test.
     const r = spawnSync(process.execPath, [join(link, 'test.mjs'), '--shard', '0/1'], { encoding: 'utf8' });
     assert.equal(r.status, 2, r.stdout + r.stderr);
     assert.match(r.stderr, /bad shard "0\/1"/);

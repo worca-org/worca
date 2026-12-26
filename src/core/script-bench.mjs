@@ -472,7 +472,7 @@ class Bench extends EventEmitter {
     return { meta, ports, ctx, dirs, draftPath, draft: plan.draft, expect: kase ? kase.expect : null };
   }
 
-  /** `.bench-<id8>-<basename>` beside the real file, so relative imports still resolve. */
+  // Why: The draft must lie in the scripts folder: anywhere else its relative imports do not resolve.
   async _writeDraft(plan, meta) {
     if (!plan.draft) return null;
     const source = typeof plan.draftReq.source === 'string' ? plan.draftReq.source : '';

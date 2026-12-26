@@ -395,6 +395,7 @@ export async function openTraceFile(runDir, sid) {
     if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR' || err.code === 'ELOOP')) return null;   // none (yet), or not a folder
     throw err;
   }
+  // Why: An agent can swap the file after the lstat: for a link to a secret, or a pipe that blocks the open.
   let fh;
   try { fh = await open(file, fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0)); } catch (err) {
     if (err && (err.code === 'ELOOP' || err.code === 'EMLINK' || err.code === 'ENOENT')) return null;   // swapped for a link, or gone

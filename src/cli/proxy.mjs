@@ -110,7 +110,7 @@ export async function cmdProxy(argv, {
           return 0;
         }
         return await viaSidecar(() => callSidecar(sidecarApiConfig(env), 'POST', '/v1/login', { ...got.account, password: got.password }), (b) => {
-          // A login an older Worca saved in the box moves out with this one: the sidecar holds it now.
+          // Why: An older Worca saved this login in the box: left there, an agent can still read its hash.
           const moved = clearProxyLoginPlain(at);
           out(`Saved the login for ${b.login ? b.login.label : 'that account'} in the egress sidecar (domain, user and NT hash; never in Worca's box)${moved ? '; the old login in the box was deleted' : ''}. Check it with: worca proxy test`);
           return 0;

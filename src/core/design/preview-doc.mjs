@@ -39,14 +39,7 @@ export function previewBase({ host, forwardedProto, protocol, token }) {
 /** One directive: its name and the sources that are present, so a missing `{B}` leaves no gap. */
 const directive = (name, ...sources) => [name, ...sources.filter(Boolean)].join(' ');
 
-/**
- * C-7's CSP, byte for byte. The build doc admits only the nonced bridge; the run doc admits inline scripts and
- * scripts under `{B}`, and must carry no nonce, which would disable `'unsafe-inline'`. With `base: null` (IPv6) every
- * `{B}` source is left out and the run doc's `connect-src` is `'none'`. No other directive is added.
- * @param {{ mode: 'build' | 'run', base: string | null, nonce: string }} opts `nonce` is the gate's base64url nonce;
- *   any mode other than `run` gets the build policy.
- * @returns {string}
- */
+// Why: A nonce in the run policy would switch 'unsafe-inline' off.
 export function previewCsp({ mode, base, nonce }) {
   const run = mode === 'run';
   const b = base || '';
@@ -94,13 +87,7 @@ const NONCE_RE = /^[A-Za-z0-9+/_-]+={0,2}$/;
 let bridgeText = null;
 let morphdomText = null;
 const bridgeScript = () => (bridgeText ??= safeInlineScript(readFileSync(BRIDGE_URL, 'utf8')));
-/**
- * The `document` morphdom is given (`morphdomScript`): the members it reads off `document` (`createElement`,
- * `createElementNS` and `createRange` when it loads and when it makes a node, the `body` getter when it parses a string),
- * taken from the real document's prototype chain and called on it. Document's named properties override its built-ins,
- * and shell markup before an explicit `<head>` is in the doc before the bridge script runs: `<img name="createElement">`
- * there would make morphdom's first read throw, which stops the whole script, on every reload.
- */
+// Why: A named element in the shell overrides document's own members: morphdom would throw at load.
 const MORPHDOM_DOCUMENT = `(function (doc) {
   function real(name) {
     for (var p = Object.getPrototypeOf(doc); p; p = Object.getPrototypeOf(p)) {
@@ -119,24 +106,11 @@ const MORPHDOM_DOCUMENT = `(function (doc) {
     get body() { return body.call(doc); },
   };
 })(document)`;
-/**
- * morphdom's UMD inside a function whose `module`, `exports`, `define` and `document` are its own parameters, called with
- * the window as `this`: the first three undefined, `document` the real document's own members (`MORPHDOM_DOCUMENT`).
- * Unwrapped, the UMD reads those names as globals, which window named properties supply: a shell
- * `<html id="exports"><head id="module">` (parsed before the bridge) steers it into its CommonJS branch, and
- * `window.morphdom` is never set.
- */
+// Why: A named element in the shell becomes a window global and would steer this UMD wrapper.
 const morphdomScript = () => (morphdomText ??= safeInlineScript(
   `(function (module, exports, define, document) {\n${readFileSync(createRequire(import.meta.url).resolve(MORPHDOM_ID), 'utf8')}\n}).call(window, undefined, undefined, undefined, ${MORPHDOM_DOCUMENT});`));
 
-/**
- * Makes script text safe inside one `<script>` element: every `</script` (any case, kept) becomes `<\/script`, so it
- * cannot close its own element, and every `<!--` becomes `<\!--`, so it cannot start the tokenizer's escaped state.
- * Both mean the same in JS strings, template literals, comments and regexes without the `u` or `v` flag (where `\!`
- * is a syntax error).
- * @param {string} js
- * @returns {string}
- */
+// Why: A comment opener in a script starts an escaped state that can swallow its end tag.
 export function safeInlineScript(js) {
   return String(js ?? '').replace(/<\/(script)/gi, (_, name) => `<\\/${name}`).replace(/<!--/g, () => '<\\!--');
 }
@@ -156,24 +130,15 @@ export function bridgeScriptTag({ mode, nonce } = {}) {
   return `<script ${BRIDGE_MARKER} nonce="${nonce}">${morphdomScript()}\n${bridgeScript()}</script>`;
 }
 
-/**
- * Elements the build doc drops whole, through their close tag: they run code or load another document (L3.5), and
- * `noscript`, which the frame never shows (`allow-scripts` turns scripting on) and which a browser reads as raw text
- * where htmlparser2 reads markup.
- */
+// Why: A browser with scripting on reads noscript as raw text where htmlparser2 reads markup.
 const DROP_WHOLE = new Set(['script', 'iframe', 'frame', 'frameset', 'object', 'embed', 'applet', 'noscript']);
-/** SVG animations, dropped whole when they animate a link's `href`: the browser follows the animated value. */
+// Why: A browser follows the animated href of an SVG link, and no CSP directive stops it.
 const ANIMATIONS = new Set(['set', 'animate']);
-/**
- * The most elements the build doc may hold open: a shell and a section each at P1's bound. htmlparser2 keeps its open
- * elements in an array that every tag shifts or searches, so each tag costs the depth; P1 bounds each piece, but a
- * raw-text element left open in one section can swallow the next one's `<!--`, and the joined doc then nests without
- * bound.
- */
+// Why: htmlparser2 walks its whole stack for each tag: unbounded nesting costs quadratic time.
 const BUILD_MAX_DEPTH = 2 * HTML_MAX_DEPTH;
 /** Attributes whose URL a `javascript:` or `vbscript:` value turns into code: the bridge's `URL_ATTRS` (Task 6). */
 const URL_ATTRS = new Set(['href', 'xlink:href', 'src', 'action', 'formaction', 'data']);
-/** The URL parser trims code points 0 to 32 and drops tabs and newlines inside a scheme: all go before the test. */
+// Why: The URL parser drops tabs and newlines inside a scheme, so they go before the test.
 const URL_JUNK_RE = /[\x00-\x20]/g;
 const SCRIPT_URL_RE = /^(?:javascript|vbscript):/i;
 /** One code unit `String.prototype.trim` strips: `\s` is the same set (WhiteSpace and LineTerminator). */
@@ -217,23 +182,10 @@ function namesHref(s, from, to, end = (at) => spaceBefore(s, at)) {
  * @param {string} value
  */
 const animatesHref = (key, value) => key === 'attributename' && (value.includes('&') || namesHref(value, 0, value.length));
-/**
- * A declarative shadow root the bridge's click guard cannot see into: the composed path at the window leaves out a
- * closed root. So `shadowroot` (the old name) goes, and `shadowrootmode` unless it is `open`. The length is compared
- * first, so a long value costs nothing.
- * @param {string} key the attribute name, lower-cased
- * @param {string} value
- */
+// Why: The bridge's click guard cannot see into a closed shadow root.
 const closedShadow = (key, value) => key === 'shadowroot' || (key === 'shadowrootmode' && (value.length !== 4 || asciiLower(value) !== 'open'));
 
-/**
- * An `on*` handler, a URL attribute holding a script URL, or `form`: the bridge's `strip` rule (Task 6). `form` joins a
- * control to a form anywhere in the doc, whose named controls then override what morphdom walks while the bridge merges
- * a section; without it a control joins only its ancestor form. On a `template`, also an attribute opening a closed
- * shadow root.
- * @param {[string, string]} attr
- * @param {string} tagName lower-case
- */
+// Why: A `form` attribute joins a control to any form, whose named controls then break the merge.
 function hostileAttr([name, value], tagName) {
   const key = asciiLower(name);
   return key.startsWith('on') || key === 'form' || (URL_ATTRS.has(key) && SCRIPT_URL_RE.test(value.replace(URL_JUNK_RE, '')))
@@ -373,22 +325,7 @@ function valueEnds(s) {
   };
 }
 
-/**
- * The flags of the attributes of a start tag whose name ends at `j`, read as the HTML tokenizer reads them from there:
- * a name runs to a space, `/`, `>` or `=` (its first character may be `=`); a value is quoted, or runs to a space or
- * `>`; a `/` between attributes is skipped; the tag ends at a `>` outside any value, or at the end of the text.
- * Linear over every opener of a text: `memo` maps each position where the walk looks for an attribute (before and
- * after the space and `/` it skips there) to the flags from there to its tag's end, and the walks of openers inside one
- * long tag meet there: every unquoted value an opener starts inside another ends where that one's does, before the
- * same run of space. `valueEnd` (from `valueEnds`) finds the end of an unquoted value, which openers inside it would
- * each walk to again, and `reads` (from `valueReads`) reads that value without walking it.
- * @param {string} s
- * @param {number} j
- * @param {Map<number, number>} memo
- * @param {(floor: number, j: number) => number} valueEnd
- * @param {ReturnType<typeof valueReads>} reads
- * @returns {number}
- */
+// Why: Openers nested in one long tag each walk it again: no read may grow with a value's length.
 function tagFlags(s, j, memo, valueEnd, reads) {
   const n = s.length;
   const floor = j;
@@ -492,6 +429,7 @@ function escapeHidden(html, keep) {
  * @throws {RangeError} when the doc nests elements more than `BUILD_MAX_DEPTH` deep (the gate answers 500)
  */
 export function stripBuildDoc(html, { nonce, dropLinks = false } = {}) {
+  // Why: No length cap: a doc with embedded pictures can be very long, and a cut would drop its tail.
   const text = String(html ?? '');
   const keepNonce = typeof nonce === 'string' && nonce !== '' ? nonce : null;
   /**
@@ -511,12 +449,13 @@ export function stripBuildDoc(html, { nonce, dropLinks = false } = {}) {
     onopentagname(name) {
       // A void or self-closed element is closed before the next open tag, so `stack` holds the open elements here.
       if (stack.length >= BUILD_MAX_DEPTH) throw new RangeError(`stripBuildDoc: the build doc nests elements more than ${BUILD_MAX_DEPTH} deep`);
+      // Why: After `</p >` parser.startIndex points at that `>`: a cut from there would eat it.
       const start = text.lastIndexOf('<', parser.endIndex - 1);
       tag = { start, nameEnd: parser.endIndex, attrsEnd: parser.endIndex, attrs: [] };
       stack.push({ name, parserStart: parser.startIndex, drop: DROP_WHOLE.has(name) ? start : -1, keep: -1 });
     },
     onattribute(name, value, quote) {
-      // No tag: a second `<form>`, which htmlparser2 skips as the HTML parser does (it makes no element).
+      // Why: htmlparser2 skips a form inside a form but still reports its attributes: there is no tag then.
       if (!tag) return;
       tag.attrs.push([name, value, quote]);
       tag.attrsEnd = parser.endIndex;

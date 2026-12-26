@@ -111,7 +111,7 @@ export async function waitRun(s, runId, project, { timeoutMs = 30 * 60_000, ever
       const key = projects.find((p) => realpathSync(p.path) === realpathSync(project))?.key;
       return { value, ref: { key, pid: pipelineId } };
     }
-    // pendingQuestion travels only in the WS hello frame (summarizeRuns): a fresh socket per poll
+    // Why: Only the hello frame carries the question: without a new socket per poll the run waits unanswered.
     const hello = await helloRun(s.base, runId);
     if (hello?.pipelineId) pipelineId = hello.pipelineId;
     const pq = hello?.pendingQuestion;
@@ -135,8 +135,7 @@ export async function runSide(s, { browser, project, model, shots }) {
     page.on('pageerror', (e) => errs.push(`pageerror: ${e.message}`));
     try { return { ...(await fn(page)), console: errs }; } catch (e) { return { ok: false, error: String(e.message).split('\n')[0], console: errs }; } finally { await ctx.close(); }
   };
-  // the page's own fetches (workflows, guardrails, extension install) land late under load: wait for the network to go
-  // quiet before reading the structure, and before a reload, which would otherwise abort a fetch and log its failure
+  // Why: A reload aborts the fetches still under way, and each logs a console error that fails the flow.
   const idle = (page) => page.waitForLoadState('networkidle', { timeout: 30_000 }).catch(() => {});
   // the structure once it holds still: two reads 1 s apart agree (late content such as Settings › Install or the
   // project rows' buttons arrives on either side at random under load), at most 20 s

@@ -18,8 +18,7 @@ export const MISE_SHA256 = Object.freeze({
 });
 export const MISE_ROOT = '/opt/mise';
 
-// This module's own rules (kept apart from env-spec.mjs on purpose: a later loosening there must not reach a
-// RUN line unseen). Each starts with a letter or digit, so no value reads as an option to apt-get or mise.
+// Why: A copy on purpose: a looser rule for the stored spec must not reach a RUN line that runs as root.
 const TOOL_NAME = /^[A-Za-z0-9][A-Za-z0-9._/:@+-]{0,127}$/;
 const TOOL_VERSION = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 const APT_NAME = /^[a-z0-9][a-z0-9+.-]{1,63}$/;
@@ -77,7 +76,7 @@ export function renderSpecLayers(spec, { pathTail = '$PATH' } = {}) {
       `ENV MISE_DATA_DIR=${MISE_ROOT} MISE_CONFIG_DIR=${MISE_ROOT}/config PATH=${MISE_ROOT}/shims:${pathTail}`,
       `RUN mise use --global ${tools.join(' ')} \\\n`
         + ' && mise reshim \\\n'
-        // A login shell resets PATH from /etc/profile: the profile script puts the shims back for it.
+        // Why: A login shell resets PATH from /etc/profile: without this file it does not find the tools.
         + ` && printf 'export MISE_DATA_DIR=${MISE_ROOT} MISE_CONFIG_DIR=${MISE_ROOT}/config PATH="${MISE_ROOT}/shims:$PATH"\\n' > /etc/profile.d/mise.sh \\\n`
         + ` && chmod -R a+rX ${MISE_ROOT}`,
     );

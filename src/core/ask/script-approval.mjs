@@ -49,8 +49,7 @@ export function savedRunNeedsCard(saved, params) {
     .some((p) => p && CONFIRM_PARAM_TYPES.includes(p.type) && given[p.id] !== undefined && given[p.id] !== null);
 }
 
-/** What a save replaces, as a digest: the stored program, its settings and its cases (script-deps read()), without
- *  the stamps of who saved it. null when nothing is stored under the key. */
+// Why: A part left out here lets an old save card overwrite what somebody changed in that part on the Scripts page.
 export function savedScriptDigest(saved) {
   if (!saved) return null;
   const { createdBy: _c, updatedBy: _u, ...meta } = obj(saved.meta) || {};

@@ -37,14 +37,10 @@ export { SYNC_EXECUTION_ID } from '../shared/graph/constants.mjs';   // 'x:sync:
 const LOCAL_TIMEOUT_MS = 30_000;
 const FF_TIMEOUT_MS = 120_000;
 const LOCAL_REF_RACE = /cannot lock ref|incorrect old value provided|unable to update local ref|Unable to create '[^']*\.lock'/;
+// Why: GIT_SSH_COMMAND in here would beat the person's own core.sshCommand, and their fetches would fail.
 const QUIET_ENV = Object.freeze({ LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '', GIT_PAGER: 'cat', GIT_OPTIONAL_LOCKS: '0' });
 
-/** The commands that may talk to the remote: runGit gives them their own process group, so ssh cannot prompt on this
- *  terminal and a timeout ends it with git. core.sshCommand and ssh-agent keep working (C6 still holds).
- *  `merge` is one too (v8): worca's own clones are blobless (clone-project.mjs `runClone`,
- *  --filter=blob:none), so a fast-forward that checks out new files lazily fetches their blobs.
- *  `merge-tree` likewise (#620): it reads the blobs of both sides, which a blobless clone fetches lazily.
- *  `cat-file` likewise (readBlob): a blob a blobless clone does not hold yet is fetched lazily. */
+// Why: Worca's own clones are blobless: merge, merge-tree and cat-file can start ssh to fetch blobs.
 const NETWORK_CMDS = new Set(['fetch', 'merge', 'merge-tree', 'cat-file']);
 /** Every git-sync call runs with git-guard.mjs's env (security G2): `reference-transaction` fires on
  *  fetch / update-ref / branch and `post-merge` on merge --ff-only, with the spawn env — worca's GitHub
@@ -65,7 +61,7 @@ async function defaultRun(args, { cwd, timeoutMs = LOCAL_TIMEOUT_MS, env = null,
   return { timedOut: false, ...await runGit(cwd, args, { timeout: timeoutMs, fullEnv, startSignal, kill: 'term', group: NETWORK_CMDS.has(args[0]) }) };
 }
 let _runner = defaultRun; const _run = (args, o) => (gitAvailable() ? _runner(args, o) : Promise.resolve({ ...gitMissingResult(), timedOut: false }));
-/** A write for a run: throws instead of starting it once `signal` is aborted. One that runs by then ends by itself. */
+// Why: A Stop may only keep a write from starting: a merge ended half-way leaves the files half updated.
 const runWrite = (args, signal, o) => _run(args, { ...o, startSignal: signal }).then((r) => { if (!r.ok) signal?.throwIfAborted(); return r; });
 const inflight = new Map();   // `${realpath}\0${remote}` -> Promise<fetch result>
 // Negative cache: a failed fetch does not refresh FETCH_HEAD, so without this every
@@ -459,6 +455,7 @@ export const fastForward = answering(async (dir, { base, remote = 'origin', sign
     const info = await remoteInfo(dir, remote);
     const cred = info.ok && (info.githubRepo || info.azure || info.bitbucket || info.bitbucketServer) ? await readCred(info) : null;
     if (await headRef(dir) !== `refs/heads/${base}`) return { ok: false, kind: 'in-use', paths: [], status: s };
+    // Why: Merge the measured commit: a fetch in another process can move the remote ref in between.
     r = await runWrite(['merge', '--ff-only', '--no-stat', '-q', s.remoteSha], signal, { cwd: dir, timeoutMs: FF_TIMEOUT_MS, env: cred ? cred.env : null });
   } else {
     // Belt and braces: update-ref on a CHECKED-OUT branch would move HEAD under that checkout's index and files (they would
@@ -513,10 +510,9 @@ export const fastForwardTo = answering(async (dir, { base, to, message = null } 
   let r;
   if (s.checkedOutHere) {
     if (s.dirty) return { ok: false, kind: 'dirty', error: `${base} is checked out in ${dir} with ${s.dirtyCount} uncommitted change(s)` };
-    // As in fastForward: merge acts on whatever HEAD is NOW — re-check right before it.
+    // Why: HEAD can change while git answers: the merge would then move the branch the person switched to.
     if (await headRef(dir) !== `refs/heads/${base}`) return { ok: false, kind: 'in-use', error: `${dir} switched branches meanwhile` };
-    // --no-autostash: with merge.autoStash set, an edit made since the dirty check would be stashed
-    // and re-applied, and a clash would leave conflict markers in the user's file.
+    // Why: With merge.autoStash set, git stashes a late edit and can leave conflict markers in the file.
     r = await _run(['merge', '--ff-only', '--no-overwrite-ignore', '--no-autostash', '--no-stat', '-q', to], { cwd: dir, timeoutMs: FF_TIMEOUT_MS });
   } else {
     // As in fastForward: update-ref on a checked-out branch would move HEAD under that checkout — re-read first.
@@ -879,6 +875,7 @@ export const writeCombinedBranch = answering(async (dir, { branch, combine, mess
   if (!isSafeBranchName(branch) || !combine || combine.status !== 'clean' || !SHA_RE.test(combine.tree || '')) {
     return { ok: false, kind: 'bad-request', error: 'a clean combine check and a branch name are required' };
   }
+  // Why: git drops a repeated parent, so a retry would not know its own commit again and would refuse.
   const parents = [...new Set(combine.heads)];          // commit-tree drops a repeated parent; compare the same list
   const tip = await shaOf(dir, `refs/heads/${branch}`);
   if (tip) {
@@ -894,7 +891,7 @@ export const writeCombinedBranch = answering(async (dir, { branch, combine, mess
     return { ok: false, kind: identity ? 'identity' : 'failed', error: scrubGitText(c.stderr) || 'git commit-tree failed' };
   }
   const sha = c.stdout.trim();
-  // An empty old value: the ref must not exist, so a branch made meanwhile is never moved.
+  // Why: Without the empty old value, a branch made meanwhile would be overwritten and its commits lost.
   const u = mustAnswer(await _run(['update-ref', '-m', `worca: ${message}`, `refs/heads/${branch}`, sha, ''], { cwd: dir }), dir);
   return u.ok ? { ok: true, sha, via: 'created' }
     : { ok: false, kind: 'exists', error: scrubGitText(u.stderr) || `${branch} was created meanwhile: try again` };

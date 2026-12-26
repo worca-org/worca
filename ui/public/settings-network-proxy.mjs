@@ -144,6 +144,7 @@ function build(doc, body) {
 function fill(f, st) {
   const s = (st && st.settings) || {};
   f.enabled.checked = s.enabled === true;
+  // Why: A hand-edited settings file can hold a bad address: a throw here leaves the rest of the form empty.
   if (s.upstream) { try { const u = new URL(s.upstream); f.host.value = u.hostname; f.port.value = u.port || '80'; } catch { /* left empty */ } }
   f.auth.value = s.auth || 'auto';
   f.noProxy.value = Array.isArray(s.noProxy) ? s.noProxy.join(', ') : (s.noProxy || '');

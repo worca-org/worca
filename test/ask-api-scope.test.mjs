@@ -445,6 +445,7 @@ test('the project or workspace page on screen: named apart from the scope, a top
   assert.deepEqual([gone.pageProject, gone.pageWorkspace], [undefined, undefined], 'a vanished row is an absent line');
   const none = await mod._testing.resolveAskContext(t.id, { view: 'project-detail', pinned: false, pageProjectKey: 'no-project-00000000' }, []);
   assert.equal(none.pageProject, undefined, 'No project is never a page on screen');
+  // Why: A turn that outlives after(), which drops WORCA_MOCK, starts the real claude.
   await idle();   // the mock turn (and its title job) ends before after() drops WORCA_MOCK: a later title spawn would be the real CLI
 });
 

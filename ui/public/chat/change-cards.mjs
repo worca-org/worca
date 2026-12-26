@@ -256,6 +256,7 @@ function buildWebCard(block, ctx) {
     body(el, kit) {
       kit.summary(host);
       kit.line('ask-mcard-note', card.reason);
+      // Why: A secret can sit at the end of a long URL: show it in full, never shortened, before the person allows it.
       kit.rows([{ label: 'URL', values: [kit.after(card.url || '')] }]);
       kit.outcome({ verb: 'allow', done() {} });   // the title says how it was allowed
     },
@@ -389,9 +390,7 @@ function rescanChoice({ make }, { id, card }) {
   return box;
 }
 
-// ---- actions and MCP servers (docs/actions.md, docs/mcp-servers.md "Chat") -----------------------------------------------
-// Every command the card would store is shown word for word. Applying stores it; a person's Start, or turning the server on
-// in a set, is what later runs it.
+// Why: The person approves commands that will run on this computer: show each one in full, never shortened.
 /** `beforeStays`: a card that is no longer proposed still shows the old command of a row that has no new one. */
 function commandRows(kit, changes, { labelOf, beforeStays }) {
   kit.rows(listOf(changes).map((c) => {

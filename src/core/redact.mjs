@@ -34,19 +34,11 @@ export function redactDeep(value, depth = 0) {
 /** A PEM armor line is the same in every key: as a form it would hide nothing and mangle every mention of one. */
 const PEM_ARMOR_RE = /^-----(BEGIN|END) [A-Z0-9 ]+-----$/;
 
-/** The forms a secret value reaches output in: as stored, trimmed, and each line trimmed — tool results, stderr and
- *  log lines arrive trimmed and one line at a time — and each of those JSON-escaped (inside a raw stream line, or a
- *  tool's JSON text). */
+// Why: Output arrives trimmed, one line at a time and JSON-escaped: a secret is hidden only in the forms listed here.
 const valueForms = (v) => [v, v.trim(), ...v.split(/\r\n|\r|\n/).map((l) => l.trim()).filter((l) => !PEM_ARMOR_RE.test(l))]
   .flatMap((f) => [f, JSON.stringify(f).slice(1, -1)]);
 
-/**
- * Value-based redaction (MCP registry §5.5.3): a spawn's registry secrets are known values, so every form of each
- * (valueForms) of ≥8 chars (shorter ones would mangle ordinary text) becomes `[redacted]`, longest first, then
- * redactBrokerTokens runs. `deep` also redacts object keys, and whatever lies past the depth cap as JSON text.
- * @param {string[]} values
- * @returns {{ text: (s: *) => *, deep: (v: *) => * }}
- */
+// Why: Longest first: a short secret that is part of a longer one would leave the rest of the longer one readable.
 export function createRedactor(values) {
   const list = [...new Set((Array.isArray(values) ? values : []).filter((v) => typeof v === 'string').flatMap(valueForms)
     .filter((v) => v.length >= 8))].sort((a, b) => b.length - a.length);

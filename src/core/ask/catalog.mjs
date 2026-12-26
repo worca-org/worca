@@ -168,6 +168,7 @@ export function createCatalog({
     try { registry = loadAgentRegistry() || {}; } catch { registry = {}; }
     // The model catalog with its picking facts (model-tiers.mjs) — what propose_run `nodes` picks from. A catalog
     // that cannot be read leaves the Models section out, never the prompt.
+    // Why: A model catalog that cannot be read must not take down the whole chat prompt.
     let models = [];
     try { models = modelFacts(await listModels(''), { costOf }); } catch { models = []; }
     // Same order as GET /api/workflows: the graph default, the other built-ins (Memory

@@ -24,6 +24,7 @@ let homeDir, srv, wsBase, mod, wake, settings;
 
 before(async () => {
   homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-runwake-'));
+  // Why: HOME must be a temp folder: the home guard is off here and these tests write settings.json.
   Object.assign(process.env, { HOME: homeDir, USERPROFILE: homeDir, WORCA_HOME: join(homeDir, 'wh'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1',
     WORCA_MOCK: '1' });
   delete process.env.WORCA_FLAGS;

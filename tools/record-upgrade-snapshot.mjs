@@ -7,8 +7,8 @@ import { writeFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-// The columns the list, the groups and the migration read. Everything else (prompts, branches, steppers, tools,
-// fail_reason, last_result, exec_result, source_branch, owners, Ask ids, any column added later) is left out.
+// Why: Rows come from a person's real database and the file is committed:
+// a column with text, paths or names leaks them.
 export const KEEP = Object.freeze({
   pipelines: ['id', 'project_key', 'workspace_key', 'target', 'title', 'status', 'phase', 'cycle', 'started_at', 'updated_at',
     'total_cost_usd', 'total_active_ms', 'resume_point', 'archived_at', 'pr_url', 'pr_number', 'pr_state', 'pr_checked_at',

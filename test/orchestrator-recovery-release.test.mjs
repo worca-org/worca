@@ -41,6 +41,7 @@ before(async () => {
   // WORCA_MAX_PARALLEL=1 the second never launches and the run dies on the 60 s
   // tripwire. Pin the scheduler's default (graph/dataflow.mjs#defaultMaxParallel).
   prevEnv.WORCA_MAX_PARALLEL = process.env.WORCA_MAX_PARALLEL;
+  // Why: With WORCA_MAX_PARALLEL=1 in the shell the second slice never starts and the test hangs.
   process.env.WORCA_MAX_PARALLEL = '4';
   sandboxHome = tmpDir('worca-recrel-home-');
   for (const k of ['HOME', 'USERPROFILE']) prevEnv[k] = process.env[k];

@@ -164,7 +164,7 @@ export function createAwayAnswers({ deps }) {
     const d0 = awayBodyFor(r);
     if (!d0) {
       pill.textContent = '';
-      // Re-paint only when the lookup now hits, so a missing body can never loop.
+      // Why: Paint again only with a body in hand: a failed read would repaint without end and freeze the tab.
       if (r.projectDir) void awayModeFor(r.projectDir).then(() => { if (awayBodyFor(r)) paintRdAwayPill(screen, r); });
       else if (!_awayLoading['']) _awayLoading[''] = fetchAwayMode().then((d) => { if (d && !state.awayMode) state.awayMode = d; });   // once; the 1 s tick repaints
       return;
@@ -186,6 +186,7 @@ export function createAwayAnswers({ deps }) {
     _awayMiss.clear();
     const seq = ++_awayRefreshSeq;
     const d = await fetchAwayMode();
+    // Why: A late answer to an older refresh would bring the old Away mode state back.
     if (seq !== _awayRefreshSeq) return;                    // a newer refresh (a later settings-changed) wins
     if (d) {
       state.awayMode = d;

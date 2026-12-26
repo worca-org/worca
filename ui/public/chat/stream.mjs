@@ -127,11 +127,7 @@ export function createStream(ctx) {
   function startElapsed(startedAtMs) {
     elapsedStart = Number.isFinite(startedAtMs) ? startedAtMs : now();
     if (elapsedTimer) clearInterval(elapsedTimer);
-    // Bare setInterval on purpose (app.js's _timerTick precedent): in a browser
-    // it IS window.setInterval; under node:test this module resolves it to
-    // Node's global, whose Timeout can be unref'd — jsdom's window.setInterval
-    // returns a bare number with no unref(), and a leaked 1s tick would hold
-    // the event loop open for every turn a test leaves streaming.
+    // Why: Without unref() the tick holds a test process open; jsdom's window.setInterval has none.
     elapsedTimer = setInterval(() => scheduleFlush(), 1000);
     if (elapsedTimer && typeof elapsedTimer.unref === 'function') elapsedTimer.unref();
   }
@@ -312,6 +308,7 @@ export function createStream(ctx) {
     const id = st.threadId;
     Promise.resolve()
       .then(() => loadThread(id))
+      // Why: Without this catch one failed load leaves `resyncing` true and the chat never re-reads again.
       .catch(() => { /* the thread may be gone; loadThread handled storage */ })
       .then(() => {
         resyncing = false;

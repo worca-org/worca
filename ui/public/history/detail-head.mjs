@@ -263,7 +263,7 @@ export function createDetailHead({ deps }) {
       const runId = live ? live.runId : '';
       if (pauseBtn.dataset.runId !== runId) { pauseBtn.dataset.runId = runId; pauseBtn.disabled = false; }
       if (live && live.status === 'pausing') pauseBtn.disabled = true;
-      // A refused Pause (pauseRun's CANNOT_PAUSE) has no request in flight: the first status past pausing re-arms it.
+      // Why: With no pause request in flight the next status must re-arm Pause, or it stays disabled for good.
       else if (pauseBtn.dataset.awaitStatus) { delete pauseBtn.dataset.awaitStatus; pauseBtn.disabled = false; }
 
       const split = screen.querySelector('.hd-resume-split');
@@ -276,8 +276,7 @@ export function createDetailHead({ deps }) {
       const resumable = !archived && (live ? isPaused(live)
         : !over && deps.HD_RESUMABLE.has(savedStatus) && st.resumable !== false);
       resumeBtn.dataset.resumable = resumable ? '1' : '';   // paintHdActions owns the split's and the button's visibility
-      // The callback re-reads the CURRENT record and data (refreshHdFromRow replaces histDetailState.record), and a run
-      // that is not resumable never asks.
+      // Why: A row refresh can replace the record before this answer comes: paint from the current one.
       const ready = resumable ? readyFor(hdPauseOf(live, screen, data, record), () => {
         if (deps.histDetailState?.screen === screen) paintHdLive(screen, deps.histDetailState.record, deps.histDetailState.data);
       }) : null;

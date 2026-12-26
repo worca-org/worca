@@ -42,9 +42,7 @@ export function presetProposalInput(preset, inp) {
     for (const [id, pick] of Object.entries(s.overlay.nodes)) {
       const n = {};
       for (const k of ['model', 'effort', 'subagentModel']) if (typeof pick?.[k] === 'string' && pick[k]) n[k] = pick[k];
-      // A preset snapshot names a model for every node that has one (completeSnapshot). A pick without a model
-      // (effort or subagentModel only) is left off the card: signed out, requireModel would refuse it. Its
-      // fanOut/askQuestions still reach the run through card.preset.setup.overlay.
+      // Why: A pick without a model would get the whole proposal refused, so it stays off the card.
       if (n.model) input.nodes[id] = n;
     }
   }

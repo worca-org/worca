@@ -13,7 +13,7 @@ import { splitPatchSections, patchIndex, sectionKey, parseFileSection, MAX_FILE_
 import { isSecretPath as isProtectedBasename } from './secret-paths.mjs';
 import { GUARDRAIL_PRESETS } from './guardrails.mjs';
 
-/** The floor, exactly as tool-deps.mjs chooses it: never the run's own set. */
+// Why: Never the run's own set: a run on the permissive guardrails would then show secret files here.
 export const SECURE_PROTECTED_PATHS = Object.freeze([...GUARDRAIL_PRESETS.secure.protectedPaths]);
 
 /** A refusal the caller returns verbatim (HTTP 400 / AskToolError text). */
@@ -179,15 +179,7 @@ export function protectedSectionKeys(patchText, protectedPaths = SECURE_PROTECTE
   return out;
 }
 
-/**
- * The `radius` rows either side of an anchor, rendered with their diff sign so the
- * model reads them the way get_run_diff serves them (parseFileSection strips the
- * sign into `kind`, so it is re-added here). Produced by the SAME parser as
- * everything else; `[]` whenever no readable section or no matching row exists
- * (archived run, binary, a row past the cap), which is the caller's signal to omit
- * context entirely rather than fake it.
- * NOT redacted here — the caller redacts, exactly once, at its own boundary.
- */
+// Why: These rows can hold secrets as they stand in the file: the caller has to redact them before a model reads them.
 export function hunkContext(patchText, { project = null, path, side, line } = {}, radius = 3) {
   const text = String(patchText ?? '');
   const members = patchMembers(text);

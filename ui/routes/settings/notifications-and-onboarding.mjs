@@ -127,6 +127,7 @@ app.post('/api/onboarding', async (req, res) => {
   if ('setupChecked' in body || ('setupFinished' in body && body.setupFinished !== true)) return res.status(400).json(SETUP_FLAG_ERROR);
   try {
     assertOnboardingPrefsInput(body);          // a refused body writes nothing, not even the pin
+    // Why: Pin first: welcomeSeen ends the fresh install, and a newcomer would then be pinned to expert.
     if (!isSeenOnlyPatch(body)) await ctx.pinUiLevel();   // before welcomeSeen flips and ends "fresh install"
     await setOnboardingPrefs(body);
   }

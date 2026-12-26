@@ -218,12 +218,14 @@ export function modelButton(doc, f, onOpen = () => {}) {
 /** Who gets the text (D11, gap 7): the harness's named company, or "the provider of <model>" for a harness without one
  *  (Goose, OpenCode) and for a model with its own endpoint (the same rule as the server's companyOf). */
 export function sentTo(harness, entry, label) {
+  // Why: Keep in step with the server's companyOf, or the page names the wrong company for the text.
   const own = !!entry && (((entry.custom === 'global' || entry.custom === 'plugin') && entry.hasEnv === true)
     || !!entry.bridged || !!entry.upstream || !!entry.upstreamApi);
   const name = label || (entry && (entry.label || entry.id)) || '';
   return harness && harness.company && !own ? { company: harness.company, named: true } : { company: `the provider of ${name}`, named: false };
 }
 
+// Why: Same limit as the server's inline reads, or the confirm misses a file that gets skipped.
 const TEXT_INLINE_BYTES = 24 * 1024;   // a harness other than Claude gets a text file of at most 24 KB (gap 8)
 
 /**

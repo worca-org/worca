@@ -29,7 +29,7 @@ export const SELF_TEST_MODEL = 'worca-self-test';
 const PROBE_SERVER = 'worca';
 /** The stand-in registry copy: a second probe server under another name, allowed by name like a set's server. */
 export const PROBE_COPY = 'mcpcopy';
-/** Bumped when the test itself changes, so a pass kept by an older test runs again. */
+// Why: Raise this when the self-test changes, or a pass kept by the older, weaker test still unlocks Chat.
 const SELF_TEST_REV = 2;
 
 const passed = new Map();     // cache key -> true

@@ -43,6 +43,7 @@ export const HEARTBEAT_INTERVAL_MS = 30 * 1000;
  * signal and handles PID reuse (a reused pid reads "alive" from probe, but heartbeat went cold
  * when the original process died). 90s ≫ the 30s interval, so two missed beats are tolerated.
  */
+// Why: Below two missed beats a busy but live run counts as dead, and a second process may resume it.
 const DEFAULT_HEARTBEAT_STALE_MS = 90 * 1000;
 function heartbeatStaleMs() {
   const n = Number(process.env.WORCA_HEARTBEAT_STALE_MS);
@@ -59,6 +60,7 @@ function heartbeatStaleMs() {
 function defaultPidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); return true; }
+  // Why: EPERM: the process is there but belongs to another OS user; read as dead, its live run would be ended.
   catch (e) { return !!e && e.code === 'EPERM'; }
 }
 
@@ -80,16 +82,7 @@ export function claimPipelineOwnership(pipelineId, { pid = process.pid, host = h
   });
 }
 
-/**
- * Claim a PAUSED run for a stop (stop-paused.mjs): ONE atomic UPDATE flips it to
- * `stopped` and drops its resume point, so a racing resume (resumeRun re-reads the row
- * before it goes live) or a second stop loses — across processes too, SQLite serializes
- * the write. False when the row is anything else by now (resumed, stopped, interrupted,
- * archived, gone): the caller lost and must not touch it. An interrupted row never
- * passes — it stays resumable.
- * @param {string} pipelineId
- * @returns {boolean} true only for the caller that flipped it
- */
+// Why: One UPDATE, no read before it: two processes may claim the same run at the same moment.
 export function claimPausedForStop(pipelineId) {
   if (!pipelineId) return false;
   const r = getDb().prepare(`
@@ -99,16 +92,7 @@ export function claimPausedForStop(pipelineId) {
   return r.changes === 1;
 }
 
-/**
- * Take a parked run over for a resume — claimPausedForStop's twin: ONE atomic UPDATE flips the
- * row to `running` and stamps this process as its owner, but only for a parked row (paused or
- * interrupted) that is not archived: any other status (running, pausing, stopped, done, error), including a row another
- * resume already claimed, is refused untouched. A resume and a stop (or an archive) of one paused run, in this process or two,
- * can then never both win: whichever UPDATE lands first decides, and the other sees the row it left. True when
- * there is no row (the caller's snapshot is all there is), false when the caller lost.
- * @param {string} pipelineId
- * @returns {boolean}
- */
+// Why: Keep the check inside the UPDATE: another process can stop, archive or resume this run at the same time.
 export function claimForResume(pipelineId, { pid = process.pid, host = hostname(), now = Date.now() } = {}) {
   if (!pipelineId) return true;
   const ts = new Date(now).toISOString();
@@ -244,10 +228,8 @@ export function reconcileStaleRunning({
     .map((r) => r.id);
   if (candidates.length === 0) return { reconciled: 0, ids: [] };
 
-  // Status-guarded UPDATE. Also NULLs the owner columns so reclassified rows are clean.
-  // heartbeat_at STAYS: it is the last time the dead process was seen alive, and resume()
-  // measures the interrupted run's parked time (and closes its step clocks) from it. Nothing
-  // reads it on a non-running row otherwise; claimPipelineOwnership re-stamps it on resume.
+  // Why: Keep the status check: the run can end in its own process after the
+  // read above, and would then read as interrupted.
   return tx(() => {
     const upd = getDb().prepare(
       `UPDATE pipelines SET status = ?, owner_pid = NULL, owner_host = NULL

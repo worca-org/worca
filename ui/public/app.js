@@ -1,5 +1,5 @@
 
-// Before any request: turns an expired identity-proxy sign-in into a banner.
+// Why: Before installFetchDedup: wrapped after it, fetch loses dedupInvalidate and lists stay outdated.
 const sessionGuard = installSessionGuard();
 const state = {
   ws: null,
@@ -501,6 +501,7 @@ const VIEWS = {
   'team-policy': { enter: (param) => loadTeamPolicyView(param) },
   requirements: {
     enter: (param) => { void requirementsView.show(param); },
+    // Why: Not in `leave`: the page still shows then, and its open phone sheet would keep the whole app inert.
     otherwise: () => requirementsView.leave(),   // the Feature chat phone sheet and an export dialog make the page inert; leaving the view puts it back
   },
   design: {
@@ -1905,9 +1906,7 @@ function connectWS() {
 
   ws.addEventListener('open', () => {
     state.wsReady = true;
-    // A reconnect yields a fresh `hello`; backfill subscribes are driven from
-    // there (handleServerMessage), not re-sent here. Reset the per-socket
-    // dedupe set so the new socket re-subscribes to still-live runs.
+    // Why: Without a new set per socket, a live run's log keeps the gap of the time this tab was offline.
     state.helloSubscribed = new Set();
     // Automatic workspace re-scans the page is following: replay what this socket missed.
     for (const r of wsRescans.values()) if (r.state === 'running' && r.runId) subscribeRescan(r.runId);
@@ -1997,8 +1996,7 @@ function readSidebarCollapsed() {
 
 let sidebarCollapsed = readSidebarCollapsed();
 
-// The same two queries as style.css "Responsive nav tiers". jsdom has no matchMedia:
-// both stay null there and every tier check below falls through to the desktop path.
+// Why: Same widths as responsive-nav.css: where they differ, the phone menu button opens nothing.
 const PHONE_NAV_QUERY = '(max-width:760px)';
 const RAIL_TIER_QUERY = '(max-width:1080px)';
 function navMedia(q) {
@@ -2932,8 +2930,7 @@ const RUN_FRAMES = {
 
 function handleServerMessage(msg) {
   if (!msg || !msg.type) return;
-  // Something changed on the server (projects, workspaces, settings, …): a list re-read now must not join a request
-  // asked before the change (fetch-dedup.mjs).
+  // Why: First: a handler's list re-read must not join a request asked before the change.
   if (/-changed$/.test(msg.type) || DEDUP_RESET_FRAMES.has(msg.type)) { try { window.fetch?.dedupInvalidate?.(); } catch { /* not wrapped */ } }
 
   if (Object.hasOwn(FRAMES, msg.type)) { FRAMES[msg.type](msg); return; }
@@ -3105,12 +3102,7 @@ function onHello(msg, { historyAsked = false } = {}) {
     const nonTerminal =
       r0.status === 'starting' || r0.status === 'running' || r0.status === 'pausing' ||
       r0.status === 'paused' || (question != null);
-    // Backfill that run's buffered events exactly once per socket. (A paused run
-    // is included so a reload replays its buffered log + last state snapshot —
-    // otherwise its card shows no logs, no branch, and no frontier until resume.)
-    // (Runs started
-    // by THIS tab already stream live via broadcast and were not in any prior
-    // hello, so they get subscribed here only if a reconnect re-lists them.)
+    // Why: A paused run replays too: without it a reload shows the run with no log, branch or steps.
     if (nonTerminal && ws && state.wsReady && !state.helloSubscribed.has(r0.runId)) {
       state.helloSubscribed.add(r0.runId);
       try {
@@ -3399,6 +3391,7 @@ async function initWorkflows() {
     stage: els.stage, cluster: document.getElementById('wfv-br'), beside: [els.add, els.autolayout?.parentElement],   // fit the stage; lift the bars clear
     confirm: (o) => confirmModal(o),                    // New chat asks before it leaves unsaved drafts behind
     // Each rejects when its list could not be read: the dock drops a pinned project or workspace only on a list that loaded.
+    // Why: Must reject on a failed read: an empty list makes the chat drop its pinned project or workspace.
     projects: async () => {
       const r = await fetch('/api/projects');
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -3466,8 +3459,7 @@ function wfvShellActions() {
       catch (e) { notify({ tone: 'err', title: 'Not a valid workflow file', detail: `${f.name} is not valid JSON: ${e.message}` }); return; }
       await gvImportWorkflowObject(obj);
     },
-    // Export reads the SAVED row by id, so an unsaved canvas (new, or edited since its save) is saved
-    // first and the export follows; a blank canvas has nothing to export — open the saved list instead.
+    // Why: Export reads the saved row by its id: edits not saved yet would be missing from the file.
     exportCurrent: () => {
       const t = gvComposer.template();
       const exportRow = (wf) => openExportModal({ id: wf.id, name: wf.name || wf.id, versionable: workflowCanHaveVersions(wf) });
@@ -3607,6 +3599,7 @@ async function routeWorkflows(param = '') {
     const build = wfvPendingDraft.build; wfvOpens += 1;
     wfvPendingDraft.build = null;
     await gvLoadAgents();                          // drafts the card saved from the chat are placeable now
+    // Why: loadDraft replaces the canvas unasked: without this question, unsaved edits are lost.
     if (await gvComposer.guardDiscard()) { gvComposer.loadDraft(build); gvComposer.fit(); }
     return;
   }
@@ -3760,6 +3753,7 @@ function workflowsExit() {
   for (const d of document.querySelectorAll('#wfv-dialog-host dialog[open]')) {
     if (typeof d.close === 'function') d.close(); else d.removeAttribute('open');
   }
+  // Why: Last: closing the sheet resumes the canvas; left on, Delete in another view edits the graph.
   if (gvComposer) gvComposer.suspend();
 }
 
@@ -3982,6 +3976,7 @@ function pageEscapeYields(e) {
 // resets the wizard).
 document.addEventListener('keydown', (e) => {
   if (e.defaultPrevented || currentView() !== 'workspace-create' || pageEscapeYields(e)) return;
+  // Why: Without this, Escape on an open menu also leaves the wizard, and what was typed is lost.
   if (document.querySelector('.wfv-menu, .group-picker, .label-picker')) return;   // an open menu or picker (in <body>: the side column's Chats list too) closes first
   if (el.wizClose) el.wizClose.click();
 }, true);
@@ -4432,6 +4427,7 @@ marketplacePage.onChange((s) => {
   const sig = marketplacesSyncSig(s.marketplaces);
   const prev = marketplaceSyncSig;
   marketplaceSyncSig = sig;
+  // Why: On every read, a trusted home's failing install would run again at each background refresh.
   if (prev !== null && sig !== prev && currentView() === 'marketplace') void paintPluginsPolicy(false);
 });
 // Every caller (Team policy, the action flows) reloads the page here; only a route entry passes refresh.
@@ -4478,6 +4474,7 @@ function openInstallConsent(entry, { onInstalled = null } = {}) {
       const btn = ev && ev.currentTarget; if (btn && !gitOn()) btn.disabled = true;
       const pre = gitOn() ? null : await pluginApi('POST', '/api/plugins/install', req);
       if (pre && !pre.ok && pre.data && pre.data.code === 'GIT_MISSING') { err.textContent = pre.data.error || GIT_MISSING_TEXT; err.hidden = false; if (btn) btn.disabled = false; return; }
+      // Why: Without the check, an install that answers late closes another dialog and what is typed there is lost.
       if (pluginModalShows(body)) closePluginModal();   // closed meanwhile: another dialog may show in the shell by now
       const key = `plugin-install-${entry.name}`;
       notify({ tone: 'info', title: `Installing ${entry.name}…`, key, timeout: 0 });
@@ -4636,6 +4633,7 @@ async function openPluginSettings(name, profile, { seeds = null } = {}) {
     const filled = [];
     for (const input of body.querySelectorAll('.pl-config-form input[data-key], .pl-config-form select[data-key]')) {
       const key = input.dataset.key;
+      // Why: A stored secret reads as empty here: without this check a policy value would replace it on Save.
       if (!(key in seeds) || input.type === 'password' || input.dataset.set === '1') continue;
       if (String(input.value || '').trim()) continue;
       input.value = String(seeds[key]);
@@ -4696,6 +4694,7 @@ async function openPluginSettings(name, profile, { seeds = null } = {}) {
       // snap it back first and only re-apply the choice once the answer is yes.
       const wanted = sel.value;
       if (edits !== kept) {
+        // Why: If the person says no, a list left on the new profile makes Save write into a profile it does not show.
         sel.value = prev;
         const ok = await confirmModal({
           title: 'Discard unsaved changes?',
@@ -5037,6 +5036,7 @@ async function paintShipItTry(modal, record, gen, isClosed) {
   const call = (method, tail, body) => viewApi(method, actionsRunUrl(record.id, tail, scope), body);
   const repaint = async () => {
     if (gen !== shipIt.shipItRemotesGen || isClosed()) return;   // a closed dialog stops following actions-changed
+    // Why: After this wait the dialog can belong to another run: its button would then check out the wrong run.
     const r = await call('GET', '/actions');
     if (gen !== shipIt.shipItRemotesGen || isClosed()) return;
     if (!r.ok) { box.hidden = true; box.replaceChildren(); tryBtn.hidden = true; settleTryFocus(); return; }
@@ -5168,6 +5168,7 @@ async function scriptHighlight(text, language) {
     const bound = await diffHljsLoader.forLanguage(language);
     if (bound) return bound.highlight(String(text ?? ''), language);
   } catch { /* a missing grammar degrades to plain rows, never to raw markup */ }
+  // Why: The editor writes this as innerHTML: unescaped, a script's own text would run as markup.
   return escapeHtml(String(text ?? ''));
 }
 
@@ -5251,6 +5252,7 @@ const STATS_VIEW_KEY = 'worca-cc.stats.view';
 function storedChoice(key, allowed, fallback) {
   try { const v = localStorage.getItem(key); return allowed.includes(v) ? v : fallback; } catch { return fallback; }
 }
+// Why: setItem throws when browser storage is full, and then a press on a view chip would load nothing.
 function storeChoice(key, value) {
   try { localStorage.setItem(key, value); } catch { /* private mode */ }
 }
@@ -5735,6 +5737,7 @@ async function refreshReport() {
   // the opt-ins :21277, the debounce timer :21271), so one guard covers them all.
   // A no-op when refreshReport is itself the timer callback — that id has fired.
   clearTimeout(reportState.debounce);
+  // Why: Only the newest answer may paint: a late one would show, and copy, paths or a prompt just unticked.
   const token = (reportState.token += 1);
   reportError('');
   reportPending();
@@ -5749,6 +5752,7 @@ async function refreshReport() {
       }),
     });
     const data = await safeJson(res);
+    // Why: Landing last, an older answer would give the link a report that still holds what was just unticked.
     if (token !== reportState.token) return;          // a newer request already won
     if (!res.ok) throw new Error((data && data.error) || `HTTP ${res.status}`);
     reportState.payload = data.payload;
@@ -5804,13 +5808,8 @@ el.reportClose.addEventListener('click', () => reportGuard.cancel());
 el.reportReason.addEventListener('change', refreshReport);
 el.reportExpectation.addEventListener('input', () => {
   clearTimeout(reportState.debounce);
-  // Invalidate in the SAME TICK as the keystroke. D24's guarantee has to cover a
-  // rebuild that is merely PENDING behind the debounce as well as one in flight:
-  // otherwise mousedown on the link (or Tab+Enter) fires the href built from the
-  // previous text, and Copy JSON puts that same stale payload on the clipboard —
-  // the exact failure the `input` binding was chosen to avoid. The blanking of the
-  // preview is what makes this visible; the box is a fixed height, so the dialog
-  // itself does not move while it sits there.
+  // Why: An answer on its way must not paint: its issue link would lack the text just typed.
+  // Why: An answer still on its way would bring the link back without the text that was just typed.
   reportState.token += 1;   // orphan anything already in flight
   reportPending();          // strips the href and nulls the payload NOW
   reportState.debounce = setTimeout(refreshReport, REPORT_PREVIEW_DEBOUNCE_MS);
@@ -6087,8 +6086,7 @@ const schedulesView = createSchedulesView({
     // A started run opens its live monitor (the ticket id IS the runId); a finished one opens
     // its saved page, or the Runs list when its project is unknown here.
     openRun: ({ runId, pipelineId, projectDir, projectKey }) => {
-      // The live run of the pipeline first (as the chat's openRun): a run started by hand, or a resumed copy, carries no
-      // ticket id, and a ticket id that names an older copy must not win over the live one.
+      // Why: A resumed run leaves its older copy under the ticket id: asked first, that id opens the stopped copy.
       const live = pipelineId ? latestPipelineRun(pipelineId, { currentBoot: true }) : null;
       if (live && !RD_TERMINAL.includes(live.status)) { location.hash = `running/${live.runId}`; return; }
       // A resume ticket's runId is the TICKET id — no live run carries it, so fall
@@ -6159,7 +6157,7 @@ async function openDesignChat(designId) {
   // would come back to #chat through two swaps: two #chat entries, and a Back that does nothing.
   if (!threadId && location.hash === '#chat') { chatPage.chatHome?.showDesign({ designs: true }); return; }
   const target = threadId ? `chat/${threadId}` : 'design';
-  // `#design/<id>` itself (a tile's own tab, an Activity row) is swapped, so Back does not land on it and come back here.
+  // Why: Pushed instead of swapped, Back would land on this address and be sent on again, with no way past it.
   if (DESIGN_HASH_RE.test(location.hash)) location.replace(`#${target}`);
   else location.hash = target;
 }
@@ -6204,8 +6202,7 @@ const designChatHost = {
       createChat: createDesignChat, showStage: () => showDesignStage(threadId, designId), setTitle, setComposer,
       onCards: () => chatPage.designChatCards.repaint(), onDeleted: () => chatPage.askPanel?.refreshDesign(threadId), memory: designMemory });
     studio.title = (designs.find((d) => d && d.id === designId)?.title) || '';   // a Design tab with no design yet takes it
-    // In this order: the tabs of designs that left close while no studio is up (the tab shown next asks for nothing),
-    // the Design tab of this design takes its stage, and it comes forward (the chat's active design is the tab in front).
+    // Why: With the studio already up, a tab that comes forward would make its own design the active one.
     designTabs.sync(threadId, designs, { keep: designId });
     designStudio = { threadId, studio, designs };
     repaintChatNav();                 // a design chat: the how-it-works area follows it

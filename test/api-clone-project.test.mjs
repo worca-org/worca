@@ -33,6 +33,7 @@ before(async () => {
   prevRoot = process.env.WORCA_PROJECTS_ROOT;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_PROJECTS_ROOT = rootDir;
+  // Why: Without this rewrite git asks the network for the host, and a proxy's answer fails the test.
   const gitconfig = join(homeDir, 'gitconfig');
   await writeFile(gitconfig, `[url "${pathToFileURL(join(homeDir, 'no-such-host')).href}/"]\n\tinsteadOf = https://git.worca-test.invalid/\n`);
   prevGitGlobal = process.env.GIT_CONFIG_GLOBAL;

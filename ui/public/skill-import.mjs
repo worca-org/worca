@@ -298,7 +298,7 @@ export function openSkillImport({ api, modal, onDone = () => {}, onRefused = () 
     shownMsg = msg;
     const cancel = async () => { if (busy) return; close(); await discard(); };
     modal.open(`Import skill · ${staged.name || 'preview'}`, body, [
-      // Step 1 first, so this step's buttons are gone before the stage is (an Import after Back has nothing to commit).
+      // Why: Step 1 first: shown after the wait, it would reopen a dialog that was cancelled meanwhile.
       ['Back', 'btn btn-sm', async () => { if (busy) return; const gone = discard(); step1(); await gone; }],
       ['Cancel', 'btn btn-sm', cancel],
       ['Import', 'btn btn-primary btn-sm', () => commit(msg)],
@@ -325,8 +325,10 @@ export function openSkillImport({ api, modal, onDone = () => {}, onRefused = () 
     }
     if (!r.ok) return tell(msg, (r.data && r.data.error) || `HTTP ${r.status}`);
     staged = null;   // committed: nothing left to discard
+    // Why: Closed meanwhile, another dialog may be open now: this would close it with all that is typed in it.
     const mine = onScreen(msg);   // closed meanwhile: another dialog may be on screen now
     closed = true;
+    // Why: Closed meanwhile, `modal` may show another dialog: a blind close throws away what was typed there.
     if (mine) modal.close();
     await onDone({ id: r.data.id, name });
   }

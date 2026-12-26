@@ -108,7 +108,7 @@ export async function main(argv, { out = process.stdout, err = process.stderr } 
     if (values.init !== undefined) {
       const template = labelsFromMap(map);
       try {
-        // 'wx': refuses atomically when anything is at that path (never overwrites a labelled file).
+        // Why: Without wx a second --init wipes the truth values a person has filled in.
         await writeFile(values.init, `${JSON.stringify(template, null, 2)}\n`, { flag: 'wx' });
       } catch (e) {
         throw new InputError(e && e.code === 'EEXIST'
@@ -133,8 +133,7 @@ export async function main(argv, { out = process.stdout, err = process.stderr } 
   }
 }
 
-/** True when this file is the process entry — compared by real path, so a symlinked checkout
- *  path (macOS /tmp -> /private/tmp) still runs main(). */
+// Why: argv[1] can be a path through a link (macOS /tmp): compared as text, the tool ends without a word.
 function invokedDirectly() {
   if (!process.argv[1]) return false;
   try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; }

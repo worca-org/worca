@@ -48,6 +48,7 @@ export function commandRuleBody(rule) {
   if (!m) return null;
   const body = m[1].trim().replace(/(?::\*| \*)$/, '').trim();
   if (!body || body === '*') return '';
+  // Why: An inner wildcard never matches in a prefix rule: passed on, the deny would block nothing yet look held.
   return /[*?]/.test(body) ? null : body;
 }
 
@@ -180,6 +181,7 @@ export async function runEngineTurn(spec, { bin, signal, onEvent = () => {}, red
       const final = normalizer.finish();
       await spec.settle?.({ emit, final });
       // The process may have ended before the stop reached it: a good exit past the cap is still past it.
+      // Why: No throw here for a stop after a good end: the finished step would be lost and run again.
       if (!signal?.aborted) {
         if (stopped) throw stopped;
         if (overCap(final)) throw Object.assign(new Error(`${bin}: stopped after ${cap} ${spec.capUnit ?? 'tool calls'} (the turn cap)`), { turnCap: true });

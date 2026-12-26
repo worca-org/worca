@@ -177,7 +177,7 @@ export default async function promoRender(api, deps = {}) {
     return finish();
   }
 
-  // A cycle starts from nothing: a failed render must not leave the previous cycle's video looking current.
+  // Why: Without this, a render that stops early leaves the last video in place, and it looks current.
   for (const f of [VIDEO_FILE, SRT_FILE, YOUTUBE_FILE]) rmSync(join(paths.video, f), { force: true });
 
   // 2. the kit tools, and the two programs they drive

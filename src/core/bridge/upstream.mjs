@@ -164,6 +164,7 @@ export async function handleMessages({ entry, body, requestHeaders = {}, tag = '
         return reply.json(e.status, e.body);
       }
       us.brokerToken = brokerToken;
+      // Why: Leave us.baseUrl alone: with the broker's address in it, OpenRouter routing rules are dropped.
       us.brokerBase = `${slotBaseUrl(route.slot)}${route.prefix || ''}`;
       us.apiKey = '';
       us.githubToken = null;

@@ -28,7 +28,7 @@ const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
 const ACCESS = `${b64({ alg: 'HS256' })}.${b64({ sub: 'user', exp: Math.floor(Date.now() / 1000) + 3600 })}.c2ln`;
 const REFRESH = `${b64({ alg: 'HS256' })}.${b64({ sub: 'user', typ: 'refresh' })}.cmVm`;
 const ALL_SECRETS = [CODEX_KEY, PAT, CURSOR_KEY, ACCESS, REFRESH];
-// The host CLI overrides name nothing: a test that goes red never starts this machine's real CLIs.
+// Why: Without these paths, a broken relay would start this machine's real codex, copilot or cursor-agent.
 const HOST = { WORCA_MOCK: undefined, ORCH_MOCK: undefined, WORCA_CODEX_BIN: '/nonexistent/worca-test/codex',
   WORCA_COPILOT_BIN: '/nonexistent/worca-test/copilot', WORCA_CURSOR_BIN: '/nonexistent/worca-test/cursor-agent',
   CODEX_API_KEY: undefined, OPENAI_API_KEY: undefined, COPILOT_GITHUB_TOKEN: undefined, CURSOR_API_KEY: undefined };

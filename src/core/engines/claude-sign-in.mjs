@@ -81,10 +81,7 @@ function settingsObject(file, read) {
   } catch { return null; }
 }
 
-// ── C1 (security review, 2026-11-04): the sandbox Worca carries is checked against the keys and types Claude Code
-// documents (its settings schema, read from 2.1.304). A `--settings` file whose `sandbox` the CLI rejects is dropped WHOLE
-// and silently, with Worca's own hooks and deny rules in it, so a layer with an unknown key or a wrong type is never carried.
-// The check may be stricter than the CLI (it may refuse what the CLI would take); it never takes what the CLI refuses.
+// Why: Claude Code silently drops a whole settings file, guards included, when one sandbox key is invalid.
 const isBool = (v) => typeof v === 'boolean';
 const isStrList = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
 const isText = (v) => typeof v === 'string' && v !== '';
@@ -141,6 +138,7 @@ const CREDENTIALS = Object.freeze({
   envVars: listOf((e, at) => credentialProblem(e, true, at)),
   allowPlaintextInject: isBool,
   awsPairs: { problem: (v, at) => {
+    // Why: The CLI refuses a variable used in two slots and then drops the whole settings file, guards too.
     const seen = new Set();   // one variable fills one slot, within a pair and across pairs
     return listOf((e, here) => {
       const p = shapeProblem(e, AWS_PAIR, here);
@@ -227,27 +225,18 @@ function folderRule(rule) {
 const unanchoredNote = (n) => `${n} of your deny rules ${n === 1 ? 'names' : 'name'} a path in your Claude Code settings folder (they start with one "/"), `
   + 'and that folder is on a network path, so Worca could not carry them as written: in this try they do not protect that folder.';
 
-// ── D81b (2026-11-05): Worca's --settings file is a flag-tier source the CLI trusts fully, so a project or local layer laid
-// into it never carries what Claude Code takes only from the user, managed (policy) or --settings tiers: a normal run ignores
-// those keys in a project's settings. Source: the sandbox settings schema of Claude Code 2.1.318 (its descriptions: "Only
-// honored from user, managed/policy, or CLI (--settings) settings — project settings (.claude/settings.json and
-// .claude/settings.local.json) are ignored", "Only honored from admin-controlled managed settings", "set in managed settings").
+// Why: Claude Code ignores these in a project's settings; carried in Worca's own file they would take effect.
 export const PROJECT_IGNORED_SANDBOX_KEYS = Object.freeze(['network.strictAllowlist', 'network.tlsTerminate', 'network.allowManagedDomainsOnly',
   'filesystem.disabled', 'filesystem.allowManagedReadPathsOnly', 'credentials.allowPlaintextInject', 'credentials.awsPairs', 'credentials.sigv4',
   'allowAppleEvents', 'ripgrep', 'bwrapPath', 'socatPath']);
-/** D81b: keys whose `true` a normal run ignores in a project's settings, while a project `false` still applies ("true from
- *  project settings … is ignored (false there still applies)"): only a project's true is left out, so its false holds. */
+// Why: Claude Code ignores a project's true here but obeys its false, so only the true may be left out.
 export const PROJECT_TRUE_IGNORED_SANDBOX_KEYS = Object.freeze(['allowUnsandboxedCommands', 'allowNestedUserNamespaces']);
 /** D81b: while user (or managed, or --settings) settings set network.strictAllowlist, the CLI leaves these out of a
  *  project's settings ("values from project settings are ignored"; for allowedDomains in strictAllowlist's own text, for the
  *  proxy ports in their `$_` rule). Review m1: not excludedCommands, whose rule (`Nt`) does not name strictAllowlist. */
 export const STRICT_ALLOWLIST_IGNORED_SANDBOX_KEYS = Object.freeze(['network.allowedDomains', 'network.httpProxyPort', 'network.socksProxyPort']);
-// Task 5 fix review (concern 1, m2): Worca's OWN --settings rules (never the person's carried ones) switch on some of the CLI's
-// project filters in a normal run too: "When managed settings or a --settings file set … a Read(…) deny rule …" (its `W_` and
-// `B_` rules: a project allowRead that re-opens a denied path, or an allowWrite under one, or either as a glob or a network
-// path, is ignored), and "… a WebFetch(domain:…) deny rule …" (`$_`: the project's proxy ports are ignored). The guardrail
-// presets' Read(…) denies are in every normal run's --settings. Laid into Worca's file, those project values would skip that
-// filter, so they are left to the CLI, which still reads them from the project file under its own filter: nothing is lost.
+// Why: Inside Worca's own file the CLI does not filter a project's values: its
+// allowRead would re-open a path that a deny rule closes.
 /** Worca's own deny rules: whether one is a Read(…) rule, and whether one is a WebFetch(domain:…) rule. */
 function ownTriggers(ownDeny) {
   const rules = (Array.isArray(ownDeny) ? ownDeny : []).filter((r) => typeof r === 'string').map((r) => r.trim());
@@ -282,10 +271,8 @@ function projectLayer(sb, { strict, own = [] }) {
   return { sandbox: walk(sb, ''), dropped };
 }
 
-// D81b: sandbox paths the CLI resolves against the root of the settings file they sit in (its schema: "absolute, ~ expanded,
-// or relative to the settings file root (project root for project settings, ~/.claude for user settings)"). In Worca's
-// --settings file a relative one would resolve against the staging folder, so it is written out against its own root.
-// ignoreViolations and network.allowUnixSockets paths have no documented resolution: a relative one is left out.
+// Why: The CLI resolves a relative path against the folder of its settings file:
+// moved as it is, the rule would protect another folder.
 const SANDBOX_FS_PATH_KEYS = Object.freeze(['allowWrite', 'denyWrite', 'denyRead', 'allowRead']);
 const fwdSlashes = (p) => (process.platform === 'win32' ? String(p).split(BACKSLASH).join('/') : String(p));
 const isRelativeSandboxPath = (v) => {
@@ -395,6 +382,7 @@ export function readUserSafety({ env = process.env, home, read = readCapped, cwd
       sandbox = placed.sandbox;
       const n = leftOutNote('your Claude Code settings', [], placed.dropped);
       if (n) notes.push(n);
+      // Why: Else the person's sandbox would auto-approve Bash in a run that loads only project settings.
       if (userLoaded === false) sandbox = { ...sandbox, autoAllowBashIfSandboxed: false };
     }
     if (sandbox && typeof cwd === 'string' && cwd) {

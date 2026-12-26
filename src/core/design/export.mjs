@@ -113,6 +113,7 @@ export async function exportHtml(design, { signal = null, spawnImpl } = {}) {
     const kit = kitRefusal(e);
     if (kit) throw kit;
     if (deck && e instanceof DesignError && e.code === 'IO') {
+      // Why: The bundler's error names server paths: log it, never send it to the browser.
       console.error(`[worca-design] export of ${design.id} as html failed: ${e.message}`);
       throw new ExportRefusal(422, 'bundle', 'Could not bundle the deck.');
     }
@@ -131,6 +132,7 @@ export function listDistFiles(dist) {
   const walk = (dir, prefix) => {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       if (e.name.startsWith('.')) continue;
+      // Why: Join with a slash: zip entry names built with path.join get backslashes on Windows.
       const rel = prefix ? `${prefix}/${e.name}` : e.name;
       if (e.isDirectory()) walk(join(dir, e.name), rel);
       else if (e.isFile()) out.push(rel);
@@ -140,13 +142,7 @@ export function listDistFiles(dist) {
   return out.sort();
 }
 
-/**
- * A copy of `dist`'s files (`listDistFiles`) in a temp folder of its own, made synchronously. A round's dist write
- * (`writeDist`) and a restore's rebuild swap `dist/` synchronously too, so neither lands in the middle: a zip or a copy
- * into a project that reads the copy over many awaits reads one round. Cloned where the file system can.
- * @param {string} dist
- * @returns {{ dir: string, cleanup: () => void }} `cleanup()` removes the copy
- */
+// Why: Synchronous on purpose: an await here lets a new round replace dist/ halfway through the copy.
 export function snapshotDist(dist) {
   const dir = mkdtempSync(join(tmpdir(), 'worca-design-export-'));
   const cleanup = () => rmSync(dir, RM_RETRY);
@@ -264,13 +260,7 @@ const FOLDER_TEXT = {
 const isGitName = (name) => GIT_NAME.test(name) || GIT_SHORT_NAME.test(name);
 const hasControlChar = (name) => [...name].some((c) => c.charCodeAt(0) < 32);
 
-/**
- * The project folder an export is copied into, as `/`-joined segments relative to the project root (`''` is the root).
- * Windows name rules apply on every OS (L6.12): a project is often opened on another machine. `.github` and other dot
- * folders are allowed; only `.git` and its Windows forms are refused (L6.11). Pure.
- * @param {unknown} subdir
- * @returns {{ ok: true, rel: string } | { ok: false, code: 'bad-folder' | 'git-folder', error: string }}
- */
+// Why: Windows name rules hold on every system: the project may be opened on Windows later.
 export function checkExportSubdir(subdir) {
   const no = (code) => ({ ok: false, code, error: FOLDER_TEXT[code] });
   if (typeof subdir !== 'string' || subdir.length > SUBDIR_MAX) return no('bad-folder');
@@ -352,33 +342,12 @@ async function writeInto(src, fd) {
   }
 }
 
-/** The codes `link` gives where the file system has no hard links (FAT, exFAT, some SMB shares; Windows reads FAT's
- *  "invalid function" as EISDIR). */
+// Why: On Windows, a FAT disk answers a hard link with EISDIR.
 const NO_HARD_LINKS = new Set(['EPERM', 'ENOTSUP', 'ENOSYS', 'EISDIR']);
 
-/**
- * After a copy into the new file open as `fd` at `dest` failed: empties that file (worca's own inode only), checks that
- * `dest`'s folder is still the one the copy started in (`inPlace`, in the rename's tick: the copy awaited, and a link
- * planted on the way meanwhile would lead the rename out of the project), makes a fresh folder of worca's own beside
- * `dest` and checks the way and that folder again, then renames whatever is at `dest` now into that folder (a rename
- * moves what is there, never through a link). The folder exists only where it was made, so a link planted on the way
- * after the checks, which no check in the same tick can stop since another process plants it, leads the rename to a
- * folder that is not there and nothing moves; a link planted before the folder is made leaves it where the link led,
- * and the check after it removes it, while it is still empty. The moved name is removed only when it holds the open
- * file: device and inode of the name and of the open file, both read after the rename, since FAT and exFAT number a
- * file anew when it is written, emptied or renamed. Node can neither unlink by fd nor rename without replacing, so a
- * name is never removed on a check of the name alone: another program's file that took `dest` meanwhile is kept in
- * worca's folder, which the returned error gives; otherwise the folder is removed. When the folder moved, nothing is
- * renamed. Closes `fd`.
- * @param {number} fd
- * @param {string} dest
- * @param {Error & { why?: string, code?: string }} e the copy's own failure
- * @param {(name: string) => string} shown a name in `dest`'s folder, as the project shows it
- * @param {() => boolean} inPlace whether `dest`'s folder is still the one the copy started in; throws a refusal when
- *   the way now leads out of the project
- * @returns {Error} what to report: `e`, the way's refusal, or one that says where the other program's file is now
- */
+// Why: A name check and then an unlink can lose another program's file that took the name in between.
 function clearOwn(fd, dest, e, shown, inPlace) {
+  // Why: A step that throws here leaves a half-written file, or hides where another program's file went.
   const closed = (r) => { try { closeSync(fd); } catch { /* the copy's failure is the one worth reporting */ } return r; };
   try { ftruncateSync(fd, 0); } catch { /* the name is still cleared below */ }
   let here = false;
@@ -619,7 +588,8 @@ export async function copyDistToProject({
       const still = () => inPlace() && isOpenAt(fd, at);
       if (!still()) throw midway(`${shown} moved`);
       await write(join(dist, ...parts), fd);
-      // Checked again, then put in place in the same tick.
+      // Why: No await from this check to the rename: another process could plant
+      // a link that leads the file out of the project.
       if (!still()) throw midway(`${shown} moved`);
       close();
       if (replace.has(file)) renameSync(part, dest);

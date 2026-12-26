@@ -79,7 +79,7 @@ async function realCheck(seq, note, d) {
     const r = await callModel(d, { kind: 'round', cwd: scratchDir(), prompt: buildNoteCheckPrompt({ feature: f, note }), model: fm.model || undefined,
       engine: fm.engine, systemPrompt: NOTE_CHECK_SYSTEM_PROMPT, tools: [], noSessionPersistence: true, ...(fm.effort ? { effort: fm.effort } : {}),
       timeoutMs: NOTE_CHECK_TIMEOUT_MS });
-    // The call is paid for whether or not its reply can be read.
+    // Why: Booked before the reply is read: an unreadable reply throws, and its cost would be lost.
     charge(seq, Number(r.costUsd) || 0, { ...r, model: fm.model, engine: r.engine || fm.engine });
     return verdict(normalizeNoteCheckReply(safeParseJson(r.text)));
   } finally { release(); }

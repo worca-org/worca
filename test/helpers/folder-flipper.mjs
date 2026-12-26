@@ -50,7 +50,7 @@ export async function swappedWhileOpened({ folder, target }, fn) {
   const below = (p) => tops.some((top) => real(String(p)) === top || real(String(p)).startsWith(`${top}/`));
   const swap = () => { renameSync(folder, `${folder}-real`); symlinkSync(target, folder); flips++; };
   const back = () => { rmSync(folder); renameSync(`${folder}-real`, folder); };
-  // The swap and the open are one step here: a second open below the folder waits for the first.
+  // Why: Two opens at once would each swap the folder and break it: the second waits for the first.
   let last = Promise.resolve();
   fspCjs.open = (p, ...rest) => {
     if (!below(p)) return open(p, ...rest);

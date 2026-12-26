@@ -203,6 +203,7 @@ export function guardedCodexHome(rulesText, { base = codexHomesBase(), userHome 
       const tmp = join(dir, 'rules', `.worca.rules.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
       try { writeFileSync(tmp, rulesText); renameSync(tmp, file); } finally { rmSync(tmp, { force: true }); }
     }
+    // Why: Linked last: with a sign-in and no rules file, codex would run without its command rules.
     keepAuthLinked(dir, userHome);
   } catch { /* the spawn then fails on its sign-in and says so */ }
   return dir;
@@ -223,6 +224,7 @@ function keepAuthLinked(dir, userHome) {
   if (!existsSync(want)) { if (link !== undefined) rmSync(auth, { force: true }); return; }
   if (link === want) return;
   const tmp = join(dir, `.auth.json.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
+  // Why: Swap the link by rename: removed and made again, it is missing for a codex that starts in between.
   try { symlinkSync(want, tmp); renameSync(tmp, auth); } finally { rmSync(tmp, { force: true }); }
 }
 
@@ -282,6 +284,7 @@ export function bringCodexThreadHome(home, thread, { homes = knownCodexHomes() }
     const dest = join(home, relative(h, src));
     try {
       mkdirSync(dirname(dest), { recursive: true });
+      // Why: A copy would split the thread: a resume in the other home would miss the later turns.
       try { linkSync(src, dest); } catch { copyFileSync(src, dest); }
       return true;
     } catch { return false; }
@@ -445,6 +448,7 @@ export function latestCodexRolloutLimits(homes = knownCodexHomes()) {
 export function codexLimitsPoll({ homes } = {}) {
   let lastSig = null;
   return async () => {
+    // Why: Without this a test server run by plain `node --test` reads the person's own Codex sessions.
     if (!homes && process.env.NODE_TEST_CONTEXT) return null;
     try {
       const files = recentCodexRollouts(homes ?? knownCodexHomes());
@@ -544,6 +548,7 @@ export function codexMcpOverrides(servers, { passEnv = [], disabledTools = {} } 
       env[k] = v; names.push(k);
     }
     for (const k of passEnv) if (ENV_NAME_RE.test(k) && !names.includes(k) && !declared.has(k)) names.push(k);
+    // Why: Every local user can read argv, so only the names of the env values may go there.
     if (names.length) args.push('-c', `${key}.env_vars=[${names.map(tomlString).join(',')}]`);
     const off = Object.hasOwn(disabledTools, name) && Array.isArray(disabledTools[name]) ? disabledTools[name] : [];
     if (off.length) args.push('-c', `${key}.disabled_tools=[${off.map(tomlString).join(',')}]`);
@@ -616,9 +621,9 @@ export function tomlString(s) {
 export function buildCodexArgs({ systemPrompt, model, effort, resumeThreadId, addDirs, sandbox, images, lockdown, mcp } = {}) {
   const mode = sandbox === 'read-only' ? 'read-only' : 'workspace-write';
   const dirs = mode === 'read-only' ? [] : (Array.isArray(addDirs) ? addDirs.filter((d) => typeof d === 'string' && d) : []);
-  // `-i <FILE>...` takes several values: placed right after the subcommand, the next token is always a flag,
-  // never the `-` stdin prompt (plans/ask-on-codex-spike.md (f)).
+  // Why: -i takes several values: put last, it would swallow the "-" that stands for the stdin prompt.
   const imgs = (Array.isArray(images) ? images.filter((p) => typeof p === 'string' && p) : []).flatMap((p) => ['-i', p]);
+  // Why: Without --ignore-user-config codex loads the user's own MCP servers and hooks, which no Worca rule covers.
   const args = ['exec'];
   if (resumeThreadId) {
     args.push('resume', resumeThreadId, ...imgs, '--json', '--skip-git-repo-check', '--ignore-user-config', '-c', `sandbox_mode="${mode}"`);
@@ -748,8 +753,7 @@ export function createCodexNormalizer({ model, priorUsage = null, unpriced = fal
     const completed = evt.type === 'item.completed';
     if (it.type === 'collab_tool_call') return collabEvents(it, completed);
     if (!completed) {
-      // D15: a tool row shows while the call runs; its result follows at completion. A shell command is seen the
-      // moment it starts, so an Ask turn's watchdog (ask/turn.mjs) stops the chat before the command runs on.
+      // Why: An Ask chat's watchdog stops a shell command by this row: sent at completion, it comes too late.
       const call = evt.type === 'item.started' && !startedTools.has(it.id) ? startedCall(it) : null;
       if (!call) return [];
       startedTools.add(it.id);
@@ -1008,6 +1012,7 @@ export async function runCodexProcess({
       const { env } = composeSpawnEnv({ ...envOpts, ...(Object.keys(ownEnv).length ? { runEnv: ownEnv } : {}), ...(tryGuard ? { tryGuard } : {}) });
       // The run env stays out of this child's env (its shell would read the registry secrets), but the run's scratch
       // folders and the git ceiling of a run without a project are no secret and must reach the agent.
+      // Why: Without this the agent's git could find a repository above a run that has no project.
       carryRunScratch(env, runSpawnEnv);
       // Command rules live in a worca-managed CODEX_HOME.
       if (!remote && plan.prefixes.length) env.CODEX_HOME = guardedCodexHome(codexRulesFile(plan.prefixes));
@@ -1020,6 +1025,7 @@ export async function runCodexProcess({
       if (role) {
         try {
           // Remote: a private dir uploaded at its mirrored path (superviseSpawn stagedDir), so the sandbox gets this file only.
+          // Why: A folder of its own: the whole folder is uploaded, and the shared one holds other runs' role files.
           if (remote) { roleDir = mkdtempSync(join(tmpdir(), 'worca-codex-role-')); defer(() => rmSync(roleDir, { recursive: true, force: true })); }
           const dir = roleDir ?? join(worcaHome(), 'tmp', 'codex-roles');
           mkdirSync(dir, { recursive: true });
@@ -1045,6 +1051,8 @@ export async function runCodexProcess({
         extra.push(...route.args);
       } else if (endpoint) {
         // The endpoint's key and headers join codex's env only now, so no MCP server is handed them.
+        // Why: Only now: codexMcpOverrides above passes every name in env to each
+        // MCP server, and this key must not reach them.
         Object.assign(env, endpoint.env); extra.push(...endpoint.args);
       }
       // The effort the model takes (codexEffortFor): a pick it does not list runs at the nearest one it does, said once.

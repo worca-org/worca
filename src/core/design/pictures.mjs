@@ -70,7 +70,7 @@ export const DESK_REASONS = Object.freeze({
 });
 
 const OPEN_KEPT = fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0);
-/** An ask is an agent's file: never followed (no such flag on Windows: lstat first), never waited on as a FIFO. */
+// Why: An agent can swap its file for a FIFO after the check: a plain open would then block the server.
 const OPEN_ASK = fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0);
 /** `<name>.ask.json`: the only names in work/.pictures/ the desk reads (the command's dot temps and the done files are
  *  left alone). */
@@ -105,6 +105,7 @@ export function savePicture({ designId, name, ext, bytes }) {
     for (const other of PICTURE_EXTS) {
       if (other === ext) continue;
       try {
+        // Why: The new picture is saved and paid for: an old type that stays must not fail it.
         removeWorkEntry(designId, base, `${name}.${other}`, { aside: true });
       } catch (err) {
         console.warn(`[worca-design] ${name}.${other} could not be removed (${err.code ?? err.message}): left in place`);
@@ -141,15 +142,7 @@ export function keepPicture({ designId, id, ext, bytes }) {
   }
 }
 
-/**
- * The bytes of a made picture's kept copy, by its row's id and type: the path is built from those two, checked, never
- * from a URL. Opened without following a link or waiting on a FIFO, and read only when it is a regular file of at
- * most PICTURE_BYTES_MAX.
- * @param {string} designId
- * @param {{ id: number, ext: string }} row
- * @returns {Buffer|null} null for a bad id or type, a copy that is not there or cannot be opened (never a throw: an
- *   fs error's message carries the server path), or one that is not such a file
- */
+// Why: Never follow a link or wait on a FIFO here: the bytes go to the browser.
 export function readKeptPicture(designId, { id, ext }) {
   const file = keptName(id, ext);
   if (!file) return null;
@@ -171,15 +164,7 @@ export function readKeptPicture(designId, { id, ext }) {
   }
 }
 
-/**
- * The ask at `path`, `<name>.ask.json` with `name` checked already: an agent's file, so read only when it is a regular
- * file of at most PICTURE_ASK_MAX bytes (lstat; then opened without following a link or waiting on a FIFO, fstat, and
- * read no further than one byte past the bound), holding `{ v: 1, name, at }` with its own name and `at` text of at
- * most AT_MAX. A `shape` or `prompt` that is not text reads as '', which the desk refuses; nothing in it makes a path.
- * @param {string} path
- * @param {string} name
- * @returns {{ name: string, at: string, shape: string, prompt: string }|null} null for anything else
- */
+// Why: An agent writes this file: never follow a link, wait on a FIFO or read past the bound.
 function readAsk(path, name) {
   let fd;
   try {
@@ -270,8 +255,7 @@ export function createPictureDesk({
       return null;
     }
   };
-  /** Writes the done file in the held `base`: a dot temp renamed over the name (placeWorkBytes: mode 0660, so a hosted
-   *  agent reads it through the group). */
+  // Why: Write a temp file and rename it: a direct write goes through a link an agent put at this name.
   const writeDone = (base, body) => {
     placeWorkBytes(designId, base, `${body.name}.done.json`, Buffer.from(JSON.stringify(body)));
   };
@@ -368,8 +352,7 @@ export function createPictureDesk({
         fail(ask, reason, { ms, making: true });
         return;
       }
-      // An answer that came is finished whatever happens meanwhile: a stop now aborts nothing that was paid for.
-      // Its bytes are the service's: a check that throws on them reads as not a picture, so the ask is still answered.
+      // Why: Once the answer came the call is paid: a stop from here on must not drop it, it has to be booked.
       let size = null;
       try {
         size = Buffer.isBuffer(got?.bytes) && got.bytes.length <= PICTURE_BYTES_MAX ? pictureSize(got.bytes) : null;
@@ -463,6 +446,7 @@ export function createPictureDesk({
     start() {
       if (closed || timer) return;
       inWorkFolder(designId, ['.pictures'], { create: true }, (base) => {
+        // Why: An ask left by an earlier drive would be made and paid for again.
         for (const file of readdirSync(base)) removeWorkEntry(designId, base, file, { aside: true });
       });
       inWorkFolder(designId, ['assets', 'made'], { create: true });

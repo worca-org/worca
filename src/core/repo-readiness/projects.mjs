@@ -36,6 +36,7 @@ export async function getReadiness(p, { refresh = false } = {}) {
 }
 
 /** Re-read one project already evaluated (a moved HEAD, a finished run). Only projects with a cached report. */
+// Why: The server awaits none of these functions: a rejection from listProjects would end it.
 export async function reevaluateReadiness(key) {
   if (!key || !readinessEnabled() || !readinessSummary(key)) return;
   try {
@@ -45,6 +46,7 @@ export async function reevaluateReadiness(key) {
 }
 
 /** A user or team change to run.engine moves which tool every project judges: re-read each one already evaluated. */
+// Why: Nobody awaits this and the server handles no rejection: a throw from here would end the server.
 export async function reevaluateAllReadiness() {
   if (!readinessEnabled()) return;
   try { for (const p of await listProjects()) await reevaluateReadiness(p.key); } catch { /* best effort */ }

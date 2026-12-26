@@ -23,8 +23,7 @@ export class AskToolError extends Error {
 /** The key of a tool result's extra MCP content blocks (an image, a PDF) beside its JSON text: rpc-server.mjs sends them
  *  after the text block, and drops the key from the JSON. Only a locked-down chat's media reads carry it. */
 export const MCP_CONTENT = '__mcpContent';
-/** The largest image or PDF a locked-down chat is sent inline through worca's tools (base64 in the tool result; the
- *  model APIs these CLIs call refuse much larger requests). */
+// Why: Sent as base64: the model APIs behind these CLIs refuse much larger requests.
 export const MCP_MEDIA_MAX_BYTES = 20 * 1024 * 1024;
 const MEDIA_MIME = Object.freeze({ '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.pdf': 'application/pdf' });
 /** The image or PDF mime of a file name, or null. */
@@ -215,9 +214,7 @@ export function splitUnifiedDiff(text) {
   for (const line of lines) {
     const member = MEMBER_HEADER_RE.exec(line);
     if (member) {
-      // The member header is a section of ITS OWN: anything after it must earn a
-      // section, so an unreadable body can never ride along inside the one part
-      // of a workspace patch that is kept without a path.
+      // Why: A member header is kept without a path: text placed in its section would skip the secret filter.
       flush();
       projectKey = member[1];
       sections.push({ path: null, oldPath: null, projectKey, member: true, header: false, added: 0, removed: 0, text: `${line}\n` });
@@ -247,6 +244,8 @@ export function splitUnifiedDiff(text) {
     // the inner patch of `diff.submodule=diff`, then ships the credential file after
     // it under `aaa.txt`. A section git never opened resolves no path, so it is
     // dropped whole — the harmless first file goes with it rather than carrying it.
+    // Why: A saved patch may lack the a/ and b/ prefixes: only these label lines then name
+    // both files, and a missed name lets a credential file through.
     if (cur.hasHeader && !cur.inHunks && !cur.fromPlus && line.startsWith('+++ ')) {
       // The `+++ ` line WINS over the `diff --git ` header: git tab-terminates a
       // name that needs it, so this line is unambiguous where the header is a
@@ -363,8 +362,7 @@ const SCHEDULE_FIELDS = { when: SCHEDULE_WHEN, every: SCHEDULE_EVERY, until: SCH
  */
 export function createAskTools(deps) {
   const L = deps.limits;
-  // The guardrail match for a path (secret-paths.mjs isSecretPath, injected): with patterns but no matcher, every
-  // path counts as protected, so a bundle that forgot the matcher hides too much, never a secret.
+  // Why: With no matcher every path counts as protected: a bundle that forgot it would show secret files.
   const isProtectedBasename = (p, patterns) => (typeof deps.isSecretPath === 'function'
     ? deps.isSecretPath(p, patterns) : Array.isArray(patterns) && patterns.length > 0);
   // git missing on this machine (P0): an absent dep means git is on, so every existing caller is unchanged.
@@ -754,11 +752,7 @@ export function createAskTools(deps) {
     if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, redactDeep(x, redact)]));
     return v;
   };
-  // Answers built from stored text that carry it as it is: a card shows what a change replaces, a refusal quotes a value,
-  // a list names saved things. The server makes each card again from the call's input, so these may be redacted.
-  // edit_canvas, build_workflow, draft_agent, draft_script, propose_workflow and the design tools are not here: their
-  // answer is what gets applied, and composer-deps.mjs refuses a hidden value in it (build_workflow redacts its own list
-  // of the commands its scripts run).
+  // Why: Never list a tool whose answer is applied: a typed credential would be saved as its mark.
   const REDACTED_ANSWERS = ['propose_run', 'propose_run_sequence', 'preview_schedule', 'propose_schedule_change', 'propose_policy_change', 'propose_metrics_change',
     'propose_away_mode_change', 'propose_model_change', 'propose_clone_project', 'propose_project_change', 'propose_workspace_change', 'propose_actions_change',
     'propose_mcp_change', 'propose_network_proxy_change', 'propose_corporate_proxy_on', 'propose_environment_spec_change', 'propose_environment_build',
@@ -851,6 +845,7 @@ export function createAskTools(deps) {
     const R = deps.redact;
     return { ...out, projects: out.projects.map((p) => {
       const s = m.get(p.key);
+      // Why: Redact before the cut: half a token is no longer recognised and would reach the model.
       return s ? { ...p, sync: { ...s, base: String(R(String(s.base))).slice(0, 255) } } : p;   // base is repository text: redact, then cut
     }) };
   }
@@ -1078,11 +1073,7 @@ export function createAskTools(deps) {
       if (row.archived_at) return EMPTY_DIFF();
       const offset = clampInt(input.offset, 0, Number.MAX_SAFE_INTEGER, 0);
       const maxBytes = clampInt(input.maxBytes, 1, L.diffMaxBytes, L.diffDefaultBytes);
-      // Paging re-entered here per page with a full read + section split + redact of
-      // the WHOLE patch (a 5 MB diff at the default page = ~85 passes — review of
-      // PR #376). The filtered body is memoised per run for the life of this
-      // closure (one MCP child = one turn); the row's stamp guards a run that
-      // finishes and writes its patch mid-turn.
+      // Why: A run can write a new patch mid-turn: without this stamp the old cached one is shown.
       const stamp = `${row.id}|${row.updated_at ?? row.updatedAt ?? ''}|${row.mtime ?? ''}|${row.status ?? ''}`;
       const hit = diffPageCache.get(row.id);
       if (hit && hit.stamp === stamp) {
@@ -1146,7 +1137,7 @@ export function createAskTools(deps) {
       // The schedule fields (when / every) are read in the user's zone; a bundle without
       // schedules (an older child, tests) validates them in this machine's zone.
       const sch = deps.schedules;
-      // The validator reads presets as this thread's reader; `owner` only when there is one.
+      // Why: Without owner the validator reads everyone's presets, not only this person's.
       const who = viewer() ? { owner: viewer() } : {};
       const r = await deps.validateProposal(inp, sch
         ? { attachments, timeZone: sch.timeZone(), nowMs: sch.now(), scheduleDefaults: sch.defaults(), ...who }
@@ -1294,12 +1285,7 @@ export function createAskTools(deps) {
       if (!hit) throw new AskToolError('read_run_artifact: artifact not found');
       const offset = clampInt(input.offset, 0, Number.MAX_SAFE_INTEGER, 0);
       const maxBytes = clampInt(input.maxBytes, 1, L.artifactReadMaxBytes, L.artifactReadDefaultBytes);
-      // The WHOLE artifact is read and redacted, then sliced — deliberately, and
-      // not an oversight. Paging a large text artifact (a deck's standalone HTML
-      // runs to several MB) therefore re-reads and re-redacts it per page. The
-      // obvious fix is a ranged read, and it is refused: redaction would then see
-      // only one window at a time, so a secret straddling a page boundary could
-      // slip through. Correctness over speed on a redaction path.
+      // Why: Redact all of it, then cut: a secret split between two pages matches in neither and would be shown.
       const { text, truncated, totalBytes, nextOffset } = sliceBytes(deps.redact(hit.text), offset, maxBytes);
       return { runId: row.id, relPath: hit.rel, text, truncated, totalBytes, nextOffset };
     },

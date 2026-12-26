@@ -207,8 +207,7 @@ export function createRunTarget({ host: el, deps, form }) {
     }
     // The select is filled without a change event: the tag-dimension slots follow the restored workspace.
     if (state.runTarget === 'workspace') { void form.refreshRunTagDims(); void form.runPrFields().refresh(); }
-    // A background list refresh (keepMembers) leaves a still-selected workspace's member rows and
-    // branch picks alone; only a changed selection repaints them.
+    // Why: A background refresh must not rebuild the member rows: the branches picked there would be lost.
     if (keepMembers && state.selectedWorkspaceId && state.selectedWorkspaceId === shown) return;
     form.renderWorkspaceMembers();
     form.renderWorkspaceSourceBranches();

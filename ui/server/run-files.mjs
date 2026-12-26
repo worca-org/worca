@@ -146,6 +146,7 @@ async function sendRawFile(res, { rel, open, download = false, asPdf = false, no
 async function sendArtifactRaw(res, row, rel, { download = false, asPdf = false } = {}) {
   const hit = await resolveIndexedArtifactFileForRow(row, rel);
   if (!hit) return res.status(404).json({ error: 'artifact not found' });
+  // Why: Open only with openArtifactUnder: an agent can swap the file for a link after the lookup.
   return sendRawFile(res, { rel: hit.rel, open: () => openArtifactUnder(hit.base, hit.rel), download, asPdf });
 }
 /** A raw route's query flags. */

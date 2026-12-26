@@ -76,7 +76,7 @@ export function createTerminalTool({ doc, win, fetch, sendWs, confirm = null, lo
   screen.append(...probes.map(([, p]) => p), host);
   el.append(context, banners, screen);
 
-  // An answer that says nothing is null: a start, a close or a list with no answer must not read as done.
+  // Why: A cut-off answer reads as {}: a close would count as done while its shell still runs.
   async function api(method, url, body) {
     const out = await jsonFetch(method, url, body, { fetch });
     return Object.keys(out).length ? out : null;
@@ -262,6 +262,7 @@ export function createTerminalTool({ doc, win, fetch, sendWs, confirm = null, lo
     const x = id ? st.sessions.get(id) : null;
     if (!x || x.status !== 'running') return true;     // never started, or already ended: the tab just leaves
     if (st.closing.has(id)) return false;
+    // Why: Ask also when idle: closing the shell kills its background jobs and loses its output.
     if (x.commands > 0) {
       const name = title(tab);
       const n = x.commands === 1 ? 'A command has' : `${x.commands} commands have`;
@@ -391,6 +392,7 @@ export function createTerminalTool({ doc, win, fetch, sendWs, confirm = null, lo
       st.replaying = queue;
       let resized = false;
       const step = (i) => {
+        // Why: Else an older replay goes on writing its shell's output into the screen of the one shown since.
         if (st.replaying !== queue || st.term !== term) return;          // a newer replay or attach took over
         if (i >= parts.length) {
           st.replaying = null;

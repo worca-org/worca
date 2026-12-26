@@ -203,20 +203,7 @@ export async function guardrailSetReferences(id) {
   return scanReferences(id);
 }
 
-/**
- * Delete a saved set. Refuses built-ins and unsafe ids (false); throws
- * ReferencedError (with the structured referencing list) while any resume-point
- * pin exists — nothing deleted; false when no row exists; true on removal.
- * The reference scan runs INSIDE the same tx as the DELETE (raw prepare()
- * reads — tx() non-reentrancy bars nested tx() calls, not reads), so a pin
- * written between scan and DELETE can never slip through and dangle. House
- * precedent (plugin-workflows removePluginWorkflows) scans outside its tx; we
- * deviate deliberately: a stranded workflow ref merely falls back to the
- * default topology, a stranded guardrail pin silently downgrades a paused
- * run's selected SECURITY policy to Permissive at resume.
- * @param {string} id
- * @returns {Promise<boolean>}
- */
+// Why: Scan inside the transaction: a run another process pins in between would resume with no guardrails.
 export async function deleteGuardrailSet(id) {
   if (isBuiltinGuardrailSetId(id)) return false; // built-ins are undeletable
   if (!isSafeSetId(id)) return false;            // SECURITY: reject unsafe ids

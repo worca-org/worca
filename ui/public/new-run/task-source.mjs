@@ -101,12 +101,7 @@ export function createTaskSource({ host: el, deps, form }) {
       syncSourceToggle();
     } else if (fresh && fresh !== state.activePluginSource
         && JSON.stringify(fresh) !== JSON.stringify(state.activePluginSource)) {
-      // Same source, CHANGED payload — its `profiles` roster is the usual thing
-      // that moves behind the pane's back (added/removed in Plugins settings).
-      // Re-point and re-mount, or the profile bar keeps offering a stale list.
-      // `fresh` is a new object on EVERY fetch, so equality is by value: an
-      // unchanged source keeps the mounted pane (and the user's search, results
-      // and picked task) instead of rebuilding it on each return to this view.
+      // Why: Every fetch makes new objects: compared by identity, each visit would drop what is typed here.
       state.activePluginSource = fresh;
       mountPluginSourcePane(fresh);
     }
@@ -174,16 +169,9 @@ export function createTaskSource({ host: el, deps, form }) {
   // validateConfig gate first (= "Test connection"); then the declarative pane.
   async function mountPluginSourcePane(src) {
     const host = el.pluginSourcePane;
-    // A caller that lost the pane while it awaited (an onPick/retry resolving
-    // after the user switched sources) must not claim it back and orphan the
-    // current owner's loop. Synchronous, so it cannot race the claim below.
+    // Why: An await can end after the person changed the source: claiming then leaves the new pane stuck.
     if (state.activePluginSource !== src) return;
-    // Claim the pane BEFORE the first await. Every mount takes a run id, and any
-    // older mount still in flight (a slow binding fetch, the SSO poll loop) stands
-    // down at its next owns() check. Source identity alone is NOT enough: the
-    // same src object is remounted when the project changes, and the binding is
-    // per-project — an old project's late resolve must never paint (or pin a
-    // profile for) the newly selected project's pane.
+    // Why: Claim before any await: a late answer for another project, same source, must not set its profile.
     const run = (Number(host.dataset.gateRun) || 0) + 1;
     host.dataset.gateRun = String(run);
     const owns = () => host.isConnected && host.dataset.gateRun === String(run)
@@ -288,6 +276,8 @@ export function createTaskSource({ host: el, deps, form }) {
       let v;
       try { v = await call('validateConfig', {}); }
       catch (e) { v = { ok: false, errors: [{ message: e.message }] }; }
+      // Why: A slow check for the project before would paint its pane over this
+      // one, and a task picked there would start the run.
       if (!owns()) return;   // user switched away / remounted meanwhile
       if (v && v.ok === true) break;
       // { pending } is setup legitimately mid-flight (an SSO sign-in the

@@ -1760,6 +1760,7 @@ function keepUndrawn(conn, upstream) {
   let stored = null;
   try { stored = JSON.parse(conn.dataset.upstream || 'null'); } catch { stored = null; }
   if (!stored || typeof stored !== 'object') return;
+  // Why: Headers stored for one provider can hold its key: they must never go to another provider.
   if (stored.provider !== upstream.provider || String(stored.model || '').trim() !== upstream.model) return;
   for (const [k, v] of Object.entries(stored)) {
     if (DRAWN_KEYS.has(k) || k in upstream || (OWN_KEYS.has(k) && upstream.provider !== 'copilot')) continue;

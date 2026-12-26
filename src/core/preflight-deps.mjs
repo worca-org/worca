@@ -71,6 +71,7 @@ export function satisfies(installed, spec) {
 export function installedVersion(name, root) {
   let dir = root;
   for (;;) {
+    // Why: require.resolve fails when a package's `exports` hides package.json: worca would not start.
     const pkg = readJson(path.join(dir, 'node_modules', name, 'package.json'));
     if (pkg) return typeof pkg.version === 'string' ? pkg.version : '0.0.0';
     const up = path.dirname(dir);

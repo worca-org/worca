@@ -16,6 +16,7 @@ export function isBoardKind(kind) {
 // A section's id names its folder, its element and its files. The preview bridge is a classic script that can load
 // nothing: it keeps its own copy of this rule and of the cap below.
 export const SECTION_ID_RE = /^[a-z][a-z0-9-]{0,31}$/;
+// Why: The preview bridge has its own copy of this cap: raised here alone, it refuses a bigger design.
 export const MAX_SECTIONS = 40;
 
 // The build statuses by what they mean for a round. `planning` to `paused` are open, the others are its end.

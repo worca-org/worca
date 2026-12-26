@@ -141,6 +141,7 @@ export function parsePathList(text, max = Infinity) {
     let p = line.trim();
     if (!p || p.startsWith('#')) continue;
     if (p.length >= 2 && (p[0] === '"' || p[0] === "'") && p[p.length - 1] === p[0]) p = p.slice(1, -1).trim();
+    // Why: One malformed file: URL must not fail the whole pasted list.
     if (/^file:\/\//i.test(p)) { try { p = fileURLToPath(p); } catch { /* left as is: it reads as not a full path */ } }
     if (/^(?:\/|~\/)/.test(p)) p = p.replace(/\\(.)/g, '$1');
     if (!p || seen.has(p)) continue;
@@ -159,10 +160,8 @@ const closed = (p) => readdir(p).then(() => false, denied);
 // The promise realpath, which is realpath(3), as the harness compares.
 const realOrSelf = (p) => realpath(p).catch(() => resolve(p));
 
-// Read-only git: GIT_OPTIONAL_LOCKS=0 keeps even an index refresh from writing into the repository. No guard: rev-parse
-// runs no program a repository can name, and a repository whose config the guard refuses must not read as "not a git
-// repository". git's own "no" is null. A git that gave no answer (too slow and ended, or it could not start) throws, with
-// the words that follow the folder's name: read as "no", it would call a good repository none.
+// Why: Unguarded: other git commands than rev-parse run programs that a repository
+// names. A guard refusal would read as "not a git repository".
 async function git(cwd, args) {
   const r = await runGit(cwd, args, { timeout: GIT_TIMEOUT_MS, env: { GIT_OPTIONAL_LOCKS: '0' }, kill: 'close', guard: false });
   if (r.code >= 0) return r.ok ? r.stdout.trim() : null;
@@ -322,8 +321,7 @@ async function classify(row, ctx) {
   const real = await realOrSelf(row.path);
   const top = await realOrSelf(repo.top);   // the folder the member path below opens
   const lifted = real !== top;
-  // A case-insensitive disk (macOS, Windows) opens `~/dev/API` as `~/dev/api`, but projectKey keeps
-  // the typed case: a new row takes the disk's spelling, the one a picker or a folder scan gives.
+  // Why: projectKey keeps the letter case: stored as typed, one folder could become two projects.
   const caseOnly = real !== row.path && real.toLowerCase() === row.path.toLowerCase();
   const path = lifted ? repo.top : caseOnly ? real : row.path;
   const liftedFrom = lifted ? [row.path] : [];

@@ -107,7 +107,7 @@ export async function htmlToText(html, baseUrl = null, { maxChars = 100_000, sco
   parser.end();
   full = false;                                   // closing fences/blocks of still-open elements get through
   while (stack.length) close(stack.pop());
-  // The spaces before a line break are matched from their first one only: a long run is read once.
+  // Why: Without the lookbehind a page with one long run of spaces blocks the whole server for seconds.
   const clean = redactAskText(out.replace(CONTROL, '').replace(/(?<![ \t])[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim());
   if (scoped && !clean && !cut) return htmlToText(src, baseUrl, { maxChars, scope: false, budgetMs });
   return {

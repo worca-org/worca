@@ -116,6 +116,7 @@ const recordOf = (host, label, given) => given ?? (host.isWorkspace && label != 
  */
 export async function teardownMember(host, key, info, branchRecord, { detached, label, readOnly = false, unopened = null }) {
   const wt = info.worktreeDir;
+  // Why: Before the commit: what Worca wrote into CLAUDE.md would end up on the person's branch.
   if (detached) await host._stripClaudeMdSections(key, wt);   // before the commit: that file is not excluded from it
   // Commit the agent's work onto the feature branch BEFORE removal. Without
   // this, removeWorktree(force:true) discards the working tree and the kept
@@ -138,6 +139,7 @@ export async function teardownMember(host, key, info, branchRecord, { detached, 
   if (!merged && !readOnly && branchRecord && info.branch) noteLeftAt(branchRecord, await tipOf(host, key, info));
   const end = { retained, kept: false, merged, dropped: false, commit };
   if (retained) {
+    // Why: If the checkout is deleted by hand or lost before a discard, this copy is all that is left of the work.
     await host._snapshotRetained(info, label);
     return end;
   }
@@ -181,7 +183,7 @@ export async function stripClaudeMdSections(host, key, wt) {
   for (const e of host.injectedPaths?.[key] ?? []) {
     if (e?.kind !== 'claudeMdSection' || !e.path) continue;
     try {
-      // A project may link its CLAUDE.md inside the checkout; one that leads out of it is not worca's to rewrite.
+      // Why: An agent may have made this file a link: Worca must not write where it leads outside the checkout.
       const [root, file] = await Promise.all([realpath(wt), realpath(join(wt, e.path))]);
       await inRealFolder(root, dirname(file), async (d) => {
         const at = d.at(basename(file));
@@ -189,6 +191,7 @@ export async function stripClaudeMdSections(host, key, wt) {
         const after = stripClaudeMdFence(before, host.pipeline?.id);
         if (after !== before) await writeFileAtomic(at, after, { mode: (await lstat(at)).mode & 0o777 });
       }, { create: false });
+    // Why: A throw here would end the teardown before the agents' work is committed.
     } catch { /* best-effort: a missing file needs no strip */ }
   }
 }
@@ -282,6 +285,7 @@ export async function mergeBack(host, key, info, branchRecord, { retained = fals
     }
     return true;
   } catch (err) {
+    // Why: A throw here would skip saving the run's state and leave the other checkouts behind.
     return notMerged('failed', (err && err.message) || String(err));
   }
 }
@@ -316,6 +320,7 @@ export async function closeMcp(host) {
  * §8.11 stray scan, (8) the run.json durability copy, (9) guarded rm -rf (§8.13).
  */
 export async function teardownRunRoot(host) {
+  // Why: This config holds secrets: it goes first, as a later step can fail or keep the run root.
   await host._closeMcp();   // first, so no later step that fails or keeps the run root leaves the MCP config's secrets behind
   if (host.runRootMode !== 'detached') {
     if (host.isWorkspace) await host._teardownWorktreeAll();
@@ -380,7 +385,7 @@ async function teardownDetached(host) {
     let unopened = null; const unsaved = [];
     const own = await host._openCheckout(work).catch((err) => { unopened = err.message; });
     if (own) try {
-      // rescue FIRST (read-only), as the git and folder arms do: an agent's edit to a mounted skill is never lost
+      // Why: Rescue before the removal, or an agent's edit to a mounted skill is lost.
       const rescued = await rescueModifiedMounts({
         baseDir: own, entries: host.injectedPaths?.[NO_PROJECT_KEY] ?? [], pipelineDir, scope: NO_PROJECT_KEY, pipelineId: host.pipeline?.id, unsaved,
       });
@@ -401,8 +406,7 @@ async function teardownDetached(host) {
     host.workDirs.delete(NO_PROJECT_KEY);
   }
   if (host.runRoot) {
-    // (6) run-root mounts (the workspace skill mount) — `.claude/` is whitelisted
-    // by the §8.11 known set, so only this rescue can catch edits inside it.
+    // Why: The scan below skips .claude, so an agent's edit to a skill there would be lost without this.
     const unsaved = [];
     const rootRescued = await rescueModifiedMounts({
       baseDir: host.runRoot, entries: host.injectedPaths?.runRoot ?? [], pipelineDir,
@@ -484,6 +488,7 @@ export async function snapshotRetained(host, info, key = null) {
   const pipelineDir = host.pipeline?.dir;
   if (!pipelineDir || !info?.worktreeDir) return;
   const name = retainedWorkPatchName(host.isWorkspace ? key : null);
+  // Why: Only under the guard: an agent may have set the programs that git runs in a try's copy.
   const tryEnv = host._tryGitEnv();   // final review round 2: a try's snapshot runs the copy's programs only under the guard
   const snap = await snapshotWorktreePatch(info.worktreeDir, join(pipelineDir, name), tryEnv ? { gitEnv: tryEnv } : {});
   for (const lock of snap.clearedLocks || []) await host._recordRunWarning(staleGitLockNote(lock));
@@ -516,10 +521,7 @@ export async function recordCommitFailure(host, result, { key = null, info, bran
   };
   let target = branchRecord;
   if (!target) {
-    // Synthesize the record: retention must ALWAYS be visible to
-    // retainedWorkFor/archive/discard, not only to a human reading warnings.
-    // branchRecord came FROM state.branches[key] / state.branch, so a null one
-    // means that slot is empty — this never overwrites a non-null record.
+    // Why: With no record nothing says that work is kept here, and Archive or the sweep would delete it.
     target = { feature: info?.branch || null, worktreeDir: info?.worktreeDir || null };
     if (host.isWorkspace && key != null) {
       host.state.branches[key] = target;
@@ -568,13 +570,11 @@ export async function keepCheckoutByPolicy(host) {
   const { keepAfterRun } = await import('./checkout.mjs');   // lazy: no import cycle, no cost when unused
   const kept = await keepAfterRun({ pipelineId: host.state.id, log: (m) => host._log('worktree', 'info', m) });
   if (!kept) return;
-  // _teardownRunRoot already _persist()ed the pre-checkout branch record. keepAfterRun stamped the
-  // checkout with a targeted UPDATE, so mirror it into memory: a later _persist() must not erase it.
+  // Why: Without this a later save of the run from memory erases the record of the kept checkout.
   await host._mirrorBranchRecords();
 }
 
-/** A targeted UPDATE (checkout.mjs updateBranchRecords) wrote branch records: copy them into memory so a later
- *  _persist() (writeState re-serializes branch / workspace_meta) never erases them. */
+// Why: Without this the next _persist writes the old records back, and a kept checkout is forgotten.
 export async function mirrorBranchRecords(host) {
   const { findPipelineRowById } = await import('./runs/run-rows.mjs');
   const row = findPipelineRowById(host.state.id);
@@ -590,8 +590,7 @@ export async function mirrorBranchRecords(host) {
 
 /** #620 (D9): after teardown the branch holds the run's final commit; check it against its fetched base. */
 export async function checkBaseAfterRun(host) {
-  // 3a: a try's branch lives in Worca's copy, and a try never fetches. The persisted fact, not only opts: a stopped paused
-  // try's harness carries no opts.workflowTest (final review C1).
+  // Why: A try's branch is in Worca's copy of the project: this check would fetch from the network for it.
   if (host._isTestTry()) return;
   if (host.workMode !== 'git') return;
   if (host._isWorkspaceScan() || !host.state.id || !ENDED_SET.has(host.state.status)) return;
@@ -700,7 +699,7 @@ export async function commitWork(host, info, branchRecord = host.state.branch, {
   // ignoreAbort on every call: teardown runs after stop/error has aborted the
   // signal, so binding it would no-op these commands and lose the partial work.
   const gitOpts = { cwd, ignoreAbort: true };
-  // `normal`: a repository can set that git says nothing of new files, and then nothing of a folder it could not open either.
+  // Why: A repository can set that git hides new files: the run would read as clean, and they would be deleted.
   const status = await host._git(['status', '--porcelain', '--untracked-files=normal'], gitOpts);
   if (!status.ok) {
     if (!mayBeThere(cwd)) {
@@ -761,9 +760,7 @@ export async function commitWork(host, info, branchRecord = host.state.branch, {
     const out = await unstage(unstagePaths);
     if (!out.ok) return notStaged(out);
   }
-  // §8.8 status recheck: with mounts present the porcelain gate above is never
-  // clean, so a run whose agent changed nothing would attempt a commit that fails
-  // with "nothing to commit". Re-check what actually got staged.
+  // Why: Mounts keep git status from reading clean: a commit of nothing would fail and keep the checkout.
   if (excludePathspecs.length || forcePaths.length || unstagePaths.length) {
     const staged = await host._git(['diff', '--cached', '--quiet'], gitOpts);
     if (staged.ok) {   // exit 0 => nothing staged

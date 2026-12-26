@@ -70,7 +70,9 @@ let slotWaiters = [];   // resolvers woken whenever a slot may have come free: a
 function slotFreed() { const w = slotWaiters; slotWaiters = []; for (const r of w) r(); }
 /** A waiting job leaves the waiting set once a slot is free, checked again (synchronously) at every slotFreed. */
 async function takeSlot(seq) {
+  // Why: Without this the slot is taken before startJob marks the job waiting, so its look never counts.
   await null;   // startJob has registered the job (and its waiting mark) by now
+  // Why: slotFreed wakes every waiter at once: check again in a loop, or more than MAX_JOBS jobs run.
   while (activeJobs() >= MAX_JOBS) await new Promise((r) => { slotWaiters.push(r); });
   waitingReads.delete(seq);
 }
@@ -477,6 +479,7 @@ function guard(seq) {
   const f = requireFeature(seq);
   if (f.status === 'archived') throw new RequirementsError('CONFLICT', 'this feature is archived; restore it first');
   if (isBusy(seq)) throw new RequirementsError('BUSY', 'Worca is still working on this feature. Try again in a moment.');
+  // Why: Before the caller writes its turn: refused later, the answers stand and no round reads them.
   assertCapacity();   // before an answers or finish turn is written for a job that could not start
   return f;
 }

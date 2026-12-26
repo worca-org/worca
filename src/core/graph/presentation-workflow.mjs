@@ -5,6 +5,7 @@ import { deepFreeze } from './builtin-workflows.mjs';
 
 export const PRESENTATION_WORKFLOW_ID = 'wf_presentation';
 
+// Why: New nodes or wires: append the old fingerprint and bump SCHEMA_VERSION, or old installs break.
 export const GRAPH_PRESENTATION_WORKFLOW = deepFreeze({
   id: PRESENTATION_WORKFLOW_ID,
   name: 'Presentation',
@@ -80,22 +81,7 @@ export const GRAPH_PRESENTATION_WORKFLOW = deepFreeze({
   ],
 });
 
-/**
- * Structural fingerprint of a stored graph: sorted node ids + sorted wire ids.
- * Deliberately ignores geometry and config — a seeded row that only moved on the
- * canvas is still the shipped shape, and re-seeding it loses nothing.
- *
- * SHAPE here means nodes and wires, and nothing else. A release that changes only
- * `config` — a wire's `maxCycles`, `n_build.awaitAll`, `n_narr.askQuestions`,
- * `n_or.arity` — produces the SAME fingerprint, so the refresh sees a row that
- * already matches and leaves it alone: existing installs keep the old numbers and
- * only a fresh DB gets the new ones. That is the deliberate trade (it is also
- * what stops the refresh clobbering a user's own config tweak on a row that is
- * otherwise the shipped shape). To ship a config change, the fingerprint has to
- * start covering config — which retires every entry below, since none of them
- * would match the new format, so it needs its own migration step rather than an
- * appended line.
- */
+// Why: A config-only change keeps this fingerprint, so existing installs never get it.
 export function presentationGraphFingerprint(graph) {
   const nodes = [...(graph?.nodes || []).map((n) => n && n.id).filter(Boolean)].sort().join(',');
   const wires = [...(graph?.wires || []).map((w) => w && w.id).filter(Boolean)].sort().join(',');

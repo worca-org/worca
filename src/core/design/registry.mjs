@@ -273,6 +273,7 @@ class DesignBuilds {
    */
   claim(designId, { owner } = {}) {
     try {
+      // Why: Group write here would let an agent rename work/ or versions/ and plant a link in its place.
       this._claimDir(designDir(designId), { owner, mode: 0o2750, sharedFallback: true });
       this._claimDir(designWorkDir(designId), { owner, sharedFallback: true });
       closeToWorca(distDir(designId));

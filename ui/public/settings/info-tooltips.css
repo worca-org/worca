@@ -154,6 +154,7 @@ fieldset.source legend{font-weight:600;font-size:13px;padding:0 6px;color:var(--
   line-height:1.5;white-space:pre-wrap;overflow-wrap:break-word;border-color:transparent;
   font-weight:400;font-style:normal;font-variant:normal;font-stretch:normal;}
 .ta-hl:focus-within .ta-hl-back{background:var(--field-focus);}
+/* Why: Colour only: a bold or wider mention moves the text a person sees away from the caret. */
 .mention-ok{color:var(--blue-ink);}
 
 /* High Contrast forces the textarea's transparent text back to CanvasText while

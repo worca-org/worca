@@ -75,6 +75,7 @@ export function createTask({ host: el, deps, form }) {
       lastTask = null;
       el.reuseTask.hidden = true;
       if (t.source === 'prompt' || t.source === 'markdown' || t.source === 'plan') $(`#source-seg button[data-src="${t.source}"]`)?.click();
+      // Why: After setTask the branch field would name the old source as the branch the run commits on.
       form.wantSpent();   // before the switch below, which names the source branch
       setTask(t);
     });

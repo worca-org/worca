@@ -200,9 +200,7 @@ test('lifecycle: real server start -> instance file -> restart (new pid) -> stop
         await new Promise((res) => setTimeout(res, 150));
       }
       assert.ok(pid2, `restart did not bring up a new server: ${second.out()} ${second.err()}`);
-      // The server answers /api/health before it writes ui.json; a portless stop in
-      // that window resolves PORT/4317 instead (incident 2026-10-02). Wait for the
-      // file to name the new server before relying on it.
+      // Why: /api/health answers before ui.json is written: a stop sent then looks at port 4317 and fails.
       let named = false;
       for (let i = 0; i < 100 && !named; i++) {
         try { named = JSON.parse(await readFile(file, 'utf8')).pid === pid2; } catch { /* not yet */ }

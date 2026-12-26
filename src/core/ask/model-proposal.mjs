@@ -93,6 +93,7 @@ function secretErrors(model) {
   const errs = [];
   if (isObj(model.env)) {
     for (const [k, v] of Object.entries(model.env)) {
+      // Why: null removes a stored token; refused here, the chat could never clear one.
       if (v === null) continue;                                     // a delete marker carries no secret
       if (SECRET_ENV_RE.test(k) && !(typeof v === 'string' && modelEnvRef(v.trim()))) errs.push(MODEL_ERRORS.secretEnv(k));
     }

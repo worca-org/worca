@@ -26,6 +26,7 @@ export const createWorkflowTestDeps = (ctx) => ({
     const e = ctx.runs.get(runKey);
     if (!e || !e.orch) return false;
     const ok = e.orch.answer(id, payload, TRY_ANSWERED_BY);   // true only when the run took the answer; the question is cleared only then
+    // Why: Cleared after a refused answer, the question is gone from the page while the run still waits for it.
     if (ok) ctx.resolvePending(e, { id, reason: 'answered' });
     return ok;
   },

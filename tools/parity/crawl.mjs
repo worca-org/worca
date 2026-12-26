@@ -61,6 +61,7 @@ export function ownerOf(route, n) {
 // every server this process started and has not stopped: a SIGINT/SIGTERM stops them before exiting (no orphans)
 const LIVE = new Set();
 const startLive = async (spec, opts) => { const t = await startTarget(spec, opts); LIVE.add(t); const stop = t.stop; t.stop = async () => { LIVE.delete(t); await stop(); }; return t; };
+// Why: A signal skips every finally block: without this the servers of a stopped crawl live on.
 function onSignals() {
   const bye = (sig) => { for (const t of LIVE) { try { process.kill(t.pid, 'SIGTERM'); } catch {} } process.exit(sig === 'SIGINT' ? 130 : 143); };
   process.once('SIGINT', bye); process.once('SIGTERM', bye);
@@ -154,6 +155,7 @@ export async function crawlSide(spec, { worker, workers = 1, port, fixed, templa
     appsAt = 0; held = null; heldPid = null;
     flagKeys = (await api(t, '/api/flags')).flags.filter((f) => !f.locked).map((f) => f.key).sort();
   };
+  // Why: The next start wipes home and the canary log in it: read that log before every stop.
   const reset = async () => { collectCanary(); await t.stop(); await start(); };
   const applyPass = async (flags, v) => {
     await api(t, '/api/flags', Object.fromEntries(flagKeys.map((k) => [k, flags === 'on'])), 'PATCH');
@@ -184,6 +186,7 @@ export async function crawlSide(spec, { worker, workers = 1, port, fixed, templa
           if (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname) || u.protocol === 'data:' || u.protocol === 'blob:') return route.continue();
           side.net.push(`stubbed ${u.hostname}`); return route.abort();
         });
+        // Why: Playwright sends 'page' for our own new page too: without the null check it would be closed.
         let page = null;   // set before any popup can open: the context's 'page' event fires for this page too
         context.on('page', (p) => { if (page && p !== page) { side.net.push('popup closed'); p.close().catch(() => {}); } });
         page = await context.newPage();
@@ -214,16 +217,13 @@ export async function crawlSide(spec, { worker, workers = 1, port, fixed, templa
         const settleNow = async () => {
           const end = Date.now() + 8000;
           side.lastIdle = Math.max(side.lastIdle, Date.now());   // the quiet window starts at the action, not at the last finish
-          // a chat turn in flight (Chat's Stop button, ask-panel.mjs data-ask-stop, shows while it streams) is waited out:
-          // the mock reply arrives in WebSocket frames with gaps longer than the quiet window, and the transcript
-          // rebuilds when it lands
+          // Why: A mock reply pauses for longer than the quiet window: without this a record holds half a reply.
           await page.waitForFunction(() => ![...document.querySelectorAll('[data-ask-stop]')].some((b) => !b.hidden && b.getBoundingClientRect().width > 0),
             null, { timeout: 20000 }).catch(() => {});
           await page.waitForSelector('section.view:not(.hidden)', { state: 'visible', timeout: 6000 }).catch(() => {});
           while (Date.now() < end && (side.pending > 0 || Date.now() - side.lastIdle < 300)) await sleep(50);
           if (process.env.CRAWL_DEBUG && side.pending > 0) log(`settle cap: ${[...inflight].map((r) => `${r.method()} ${r.url()}`).join(' ')}`);
-          // every declared font face loaded, not only the ones requested so far: text that appears late otherwise renders
-          // in a fallback face on one side (a #chat* smoke showed whole transcript lines in another font, DOM equal)
+          // Why: document.fonts.ready skips faces that no text used yet: late text would show in a fallback font.
           await page.evaluate(() => Promise.all([...document.fonts].map((f) => f.load().catch(() => {})))
             .then(() => document.fonts.ready).then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))).catch(() => {});
           // DOM quiet: no mutation for 300 ms (cap 3 s), so a late repaint or a class flip (the graph's 160 ms gv-moving)
@@ -264,8 +264,7 @@ export async function crawlSide(spec, { worker, workers = 1, port, fixed, templa
           })()`).catch((e) => ({ lines: [], hash: '', rendered: false, hrefs: [], err: String(e.message).split('\n')[0] })));
           // the held run's ids differ per server (the port does not: freePortRun)
           const mask = [held, heldPid].filter(Boolean).map((x) => page.getByText(x, { exact: false }));
-          // visually stable: two consecutive shots 100 ms apart must match (up to 4), so a paint caught mid-transition is
-          // never the record (a dev-vs-dev smoke showed an 18 px corner of a segmented control mid-paint after Escape)
+          // Why: One shot can catch a paint half way, also with animations off: only two equal ones count.
           const shoot = () => page.screenshot({ animations: 'disabled', caret: 'hide', mask, maskColor: '#ff00ff' }).catch(() => null);
           const png = await timed('png', async () => {
             let prev = await shoot();
@@ -449,7 +448,7 @@ function pngTools(st, diffsDir) {
   };
 }
 
-/** Hydrated per record (DOM lines from the store), compared one id at a time to keep memory flat. */
+// Why: One record at a time: with the DOM lines of all records loaded at once, memory runs out.
 function compareSides(a1all, b, masks, st, png, level = 'full') {
   const a1 = level === 'screen' ? a1all.filter((r) => r.kind === 'screen') : a1all;
   const byId = new Map(b.map((r) => [r.id, r]));

@@ -666,6 +666,7 @@ export function createDiffTab({ deps }) {
       }
       // A thread deleted elsewhere (another tab, Ask) leaves; a block left empty goes too.
       for (const stale of body.querySelectorAll('.hd-cmt-block [data-thread-id]')) {
+        // Why: A thread deleted elsewhere stays while its reply is open, or the text being typed is lost.
         if (!live.has(stale.dataset.threadId) && stale.dataset.draft !== '1') stale.remove();
       }
       for (const b of body.querySelectorAll(':scope > .hd-cmt-block')) {
@@ -842,10 +843,7 @@ export function createDiffTab({ deps }) {
             pstate.index = patchIndex(splitPatchSections(await res.text()));
           } catch (e) {
             pstate.error = e.message;
-            // Drop the memo, exactly as the Logs tab re-arms itself: keeping a SETTLED
-            // rejection here would show "Could not load the patch: …" for every file
-            // for the life of the screen, recoverable only through Back + reopen.
-            // Concurrent awaiters already hold this promise, so they still settle.
+            // Why: A failed load must not stay memoized: every file would show the error until the page is reopened.
             pstate.patchPromise = null;
           }
         })();
@@ -917,8 +915,7 @@ export function createDiffTab({ deps }) {
       none.textContent = '(no files changed)';
       pane.appendChild(none);
     }
-    // Publish the poke target BEFORE the first fetch settles: a mutation from another
-    // tab can land while this one is still loading.
+    // Why: Set before the first load ends: a comment that lands meanwhile would otherwise not show.
     hdCommentState = { key: hdStoreKey(record), id: record.id, reload };
     // Bodies are markdown. The renderer loads lazily, so the first paint may be
     // plain text; repaint the cards once it is ready (a no-op when it already was,

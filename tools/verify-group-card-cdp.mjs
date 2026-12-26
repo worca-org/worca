@@ -1,12 +1,5 @@
 #!/usr/bin/env node
-// tools/verify-group-card-cdp.mjs — proves in Chrome that the group page (its card, its line of runs and its Runs rail) is
-// laid out and coloured as designed at 1440, 1136 and 390 px, in light and dark.
-// Every state of test/fixtures/group-card-states.mjs is built here through the real groupRow and mounted in the page with the
-// app's own modules and stylesheet. What needs a real layout: the card's width (at most 1040 px); the action row's buttons
-// beside its text, and under it in a narrow card; at 390 px the stats under the headline, cut titles, no time column and the
-// short Stop; the numbers a 20-run line keeps at 358 px; nothing sticking out of the card; the colours being the tokens'.
-// Run: npm run verify:group-card [-- --out DIR]   (env: VERIFY_PORT, CHROME_BIN, CHROME_NO_SANDBOX)
-//   --out DIR  where the PNGs and group-card-measure.json go (default: a new temp folder); the path is printed.
+// Usage: npm run verify:group-card [-- --out DIR] (env: VERIFY_PORT, CHROME_BIN, CHROME_NO_SANDBOX)
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';

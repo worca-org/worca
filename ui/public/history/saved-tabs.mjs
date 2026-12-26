@@ -238,14 +238,7 @@ export function createSavedTabs({ deps }) {
       tabClass: 'hd-tab', secClass: 'hd-sec', badgeClass: 'hd-tab-badge',
       idPrefix: 'hd',
       overflow: {},
-      // hdCurrentRecord(), NOT the captured `record`: build() runs at CLICK time,
-      // and refreshHdFromRow REPLACES histDetailState.record (deep link, and every
-      // pipelines-changed forced reload). Closing over the load-time object is
-      // exactly what the record-identity rule forbids — a tab first opened after the
-      // real row landed would otherwise still render the minimal stub. This is why
-      // initDetailTabs takes buildArgs as a THUNK.
-      // No `initial`: "Details ›" opens the first tab the level shows (Overview), as on
-      // the Running page.
+      // Why: A newer row replaces this record, so a tab opened later would draw the outdated one.
       buildArgs: () => [hdCurrentRecord(record), data],
     });
   }

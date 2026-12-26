@@ -125,8 +125,7 @@ export function registerDesignExportRoutes(app, {
       'X-Worca-Export-Problems': encodeProblems(out.problems),
     });
     const file = createReadStream(out.file);
-    // The folder goes once the file is closed (Windows holds an open file): on success, and on an error or a closed
-    // socket mid-way, where the pipeline destroys the file.
+    // Why: Windows cannot remove a folder while a file in it is open, so the cleanup waits for close.
     file.once('close', () => out.cleanup());
     await pipeline(file, res);
   }
@@ -250,6 +249,7 @@ export function registerDesignExportRoutes(app, {
         return;
       }
       // A file system error names server paths: the log keeps it, the browser gets words.
+      // Why: A file system error names server paths: log it, never send it to the browser.
       console.error(`[worca-design] export of ${design.id} as ${body.format} failed: ${errText(e)}`);
       if (res.headersSent) res.destroy();
       else res.status(500).json({ error: FAILED });

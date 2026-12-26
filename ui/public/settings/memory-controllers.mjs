@@ -42,6 +42,7 @@ export function createMemoryControllers({ host: el, deps }) {
   }
   const memoryHosts = new Set();   // live controllers' hosts, patched when History lands
 
+  // Why: Made per controller, a file reopened during its Save shows the old text, and saving that undoes it.
   const saves = pendingSaves();   // the page is built anew on every visit, and a save outlives it
   function createMemoryController({ host, msgEl, scopeKey, hostProject = null, navigate = true }) {
     const base = memoryApiBase(scopeKey);

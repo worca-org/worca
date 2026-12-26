@@ -269,6 +269,7 @@ export function createChatDock({ doc, host, composer, sessionId, fetch: fetchFn,
     const drafts = cards.pendingDrafts();
     // The modal restores no focus: keep it on New chat, never <body> (where the canvas owns Backspace and the arrows).
     if (drafts.length && !(await leaveDrafts(drafts))) { newBtn.focus(); return; }
+    // Why: A reply can start while the question is open; a new chat would leave it running out of reach.
     if (pending || client.busy()) { input.focus(); return; }          // a reply started while the question was open
     client.newChat(); saveScope({ pinned: false }); cards.reset(); cardEls.clear(); userAtts.clear(); clearFiles(); error = ''; render(); input.focus();
   });
@@ -287,6 +288,8 @@ export function createChatDock({ doc, host, composer, sessionId, fetch: fetchFn,
   }
   function saveScope(next) {
     scope = next;
+    // Why: setItem throws when browser storage is full: New chat would stop
+    // halfway and keep the old chat's cards and files.
     try { if (storage) storage.setItem(SCOPE_KEY, JSON.stringify(scope)); } catch { /* private mode */ }
     paintScope();
   }
@@ -298,6 +301,7 @@ export function createChatDock({ doc, host, composer, sessionId, fetch: fetchFn,
     if (!here) saveScope({ pinned: false });
   }
   void Promise.resolve().then(() => projects()).then((list) => prunePin('project', list), () => { /* offline: keep the pin */ });
+  // Why: A list that could not be read must not count as empty: the pinned workspace would be dropped.
   void Promise.resolve().then(() => workspaces()).then((list) => prunePin('workspace', list), () => { /* offline: keep the pin */ });
   scopeBtn.addEventListener('click', async () => {
     // Both lists are read again (each prunes the pin; a rejection reads as empty). A row without a key or an id is skipped.
@@ -324,13 +328,14 @@ export function createChatDock({ doc, host, composer, sessionId, fetch: fetchFn,
     setNote('');
     pending = true;
     render();
+    // Why: Without this wait, a file still being read is left out of this message.
     await adding;                                       // a file still being read rides this message, not the next
     const sent = pendingFiles.slice();
     const payload = { ...canvas(), drafts: cards.pendingDrafts() };
     const context = { view: 'workflows', pinned: Boolean(scope.pinned), ...(scope.pinned && scope.projectKey ? { projectKey: scope.projectKey } : scope.pinned && scope.workspaceId ? { workspaceId: scope.workspaceId } : {}) };
     const r = await client.send(text, { context, composer: payload, attachments: sent });
     pending = false;
-    // The chips clear only once the message is in: a refused send keeps them for the retry.
+    // Why: A refused send must keep the text and the files, or what the person wrote is lost.
     if (r.ok) { if (input.value.trim() === text) input.value = ''; autosize(); dropFiles(sent); }
     else error = r.error || 'Not sent.';
     render();
@@ -386,6 +391,7 @@ export function createChatDock({ doc, host, composer, sessionId, fetch: fetchFn,
     pendingFiles = pendingFiles.filter((p) => p !== f);
     renderFiles();
     const xs = [...fileRow.querySelectorAll('.wfc-file-x')];
+    // Why: Safari does not focus a clicked button: without this the focus is on <body>, where Backspace deletes a card.
     (xs[Math.min(at, xs.length - 1)] || input).focus({ preventScroll: true });
   }
   function dropFiles(sent) {
@@ -412,7 +418,7 @@ export function createChatDock({ doc, host, composer, sessionId, fetch: fetchFn,
       let dataBase64 = '';
       try { dataBase64 = bytesToBase64(new Uint8Array(await f.arrayBuffer()), (s) => win.btoa(s)); }
       catch { setNote(`could not read ${v.name}`); continue; }
-      // Rebuilt from the list as it is NOW: a × pressed while this file was read stays pressed.
+      // Why: Use the list as it is now: a file removed while this one was read would come back and be sent.
       pendingFiles = [...pendingFiles.filter((p) => p.name !== v.name), { name: v.name, bytes: f.size, dataBase64, attKind: v.attKind, mime: v.mime }];
     }
     renderFiles();
@@ -631,7 +637,8 @@ export function createChatDock({ doc, host, composer, sessionId, fetch: fetchFn,
       return;
     }
     liveAnswerEl = null;
-    // Moving a reused card into the new thread blurs a focused button in it (a keyboard user's Save): refocus it below.
+    // Why: A repaint moves or rebuilds the focused card: a focus left on
+    // <body> lets Backspace delete the selected card.
     const focused = thread.contains(doc.activeElement) ? doc.activeElement : null;
     const kids = [];
     const msgs = m ? m.messages() : [];
@@ -650,8 +657,7 @@ export function createChatDock({ doc, host, composer, sessionId, fetch: fetchFn,
         if (!b) continue;
         if (b.kind === 'tool') wrap.appendChild(toolLine(b));
         else if (b.kind === 'card' && b.card && /^(canvas-edit|workflow-build|agent-draft|script-draft|script-approval)$/.test(b.card.type)) {
-          // Reuse the card's element while nothing it shows changed: a tool frame mid-turn must not swap the button under
-          // the pointer (the click is lost) or collapse an open System prompt / Program.
+          // Why: A card rebuilt under the pointer loses the click on it, and an open program in it closes.
           const sg = cards.sig(b);
           const hit = cardEls.get(b.id);
           const el = hit && hit.sig === sg ? hit.el : cards.render(b);

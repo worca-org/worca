@@ -1,8 +1,5 @@
         <!-- ===== VIEW: WORKFLOWS (full screen: canvas + Library + composer chat) ===== -->
-        <!-- The editor of record for workflows, agents and scripts (replaced #composer, #agents,
-             #scripts, #agent-create; app.js MOVED_ROUTES keeps their addresses). Visible at every
-             interface level. Everything that is not the canvas carries data-canvas-keys="off", so
-             the composer's document keydown never edits the graph from there. -->
+        <!-- Why: A panel without data-canvas-keys="off": Delete on its button removes the selected step. -->
         <section class="view hidden" data-view="workflows">
           <div class="wfv" id="wfv">
             <div class="wfv-stage" id="wfv-stage">

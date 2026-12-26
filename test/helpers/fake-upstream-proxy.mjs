@@ -60,6 +60,7 @@ export async function startFakeUpstream({ scheme = 'ntlm', offer = null, user = 
     const id = ++stats.sockets;
     sockets.add(sock);
     sock.on('close', () => { sockets.delete(sock); stats.closed += 1; });
+    // Why: A client that drops raises ECONNRESET (Windows) or EPIPE (Linux): unhandled, it ends the test.
     sock.on('error', () => {});   // ECONNRESET (Windows) or EPIPE (Linux) when a test drops a socket
     let buf = Buffer.alloc(0);
     let challenge = null;
@@ -170,6 +171,7 @@ export async function startFakeUpstream({ scheme = 'ntlm', offer = null, user = 
           if (buf.length) o.write(buf);
           sock.pipe(o); o.pipe(sock);
         });
+        // Why: Missing from `sockets`, this leg outlives close() and keeps the test process alive.
         sockets.add(o);   // close() must drop the origin leg too, or it keeps the test process alive
         o.on('close', () => sockets.delete(o));
         o.on('error', () => sock.destroy());

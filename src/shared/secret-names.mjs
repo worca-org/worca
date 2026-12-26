@@ -6,10 +6,8 @@
 // count, not a credential) out of the net.
 export const SECRETISH_RE = /auth|secret|password|credential|api_?key|(?:^|_)key(?:_|$)|(?:^|_)token(?:_|$)/i;
 
-// An HTTP header that carries a credential. Header names use hyphens, which
-// SECRETISH_RE's `_` boundaries miss (X-Api-Key, X-Token, Cookie). The bridge's
-// header test; src/core/broker-guard.mjs and src/core/ask/model-proposal.mjs
-// keep their own copies.
+// Why: broker-guard.mjs and ask/model-proposal.mjs test their own copy: a header
+// name added only here still carries its key past them.
 export const SECRET_HEADER_RE = /authorization|api[-_]?key|token|secret|cookie|password/i;
 
 // A URL query parameter whose value is a credential (`?api_key=…`): the server refuses a typed value for one, and the

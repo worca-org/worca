@@ -23,7 +23,7 @@ function asString(value) {
   return String(value);
 }
 
-/** The text of each ``` fenced block, trimmed and without its json label, at most `max` of them. An index walk: linear in the text. */
+// Why: A regex for this scans an agent's reply again from every open fence: a long one would block the server.
 export function fencedBlocks(text, max = Infinity) {
   const out = [];
   let open = text.indexOf('```');

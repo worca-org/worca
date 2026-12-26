@@ -101,6 +101,7 @@ export function createAskToolServer({ threadId, reader = null, signal, write, lo
     defaultMemoryDeps({ threadId }),
     // The life signal (already built for propose_workflow's nested classifier): the turn
     // ending or being stopped also stops a bench run still going.
+    // Why: Without the signal a script test goes on running after the turn has ended or was stopped.
     defaultScriptDeps({ threadId, signal }),
     defaultCommentDeps(),
     defaultWorkflowDeps({ threadId, signal, env }),
@@ -162,11 +163,7 @@ export function createAskToolServer({ threadId, reader = null, signal, write, lo
   });
 }
 
-/**
- * Relay mode: every JSON-RPC line from claude goes to the worca server, which runs the tool
- * (createAskToolServer) and answers with the output lines. One line at a time, in order.
- * The per-turn token (WORCA_ASK_RELAY_TOKEN) is the only credential, and only for this chat.
- */
+// Why: Sent together, the calls of one turn reach the server in any order: a write can overtake the one before it.
 async function relayMain({ url, token, stdin, stdout, fetchImpl = globalThis.fetch }) {
   const rl = createInterface({ input: stdin });
   let chain = Promise.resolve();
@@ -208,6 +205,7 @@ export async function main({ argv = process.argv.slice(2), env = process.env, st
   }
   if (home) env.WORCA_HOME = home;                               // argv wins; worcaHome() reads the env at call time
   const threadId = thread || env.WORCA_ASK_THREAD_ID || null;
+  // Why: Clients ask for the tool list once: before this check ends it would lack the git tools.
   await resolveChildGit(env);                                    // before the tool server decides its tool list
   // P3 (v7): stdin closing == the chat turn ended or was stopped — abort whatever propose_workflow is still classifying
   // (its result could never be delivered), so the drain below returns promptly instead of after the classifier's timeout.
@@ -219,8 +217,10 @@ export async function main({ argv = process.argv.slice(2), env = process.env, st
   const rl = createInterface({ input: stdin });
   rl.on('line', (line) => { server.feed(line); });
   await new Promise((resolve) => rl.on('close', resolve));
+  // Why: Without this the child lives on after the chat until its classifier or script run ends.
   life.abort();
   await server.idle();
+  // Why: process.exit drops what a macOS pipe has not taken yet, so the last answer would be cut short.
   await new Promise((resolve) => stdout.write('', resolve));      // macOS pipes are async: drain before exit
 }
 

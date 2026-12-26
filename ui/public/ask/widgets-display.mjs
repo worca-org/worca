@@ -1,9 +1,4 @@
-// ui/public/ask/widgets-display.mjs
-// The DISPLAY half of the ask widget catalog v1 (ask-forms design §6.1). These
-// widgets add nothing to the answer and are skipped by gate 3. Every agent string
-// reaches the DOM through textContent; markdown is the one exception and it goes
-// through ctx.markdown — the app's existing marked + DOMPurify pipeline, injected
-// by the host — never through innerHTML.
+// Why: Agent text must never go through innerHTML here: its markup would run in this page.
 import { resolvePath } from '../../../src/shared/forms/paths.mjs';
 import { h, icon, ICON_INFO, fmtBytes, extOf, toneOf, own, fileRefAt, fileRefOfBind, noFileTile, servable } from './dom.mjs';
 import { cellFor, colsOf, galleryPicker } from './widgets-input.mjs';

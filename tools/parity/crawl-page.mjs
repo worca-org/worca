@@ -1,5 +1,4 @@
-// tools/parity/crawl-page.mjs — in-page helpers for the differential crawler. Each function is self-contained (no
-// closure over module scope) so crawl.mjs can run it with page.evaluate(`(${fn})(document, window)`); tests run it in jsdom.
+// Why: crawl.mjs pastes each function's source into the page: a name from this module's scope fails there.
 export const CRAWL_TEXT = 'parity crawl 919';
 
 /** Every interactive element under `doc` (a document or an overlay element). `opt.keep` stashes the elements in

@@ -46,8 +46,7 @@ export function canResolvePr(w) {
   // A fix run at work (a Resolve with Watch off runs one too) is not offered again.
   return !!w && !HD_PR_WATCH_ACTIVE.has(w.status) && (!w.watching || w.status === 'needs-person');
 }
-/** A live run, or a run asking a question (needs-you with no PR reason): no head, a working Changes node. Teardown has
- *  not run yet, so no kept work or folder copy can exist here. */
+// Why: A run that waits for an answer is still at work: Publish or Update would touch its live branch.
 const isLive = (m) => LIVE.has(m.state) || (m.state === 'needs-you' && !m.prNeeds);
 /** The model's Watch-stopped state (runModel gives it `ask-changes`): the row that needs you offers Ask for changes
  *  there (run page restyle run 07, case 9), never Fix conflicts. */
@@ -483,8 +482,7 @@ function prSecond(f, st, note = [], tail = []) {
     st.resolveError ? [{ kind: 'text', text: st.resolveError, tone: 'bad', line: true }] : []);
 }
 
-/** C8: what the PR stop and the landing read: a live run, a run whose work goes no further (failed, stopped, kept
- *  work) and a merged one (never for a run that builds on another run's branch, nor while that is not known: D2). */
+// Why: A run built on another run's branch is merged there, not in the base: never call it merged.
 export function routeEnds(f) {
   const m = (f && f.m) || {};
   const g = f && f.group;

@@ -42,18 +42,13 @@ const newWtId = () => `wt_${randomBytes(4).toString('hex')}`;
 const now = () => new Date().toISOString();
 const parse = (v, fallback) => { if (v == null) return fallback; try { return JSON.parse(v); } catch { return fallback; } };
 
-/**
- * `<askRoot>/<threadId>/wt` — refuses a thread id the store never minted, and
- * gives the REAL path, spelled as on the disk. openAskWorktree stores a realpath'd
- * worktree_dir (git emits realpaths; the base is realpath'd), so without this
- * every later `worktreeDirFor`/lookup would MISS on a symlinked home (macOS
- * `/var` -> `/private/var`, any home on a symlinked mount).
- */
+// Why: show_files and git compare real paths: below a linked home (macOS /var) an unresolved one never matches.
 export function worktreesDir(threadId) {
   if (typeof threadId !== 'string' || !ASK_THREAD_RE.test(threadId)) {
     throw new Error('worktreesDir: refusing a thread id the store never minted');
   }
-  // The real path of ask/, then the chat's own folders as they are: a link the agent put there is never followed.
+  // Why: The real path of ask/ only: one of the whole path would follow a link
+  // that the agent put in place of the chat's folder.
   return join(realOnDisk(askRoot()), threadId, 'wt');
 }
 
@@ -215,23 +210,13 @@ export async function openAskWorktree({ threadId, projectKey, ref, runId, signal
   return wt && resolvedFrom ? { ...wt, resolvedFrom, ...(refStale || {}) } : wt;
 }
 
-/**
- * `git status` arguments that see every change whatever the repo's own settings say (`status.showUntrackedFiles`,
- * a submodule's `ignore`): what decides that a checkout may be deleted must not be configurable by the repo.
- */
+// Why: A submodule's own `ignore` setting can hide its edits from a plain
+// `git status`: they would be deleted with the checkout.
 const CLEAN_CHECK_ARGS = Object.freeze(['-c', 'core.quotePath=false', 'status', '--porcelain', '--untracked-files=all', '--ignore-submodules=none']);
 const GIT_DIR_ARGS = Object.freeze(['rev-parse', '--absolute-git-dir', '--show-toplevel']);
 const REFLOG_MAX_TIPS = 500;
 
-/**
- * What in the checkout's own git folder keeps it from automatic freeing: a non-empty `modules` folder (an initialised
- * submodule's commits, branches and stash live there and go with the checkout) or a `locked` file (git worktree lock).
- * A path the index records as a gitlink (mode 160000) that holds a `.git` folder of its own is a hold too: that nested
- * repository's commits and stash live inside the checkout.
- * Anything that cannot be read is `'unknown'`: keep. Never throws.
- * @param {(args:string[]) => Promise<{ok:boolean, stdout:string, truncated?:boolean}>} probe  runs git in the checkout
- * @returns {Promise<'submodule'|'locked'|'unknown'|null>}
- */
+// Why: Commits and stashes of a nested repository live only in this checkout, even when .gitmodules does not name it.
 export async function gitDirHold(probe) {
   try {
     const r = await probe([...GIT_DIR_ARGS]);
@@ -258,12 +243,7 @@ export async function gitDirHold(probe) {
   } catch { return 'unknown'; }
 }
 
-/**
- * The commits to test for "on no branch": HEAD, and every commit MADE in this checkout per its own HEAD reflog, so
- * one left behind by switching away is seen. Entries that only moved HEAD (the first one, checkout, reset) made
- * nothing. Null when git cannot tell or the reflog is too long to check: keep the checkout.
- * @param {(args:string[]) => Promise<{ok:boolean, stdout:string, truncated?:boolean}>} probe
- */
+// Why: Null, not HEAD alone: a commit that is missing from a partial reflog would go with the checkout.
 async function ownCommitTips(probe) {
   const r = await probe(['reflog', 'show', '--format=%H%x09%gs', 'HEAD']);
   if (!r || !r.ok || r.truncated) return null;
@@ -281,16 +261,8 @@ function cwdInside(cwd, dir) {
 /** A terminal the database has as running is open in `dir`. */
 const terminalOpenIn = (dir) => prepare("SELECT cwd FROM terminal_sessions WHERE status = 'running'").all().some((s) => cwdInside(s.cwd, dir));
 
-/**
- * At the global cap: remove the oldest checkout of ANOTHER chat that is idle (neither the chat nor the checkout
- * changed within ASK_LIMITS.worktreeCapIdleMs), clean (CLEAN_CHECK_ARGS: a person can edit in it from the chat's
- * terminal), holds no commit that no branch, remote branch or tag has, has no submodule, nested repository or lock
- * (gitDirHold), and has no open terminal. The times and the terminals are read again right before the removal: a chat
- * can wake while git checks. A check that fails keeps it, and so does a folder that git could not open. Nothing else is
- * lost but ignored files: the chat's history is in the database. Returns the freed worktree, or null when none qualifies.
- * This runs in the chat's MCP child, which cannot see the server's live turns, so a turn that outlasts the idle time
- * without moving its checkout can lose it.
- */
+// Why: A check that fails must keep the checkout: its work goes with it. Live turns are not
+// visible here: one longer than worktreeCapIdleMs can lose its checkout.
 async function freeIdleAskWorktree(exceptThreadId) {
   const cutoff = new Date(Date.now() - ASK_LIMITS.worktreeCapIdleMs).toISOString();
   const stillIdle = (wt) => !!prepare(`SELECT 1 FROM ask_worktrees w JOIN ask_threads t ON t.id = w.thread_id

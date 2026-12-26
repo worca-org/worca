@@ -63,6 +63,7 @@ export async function writeClipboard(win, text, { html = null } = {}) {
   try {
     if (win.navigator.clipboard?.writeText) { await win.navigator.clipboard.writeText(text); return true; }
   } catch { /* fall through to the textarea */ }
+  // Why: navigator.clipboard is missing on a plain http page: only the textarea copy works there.
   return legacyCopy(win.document, text);
 }
 

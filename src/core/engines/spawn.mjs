@@ -25,25 +25,15 @@ import { withoutProxyLogin } from '../env-proxy.mjs';
 import { testWorkerCap } from '../settings.mjs';
 import { redactTail } from '../ask/redact.mjs';
 
-// Grace between the abort SIGTERM and the SIGKILL escalation. Claude Code shuts
-// down synchronously (fsync'd ~/.claude.json saves); a SIGKILL that lands inside
-// such a write strands ~/.claude.json.tmp.<pid>.<hex> (2026-08-30: 2099 files,
-// 4.4 GB, all from test runs under IO load). 5 s is generous on an idle disk
-// (SIGTERM exits in ~0.5 s) and only delays a stop when the child is wedged.
+// Why: Claude Code saves ~/.claude.json while it stops: a SIGKILL inside a save leaves a large temp file behind.
 export const DEFAULT_SIGKILL_GRACE_MS = 5000;
 export function sigkillGraceMs() {
   const n = Number(process.env.WORCA_SIGKILL_GRACE_MS);
   return Number.isFinite(n) && n >= 0 ? n : DEFAULT_SIGKILL_GRACE_MS;
 }
 
-// Base env a headless claude needs to function at all; everything else is
-// withheld under scrub. ANTHROPIC_*/CLAUDE_* prefixes carry the CLI's own auth
-// and configuration and MUST survive, or every scrubbed run would fail auth.
-// The proxy / CA vars are CONNECTIVITY config, not secrets: without them a
-// scrubbed run behind a TLS-intercepting corporate proxy fails TLS on every
-// spawn (the 2.1.220 binary reads all of them). Cloud-provider creds
-// (AWS_*/GOOGLE_APPLICATION_CREDENTIALS/AZURE_*) are intentionally NOT here —
-// a Bedrock/Vertex/Foundry deployment allowlists them per-project (documented).
+// Why: No cloud credentials here: every agent of a scrubbed run could
+// read them. A project that needs one allowlists it.
 export const SPAWN_ENV_BASE = [
   'PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'SHELL', 'USER', 'LOGNAME', 'TERM',
   'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy',
@@ -54,23 +44,7 @@ export const SPAWN_ENV_BASE = [
   'GIT_SSL_CAINFO', 'CURL_CA_BUNDLE', 'REQUESTS_CA_BUNDLE',
 ];
 
-/**
- * The spawn env under guardrails. undefined when scrub is off — spawn() then
- * inherits process.env exactly as today. When on: base vars + every `ANTHROPIC_`-
- * and `CLAUDE_`-prefixed var + the per-project allowlist. (Do not rewrite those
- * prefixes with a `*` glob here — the resulting `*` + `/` would end this comment.)
- *
- * We deliberately do NOT set CLAUDE_CODE_SUBPROCESS_ENV_SCRUB. On CLI 2.1.220
- * (live-verified 2026-08-01) a truthy value forces the permission mode to
- * "default", overriding our `--permission-mode acceptEdits` (and, per static
- * analysis, forces a strict sandbox) — which would break scrubbed pipeline runs.
- * Do not reinstate it without re-verifying against the installed CLI.
- *
- * @param {boolean|undefined} envScrub
- * @param {string[]|undefined} envAllowlist
- * @param {string[]} [prefixes]  the engine's own env prefixes, kept under scrub (claude: ANTHROPIC_, CLAUDE_)
- * @returns {Record<string,string>|undefined}
- */
+// Why: Never set CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: Claude Code then drops acceptEdits and runs cannot edit.
 export function buildSpawnEnv(envScrub, envAllowlist, prefixes = ['ANTHROPIC_', 'CLAUDE_']) {
   if (!envScrub) return undefined;
   const allow = new Set(Array.isArray(envAllowlist) ? envAllowlist : []);
@@ -116,12 +90,10 @@ export function carryRunScratch(env, runSpawnEnv) {
 }
 
 let agentHomeDir = null;
-/** The WORCA_HOME every agent gets: one throwaway folder per server process, made with mkdtemp (owner-only, a name
- *  no other local user can claim first in a shared /tmp) and removed when the server exits. Deleting the variable
- *  instead would send a `worca` command the agent runs to the default ~/.worca-cc. */
+// Why: mkdtemp: in a shared /tmp another local user could claim a guessable name first and own this home.
 export function agentHome() {
   if (!agentHomeDir) {
-    // An unwritable temp folder must not stop every spawn: fall back to the per-pid name, left for the agent to make.
+    // Why: An unwritable temp folder must not stop every spawn.
     try { agentHomeDir = mkdtempSync(join(tmpdir(), 'worca-cc-agent-home-')); } catch { agentHomeDir = join(tmpdir(), `worca-cc-agent-home-${process.pid}`); }
     const dir = agentHomeDir;
     process.once('exit', () => { try { rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ } });
@@ -146,10 +118,7 @@ export function agentHome() {
  */
 export function composeSpawnEnv({ envScrub, envAllowlist, prefixes, runEnv, overlay, hostPid, tryGuard = null, signInEnv = null, signInOverModel = false } = {}) {
   const scrubbedEnv = buildSpawnEnv(envScrub, envAllowlist, prefixes);
-  // Never the host's store: a test or `worca` command the agent runs would otherwise write into the live database
-  // (a run's own `node --test` file restored this home in teardown and left runs in it). Replaced before the run env
-  // and the overlay, so a value set on purpose survives: the MCP server env an adapter hands over as a raw run env
-  // (codexMcpOverrides: an Ask chat's worca server keeps the chat's home).
+  // Why: Set it also when the server has none: without it a `worca` command of an agent writes the person's live data.
   let env = { ...(scrubbedEnv ?? process.env), WORCA_HOME: agentHome() };
   // A scratch UI's settings file travels to the agent (a scrubbed env would drop it, and a `worca` command the agent runs
   // would then write the person's real settings file). Unset outside a scratch start.
@@ -180,7 +149,7 @@ export function safeEmit(onEvent, e) {
   try {
     onEvent(e);
   } catch {
-    /* listener errors must not break the stream */
+    // Why: A listener that throws here would break the stream reader and could take the server down with it.
   }
 }
 
@@ -204,6 +173,7 @@ const liveGroups = new Set();
 const groupRecord = createGroupTracker({ dir: () => agentGroupsDir(worcaHome()) });
 const trackGroup = (pid, bin) => { liveGroups.add(pid); groupRecord.add(pid, { bin }); };
 const untrackGroup = (pid) => { liveGroups.delete(pid); groupRecord.delete(pid); };
+// Why: A detached agent gets no Ctrl+C from the terminal: without this it runs on after Worca has exited.
 process.on('exit', () => {
   for (const pid of liveGroups) { try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ } }
   groupRecord.clear();
@@ -325,8 +295,7 @@ export function superviseSpawn(o) {
       return;
     }
     if (stdin != null && child.stdin) {   // a remote child takes stdin as a file
-      // A child that dies before draining stdin (bad flag, ENOENT surfaced
-      // late) raises EPIPE here; the 'error'/'close' handlers own the real cause.
+      // Why: A child that dies before it reads stdin raises EPIPE here; with no listener that ends the server.
       child.stdin.on('error', () => {});
       child.stdin.end(stdin, 'utf8');
     }
@@ -351,7 +320,9 @@ export function superviseSpawn(o) {
       killTimer = setTimeout(() => {
         // Only a sudo still running holds the agent's group: after it exits the pid may be reused.
         const stuck = child.exitCode === null && child.signalCode === null;
+        // Why: The leader can be gone while a job that ignored SIGTERM holds its pipes: the stop would never end.
         if (ownGroup) { signalTree(child, 'SIGKILL'); return; }
+        // Why: After sudo has exited its pid may belong to someone else: a late group kill would hit a stranger.
         if (!stuck) return;
         if (remote) { try { child.kill('SIGKILL'); } catch { /* gone */ } return; }
         signalTree(child, 'SIGKILL', { group: false });
@@ -439,18 +410,12 @@ export function superviseSpawn(o) {
         const fromStderr = stderrBuf.split('\n').filter((l) => !isBenignStderr(l)).join('\n').trim();
         const streamDetail = stdoutErrorDetail();
         const found = fromStderr || streamDetail || stderrBuf.trim() || 'no stderr';
-        // Redacted before the tail cut below, which could leave a piece of a secret that no value matches (§5.5.3).
+        // Why: The stdout detail is still raw: the tail cut could leave a piece of a secret that matches no value.
         const raw = redactText ? redactText(found) : found;
         // Tail, not head: the terminal cause sits at the END of a long stderr.
         const detail = raw.length > STDERR_DETAIL_MAX ? `… ${redactTail(raw, STDERR_DETAIL_MAX)}` : raw;
         const err = new Error(`${displayBin} exited with code ${code}: ${detail}`);
-        // The recovery class, judged on the FULL evidence: the per-line stream
-        // class when stderr fed the detail, else the (already fully in-memory)
-        // stdout errorDetail. classifyError() returns this stamp verbatim, so
-        // the tail cap above can never starve recovery — or flip an early auth
-        // failure into 'network' because connection chatter filled the tail.
-        // A stream-borne API error (a 429 in the result) counts even when real
-        // stderr chatter fed the message.
+        // Why: Unrelated stderr can fill the message: without the stream's class a rate limit would fail the run.
         err.errorClass = fromStderr
           ? strongestClass(stderrClass, streamDetail ? classify(streamDetail) : null)
           : classify(raw);

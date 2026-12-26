@@ -35,9 +35,7 @@ export async function postSettingsCard(body, opts = {}) {
   }, { busy, done, idleDisabled: () => (gate && dirty ? !dirty.isDirty() : false) });
   if (r.skipped) return r;
   if (r.ok) {
-    // A 2xx with an unparsable body yields {}: leave the card as the user set it.
-    // Await the paint: the model-picker paints are async and rebuild their selects, so the clean
-    // snapshot must be taken after them.
+    // Why: An unreadable answer gives {}: painting it blanks the card, and the next Save stores the blanks.
     if (paint && r.data && Object.keys(r.data).length) await paint(r.data);
     dirty?.markClean();
     notify({ tone: 'ok', title: 'Saved', detail: appliesWhen, key: 'settings-saved' });

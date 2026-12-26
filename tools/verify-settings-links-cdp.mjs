@@ -1,11 +1,5 @@
 #!/usr/bin/env node
-// tools/verify-settings-links-cdp.mjs — proves in Chrome that every link to a Settings card shows that card, also when the
-// parts of the page load after the jump: every answer of the server is held back until the jump has arrived. For each link:
-// the card is at the top of the page (or as far up as the page goes), its entry in the side menu is marked, and its first
-// field has the focus. The links to a row of Models and of Connectors land the same way. Then that a person who scrolls
-// meanwhile is left alone, that a repaint in the middle of the scroll does not leave it standing, and that a refused read
-// stops no jump.
-// Run: npm run verify:settings-links
+// Usage: npm run verify:settings-links [-- --report-only]
 import { connectCdp, createProof, launchChrome, proofChecks, startProofServer } from './lib/cdp.mjs';
 
 const proof = createProof({ checks: proofChecks(import.meta.url), capMs: 15 * 60_000 });
@@ -38,6 +32,7 @@ async function open(hash, { hold = false, refuse = false } = {}) {
   tab.on('Runtime.exceptionThrown', (p) => errors.push(p.exceptionDetails.exception?.description || p.exceptionDetails.text));
   tab.on('Network.requestWillBeSent', (p) => { last = Date.now(); out.add(p.requestId); });
   for (const end of ['Network.loadingFinished', 'Network.loadingFailed']) tab.on(end, (p) => { last = Date.now(); out.delete(p.requestId); });
+  // Why: Answering a request of a tab that closed rejects: unhandled, that ends the whole proof.
   const answer = ({ requestId }) => (refuse
     ? tab.send('Fetch.fulfillRequest', { requestId, responseCode: 500, body: '' })
     : tab.send('Fetch.continueRequest', { requestId })).catch(() => { /* the tab went on */ });
@@ -55,7 +50,7 @@ async function open(hash, { hold = false, refuse = false } = {}) {
     for (const end = Date.now() + 20_000; Date.now() < end; await sleep(50)) if (await fn()) return;
     throw new Error(`${hash}: ${what} did not happen in 20 s`);
   };
-  // Half a second of frames without a move: the scroll has ended, and a jump that found it standing has made the rest.
+  // Why: The page finishes a stalled scroll after some still frames: fewer here read the place too soon.
   const still = async () => {
     await until('the page', () => ev(`document.readyState === 'complete' && !!document.querySelector('.main')`));
     await ev(`new Promise((done) => {
@@ -77,6 +72,7 @@ async function open(hash, { hold = false, refuse = false } = {}) {
       for (const p of all) if (but?.test(p.request.url)) held.push(p); else await answer(p);
     },
     async loaded() { await until('the end of the loading', () => out.size === 0 && Date.now() - last > 400); await still(); },
+    // Why: The connection can close before the answer comes: unhandled, that rejection ends the proof.
     close: () => tab.send('Page.close').catch(() => { /* gone with its answer */ }),
   };
 }

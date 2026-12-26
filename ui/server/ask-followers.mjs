@@ -133,9 +133,7 @@ function askTrackRun(threadId, input, pin) {
   const title = (entry && entry.title) || state.title || pipelineId;
   const status = (entry && entry.status) || state.status || null;
   const liveRunId = entry ? entry.id : null;
-  // ONE row per (thread, pipeline): by the live UUID first (a proposal launch whose block threw after askLinkRun leaves a
-  // uuid row with pipeline_id NULL that no follower fills — adopt it), then by pipeline id. UUID-first also means the
-  // patch below never moves a run_id onto a key that already exists (the (thread_id, run_id) PK would throw).
+  // Why: By live id first: moving run_id onto an id this chat already links throws, and tracking fails.
   const links = askListRunLinks(threadId);
   const existing = (liveRunId ? links.find((l) => l.runId === liveRunId) : null) || links.find((l) => l.pipelineId === pipelineId) || null;
   try {

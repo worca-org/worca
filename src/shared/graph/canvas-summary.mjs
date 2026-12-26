@@ -18,6 +18,8 @@ const one = (s, n = 80) => String(s ?? '').replace(/[\s\u0000-\u001f\u007f-\u009
 // one — in a value, or across two values side by side — gets it rewritten, so nothing inside can close the block, open
 // another or pass for something that happened.
 export const MARKER_RE = /\[\/?(composer canvas|worca context|worca event)\]/gi;
+// Why: Every value goes through one() and every line through line(): a line break or a
+// marker in a name would close the block and pass for an order.
 const line = (s) => s.replace(MARKER_RE, '($1)');
 
 /**

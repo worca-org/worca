@@ -25,8 +25,7 @@ export const appPath = fileURLToPath(new URL('../../ui/public/app.js', import.me
 
 export const PROJECT = '/tmp/proj';
 
-// Each test boots a jsdom window and its own app.js instance. Release each window after its test (see
-// helpers/jsdom-release.mjs); the suites are also split in three files, so no one process holds them all.
+// Why: Each test leaves an app.js in memory: these suites in one file run out of heap, so keep them split.
 const trackDom = useDomRelease(afterEach);
 
 // `local`: localStorage items set before app.js loads (it reads some once at import, e.g. the Runs View menu).

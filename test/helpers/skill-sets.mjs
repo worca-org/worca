@@ -31,8 +31,7 @@ export function scratchGitDir(tag) {
   return dir;
 }
 
-// P3 reads this machine's managed settings unless pointed elsewhere: under `npm test` on a host whose managed
-// settings disable sideloading, every layer these fixtures build would be blocked (each Run line of the plan sets it too).
+// Why: Unset, this machine's own managed Claude settings are read and can block every layer built here.
 if (process.env.WORCA_CLAUDE_MANAGED_SETTINGS === undefined) process.env.WORCA_CLAUDE_MANAGED_SETTINGS = '/nonexistent/managed.json';
 
 /** A skill folder: SKILL.md whose frontmatter name is the folder name. */

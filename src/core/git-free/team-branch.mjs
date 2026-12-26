@@ -93,7 +93,7 @@ export async function commitFiles(slug, branch, { parent, files, message }) {
   }
 }
 
-// `<dir>@sha` / `<dir>@partial-…`: `@` is in no GitHub owner or repository name, so no other slug's folder is named so.
+// Why: No GitHub name holds an @, so this can never be the folder of another repository.
 const shaFile = (dir) => `${dir}@sha`;
 const readSha = (dir) => { try { return existsSync(dir) ? readFileSync(shaFile(dir), 'utf8').trim() || null : null; } catch { return null; } };
 const localPath = (dir, p) => join(dir, ...p.split('/'));

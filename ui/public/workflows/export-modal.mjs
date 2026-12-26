@@ -238,6 +238,7 @@ export function createExportModal({ deps }) {
   function exportSetBusy(busy) {
     exportModalState.busy = busy;
     document.getElementById('export-cancel').disabled = busy;
+    // Why: Unlock always: the person may have switched destination, and the plugin name would stay locked.
     for (const id of ['export-plugin-name', 'export-marketplace', 'export-draft', 'export-use']) document.getElementById(id).disabled = busy;
     if (busy) {
       if (!exportIsMarketplace()) return;
@@ -473,6 +474,7 @@ export function createExportModal({ deps }) {
         const nameProblem = marketplaceNameProblem(exportPluginName());
         if (nameProblem) { exportSay(nameProblem, true); return; }
         exportSay('Building the plugin in a copy of the marketplace, validating, then creating the PR…');
+        // Why: This runs for about a minute: with the button on, a second click would start a second export.
         exportSetBusy(true);                                 // about a minute: a second click must not start a second export
         // The inputs are locked while it runs, so the result is for what the dialog shows — it reports what
         // happened, not what would happen, so it is never stale. Only a dialog closed meanwhile is not painted:
@@ -493,6 +495,7 @@ export function createExportModal({ deps }) {
       }
       exportSetBusy(true);
       exportSay('Exporting…');
+      // Why: One body for both: an input changed during the dry run would send the write to an unchecked place.
       const opts = exportBuildOpts();                        // ONE body per click: the dry run and the write agree
       try {
         if (!exportModalState.planned) {
@@ -504,9 +507,7 @@ export function createExportModal({ deps }) {
           }
         }
         const applied = await exportApply(exportModalState.item.id, { ...opts, resolutions: exportGatherResolutions() });
-        // A conflict Apply left UNWRITTEN (e.g. a TOCTOU conflict between Plan and Apply that
-        // had no resolution and fell to the blanket skip) is a stale partial export — re-render
-        // the fresh plan so the user can resolve it, and keep the modal open.
+        // Why: A file can change after the dry run: the server then skips it, and this would say all was exported.
         const written = new Set(applied.written || []);
         const unwritten = (applied.conflicts || []).filter((c) => !written.has(c.path));
         if (unwritten.length) {

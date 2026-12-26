@@ -56,8 +56,7 @@ const PAGES = {
   kit: { secs: [['nav', 'height:80px'], ['h1', 'height:clamp(480px,60vh,800px)'], ['c1', 'height:300px'], ['c2', 'height:300px'], ['foot', 'height:300px']] },
 };
 
-/* The two functions below run in the browser; they are inlined with Function.prototype.toString and use nothing
- * from this module's scope. */
+// Why: Sent to the browser as source text: a name from this module is undefined there.
 
 function frameMain(cfg) {
   const post = (m) => parent.postMessage(m, '*');

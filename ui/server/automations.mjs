@@ -93,7 +93,7 @@ async function automationAzureRepos() {
 async function automationPlanText(pipelineId) {
   const row = findPipelineRowById(pipelineId);
   if (!row) return null;
-  // Oldest first: the last one is the newest plan version (the refined plan).
+  // Why: Listed oldest first: the first plan is the unrefined one, and people would approve that.
   const plans = (await listRunArtifacts(row.id)).filter((a) => a.kind === 'plan' || /^plans\//.test(a.relPath));
   if (!plans.length) return null;
   const hit = await resolveIndexedArtifactForRow(row, plans[plans.length - 1].relPath);
@@ -114,6 +114,7 @@ async function automationDraftPr(pipelineId, { draft = true, actor = 'automation
   if (!base) return { ok: false, error: 'the run has no base branch' };
   const out = await createPrWithDraftRetry(ctx.createRunPr, { id: pipelineId, state, target, base, draft, actor }, onDraftFallback);
   if (!out.ok) return { ok: false, error: out.error };
+  // Why: Watch pushes fixes by itself: never turn it on for a pull request that a person opened before.
   if (!out.pr.existed && forgeOfPrUrl(out.pr.url)) {   // a PR a person already opened keeps its own Watch state
     try {
       setWatch({ prUrl: out.pr.url, pipelineId: out.pipelineIdForPr, memberKey: '', pushRemote: out.pushRemote, enabled: true, enabledBy: actor });
@@ -158,7 +159,7 @@ const automationHost = {
   ownLogins: (repo) => automationOwnIdentity(repo),
   addLabels: ({ repo, number, labels }) => ghApi({ role: 'write', repo, method: 'POST', path: `repos/${repo}/issues/${Number(number)}/labels`, body: { labels } }),
   ...githubLabelOps(ghApi),
-  // When `label` was last added: the issue's label events, oldest first, so the newest are on the last page.
+  // Why: GitHub lists label events oldest first, so the newest are on the last page.
   labeledAt: async ({ repo, number, label }) => {
     const path = `repos/${repo}/issues/${Number(number)}/events?per_page=100`;
     let r = await ghApi({ repo, path });
@@ -230,8 +231,7 @@ const automations = createAutomationEngine({
     }
     return entry.pipelineId;
   },
-  // `done` arrives before teardown commits the run's work: a run still finishing reads as running, so a fix run's
-  // draft PR is never opened from a branch that is not committed yet.
+  // Why: A run says `done` before its work is committed: a pull request opened then would miss that work.
   pipelineStatus: (id) => {
     const e = ctx.liveRunEntry(id);
     if ((e && !e.settled) || ctx.isFinishingRun(id)) return e && !ctx.SETTLED_RUN.has(String(e.status || '')) ? String(e.status || 'running') : 'running';

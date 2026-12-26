@@ -1,20 +1,7 @@
-// src/core/graph/script-child.mjs
-// The `node` runtime harness (spec §5.1, D24). Spawned as
-//   process.execPath script-child.mjs <program.mjs>
-// with the envelope on stdin. Imports NOTHING from worca: it runs with
-// WORCA_HOME stripped, so any store import would resolve the wrong home.
-// Protocol: read ONE JSON envelope, import the program, call its default export
-// with the api, write ONE JSON frame to stdout, exit 0. stdout is protocol-
-// reserved, so console.* is routed to stderr (the run log). The child ALWAYS
-// exits 0 after a frame; a non-zero exit means "crashed before the frame" and
-// the parent reports "no result frame (exit N)".
+// Why: Import nothing from Worca here: WORCA_HOME is stripped, so a store would open the wrong home.
 import { pathToFileURL } from 'node:url';
 
-// The REAL writers, bound before the program is imported: the exit flush below
-// must not call a `process.stderr.write` the user's program replaced (muting a
-// noisy dependency is a one-liner, and console.* rides stderr here) — that call
-// waits for a callback the program controls, and the setInterval below holds the
-// loop open, so the parent's timeout kill was the only way out.
+// Why: Bind before the program loads: if it mutes stdout, a later write never calls back and this hangs.
 const outWrite = process.stdout.write.bind(process.stdout);
 const errWrite = process.stderr.write.bind(process.stderr);
 // api.log() lines go straight to stderr (through the real writer) so they stream
@@ -82,5 +69,6 @@ main()
     // the STDERR flush, which is the only part the user's program can stall.
     let exited = false;
     const bye = () => { if (!exited) { exited = true; process.exit(0); } };
+    // Why: Arm the timer after the frame is out: beside the write it exits mid-frame when the host is slow.
     outWrite(text, () => { setTimeout(bye, 1000); errWrite('', bye); });
   });

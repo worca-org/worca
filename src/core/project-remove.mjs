@@ -37,6 +37,7 @@ export function projectHolder(project, { liveHolder = () => null, liveIds = [] }
   const live = liveHolder(project);
   if (live) return live;
   const same = sameFolderAs(project.path);
+  // Why: A folder run is filed under the stored key: without it a project can go while its run is paused.
   const keys = new Set([project.key].filter(Boolean));          // a Folder project's runs carry its stored key
   try { keys.add(projectKey(project.path)); } catch { /* the stored key stands */ }
   const marks = PROJECT_HOLD_STATUSES.map(() => '?').join(', ');

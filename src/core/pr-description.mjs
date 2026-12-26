@@ -349,10 +349,8 @@ export async function generatePrDescription(key, id, {
     systemPrompt: prDescriptionSystemPrompt(forge, { template: !!template }),
     prompt,
     allowedTools: [],                 // pure writing over the prompt; no tools needed
-    // The diff and the prompt are untrusted. On Claude: no built-in tool (`--tools ""`) and no
-    // MCP server (strict config, none given), so an injected instruction has nothing to act with.
-    // Codex ignores both: it gets a read-only sandbox (no writes, no network) and a scrubbed env
-    // (engines/codex.mjs), but its shell can still READ files, so the draft is reviewed before use.
+    // Why: The diff is untrusted: with tools or a writable sandbox it could make the model act. A
+    // Codex shell can still read files, so a person must see the draft first.
     tools: [],
     strictMcpConfig: true,
     model: model || undefined,

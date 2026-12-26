@@ -134,11 +134,7 @@ const TIPS = Object.freeze({
 
 let fieldSeq = 0;
 
-/**
- * div.mv-field named by its first .mv-field-label (FRM-1): a label[for] its control (with a tip, tippedField's), or for a
- * group of buttons or rows a span that labels the group — never a label wrapping buttons, whose text click presses the
- * first. `box` is what the field shows; `names` the element its name names (the box unless given).
- */
+// Why: A <label> around a group presses its first button or box when its name is clicked.
 function fieldOf(doc, text, box, { tip = '', names = box } = {}) {
   const control = /^(?:INPUT|SELECT|TEXTAREA)$/.test(names.tagName);
   if (control && tip && names === box) return tippedField(doc, text, box, tip);

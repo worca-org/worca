@@ -202,6 +202,7 @@ function dynamic(out, rel, line, raw) {
   // stays. Redacted first: a URL password may hold `?x=` / `&x=`, and a cut inside it hides the '@' redaction needs —
   // the 200-character cut too. A text that ends inside a URL's authority (the caller's cut, or this one, fell in a long
   // password or token: no '@' was left for redaction to find) drops that authority.
+  // Why: Redact before any cut: a token or a quoted password cut short is no longer recognised and is stored readable.
   const cut = redactSecrets(String(raw)).slice(0, 200);
   const open = /:\/\/[^\s/'"`]*$/.exec(cut);
   const text = open ? cut.slice(0, open.index + 3) : cut;

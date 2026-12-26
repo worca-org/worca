@@ -29,6 +29,8 @@ const json = (b, status = 200) => new Response(JSON.stringify(b), { status, head
 before(async () => {
   homeDir = tmpDir('worca-cc-orcli-home-');
   worcaHomeDir = tmpDir('worca-cc-orcli-whome-');
+  // Why: settings.json is under HOME, not WORCA_HOME: with HOME left alone
+  // this test writes the person's own settings file.
   process.env.HOME = homeDir; process.env.USERPROFILE = homeDir; process.env.WORCA_HOME = worcaHomeDir;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   process.env.OPENROUTER_KEY = SECRET;

@@ -1,9 +1,5 @@
 #!/usr/bin/env node
-// tools/verify-run-monitor-cdp.mjs — proves in Chrome, on a real mock run, that the run monitor draws right on every
-// host: the graph fills its well on the Running and the History detail, a Runs list row draws no graph, the footer bands
-// match the shared node size, a live wire marches and a settled one stands still, the loop badge, the canvas gestures, no
-// chrome over a card title, the End chip, the log filter's node axis and the narrow saved run page.
-// Run: npm run verify:run-monitor [-- --report-only]   (WORCA_SHOT_DIR=<dir> also saves screenshots)
+// Usage: npm run verify:run-monitor [-- --report-only] (env: WORCA_SHOT_DIR=DIR, VERIFY_PORT, CHROME_BIN)
 import { execFileSync } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -20,6 +16,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // the server's own port.
 const proj = await proof.tempDir('worca-rm-proj-');
 const { mod: { _testing: { ctx: { runs } } }, base, load } = await startProofServer({ home: await proof.tempDir('worca-rm-home-'),
+  // Why: Only in seed: under the real HOME git may ask for a signing key and hang, or run personal hooks.
   async seed() {   // once HOME has moved: git then reads no setting of this machine
     for (const a of [['init', '-q'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) {
       execFileSync('git', a, { cwd: proj });
@@ -51,11 +48,7 @@ const errors = [];
 on('Runtime.exceptionThrown', (p) => { errors.push(p.exceptionDetails.exception?.description || p.exceptionDetails.text); });
 on('Runtime.consoleAPICalled', (p) => { if (p.type === 'error') errors.push((p.args || []).map((a) => a.value || a.description).join(' ')); });
 await cdp('Page.enable'); await cdp('Runtime.enable'); await cdp('Log.enable');
-// Pin the CSS viewport to the 1280×900 the window asks for. --window-size does not
-// set it the same way everywhere: macOS headless gives 1280×813, the Linux CI runner
-// less. The run detail pane scrolls, and since the top bar moved it 48px down
-// the monitor's nav cluster (bottom ≈809px) sat below a short fold — a CDP click
-// there lands on nothing, so check (6)'s zoom and fit presses did nothing on CI only.
+// Why: --window-size gives a shorter viewport on Linux: clicks below the fold then land on nothing.
 await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
 
 async function ev(expr) {
@@ -63,16 +56,14 @@ async function ev(expr) {
   if (r.exceptionDetails) throw new Error(`EVAL: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}\n${expr}`);
   return r.result.value;
 }
-// Headless Chrome does not tick rAF on its own: arm a marker and force frames.
+// Why: Headless Chrome may draw no frame by itself: a frame wait or an input call can then hang.
 const kick = () => cdp('Page.captureScreenshot', { format: 'jpeg', quality: 1, clip: { x: 0, y: 0, width: 16, height: 16, scale: 1 } }, 15000).catch(() => null);
 async function settle(tag = '') {
   await ev('window.__rafHit=0;requestAnimationFrame(()=>{window.__rafHit=1;});0');
   for (let i = 0; i < 10; i += 1) { if (await ev('window.__rafHit')) return; await kick(); }
   throw new Error(`no animation frame after 10 forced frames (${tag})`);
 }
-/** Headless Chrome acks some input dispatches only once it produces a frame, and
- *  --headless=new emits BeginFrames on demand only — so a dispatch can sit
- *  unacked forever. Pump forced frames while one is in flight. */
+// Why: Headless Chrome may draw no frame unasked: rAF then never fires and input events go unanswered.
 function pumped(promise) {
   let done = false;
   promise.then(() => { done = true; }, () => { done = true; });
@@ -116,9 +107,11 @@ async function probeWheel(stageSel, x, y) {
   await mmove(x, y);
   await wheelRaw(x, y, 0, 0, 0);        // ZERO delta: the probe must not move anything
   await settle('wheel-probe');
+  // Why: Chrome on Linux can make every wheel after the first uncancelable, so one probe proves nothing.
   await wheelRaw(x, y, 0, 0, 0);        // the second wheel of the sequence is the one that tells
   await settle('wheel-probe');
   const seen = await ev('window.__wheels');
+  // Why: Chrome on Linux makes a second uncancelled wheel non-cancelable: one probe picks the wrong path.
   wheelMode = seen.length >= 2 && seen.every((w) => w.cancelable) ? 'trusted' : 'synthetic';
   log(`wheel delivery: ${wheelMode} (CDP wheels seen: ${seen.length}, cancelable: ${seen.map((w) => w.cancelable).join(',') || 'n/a'})`);
   await ev('window.__wheels=[];0');
@@ -500,10 +493,7 @@ check('9b', "the drawer's Open in Logs narrows the log to `Label #ordinal` on th
   && chips.nodeSelect === 'n_clarify'
   && chips.filter.execution === 'x:n_clarify:1' && chips.filter.node === 'n_clarify', chips);
 
-// ================ PHASE 2 — answer, finish, settle =========================
-// A finished run hands the page over to its saved run (#history/…) as soon as History lists
-// its finished row (run-page/hand-off.mjs rdSavedRoute). (4b) measures the terminal Running page itself, so
-// the page's /api/history reads leave this pipeline out until (4b) is done.
+// Why: Once History lists the finished run, the page moves there before the next check can read it.
 await ev(`(()=>{const pid=${JSON.stringify(entry.pipelineId)};const f=window.fetch.bind(window);
   window.__realFetch=f;
   window.fetch=async(...a)=>{const r=await f(...a);const u=String((a[0]&&a[0].url)||a[0]);
@@ -537,11 +527,7 @@ check('4b', 'under .rd-graph.settled a live wire is pinned still (animationName 
   && settledAnts.strokeDashoffset === '0px', settledAnts);
 await ev('window.fetch=window.__realFetch;delete window.__realFetch;0');
 
-// ---- the History detail --------------------------------------------------
-// The post-run base check lands a moment after `done`. One that lands after the
-// History detail opened makes the next /api/history row newer than the loaded detail, so
-// refreshHdFromRow re-opens the page and drops the review strip (3) expands. Wait for it,
-// bounded: a run without a base check has nothing to land.
+// Why: A base check that lands later reloads the History page and closes the strip opened below.
 let hist, rec;
 for (let i = 0; i < 50; i += 1) {
   hist = await api('/api/history');

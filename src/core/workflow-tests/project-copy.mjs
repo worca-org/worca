@@ -41,25 +41,18 @@ const realpathNative = realpathSync.native;
 async function git(cwd, args, { env = null, timeout = GIT_TIMEOUT_MS } = {}) {
   const e = { ...(env || process.env) };
   if (!env) for (const k of GIT_ENV_DROP) delete e[k];
-  // Security G2 (git-guard.mjs): repository-local config never picks a command here either, in the person's project or in
-  // Worca's copy (whose config a try's setup and agent write). The guard lists config over this call's own env (copyGit's
-  // try env included) and refuses a repository it cannot make safe; that refusal is a failed git call.
-  // kill 'close': a removal or a retry works on the folder next, so git must have let go of it.
+  // Why: The caller removes or retries the folder next, so a stopped git must have closed by then.
   const r = await runGit(cwd, args, { timeout, fullEnv: e, maxBytes: 64 * 1024 * 1024, kill: 'close' });
   return r.truncated ? { ...r, ok: false, code: -1 } : r;   // half an answer is a failed call here
 }
 
-/**
- * git in Worca's copy (or a folder being made into one). GIT_CEILING_DIRECTORIES stops git's walk up at testCopiesRoot():
- * a copy whose .git is missing or broken must fail, never act on an enclosing repository (a worcaHome inside a repo).
- */
+// Why: Without the ceiling, git in a copy with a broken .git acts on a repository around it.
 function copyGit(dir, args, { env = null, timeout = GIT_TIMEOUT_MS } = {}) {
   if (gitSeam) { const r = gitSeam(dir, args, { timeout }); if (r) return Promise.resolve(r); }   // tests only (_testing.seamGit)
   const e = { ...(env || process.env) };
   if (!env) for (const k of GIT_ENV_DROP) delete e[k];
   e.GIT_CEILING_DIRECTORIES = resolve(testCopiesRoot());
-  // Final review I2: the copy's config is written by tries (a setup, an agent), so Worca's own git here runs none of its
-  // hooks or fsmonitor and carries the try guard's env (no token, no sign-in).
+  // Why: Tries write this config: git here must run no program it names and must not get a sign-in token.
   return git(dir, withSafeGitArgs(args), { env: tryGitEnv({ env: e }), timeout });
 }
 /** A test seam: (dir, args) → a git result to use instead of running git, or null to run it. */
@@ -90,7 +83,7 @@ const samePath = (a, b) => {
   try { return fold(realpathNative(a)) === fold(realpathNative(b)); } catch { return false; }   // macOS /var ↔ /private/var; Windows 8.3 names
 };
 
-/** `dir` is a repository of its own: its git dir is exactly `<dir>/.git` (not an enclosing repo's, not a gitfile's target). */
+// Why: A .git file can point at another repository, and Worca would then write there.
 async function ownRepo(dir) {
   if (!existsSync(join(dir, '.git'))) return false;
   const r = await copyGit(dir, ['rev-parse', '--absolute-git-dir']);
@@ -99,8 +92,7 @@ async function ownRepo(dir) {
 
 /** What every copy has set (D54): long paths on Windows, and no automatic gc or maintenance under a running try. */
 const COPY_SETTINGS = Object.freeze([['core.longpaths', 'true'], ['gc.auto', '0'], ['maintenance.auto', 'false']]);
-/** 3b (D75): the copy's stamp, written whenever the copy is made (also when it is made again): a before run kept for another
- *  stamp is not used. A copy made before 3b has none ('none'). */
+// Why: Without a new stamp, a result kept from the old copy would pass for one of the new copy.
 export const COPY_STAMP_FILE = 'worca-copy-made';
 /** 3b (D75): where the before runs' clones and kept results live. */
 export const beforeRoot = (home = worcaHome()) => join(home, 'workflow-tests', 'before');
@@ -108,7 +100,7 @@ export const beforeRoot = (home = worcaHome()) => join(home, 'workflow-tests', '
  *  COPY_SETTINGS and its object and ref format. */
 const INIT_KEYS = Object.freeze(['core.repositoryformatversion', 'core.filemode', 'core.bare', 'core.logallrefupdates', 'core.symlinks',
   'core.ignorecase', 'core.precomposeunicode']);
-/** The repository's own format: kept from the copy (it describes the data on disk), only with a value git knows. */
+// Why: Dropped, git takes a sha256 or reftable copy for a sha1 one and finds it broken.
 const FORMAT_KEYS = Object.freeze({ 'extensions.objectformat': /^(sha1|sha256)$/i, 'extensions.refstorage': /^(files|reftable)$/i });
 
 /** `git config --list -z` of one config file: [[key, value]]. */
@@ -126,16 +118,7 @@ async function rmFileOrLink(p) {
   else if (st.isDirectory()) { const why = await removeTree(p); if (why) throw new Error(why); }
 }
 
-/**
- * Rounds 3 and 4 (test isolation and safety): the copy's git config, rewritten from an allowlist when no try is running
- * (P39, P40: the caller checks copyBusy; tries running at the same time share these settings). A try's setup or
- * agent can write the shared config (filters, textconv, includes, aliases, url rewrites, credential helpers, hooks): none of
- * it may change a later test's result or run in Worca's git. What stays: what `git init` makes on this disk (read from a
- * scratch repository beside the copies, so a try cannot have changed it), the repository's object and ref format, and
- * COPY_SETTINGS. Remotes and branch settings go too. Then every per-checkout `config.worktree` and every hook a try installed
- * (anything in .git/hooks but git's own `*.sample` files) are removed, `.git/info` is made as `git init` makes it, and replace
- * refs and alternates go. Call it inside the key's lock.
- */
+// Why: A try can leave a link at hooks or worktrees: cleaning through it would delete files outside.
 async function resetCopyConfig(dir, key) {
   const gitDir = join(dir, '.git');
   const probe = await mkdtemp(join(testCopiesRoot(), `.clone-cfg-${key}-`));   // a `.clone-` leftover is removed at boot
@@ -165,6 +148,7 @@ async function resetCopyConfig(dir, key) {
   await dissociate(dir);
   await rmFileOrLink(join(gitDir, 'config.worktree'));
   let names = [];
+  // Why: A process a try left behind can put a link here again: files outside the copy would be deleted through it.
   if (await isRealDir(join(gitDir, 'worktrees'))) {   // round 4: never read through a link out of the copy
     try { names = (await readdir(join(gitDir, 'worktrees'), { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name); } catch { /* none */ }
   }
@@ -172,18 +156,14 @@ async function resetCopyConfig(dir, key) {
   const hooks = join(gitDir, 'hooks');
   let hst = null;
   try { hst = await lstat(hooks); } catch { /* none */ }
+  // Why: A try can leave a link here: emptied through it, a folder outside the copy would lose its files.
   if (hst && !hst.isDirectory()) { await rm(hooks, { force: true }); await mkdir(hooks); }   // a link or a file in its place
   else if (hst) {
     for (const e of await readdir(hooks)) if (!e.endsWith('.sample')) await rmFileOrLink(join(hooks, e));
   }
 }
 
-/**
- * Round 5: a copy made before `--dissociate` may still borrow objects (objects/info/alternates, from a project cloned with
- * --shared or --reference). Its alternates go only once the copy holds every object itself: `git repack -a -d` first, then
- * the file is set aside and the copy checked (`fsck --connectivity-only`); on any failure the file is put back and a line
- * is logged. Never removed otherwise: without the objects it borrows the copy would be damaged for good.
- */
+// Why: If the alternates go while objects are still borrowed, the copy is damaged for good.
 async function dissociate(dir) {
   const alt = join(dir, '.git', 'objects', 'info', 'alternates');
   let st = null;
@@ -224,11 +204,10 @@ async function commitWhole(dir, sha) {
   return isDamage(r.stderr) ? 'damaged' : 'unknown';   // "missing blob object", "bad tree object"
 }
 
-/** A real folder (lstat): never a link, never followed. */
+// Why: stat follows a link a try's agent planted: the reset would then delete files outside the copy.
 async function isRealDir(p) { try { return (await lstat(p)).isDirectory(); } catch { return false; } }
 
-/** Round 4: `.git/info` as `git init` makes it (`probeInfo`): files git did not put there (attributes, a changed exclude)
- *  are removed, git's own are written again. A link in its place is removed, never followed. */
+// Why: A link at .git/info leads out of the copy: cleaning through it would delete the files there.
 async function resetInfo(info, probeInfo) {
   let st = null;
   try { st = await lstat(info); } catch { /* none */ }
@@ -239,13 +218,7 @@ async function resetInfo(info, probeInfo) {
   for (const n of want) { await rmFileOrLink(join(info, n)); await writeFile(join(info, n), await readRegularBytes(join(probeInfo, n))); }
 }
 
-/**
- * P40 (round 6): the copy is busy while any test try of its project has not settled (its pipelines row is not done,
- * stopped, error or failed, and not archived) or is still being checked (its try row is running). Then no checkout
- * registration is touched and nothing is reset. No path is compared: git records real paths (junctions, links, short
- * names), so only the database says what runs. When it cannot be read, the copy counts as busy.
- * U-T1 (F1): a try is live from the moment it got its copy (holdCopy), before its pipelines row is written.
- */
+// Why: Busy on any doubt: a reset deletes the checkout of a try that still runs or is being checked.
 function copyBusy(key) {
   if ((liveTries.get(key) || 0) > 0) return true;
   try {
@@ -274,8 +247,7 @@ const fold = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
 const realOrNull = (p) => { try { return realpathNative(p); } catch { return null; } };
 const within = (child, parent) => { const c = fold(child); const b = fold(parent); return c !== b && c.startsWith(b.endsWith(sep) ? b : b + sep); };
 
-/** Removes a folder below <worcaHome>/runs. A try's agents write there, and one that outlived its try can put a link at the
- *  path or above it at any moment: git, or an `rm` by path, would empty what the link leads to. */
+// Why: An agent can swap in a link at any moment: git or a plain rm by path would empty what it leads to.
 const removeRunFolder = (dir) => {
   const runs = join(worcaHome(), 'runs');
   const real = realOrNull(runs);
@@ -345,14 +317,10 @@ async function restoreAsideAlternates(dir) {
 const notACopy = (dir) => `${dir} is not a usable copy of the project (no git repository of its own): skipped`;
 
 const copyLocks = createKeyedQueue();
-/**
- * One job at a time writes a copy (a clone, a fetch, a start commit): three tries start at once (D36).
- * Not re-entrant: never call withKeyLock, ensureTestCopy or removeTryCheckout for the same key from inside `fn`, or both wait
- * for each other forever.
- */
+// Why: Not re-entrant: a call for the same key from inside `fn` waits for itself forever.
 export function withKeyLock(key, fn) { return copyLocks.run(key, fn); }
 
-/** Rename, riding out a Windows lock on a folder git just let go of. */
+// Why: Windows keeps a folder locked for a moment after git is done, so a plain rename fails.
 async function renameRetry(from, to, attempts = 10) {
   for (let i = 1; ; i += 1) {
     try { await rename(from, to); return; }
@@ -373,7 +341,7 @@ async function renameRetry(from, to, attempts = 10) {
  * still pointing at the person's repository).
  */
 async function ensureTestCopyLocked(key, { projectDir, reset = true }) {
-  // Without git no folder reads as a repository, and a good copy, with the pinned starts, would be removed as a broken one.
+  // Why: Without git every copy reads as broken: a good one, with its pinned starts, would be removed here.
   if (!gitAvailable()) throw testError(`Worca could not set up its copy of the project: ${GIT_MISSING.message}`, 'NOT_READY');
   const dir = testCopyDirFor(key);
   const setUp = async (at, steps) => {
@@ -420,6 +388,7 @@ async function ensureTestCopyLocked(key, { projectDir, reset = true }) {
   try { await removeCopyFolder(dir); }
   catch (e) { throw testError(`Worca could not remove its broken copy of the project: ${e.message}`, 'NOT_READY'); }
   await mkdir(testCopiesRoot(), { recursive: true });
+  // Why: A crash during the clone must leave no half-made copy in place, so it is made beside it.
   const tmp = await mkdtemp(join(testCopiesRoot(), `.clone-${key}-`));   // never matches PROJECT_KEY_RE; the boot sweep removes a leftover
   try {
     // --local hardlinks the project's object files on purpose: cheap, and git never rewrites an object file in place.
@@ -567,9 +536,7 @@ export async function pinStart({ key, name = key, projectDir, ref = null, sha = 
 export async function ensureStartCommit({ key, projectDir, project, changes = null }) {
   return withKeyLock(key, async () => {
     let { dir } = await ensureTestCopyLocked(key, { projectDir });
-    // Rounds 5 and 6: a copy that has the start commit but not every object of it is damaged: made again once no test of
-    // the project is running, keeping the pinned start commits that were still whole. A check that failed for another
-    // reason is no damage: logged, and the try goes on.
+    // Why: Not while a test runs: making the copy again takes it away from the tries that still use it.
     let have = (await copyGit(dir, ['cat-file', '-e', `${project.startCommit}^{commit}`])).ok;
     if (have) {
       const whole = await commitWhole(dir, project.startCommit);
@@ -587,6 +554,7 @@ export async function ensureStartCommit({ key, projectDir, project, changes = nu
     }
     if (project.startSha && project.startSha !== project.startCommit) await pinRef(dir, project.startSha);   // D53: both
     await pinRef(dir, project.startCommit);
+    // Why: Held inside the lock: held later, another try's start could reset the copy under this one.
     holdCopy(key);
     return { copyDir: dir, startCommit: project.startCommit };
   });
@@ -728,9 +696,7 @@ export async function removeTryCheckout({ copyDir, worktreeDir = null, branch = 
     if (!(await ownRepo(copyDir))) { errors.push(notACopy(copyDir)); return; }
     await copyGit(copyDir, ['worktree', 'prune']);
     if (branch && /^[^-]/.test(branch)) {
-      // U-T1 (F1): `update-ref -d`, not `branch -D`, which rewrites .git/config (its branch.<name> section) while other tries
-      // read it. Like `branch -D`, a branch a checkout still uses is never deleted. A branch that is gone deletes as a no-op.
-      // A listing that failed deletes nothing: Worca cannot tell whether a checkout uses the branch.
+      // Why: update-ref also deletes a branch that a checkout uses, so without the listing nothing may go.
       const wl = await copyGit(copyDir, ['worktree', 'list', '--porcelain']);
       const user = wl.ok ? checkoutOf(wl.stdout, branch) : null;
       const d = !wl.ok ? wl : user ? { ok: false, stderr: `cannot delete branch '${branch}' used by worktree at '${user}'` }
@@ -741,6 +707,7 @@ export async function removeTryCheckout({ copyDir, worktreeDir = null, branch = 
   if (copyDir && existsSync(copyDir)) {
     const key = testCopyKeyOf(copyDir);
     if (key) await withKeyLock(key, inCopy);
+    // Why: Not one of Worca's copies: git here would change a repository of the person.
     else errors.push(notACopy(copyDir));   // not under testCopiesRoot(): never touched
   }
   if (runRoot && pipelineId && existsSync(runRoot)) {
@@ -771,10 +738,7 @@ function insideRunFolder(dir, pipelineId) {
   return within(resolve(dir), resolve(base));
 }
 
-/**
- * D61, at boot (no try runs, no clone is being made): clone folders a crash left half made are removed, and every copy
- * prunes its worktrees and loses the try branches no worktree holds.
- */
+// Why: Only at boot: this also deletes a clone that a start is making right now.
 export async function sweepTestCopies({ log = () => {} } = {}) {
   const out = { copies: 0, branches: 0 };
   let entries = [];
@@ -791,8 +755,7 @@ export async function sweepTestCopies({ log = () => {} } = {}) {
     await withKeyLock(name, async () => {
       if (!(await ownRepo(dir))) { log('warn', `workflow tests: ${notACopy(dir)}`); return; }
       out.copies += 1;
-      // P40: at boot the recovery has settled stale rows; a project with no try running loses every registration (locked,
-      // foreign, ended), so none holds a leftover branch.
+      // Why: Another Worca on this home may be running a try: its checkout would be deleted.
       if (!copyBusy(name)) await clearCheckouts(dir); else await copyGit(dir, ['worktree', 'prune']);
       const held = new Set((await copyGit(dir, ['worktree', 'list', '--porcelain'])).stdout.split('\n')
         .filter((l) => l.startsWith('branch refs/heads/')).map((l) => l.slice('branch refs/heads/'.length)));
@@ -818,7 +781,7 @@ export async function headOf(projectDir) {
   return { branch, sha, at: await commitDate(projectDir, sha), subject: await commitSubject(projectDir, sha) };
 }
 
-// A commit id (a run's branch record or a stored pin): never an option or a ref expression handed to git.
+// Why: Unchecked, git show takes an id that starts with a dash as an option, and --output writes a file.
 const isSha = (sha) => typeof sha === 'string' && /^[0-9a-f]{7,64}$/i.test(sha);
 
 /** Whether the repository has this commit (P4: a project added again keeps an example's start point). Read only. */

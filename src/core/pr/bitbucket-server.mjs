@@ -29,9 +29,7 @@ export function forkRefusal(baseRepo) {
   return `Bitbucket Server pull requests between repositories (forks) are not supported yet; push to ${baseRepo?.name || 'the base remote'}.`;
 }
 
-/** A base remote (listRemotes: { host, owner, repo, … }) or a parsed PR URL ({ host, key, slug }) → REST coords.
- *  Prefer `repo` over `slug`: a listRemotes entry's `slug` is the QUALIFIED remote-repo-slug ("host/owner/repo",
- *  remoteRepoSlug) and using it corrupts the REST path; `slug` appears alone only on a parsed PR URL. */
+// Why: A remote's `slug` is host/owner/repo: read first, it would break every REST path.
 const coordsOf = (p) => ({ host: p?.host, key: p?.key || p?.owner, slug: p?.repo || p?.slug });
 const apiRepo = (c, tail = '') => `https://${c.host}/rest/api/1.0/projects/${enc(c.key)}/repos/${enc(c.slug)}${tail}`;
 

@@ -332,8 +332,8 @@ export function effectiveScriptParams(meta, config) {
 /** Param types a WIRE may set. `command` and `code` are what the card RUNS: they stay behind the
  *  inspector and the D18 import receipt, so no upstream node — an agent least of all — authors them. */
 export const WIRABLE_PARAM_TYPES = Object.freeze(PARAM_TYPES.filter((t) => !CONFIRM_PARAM_TYPES.includes(t)));
-/** cmd.exe expands %VAR% BEFORE it parses, so a wired string reaching a shell script is limited to
- *  characters no shell re-parses — on every OS, so a workflow behaves the same everywhere. */
+// Why: cmd.exe expands %VAR% before it parses, so a shell special
+// character allowed here could run a command on Windows.
 const SHELL_SAFE_RE = /^[A-Za-z0-9 _.,:@\/\\+=~-]*$/;
 
 export function wirableParams(meta) {

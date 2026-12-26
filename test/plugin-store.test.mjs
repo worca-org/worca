@@ -53,7 +53,7 @@ function writeTree(root, files) {
     writeFileSync(join(root, rel), content);
   }
 }
-/** npm as runNpm starts it: `npm` (POSIX), node with npm-cli.js, or one `npm …` command line (Windows). */
+// Why: On Windows npm starts as node with npm-cli.js or as one command line: missed, the real npm ci runs.
 const isNpm = (cmd, args) => cmd === 'npm' || /^npm /.test(cmd) || /npm-cli\.js$/i.test(args?.[0] ?? '');
 /** git/tar pass through; npm is faked (mkdir node_modules) or made to throw. */
 function makeExec({ npmFails = false } = {}) {

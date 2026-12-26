@@ -197,6 +197,8 @@ export function createCardController({ doc, composer, sessionId, client, actions
           if (!lastBuild || !undoLive(lastBuild, b.id)) return;
           const p = lastBuild.prev;
           composer.loadTemplate({ ...p.tpl, origin: p.origin }, { copyOf: p.copyOf });          // an unsaved copy comes back as a copy (#1127)
+          // Why: Setting the name marks the canvas unsaved again: without it the next
+          // workflow opened drops this work without asking.
           if (p.dirty) composer.setName(p.tpl.name || '');          // still unsaved, as it was
           fitAboveDock();
           lastBuild = null;

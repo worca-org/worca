@@ -11,6 +11,7 @@ export function createPinnedWorkflows() {
     try {
       const res = await fetch('/api/chat-home/pins');
       const data = await safeJson(res);
+      // Why: Stay null after a failed read: a save from a guessed list would replace the person's real pins.
       if (res.ok && Array.isArray(data.pins)) homePins = data.pins;
     } catch { /* keep the last known list */ }
     return homePins;

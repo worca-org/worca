@@ -57,8 +57,7 @@ app.post('/api/projects/:key/dev-server', async (req, res) => {
   if (!ctx.noRawCommand(req, res)) return;
   const p = await ctx.tmProject(req, res); if (!p) return;
   try {
-    // Detect first: the read, the check and the write below run with no await between them, so an Actions editor
-    // save or a second Use this landing meanwhile is never overwritten.
+    // Why: Detect first: an Actions save that lands during a later await would be overwritten.
     const found = await detectDevServer(p.path);
     const config = readProjectActions(p.key);
     if (config.actions.some((a) => a.kind === 'service')) {
@@ -119,9 +118,11 @@ app.post('/api/projects', async (req, res) => {
     ctx.emitChanged('projects-changed', 'created');
     discoverProject(normalizeProjectPath(body.path), { force: true })
       .then(() => ctx.emitChanged('team-metrics-changed', 'discovered'))
+      // Why: An unhandled rejection would end the server, so every background discovery keeps its catch.
       .catch(() => { /* offline or not a git repo: discovery retries hourly */ });
     // Its team policy at once too (MCP registry spec §11.2): removing a project drops its policy cache, so a re-added or
     // re-cloned project's home must not read "no project here follows" (a greyed Team set) until the background discovery.
+    // Why: Without a catch here a rejected check would end the server.
     discoverPolicy(normalizeProjectPath(body.path), { force: true }).catch(() => { /* offline: the background discovery retries */ });
     void evaluateAddedProject(normalizeProjectPath(body.path));
     ctx.detectTeamMemorySoon(normalizeProjectPath(body.path));
@@ -146,6 +147,7 @@ app.post('/api/projects/bulk', async (req, res) => {
   if (!Array.isArray(items) || !items.length) return badRequest(res, 'projects must be a non-empty array of {name, path}');
   if (items.length > MAX_BULK_PROJECTS) return badRequest(res, `at most ${MAX_BULK_PROJECTS} projects per request`);
   if (!(await ctx.requireFsAllowed(req, res, items.map((i) => normalizeProjectPath(i && i.path))))) return;
+  // Why: Pin first: once a project exists, a new user's interface would jump from Simple to Expert.
   await ctx.pinUiLevel();                        // before the first project ends "fresh install"
   const { results, projects } = await addProjects(items);
   const addedPaths = results.filter((r) => r.status === 'added').map((r) => r.path);

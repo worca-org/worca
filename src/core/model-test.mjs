@@ -108,6 +108,7 @@ export async function testModel(id, { signal, bin, run = runClaude, signedOut = 
   // A test on an own-sign-in engine (Cursor, Gemini CLI, Goose, OpenCode, Qwen Code) never runs in the server's cwd: the agent has its shell and file tools on (no read-only
   // mode), and the cwd may be $HOME, whose .cursor/ or .gemini/ holds the user's own config. Nor does a Copilot one: copilot
   // reads the cwd's .github/ (agents, instructions) and .mcp.json.
+  // Why: These CLIs read config from their folder and some keep a shell on: never the server's own folder.
   let scratch = null;
   try {
     if (OWN_SIGNIN_ENGINES.includes(engine) || engine === 'copilot') scratch = mkdtempSync(join(tmpdir(), 'worca-model-test-'));   // inside: a throw here still runs the finally
@@ -124,6 +125,7 @@ export async function testModel(id, { signal, bin, run = runClaude, signedOut = 
       ...(engine === 'copilot' ? {} : { effort: AUX_EFFORT }),
       permissionMode: 'acceptEdits',
       allowedTools: [],          // empty → no --allowedTools flag; pure text gen
+      // Why: With only allowedTools: [] every tool stays on, so a tested endpoint could edit the server's folder.
       ...(onClaude ? { tools: [], strictMcpConfig: true } : {}),   // and no tools at all: cwd is the server's own checkout
       signal: ctrl.signal,
       bin,

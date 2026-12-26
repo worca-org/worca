@@ -26,6 +26,7 @@ export function terminalTargets(row, { isLive = () => false, exists = existsSync
       // S9 / P1b S9: a Folder run's terminal opens in its copy while the copy exists and its changes wait (or the run is
       // live), else in the real folder. Never needs-checkout; no LIVE_WARNING (it says the work is committed with the run).
       const copy = m.br?.copyDir || null;
+      // Why: A leftover copy can outlive Apply or Discard, and work typed in it would be lost.
       const useCopy = !!copy && exists(copy) && (m.br?.changes?.state === 'pending' || live);
       return { ...base, state: 'worktree', cwd: useCopy ? copy : (m.br?.realDir || m.projectDir) };
     }
@@ -43,6 +44,7 @@ export function terminalTargets(row, { isLive = () => false, exists = existsSync
         : { ...base, state: 'needs-checkout', cwd: null };
     }
     let dir = null;
+    // Why: Throws for an old run without a project folder; unguarded, the whole terminal list fails.
     try { dir = checkoutPathFor(row, m); } catch { dir = null; }        // a legacy row with no project dir
     if (!dir || !exists(dir)) return { ...base, state: 'unavailable', cwd: null, reason: 'This run has no folder yet.' };
     return { ...base, state: 'worktree', cwd: dir, ...(live ? { warning: LIVE_WARNING } : {}) };

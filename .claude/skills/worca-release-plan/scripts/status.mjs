@@ -69,8 +69,7 @@ function fetchAll(numbers) {
 const FAIL = new Set(['FAILURE', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'ERROR']);
 function checks(pr) {
   const nodes = pr.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes ?? [];
-  // The rollup keeps superseded runs next to their reruns: count only the
-  // latest run of each check.
+  // Why: GitHub's rollup keeps a failed run beside its passed rerun: counting both reports a false failure.
   const latest = new Map();
   for (const c of nodes) {
     const key = c.__typename === 'CheckRun' ? `${c.checkSuite?.workflowRun?.workflow?.name ?? ''}/${c.name}` : c.context;

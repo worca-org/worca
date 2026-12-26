@@ -604,6 +604,7 @@ test('reconnect after a crash: a stale resume-point tree does not reject a patch
   await env.beforeSpawn();                                             // a parallel node's pull applies it
   writeFileSync(join(env.sb(f.repo), 'q.txt'), 'interrupted spawn\n');  // then the server crashes
   env._stopHeartbeat();                                                // (no close: the sandbox stays)
+  // Why: Else this env restarts its relay and kills the relay of the env that took over.
   env.relay.onDrop = null;                                             // a crashed process restarts no relay
   const again = await E2bExecEnv.reconnect(stale, { ...makeEnvOpts(sdk, f), scratchDir });
   assert.equal(readFileSync(join(f.repo, 'q.txt'), 'utf8'), 'interrupted spawn\n');
@@ -997,7 +998,7 @@ function put(dir, rel, what) {
   mkdirSync(join(at, '..'), { recursive: true });
   if (typeof what === 'string') writeFileSync(at, what); else symlinkSync(what.link, at);
 }
-/** A fixture with `files` committed on the run branch, and a scratch HOME so the real ~/.claude never counts. */
+// Why: Without this empty home, the developer's own ~/.claude settings would decide these tests.
 function configFixture(files = {}) {
   const f = fixture();
   for (const [rel, what] of Object.entries(files)) put(f.repo, rel, what);

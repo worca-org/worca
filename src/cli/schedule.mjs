@@ -116,8 +116,7 @@ export function resolveAfterId(prefix, fail) {
   // here; an OCCURRENCE's ticket id is found below (every scheduled_runs row, occurrences included) so
   // resolveAfterRef can refuse it with the same sentence — hidden, it would read "no run matches".
   if (q.startsWith('sch_')) fail('a repeating schedule is not supported; give the id of one of its runs');
-  // Both tables by prefix, straight from the DB: listTickets() is ORDER BY run_at (500 rows by default,
-  // 2000 at most), and an after-ticket sits at the 9999 sentinel — on a busy home it is the first row dropped.
+  // Why: listTickets is cut by run time: on a busy home it loses the runs that wait for another run.
   const like = `${q.replace(/[\\%_]/g, '\\$&')}%`;
   const tickets = getDb().prepare("SELECT id FROM scheduled_runs WHERE id LIKE ? ESCAPE '\\' ORDER BY created_at DESC LIMIT 21").all(like).map((t) => ({ kind: 'ticket', id: t.id }));
   const seen = new Set(tickets.map((h) => h.id));
@@ -161,8 +160,7 @@ export function readScheduleFlags(flags, { fail, now = Date.now(), projectDir = 
     const policy = flags.afterAny ? 'any' : 'done';
     const r = resolveAfterRef({ kind: ref.kind, id: ref.id }, { projectDir, policy });
     if (!r.ok) fail(r.error);
-    // ifMissed / graceMin: the Settings defaults ride along, exactly as on a timed ticket — a chained
-    // ticket later moved to a time (`schedule move --at`) must not surface createTicket's hardcoded 360.
+    // Why: Not unused: once this run is moved to a time, these say if and how late it may still start.
     return { tz, after: r.after, afterPolicy: policy, sourceFromPrevious: !!flags.sourceFromPrevious, ifMissed: defaults.ifMissed, graceMin: defaults.graceMin };
   }
   const out = { tz, ifMissed: defaults.ifMissed, graceMin: defaults.graceMin, overlap: 'skip', maxFailures: defaults.maxFailures };
@@ -273,8 +271,7 @@ async function requestFromFlags(flags, { projectDir, extras, promptText, stageId
     ...(flags.humanInLoop === false ? { humanInLoop: false } : {}),
     ...(flags.nightMode ? { nightMode: true } : {}),   // --night: POST /api/run's own opt-in field
     ...(flags.tags?.length ? { tags: flags.tags } : {}),
-    // Who runs it and where, as the immediate start reads them: a ticket the server fires starts on these, not on the
-    // project's defaults (POST /api/run's own fields; the server checks them again when the ticket fires).
+    // Why: Without these a run scheduled for a sandbox starts on this machine, with its full rights.
     ...(flags.engine ? { engine: flags.engine } : {}),
     ...(flags.allowUnguardedEngine ? { allowUnguardedEngine: true } : {}),
     ...(flags.execEnv ? { execEnv: flags.execEnv } : {}),
@@ -475,6 +472,7 @@ export async function cmdSchedule(argv, { out, c, fail }) {
   if (!verb || verb === 'help' || verb === '--help' || verb === '-h') { process.stdout.write(SCHEDULE_HELP); return 0; }
   // `worca stop` can end a paused run with no server up: close its "is paused" problem before it is listed (#1659).
   if (verb === 'list' || verb === 'log') {
+    // Why: This writes: while another process holds the database lock it throws, and list and log would crash.
     try { resolveEndedPauses(); } catch { /* best effort: a locked database never fails a read command */ }
   }
 

@@ -79,7 +79,7 @@ function loadEntries(path) {
   return entries;
 }
 
-// A key is `{dir}#{head}#{prUrl}`; a PR URL holds no '#', so the last one splits it off.
+// Why: A folder or branch name may hold a #: split at an earlier one, its old PR state is not forgotten.
 const urlOf = (key) => key.slice(key.lastIndexOf('#') + 1);
 const branchPartOf = (key) => key.slice(0, key.lastIndexOf('#'));
 const branchPart = (projectDir, head) => `${resolve(projectDir)}#${head}`;
@@ -173,6 +173,8 @@ export async function forgetPrStatus({ projectDir = null, head = null, url = nul
   await locked(path, ({ entries, forgotten }) => {
     const marks = { ...forgotten, ...(url ? { [`url:${url}`]: at } : {}), ...(branch ? { [`head:${branch}`]: at } : {}) };
     saveFile(path, Object.fromEntries(Object.entries(entries).filter(([k, e]) => !stale(k, e))), marks);
+  // Why: Skipped after a lock timeout, the forget would leave the old PR state in place for up to a day.
+  // Why: Skipping this after a lock timeout would keep the old answer, so the PR status could be wrong for a day.
   }, { skippable: false });
 }
 

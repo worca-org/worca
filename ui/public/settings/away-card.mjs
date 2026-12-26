@@ -44,6 +44,7 @@ export function createAwayCard({ deps }) {
       const seq = ++_awayPaintSeq;
       if (!host.firstChild && host.dataset.dirty !== '1') paintNightFallback(host, data);   // never a blank card while the GET is in flight
       const [d, models] = await Promise.all([fetchAwayMode(), catalog || fetchTitleModelCatalog()]);
+      // Why: An older answer that comes late would paint old values, and the next Save would store them again.
       if (seq !== _awayPaintSeq) return;                       // a newer paint won
       awayModelCatalog = models;
       if (!d) { if (host.dataset.dirty !== '1' && data) paintNightFallback(host, data); return; }
@@ -75,6 +76,7 @@ export function createAwayCard({ deps }) {
     const host = document.getElementById('night-mode-host');
     return postSettingsCard(body, {
       card: document.getElementById('night-settings-card'), dirty: settingsCardDirty('nightModeSave'),
+      // Why: Without this the saved form still counts as edited, and later changes from elsewhere never show in it.
       paint: () => { if (host) delete host.dataset.dirty; void paintNightSettings(null); },
       appliesWhen: 'The summary above is what will happen.', ...opts });
   }
@@ -83,9 +85,7 @@ export function createAwayCard({ deps }) {
   function wire() {
     awayStatusEl?.addEventListener('click', async (e) => {
       const b = e.target.closest('button[data-mode]'); if (!b) return;
-      // Only the toggle: the paint callback repaints the strip and the summary, never the unsaved fields.
-      // No card and no tracker: the Away tracker would mark unsaved form edits clean. paintAwayStatus
-      // rebuilds these buttons, so no button state either.
+      // Why: With the card's tracker passed here, unsaved edits in the form would count as saved and get lost.
       const r = await postSettingsCard({ nightModeToggle: b.dataset.mode }, { paint: () => paintNightSettings(null) });
       if (!r.ok) {
         void paintNightSettings(null);

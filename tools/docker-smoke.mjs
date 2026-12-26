@@ -1,30 +1,5 @@
 #!/usr/bin/env node
-// tools/docker-smoke.mjs
-// Prove a built Worca image works end to end, offline, with $0 spend
-// (plans/container-isolation-design.md §10.1). Runs on the HOST against docker:
-//
-//   npm run docker:smoke                          # ghcr.io/worca-org/worca:dev
-//   npm run docker:smoke -- --image worca:test
-//   npm run docker:smoke -- --keep                # leave the volume/containers for inspection
-//   npm run docker:smoke -- --user 1001:1001      # run the box as this uid:gid (default on Linux:
-//                                                 # the host user, like compose's WORCA_UID/GID;
-//                                                 # elsewhere the image's uid 1000)
-//
-// What it checks (each is a thing the container, not the engine, can break):
-//   1. CLI in the box: `worca add` + a mock pipeline run to `done` against a
-//      throwaway git repo bind-mounted under /projects, state in a named volume.
-//   2. The UI server in the box: /api/health answers as @worca/app through a
-//      loopback-published port; a foreign Host header is refused (403), so the
-//      loopback guard survives port publishing; SIGTERM via `docker stop` exits
-//      143 (the server's graceful path) — the tini/entrypoint signal chain works.
-//   3. The volume holds the DB after both.
-//   4. Single-volume mode (WORCA_DATA_DIR, the Railway layout): one root-owned
-//      volume, container started as root; everything runs as worca, HOME is on
-//      the volume, a later boot re-owns top-level dirs; non-root is refused (78).
-//   5. Agent isolation there: a fake `claude` started through runClaude runs as
-//      worca-agent, without a GitHub token, cannot read the server's environment,
-//      database or HOME, and commits in a project worca owns.
-// ESM, no external dependencies.
+// Usage: npm run docker:smoke -- [--image <tag>] [--user <uid:gid>] [--keep]
 
 import { spawnSync } from 'node:child_process';
 import http from 'node:http';

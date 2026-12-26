@@ -101,8 +101,7 @@ export function readSettings() {
 
 /** Models that are no list, or providers that are no object, read as none: the next one saved would replace what stands there. */
 const HOLDS = { holds: (s) => (!Array.isArray(s.models ?? []) ? 'has "models" that are no list' : isObj(s.providers ?? {}) || 'has "providers" that are no object') };
-/** readSettings() for a setter, and for whoever changes something for good by what the file says: one that is there and
- *  cannot be read throws (json-store.mjs). */
+// Why: A setter that starts from readSettings() loses every setting when that one read fails.
 export const settingsToChange = () => readJsonToChange(settingsFile(), HOLDS);
 
 /** Why settings.json, though there, cannot be used, or null. Until it is corrected, what cannot be read is its default. */
@@ -134,20 +133,7 @@ function expandTilde(p) {
   return p.startsWith('~') ? join(defaultRoot(), p.slice(1)) : p;
 }
 
-/**
- * Atomically persist the whole settings object (temp+rename), pre-creating the
- * fixed bootstrap dir the settings file lives in. Every setter below funnels
- * through here, so they all share one write shape and one atomicity guarantee.
- * Callers pass the object they got from settingsToChange() with their own key
- * added/deleted — that read-modify-write is what makes unknown keys survive
- * (no migration, no key loss; §5.1 storage note).
- * The body is synchronous on purpose: a setter that awaits nothing between its
- * settingsToChange() and this call reads, merges and commits in one run of the event
- * loop, so two setters saved at the same moment can never drop each other's change.
- * `beforeRename` is writeJsonAtomic's last check (a swap's stale-file check); `release: false` skips the release of
- * dropped references (export's restore: the vault and its entries go as a whole).
- * @throws {UnreadableJsonError} the file is there and cannot be read
- */
+// Why: An await between a setter's read and this write lets two saves at the same moment drop each other's change.
 async function persistSettings(settings, { beforeRename, release = true } = {}) {
   refuseRealHomeWrite(settingsFile());
   // The vault references the file holds now, read synchronously (still nothing awaited before the write).
@@ -168,10 +154,11 @@ async function releaseDroppedSettingsRefs(dropped) {
     const { vaultInUse } = await import('./secrets/flag.mjs');
     if (!vaultInUse()) return;
     const { releaseStoreRefs, LOCKLESS_GRACE_MS } = await import('./secrets/store-vault.mjs');
-    // A strict re-read: a file that cannot be read or parsed throws, and the release keeps every entry.
+    // Why: A tolerant read takes a damaged file for one without references, and keys still in use would be removed.
     const held = () => new Set(settingsSecretRefs(JSON.parse(readFileSync(settingsFile(), 'utf8'))).map((r) => r.ref));
     await releaseStoreRefs('settings', dropped, { stillReferenced: (ref) => held().has(ref), graceMs: LOCKLESS_GRACE_MS,
       scope: () => true });
+  // Why: The write has already landed: an error here would report a saved setting as not saved.
   } catch { /* never fails the setter */ }
 }
 
@@ -204,6 +191,8 @@ export function tightenSettingsFileMode({ platform = process.platform, chmod = c
     // The temp copies too, even with settings.json missing: a copy left by a crash mid-write still holds the keys.
     for (const name of names) {
       if (!SETTINGS_TMP_RE.test(name)) continue;
+      // Why: A save renames its copy away meanwhile: an error for it would leave the
+      // other copies, which hold keys, readable by others.
       try { tighten(join(dir, name)); } catch (err) { if (err?.code !== 'ENOENT') throw err; }   // renamed meanwhile: fine
     }
     if (missing) return { changed: false, reason: 'missing' };
@@ -252,7 +241,7 @@ export async function setWorcaRoot(input) {
   }
 
   const assertKept = await rootGuard(base);
-  // Read after the last await: the check and the write see the same file.
+  // Why: Settings read before the awaits above miss a key vaulted meanwhile: the new root could not open it.
   const settings = settingsToChange();
   assertKept(settings);
   if (base) settings.root = base; else delete settings.root;
@@ -2218,6 +2207,7 @@ export function migrateLegacyKeepAwakeFlag(settings) {
 export async function migrateKeepAwakeFlag() {
   const r = migrateLegacyKeepAwakeFlag(readSettings());
   if (!r.changed) return false;
+  // Why: An error here stops the start of the server in a home that cannot be written.
   try { await persistSettings(r.settings); return true; } catch { return false; }   // keepAwakeEnabled still reads the flag
 }
 
@@ -2386,8 +2376,7 @@ function sanitizeGlobalModel(raw) {
       for (const k of Object.keys(env)) if (upstreamEnvConflict({ [k]: env[k] })) delete env[k];
     }
   }
-  // OpenCode Zen's free models (`opencode/…`) take no reasoning variant — OpenCode 2.3.1+ refuses a `#variant`
-  // outright — so a Zen entry advertises no efforts (pickers offer none, and a pick's effort never spawns).
+  // Why: OpenCode refuses an effort on its free Zen models: one offered here would fail every run.
   const zen = engine === 'opencode' && OPENCODE_ZEN_RE.test(id);
   const agyFixed = engine === 'gemini' && AGY_FIXED_EFFORT_RE.test(id);
   return {
@@ -2649,7 +2638,7 @@ export async function updateGlobalModel(id, input = {}, { dryRun = false } = {})
   return applyGlobalModelUpdate(id, { ...input, env: patch.env, upstream: patch.upstream }, { recheck });
 }
 
-/** updateGlobalModel's validation, merge and write: synchronous from its read to its persistSettings(). */
+// Why: An await between the read and the write in here would lose a save made in between.
 async function applyGlobalModelUpdate(id, { label, efforts, env, cost, upstream, engine } = {}, { dryRun = false, recheck = NO_RECHECK } = {}) {
   assertTestSettingsAccess();
   const vid = assertModelId(id);
@@ -2965,6 +2954,7 @@ export async function restoreSettingsSecretRefs(swaps, { beforeWrite = () => {} 
   for (const sw of swaps) {
     const parent = valueAt(settings, sw.path.slice(0, -1));
     const key = sw.path[sw.path.length - 1];
+    // Why: A key saved since the export read this file would be overwritten by its old value.
     if (!parent || typeof parent !== 'object' || parent[key] !== sw.ref) continue;
     if (sw.path[0] === 'models' && valueAt(settings, ['models', sw.path[1], 'id']) !== sw.modelId) continue;
     parent[key] = sw.value;
@@ -3005,10 +2995,8 @@ async function sealPatch(patch, describe, opts) {
   return { patch: out, recheck };
 }
 
-/**
- * sealPatch's description of a model patch leaf (`env.KEY`, `upstream.apiKey`, any other upstream string): its owner
- * field when it is a vaulted secret, its value in `stored` (the model entry as stored), and the copy marker.
- */
+// Why: Only the server's own copy may bring a vault reference: taken from a client, it
+// would send another model's key to the address in that patch.
 function modelLeaf(path, stored, copied = {}) {
   const current = valueAt(stored, path);
   if (path[0] === 'env' && path.length === 2) return { field: modelEnvField(path[1]), current, allowRef: !!copied.env?.(path[1]) };
@@ -3582,10 +3570,7 @@ function warnFlagOnce(path, value) {
   console.warn(`[worca] ignoring settings.json ${path} = ${JSON.stringify(value)} (want true or false)`);
 }
 
-/** The STORED flag map: boolean entries only (all of them for a change, so any can be cleared). Unknown KEYS pass through
- *  (the resolver warns about them).
- *  Under node:test it reads {} unless the test sandboxes HOME and opts in (homeGuarded): a developer's
- *  own flags must never change what a test renders. `toChange` as in settingsToChange(). */
+// Why: Without this guard a test reads the developer's own flags and passes or fails by them.
 export function storedFlags({ toChange = false } = {}) {
   if (homeGuarded()) return {};
   const v = (toChange ? settingsToChange() : readSettings()).flags;
@@ -3985,6 +3970,7 @@ export function migrateLegacyProxyFlag(settings) {
 export async function migrateCorporateProxyFlag() {
   const r = migrateLegacyProxyFlag(readSettings());
   if (!r.changed) return false;
+  // Why: An error here would stop the start of the server and of every CLI command in a home that cannot be written.
   try { await persistSettings(r.settings); return true; } catch { return false; }   // networkProxyEnabled still reads the flag
 }
 

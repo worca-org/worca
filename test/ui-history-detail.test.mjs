@@ -59,8 +59,7 @@ test('header meta: status word · day · clock · duration · cost · +A −R, f
       assert.match(meta.textContent, /−188/);            // U+2212, never an ASCII hyphen
       assert.match(meta.textContent, /\$153\.21/);
       assert.match(meta.textContent, /1h 40m/);
-      // fmtDate is toLocaleString() — locale- AND timezone-dependent. Assert PRESENCE
-      // and segment structure only, never a literal day/clock string.
+      // Why: The day follows the machine's time zone and language: a fixed text here fails on other machines.
       assert.ok(meta.querySelector('.hd-day').textContent.length > 0, 'the day segment paints');
       assert.doesNotMatch(meta.textContent, /Invalid Date/);
       const word = meta.querySelector('.hd-status-word');

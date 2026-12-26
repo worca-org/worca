@@ -69,6 +69,7 @@ export async function readRunLog(key, id, { tail } = {}) {
   if (!file) return null;
   let fh;
   try {
+    // Why: Windows has no O_NOFOLLOW: without this check a link at the log's name leads to any file.
     if (fsConstants.O_NOFOLLOW === undefined && !lstatSync(file).isFile()) return null;   // win32 has no O_NOFOLLOW
     fh = await openFile(file, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0));
   } catch {

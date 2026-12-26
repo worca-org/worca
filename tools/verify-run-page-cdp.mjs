@@ -1,17 +1,5 @@
 #!/usr/bin/env node
-// tools/verify-run-page-cdp.mjs — proves in Chrome that the whole run page is laid out as designed at six run-screen widths
-// (320, 460, 700, 760, 960 and 1280px), in light and dark, for a live run and for a finished one.
-// The run is one mock run of wf_default: live, it is held on its first question (Clarify); finished, it was answered and is
-// ready to ship with no remote. Each state and width loads once and is read in both themes: 12 loads, 24 states. Per state:
-//   1 the header's order, the tool group at every width, the state line's parts per tab;
-//   2 the buttons: live, Stop and no Pause and no Answer in the bar, the one primary on the question card; finished, no
-//     Create PR and no Push, at most Try it, no primary in the bar, Link remote primary in the card;
-//   3 the tabs on one line, More only when a tab is folded, no Memory tab, the live Q&A count in amber;
-//   4 the Overview's order, nothing after its cards;
-//   5 no sideways scroll, no header control and no Overview card past the screen's right edge;
-//   6 no page error and no console error.
-// Run: npm run verify:run-page   (env: WORCA_SHOT_DIR, VERIFY_PORT, CHROME_BIN)
-//   WORCA_SHOT_DIR  a folder for the screenshots (default: none are taken)
+// Usage: npm run verify:run-page [-- --report-only] (env: WORCA_SHOT_DIR=DIR, VERIFY_PORT, CHROME_BIN)
 import { execFileSync } from 'node:child_process';
 import { writeFile, mkdir } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
@@ -36,6 +24,7 @@ const home = await proof.tempDir('worca-runpage-home-');
 const proj = realpathSync(await proof.tempDir('worca-runpage-proj-'));
 const { mod, base, load: fromRoot } = await startProofServer({ home,
   env: { WORCA_HOME: path.join(home, '.worca-cc'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1' },
+  // Why: Only in seed: under the real HOME git may ask for a signing key and hang, or run personal hooks.
   async seed() {   // once HOME has moved: git then reads no setting of this machine
     for (const a of [['init', '-q', '-b', 'main'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) execFileSync('git', a, { cwd: proj });
     await writeFile(path.join(proj, 'README.md'), '# run page proof\n');
@@ -91,7 +80,7 @@ const ev = async (expr) => {
   return r.result.value;
 };
 await cdp('Page.enable'); await cdp('Runtime.enable');
-// Headless Chrome does not tick rAF on its own: arm a marker and force frames.
+// Why: Headless Chrome may draw no frame by itself, so a plain wait for one can hang.
 const kick = () => cdp('Page.captureScreenshot', { format: 'jpeg', quality: 1, clip: { x: 0, y: 0, width: 16, height: 16, scale: 1 } }).catch(() => null);
 const settle = async () => {
   await ev('window.__rafHit=0;requestAnimationFrame(()=>requestAnimationFrame(()=>{window.__rafHit=1;}));0');

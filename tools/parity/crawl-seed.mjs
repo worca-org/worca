@@ -80,6 +80,7 @@ export async function buildTemplate(spec, fixed, dir, log = () => {}, { port } =
     const s = await seed(t);
     ids = { ...s, ...(await extraSeed(t, s, log)) };
   } finally { await t.stop(); }
+  // Why: Copy only after the stop: a copy taken while SQLite still writes can be broken.
   rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
   cpSync(t.home, join(dir, 'home'), { recursive: true, filter: (src) => src !== join(t.home, 'server.log') });
   cpSync(t.projectPath, join(dir, 'sandbox'), { recursive: true });

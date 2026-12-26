@@ -144,7 +144,7 @@ export async function resolveAskSkills({ ctx = {}, threadId = null, off = null }
   }
 }
 
-/** The snapshot + catalog the texts need; empty when unreadable (a missing text never fails a turn). */
+// Why: An unreadable registry here would fail the whole chat turn over a few missing labels.
 async function storeAndCatalog(d) {
   try {
     const snapshot = await d.readMcpStore();

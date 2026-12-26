@@ -39,6 +39,7 @@ async function openSequencePr(view, { actor = null, draft = false, onDraftFallba
     x.persistPrState(m.run, { url, number: out.pr.number ?? null, state: out.pr.state || 'OPEN' });
     x.appendAuditById(m.run, `Shipped with its run sequence as one PR${byActor(actor)}: ${url}`, { actor });
   }
+  // Why: A person may have turned Watch off on a PR that existed: on again, it would push fixes unasked.
   if (watch && !out.pr.existed && x.forgeOfPrUrl(url)) {   // a PR a person already opened keeps its own Watch state
     const pipelineId = out.pipelineIdForPr || head.run;
     try {

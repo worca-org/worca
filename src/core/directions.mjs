@@ -63,6 +63,7 @@ async function endsMidLine(file) {
 // The leading newline rides in the SAME append as the record (one write, still one append): an agent's own line
 // can lack its trailing newline, and a record glued to it would be one unreadable line that loses both. The reader
 // skips the blank line this leaves on a well-formed file.
+// Why: An agent appends to this file from its own process: rewriting the file would lose a line it adds meanwhile.
 async function appendLine(pipelineDir, record) {
   const file = join(pipelineDir, DIRECTIONS_FILE);
   await appendRegularFile(file, `${await endsMidLine(file) ? '\n' : ''}${JSON.stringify(record)}\n`);
@@ -89,12 +90,7 @@ export async function appendDelivery(pipelineDir, { id, deliveredTo }) {
   return appendLine(pipelineDir, { id: String(id), ts: new Date().toISOString(), deliveredTo: String(deliveredTo) });
 }
 
-/**
- * The delivery records of ONE execution, written once however often they are asked for: a function that appends one for
- * every `pending` direction and resolves when they are in. It never throws: a failed ledger write never fails or delays a
- * step. `settled()` waits for the records without asking for them; `onRecord(id)` hears of each one written.
- * @returns {(() => Promise<void>) & { settled: () => Promise<void> }}
- */
+// Why: Must not throw: settled() is awaited outside a try, so a failed write would fail the step.
 export function deliveryStamp(pipelineDir, { pending, executionId, onRecord = () => {} }) {
   let records = null;
   const write = async () => {
@@ -106,6 +102,7 @@ export function deliveryStamp(pipelineDir, { pending, executionId, onRecord = ()
         await appendDelivery(pipelineDir, { id, deliveredTo: executionId });
         onRecord(id);
       }
+    // Why: The finished step waits for these records: a throw here, on a full disk, would fail that step.
     } catch { /* the run goes on without the record */ }
   };
   return Object.assign(() => (records ??= write()), { settled: async () => { await records; } });

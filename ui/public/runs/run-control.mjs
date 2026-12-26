@@ -172,6 +172,7 @@ export function createRunControl({ host: el, deps }) {
       // Taken. While the run reads Pausing… nothing is in flight, so the next status past pausing re-arms Pause. The
       // server's pausing frame follows any stale running one on the socket; should it never arrive, stop holding a later
       // running back after a while.
+      // Why: Without this mark Pause stays disabled for good when the run goes back to running after all.
       if (btn && runs.get(runId)?.pausePending) btn.dataset.awaitStatus = '1';
       endPauseHold(runId);
       return null;
@@ -241,10 +242,12 @@ export function createRunControl({ host: el, deps }) {
         // The pane keeps MAX_LOG_LINES lines, so only that many are read from the saved log's end.
         const res = await fetch(logTailUrl(logUrl, MAX_LOG_LINES));
         if (res.ok) head = parseLogRecs(await res.text());
+      // Why: The run has already resumed: a log that cannot be read must not be told as a failed resume.
       } catch { /* best-effort seed */ }
     }
     if (!head.length) return;
     const sep = { ts: Date.now(), source: 'ui', level: 'info', text: '── resumed, continuing below ──' };
+    // Why: The resumed run may already have streamed lines: without tail they vanish from its log.
     const tail = Array.isArray(nr.logLines) ? nr.logLines : [];
     nr.logLines = [...head, sep, ...tail];
     if (nr.logLines.length > MAX_LOG_LINES) nr.logLines = nr.logLines.slice(-MAX_LOG_LINES);
@@ -388,6 +391,7 @@ export function createRunControl({ host: el, deps }) {
     const t = target || {};
     const r = t.runId ? runs.get(t.runId) : null;
     if (!modal || (t.runId ? !r : !t.pipelineId)) return;
+    // Why: A second open adds a second click handler: one press on Stop could then stop another run too.
     if (!modal.classList.contains('hidden')) return;   // double-open guard: a second
                                                        // open would stack a second
                                                        // onOk -> two POST /api/stop
@@ -413,9 +417,7 @@ export function createRunControl({ host: el, deps }) {
     // exact outcome this confirmation exists to prevent. So the cancel affordance
     // is withdrawn for the duration instead of being offered and ignored.
     let inFlight = false;
-    // `closed` is still load-bearing: closeStopModal can tear the overlay down from
-    // outside (leaving the detail, a view change) while the POST is in flight, and a
-    // non-idempotent done() would then tear down a newer generation's listeners.
+    // Why: A late answer closing a newer dialog leaves its listeners on: the next Stop stops both runs.
     let closed = false;
     const done = () => {
       if (closed) return;
@@ -442,6 +444,7 @@ export function createRunControl({ host: el, deps }) {
       cardAlert(card, null);
       const res = await stopRun(t.runId || '', ok, { pipelineId: t.pipelineId || '' });
       inFlight = false;
+      // Why: The dialog may be open again for another run: this late answer must not change it.
       if (closed) return;                 // torn down from outside while in flight
       if (res && res.ok) { done(); if (t.onStopped) t.onStopped(); return; }
       ok.disabled = false;                // stopRun already re-enabled it; be explicit

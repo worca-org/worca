@@ -2026,6 +2026,7 @@ test('list keys: with a selection, E on the View button or the bar\'s Archive po
 test('list keys: E on the second of 3 finished rows leaves the focus on the row that was third', async () => {
   let hist = [...HIST, MORE];
   let late = false;   // after the archive, History answers a beat later, as it does over the network
+  // Why: History waits for the test: a timed answer can beat the focus check on a slow runner.
   let release;        // held until the test lets it go, so a slow runner cannot answer before the focus check
   const held = new Promise((r) => { release = r; });
   const { window, doc, posts } = await boot({ history: () => (late ? held.then(() => hist) : hist), bulk: (body) => {

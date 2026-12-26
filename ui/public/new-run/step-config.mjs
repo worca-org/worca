@@ -26,14 +26,13 @@ export function createStepConfig({ host: el, deps, form }) {
     el.configError.hidden = !text;
   }
 
-  // loadConfig's own generation: two chains in flight (a target flip + a project pick, a fast
-  // project switch) must never paint state.config / the pickers out of order.
+  // Why: A slow answer for a project left meanwhile would put its setup and workflow in this form.
   let configGen = 0;
 
   // The project that state.config belongs to. After another project is picked it is still the one before, until its own is loaded.
   let configProject = '';
   let configWanted = '';   // the project whose config was asked for last
-  /** The server's answer to a write is the page's config only while the page still shows that project's. */
+  // Why: A write answered after a project switch would put the old project's setup in this form.
   function takeConfig(projectDir, config) {
     if (config && projectDir === (configProject || form.selectedProjectPath())) state.config = config;
   }
@@ -70,11 +69,7 @@ export function createStepConfig({ host: el, deps, form }) {
         }
         setConfigError('');
       } else {
-        // Surface the failure but DO fall through to loadWorkflowsInto below: an
-        // early return here left the whole form dead (static Default-only dropdown,
-        // empty pickers) when /api/config 500ed. Reset the per-project layers so a
-        // previous project's config is never painted — or echoed back by a later
-        // save — and render defaults with a visible explanation.
+        // Why: Without this reset the last project's picks stay in the rows, and a save writes them to this one.
         state.config = { steps: {}, customModels: [] };
         state.stepDefaults = {};
         appendLog({ source: 'ui', level: 'error', text: `config: ${data.error || res.status}`, ts: Date.now() });
@@ -83,8 +78,7 @@ export function createStepConfig({ host: el, deps, form }) {
     } catch {
       if (stale()) return;
       configProject = projectDir || '';
-      // Network-level failure: same reset as the non-ok branch (a previous
-      // project's config must not linger), but keep last-known models/efforts.
+      // Why: Without the reset the setup of the project before stays, and the next run or save would use it here.
       state.config = { steps: {}, customModels: [] };
       state.stepDefaults = {};
       setConfigError('Could not load saved config (network error). Showing defaults.');
@@ -96,6 +90,7 @@ export function createStepConfig({ host: el, deps, form }) {
     if (state.pinWorkflowId) state.workflowId = state.pinWorkflowId;   // U-T4: Run it once keeps its workflow when a project is picked
     else if (state.config.activeWorkflowId) state.workflowId = state.config.activeWorkflowId;
     await form.loadWorkflowsInto(state.workflowId);
+    // Why: An older load going on here would repaint the guardrails and drop the set just picked for this run.
     if (stale()) return;                     // the newer chain repaints guardrails itself
     await form.loadGuardrailsInto(state.guardrailsId);
   }
@@ -117,12 +112,7 @@ export function createStepConfig({ host: el, deps, form }) {
       { onRefuse: () => form.renderWorkflowConfig(state.workflowId) });   // the rows go back to what is stored
   }
 
-  // What a row's controls CURRENTLY show. The visible state is the truth: reading
-  // it back (rather than the last-rendered row data, or state.config, which lags an
-  // in-flight save) is what keeps a toggle from reverting a model picked a moment
-  // earlier. A disabled questions box is the agent's locked value, never the user's, and a locked model + effort pair
-  // (data-locked) is left out, so a save of another tunable re-sends the row's own pick. The model trigger's harness
-  // (data-engine) rides with its model, so a save of another tunable never drops or changes it.
+  // Why: Read from state.config instead, a second quick change would undo the model picked a moment before.
   function liveRowValues(row, body) {
     const host = body || (el.agentRows
       && el.agentRows.querySelector(`.agent-row[data-node-id="${row.nodeId}"] .agent-row-body`));

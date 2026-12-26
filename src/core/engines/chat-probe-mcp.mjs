@@ -28,7 +28,7 @@ function serve() {
     } else if (m.method === 'ping') {
       send({ jsonrpc: '2.0', id: m.id, result: {} });
     } else if (m.id !== undefined && typeof m.method === 'string') {
-      // Anything else is unknown (a client that opens with `server/discover`, as goose does, falls back to initialize).
+      // Why: Goose sends initialize only after this error; without it every Goose chat is refused.
       send({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: `method not found: ${m.method}` } });
     }
   });

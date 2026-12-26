@@ -1,5 +1,4 @@
-// tools/flaky-register.mjs — #919 slice 2: which failing tests in an `npm test` log are not in test/flaky-register.json.
-//   node tools/flaky-register.mjs LOG   prints each unlisted failure; exit 1 when there is one, 2 when the log is unreadable
+// Usage: node tools/flaky-register.mjs <log of npm test>
 import { readFileSync, realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 

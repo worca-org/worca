@@ -89,6 +89,7 @@ async function resumeBaseCheck(row, { workspace, projectDir }) {
       return { projectKey: key, base, remote, exists: true, onRemote: st.hasRemote, movedBy, stale: !f.ok };
     });
     return rows.filter(Boolean);
+  // Why: A base that cannot be read must not stop the resume: this check only warns.
   } catch { return []; /* never block a resume on a read error */ }
 }
 
@@ -155,11 +156,7 @@ async function resumeParked(pipelineId, opts, held) { const { ignoreCostCap = fa
   if (saved.row.archived_at) {
     throw new ResumeError(409, { error: 'pipeline is archived' });
   }
-  // No graph re-validation on RESUME, on purpose: _restoreFromResumePoint never
-  // reads the workflow row (beyond the agent nodes' time limits) — the frozen manifest supplies topology and port
-  // identity (resolvedFromManifest: snapshot wins), so a template that drifted
-  // while the run sat paused cannot strand it. A vanished agent KEY is the one
-  // resume-time hazard, and _preflightAgentKeys already refuses it (§9.4).
+  // Why: No workflow check here: it would strand a paused run whose workflow was changed or deleted since.
   const budget = budgetStatus();
   if (budget.blocked) {
     throw new ResumeError(403, { error: 'total cost limit reached', budget });
@@ -196,9 +193,7 @@ async function resumeParked(pipelineId, opts, held) { const { ignoreCostCap = fa
 
   const { projectDir, workspace } = await resumeTargetDirs(saved);
 
-  // Base check (opt-in, plan D7) BEFORE the team gates, which save acknowledgements and audit
-  // lines a cancelled "base moved" confirmation must not leave behind. A memory-defrag run keeps
-  // no branch to merge and a workspace scan is read-only (C10): neither is checked or fetched.
+  // Why: Before the team gates: they save a cap acknowledgement that a cancelled base check must not leave.
   const skipBase = !!saved.resumePoint?.memoryScope || isWorkspaceScanResume(saved);
   if (deferOverride && !skipBase) {
     const moved = await resumeBaseCheck(saved.row, { workspace, projectDir });
@@ -260,8 +255,7 @@ async function resumeParked(pipelineId, opts, held) { const { ignoreCostCap = fa
   const execRefusal = orch.execEnvStartRefusal();
   if (execRefusal) throw new ResumeError(409, { error: execRefusal, code: 'exec-env-refused' });
 
-  // A concurrent resume may have registered while the gates above awaited: refuse again, with
-  // nothing awaited between this check and runs.set below.
+  // Why: No await from here to runs.set: another resume, a stop or an archive could take the run unseen.
   assertNotLive();
 
   // A scheduled resume for this run is moot the moment any resume is committed.
@@ -306,14 +300,12 @@ async function resumeParked(pipelineId, opts, held) { const { ignoreCostCap = fa
     pipelineId,
   };
   ctx.runs.set(runId, entry);
+  // Why: Before the paused entry is deleted below: its automatic re-scan mark is read from it.
   ctx.markResumedRescan(entry);   // before the paused lineage is evicted below
   ctx.wireRun(entry);
   ctx.announceRun(entry);
 
-  // A card-linked run keeps reporting to its chat across the resume: the link
-  // row moves to the new runId and a fresh follower takes over (the old one
-  // detached on done{paused}). Best-effort per row — chat bookkeeping must never
-  // block a resume.
+  // Why: The run is registered but not launched yet: a throw here would leave it live and never started.
   for (const link of askFindRunLinksByPipeline(pipelineId)) {
     try {
       if (!askUpdateRunLink(link.threadId, link.runId, { runId, status: 'running' })) continue;

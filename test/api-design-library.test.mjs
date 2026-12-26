@@ -7,6 +7,7 @@ import { chmodSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpDir } from './helpers/tmp.mjs';
 
+// Why: On a machine with Chrome, listing a finished design would start the real one.
 const prevChrome = process.env.WORCA_CHROME;
 process.env.WORCA_CHROME = 'none';
 after(() => {

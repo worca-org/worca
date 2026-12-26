@@ -50,5 +50,6 @@ export function backfillResolveRounds(db) {
         mark.run(JSON.stringify({ pipelineId: origin, round, request: requestOf(run.title, branch), by: 'resolve' }), run.id);
       } catch { /* this row stays as it is */ }
     }
+  // Why: A throw here would stop the schema upgrade, so Worca would not start because of old rounds.
   } catch { /* never fail the ladder on the backfill */ }
 }

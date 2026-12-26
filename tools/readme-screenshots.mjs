@@ -1,33 +1,5 @@
 #!/usr/bin/env node
-// tools/readme-screenshots.mjs — re-shoots the README screenshots in docs/screenshots/ from a
-// sandboxed Worca with believable demo data (docs/screenshots.md has the recipe and the set).
-// NOT part of `npm test`: it needs Chrome and boots a real server in-process.
-//
-//   node tools/readme-screenshots.mjs                shoot every screenshot into docs/screenshots
-//   … --only running,stats   shoot only these (names without .png)
-//   … --out DIR              write the PNGs to DIR instead
-//   … --port N               the sandbox server's port (default 4399; must be free)
-//   … --keep                 keep the sandbox home and print its path (debugging)
-//
-// Viewport: a 16-inch MacBook Pro at its default "looks like" resolution, 1728×1117 CSS px at
-// device scale 2, so every PNG is 3456×2234. Light theme, the whole viewport, sidebar included.
-//
-// Sandbox: HOME, USERPROFILE and WORCA_HOME all point at one mkdtemp dir. WORCA_HOME alone is not
-// enough: settings.json (theme, interface mode, model catalog, budgets, provider tokens) lives
-// under HOME/USERPROFILE (src/core/home.mjs#settingsFile), and so do ~/.claude.json and
-// ~/.claude/skills. Every demo repo carries a LOCAL demo git identity. Server-wide mock mode
-// (WORCA_MOCK) stays off — it paints a MOCK pill next to the logo — so runs use the per-run
-// `mock: true` body flag. Chrome gets the real HOME back (a Chrome with a fresh HOME never
-// answers Page.navigate on macOS), its own mkdtemp profile and --use-mock-keychain.
-//
-// Leak guard: before anything is sandboxed the tool reads a denylist from the REAL environment
-// (user name, home path, global git identity, the custom model ids and labels of the real
-// settings.json catalog and their endpoint hosts). Every shot fails when the page text holds an
-// entry; only the entry's number is printed, and the list is never written anywhere.
-//
-// Chrome comes from CHROME_BIN or the standard macOS/Linux locations; CDP_PORT picks its
-// debugging port (default 9350). The tool stops only the processes it spawned and removes only
-// the mkdtemp dirs it created, on success, failure and SIGINT/SIGTERM alike.
+// Usage: node tools/readme-screenshots.mjs [--only running,stats] [--out DIR] [--port N] [--keep]
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
@@ -56,8 +28,7 @@ const T0 = Date.now();
 const log = (m) => process.stderr.write(`[${((Date.now() - T0) / 1000).toFixed(1)}s] ${m}\n`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// ---- the leak denylist, read from the REAL environment before anything is sandboxed ---------
-// Held in memory only: a hit prints the entry's number, never its value.
+// Why: Must run before HOME moves to the sandbox: later it reads the demo home and misses your names.
 const DENY = (() => {
   const out = new Set();
   const add = (v) => { if (typeof v === 'string' && v.trim().length >= 4) out.add(v.trim()); };
@@ -103,12 +74,15 @@ async function portFree(port) {
 if (!(await portFree(SERVER_PORT))) { console.error(`port ${SERVER_PORT} is in use - pick another with --port`); process.exit(1); }
 if (!(await portFree(CDP_PORT))) { console.error(`CDP port ${CDP_PORT} is in use - set CDP_PORT`); process.exit(1); }
 
+// Why: On macOS a Chrome with a fresh HOME never answers Page.navigate, so it gets the real one.
 const REAL_ENV = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
 // /tmp on macOS and Linux: run checkouts show their folder, and /tmp/… reads cleaner than /var/folders/….
 const SANDBOX_PARENT = process.platform !== 'win32' && existsSync('/tmp') ? '/tmp' : os.tmpdir();
 sandbox = await mkdtemp(path.join(SANDBOX_PARENT, 'worca-shots-'));
 const CODE = path.join(sandbox, 'code');
 await mkdir(CODE, { recursive: true });
+// Why: WORCA_HOME alone is not enough: settings.json is found through HOME, so the demo
+// would overwrite yours. Set both before the server is imported.
 process.env.HOME = sandbox;
 process.env.USERPROFILE = sandbox;
 process.env.WORCA_HOME = sandbox;
@@ -117,8 +91,7 @@ process.env.GIT_CONFIG_NOSYSTEM = '1';
 for (const k of ['WORCA_HOST_PID', 'CLAUDE_CONFIG_DIR', 'WORCA_IDENTITY_HEADER', 'WORCA_IDENTITY_NAME', 'WORCA_MOCK', 'ORCH_MOCK',
   'XDG_CONFIG_HOME', 'GIT_CONFIG_GLOBAL', 'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL',
   'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN', 'GH_HOST']) delete process.env[k];
-// A stand-in `gh`: it answers `--version` (so Create PR shows, hasGh in src/core/git-info.mjs) and fails everything
-// else, so a PR lookup never reaches GitHub or the real gh login, whether or not gh is installed.
+// Why: The real gh could query GitHub under your login, and with no gh the Create PR button hides.
 if (process.platform !== 'win32') {
   const bin = path.join(sandbox, 'bin');
   await mkdir(bin, { recursive: true });
@@ -649,11 +622,7 @@ const turn = (threadId, usd, hoursAgo) => db.prepare('INSERT INTO ask_cost_ledge
   }
 }
 
-// ---- Ask Worca agent mode: a real shell in nimbus-crm ran `npm test`; the chat holds its command card ----
-// The session is opened here, not through Ask's own command runner: a block that runner started wakes a Claude turn
-// when it ends. bash, since a login zsh prompt shows the user and host names. bash's own prompt (`bash-3.2$` on
-// macOS) names neither, but a system bashrc may set one that does (Debian and Ubuntu: `user@host:~$`): the shell
-// is then closed and the shot skipped, so the other shots still work. Seeded only when the shot is wanted.
+// Why: Another prompt may show your user and host name, and this picture is published.
 const BARE_BASH_PROMPT = /^bash-\d+(\.\d+)*[$#]$/;
 let termThread = null;
 if (!ONLY.length || ONLY.includes('ask-terminal')) {
@@ -664,6 +633,7 @@ if (!ONLY.length || ONLY.includes('ask-terminal')) {
   process.env.SHELL = '/bin/bash';
   let s;
   try {
+    // Why: Ask's own command runner would wake a real Claude turn when the command ends.
     s = await terminals.open({ cwd: REPOS['nimbus-crm'], scope: 'project', label: 'Ask · Run the CRM tests · nimbus-crm · main',
       projectKey: PROJECTS['nimbus-crm'].key, branch: 'main', by: `ask:${thread.id}`, agent: true, baseEnv: askCommandEnv(process.env), cols: 90, rows: 30 });
   } finally { if (shell === undefined) delete process.env.SHELL; else process.env.SHELL = shell; }
@@ -863,7 +833,7 @@ async function ev(expr, ms = 30000) {
   if (r.exceptionDetails) throw new Error(`EVAL: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}\n${expr.slice(0, 300)}`);
   return r.result.value;
 }
-// Headless paints only on demand: a 16×16 capture forces a frame.
+// Why: Headless Chrome paints only on demand: with no forced capture, requestAnimationFrame never fires.
 const kick = () => cdp('Page.captureScreenshot', { format: 'jpeg', quality: 1, clip: { x: 0, y: 0, width: 16, height: 16, scale: 1 } }).catch(() => null);
 async function settle(tag) {
   await ev('window.__rafHit=0;requestAnimationFrame(()=>{window.__rafHit=1;});0');
@@ -906,7 +876,7 @@ async function go(hash, { level, before = '' }) {
   await ev(READY);
 }
 
-// The page text must hold no denylist entry; only the entry's number is ever printed.
+// Why: Print only the entry's number: its value is a private name, path or host.
 async function leakCheck(name) {
   const text = String(await ev(`[document.title, document.body.innerText,
     ...[...document.querySelectorAll('input,textarea')].map((e)=>e.value),
@@ -947,8 +917,7 @@ const SHOTS = [
     } },
   { name: 'actions', level: 'advanced', hash: () => `history/${csvRun.projectKey}/${csvRun.pipelineId}/details/actions`,
     prep: () => until2("document.querySelector('.act-card .act-log, .act-card pre')", 'action log') },
-  // The Create PR dialog for the CSV run. Only the push URL names GitHub, and only for this shot: fetches keep reading the local
-  // bare origin, so opening the dialog stays offline. It is closed with Cancel, never "Create pull request".
+  // Why: Only the push URL may name GitHub: a fetch URL there would send the dialog to a stranger's repo.
   { name: 'ship-it', level: 'advanced', hash: () => `history/${csvRun.projectKey}/${csvRun.pipelineId}`,
     stage: async () => { await releaseCheckout(); git(REPOS['nimbus-crm'], ['remote', 'set-url', '--push', 'origin', 'https://github.com/nimbus/nimbus-crm.git']); },
     cleanup: async () => { await click('#shipit-modal .shipit-cancel'); git(REPOS['nimbus-crm'], ['config', '--unset', 'remote.origin.pushurl']); },

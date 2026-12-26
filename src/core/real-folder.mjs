@@ -17,6 +17,8 @@ import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { copyRegularFile } from './regular-file.mjs';
 
+// Why: On Linux an agent is another user and can swap in a link after any check by path:
+// act through the open folder's handle, never through its path again.
 const FD_DIR = process.platform === 'linux' ? '/proc/self/fd' : null;   // as design/paths.mjs inFolder and folder-copy's walk
 const O_FOLDER = fsc.O_RDONLY | (fsc.O_DIRECTORY ?? 0) | (fsc.O_NOFOLLOW ?? 0);
 const idOf = (st) => `${st.dev}:${st.ino}`;
@@ -138,7 +140,7 @@ export async function inRealFolder(base, dir, fn, { create = true, mode } = {}) 
 
 /** What one copied tree may hold: a nest an agent makes in a second must not take the server's memory or handles. */
 const TREE_MAX_DEPTH = 64;
-/** A removal holds one handle a level, so it stops somewhere too: far below what a checkout or a package tree ever has. */
+// Why: A removal keeps one handle open per level, so a much higher limit could use up the server's open files.
 const REMOVE_MAX_DEPTH = 256;
 const TREE_MAX_ENTRIES = 200_000;
 
@@ -217,6 +219,7 @@ export async function removeTreeEntry(folder, name, depth = 0, rounds = { left: 
       const all = await readdir(sub.at(), { withFileTypes: true }).catch((err) => { throw cannotOpen(sub.path, err); });
       const files = all.filter((e) => !e.isDirectory());
       for (let i = 0; i < files.length; i += 16) await Promise.all(files.slice(i, i + 16).map(dropFile));   // a checkout holds many
+      // Why: Folders one at a time: each level holds an open handle, and a tree walked in parallel takes them all.
       for (const e of all) if (e.isDirectory()) await drop(e);                                          // one handle a level
       if (failed) throw failed;
       await still();
@@ -240,6 +243,7 @@ function wayTo(base, dir) {
  * Windows, where the agent is the server's own user, uses node's own `rm`: it waits longest for a scanner's or git's hold.
  */
 export async function removeFolderTree(base, dir) {
+  // Why: Windows: a scanner or git may hold a file for many seconds, and only node's own rm waits that long.
   if (process.platform === 'win32') { await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); return; }
   const way = wayTo(base, dir);
   const folder = await openFolder(way.base, way.parts);

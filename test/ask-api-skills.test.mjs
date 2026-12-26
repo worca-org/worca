@@ -92,7 +92,7 @@ test('the preview and the turn agree: General\'s skill mounted in both, the prom
   await idle();
   assert.ok(turn.systemPrompt.includes(LINE('general:release-notes')), 'the turn appended the line for what it mounted');
   const mount = join(homeDir, '.worca-cc', 'ask', thread.id, 'skills', turn.assistantMessageId);
-  // run()'s finally removes the mount after ask-done (which settles the job): wait for it, bounded.
+  // Why: idle() ends before the turn removes its mount: without this wait the last check fails now and then.
   for (let i = 0; i < 500 && existsSync(mount); i++) await new Promise((r) => setTimeout(r, 10));
   assert.equal(turn.skillMount.base, mount, 'the turn mounted under its thread, per message');
   assert.ok(turn.skillMount.pluginDirs.length > 0 && turn.skillMount.pluginDirs.every((p) => dirname(p) === mount), 'one plugin folder per set, right under the base');

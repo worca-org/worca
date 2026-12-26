@@ -34,6 +34,7 @@ function askGroupThreads(req, res, raw) {
   const ids = [...new Set(raw)];
   for (const id of ids) {
     const t = askGetThread(id);
+    // Why: No middleware guards these routes: without this check a person reaches another person's chats and groups.
     if (!t || !ctx.askThreadVisible(t, req)) { res.status(404).json({ error: 'thread not found' }); return null; }
   }
   return ids;
@@ -112,8 +113,7 @@ app.post('/api/ask/groups/:id/archive', (req, res) => {
     if (typeof archived !== 'boolean') return badRequest(res, 'archived must be true or false');
     // Only the members whose state changes: Undo restores exactly these, and a chat archived before stays archived.
     const ids = askChatGroupThreadIds(g.id).filter((id) => !!askGetThread(id)?.archivedAt !== archived);
-    // Synchronous from here to the writes: no `await` between the busy check and setArchived, or a turn could start
-    // in between and a busy chat would be archived.
+    // Why: Check and write in one go: after an await a chat could start a turn and be archived while it runs.
     if (archived) {
       for (const id of ids) {
         const reason = ctx.askBusyReason(id);

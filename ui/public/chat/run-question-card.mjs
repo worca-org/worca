@@ -62,7 +62,7 @@ export function buildRunQuestionCard(block, ctx = {}, controls = {}) {
 
   const store = ctx.runStore || null;
   let dead = false;
-  /** The run's live snapshot in this tab, by its pipeline (a resume keeps it), else by its run id. */
+  // Why: A resume gives the run a new id: by the run id alone this card would lose its question.
   const snap = () => (store && ((ref.pipelineId && call(store.byPipeline, ref.pipelineId)) || call(store.get, ref.runId))) || null;
   /** The live question, only while it is this card's. */
   const liveQuestion = () => {

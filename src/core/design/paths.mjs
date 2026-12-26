@@ -20,29 +20,26 @@ import { notThere } from '../real-folder.mjs';
 import { DesignError, DESIGN_ID_RE, sectionIdProblem } from './ids.mjs';
 
 const POSIX = process.platform !== 'win32';
-/** POSIX removes once: what fails there is an entry worca may not remove (an agent's 0555 folder), which a retry only
- *  waits on with the event loop blocked. Windows retries a removal that a program's open handle holds up. */
+// Why: A retry on POSIX only blocks the event loop: the locked folder stays locked.
 const RM = Object.freeze(POSIX ? { recursive: true, force: true } : { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-/** A separator inside one name: `/`, and on Windows `\` too. On POSIX a backslash is a plain name character (an
- *  agent's `img\a.png`), so a name read from work/ or a version that holds one is walked like any other. */
+// Why: On POSIX a backslash is a plain name character, so an agent's file name may hold one.
 const SEP_RE = POSIX ? /\// : /[\\/]/;
-/** What a copy out of work/ skips, as it skips links (copyTreeOut): an entry worca may not read (an agent's 0700 folder
- *  or 0600 file) or whose copy's path is too long (`dist.tmp-<8 hex>` and `<n>.<8 hex>.tmp` are longer than `work`). */
+// Why: One unreadable or too long entry must not fail every later copy.
 const SKIPPED = new Set(['EACCES', 'EPERM', 'ENAMETOOLONG']);
-/** One buffer for every copy (writeCopy): the copies are synchronous, so it is never shared by two at once. */
+// Why: Shared by every copy: an async copy would mix the bytes of two files.
 const COPY_BUF = Buffer.allocUnsafe(1 << 18);
 /** How many times a name an agent fills or changes again meanwhile (a process that outlived its build) is looked at,
  *  cleared and tried once more (realFolder, placeVia's rename): past this the step fails instead of chasing it
  *  forever. */
 const TRIES = 5;
-/** What a Windows rename over a file another program holds open (a browser, a builder) fails with, and how long
- *  placeVia waits before it tries again. */
+// Why: Windows refuses a rename over a file another program has open, so each new try waits first.
 const RENAME_HELD = new Set(['EPERM', 'EBUSY', 'EACCES']);
 const RENAME_WAIT_MS = 50;
-/** Linux, the only place agent isolation runs, reaches each level of work/ through the one above it held open
- *  (`/proc/self/fd/<fd>/<name>`, as attachments.mjs and claimExtrasDir do). */
+// Why: On Linux an agent is another user and can swap a folder for a link after any check:
+// an open descriptor still names the checked folder, a path does not.
 const VIA_FD = process.platform === 'linux';
 const OPEN_DIR = fsc.O_RDONLY | fsc.O_DIRECTORY | (fsc.O_NOFOLLOW ?? 0);
+// Why: Without O_NONBLOCK, opening a FIFO that an agent put there blocks the whole server.
 const OPEN_FILE = fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0);
 /** worca's own user; null on Windows, which has no owners to check. */
 const worcaUid = () => process.getuid?.() ?? null;
@@ -114,14 +111,7 @@ export function madeDir(id) { return join(designWorkDir(id), 'assets', 'made'); 
 /** `work/.crew.json`: the engine's `[{id, status, summary}]`. */
 export function crewFile(id) { return join(designWorkDir(id), '.crew.json'); }
 
-/**
- * Renames `<dir>/<name>` aside in `dir`: to `.<name>-<8 hex>` (`.aside-<8 hex>` for a name too long to extend), a dot
- * name no copy, snapshot or assembly takes. One already gone passes. Linux needs only `dir`'s write bit; macOS also
- * needs a folder's own (the rename rewrites its `..`), so a folder of worca's own an agent locked (0555) gets its
- * owner write bit back first (unlockOwnFolder) and the rename is tried once more.
- * @param {string} dir a folder held or checked already (inFolder)
- * @param {string} name
- */
+// Why: A long name plus the suffix is over the name limit: the rename, so every restore, would fail.
 export function setAside(dir, name) {
   checkPart(name);
   const from = join(dir, name);
@@ -220,6 +210,7 @@ function realFolder(p, { create, uid = null }) {
  */
 export function ensureDesignFolders(id, { uid = worcaUid() } = {}) {
   const dir = designDir(id);
+  // Why: No mode here: 0700 would shut a hosted agent's user out of every design.
   mkdirSync(designRoot(), { recursive: true });
   try {
     mkdirSync(dir, { mode: 0o700 });
@@ -239,21 +230,7 @@ function checkPart(part) {
   }
 }
 
-/**
- * Runs `fn(base)` with `<root>/<parts...>` reached through no link an agent planted (P8): `root` (work/, or a folder
- * like it) and then each level are made real folders first (realFolder: whatever else stands there goes, never
- * followed, a level below `root` that another user owns is renamed aside, and a missing one is made, one level, when
- * `create`). On Linux each level is then held open (`O_DIRECTORY|O_NOFOLLOW`) and the next is reached through it, and
- * `base` is the last one's `/proc/self/fd/<fd>`: an agent renaming a level or swapping it for a link afterwards cannot
- * redirect anything done through `base`. Elsewhere, where no agent runs as another user,
- * `base` is the path. The folders are closed when `fn` returns, so `fn` must finish its work before it returns.
- * @template T
- * @param {string} root
- * @param {string[]} parts single folder names; a section id must be checked first (sectionDir)
- * @param {{ create?: boolean, uid?: number|null }} [opts] `uid`: the owner a level below `root` must have (worca's)
- * @param {(base: string) => T} [fn]
- * @returns {T|null} what `fn` returns; null when a level is not there and `create` is false
- */
+// Why: fn must not be async: the folders close when it returns, and a reused descriptor names another folder.
 export function inFolder(root, parts, { create = false, uid = worcaUid() } = {}, fn = () => true) {
   for (const part of parts) checkPart(part);
   const fds = [];
@@ -319,12 +296,7 @@ export function readFolder(root, parts, fn) {
   }
 }
 
-/**
- * Writes the first `size` bytes the open file `fd` holds into `dest`, a new file (O_EXCL, never through a link), of
- * mode `mode` exactly whatever the source's: a copy never keeps an agent's mode (a 0040 file worca reads through its
- * group would become a copy of worca's own that worca cannot read, and a setuid bit would stay). `size` is the source's
- * when the copy began: a file an agent keeps appending to never holds the server's event loop past it.
- */
+// Why: Keep this mode and size, not the source's: an agent could lock the copy or append without end.
 function writeCopy(fd, size, dest, mode) {
   const out = openSync(dest, fsc.O_WRONLY | fsc.O_CREAT | fsc.O_EXCL | (fsc.O_NOFOLLOW ?? 0), mode);
   try {
@@ -480,6 +452,7 @@ function placeVia(id, base, name, writeTemp) {
         renameSync(tmp, to);
         break;
       } catch (err) {
+        // Why: An agent can change the name or the temp file between two steps, so each try looks again.
         if (tries >= TRIES) throw err;
         if (!POSIX && RENAME_HELD.has(err.code)) {
           Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RENAME_WAIT_MS);
@@ -528,6 +501,8 @@ export function placeWorkBytes(id, base, name, bytes) {
 }
 
 /** removeWorkEntry's removal itself (no `aside`). */
+// Why: fs/promises rm resolves the path again at every level: if an agent swaps a
+// folder for a link meanwhile, it empties the target of the link.
 function dropWorkEntry(id, base, name) {
   const p = join(base, name);
   if (VIA_FD || !POSIX) {
@@ -584,9 +559,7 @@ export function removeSectionDir(id, sectionId) {
   inWorkFolder(id, ['sections'], {}, (sections) => removeWorkEntry(id, sections, sectionId));
 }
 
-/** Closes `dir`, a folder of worca's own, to worca: mode 0700 through a descriptor opened without following a link
- *  (`registry.claim` on `dist/`, `versions/` and `made/`, P8). A folder that is not there passes; a link or another
- *  user's folder throws. No-op on Windows (no mode bits). */
+// Why: chmod by path would follow a link put at the folder's name.
 export function closeToWorca(dir, { uid = process.getuid?.() ?? null } = {}) {
   if (process.platform === 'win32') return;
   let fd;

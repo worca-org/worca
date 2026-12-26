@@ -86,6 +86,7 @@ function connectVia(port, target, { send = 'ping', timeoutMs = 3000 } = {}) {
       if (out.includes(`echo:${send}`)) { s.destroy(); resolve(out); }
     });
     s.on('close', () => resolve(out));
+    // Why: A refused socket can end in ECONNRESET (Windows) or EPIPE (Linux): rejecting here makes tests flake.
     s.on('error', () => resolve(out));   // ECONNRESET on Windows, EPIPE on Linux: the text read so far decides
     setTimeout(() => { s.destroy(); resolve(out); }, timeoutMs).unref();
   });

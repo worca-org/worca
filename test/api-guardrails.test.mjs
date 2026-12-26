@@ -13,10 +13,7 @@ import { checkRows } from './helpers/rows.mjs';
 import { stopAndSettle } from './helpers/stop-and-settle.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// Outer isolation that outlives the per-suite before/after (async orchestrator
-// writes after /api/run must land in temp, not ~) — the api-workflows pattern.
-// Keep this FIRST in the file: Task 7 appends /api/run tests whose mock
-// pipelines finish asynchronously.
+// Why: before() moves WORCA_HOME only: without this line tests read the developer's real settings.json.
 useTempHome(after);
 
 let homeDir, srv, base, prevHome;

@@ -88,7 +88,7 @@ export async function splitAt({ root = process.cwd(), rev, splitterRev, out, dep
     const { changed } = await d.applySplit(d.run, tree, { splitter });
     return { tree, commit: d.commitMigration(d.run, tree), changed };
   } catch (e) {
-    // nothing half-built stays behind: the dir this call made goes, an empty dir it was given is emptied again
+    // Why: Only a folder that was empty at the start may be emptied here: a used one would lose the person's files.
     if (made) rmSync(out, { recursive: true, force: true });
     else for (const f of readdirSync(out)) rmSync(join(out, f), { recursive: true, force: true });
     throw e;
@@ -321,7 +321,8 @@ export function postFrom({ root = process.cwd(), out, run: r = run, log = consol
   const md = readFileSync(join(out, 'report.md'), 'utf8');
   const pairs = [[out, '$OUT'], [realpathSync(out), '$OUT'], [resolve(root), '$REPO'], [realpathSync(root), '$REPO'], [homedir(), '~']];
   const clean = (s) => pairs.reduce((t, [from, to]) => t.replaceAll(from, to), s);
-  // the hrefs come from report.md's own links (EVIDENCE_LINK: no `..`), so a read stays inside OUT
+  // Why: A report link with `..` in it would post a file from outside this
+  // folder: only links the report allows get here.
   const read = (href) => (existsSync(join(out, href)) ? readFileSync(join(out, href), 'utf8') : null);
   const { marker, text, omitted } = commentBody(report, md, read, { clean, flag: scanSecrets });
   for (const o of omitted) log(`readiness: evidence tail ${o.href} omitted: ${o.reason}`);

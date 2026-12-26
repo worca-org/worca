@@ -27,6 +27,7 @@ before(async () => {
   process.env.WORCA_ALLOWED_HOSTS = PUBLIC;
   process.env.WORCA_CF_ACCESS_TEAM_DOMAIN = TEAM;
   process.env.WORCA_CF_ACCESS_AUD = AUD;
+  // Why: Stub fetch before the import: the server keeps the one it finds and would ask the real network.
   globalThis.fetch = (url, opts) => (String(url) === CERTS_URL ? fakeCerts(url) : realFetch(url, opts));
   const mod = await import('../ui/server.mjs');
   srv = mod.server; // the module's server carries the /ws upgrade handler

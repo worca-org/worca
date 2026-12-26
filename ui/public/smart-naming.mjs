@@ -10,8 +10,7 @@ const TITLE_SUGGESTED_HINT = 'Suggested from the task. Type over it to keep your
 const EDITED_HINT = 'Your name is kept. Press Suggest again to replace it.';
 const LOADING_HINT = 'Suggesting with a small model. Start is never blocked by it.';
 const FALLBACK_HINT = 'Could not suggest; using today\'s name. Worca adds the run id.';
-// Called bare, never as methods of the defaults object: a browser throws "Illegal invocation" on a timer whose `this`
-// is not the window, and reset() runs after every Start even with the flag off.
+// Why: A browser throws "Illegal invocation" when a timer is called as a method of another object.
 const BARE_TIMERS = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (id) => clearTimeout(id) };
 
 // The pieces both exports draw, so the New run form and the group dialog cannot drift: the Suggest again / Clear icons,
@@ -57,6 +56,7 @@ export function createSmartNaming({ doc, el, flagOn, api, getProjectDir, icon, t
   const hint = (which, text, warn = false) => {
     const h = hintEl(which);
     if (!h) return;
+    // Why: `text` can hold the model's own words: as HTML they could put links or forms into the page.
     h.textContent = text;
     h.classList.toggle('warn', warn);
   };
@@ -204,6 +204,8 @@ export function createSuggestedName({ doc, input, chipSlot, hint = null, retry =
     input.value = '';
     set('loading');
     const r = await suggest(mine.signal);
+    // Why: A late answer must not replace the name that the person typed meanwhile.
+    // Why: The person can type while the answer is on its way: writing it then would replace the typed name.
     if (r?.aborted || mine !== ctl || state !== 'loading') return;   // typed, cleared or asked again meanwhile
     if (r && r.source === 'model' && r.name) { input.value = r.name; set('suggested'); } else set('idle');
   }

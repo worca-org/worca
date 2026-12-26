@@ -164,6 +164,7 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
     w.state = state;
     w.detail = red;
     try { onStatus?.({ plugin: w.entry.plugin, channelId: w.entry.channelId, platform: w.entry.platform, state, detail: red }); }
+    // Why: A throw from the listener would escape an exit event and crash the server.
     catch { /* listener faults never reach the supervisor */ }
   };
 
@@ -227,6 +228,7 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
         setStatus(w, frame.state, frame.detail ?? null);
         break;
       case 'inbound':
+        // Why: This channel was approved as outbound-only: a message it sends anyway could run commands.
         if (!w.entry.capabilities.inbound) break; // manifest said outbound-only: drop
         try { onInbound?.({ plugin: w.entry.plugin, channelId: w.entry.channelId, platform: w.entry.platform, msg: frame.msg }); }
         catch (err) { log('error', `chat inbound handler failed: ${w.redact(err?.message || err)}`); }
@@ -282,6 +284,7 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
     w.statusSinceSpawn = false;
 
     // Out of file handles, the child has no streams and only its 'error' comes (heard below).
+    // Why: Without this listener, EPIPE from a dying worker is an uncaught error that ends the server.
     proc.stdin?.on('error', () => { /* EPIPE on dying child: exit handler owns recovery */ });
     const stderrTail = streamTail(32_000, w.redact);
     proc.stderr?.setEncoding('utf8');
@@ -312,6 +315,7 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
     w.pingTimer.unref?.();
 
     const onExit = (code, signal) => {
+      // Why: Node may send 'exit' after 'error' for one child: a second pass would start a second worker.
       if (w.proc !== proc) return;            // stale duplicate: error path ran, or a respawn happened
       clearInterval(w.pingTimer);
       w.proc = null;
@@ -349,7 +353,7 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
       else { w.spawnErrorDetail = msg; onExit(-1, null); }
     });
 
-    // hello: config+secrets+state via stdin ONLY (spec §7.2 rule, persistent).
+    // Why: Secrets go only over stdin: other processes can read a child's arguments and environment.
     try {
       writeFrame(w, {
         type: 'hello',
@@ -729,6 +733,7 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
           clearTimeout(timer);
           rejectCheck(new PluginOpError('plugin', `validateConfig child failed: ${err?.message || err}`));
         });
+        // Why: Without a listener, a broken pipe to a dying child would crash the server.
         proc.stdin?.on('error', () => { /* EPIPE on dying child: exit/error handlers own it */ });
         try {
           proc.stdin?.write(encodeFrame({

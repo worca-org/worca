@@ -538,10 +538,7 @@ app.delete('/api/plugins/:name/profiles/:id', async (req, res) => {
   }
 });
 
-// PUT /api/plugins/:name/config { sourceId | channelId, values, profile? } ->
-// writePluginConfig routes secret:true keys to data/secrets.json (0600,
-// atomic). Request values are NEVER logged and NEVER echoed back (the response
-// is a bare receipt). A channelId save also hot-restarts the channel worker.
+// Why: Both answers stay bare: `values` holds tokens, which must never come back or reach a log.
 app.put('/api/plugins/:name/config', async (req, res) => {
   try {
     const name = requirePlugin(req, res);
@@ -557,7 +554,7 @@ app.put('/api/plugins/:name/config', async (req, res) => {
     if (body.target === 'modelSecrets') {
       const schema = modelSecretsSchema(name);
       if (!schema.length) return badRequest(res, 'plugin declares no modelSecrets');
-      // Broker on: only clearing is allowed; a key saved here would be one agents could reach.
+      // Why: With the broker on, a key saved here would lie in a file on this machine, where agents could reach it.
       if (brokerEnabled() && Object.values(body.values || {}).some((v) => v !== null && v !== '')) {
         return res.status(409).json({ error: 'the credential broker is on: each person adds this key on the key page' });
       }

@@ -90,11 +90,8 @@ async function rmWithRetry(dir, { attempts = 12, stepMs = 25 } = {}) {
   }
 }
 
-// Outermost temp home. NOTE node:test after-hooks run FIFO, so this helper's
-// cleanup fires BEFORE the suite after() below — a fire-and-forget orch.run()
-// stopped there can still write to the store afterwards. Safety comes from the
-// helper never re-exposing the real home (quarantine path when no outer
-// WORCA_HOME) plus the worcaHome() test-runner guard, not from ordering.
+// Why: A run can still write after after() puts WORCA_HOME back: without this, into the caller's store.
+// Why: Runs outlive the after() below: without this, late writes land in the WORCA_HOME the shell exported.
 useTempHome(after);
 
 // CONTAINMENT (test-leak guard). The run-returns-200 workspace test POSTs a
@@ -127,6 +124,7 @@ before(async () => {
   writeFileSync(join(cwdSandbox, 'README.md'), '# sandbox\n');
   g(['add', '-A']);
   g(['commit', '-qm', 'init']);
+  // Why: A run with no project folder works in the current one: without this, in your own checkout.
   process.chdir(cwdSandbox);
 
   homeDir = tmpDir('worca-cc-wsapi-');
@@ -152,10 +150,8 @@ after(async () => {
     try { r.orch && typeof r.orch.stop === 'function' && r.orch.stop(); } catch { /* best-effort */ }
   }
   runs.clear();
-  // stop() aborts the run, but run()'s finally tears down each member worktree with
-  // ignoreAbort git that outlives the abort. Wait for that teardown to release the
-  // member repos BEFORE removing them, so `git worktree remove` can't race the rm
-  // and leave .git non-empty (the full-suite-only ENOTEMPTY flake). See header.
+  // Why: Stopped runs still have git writing in these folders: without this wait their removal flakes.
+  // Why: A stopped run's teardown git outlives stop(): removing the repos under it fails with ENOTEMPTY.
   await drainWorktrees(launches, [...created, cwdSandbox].filter(Boolean));
   if (prevHome === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prevHome;
   delete process.env.WORCA_MOCK;
@@ -713,8 +709,7 @@ test('partial is never left paused: unavailable → recommended full + 400 on re
   assert.match((await p.json()).error, /partial re-scan is not available/);
   const cur = (await (await get(`/api/workspaces/${ws.id}`)).json()).workspace;
 
-  // Layer 2 FIRST: no other run of this workspace has started yet, so no scan can save a covering map
-  // under it. A resynth launched anyway (the race the server check cannot close) ends at the harness freeze — terminal.
+  // Why: Before any full scan of this workspace: one that ends in time stores the map, and this flakes.
   const started = await testing.startAutoRescan(cur, { workflowId: 'wf_workspace_resynth' });
   assert.ok(started.runId, JSON.stringify(started));
   let endedState = null;

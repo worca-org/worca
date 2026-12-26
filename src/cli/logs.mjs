@@ -168,6 +168,7 @@ async function follow(row, path, opts, startOffset, { out, c }) {
   };
   const status = () => {
     try { return (getDb().prepare('SELECT status FROM pipelines WHERE id = ?').get(row.id) || {}).status; }
+    // Why: A store that another process keeps locked must not end the follow.
     catch { return null; } // a locked store mid-write must not kill the follow
   };
   // Ctrl-C detaches: exit 0, print where to look later — never touch the run.
@@ -184,7 +185,7 @@ async function follow(row, path, opts, startOffset, { out, c }) {
     // A trailing line without its newline yet (read mid-append) waits here
     // until the rest of it lands, so one record never prints as two.
     let pending = '';
-    // Streaming decode: a multi-byte character split across two reads stays whole.
+    // Why: A read can end inside a character: decoding each read alone garbles it.
     let decoder = new StringDecoder('utf8');
     const drain = async () => {
       let fh = null;
@@ -212,9 +213,7 @@ async function follow(row, path, opts, startOffset, { out, c }) {
       await drain();
       const st = status();
       if (st && SETTLED.includes(st)) {
-        // The writer flushes on its own timer, so the last lines can land just
-        // after the status flips: one more beat, one more read, then flush
-        // whatever partial line is left.
+        // Why: The writer flushes on a timer: the last lines can land just after the status flips.
         await new Promise((r) => setTimeout(r, ms));
         await drain();
         if (pending) print(pending);

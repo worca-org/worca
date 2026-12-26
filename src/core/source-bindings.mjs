@@ -164,6 +164,7 @@ export function resolveProfile(ref = {}) {
     for (const k of ref.memberKeys) {
       const p = rawBinding({ scopeType: 'project', scopeKey: k, plugin: ref.plugin, sourceId: ref.sourceId });
       if (known(p)) found.add(p);
+      // Why: A member whose profile was deleted must be asked again: the only one left can be the wrong tracker.
       else if (p !== null) hadBinding = true; // a member's lapsed choice suppresses the fallback too
     }
     if (found.size === 1) return { profile: [...found][0], via: 'members' };

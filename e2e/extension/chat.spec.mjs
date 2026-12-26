@@ -47,8 +47,7 @@ test('a turn that ends while the socket is down still settles: hello re-syncs (r
   await sidebar.locator('textarea.ask-input').fill(`${SLOW} short`);
   await send(sidebar).click();
   await expect(stop(sidebar)).toBeVisible();
-  // Stop shows while the POST is still in flight; hold only once the socket has delivered the live turn, or the
-  // sidebar never learns the turn started and Stop goes away when the POST returns.
+  // Why: Wait for the live turn first, or Stop vanishes when the POST returns and this test flakes.
   await expect(sidebar.locator('.ask-msg-assistant .ask-answer').last()).toContainText('[mock]');
   // Close the socket and keep it closed (test-build hook, review m2): no reconnect, so no replay from askJobs.
   await sidebar.evaluate(() => globalThis.__worcaSidebarTest.holdSocket());

@@ -18,6 +18,7 @@ import * as azurePr from '../src/core/pr/azure.mjs';
 import * as bitbucketPr from '../src/core/pr/bitbucket.mjs';
 
 useTempHome(after);
+// Why: A test that sets no runner asks GitHub through the developer's real gh.
 afterEach(() => _testing.reset());
 
 const NOW = Date.parse('2026-09-24T14:30:00Z');

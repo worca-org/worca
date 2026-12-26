@@ -182,6 +182,7 @@ export function createPrAutoFinisher(deps = {}) {
   async function settleSequenceMember(st, seq) {
     try { return await sequenceMemberOutcome(st, d.readRunSequence(seq.id)); }
     finally {
+      // Why: A throw here would record the member's pull request as failed for good, although nothing failed.
       try { await d.noteSequenceStates(); } catch { /* the next tick reads them */ }
     }
   }
@@ -248,6 +249,7 @@ export function createPrAutoFinisher(deps = {}) {
       try { return settleMembers(done, outcome('failed', true, { reason: `the pull request step failed: ${err?.message || err}` })); } catch { return null; }
     } finally {
       if (planning) {
+        // Why: A throw here would leave the sequence marked busy until a restart, and its page offers no Create PR.
         try { record(planning.run, outcome('skipped', true, { reason: SEQUENCE_PLANNING_NO_PR }), { quiet: true }); } catch { /* a record is a hint */ }
       }
       sequencesBusy.delete(id);

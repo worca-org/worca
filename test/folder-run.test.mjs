@@ -297,8 +297,7 @@ test('a setup failure before the copy pauses; the resume replays the copy and ne
   first._setupFolderRunRoot = async () => { throw new Error('disk hiccup'); };
   assert.equal((await first.run()).status, 'paused');
   assert.equal(branchOf(first.state.id).workMode, 'folder', 'the mode is recorded before setup');
-  // auto: true — a resume never restores `auto`, and a setup replay restarts the graph, so the mock clarifier would ask
-  // and the test would never end (tools/test.mjs has no timeout).
+  // Why: A resume does not keep `auto`: without it the mock asks a question and this test never ends.
   const r = await createOrchestratorFor({ projectDir: dir, auto: true, claude: { mock: true }, resume: readPipelineForResume(first.state.id) });
   const calls = spyGit(r);
   assert.equal((await r.resume()).status, 'done'); assert.deepEqual(calls, []);

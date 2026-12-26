@@ -651,6 +651,7 @@ test('POST /api/models/:id/test: 404 unknown id, 400 for a plugin model with an 
     { name: '#422: POST /api/models/:id/test accepts a BUILT-IN id (the Title-generation card offers them)', run: async () => {
       const { PREDEFINED_MODELS } = await import('../src/core/config.mjs');
       const prev = process.env.WORCA_MOCK;
+      // Why: Without mock mode this route starts the developer's real claude.
       process.env.WORCA_MOCK = '1';           // never a real spawn under the test PATH guard
       try {
         const r = await post(`/api/models/${PREDEFINED_MODELS[0].id}/test`, {});

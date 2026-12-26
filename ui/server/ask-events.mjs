@@ -40,15 +40,13 @@ function askChangesAction(req, threadId) {
  *  over, or the card sits on an earlier message), re-broadcast the whole
  *  message so tabs upsert the flipped block by message.id (§6.6 out-of-turn). */
 function flipCard(threadId, cardId, asked) {
-  // A failure's text can quote a tool's output, and the event turn hands it to the chat model: redacted for every card.
+  // Why: A failure can quote a tool's output: unredacted, a token in it is stored and reaches the chat model.
   const patch = asked && asked.state === 'failed' ? deepStrings(asked, redactAskText) : asked;
   const block = askUpdateCardBlock(threadId, cardId, patch);
   if (!block) return null;
   if (block.from) { const w = widgetCardFlipped(threadId, block); if (w.changed) ctx.broadcast({ type: 'ask-widgets', threadId, rev: w.rev }); }
   const job = ctx.askInFlight(threadId);
-  // The store SHALLOW-merges `patch.card` on a workflow card; the reducer's
-  // updateBlock replaces `card` wholesale — hand it the MERGED one (PD23),
-  // else the live frame loses every key this patch did not name.
+  // Why: updateBlock replaces `card` whole: a partial patch would drop its other keys from the saved card.
   const livePatch = patch && patch.card ? { ...patch, card: block.card } : patch;
   const live = job && job.turn && job.turn.reducer ? job.turn.reducer.updateBlock(cardId, livePatch) : null;
   if (!live) {

@@ -195,6 +195,7 @@ test('v4 — a failure that pauses the run while a member\'s host turn is in fli
   mockT.onMemberStart = ({ agentType }) => {
     if (!agentType.startsWith('worca-x-n_impl-1-')) return;
     queueMicrotask(() => orch._scheduler?.abort());
+    // Why: Timed from the failure: on a loaded machine the steps before it alone can take these 10 s.
     timer = setTimeout(() => stillRunning({ status: 'still running' }), 10000);
   };
   let res;

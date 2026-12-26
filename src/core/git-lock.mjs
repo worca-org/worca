@@ -14,16 +14,10 @@ import { gitPlace } from './git-pointer.mjs';
 import { runGit } from './git-run.mjs';
 import { copyRegularFile } from './regular-file.mjs';
 
-// git writes a lock once, when it takes it, so the mtime is the lock's age, not its last
-// activity. No git that worca or an agent runs should hold one this long; the one known
-// exception is a `git commit` whose pre-commit hook runs longer than this (index.lock).
-// The branch ref lock and packed-refs.lock live in the common git folder, so another run's
-// commit in another worktree may hold the very same file right now: the age keeps that safe
-// too, since a live git holds a ref lock for milliseconds, never for this long.
+// Why: A live git can hold index.lock for minutes (a slow pre-commit hook): taking it breaks its commit.
 export const STALE_INDEX_LOCK_MS = 10 * 60_000;
 
-// No guard: symbolic-ref and rev-parse run no program a repository can name, and a checkout whose config the guard
-// refuses keeps its stale locks for good if it reads as "no checkout here".
+// Why: With the guard on, a checkout whose config it refuses would keep its stale locks for good.
 async function gitOut(cwd, args) {
   const r = await runGit(cwd, args, { kill: 'close', guard: false });
   return r.ok ? r.stdout : null;

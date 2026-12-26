@@ -78,6 +78,7 @@ const broadcastFor = (entry, frame) => { if (!entry.isTest) ctx.broadcast(frame)
 // when `id` is given and does not match the active question (a stale/dup ack).
 function resolvePending(entry, { id = null, reason = 'resolved', by = null, payload = null } = {}) {
   const pq = entry && entry.pendingQuestion;
+  // Why: An answer to an older question must not clear the one that waits now: the run would wait with no card.
   if (!pq || (id && pq.id !== id)) return false;
   entry.pendingQuestion = null;
   broadcastFor(entry, bufferEvent(entry, { type: 'question-resolved', id: pq.id, reason }));   // D21: the runner answers a try's questions
@@ -94,8 +95,7 @@ function liveRunEntry(id) {
   const isRun = (r) => r && r.orch && (r.kind === 'run' || r.kind === 'workspace-run' || r.kind == null);
   const direct = ctx.runs.get(id);
   if (isRun(direct)) return direct;
-  // D23: resumeRun evicts only the paused/interrupted lineage; a same-pipeline entry left done/stopped/error sits
-  // EARLIER in Map order — the entry still driving the pipeline wins, else the newest (last inserted).
+  // Why: An ended entry of the same pipeline can stand first: a stop or a direction would go to the dead one.
   let best = null;
   for (const r of ctx.runs.values()) {
     if (!isRun(r) || r.pipelineId !== id) continue;
@@ -373,6 +373,7 @@ function wireRun(entry) {
           if (waiting.length) setTimeout(() => { void ctx.schedulerTick(); }, 0);
         } catch (err) { console.error(`[worca-ui] chain nudge failed: ${err && err.message ? err.message : err}`); }
       }
+      // Why: A pause ends with done too: cancelling then would drop the resume a person has just scheduled.
       if (name === 'done' && entry.pipelineId && entry.status !== 'paused') {
         // The stored PR answers predate this end: the next read asks (pr-status-read.mjs).
         try { for (const t of prTargetsOfRun(entry.pipelineId)) void onRunEnded(t); } catch (err) { console.error(`[worca-ui] PR status after run end: ${err?.message || err}`); }

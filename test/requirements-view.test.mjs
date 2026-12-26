@@ -14,7 +14,7 @@ const clip = [];
 Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText: async (t) => { clip.push(t); } } }, configurable: true, writable: true });
 window.confirm = () => true;
 const tick = () => new Promise((r) => setTimeout(r, 0));
-/** n calendar days before today, at local noon: age() counts calendar days, so DST cannot shift it. */
+// Why: Taking off n × 24 hours lands on the wrong day near midnight once the clocks have changed.
 const daysAgo = (n) => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - n); return d.toISOString(); };
 after(() => window.close());
 const { age, createRequirementsView } = await import('../ui/public/requirements-view.mjs');

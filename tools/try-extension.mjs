@@ -1,10 +1,5 @@
 #!/usr/bin/env node
-// tools/try-extension.mjs — try the Chrome extension by hand (docs/browser-extension.md "Trying a build"):
-//   WORCA_EXT_PORT=4327 npm run ext:try
-// Builds extension/dist/chrome (honouring WORCA_EXT_PORT / WORCA_EXT_BASE_URL, tools/build-extension.mjs) and opens
-// Playwright's Chromium, headed, in a throwaway profile with only that build loaded. It opens on a neutral page, not
-// on Worca: the sidebar must also work on Worca's own tab, but that is a case to try on purpose. Runs until the
-// browser closes; the profile is deleted then.
+// Usage: npm run ext:try (WORCA_EXT_PORT or WORCA_EXT_BASE_URL sets the default Worca address)
 import { chromium } from '@playwright/test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

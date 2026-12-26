@@ -43,6 +43,7 @@ export function memberStateOf({ skippedAt = null, canceledAt = null, ticket = nu
   if (ticket.status === 'scheduled' || ticket.status === 'firing') return 'waiting';
   if (ticket.status === 'fired') {
     const since = Date.parse(ticket.updatedAt);
+    // Why: A ticket that fired but never got a run would otherwise read as working forever.
     return isLive(ticket.id) || !Number.isFinite(since) || now - since < firedLiveMs ? 'working' : 'failed';
   }
   return 'failed';   // failed, missed, skipped, or canceled while the sequence is not: it could not start

@@ -65,7 +65,7 @@ async function findVoices({ pipelineDir, gender, key, base, fetchImpl, sleep, lo
       const have = new Set(account.map((v) => v.id));
       pool = [...account, ...lib.filter((v) => !have.has(v.id))];
     } catch (e) {
-      // The library is a top-up: the account's voices still stand.
+      // Why: The library only adds voices: a throw here would lose the account's own, and the film goes silent.
       log('warn', `shared voice library unavailable: ${redactKey(e?.message || e, key)}`);
     }
   }

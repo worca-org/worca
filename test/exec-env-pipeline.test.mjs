@@ -140,6 +140,7 @@ test('CLI: an e2b run the remote layer cannot take is refused before anything is
   const r = spawnSync(process.execPath, [CLI, '--project', repo, '--prompt', 'demo task', '--yes', '--engine', 'codex', '--exec-env', 'e2b',
     '--guardrails', 'permissive'],
     { env: { ...process.env, WORCA_HOME: home, WORCA_MOCK: '1', WORCA_RUN_ROOT: 'legacy', HOME: userHome, USERPROFILE: userHome,
+      // Why: Without this path the run's checks start the real codex of this machine, and the test still passes.
       WORCA_CODEX_BIN: '/nonexistent/worca-test/codex' }, encoding: 'utf8' });
   assert.notEqual(r.status, 0, r.stdout);
   assert.match(r.stdout + r.stderr, /detached run-root mode/);

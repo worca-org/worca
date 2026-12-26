@@ -91,6 +91,7 @@ export function kindOf(buf, name, limits) {
     if (buf.length > limits.textBytes) {
       return { error: mime ? `${mime === 'image/svg+xml' ? 'SVG' : 'text'} files over ${mib(limits.textBytes)} are not shown` : `this file type cannot be shown (or it is text over ${mib(limits.textBytes)})` };
     }
+    // Why: The head can end inside a character, so text is judged on the whole file.
     mime = sniffMime(buf) ?? (decodePlainText(buf) != null ? 'text/plain' : null);
   }
   const entry = showFileKindFor(mime, name);
@@ -112,12 +113,14 @@ const CREDENTIAL_NAMES = Object.freeze([
   ...SECRET_FILE_GLOBS.filter((g) => g.startsWith(VAULT_NAME_PREFIX)),   // the secret vault, its key and locks
 ]);
 /** A folder that holds credentials (or worca's own state) anywhere BELOW the root the file was found in. */
+// Why: The matcher skips the preset's `~/` entries: a folder missing here is shown, keys and all.
 const CREDENTIAL_DIRS = new Set(['.ssh', '.aws', '.gnupg', '.kube', '.docker', '.azure', '.git', '.worca-cc']);
 // run/secrets: Docker secrets, under /run and /var/run alike (the deny list's pair).
 const CREDENTIAL_DIR_PAIRS = Object.freeze([['.config', 'gh'], ['.config', 'gcloud'], ['run', 'secrets']]);
 
 /** Why this root-relative POSIX path looks like a credential, or null. Case-insensitive (darwin and win32 fold). */
 export function credentialReason(relPosix) {
+  // Why: macOS and Windows open `.SSH` as `.ssh`: without the lower case its files would be shown.
   const rel = String(relPosix || '').toLowerCase();
   if (isSecretPath(rel, CREDENTIAL_NAMES)) return 'looks like a credential file';
   const segs = rel.split('/').filter(Boolean);
@@ -214,6 +217,7 @@ async function realRoots(dirs) {
   const out = [];
   for (const d of dirs) {
     if (!d) continue;
+    // Why: A pinned project whose folder is gone must not stop the chat's other files from being shown.
     try { const r = await realpath(d); if (!out.includes(r)) out.push(r); } catch { /* a root that is not there yet */ }
   }
   return out;
@@ -271,6 +275,7 @@ export async function showFiles(req, deps) {
       if (st.size > MAX_KIND_BYTES) return refuse(source, 'too large to show');
       const pre = overBudget(st.size);                        // before reading: a huge file is never loaded
       if (pre) return refuse(source, pre);
+      // Why: A folder on the way can be swapped for a link after the check: only where the open file is counts.
       buf = await readRegularBytes(real, { root });                   // in that root still, once open; what is checked below is what gets stored
     } catch {
       return refuse(source, 'the file could not be read');

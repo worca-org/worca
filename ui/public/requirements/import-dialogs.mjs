@@ -11,11 +11,7 @@ import { connFrom, connValue, createTrackerForm, exportField, focusLost, mdBlock
 const CAP_FILES_UI = 'A feature takes up to 10 files; 10 are picked.';
 const CAP_BYTES_UI = "Picked files are at 100 MB, a new feature's limit. Add more on the feature page.";
 
-/** Both dialogs are the page's modal with the page behind inert (openModal's `page`; the page releases it on close and on leaving).
- *  `dialogGen` drops an answer for a dialog that is gone, and a search's own number one that a newer search superseded. Ticket text is
- *  set with textContent only, never as HTML.
- *  The page gives its one dialog layer (`openModal`, `closeDialog`, `dialogGen()`, `shownDialog()`), `errText(err)`, and
- *  `targets()`: the projects and workspaces it knows. */
+// Why: Ticket text is written by other people: set it as text, never as HTML, or a ticket can run script in Worca.
 export function createImportDialogs({ openModal, closeDialog, dialogGen, shownDialog, errText, targets }) {
   const { live, syncSelect, exportSelect } = createTrackerForm({ dialogGen, shownDialog });
   let importPrefs = null;   // the connection and project last used, for the page session: { conn, project }
@@ -169,8 +165,7 @@ export function createImportDialogs({ openModal, closeDialog, dialogGen, shownDi
         if (added && (document.activeElement === more || !card.contains(document.activeElement))) added.focus();
       } catch (err) { if (live(g) && n === st.seq) showFail(err); }
     }
-    // The connection's projects. Its own request number: after two quick Connection changes only the last one's
-    // answer fills the select; an earlier one (also an earlier failure) is dropped. Answers whether this answer was used.
+    // Why: Else a late answer for the connection before fills the list with projects this one does not have.
     async function loadProjects() {
       const n = ++st.projSeq;
       let r;

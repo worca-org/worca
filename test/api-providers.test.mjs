@@ -61,6 +61,7 @@ const patch = (path, body) => jfetch(path, { method: 'PATCH', headers: { 'Conten
 before(async () => {
   homeDir = tmpDir('worca-cc-apiprov-home-');
   worcaHomeDir = tmpDir('worca-cc-apiprov-whome-');
+  // Why: With WORCA_HOME alone, these tests would overwrite the developer's real settings.json.
   process.env.HOME = homeDir; process.env.USERPROFILE = homeDir; process.env.WORCA_HOME = worcaHomeDir;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   _resetForTests();

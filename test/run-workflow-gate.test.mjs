@@ -35,9 +35,7 @@ after(async () => {
   if (srv) await new Promise((r) => srv.close(r));
   if (prevHome === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prevHome;
   delete process.env.WORCA_MOCK;
-  // Retried, like every other home/sandbox rm in the suite (test/helpers/temp-home.mjs):
-  // under full-suite load a just-closed sqlite handle or a git hook still being written
-  // makes the bare rmdir fail ENOTEMPTY, and CI does not re-run a failed step.
+  // Why: Without retries this rm can fail (ENOTEMPTY) under load: sqlite or git may still write in there.
   await rm(homeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 

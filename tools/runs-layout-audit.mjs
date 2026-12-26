@@ -1,6 +1,4 @@
-// tools/runs-layout-audit.mjs — the Runs list layout rules (runs redesign §3.3a, Known bugs 5, 8, 9; #955 member rows) as one function
-// that runs in a real page (tools/verify-runs-list-cdp.mjs, env = null) and in jsdom with injected rects
-// (test/runs-layout-audit.test.mjs). Self-contained: the CDP script injects its source text, so no imports.
+// Why: Sent to the page as source text: an import or helper from this module is undefined there.
 export function auditRunsLayout(root, env, doc = root.ownerDocument) {
   const win = doc.defaultView;
   const rect = env && env.rect ? env.rect : (n) => n.getBoundingClientRect();

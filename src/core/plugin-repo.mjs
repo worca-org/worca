@@ -56,6 +56,7 @@ export function repoSlug(repoUrl) {
   const s = String(repoUrl);
   const readable = s
     .replace(/^[a-z+]+:\/\//i, '').replace(/\.git$/i, '')
+    // Why: Without the lookbehind a long run of dashes takes quadratic time and blocks the server.
     .replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|(?<!-)-+$/g, '')   // the lookbehind keeps a long run of dashes linear
     .slice(0, 80) || 'repo';
   return `${readable}-${createHash('sha1').update(s).digest('hex').slice(0, 8)}`;
@@ -328,8 +329,7 @@ async function computeManifestDelta(name, cache, entry, pinnedSha, candidateSha,
     const candDir = await exportSkillsAt(cache, candidateSha, entry.subdir, scratch, 'cand', exec);
     lifecycle = await mcpUpdatePreview(name, manifestMcp(pin), manifestMcp(cand), { pinDir, candDir });
   } finally {
-    // A path past PATH_MAX (a deep tree a candidate may ship) defeats fs.rm (ENAMETOOLONG); `rm -rf` walks it by
-    // directory handle. A cleanup failure never hides the preview, or the error that ended it.
+    // Why: fs.rm fails on a path longer than the system allows, which a plugin can ship; rm -rf does not.
     await rm(scratch, { recursive: true, force: true })
       .catch(() => (process.platform === 'win32' ? null : exec('rm', ['-rf', scratch])))
       .catch(() => {});
@@ -457,13 +457,11 @@ export async function exportVersion(name, sha, { exec = defaultExec, repoUrl, su
   const scratch = await mkdtemp(join(tmpdir(), 'worca-cc-export-'));
   const tarFile = join(scratch, 'export.tar');
   try {
+    // Why: Without --, git takes a plugin folder named --output=x, which the
+    // scan accepts, as an option and writes over a file.
     await gitDir(cache, ['-c', 'core.autocrlf=false', 'archive', '--format=tar', '-o', tarFile, ...(sub ? [sha, '--', sub] : [sha])], exec);
     const strip = sub ? ['--strip-components', String(sub.split('/').length)] : [];
-    // Windows GNU tar (shipped by Git for Windows) mishandles native paths two
-    // ways: a colon in the `-f` value is read as a `host:path` remote spec ("cannot
-    // connect to C:"), and backslash separators are not understood at all. So pass
-    // the archive as a RELATIVE name resolved against cwd, and give `-C` a
-    // forward-slashed path. On POSIX the replace is a no-op.
+    // Why: GNU tar on Windows takes the colon of a C:\ path in -f for a host name and cannot read backslashes in -C.
     await exec('tar', ['-xf', 'export.tar', '-C', versionDir.replace(/\\/g, '/'), ...strip],
       { cwd: scratch });
   } catch (err) {
@@ -474,9 +472,7 @@ export async function exportVersion(name, sha, { exec = defaultExec, repoUrl, su
   }
   const warnings = [];
   for (const rel of findEscapingSymlinks(versionDir)) {
-    // unlink, not rmSync: rmSync stats THROUGH the link, so a link to a
-    // directory throws ERR_FS_EISDIR and a dangling one (the common escaping
-    // case) reads as "already gone" and survives force:true (Node 23).
+    // Why: On some Node versions rmSync throws on a link to a folder and leaves a dangling link in place.
     unlinkSync(join(versionDir, rel));
     warnings.push(`removed symlink escaping the export dir: ${rel}`);
   }

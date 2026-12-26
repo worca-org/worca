@@ -88,6 +88,7 @@ export async function stageDesignKit({ kind, workDir } = {}) {
   if (!folder) return false;
   const from = join(KIT_ROOT, folder);
   try { await stat(from); } catch { return false; }
+  // Why: Never empty .kit first: an agent that reads it meanwhile would find its files gone.
   stageTree(from, workDir, ['.kit'], runtimeFiles(folder, kind));
   return true;
 }

@@ -190,7 +190,7 @@ test('POSIX: a registered Folder project\'s start runs no git in its folder (syn
   writeFileSync(join(shim, 'git'), `#!/bin/sh\nprintf '%s\\t%s\\n' "$PWD" "$*" >> '${log}'\nexec '${real}' "$@"\n`, { mode: 0o755 });
   const dir = plain({ 'g.txt': 'g\n' });
   await api('POST', '/api/projects', { name: 'census', path: dir });
-  // The add's own background team discoveries (not the start path) settle before the census begins.
+  // Why: Adding a project starts git calls in the background: let them end, or the census counts them.
   await Promise.all([discoverProject(dir), discoverPolicy(dir)]).catch(() => {});
   const rp = (p) => { try { return realpathSync(p); } catch { return p; } };
   let copy = null;

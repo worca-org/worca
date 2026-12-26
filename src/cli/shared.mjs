@@ -39,10 +39,7 @@ export async function confirmPlugin(msg, yes, { out, c }) {
   }
 }
 
-// Ctrl+C, a CI cancel (SIGTERM) and a closed terminal (SIGHUP) all STOP a bench
-// run: the bench kills the child tree and resolves `stopped`. Left to the default
-// action the CLI dies and the script — spawned in its own process group, so the
-// terminal's Ctrl+C never reaches it — runs on until its own timeout.
+// Why: The script has its own process group: a signal that is not passed on leaves it running.
 const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 
 /**
@@ -57,7 +54,7 @@ export function benchStopper() {
   const onSignal = () => { requested = true; if (live) live.stop(); };
   for (const sig of STOP_SIGNALS) process.on(sig, onSignal);
   return {
-    // A signal that landed before the bench existed is honoured the moment it does.
+    // Why: A signal that came before the bench existed was only noted: without this the script runs on.
     onBench: (bench) => { live = bench; if (requested) bench.stop(); },
     requested: () => requested,
     release: () => { for (const sig of STOP_SIGNALS) process.off(sig, onSignal); },
@@ -78,6 +75,7 @@ export function benchStopper() {
 export async function flushed(codePromise) {
   const streams = [process.stdout, process.stderr];
   const gone = new Set();
+  // Why: A reader that goes away (`| head -1`) raises EPIPE: with no listener the CLI crashes.
   for (const s of streams) s.on('error', () => gone.add(s));
   const code = await codePromise;
   await Promise.all(streams.map((s) => (gone.has(s) ? null : new Promise((res) => {
@@ -117,17 +115,12 @@ const LEVEL_COLOR = { info: 'reset', debug: 'gray', warn: 'yellow', error: 'red'
 
 function makeRl() {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
-  // In a real TTY, readline consumes Ctrl+C itself: with no rl 'SIGINT' listener it
-  // silently close()s and the process-level pause/stop ladder in attachAndDrive never
-  // sees the 1st Ctrl+C. Forward it so Ctrl+C — including during an open question
-  // prompt — routes to pause() (which rejects the pending question with the pause
-  // sentinel and unwinds to paused). Not unit-testable without a PTY; verified manually.
+  // Why: In a terminal readline takes Ctrl+C: not passed on, the run is stopped at a prompt, not paused.
   rl.on('SIGINT', () => process.emit('SIGINT'));
   return rl;
 }
 
-// The open prompt's cancel switch: night mode may answer a question while its readline
-// prompt is still open, and that prompt must go away or the next one stacks on it.
+// Why: readline drops a question asked while one is open and the run hangs: abort the open one first.
 let promptAbort = null;
 const NIGHT_ANSWERED = 'NIGHT_ANSWERED';
 
@@ -135,7 +128,7 @@ function question(rl, q) {
   const signal = promptAbort?.signal;
   if (!signal) return new Promise((res) => rl.question(q, (a) => res(a)));
   return new Promise((res, rej) => {
-    // An aborted readline question never calls its callback: settle here instead.
+    // Why: readline never calls back an aborted question: without this the log stays muted.
     const cancel = () => rej(Object.assign(new Error('answered by night mode'), { code: NIGHT_ANSWERED }));
     if (signal.aborted) { cancel(); return; }
     signal.addEventListener('abort', cancel, { once: true });
@@ -320,12 +313,7 @@ export async function attachAndDrive(orch, flags, start, { out, c, fail }) {
   let answering = false; // serialize interactive prompts vs. log rendering
   let answerFailure = null; // a question we could not answer -> non-zero exit
 
-  /**
-   * Abandon a prompt we cannot answer: stop the run and force a non-zero exit, so
-   * the row never stays `running` and no caller reads success off an abandoned run.
-   * A pause/stop already in flight owns the outcome — Ctrl+C must still end
-   * `paused`, never `stopped`.
-   */
+  // Why: Without the pause checks, Ctrl+C at an open question ends the run stopped, and it cannot be resumed.
   const abandonAnswer = (err) => {
     if (orch.pauseRequested || !orch.state || orch.state.status !== 'running') return;
     answerFailure = err;
@@ -482,7 +470,7 @@ export async function attachAndDrive(orch, flags, start, { out, c, fail }) {
         }
       }
     } catch (err) {
-      // Night mode answered while the prompt was open: nothing to answer, nothing failed.
+      // Why: Falling through would stop a run that Away mode has just answered.
       if (err?.code === NIGHT_ANSWERED) { out(''); return; }
       process.stderr.write(`Failed to read answer: ${err?.message || err}\n`);
       // Never swallow: orch.answer() was not called, so the ask stays open and the
@@ -499,7 +487,7 @@ export async function attachAndDrive(orch, flags, start, { out, c, fail }) {
   });
 
   orch.on('night-decision', ({ id, kind, record }) => {
-    // Close the readline prompt night mode just made moot.
+    // Why: readline ignores a question while another is open: unless this closes it, the next ask hangs.
     if (promptAbort && promptAbort.questionId === id && !record?.guardrail) promptAbort.abort();
     const what = record?.guardrail
       ? `paused: ${String(record.rationale || record.guardrail).replace(/^Paused:\s*/, '')}`
@@ -561,7 +549,7 @@ export async function attachAndDrive(orch, flags, start, { out, c, fail }) {
   } finally {
     if (rl) rl.close();
     process.removeListener('SIGINT', onSigint);
-    // Once terminated, the handler stays: a later SIGTERM must not kill the exit it waits for.
+    // Why: A second SIGTERM would kill this process while team pushes still run and agents still live.
     if (!terminated) process.removeListener('SIGTERM', onSigterm);
   }
 

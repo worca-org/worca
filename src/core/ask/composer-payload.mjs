@@ -9,8 +9,7 @@ import { redactHead, redactProse } from './redact.mjs';
 
 export const COMPOSER_SESSION_RE = /^cs_[a-z0-9]{8}$/;
 export const COMPOSER_DOC_RE = /^d_[a-z0-9]{8}$/;
-// wires ≤ LIMITS.maxWires (200, constants.mjs): past it validateGraph returns ONLY V1, so every later batch would
-// look like it added a "new" error and be refused.
+// Why: Above the graph's own wire limit validateGraph reports only that, and later wire edits are refused.
 export const COMPOSER_LIMITS = Object.freeze({ nodes: 80, wires: 200, drafts: 8, bytes: 262144, card: 200000 });
 const KEY_RE = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 const isObj = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
@@ -34,9 +33,7 @@ export function validateComposerPayload(raw) {
   const g = raw.graph;
   if (!Array.isArray(g.nodes) || !Array.isArray(g.wires)) return { ok: false, error: 'composer.graph needs nodes and wires' };
   if (g.nodes.length > COMPOSER_LIMITS.nodes || g.wires.length > COMPOSER_LIMITS.wires) return { ok: false, error: 'composer.graph is too large' };
-  // The shapes validateGraph assumes, which V2/V3 hold every saved canvas to: a node whose kind is an Object.prototype
-  // name crashed V17 (`KNOWN_CONFIG[kind].has`) — a 500 after the user's message was stored. Wire ids are NOT held to
-  // WIRE_ID_RE on Save (V6 checks duplicates only), so any non-empty string passes; the summary flattens it.
+  // Why: An unknown node kind would crash the graph check later, after the user's message is stored.
   const badNode = g.nodes.findIndex((n) => !isObj(n) || typeof n.id !== 'string' || !NODE_ID_RE.test(n.id) || !KINDS.includes(n.kind)
     || !Number.isFinite(n.x) || !Number.isFinite(n.y) || (n.config !== undefined && !isObj(n.config)));
   if (badNode >= 0) return { ok: false, error: `composer.graph: malformed node at index ${badNode}` };

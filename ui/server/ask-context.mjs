@@ -103,8 +103,7 @@ function askDesignHandoff(threadId) {
 
 /** The Workflows chat's system prompt (D10): composer rules + catalog + scripts/web — no MCP, no commands, no hosting rule. */
 async function askComposerSystemPromptFor(catalog, { web = null, engine = 'claude' } = {}) {
-  // `enabled: true`: draft_script is ALWAYS a composer tool, so its program contract ("Scripts you can create") must
-  // be in the prompt even when Ask's "Create and run scripts" setting is off (that setting gates test_script only).
+  // Why: With scriptTools off draft_script still works: without this contract its scripts would fail.
   return askBuildComposerSystemPrompt(catalog, { scripts: await askScriptPromptInput({ enabled: true }), web, ...(engine !== 'claude' ? { engine } : {}) });
 }
 
@@ -173,10 +172,7 @@ async function resolveAskMentions(refs) {
   return out;
 }
 
-/** Resolve the VALIDATED client context into the server-side shape
- *  buildContextHeader consumes (§6.5: server-resolved rows only — never
- *  client-supplied titles or paths). Every lookup is individually guarded:
- *  a vanished row degrades to an absent header line, never a 500. */
+// Why: A lookup that throws may only lose its own line: outside a catch it fails the whole chat turn.
 async function resolveAskContext(threadId, pageCtx = {}, listedAttachments = [], currentMessageId = null, { signedIn = null } = {}) {
   const out = { now: new Date().toISOString() };
   // Where worca runs (absent on a local install) and who the sign-in proxy verified for this request.

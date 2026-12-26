@@ -18,8 +18,9 @@ const basename = (p) => String(p).split('/').filter(Boolean).pop() || String(p);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const RUNS_AS = 'Commands run on this machine as the user worca runs as, only when a person clicks Start (or Check out, for the setup command). Chat never starts them';
 
-/** One action as the card shows it: the command first, word for word, then how it runs. */
+// Why: Never cut a command here: the person approves what the card shows, and worca runs all of it.
 export function describeAction(a) {
+  // Why: The person approves this command, so a cut here would hide part of what will run.
   const lines = [a.cmd];
   if (a.cmdWin32) lines.push(`Windows: ${a.cmdWin32}`);
   const ready = a.kind === 'task' ? 'runs to an exit code'

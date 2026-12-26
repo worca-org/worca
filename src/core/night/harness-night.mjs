@@ -209,8 +209,7 @@ export function createNightDesk(host) {
       // the check below drops the decision.
       sleep: (ms) => sleepAbortable(ms, host._nightSignal()),
     });
-    // No model can weigh the options (the Deep thinking role is empty and Claude Code is signed out): no decision, the
-    // question waits for a person (_nightAnalyze wrote the one warn line). A --yes run has nobody to wait for.
+    // Why: Nobody answers a --yes run: without the auto answer here its question stays open for good.
     if (analysis.refused && host.pendingQuestion?.id === q.id) {
       return host.auto ? host._nightAutoFallback(q, 'no model can weigh the options') : undefined;
     }

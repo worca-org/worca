@@ -13,9 +13,7 @@ export const RUN_START_MODES = Object.freeze(['auto', 'ask']);
  *  kept; startMs: how long the starter waits for the door (C5). */
 export const RUN_START_LIMITS = Object.freeze({ perTurn: 3, perChatPerHour: 10, confirm: 120, startMs: 120_000 });
 
-/** The Worca tools whose answer is text from outside: a web page, a search, a browser tab, a tracker's issue, a
- *  command's output, another MCP server's list, and the tools that answer with another server's text (a provider, a
- *  proxy, a model list, the team's server). `open_tab` is judged by its input (toolReadsOutside). */
+// Why: A new tool that returns outside text or a run's text must be listed here or below, or that text can start a run.
 export const OUTSIDE_TOOLS = Object.freeze([
   'web_fetch', 'web_search', 'read_tab', 'screenshot_tab', 'find_tasks', 'get_task', 'run_command', 'wait_for', 'read_output',
   'list_blocks', 'test_script', 'discover_mcp_servers',
@@ -24,8 +22,7 @@ export const OUTSIDE_TOOLS = Object.freeze([
 ]);
 
 const WORCA_PREFIX = 'mcp__worca__';
-/** An engine's own tools that read only what the chat may read anyway. Any other engine tool counts (its web and shell
- *  tools are denied today; if one ever runs, it counts). */
+// Why: An engine tool not named here may bring in outside text: counted as inside, a run could start unasked.
 const ENGINE_INSIDE = new Set(['Read', 'Grep', 'Glob', 'ToolSearch', 'Skill', 'Task', 'Agent', 'TodoWrite']);
 /** An engine's own listings of the chat's MCP servers (codex.mjs metaTools): names, not another server's text. */
 const ENGINE_LISTING_RE = /__(list_mcp_resources|list_mcp_resource_templates)$/;

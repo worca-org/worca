@@ -71,7 +71,7 @@ export function registerWorkflowTestRoutes(app, { broadcast = () => {}, deps = {
       broadcast(frame.finished ? { ...frame, title: service.finishedText(frame.workflowId, frame.testRunId) } : frame);
     },
   });
-  // No recovery here (review M4): this runs at every import of server.mjs. bootMaintenance calls recoverInterruptedTestRuns().
+  // Why: No recovery here: this runs at every import of the server and would stop another server's tests.
 
   const route = routeOn(app, gate, handleWith(STATUS));
   // 3a D62 (replaces D20): every saved user workflow can be tested, so the start routes only check that it is one (404, 400);

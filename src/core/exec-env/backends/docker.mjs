@@ -29,6 +29,7 @@ export const SANDBOX_USER = '1000:1000';   // `user` in the image: every agent a
 export const HELPER_USER = '990:990';      // `worca` in the image: the watchdog and the network relay
 export const ROOT_USER = '0:0';            // only remote-env.mjs's mkdirsScript asks for root
 const HOMES = Object.freeze({ [SANDBOX_USER]: '/home/user', [HELPER_USER]: '/nonexistent', [ROOT_USER]: '/root' });
+// Why: Only the helper user can write here, so an agent cannot move its own deadline.
 export const RUN_DIR = '/run/worca';       // owned by uid 990 in the image
 export const DEADLINE_FILE = `${RUN_DIR}/deadline`;
 export const RELAY_PATH = `${RUN_DIR}/egress-relay.mjs`;
@@ -37,10 +38,7 @@ export const WORK_DIR = '/tmp/worca-docker';
 const LABEL = (k) => `worca.${k}`;
 const RELAY_SCRIPT = fileURLToPath(new URL('../docker-egress-relay.mjs', import.meta.url));
 
-// The capabilities the container keeps. The generic layer runs ONE command as root: mkdirsScript (shell.mjs), which
-// creates the mirrored host directories (/Users/…, /var/folders/…) under root-owned parents and under the sandbox user's
-// HOME, and hands each new one to `user`. mkdir in a directory root does not own needs CAP_DAC_OVERRIDE; chown to
-// another uid needs CAP_CHOWN. Nothing else runs as root. The agents run as uid 1000, so they hold no capability.
+// Why: mkdir in a folder that root does not own needs DAC_OVERRIDE; chown to another user needs CHOWN.
 export const KEPT_CAPS = Object.freeze(['CHOWN', 'DAC_OVERRIDE']);
 export const DEFAULT_RESOURCES = Object.freeze({ memory: '4g', cpus: 2, pids: 2048, runtime: null });
 export const DEFAULT_DOCKER_MAX_SANDBOXES = 2;
@@ -64,13 +62,14 @@ export const WATCHDOG_SCRIPT = [
   '  [ "$(date +%s)" -lt "$d" ] || exit 0',
   'done',
 ].join('\n');
-/** setTimeout: a new deadline, written atomically. $1 the file, $2 seconds from now. */
+// Why: The watchdog ends the container on an empty deadline file, so write another file and rename it.
 export const DEADLINE_SCRIPT = 't=$(( $(date +%s) + $2 )); echo "$t" > "$1.tmp" && mv -f "$1.tmp" "$1"';
 /** Every command runs under this: `$0` carries the command's token (the kill script finds it by it), its environment
  *  too (a process that left the group is still found by it on Linux). The command runs as its own process group
  *  (`set -m`), so one signal reaches it and its children. $1 the working dir ('' for none), $2 the command. */
 export const WRAPPER_SCRIPT = [
   't=$0; w=$1; c=$2',
+  // Why: On Linux only this variable finds a process that left the group and outlived its parent.
   'export WORCA_CMD_ID="${t#worca-cmd:}"',
   'if [ -n "$w" ]; then cd -- "$w" || exit 1; fi',
   'set -m',
@@ -92,6 +91,7 @@ export const KILL_SCRIPT = [
   '  for c in $(pgrep -P "$w"); do kill -KILL -- "-$c" 2>/dev/null; done',
   'fi',
   'for p in $all; do kill -KILL "$p" 2>/dev/null; done',
+  // Why: A process that left the group and lost its parent is found only by the token in its environment.
   'if [ -d /proc/self ]; then',
   '  for d in /proc/[0-9]*; do',
   '    [ "${d#/proc/}" = "$$" ] && continue',
@@ -121,9 +121,7 @@ class DockerExitError extends Error {
 const goneError = (name, why) => new DockerSandboxError(`the container ${name} is gone${why ? ` (${why})` : ''}`, { state: 'gone' });
 const unreachableError = (why, cause) => new DockerSandboxError(`Docker could not be reached (${why})`, { state: 'unreachable', cause });
 
-// ── the docker CLI ──
-// What the docker CLI itself needs from the server's env: never a model key or any other secret of the server. A
-// sandbox command's own env reaches it as `-e NAME` (the value in the CLI's env, never on its argv).
+// Why: The docker CLI and its plugins must get no secret of the server, so only listed names pass.
 const CLI_ENV = /^(PATH|HOME|USER|LOGNAME|TMPDIR|LANG|LC_ALL|XDG_RUNTIME_DIR|XDG_CONFIG_HOME|SSH_AUTH_SOCK|DOCKER_HOST|DOCKER_CONTEXT|DOCKER_CONFIG|DOCKER_CERT_PATH|DOCKER_TLS_VERIFY|DOCKER_API_VERSION|DOCKER_BUILDKIT|BUILDKIT_PROGRESS)$/;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const SECRET_NAME = /(TOKEN|SECRET|KEY|PASSWORD|PASSWD|CREDENTIAL)/i;
@@ -244,6 +242,7 @@ const userOf = (u) => {
   if (u === HELPER_USER || u === SANDBOX_USER || u === ROOT_USER) return u;
   throw new Error(`unknown sandbox user ${JSON.stringify(u)}`);
 };
+// Why: Shared by all clients: the one that removes a container must stop the relay another one started.
 const relays = new Map();      // container name -> EgressRelay (every client of this process: the sweep removes too)
 const building = new Map();    // image name -> Promise (one build of the default image at a time)
 
@@ -307,6 +306,7 @@ export function dockerClient(runner, { env = process.env, resources = null, look
     let out = ''; let err = ''; let killed = false; let timedOut = false; let killing = null;
     child.stdout?.setEncoding('utf8'); child.stderr?.setEncoding('utf8');
     // A stdin command is the long-lived model relay: its stdout carries every request body, so none of it is kept.
+    // Why: A listener that throws inside a stream event would end the whole Worca server.
     child.stdout?.on('data', (d) => { if (!stdin && out.length < KEEP_OUTPUT) out += d; try { onStdout?.(d); } catch { /* a listener */ } });
     child.stderr?.on('data', (d) => { if (!stdin) err = (err + d).slice(-KEEP_STDERR); try { onStderr?.(d); } catch { /* a listener */ } });
     child.stdin?.on?.('error', () => {});
@@ -480,7 +480,7 @@ export function dockerClient(runner, { env = process.env, resources = null, look
       if (runner.network && !relays.get(id)?.alive) {
         await stopEgress(id);
         let network = null; try { network = JSON.parse(info.Config?.Labels?.[LABEL('network')] || 'null'); } catch { /* open */ }
-        // The previous Worca process's relay ended with its stdin; one still running would hold the port.
+        // Why: A relay left by the last Worca process may still hold the port, and the new one could not listen.
         await c(['exec', '-u', HELPER_USER, id, 'sh', '-c', 'pkill -f "egress-rela[y].mjs" ; exit 0']).catch(() => {});
         await startEgress(h.box, network, () => {});
       }

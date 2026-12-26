@@ -82,8 +82,7 @@ export function createTagInput(doc, { value = [], suggest = null, dims = () => [
     paint(); emit(); return true;
   };
   input.addEventListener('keydown', (e) => {
-    // Enter always stays in the field (it must not submit the form). Tab commits valid text; on invalid text it
-    // shows the message and leaves the text in place, but never traps keyboard focus.
+    // Why: Not prevented, Enter in the empty field submits the New run form and starts a run.
     if (e.key === 'Enter') { if (input.value.trim()) commit(); e.preventDefault(); }
     else if (e.key === 'Tab' && input.value.trim()) { if (commit()) e.preventDefault(); }
     else if (e.key === 'Backspace' && !input.value && tags.length) { tags = tags.slice(0, -1); edited = true; paint(); emit(); }

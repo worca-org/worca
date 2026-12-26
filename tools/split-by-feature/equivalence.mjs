@@ -139,8 +139,7 @@ export function compareDumps(before, after) {
   return { equal: problems.length === 0, problems, acceptedDeltas };
 }
 
-// compareTrees is synchronous (dumpInChild uses execFileSync). Callers that clean up `home` dirs in a `finally`
-// rely on that; if it ever becomes async they must `return await` it.
+// Why: If this turns async, a caller that returns it deletes the home folders while the apps still run.
 export function compareTrees(beforeRoot, afterRoot, { home }) {
   const probes = probesFor(readPartsManifest(join(afterRoot, 'ui/public')) ?? { css: [], html: [], dirs: [] });   // null on an unsplit dir
   const before = dumpInChild(beforeRoot, probes, home); const after = dumpInChild(afterRoot, probes, home);
@@ -154,6 +153,6 @@ function diffSorted(a, b) { const sb = new Set(b); const sa = new Set(a); return
 
 if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === '--dump') {
   const d = await dumpApp(process.argv[3], JSON.parse(readFileSync(process.argv[4], 'utf8')));
-  // exit only after the pipe drained: macOS stdout pipes are async, and an early exit truncates at 64 KiB
+  // Why: macOS writes to a pipe in the background: an earlier exit cuts the dump off at 64 KiB.
   process.stdout.write(JSON.stringify(d) + '\n', () => process.exit(0));
 }

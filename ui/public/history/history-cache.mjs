@@ -61,12 +61,14 @@ export function createHistoryCache({ host: el, deps }) {
     try {
       const raw = localStorage.getItem(HISTORY_CACHE_KEY);
       if (!raw) return null;
+      // Why: A stored copy that does not parse must not throw: History would never load again in this browser.
       const c = JSON.parse(raw);                              // try/catch mirrors the ws parse guard
       if (!c || c.v !== HISTORY_CACHE_VER || !Array.isArray(c.pipelines)) {
         localStorage.removeItem(HISTORY_CACHE_KEY);           // version/shape bust -> forget the bad blob
         return null;
       }
       return c;
+    // Why: Unreadable JSON here would stop every History load until the storage is cleared.
     } catch { localStorage.removeItem(HISTORY_CACHE_KEY); return null; }  // parse bust
   }
 
@@ -76,6 +78,7 @@ export function createHistoryCache({ host: el, deps }) {
         .map(({ pr, prUnknown, retainedWork, ...rest }) => (Array.isArray(rest.members)
           ? { ...rest, members: rest.members.map(({ pr: _memberPr, prUnknown: _memberUnknown, ...m }) => m) }   // live per-member PRs too
           : rest)); // never persist live PR or retention facts
+      // Why: setItem throws when storage is full; uncaught, the load ends here and the list stays busy.
       localStorage.setItem(HISTORY_CACHE_KEY, JSON.stringify(
         { v: HISTORY_CACHE_VER, ts: Date.now(), ghAvailable: !!ghAvailable, adoAvailable: !!adoAvailable, pipelines: slim }));
     } catch { /* quota / serialization: skip cache, never throw */ }
@@ -141,6 +144,7 @@ export function createHistoryCache({ host: el, deps }) {
 
   async function loadHistoryView({ force = false } = {}) {
     const token = ++historyLoadToken;       // any earlier resolved fetch/push is now stale
+    // Why: Until the new answer, the rows in hand must not say a run is gone: its open page would close.
     historyFresh = false;                   // a load is on its way: the rows in hand decide nothing until it answers
     if (historyInFlight) { try { historyInFlight.abort(); } catch {} }
     const ac = new AbortController();
@@ -214,6 +218,8 @@ export function createHistoryCache({ host: el, deps }) {
 
   function requestHistoryPr(token) {
     clearHistoryPrWatchdog();
+    // Why: The final batch may never come (socket lost): without this, rows stay pending and the list busy.
+    // Why: The final batch can be lost with the socket: without this timer, PR states stay pending for good.
     historyPrWatchdog = setTimeout(() => {                       // terminal fallback
       if (token === historyLoadToken) { finalizeHistoryPr(); setHistoryLoading(false); }
       historyPrWatchdog = null;
@@ -260,9 +266,9 @@ export function createHistoryCache({ host: el, deps }) {
     const settled = [];
     for (const row of historyAll) {
       if (!row) continue;
-      // Workspace rows carry a per-member tri-state too (members[].pr); resolve it on its
-      // own — a row whose rollup landed can still have a member the batch never named.
+      // Why: A reload keeps the row's PR but not its members': left unset, they would hide Create PR.
       const members = Array.isArray(row.members) ? row.members : [];
+      // Why: A workspace member no batch names would stay pending, and its run would never offer Create PR.
       const memberPending = members.some((m) => m && m.pr === undefined);
       if (row.pr !== undefined && !memberPending) continue;  // already resolved (object or null)
       if (row.pr === undefined) row.pr = null;                // resolved: no open/merged PR

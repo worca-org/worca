@@ -83,8 +83,7 @@ export function engineGate(host, nodes = host._checkNodes()) {
   const dflt = host.claude.engine || 'claude';
   const plan = host._harnessPlan(nodes);
   if (dflt === 'claude') {
-    // The run's own model (--model / the start body) naming another engine's model: refused, never dropped —
-    // dropping it would run every node on the CLI default model, often the most expensive one.
+    // Why: Refuse, never drop it: without its model every step runs on the CLI's default, often the dearest one.
     const why = foreignRunModel(host.claude.model, dflt, host.projectDir);
     if (why) throw engineRefusal(dflt, why, plan.steps[dflt]);
   }
@@ -232,6 +231,7 @@ export async function sessionGate(host) {
     lines.push('Sessions disabled by WORCA_SESSIONS_DISABLE=1: every session runs as separate sessions.');
   } else {
     const runEngine = host.claude.engine || 'claude';
+    // Why: A mock run set by env only counts too: else it starts the real Claude Code to probe it.
     const mock = mockEnabled(host.claude);                 // an env-only WORCA_MOCK run counts (critique minor 8)
     // A session's harness is its members' (_stepEngine), not the run's: its caps, the Claude probe and the lines read it.
     let claudeProbe;
@@ -627,10 +627,7 @@ export async function codexNeedsSignIn(host) {
   }
 }
 
-/**
- * Whether some spawn of this OpenCode run names no model (opencodePreflight `defaultModel`), so OpenCode would pick
- * its own default, possibly a free OpenCode Zen model. Never throws: anything unreadable counts as "some spawn does".
- */
+// Why: Unknown counts as yes: the default OpenCode picks itself may be a free model that gets the person's code.
 export async function opencodeOnDefaultModel(host) {
   try {
     return (await host._engineSpawnModels('opencode', null)).has(null);

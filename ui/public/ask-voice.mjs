@@ -1,17 +1,4 @@
-// ui/public/ask-voice.mjs
-// Ask Worca voice mode (docs/speech.md): the browser half. A state machine over
-// an injected VAD (Silero via @ricky0123/vad-web, loaded lazily from /vendor),
-// two speech engines picked by Providers › Speech — 'browser' (Whisper /
-// Kokoro in a worker, speech-browser.mjs; the default) or 'server' (the user's own
-// OpenAI-compatible servers through /api/speech/*) — and an injected audio player.
-// States: off → loading → listening ⇄ transcribing → thinking ⇄ speaking; error.
-// Turn-taking (conversations): a short pause sends a finished sentence, unfinished words wait
-// longer (browser Whisper transcribes early to tell them apart), an unfinished final transcript
-// ("Do you know how...") is held for a fixed ~5 s on every speech-to-text path, and speech that
-// continues a message just sent stops that turn and sends one joined message that replaces it.
-// Hands-free says a short acknowledgement ("Okay, let me look into that.") when the
-// answer will be slow — research, or a long think — so the wait is not dead air.
-// Never the Web Speech API: Chrome sends that audio to Google.
+// Why: The browser's own speech recognition is no option here: Chrome sends that audio to Google.
 import { encodeWav, cleanTranscript, createSpeechChunker, createSpokenFallback, pauseProfile, sentenceUnfinished, fillerOnly, joinTranscripts, UNFINISHED_HOLD_MS } from '../../src/shared/speech.mjs';
 import { READ_ONLY_ASK_TOOLS, mergeSafeBlock } from '../../src/shared/ask-merge-safe.mjs';
 import { createBrowserSpeech } from './speech-browser.mjs';
@@ -87,13 +74,7 @@ export function loadVadLibrary(win, doc) {
   });
 }
 
-/**
- * Default player: Web Audio on one AudioContext. Safari lets a page play sound only
- * from a user gesture, and a reply is spoken seconds after the click, so a fresh
- * `new Audio().play()` is refused then (NotAllowedError). A context resumed inside
- * the click stays allowed: the controller calls unlock() synchronously from start().
- * play(blob) → { ended: Promise<'ended'|'stopped'|'error'>, stop(), error } (error: why it failed).
- */
+// Why: Safari plays a later reply only through a context resumed inside the click, never a new Audio().
 export function webAudioPlayer(win, { resumeTimeoutMs = 1000 } = {}) {
   let ctx = null;
   const context = () => (ctx ||= new (win.AudioContext || win.webkitAudioContext)());
@@ -213,6 +194,7 @@ export function createVoiceController({ win, doc, fetch: request, loadVad, playA
     heldTimer: null, speechEndAt: null, holdTimer: null,
     endedIds: new Set(),                // turns seen ending this session: a 202 landing after its turn ended still resolves it
     unsafeIds: new Set(),               // turns seen changing something: a 202 naming one keeps it unmergeable
+    // Why: Never reset: a late answer from an earlier session would tie a new message to the wrong turn.
     sendSeq: 0,                         // never reset: a late 202 from an earlier session matches nothing
   };
   const ENDED_IDS_MAX = 32;             // also bounds unsafeIds
@@ -247,8 +229,7 @@ export function createVoiceController({ win, doc, fetch: request, loadVad, playA
   async function start(mode) {
     const sup = voiceSupport(win);
     if (!sup.ok) { fail(sup.reason); return; }
-    // Before the first await, while the click's gesture is live: Safari plays the
-    // replies (seconds later) only through audio output unlocked by that gesture.
+    // Why: Safari plays replies only if audio is unlocked inside the click: keep this above every await.
     if (mode === 'handsfree' && play.unlock) { try { play.unlock(); } catch { /* replies fall back to text */ } }
     if (s.mode) await stop();
     win.clearTimeout(idleTimer);
@@ -719,6 +700,7 @@ export function createVoiceController({ win, doc, fetch: request, loadVad, playA
       p.turnId = real;                                    // one claimed by order stays in doneIds, unspoken
       if (s.unsafeIds.has(real)) p.unsafe = true;         // real wrote something before the 202 named it
       s.doneIds.add(real);
+      // Why: That turn is already over, so no later frame would send these words: they would be lost.
       if (s.endedIds.has(real)) {                         // the stopped turn already ended
         if (s.carry && s.carry.held) p.ready = true; else sendPending(p);
       } else p.ready = false;                             // a ready set by a turn claimed by order was not real's end
@@ -831,7 +813,7 @@ export function createVoiceController({ win, doc, fetch: request, loadVad, playA
         const flushed = s.spokenMode ? s.spokenChunker.push(s.spokenSoFar, true) : s.fallback.push(frame.text ?? liveText ?? '', true);
         for (const t of flushed) enqueue(t);
       }
-      // The sent turn ended (even with no ask-start) — unless it is another turn than the bound send's.
+      // Why: A turn can end with no ask-start: without this the voice waits for its reply forever.
       if (!s.doneIds.has(frame.messageId) && !foreignFrame(frame)) { s.awaitingTurn = false; disarmAck(); }
       if (mine) s.doneIds.add(s.turnId);
       if (mine || !s.turnId) { s.turnEnded = true; s.turnId = null; }

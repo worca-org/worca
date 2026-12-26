@@ -59,6 +59,7 @@ async function depsOf(path, name, max) {
       const m = /\[dependencies\]([\s\S]*?)(\n\[|$)/.exec(text);
       for (const line of (m ? m[1] : '').split(/\r?\n/)) { const d = /^\s*([A-Za-z0-9_\-]+)\s*=/.exec(line); if (d) out.push(d[1]); }
     } else if (name === 'Gemfile') {
+      // Why: `\s*` here would reread a run of blank lines from each one: a crafted file hangs this for minutes.
       for (const m of text.matchAll(/^[^\S\n]*gem\s+['"]([^'"]+)['"]/gm)) out.push(m[1]);
     } else if (name === 'pom.xml') {
       for (const m of text.matchAll(/<artifactId>([^<]+)<\/artifactId>/g)) out.push(m[1]);

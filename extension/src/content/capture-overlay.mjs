@@ -44,6 +44,7 @@ export function startCapture({ doc, win, css, open, onDone, onCancel }) {
     host.style.setProperty('display', 'none', 'important');   // out of elementsFromPoint and out of the screenshot
     const isHost = (n) => n === host;
     end();
+    // Why: The browser paints the removal a frame later: captured at once, the screenshot shows the overlay.
     win.requestAnimationFrame(() => win.requestAnimationFrame(() => onDone(r, isHost)));
   });
   layer.addEventListener('contextmenu', (e) => { e.preventDefault(); cancel(); });

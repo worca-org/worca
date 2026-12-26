@@ -187,23 +187,7 @@ export function validateSkills(required, ctx) {
   return resolved;
 }
 
-/**
- * Copy each BUNDLE- or PLUGIN-sourced skill into every given target's
- * .claude/skills/ (global/project skills are already on the scan path — nothing to
- * copy). Runs ONLY after validateSkills passes. A copy failure rejects, aborting
- * the run before any node starts (no half-injected skill dir reaches a node).
- *
- * `targets` MUST be dirs worca-cc owns — real isolated checkouts (never the main
- * projectDir) or a run root. The orchestrator guards this before calling (see §5)
- * so injection cannot pollute the user's working tree. The parameter is generic
- * because a detached WORKSPACE run mounts once at the run root instead of N
- * worktrees (§5.6 entry class 3); that call site lives in run-context.mjs, so under
- * `detached` this function is not the delivery path at all — it stays the byte-
- * identical LEGACY one (§10 rollback contract).
- * @param {Map<string, {source:string, path:string}>} resolutions
- * @param {{targets:string[], rel?:string}} ctx  rel: the skills folder the engine reads (run-context.mjs skillsRelFor)
- * @returns {Promise<string[]>} skill names actually injected
- */
+// Why: The project's own folder as a target would get skills written into the user's work tree.
 export async function injectSkills(resolutions, { targets, rel = join('.claude', 'skills') }) {
   const injected = [];
   for (const [skill, r] of resolutions) {

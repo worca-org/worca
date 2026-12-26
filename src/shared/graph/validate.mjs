@@ -36,10 +36,7 @@ const KNOWN_CONFIG = {
 };
 const KNOWN_WIRE_CONFIG = new Set(['maxCycles', 'onExhausted']);
 
-/** The per-node AGENT tunables (the defaults/overrides vocabulary) — the single
- *  source for every writer that splits tunables from topology keys
- *  (workflows.mjs#setWorkflowNodeDefaults, ui/server.mjs template save). A
- *  strict subset of KNOWN_CONFIG.agent: awaitAll is TOPOLOGY, not a tunable. */
+// Why: awaitAll stays out of this list: saving a model pick would then switch off the card's Await-all.
 export const AGENT_TUNABLES = ['model', 'effort', 'fanOut', 'askQuestions', 'subagentModel', 'engine'];
 
 /** The one rule for an agent node's `timeLimitMinutes` / `idleLimitMinutes` (V23 and the workflow editor's
@@ -61,13 +58,7 @@ const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;   // the same set
  */
 export function validateGraph(tpl, portsFn, opts = {}) {
   const limits = { ...LIMITS, ...(isObj(opts?.limits) ? opts.limits : {}) };
-  // The ceilings are enforced HERE, before anything walks the graph. buildContext
-  // resolves every node's ports and runs classifyLoops -> condensationTopo, which
-  // is O(n^2): on the raw uncapped input a multi-megabyte body blocked the single
-  // event loop for tens of seconds and then answered with an N+3-entry error
-  // array — more bytes out than in. Returning the V1 issue ALONE keeps both the
-  // work and the 422 body O(1). Rule V1 still owns the message (one source), so
-  // the in-limit path is byte-for-byte what it always was.
+  // Why: This check stays first: buildContext is quadratic, and a huge graph would hang the server.
   const over = limitIssue(tpl, limits);
   if (over) return { ok: false, errors: [over], warnings: [] };
   const ctx = buildContext(tpl, portsFn, limits);
@@ -136,8 +127,7 @@ function buildContext(template, portsFn, limits) {
   for (const [id, i] of sccOf) { (components[i] = components[i] || []).push(id); }
   const selfWired = new Set(wires
     .filter((w) => nodeById.has(w?.from?.node) && w.from.node === w?.to?.node).map((w) => w.from.node));
-  // A "nontrivial SCC" INCLUDES self-wired singletons — otherwise a self-loop
-  // escapes V10 and its maxCycles escapes V13.
+  // Why: A node wired to itself is a cycle too: left out, it could run again and again with no limit.
   const cycles = components.filter(Boolean).map((c) => [...c].sort())
     .filter((c) => c.length > 1 || selfWired.has(c[0]));
 

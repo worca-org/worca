@@ -46,9 +46,7 @@ export const ASK_LIMITS = Object.freeze({
   runsScanLimit: 200,                      // listAllPipelines({limit}) before JS filtering
   diffDefaultBytes: 60_000,
   diffMaxBytes: 200_000,
-  // web_fetch pages: Claude Code refuses an MCP result over its token limit and moves it into a file the chat
-  // may not read (seen live: a 62 107-character result refused, 30 000-character pages fine), so a page is
-  // returned in slices of the converted text (at most WEB_LIMITS.maxTextChars in all).
+  // Why: Claude Code moves a larger tool result into a file that the chat may not read.
   webPageDefaultChars: 20_000,
   webPageMaxChars: 30_000,
   gitOutputMaxBytes: 200_000,              // per `git` tool call (P4 §8), sliceBytes window
@@ -66,7 +64,7 @@ export const ASK_LIMITS = Object.freeze({
   branchListWorkspaceMs: 15_000,           // list_branches workspace fan-out: past this, members are read without a fetch
   artifactReadDefaultBytes: 60_000,
   artifactReadMaxBytes: 200_000,
-  // get_run_logs / get_step_transcript pages: Claude Code refused a 62 107-character MCP result and accepted 30 000.
+  // Why: Claude Code moves a far longer tool result into a file the chat may not read.
   runLogDefaultBytes: 20_000,
   runLogMaxBytes: 30_000,
   runLogTailMax: 500,                      // `tail`: Logs-tab lines (records), not bytes
@@ -100,6 +98,7 @@ export const ASK_LIMITS = Object.freeze({
   // Ask agent mode (#574): commands Ask runs in Worca terminals (src/core/ask/commands.mjs).
   commandsPerThread: 3,                    // running at once per chat
   commandMaxMs: 30 * 60_000,               // per command; stopped as ask:cap
+  // Why: fetch gives up after 300 s without an answer, so a longer wait would end in an error.
   commandWaitMaxSec: 240,                  // wait_for ceiling (under undici's 300 s headersTimeout)
   commandWaitDefaultSec: 60,
   commandOutputPageChars: 8000,            // read_output page

@@ -103,6 +103,7 @@ async function askLinkScope(id, thread, scope, text) {
       return { key: p.key, name: p.name, exists: p.exists, originUrl };
     });
     const cur = askGetThread(id);
+    // Why: During the await another tab can pick a scope or start a turn, which the caller would then overwrite.
     if (!cur || chatScopeOf(cur.context) !== null || ctx.askInFlight(id)) return { action: 'none' };
     const msgs = askListMessages(id);
     return matchScopeFromLinks({ links, projects, excluded: [...scopeCardKeys(msgs), ...autoScopeKeys(msgs)] });
@@ -206,13 +207,13 @@ app.post('/api/ask/threads/:id/engine', async (req, res) => {
     return res.status(pre.status).json({ error: pre.error, code: pre.code, ...(pre.docsUrl ? { docsUrl: pre.docsUrl, setupLabel: pre.setupLabel } : {}) });
   }
   if (body.dryRun === true) return res.json(plan);
-  // From here no await: re-check what the awaits above may have changed, then one transaction.
+  // Why: A reply or a second switch may begin during the awaits: ask again, no await before the commit.
   if (ctx.askDeleting.has(id)) return res.status(409).json({ error: 'thread is being deleted' });
   if (ctx.askInFlight(id)) return res.status(409).json({ error: ASK_ENGINE_BUSY, code: 'TURN_IN_FLIGHT' });
   const cur = askGetThread(id);
   if (!cur) return res.status(404).json({ error: 'thread not found' });
   if (ctx.askChatEngine(id, cur) !== from) return res.status(409).json({ error: 'this chat changed engine meanwhile: open the model picker again', code: 'engine-changed' });
-  // Recounted now, not taken from the plan: a turn that ran during the preflight's awaits can have added rows.
+  // Why: Rows added during the awaits above would leave out more turns than the person confirmed.
   const dropped = askSwitchTranscript(id, { from, to, budget: askHandoffBudgetChars(plan.context.to) }).droppedTurns;
   if (dropped > 0 && body.dropTurns !== dropped) {
     return res.status(409).json({ error: `${engineLabel(to)} will not see the ${dropped} oldest turns of this chat: confirm that first`, code: 'confirm-dropped-turns', droppedTurns: dropped });
@@ -373,8 +374,8 @@ app.post('/api/ask/threads/:id/messages', async (req, res) => {
       autoScope = { pinned: true, projectKey: linked.projectKey, label: switched.label };
     }
   }
-  // From here no await until startAskTurn has reserved the slot: re-check what the awaits above may have changed, so a
-  // refused message never closes a clarifying card or overwrites the pins another tab's turn reads.
+  // Why: No await from here to startAskTurn: a message refused there would already have
+  // closed a card or overwritten the pins of another tab's turn.
   const late = askTurnRefusal(id);
   if (late) return res.status(late.status).json(late.body);
   // The read-only supersede check before the unarchive (startAskTurn checks again, and the write once more in its tx).

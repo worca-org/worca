@@ -49,6 +49,7 @@ export function createPublishDialog({ deps }) {
     // Merged back into its source: the run's branch is gone and Push ships the work (paintHdPush).
     if ((record.sameAsSource && record.mergeBack?.merged === true) || data?.state?.branch?.mergeBack?.merged === true) return none();
     const { ok, data: d } = await jsonResult('GET', `/api/runs/${encodeURIComponent(record.id)}/publish?${new URLSearchParams(publishScope(record))}`);
+    // Why: Reads overlap: an older answer that lands last would offer a push that is already done.
     if (gen !== publishPaintGen) return;              // a newer paint decides
     // A branch with a pull request was pushed when the PR opened: never "Publish branch" for it. Ship it repaints
     // this block once the PR is recorded (hdSyncPr), and this gate covers the forge deleting the merged branch

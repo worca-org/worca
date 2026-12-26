@@ -17,10 +17,7 @@ export function chromePath(env = process.env, exists = existsSync) {
   return hit;
 }
 
-/** Chrome with a deterministic raster: one raster thread, no GPU or partial raster, a fixed colour profile, no LCD text.
- *  A dev-vs-dev smoke showed anti-aliased rounded corners differing by a few pixels between two runs of the same tree
- *  (the crawler's shots, then the 18 shots: the new-run composer card and a chat-home toolbar button corner by 1 px).
- *  The last two keep Chrome off the login keychain (no macOS prompt, whatever HOME is). */
+// Why: Without all of these flags two runs of the same tree differ by some pixels at rounded corners.
 export const CRAWL_CHROME_ARGS = ['--disable-gpu', '--disable-gpu-rasterization', '--num-raster-threads=1', '--disable-partial-raster',
   '--force-color-profile=srgb', '--disable-lcd-text', '--font-render-hinting=none', '--use-mock-keychain', '--password-store=basic'];
 /** The launch args of every parity Chrome: the raster flags, plus no sandbox when asked for or as root. */
@@ -49,6 +46,7 @@ export async function newPage(browser, t, { pin = false } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, reducedMotion: 'reduce' });
   if (pin) { await ctx.addInitScript(SEEDED_RANDOM); await ctx.addInitScript(FROZEN_INTERVALS); }
   const page = await ctx.newPage();
+  // Why: The reports are posted: keep only counts, paths and status codes here, as error text can quote page data.
   page.parityErrors = [];        // 'METHOD path -> status' only (R-sec-4)
   page.parityPageErrors = 0;     // a count: page error text can carry page data
   page.on('pageerror', () => { page.parityPageErrors += 1; });
@@ -67,7 +65,7 @@ export async function go(page, hash, view, sub) {
   if (view) await page.waitForSelector(`section.view[data-view="${view}"]:not(.hidden)`);
   if (sub) await page.waitForSelector(sub);
   await page.evaluate(() => document.fonts.ready);
-  // the page's own lookups (History's PR lookup) settle after load: a shot mid-lookup shows a spinner on one side only
+  // Why: The page still looks things up after load: without this a shot can show a spinner on one side.
   await page.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => {});
   // entrance animations (a chat reply's rise) still moving on a first visit would land in the shot: let them end
   await page.evaluate(() => Promise.race([new Promise((r) => setTimeout(r, 3000)), Promise.all(document.getAnimations()

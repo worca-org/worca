@@ -76,9 +76,7 @@ test('pipes: stdout and stderr both arrive; CR becomes LF on the way in; exit co
 
 test('pipes: a lone Ctrl+D closes stdin, so the program reading it sees end-of-input', async () => {
   const h = spawnTerminal({ file: '/bin/sh', args: [], cwd: tmpdir(), env: { PATH: process.env.PATH }, pty: null });
-  // A shell reading a pipe may take the next line with this one (dash does), and then run it itself
-  // ("hello: not found", exit 127). The whole line is parsed before it runs, so once "ready" is out the
-  // shell is not reading, and what comes next goes to cat.
+  // Why: dash may read the next line with this one and run it itself, so cat must hold stdin first.
   let seen = '';
   const ready = new Promise((resolve) => h.onData((d) => { seen += d; if (seen.includes('ready')) resolve(); }));
   const done = collect(h);

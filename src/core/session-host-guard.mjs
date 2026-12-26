@@ -20,7 +20,8 @@ export function guardDecision(payload, { field = null } = {}) {
   return DISPATCH_TOOLS.has(payload.tool_name) ? 'allow' : 'deny';
 }
 
-// Forward slashes and JSON quotes, as host-guard.mjs hostGuardHookEntry: paths with spaces survive the hook shell.
+// Why: On Windows JSON doubles each backslash. If the hook shell keeps them doubled,
+// the guard may never start and every tool is let through.
 const q = (s) => JSON.stringify(String(s).replaceAll('\\', '/'));
 
 /** The `mainThreadGuard` spawn option (claude.mjs buildSettingsPayload merges its PreToolUse entries, Task 29). The field

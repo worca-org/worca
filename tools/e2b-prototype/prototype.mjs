@@ -1,17 +1,5 @@
 #!/usr/bin/env node
-// tools/e2b-prototype/prototype.mjs
-// A standalone end-to-end check of the hard parts of worca's E2B execution environment, against a
-// LIVE E2B (not part of the test suite, and not using worca's orchestrator):
-//   a. a throwaway git repo   b. sandbox + bundle clone   c. one real streamed `claude -p` step
-//   d. a question round-trip with --resume   e. download of /home/user/worca-out
-//   f. sandbox commits back as a bundle, fast-forwarded locally   g. pause + connect (optional)
-//   h. cleanup by metadata, always.
-//
-//   node tools/e2b-prototype/prototype.mjs [--out <dir>] [--no-pause]
-//
-// Credentials come from ~/.config/worca-e2b/{e2b.sh,model.sh} (worca strips E2B_* from agent
-// envs). Every printed line is redacted; the OAuth token only ever travels as the env of the
-// sandbox command that runs claude.
+// Usage: node tools/e2b-prototype/prototype.mjs [--out <dir>] [--no-pause]
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash, randomBytes } from 'node:crypto';
