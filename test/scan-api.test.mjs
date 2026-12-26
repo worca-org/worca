@@ -220,6 +220,7 @@ test('two first scans of the same set in the same tick: the launch reservation r
   await Promise.all([p1, p2]);
   assert.deepEqual([r1.statusCode, r2.statusCode], [200, 409], JSON.stringify([r1.body, r2.body]));
   assert.match(r2.body.error, /already running/);
+  assert.equal(runs.get(r1.body.runId).orch.memoryOff, true, 'a scan run carries no memory: it has no Workspace Context either');
   assert.equal((await settled(r1.body.runId)).status, 'done');
   await branchesGone(a, b);
 });

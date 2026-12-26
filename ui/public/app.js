@@ -157,7 +157,6 @@ import { renderAutomations, renderAutomationsOverview } from './automations-view
 import { createTagInput, fetchTagVocabulary } from './tag-input.mjs';
 import { createFlagsView, bindFlagSwitch } from './flags-view.mjs';
 import { createFlyout } from './side-flyout.mjs';
-import { readinessAddedToast } from './readiness-chip.mjs';
 import { createTopnavSearch } from './topnav-search.mjs';
 import { createSearchUnlock } from './search-unlock.mjs';
 import { chatRows, CHAT_LIMIT } from './global-search.mjs';
@@ -1152,7 +1151,7 @@ const workspacesPage = createWorkspacesView({
     openWsPolicyHomeSheet: (...a) => openWsPolicyHomeSheet(...a), loadOnboarding: (...a) => loadOnboarding(...a),
     startGuide: (...a) => startGuide(...a),
     get tpCache() { return tpCache; }, get runs() { return runs; }, get claudeSignedOutHints() { return claudeSignedOutHints; },
-    get askPanel() { return chatPage.askPanel; },
+    get askPanel() { return chatPage.askPanel; }, get readinessMenu() { return projectsPage.readinessMenu; },
     get wsPolicyRouteResults() { return wsPolicyRouteResults; }, get gs() { return gs; }, get howItWorks() { return howItWorks; },
   },
 });
@@ -1176,7 +1175,7 @@ const projectsPage = createProjectsView({
     histStatusMeta: (...a) => histStatusMeta(...a), detailTabsOf: (...a) => detailTabsOf(...a), initDetailTabs: (...a) => initDetailTabs(...a),
     openRunsForProject: (...a) => openRunsForProject(...a), buildPdAutomations: (...a) => buildPdAutomations(...a),
     projectSyncPrefs: (...a) => projectSyncPrefs(...a), openFolderBrowser: (...a) => openFolderBrowser(...a),
-    loadProjects: (...a) => loadProjects(...a),
+    loadProjects: (...a) => loadProjects(...a), beginRun: (...a) => beginRun(...a), workspaceReadiness: workspacesPage.readiness,
     get toolPanel() { return toolPanel; }, get tmCache() { return tmCache; }, get awayCard() { return awayCard; },
     get historyCache() { return historyCache; }, get runs() { return runs; }, get wsDetail() { return workspacesPage.wsDetail; },
     get OUTCOME_ICONS() { return OUTCOME_ICONS; }, get wsTableOpen() { return wsTableOpen; },
@@ -1184,7 +1183,7 @@ const projectsPage = createProjectsView({
 });
 const {
   projectPage, paintPdTeam, projectByKey, projectHistoryRows, routeProjectDetail, leaveProjDetail, closeProjDetail, paintPdBranchCards,
-  refreshProjOverview, deleteProject, refreshReadiness, openReadinessBreakdown, openReadinessSettings, syncBar, paintSyncChips, paintWsSyncItem,
+  refreshProjOverview, deleteProject, readinessMenu, openReadinessSettings, syncBar, paintSyncChips, paintWsSyncItem,
   syncCheckedNodes, syncChipsWaiters, refreshSyncChips, addDialogs, openProjectGitModal, saveProjectGit, openProjectAddModal, setProjAddMode,
   onCloneJob, addProjectFlow, saveProjectAdd, openProjectBulkModal, saveProjectBulk, closeProjectBulkModal, setProjectsMsg, loadProjectsView,
   refreshProjectsPage, buildProjectRow, paintProjFilters, renderProjectsList,
@@ -1551,7 +1550,7 @@ const runEvents = createRunEvents({
     clearQpanel, runStartedAts, dropSupersededPaused, historyCache, historyRowsEdited, onLog, inRunsView, markLingering, scheduleOnboardingRefresh,
     loadHistoryView, reloadParkedHistory, parkedInHistory, renderPipelineTabs, updateNavCounts, refreshBudget, alertRun: (...a) => alertRun(...a),
     rdOpenRun: (...a) => rdOpenRun(...a), rdUpdateSections: (...a) => rdUpdateSections(...a), renderRunningView: (...a) => renderRunningView(...a),
-    get alerts() { return alerts; },
+    get alerts() { return alerts; }, refreshReadinessAfterRun: (...a) => readinessMenu.refreshReadinessAfterRun(...a),
   },
 });
 const { onQuestionResolved, onState, onTitle, onArtifact, onArtifactGone, finishRun, onDone, onError } = runEvents;
@@ -2101,7 +2100,7 @@ function startBudgetTick() {
 
 function attributedName(v) {
   const s = typeof v === 'string' ? v.trim() : '';
-  return s && s !== 'local' ? s : '';
+  return s && s !== 'local' && s !== 'auto' ? s : '';
 }
 
 const viewer = { shared: false, name: null };
@@ -2371,6 +2370,7 @@ const FRAMES = {
     void refreshed.then(() => {
       const changed = state.workspaces.map((w) => w.id).join('\n') !== before;
       if (changed && state.runTarget === 'workspace') void ensureWorkspaceOptions({ keepMembers: true });
+      if ((msg.action === 'scan-created' || msg.action === 'scan-updated') && msg.workspaceId) void workspacesPage.readiness.noticeAfterScan(msg.workspaceId);
     });
   },
   'team-metrics-changed'(msg) {
@@ -2423,16 +2423,8 @@ const FRAMES = {
     }
   },
 
-  'readiness-changed'(msg) {
-    const key = msg.action;
-    const shown = key && (currentView() === 'projects'
-      || [...document.querySelectorAll('.readiness-settings-card')].some((c) => c.dataset.key === key));
-    if (shown) void refreshReadiness(key);
-  },
-  'readiness-added'(msg) {
-    const toast = readinessAddedToast(msg, { run: () => openReadinessBreakdown(msg.projectKey) });
-    if (toast) notify(toast);
-  },
+  'readiness-changed'(msg) { readinessMenu.onReadinessChanged(msg.action, { listShown: currentView() === 'projects' }); },
+  'readiness-added'(msg) { void readinessMenu.onReadinessAdded(msg); },
 
   'project-sync-changed'(msg) {
     const v = currentView();

@@ -981,7 +981,7 @@ export async function setActiveWorkflow(projectDir, workflowId) {
   });
 }
 
-function readExtraKey(key, name) {
+export function readExtraKey(key, name) {
   const row = prepare('SELECT extra FROM project_config WHERE project_key = ?').get(key);
   return (row ? parseJson(row.extra, {}) : {})[name];
 }
@@ -1001,7 +1001,7 @@ function mutateExtraKey(key, name, mutate) {
   });
   return next;
 }
-const writeExtraKey = (key, name, value) => mutateExtraKey(key, name, () => value);
+export const writeExtraKey = (key, name, value) => mutateExtraKey(key, name, () => value);
 const fieldsOf = (v) => (typeof v === 'object' ? v : {});
 const mergeExtraKey = (key, name, patch) => mutateExtraKey(key, name, (cur) => ({ ...fieldsOf(cur), ...patch }));
 
@@ -1029,7 +1029,7 @@ export async function setPrRemotePrefs(projectDir, { pushRemote, baseRemote } = 
 
 export const TEAM_METRICS_KEY = 'teamMetrics';
 
-function assertProjectKey(key) {
+export function assertProjectKey(key) {
   if (typeof key !== 'string' || !PROJECT_KEY_RE.test(key)) {
     throw new TypeError(`project prefs take a projectKey(), not ${JSON.stringify(key)}. Did you pass a directory?`);
   }

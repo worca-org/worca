@@ -357,7 +357,7 @@ test('the modules that read a run\'s folder or a checkout read through the guard
     'engines/try-log-redaction', 'run-log', 'directions', 'results', 'overview-agent',
     'run-context', 'store', 'workspaces', 'worktree', 'git-pointer', 'git-lock', 'in-base', 'checkout', 'git-info', 'git-sync', 'draft-release', 'dep-seed',
     'house-brief', 'human-backfill', 'migrate-fs-to-db', 'script-bench', 'chat-links', 'tool-folder', 'dev-server', 'workspace-import', 'workflow-export',
-    'auto/fingerprint', 'git-free/team-repo', 'repo-readiness/facts', 'requirements/save', 'engines/turn', 'engines/qwen', 'exec-env/git-transfer', 'exec-env/remote-env',
+    'auto/fingerprint', 'git-free/team-repo', 'repo-readiness/facts', 'repo-readiness/run-view', 'run-landings', 'run-landings-skills', 'requirements/save', 'engines/turn', 'engines/qwen', 'exec-env/git-transfer', 'exec-env/remote-env',
     'workflow-tests/project-copy', 'workflow-tests/project-claude-settings', 'workspace-map/files', 'workspace-map/extract', 'workspace-map/start',
     'node-pick', 'run-code-graph', 'run-engine-gate', 'run-folder-members', 'run-git-setup', 'run-memory', 'run-merge-bases', 'run-start-checks', 'run-teardown', 'run-text',
     'night/harness-night', 'exec-env/harness-exec']) {

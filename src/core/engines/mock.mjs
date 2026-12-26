@@ -11,6 +11,7 @@ import { safeEmit } from './spawn.mjs';
 import { writeMockC4 } from '../c4-mock.mjs';
 import { demoAskReply, demoChunks } from '../demo-scenario.mjs';
 import { runMockDesign } from './mock-design.mjs';
+import { emitLog, ensureDir, mockGenericProducer, mockGenericApprover } from './mock-generic.mjs';
 import { abortError } from '../async-util.mjs';
 import { parseJsonOr } from '../json-file.mjs';
 import { validateDesignQuestions } from '../design/chat/design-payload.mjs';
@@ -55,10 +56,6 @@ async function mockFormBody(m, askPath) {
   return formBody;
 }
 
-async function ensureDir(filePath) {
-  await mkdir(dirname(filePath), { recursive: true });
-}
-
 async function exists(p) {
   try {
     await access(p, FS.F_OK);
@@ -68,15 +65,10 @@ async function exists(p) {
   }
 }
 
-async function emitLog(onEvent, text) {
-  safeEmit(onEvent, { type: 'assistant', text, raw: { mock: true, text } });
-  await new Promise((r) => setTimeout(r, 0));
-}
-
 export const MOCK_WRITER_ROLES = new Set([
   'clarify', 'planner-plan', 'refiner', 'decomposer', 'implementer', 'reviewer', 'plan-review', 'code-review',
   'workspace-scan', 'agent-gen', 'workspace-reviewer', 'manual-tests-checklist', 'manual-web-ui-testing', 'memory-defrag',
-  'generic-producer', 'generic-verifier', 'deck-builder', 'deck-audit', 'deck-export',
+  'generic-producer', 'generic-verifier', 'generic-approver', 'deck-builder', 'deck-audit', 'deck-export',
   'workspace-usage', 'workspace-synth', 'c4-architect',
   'requirements-review',
 ]);
@@ -540,6 +532,9 @@ export async function runMock({ cwd, systemPrompt, prompt, onEvent, signal, resu
     case 'generic-producer':
       text = await mockGenericProducer(m, onEvent);
       break;
+    case 'generic-approver':
+      text = await mockGenericApprover(m, onEvent);
+      break;
     case 'generic-verifier':
       text = await mockReviewer(m, cycle, onEvent);
       break;
@@ -622,24 +617,6 @@ async function mockClarify(m, cycle, onEvent) {
   await writeFile(out, JSON.stringify(payload, null, 2) + '\n', 'utf8');
   safeEmit(onEvent, { type: 'tool_use', text: `wrote ${out}`, raw: { mock: true, file: out } });
   return JSON.stringify(payload);
-}
-
-async function mockGenericProducer(m, onEvent) {
-  const out = m.MOCK_OUT;
-  await emitLog(onEvent, '[mock] generic producer writing output artifact');
-  if (!out) return '[mock] generic-producer: no MOCK_OUT given';
-  const body = out.endsWith('.json')
-    ? JSON.stringify({ mock: true, note: 'generic artifact' }, null, 2) + '\n'
-    : '# Mock artifact\n\nDeterministic generic producer output.\n';
-  await ensureDir(out);
-  await writeFile(out, body, 'utf8');
-  safeEmit(onEvent, { type: 'tool_use', text: `wrote ${out}`, raw: { mock: true, file: out } });
-  for (const extra of String(m.MOCK_OUTS || '').split('|').filter(Boolean)) {
-    await ensureDir(extra);
-    await writeFile(extra, extra.endsWith('.json') ? JSON.stringify({ mock: true, note: 'generic artifact' }, null, 2) + '\n'
-      : '# Mock artifact\n\nDeterministic generic producer output.\n', 'utf8');
-  }
-  return `[mock] generic artifact written to ${out}`;
 }
 
 export function memoryDirsFromPrompt(systemPrompt) {

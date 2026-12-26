@@ -111,7 +111,7 @@ import { installedPluginsMap, WORCA_VERSION as POLICY_WORCA_VERSION } from './po
 import { userClaudeSignIn } from './claude-user-settings.mjs';
 import { readRunTags } from './run-tags-store.mjs';
 import { missingRequired } from '../shared/tag-dimensions.mjs';
-import { byActor } from './identity.mjs';
+import { byActor, AUTO_ACTOR } from './identity.mjs';
 import { DEFAULT_WORKFLOW_ID, capabilitiesOf } from './graph/builtin-workflows.mjs';
 import { agentIdentity } from './agent-user.mjs';
 import { resolveRegistry, requiredOf, toolNameLimitFor, skipReasonText } from './mcp/registry.mjs';
@@ -128,6 +128,8 @@ import { skillMdFields } from './skills-registry/inspect.mjs';
 import { createRedactor } from './redact.mjs';
 import { readCommitSummary } from './commit-message.mjs';
 import { finalizeWorkspaceScan, WORKSPACE_GRAPH_FILE } from './workspace-scan-run.mjs';
+import { landArtifactsOfRun } from './run-landings.mjs';
+import { rowRunSetup } from './run-presets-store.mjs';
 import { readWorkspaceMap, resynthBlocker } from './workspaces.mjs';
 import { STORED_MAP_FILE } from './workspace-map/join.mjs';
 import { redactSecrets } from '../shared/workspace-map/redact.mjs';
@@ -171,7 +173,7 @@ export function findDisabledPluginFor(key, subdir = 'agents') {
 }
 
 import { WORKTREE_STAGE } from './setup-stages.mjs';
-import { ERR_STREAM, errStreamAttr, firstLine, clip, clipMiddle, autoChoice, autoAnswerPayload } from './run-text.mjs';
+import { ERR_STREAM, errStreamAttr, firstLine, clip, clipMiddle, autoChoice, autoAnswerPayload, describeApiRetry } from './run-text.mjs';
 import { reviewReasonSentence } from '../shared/reviewer-stop-words.mjs';
 import { nightDeskOf } from './night/harness-night.mjs';
 import * as harnessExec from './exec-env/harness-exec.mjs';
@@ -304,18 +306,6 @@ function describeToolResults(results, calls, scope = '') {
     if (known !== undefined) return `${known} ${outcome}`;
     return id ? `tool ${outcome} ${id.slice(-6)}` : `tool ${outcome}`;
   });
-}
-
-function describeApiRetry(e) {
-  const secs = (ms) => `${(Number(ms) / 1000).toFixed(1)}s`;
-  const category = typeof e.reason === 'string' && e.reason ? e.reason : 'unknown';
-  let reason = e.httpStatus != null
-    ? `${category} (HTTP ${e.httpStatus})`
-    : category === 'unknown' ? 'no HTTP response (timeout or connection error)' : category;
-  if (Number.isFinite(e.waitedMs)) reason += ` after ${secs(e.waitedMs)}`;
-  const of = Number.isFinite(e.maxRetries) ? `/${e.maxRetries}` : '';
-  const wait = Number.isFinite(e.delayMs) ? ` in ${secs(e.delayMs)}` : '';
-  return `API call failed: ${reason}; retry ${e.attempt ?? '?'}${of}${wait}`;
 }
 
 function toolTarget(name, input, projectDir) {
@@ -1103,7 +1093,7 @@ export class RunHarness extends EventEmitter {
           prWatchRunId: this.opts.prWatchRunId || null,
           tags: this.opts.tags || [],
           labels: this.opts.labels || [],
-          runSetup: typeof this.opts.runSetup === 'string' ? this.opts.runSetup : null,
+          runSetup: rowRunSetup(this.opts.runSetup, this.workflowId),
           prAuto: this.opts.prAuto ?? null,
           rerunOf: typeof this.opts.rerunOf === 'string' ? this.opts.rerunOf : null,
           planRef: this.opts.planRef ?? null,
@@ -1438,6 +1428,7 @@ export class RunHarness extends EventEmitter {
     await this._finalizeDirections();
     await this._persist();
     await appendAudit(this.pipeline.dir, `Pipeline finished with status **done**.`);
+    await this._landRunArtifacts();
     await this._buildResults();
     await this._stampDefrag();
     await this._reportToSource();
@@ -2461,6 +2452,7 @@ export class RunHarness extends EventEmitter {
   _writeMemoryLedger(opts) { return runMemory.writeMemoryLedger(this, opts); }
   _defragBrief() { return runMemory.defragBrief(this); }
   _stampDefrag() { return runMemory.stampDefrag(this); }
+  _landRunArtifacts() { return landArtifactsOfRun(this); }
   memorySummary() { return runMemory.memorySummary(this); }
   _memoryFrame(before) { return runMemory.memoryFrame(this, before); }
 
@@ -2954,6 +2946,7 @@ export class RunHarness extends EventEmitter {
           return { decision: 'accept' };
         }
         if (kind === 'form') {
+          this._answeredBy.set(id, AUTO_ACTOR);
           this._log('orchestrator', 'info', `auto-answering form ${id} (${form})`);
           return { form, version, values: autoValues && typeof autoValues === 'object' ? autoValues : {} };
         }

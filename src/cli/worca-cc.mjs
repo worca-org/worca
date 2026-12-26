@@ -306,6 +306,7 @@ async function cmdAddClone(clone, positionalName) {
     const { projectAddedWork } = await import('../core/project-added.mjs');
     await projectAddedWork(project.path, { vcs: getProjectByPath(project.path)?.vcs });
     await teamMemoryHint(project.path);
+    await readinessAfterAdd(project.path);
     return 0;
   } catch (err) {
     process.stderr.write(`worca: ${err?.message || err}${err?.code ? ` (${err.code})` : ''}\n`);
@@ -325,6 +326,7 @@ async function cmdAdd(argv) {
     const { projectAddedWork } = await import('../core/project-added.mjs');
     await projectAddedWork(target, { vcs: getProjectByPath(target)?.vcs });
     await teamMemoryHint(target);
+    await readinessAfterAdd(target);
     return 0;
   } catch (err) {
     const nameTaken = !typedName && /already exists$/.test(err?.message || '')
@@ -333,6 +335,50 @@ async function cmdAdd(argv) {
     process.stderr.write(`worca: ${err?.message || err}${again}\n`);
     return 1;
   }
+}
+
+async function readinessReportOf({ dir, key, vcs = null, engines = [] }) {
+  const { evaluateReadiness } = await import('../core/repo-readiness/evaluate.mjs');
+  const { buildReport } = await import('../core/repo-readiness/report.mjs');
+  const { usedEngines } = await import('../core/repo-readiness/used.mjs');
+  const { usageInputs } = await import('../core/repo-readiness/cache.mjs');
+  const { effectiveWorkMode } = await import('../core/project-kind.mjs');
+  const { gitState } = await import('../core/git-available.mjs');
+  const folder = vcs !== null && effectiveWorkMode(vcs, (await gitState()).available) === 'folder';
+  const base = await evaluateReadiness({ dir, projectKey: key, ignore: readinessIgnore({ projectDir: dir, projectKey: key }), timeoutMs: 8000, folder });
+  const engineNames = Object.keys(base.engines);
+  const unknownEngine = engines.find((e) => !engineNames.includes(e));
+  if (unknownEngine) throw new Error(`unknown engine "${unknownEngine}" (known: ${engineNames.join(', ')})`);
+  const usage = engines.length
+    ? Object.fromEntries(engineNames.map((n) => [n, { used: engines.includes(n), setting: 'used', detected: false, reasons: [{ kind: 'setting', text: '--engine' }] }]))
+    : usedEngines({
+      engines: engineNames, files: base.files,
+      ...usageInputs({ projectKey: key, projectDir: dir, runEngine: resolveRunEngine({ projectDir: dir, projectKey: key }).engine || 'claude' }),
+    });
+  const report = buildReport(base, usage);
+  return { report, judged: engineNames.filter((n) => report.engines[n].used) };
+}
+
+async function readinessAfterAdd(dir) {
+  try {
+    const { readinessEnabled } = await import('../core/repo-readiness/evaluate.mjs');
+    if (!readinessEnabled()) return;
+    const { engineLabel } = await import('../shared/engine-switch.mjs');
+    const { listWorkflows } = await import('../core/workflows.mjs');
+    const { projectHasCode } = await import('../core/repo-readiness/has-code.mjs');
+    const reg = getProjectByPath(dir);
+    const key = reg ? reg.key : projectKey(dir);
+    const { report, judged } = await readinessReportOf({ dir, key, vcs: reg ? reg.vcs : null });
+    const word = { ready: 'Agent-ready', partial: 'Partly ready', 'not-ready': 'Not agent-ready' }[report.level];
+    if (!word) return;
+    out(`Readiness: ${word} (${judged.length ? judged.map(engineLabel).join(', ') : 'no tool'}).`);
+    if (!projectHasCode(dir)) return;
+    const ids = new Set((await listWorkflows()).map((w) => w.id));
+    const { shellQuote } = await import('../core/actions/launcher.mjs');
+    const proj = /^[\w@%+=:,./-]+$/.test(dir) ? dir : shellQuote(dir);
+    if (ids.has('wfp_ai-readiness_check')) out(`  Evaluate: worca --project ${proj} --workflow wfp_ai-readiness_check --prompt check`);
+    if (ids.has('wfp_ai-readiness_setup')) out(`  Set up:   worca --project ${proj} --workflow wfp_ai-readiness_setup --prompt "set up"`);
+  } catch {}
 }
 
 async function cmdReadiness(argv) {
@@ -346,14 +392,12 @@ async function cmdReadiness(argv) {
   if (bad) return err(bad);
   const opts = { project, engines, json, force };
 
-  const { evaluateReadiness, readinessEnabled } = await import('../core/repo-readiness/evaluate.mjs');
+  const { readinessEnabled } = await import('../core/repo-readiness/evaluate.mjs');
   if (!opts.force && !readinessEnabled()) {
     out('Agent readiness checks are disabled (WORCA_READINESS=0). Use --force to run them anyway.');
     return 0;
   }
-  const { buildReport, summaryOf } = await import('../core/repo-readiness/report.mjs');
-  const { usedEngines } = await import('../core/repo-readiness/used.mjs');
-  const { usageInputs } = await import('../core/repo-readiness/cache.mjs');
+  const { summaryOf } = await import('../core/repo-readiness/report.mjs');
   const { engineLabel } = await import('../shared/engine-switch.mjs');
 
   let dir = process.cwd();
@@ -373,27 +417,13 @@ async function cmdReadiness(argv) {
   name = name || basename(dir);
   key = key || projectKey(dir);
 
-  let base;
+  let r;
   try {
-    const { effectiveWorkMode } = await import('../core/project-kind.mjs');
-    const { gitState } = await import('../core/git-available.mjs');
-    const folder = vcs !== null && effectiveWorkMode(vcs, (await gitState()).available) === 'folder';
-    base = await evaluateReadiness({ dir, projectKey: key, ignore: readinessIgnore({ projectDir: dir, projectKey: key }), timeoutMs: 8000, folder });
+    r = await readinessReportOf({ dir, key, vcs, engines: opts.engines });
   } catch (e) {
     return err(e?.message || String(e));
   }
-
-  const engineNames = Object.keys(base.engines);
-  const unknownEngine = opts.engines.find((e) => !engineNames.includes(e));
-  if (unknownEngine) return err(`unknown engine "${unknownEngine}" (known: ${engineNames.join(', ')})`);
-  const usage = opts.engines.length
-    ? Object.fromEntries(engineNames.map((n) => [n, { used: opts.engines.includes(n), setting: 'used', detected: false, reasons: [{ kind: 'setting', text: '--engine' }] }]))
-    : usedEngines({
-      engines: engineNames, files: base.files,
-      ...usageInputs({ projectKey: key, projectDir: dir, runEngine: resolveRunEngine({ projectDir: dir, projectKey: key }).engine || 'claude' }),
-    });
-  const report = buildReport(base, usage);
-  const judged = engineNames.filter((n) => report.engines[n].used);
+  const { report, judged } = r;
   const inScope = (row) => row.scope === 'repository' || judged.includes(row.engine);
   const failing = report.checks.filter((r) => r.status === 'fail' && inScope(r));
   const code = report.level === 'not-ready' || failing.some((r) => r.severity === 'blocker') ? 2 : report.level === 'unknown' ? 1 : 0;

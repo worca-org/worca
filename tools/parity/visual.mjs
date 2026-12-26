@@ -33,7 +33,8 @@ export const SEED_ID_KEYS = ['runId', 'heldRunId', 'pipelineId', 'threadId', 'he
 export const idMasks = (page, seed) => SEED_ID_KEYS.filter((k) => seed[k]).map((k) => page.getByText(seed[k], { exact: false }));
 
 export const PIN_STYLE = '*,*::before,*::after{transition:none!important;animation:none!important;caret-color:transparent!important}'
-  + '.run-state-facts{flex:none!important;width:240px!important}';
+  + '.run-state-facts{flex:none!important;width:240px!important}'
+  + '#toasts{visibility:hidden!important}';
 
 export async function steady(page) {
   const twoFrames = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));

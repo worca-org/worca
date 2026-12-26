@@ -21,6 +21,11 @@ import { agentSpawn, killAgentGroupSync } from '../agent-user.mjs';
 import { agentIdentityFor } from '../agent-pool.mjs';
 import { currentOwner } from '../billing.mjs';
 import { gitAvailable } from '../git-available.mjs';
+import { readinessForRun, workspaceMapForRun, cardAOf } from '../repo-readiness/run-view.mjs';
+import { readStepQuestions } from '../runs/run-record.mjs';
+import { projectKey as storeProjectKey } from '../store.mjs';
+import { resolveRunEngine } from '../settings-cascade.mjs';
+import { readinessIgnore } from '../settings.mjs';
 import { withNoGitPath } from '../nogit-stub.mjs';
 import { withTryGuardEnv } from '../workflow-tests/try-guard-env.mjs';
 import { redactHead, redactLastLines } from '../ask/redact.mjs';
@@ -115,6 +120,7 @@ export function buildEnvelope(ctx) {
     outputs: outs,
     verdictPath: ctx.verdict?.path ?? null,
     params: script.params || {},
+    ...(script.meta?.readiness === true ? { readiness: ctx.readiness ?? null } : {}),
     wiredParams: Array.isArray(ctx.wiredParams) ? ctx.wiredParams : [],
     ctx: {
       cwd: ctx.projectDir,
@@ -136,6 +142,41 @@ export function buildEnvelope(ctx) {
         : ctx.bench && ctx.tryGuard ? { test: { guard: ctx.tryGuard } } : {}),
     },
   };
+}
+
+async function readinessViewFor(ctx) {
+  let cardA = { by: null };
+  try { if (ctx.pipelineId) cardA = cardAOf(readStepQuestions(ctx.pipelineId)); } catch {}
+  const projectDir = ctx.runCtx?.projectDir ?? ctx.projectDir;
+  const excludesOf = (key) => {
+    const map = ctx.commitExcludes;
+    if (!map || typeof map !== 'object') return undefined;
+    const list = Object.hasOwn(map, key) ? map[key] : (Object.keys(map).length === 1 ? Object.values(map)[0] : undefined);
+    return Array.isArray(list) ? list : undefined;
+  };
+  const one = async ({ dir, key, dirOfProject, folder }) => {
+    const pdir = dirOfProject || projectDir;
+    const runEngine = resolveRunEngine({ projectDir: pdir, projectKey: key }).engine || 'claude';
+    return readinessForRun({ dir, projectKey: key, projectDir: pdir, runEngine, folder, exclude: excludesOf(key),
+      ignore: readinessIgnore({ projectDir: pdir, projectKey: key }) });
+  };
+  const memberDirs = new Map((workspaceEnvelope(ctx.workspace)?.members || []).map((m) => [m.key, m.projectDir]));
+  try {
+    const noGit = (m) => m === 'folder' || m === 'none';
+    if (ctx.workspace && Array.isArray(ctx.repos) && ctx.repos.length) {
+      const members = {};
+      for (const r of ctx.repos) {
+        if (!r?.projectKey || !r.dir) continue;
+        members[r.projectKey] = await one({ dir: r.dir, key: r.projectKey, dirOfProject: memberDirs.get(r.projectKey) || r.projectDir, folder: noGit(r.workMode) });
+      }
+      let workspaceMap = null;
+      try { workspaceMap = await workspaceMapForRun(workspaceEnvelope(ctx.workspace)?.id, { pipelineDir: ctx.pipelineDir }); } catch {}
+      return { members, workspaceMap, cardA };
+    }
+    return { ...(await one({ dir: ctx.projectDir, key: storeProjectKey(projectDir), folder: noGit(ctx.workMode) })), cardA };
+  } catch (err) {
+    return { engines: [], labels: {}, sources: {}, limits: null, judged: [], report: null, cardA, error: String(err?.message || err) };
+  }
 }
 
 export function envForShell(envelope, baseEnv = process.env) {
@@ -455,6 +496,7 @@ export async function runScriptExecution(ctx) {
   }
   script = { ...script, params: wiredParams.params };
   ctx = { ...ctx, script, wiredParams: wiredParams.wired };
+  if (meta.readiness === true) ctx = { ...ctx, readiness: await readinessViewFor(ctx) };
   const envelope = buildEnvelope(ctx);
   const envelopePath = envelopeAuditPath(ctx);
   await inRealFolder(ctx.pipelineDir, dirname(envelopePath), (dir) => writeFileAtomic(dir.at(basename(envelopePath)), JSON.stringify(envelope, null, 2) + '\n'));

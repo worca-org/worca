@@ -7,13 +7,13 @@ import { applyCreationSourceBranch } from '../../src/core/settings-cascade.mjs';
 import { discoverProject } from '../../src/core/metrics/sync.mjs';
 import { discoverPolicy } from '../../src/core/policy/sync.mjs';
 import { planClone, cloneProject, CloneError } from '../../src/core/clone-project.mjs';
-import { evaluateAddedProject } from '../../src/core/repo-readiness/projects.mjs';
+import { announceRegistered, evaluateAddedProject } from '../../src/core/repo-readiness/projects.mjs';
 import { detectTeamMemory } from '../../src/core/memory-team.mjs';
 import { errText } from '../../src/shared/error-text.mjs';
 
 export function createCloneJobs(ctx) {
 function afterProjectRegistered(project, action = 'created') {
-  ctx.emitChanged('projects-changed', action);
+  announceRegistered(project, action, ctx.emitChanged);
   if (!project || project.vcs !== 'git') return;
   void projectAddedWork(project.path, { vcs: project.vcs, readiness: false }).then((r) => { if (r.discovered) ctx.emitChanged('team-metrics-changed', 'discovered'); });
   detectTeamMemorySoon(project.path);

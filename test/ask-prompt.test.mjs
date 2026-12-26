@@ -652,7 +652,7 @@ test('system rules: rule 1 advertises every model tool (compare against the mcp-
   await checkRows([
     { name: 'rule 1 lists every tool the MCP child serves; propose_run and propose_workflow are rules 3 and 11; the W20 script writers only in their section', run: () => {
       const served = createAskTools({ limits: ASK_LIMITS, redact: (s) => s, scripts: { enabled: true },
-        models: {}, clones: {}, projectChanges: {}, workspaceChanges: {}, actions: {}, chatActions: {}, composer: {}, scopeSwitch: {}, listPresets: () => [], showFiles: {}, proxy: {}, mcpServers: {},
+        models: {}, clones: {}, projectChanges: {}, workspaceChanges: {}, actions: {}, profile: {}, chatActions: {}, composer: {}, scopeSwitch: {}, listPresets: () => [], showFiles: {}, proxy: {}, mcpServers: {},
         security: {}, envProposals: {}, toolFamilies: [securityToolFamily] }).list().map((t) => t.name);
       const rule1 = ASK_SYSTEM_RULES.split('\n').find((l) => l.startsWith('1. '));
       const listed = rule1.slice(rule1.indexOf('(') + 1, rule1.indexOf(')')).split(', ');
@@ -1354,4 +1354,8 @@ test('rule 4 counts the work and plans a large task first, word for word C17, an
   assert.ok(!rule4.includes('on the card before starting'));
   assert.doesNotMatch(rule4, /\bwf_[a-z0-9_]+/, 'rule 4 names no workflow id');
   assert.doesNotMatch(rule4, /\bShaper\b/i, 'and no workflow name');
+});
+
+test('system prompt: readiness is suggested after an add or clone, never started by the assistant', () => {
+  assert.ok(buildSystemPrompt(CATALOG).includes('After a project is added or cloned, you may suggest evaluating it or setting it up for coding agents from its readiness chip; never start that run yourself.'));
 });

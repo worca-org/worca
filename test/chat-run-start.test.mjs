@@ -126,7 +126,7 @@ const ALLOWED_JUDGED_INSIDE = ['get_run_checkout', 'list_runs', 'list_run_artifa
   'list_presets', 'list_scripts', 'get_script', 'list_models', 'get_providers', 'get_network_proxy', 'list_mcp_servers',
   'get_project_actions', 'get_workspace_stacks', 'get_away_mode', 'list_settings', 'list_task_sources', 'list_memory', 'read_memory',
   'list_schedules', 'get_schedule', 'list_schedule_activity', 'preview_schedule', 'get_design', 'get_canvas', 'get_security_posture',
-  'get_execution_environments', 'get_project_environment', 'get_secrets_status', 'set_widgets', 'get_widgets'];
+  'get_execution_environments', 'get_project_environment', 'get_project_profile', 'get_secrets_status', 'set_widgets', 'get_widgets'];
 
 test('every tool a woken turn refuses is judged: in OUTSIDE_TOOLS, in the judged-inside list, or judged by its input', () => {
   const outside = new Set(OUTSIDE_TOOLS);

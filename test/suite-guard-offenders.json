@@ -5,7 +5,6 @@
   "test/config-ui.test.mjs",
   "test/extension-pair-prompt.test.mjs",
   "test/graph-session-notices.test.mjs",
-  "test/readiness-project-page.test.mjs",
   "test/readiness-ui.test.mjs",
   "test/ui-account-corner.test.mjs",
   "test/ui-activity-app.test.mjs",

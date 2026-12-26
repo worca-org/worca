@@ -95,13 +95,26 @@ export function deletePreset(id, { owner = null } = {}) {
 
 const PIPELINE_ID_RE = /^[A-Za-z0-9._-]{1,160}$/;
 
+export function rowRunSetup(runSetup, workflowId) {
+  const wf = typeof workflowId === 'string' && workflowId ? workflowId : null;
+  if (typeof runSetup === 'string' && runSetup) {
+    let v = null;
+    try { v = JSON.parse(runSetup); } catch {}
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      if (!wf || (typeof v.workflowId === 'string' && v.workflowId)) return runSetup;
+      return JSON.stringify({ ...v, workflowId: wf });
+    }
+  }
+  return wf ? JSON.stringify({ workflowId: wf, idOnly: true }) : null;
+}
+
 export function readRunSetup(pipelineId) {
   if (typeof pipelineId !== 'string' || !PIPELINE_ID_RE.test(pipelineId) || pipelineId.includes('..')) return undefined;
   const r = getDb().prepare('SELECT run_setup, project_key, workspace_key, target FROM pipelines WHERE id = ?').get(pipelineId);
   if (!r) return undefined;
   let setup = null;
   if (typeof r.run_setup === 'string' && r.run_setup) {
-    try { const v = JSON.parse(r.run_setup); setup = v && typeof v === 'object' && !Array.isArray(v) ? v : null; } catch { setup = null; }
+    try { const v = JSON.parse(r.run_setup); setup = v && typeof v === 'object' && !Array.isArray(v) && v.idOnly !== true ? v : null; } catch { setup = null; }
   }
   const target = r.target === 'workspace' && r.workspace_key ? { kind: 'workspace', ref: r.workspace_key } : { kind: 'project', ref: r.project_key };
   return { setup, target };

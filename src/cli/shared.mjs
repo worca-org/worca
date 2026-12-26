@@ -10,6 +10,7 @@ import { fmtUsd } from '../shared/format.mjs';
 import { compactLogText } from '../shared/log-line.mjs';
 import { pauseExitCode, describePauseReason, promptOptions, REASON } from '../core/failure-policy.mjs';
 import { sigtermGraceMs } from '../core/drain.mjs';
+import { actorOf } from '../core/identity.mjs';
 
 export const argsWith = (fail) => (argv, valueFlags = [], boolFlags = [], repeatFlags = []) =>
   flagArgs(argv, { value: valueFlags, bool: boolFlags, repeat: repeatFlags }, ({ kind, flag }) =>
@@ -275,6 +276,7 @@ export async function attachAndDrive(orch, flags, start, { out, c, fail }) {
       return;
     }
     if (flags.auto || !rl) return;
+    const terminalActor = actorOf(null);
     answering = true;
     const ctrl = new AbortController();
     promptAbort = ctrl;
@@ -282,21 +284,21 @@ export async function attachAndDrive(orch, flags, start, { out, c, fail }) {
     try {
       if (kind === 'clarify') {
         const answer = await askClarify(rl, questions || [], { out, c });
-        orch.answer(id, answer);
+        orch.answer(id, answer, terminalActor);
       } else if (kind === 'gate') {
         const answer = await askGate(rl, issues || [],
           formatGateHeader(payload, orch.state && orch.state.stepper), { out, c });
-        orch.answer(id, answer);
+        orch.answer(id, answer, terminalActor);
       } else if (kind === 'recovery') {
         const payload = await askRecovery(rl, recovery, { out, c });
-        orch.answer(id, payload);
+        orch.answer(id, payload, terminalActor);
       } else if (kind === 'workflow') {
         const answer = await askWorkflow(rl, payload.workflow, { out, c });
-        orch.answer(id, answer);
+        orch.answer(id, answer, terminalActor);
       } else if (kind === 'questions') {
         out(c('yellow', c('bold', `${agent || 'Agent'} has questions:`)));
         const payload = await askClarify(rl, questions || [], { out, c });
-        orch.answer(id, payload);
+        orch.answer(id, payload, terminalActor);
       } else if (kind === 'form') {
         if (payload.surface === 'web') {
           out('');
@@ -310,7 +312,7 @@ export async function attachAndDrive(orch, flags, start, { out, c, fail }) {
           for (let attempt = 1; ; attempt++) {
             const answer = await askForm(rl, payload);
             try {
-              orch.answer(id, answer);
+              orch.answer(id, answer, terminalActor);
               break;
             } catch (err) {
               if (!err || err.code !== 'INVALID_ANSWER') throw err;

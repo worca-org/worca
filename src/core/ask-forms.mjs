@@ -155,3 +155,17 @@ export async function prepareFormWithRepair({ meta, payload, cwd, pipelineDir, a
     current = retry;
   }
 }
+
+export function formRepairBlock(ctx) {
+  const r = ctx && ctx.formRepair;
+  if (!r) return '';
+  const lines = (Array.isArray(r.errors) ? r.errors : [])
+    .map((e) => `- ${e && e.path ? `${e.path}: ` : ''}${(e && e.message) || 'invalid'}`)
+    .join('\n');
+  return (
+    '\n\n## Your form ask was refused\n\n' +
+    `Form \`${r.form}\`:\n${lines || '- invalid'}\n\n` +
+    (r.schema ? 'data schema:\n```json\n' + JSON.stringify(r.schema, null, 2) + '\n```\n\n' : '') +
+    `Write a corrected {"form","data"} to: ${r.file}\n`
+  );
+}

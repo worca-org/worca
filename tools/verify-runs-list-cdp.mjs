@@ -107,8 +107,9 @@ async function resizeProof(at) {
   await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: to, y: h.y, button: 'left', buttons: 1 });
   await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: to, y: h.y, button: 'left', buttons: 0, clickCount: 1 });
   check((await valueNow()) === 600 && (await listW()) === 600, `${at}: a drag sets the list to 600px`, `value ${await valueNow()}, list ${await listW()}px`);
+  await ev('window.__beforeReload = true;0');
   await cdp('Page.reload');
-  await waitFor("document.querySelectorAll('#runs-list .runs-item').length >= 5", `the list after a reload at ${at}`);
+  await waitFor("!window.__beforeReload && document.querySelectorAll('#runs-list .runs-item').length >= 5", `the list after a reload at ${at}`);
   await sleep(400);
   check((await listW()) === 600, `${at}: the width survives a reload`, `list ${await listW()}px`);
   await audit(`the list at 600px, ${at}`);

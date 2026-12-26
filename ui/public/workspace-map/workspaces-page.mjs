@@ -7,6 +7,7 @@ import { gitOn } from '../git-gate.mjs';
 import { createWorkspaceOverview } from './overview-tab.mjs';
 import { closeWsEdit, createWorkspaceRescan, setWdError, WS_RESCAN_ENDED } from './rescan.mjs';
 import { createMapTab } from './map-tab.mjs';
+import { createWorkspaceReadiness } from './ws-readiness.mjs';
 import { createWorkspaceWizard } from './wizard.mjs';
 import { createScanModels } from './scan-models.mjs';
 import { CHEVRON_RIGHT_SVG } from '../projects/projects-page.mjs';
@@ -107,6 +108,14 @@ export function createWorkspacesView({ host: el, deps }) {
     openWsPolicyHomeSheet, loadOnboarding, startGuide,
   } = deps;
 
+  const readiness = createWorkspaceReadiness({
+    deps: {
+      state, localStorage,
+      projectByKey: (...a) => projectByKey(...a), workspaceById: (...a) => workspaceById(...a), beginRun: (...a) => beginRun(...a),
+      get wsDetail() { return wsDetail; }, get readinessMenu() { return deps.readinessMenu; },
+    },
+  });
+
   const workspaceOverview = createWorkspaceOverview({
     deps: {
       state, hdMarkdown,
@@ -115,6 +124,7 @@ export function createWorkspacesView({ host: el, deps }) {
       paintWsMetricsRows: (...a) => paintWsMetricsRows(...a), bindMarkdown: (...a) => bindMarkdown(...a),
       bindMarkdownReady: (...a) => bindMarkdownReady(...a), renderWsRescan: (...a) => renderWsRescan(...a), projectByKey: (...a) => projectByKey(...a),
       paintPdBranchCards: (...a) => paintPdBranchCards(...a), refreshSyncChips: (...a) => refreshSyncChips(...a),
+      paintMembersReadiness: (...a) => readiness.paintMembers(...a), warmReadiness: (...a) => deps.readinessMenu.warmReadiness(...a),
       paintWsPolicyLines: (...a) => paintWsPolicyLines(...a), wsParamFor: (...a) => wsParamFor(...a), workspaceById: (...a) => workspaceById(...a),
       get wsRouteResults() { return wsRouteResults; }, get wsDetail() { return wsDetail; }, get wsRescans() { return wsRescans; },
     },
@@ -302,6 +312,7 @@ export function createWorkspacesView({ host: el, deps }) {
     screen.querySelector('.ws-rescan').addEventListener('click', () => { void rescanWorkspace(workspaceById(w.id)); });
     screen.querySelector('.ws-scan-model').addEventListener('click', () => { void changeWsScanModel(workspaceById(w.id)); });
     screen.querySelector('.ws-delete').addEventListener('click', () => { void deleteWorkspaceFromPage(w.id); });
+    readiness.wireActions(screen, w.id);
     paintWsHeader(screen, w);
     initWdTabs(screen, w);
     activateWsTab(parsed.tab);
@@ -523,7 +534,7 @@ export function createWorkspacesView({ host: el, deps }) {
     wsRescans, subscribeRescan, pokeWsRescanRun, resumeWsRescan, endWsRescan, setMdEditMode, resetWizard, enterWizard,
     renderWizardImports, importWizardPaths, renderWizardProjects, startWizardScan, loadWorkspaces, setWsMsg,
     renderWorkspaces, wsTableOpen, paintWsMetricsRows, workspaceById, loadWorkspacesView, refreshWorkspacesPage,
-    routeWsDetail, closeWsDetail, wire, load: loadWorkspacesView, paint: renderWorkspaces, show: routeWsDetail,
+    routeWsDetail, closeWsDetail, readiness, wire, load: loadWorkspacesView, paint: renderWorkspaces, show: routeWsDetail,
     destroy: () => closeWsDetail({ instant: true }),
     get wsDetail() { return wsDetail; },
   };

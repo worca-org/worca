@@ -64,7 +64,8 @@ import { autoModelsFor } from './auto/runnable.mjs';
 import { probeClaudeAuth, isClaudeSignedOutError, CLAUDE_SIGNED_OUT_MESSAGE } from './preflight.mjs';
 import { configuredClaudeBin } from './cli-resolve.mjs';
 import { helperEngineFor } from './model-env.mjs';
-import { appendAudit, writeReview, reviewKindOf, writeStepQuestions, readStepQuestions } from './runs/run-record.mjs';
+import { appendAudit, writeReview, reviewKindOf, writeStepQuestions, readStepQuestions, formAnswerOf } from './runs/run-record.mjs';
+import { sumUsage } from './session-cost.mjs';
 import { writeDecomposition, updateTaskStatus, updatePhaseStatus } from './runs/run-parts.mjs';
 import { forgetMissingArtifacts, indexedNamesUnder, forgetOtherKinds } from './runs/artifact-index.mjs';
 import { readAskFile } from './protocol.mjs';
@@ -80,11 +81,6 @@ import { abortError, isAbort } from './async-util.mjs';
 const MAX_QUESTION_ROUNDS = 3;
 
 export const gateAnswer = (raw) => (raw && (raw.decision === 'another' || raw.decision === 'continue') ? { decision: raw.decision } : null);
-
-const sumUsage = (a, b) => ({
-  input_tokens: (Number(a?.input_tokens) || 0) + (Number(b?.input_tokens) || 0),
-  output_tokens: (Number(a?.output_tokens) || 0) + (Number(b?.output_tokens) || 0),
-});
 
 export function createOrchestrator(opts = {}) {
   return new GraphOrchestrator(opts);
@@ -1232,6 +1228,7 @@ export class GraphOrchestrator extends RunHarness {
       skillPluginDirs: this.skillLayer?.pluginDirs,
       onSkillSideloadRefused: () => this.onSkillSideloadRefused(),
       repos: this._reposCtx(),
+      commitExcludes: Object.fromEntries(this.members.map((m) => [m.projectKey, this._excludePathspecs(m.projectKey)])),
       pipelineDir: this.pipeline.dir,
       pipelineId: this.pipeline.id,
       taskPrompt: this.pipeline.promptText || (this.pipeline.planRef ? PLAN_ONLY_REQUEST : ''),
@@ -1730,7 +1727,7 @@ export class GraphOrchestrator extends RunHarness {
   }
 
   _primeQuestions(nc, ctx) {
-    const autoBlocks = this.auto && !this._nightOwnsAuto('questions');
+    const autoBlocks = this.auto && !(this._nightOwnsAuto({ kind: 'questions' }) && this._nightOwnsAuto({ kind: 'form', origin: 'questions' }));
     const enabled = !!nc.askQuestions && nc.runnerType !== 'clarifier' && !autoBlocks && !ctx.slice;
     ctx.questionsEnabled = enabled;
     if (!enabled) return;
@@ -1838,15 +1835,15 @@ export class GraphOrchestrator extends RunHarness {
         Object.assign(this._secretEnv, held);
         const formBy = this.answeredBy(`questions-${stepKey}-r${round}`);
         const formNight = this.nightDecision(`questions-${stepKey}-r${round}`);
+        const formRow = { kind: 'form', form: formAsk.form, version: formAsk.version, values, ...(formBy ? { answeredBy: formBy } : {}), ...(formNight ? { night: formNight } : {}) };
         await writeStepQuestions(this.pipeline.id, stepKey, round, {
-          agentKey: nc.key, nodeId: ctx.nodeId,
-          answers: { kind: 'form', form: formAsk.form, version: formAsk.version, values, ...(formBy ? { answeredBy: formBy } : {}), ...(formNight ? { night: formNight } : {}) },
+          agentKey: nc.key, nodeId: ctx.nodeId, answers: formRow,
         });
         await appendAudit(this.pipeline.dir, `${agentLabel}: form "${formAsk.form}" answered${byActor(formBy)} (round ${round}).`, { actor: formBy });
         await rm(qPath, { force: true }).catch(() => {});
         const step = this.state.steps.find((s) => s.key === stepKey);
         if (step?.sessionId) ctx.resumeSessionId = step.sessionId;
-        ctx.formAnswers = [...(ctx.formAnswers || []), { form: formAsk.form, version: formAsk.version, values }];
+        ctx.formAnswers = [...(ctx.formAnswers || []), formAnswerOf(formRow)];
         ctx.questionsFile = round < MAX_QUESTION_ROUNDS
           ? this._questionsPath(ctx.nodeId, ctx.ordinal, round + 1)
           : null;

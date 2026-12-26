@@ -340,7 +340,7 @@ function markersFor({ role, ordinal, runCtx, outputs, verdict, bindings, ports, 
   } else {
     const paths = [...new Set(Object.values(outputs).map((o) => o?.path).filter(Boolean))];
     markers.MOCK_OUT = paths[0];
-    if (role === 'generic-producer') markers.MOCK_OUTS = paths.slice(1).join('|');
+    if (role === 'generic-producer' || role === 'generic-approver') markers.MOCK_OUTS = paths.slice(1).join('|');
   }
   if (verdict?.path) markers.MOCK_JSON = verdict.path;
   const primaryIn = (ports?.inputs || [])

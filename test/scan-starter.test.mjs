@@ -66,7 +66,7 @@ test('a start hands the run its body, the target set and who asked, and answers 
   assert.equal(asked[0].starter, who, 'the very object, unread');
   assert.deepEqual(asked[0].workspaceScan, { id: target.id, name: 'Shop', projectPaths: paths, description: '', models: PICK });
   const { prompt, title, ...rest } = asked[0].body;
-  assert.deepEqual(rest, { workspaceId: target.id, workflowId: 'wf_workspace_scan', guardrailsId: 'normal', engine: 'codex', allowUnguardedEngine: true, mock: true });
+  assert.deepEqual(rest, { workspaceId: target.id, workflowId: 'wf_workspace_scan', guardrailsId: 'normal', noMemory: true, engine: 'codex', allowUnguardedEngine: true, mock: true });
   assert.match(prompt, /shop-web/);
   assert.match(title, /Shop/);
 

@@ -271,6 +271,7 @@ test('questions arm: the agent banner renders and the answer resumes the same se
       { cue: /Choose \[number or text\]/, send: '1\n' },
       { cue: /Choose \[number or text\]/, send: '2\n' },
     ],
+    env: { WORCA_IDENTITY_NAME: 'ada' },
   });
   assert.equal(r.timedOut, false, r.stdout);
   assert.equal(r.sent, 3, `only ${r.sent} prompt(s) rendered:\n${r.stdout}`);
@@ -286,6 +287,7 @@ test('questions arm: the agent banner renders and the answer resumes the same se
   const round = readStepQuestions(id).find((q) => q.nodeId === 'n_impl');
   assert.ok(round, `no n_impl round for ${id}`);
   assert.deepEqual(round.answers.map((a) => [a.id, a.choice]), [['q1', 'Option B']]);
+  assert.equal(round.answeredBy, 'ada');
 });
 
 test('MAJ-7: /dev/null stdin without --yes refuses before anything is created', async () => {

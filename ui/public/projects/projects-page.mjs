@@ -42,7 +42,7 @@ export function createProjectsView({ host: el, deps }) {
     createMemoryController, createTeamMemoryController, confirmModal, renderProjectOptions, setRunTarget,
     workspaceById, paintProjectCells, openTmEnableDialog, buildPdActions, histDetailParam, projectRunsLine,
     histStatusMeta, detailTabsOf, initDetailTabs, openRunsForProject, buildPdAutomations, projectSyncPrefs,
-    openFolderBrowser, loadProjects,
+    openFolderBrowser, loadProjects, beginRun,
   } = deps;
 
   const projectPage = createProjectPage({
@@ -76,12 +76,13 @@ export function createProjectsView({ host: el, deps }) {
   const readinessMenu = createReadinessMenu({
     deps: {
       state, router,
-      projectByKey: (...a) => projectByKey(...a),
+      projectByKey: (...a) => projectByKey(...a), workspaceById: (...a) => workspaceById(...a), beginRun: (...a) => beginRun(...a),
+      workspaceReadiness: deps.workspaceReadiness,
       get projDetail() { return projectPage.projDetail; },
     },
   });
   const {
-    warmReadiness, refreshReadiness, openReadinessBreakdown, paintReadinessChips, paintReadinessHeadChip, openReadinessSettings,
+    warmReadiness, paintReadinessChips, paintReadinessHeadChip, openReadinessSettings,
     buildReadinessSettingsCard,
   } = readinessMenu;
 
@@ -388,7 +389,7 @@ export function createProjectsView({ host: el, deps }) {
 
   return {
     projectPage, paintPdTeam, projectByKey, projectHistoryRows, routeProjectDetail, leaveProjDetail, closeProjDetail,
-    paintPdBranchCards, refreshProjOverview, deleteProject, refreshReadiness, openReadinessBreakdown,
+    paintPdBranchCards, refreshProjOverview, deleteProject, readinessMenu,
     openReadinessSettings, syncBar, paintSyncChips, paintWsSyncItem, syncCheckedNodes, syncChipsWaiters,
     refreshSyncChips, addDialogs, openProjectGitModal, saveProjectGit, openProjectAddModal, setProjAddMode,
     onCloneJob, addProjectFlow, saveProjectAdd, openProjectBulkModal, saveProjectBulk, closeProjectBulkModal,

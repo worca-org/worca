@@ -50,3 +50,15 @@ export function autoAnswerPayload(q) {
     default: return { decision: 'continue' };
   }
 }
+
+export function describeApiRetry(e) {
+  const secs = (ms) => `${(Number(ms) / 1000).toFixed(1)}s`;
+  const category = typeof e.reason === 'string' && e.reason ? e.reason : 'unknown';
+  let reason = e.httpStatus != null
+    ? `${category} (HTTP ${e.httpStatus})`
+    : category === 'unknown' ? 'no HTTP response (timeout or connection error)' : category;
+  if (Number.isFinite(e.waitedMs)) reason += ` after ${secs(e.waitedMs)}`;
+  const of = Number.isFinite(e.maxRetries) ? `/${e.maxRetries}` : '';
+  const wait = Number.isFinite(e.delayMs) ? ` in ${secs(e.delayMs)}` : '';
+  return `API call failed: ${reason}; retry ${e.attempt ?? '?'}${of}${wait}`;
+}

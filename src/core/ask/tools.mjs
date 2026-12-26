@@ -267,7 +267,7 @@ export function createAskTools(deps) {
 
   const composerMode = deps.askMode === 'composer';
   const COMPOSER_ALLOW = new Set(['get_canvas', 'edit_canvas', 'build_workflow', 'draft_agent', 'draft_script', 'get_agent', 'get_workflow',
-    'list_projects', 'list_workflows', 'list_scripts', 'get_script', 'test_script', 'list_models', 'read_attachment', 'web_fetch', 'web_search', 'read_file', 'grep', 'glob']);
+    'get_project_profile', 'list_projects', 'list_workflows', 'list_scripts', 'get_script', 'test_script', 'list_models', 'read_attachment', 'web_fetch', 'web_search', 'read_file', 'grep', 'glob']);
 
   const withStart = (r, input) => {
     if (!r || r.ok !== true || typeof deps.startVerdict !== 'function') return r;

@@ -1,5 +1,6 @@
 import { join, relative, resolve, sep, dirname, basename } from 'node:path';
 import { existsSync } from 'node:fs';
+import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { isTestPipeline } from './runs/run-rows.mjs';
 import { appendAudit } from './runs/run-record.mjs';
 import { writeFileAtomic } from './fs-atomic.mjs';
@@ -19,7 +20,7 @@ import {
 } from './memory-usage.mjs';
 import {
   memoryRoot, listMemory, renderMemoryBlock, SANDBOX_SOURCE_PREFIX, isHeldSource, readScopeState, bumpScopeState,
-  memoryScopeReport, renderDefragBrief,
+  memoryScopeReport, renderDefragBrief, renderInstructionFilesBrief, DEFRAG_INSTRUCTION_FILES, DEFRAG_INSTRUCTION_MAX_BYTES,
 } from './memory-store.mjs';
 import {
   memoryLoadPlans, loadFilteredDirs, isTeamMemoryOn, refreshTeamLayerWithin, mountTeamLayer, teamChangesFromSync,
@@ -31,6 +32,7 @@ import {
   ENGINE_PROJECT_FILES, ALL_PROJECT_FILES, projectFileState, removableEntry, worcaOwnsProjectFile,
 } from './engines/project-files.mjs';
 import { clip } from './run-text.mjs';
+import { baseBranchRef } from './worktree.mjs';
 import { isObj } from '../shared/is.mjs';
 
 const MEMORY_WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
@@ -556,12 +558,58 @@ export async function writeMemoryLedger(host, { neutralised = false } = {}) {
   catch (err) { host._log('memory', 'warn', `memory ledger not written: ${err?.message || err}`); }
 }
 
+async function defragInstructionFiles(host) {
+  if (host.memoryScope !== 'project' || !host.pipeline?.dir) return null;
+  const dir = join(host.pipeline.dir, 'instruction-files');
+  const record = join(dir, '.source.json');
+  try {
+    if (existsSync(record)) {
+      const r = JSON.parse(await readRegularText(record));
+      if (!r || !r.branch) return null;
+      return { branch: r.branch, sha: r.sha, files: (r.files || []).filter((n) => DEFRAG_INSTRUCTION_FILES.includes(n)).map((name) => ({ name, path: join(dir, name) })) };
+    }
+    await mkdir(dir, { recursive: true });
+    const base = await baseBranchRef(host.projectDir);
+    const head = base ? await host._git(['rev-parse', '--verify', '--quiet', `${base.ref}^{commit}`], { cwd: host.projectDir }) : null;
+    const commit = head?.ok ? head.stdout.trim() : '';
+    if (!commit) {
+      host._log('memory', 'info', 'memory: the project has no base branch to read CLAUDE.md and AGENTS.md from — the defragment compares notes against no instruction files');
+      await writeFileAtomic(record, `${JSON.stringify({ branch: null })}\n`);
+      return null;
+    }
+    const short = await host._git(['rev-parse', '--short', commit], { cwd: host.projectDir });
+    const sha = short.ok && short.stdout.trim() ? short.stdout.trim() : commit.slice(0, 12);
+    const tree = await host._git(['ls-tree', '-l', '-z', commit, '--', ...DEFRAG_INSTRUCTION_FILES], { cwd: host.projectDir });
+    if (!tree.ok) throw new Error(`git ls-tree: ${tree.stderr.trim() || `exit ${tree.code}`}`);
+    const files = [];
+    for (const entry of tree.stdout.split('\0').filter(Boolean)) {
+      const m = /^(\d+) (\w+) ([0-9a-f]+)\s+(-|\d+)\t(.+)$/s.exec(entry);
+      if (!m || !DEFRAG_INSTRUCTION_FILES.includes(m[5])) continue;
+      const [, mode, type, oid, size, name] = m;
+      if (type !== 'blob' || (mode !== '100644' && mode !== '100755')) { host._log('memory', 'warn', `memory: ${name} on ${base.branch} is not a regular file — the defragment does not read it`); continue; }
+      if (Number(size) > DEFRAG_INSTRUCTION_MAX_BYTES) { host._log('memory', 'warn', `memory: ${name} on ${base.branch} is over 256 KB (${size} bytes) — the defragment does not read it`); continue; }
+      const blob = await host._git(['cat-file', 'blob', oid], { cwd: host.projectDir });
+      if (!blob.ok) { host._log('memory', 'warn', `memory: ${name} on ${base.branch} could not be read: ${blob.stderr.trim() || `exit ${blob.code}`}`); continue; }
+      const copy = join(dir, name);
+      await writeFile(copy, blob.stdout, { flag: 'wx' });
+      if (process.platform !== 'win32') await chmod(copy, 0o444);
+      files.push({ name, path: copy });
+    }
+    files.sort((a, b) => DEFRAG_INSTRUCTION_FILES.indexOf(a.name) - DEFRAG_INSTRUCTION_FILES.indexOf(b.name));
+    await writeFileAtomic(record, `${JSON.stringify({ branch: base.branch, sha, files: files.map((f) => f.name) })}\n`);
+    return { branch: base.branch, sha, files };
+  } catch (err) {
+    host._log('memory', 'warn', `memory: the instruction files could not be copied for the defragment: ${err?.code || err?.message || err}`);
+    return null;
+  }
+}
+
 export async function defragBrief(host) {
   if (!host.memoryScope || !host.memory?.dirs?.length) return '';
   try {
     const caps = memoryCaps(host._settingsScope());
     const { health } = await memoryScopeReport(memoryRoot(), host.memory.dirs[0].scope, caps, { onError: (p, err) => host._memoryReadWarn(p, err) });
-    return renderDefragBrief(health, caps);
+    return renderDefragBrief(health, caps) + renderInstructionFilesBrief(await defragInstructionFiles(host));
   } catch (err) {
     host._log('memory', 'warn', `memory: the defragment brief could not be built: ${err?.message || err}`);
     return '';

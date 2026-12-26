@@ -2,6 +2,7 @@ import { prTargetsOfRun } from '../../src/core/runs/run-history.mjs';
 import { findPipelineRowById } from '../../src/core/runs/run-rows.mjs';
 import { onDiffCommentsChanged } from '../../src/core/diff-comments.mjs';
 import { redactAskText } from '../../src/core/ask/redact.mjs';
+import { broadcastScanFinish } from '../../src/core/workspace-scan-run.mjs';
 import { reevaluateReadiness } from '../../src/core/repo-readiness/projects.mjs';
 import { onRunEnded } from '../../src/core/pr-status-read.mjs';
 import { noteActivity } from '../../src/core/run-activity.mjs';
@@ -200,13 +201,7 @@ function wireRun(entry) {
         if (payload?.reason === 'cost_pipeline' || payload?.reason === 'cost_total') {
           ctx.emitChanged('budget-changed');
         }
-        const scanOutcome = orch.state?.workspaceScan?.outcome;
-        if (scanOutcome === 'created' || scanOutcome === 'updated') ctx.emitChanged('workspaces-changed', `scan-${scanOutcome}`);
-        if (entry.autoRescan && !entry.superseded) {
-          const how = entry.status === 'done' ? (scanOutcome === 'updated' ? 'description' : 'rescan-failed')
-            : entry.status === 'stopped' ? 'rescan-stopped' : entry.status === 'paused' ? 'rescan-paused' : 'rescan-failed';
-          ctx.broadcast({ type: 'workspaces-changed', action: how, workspaceId: entry.workspaceId, runId: entry.id });
-        }
+        broadcastScanFinish(ctx.broadcast, entry, orch.state?.workspaceScan?.outcome);
       }
       if (name === 'error') {
         if (entry.status !== 'paused' && entry.status !== 'pausing') {

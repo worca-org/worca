@@ -223,6 +223,7 @@ async function inWorkspace(start) {
     },
     ...(scanTarget && scanTarget.models ? { scanModels: scanTarget.models } : {}),
     humanInLoop: bodyHumanInLoop ?? true,
+    ...memoryOpts(start),
   });
   return {
     orch,

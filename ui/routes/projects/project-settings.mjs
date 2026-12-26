@@ -6,19 +6,21 @@ import { clearProjectEnvSpec, projectExecEnvView, setProjectBackendConfig, setPr
 import { setTypedTeamRepo, teamOverHttps, teamRepoState } from '../../../src/core/git-free/team-repo.mjs';
 import { isSafeBranchName, scrubGitText } from '../../../src/core/git-sync.mjs';
 import { ensureHouseBrief, writeHouseBriefPins } from '../../../src/core/house-brief.mjs';
-import { actorOf } from '../../../src/core/identity.mjs';
+import { actorOf, resolveIdentity } from '../../../src/core/identity.mjs';
 import { createKeyedQueue } from '../../../src/core/keyed-queue.mjs';
 import { enableTeamMetrics, projectMetricsStatus, setRecordMyRuns } from '../../../src/core/metrics/sync.mjs';
 import { enableTeamPolicy, projectPolicyStatus } from '../../../src/core/policy/sync.mjs';
 import { effectiveSyncSettings, projectSyncBlock, projectSyncEvents } from '../../../src/core/project-sync.mjs';
 import { readinessEnabled } from '../../../src/core/repo-readiness/evaluate.mjs';
-import { getReadiness } from '../../../src/core/repo-readiness/projects.mjs';
+import { liveReadinessEntryFor, reserveReadinessStart } from '../../../src/core/repo-readiness/run-guard.mjs';
+import { READINESS_CHECK_TITLE, READINESS_CHECK_WORKFLOW_ID, READINESS_SETUP_TITLE, READINESS_SETUP_WORKFLOW_ID, getReadiness, liveReadinessRunId, readinessRunInfo } from '../../../src/core/repo-readiness/projects.mjs';
 import { DEFAULT_SYNC_SETTINGS, assertSyncSettingsInput, syncDefaults } from '../../../src/core/settings.mjs';
 import { normaliseTags } from '../../../src/shared/run-tags.mjs';
 import { errText } from '../../../src/shared/error-text.mjs';
 import { badRequest, sendError } from '../http.mjs';
 
 export function register(app, ctx) {
+const liveRunId = liveReadinessRunId((id) => ctx.liveRunEntry(id));
 async function typedTeamRepoFor(p, raw) {
   if (raw == null || raw === '' || !teamOverHttps(p.path) || teamRepoState(p.path).kind !== 'none') return null;
   return setTypedTeamRepo(p.key, p.path, raw);
@@ -71,7 +73,31 @@ app.get('/api/projects/:key/readiness', async (req, res) => {
   if (!readinessEnabled()) return res.json({ disabled: true });
   const p = await ctx.tmProject(req, res); if (!p) return;
   if (!p.exists) return res.json({ readiness: null });
-  res.json({ readiness: await getReadiness(p, { refresh: req.query.refresh === '1' }) });
+  res.json({ readiness: await getReadiness(p, { refresh: req.query.refresh === '1' }), run: await readinessRunInfo(p, { liveRunId }) });
+});
+app.post('/api/projects/:key/readiness-run', async (req, res) => {
+  const p = await ctx.tmProject(req, res); if (!p) return;
+  if (!p.exists) return badRequest(res, `project path is missing: ${p.path}`);
+  const kind = req.body && req.body.kind;
+  if (kind !== 'check' && kind !== 'setup') return badRequest(res, 'kind must be "check" or "setup"');
+  const info = await readinessRunInfo(p, { liveRunId });
+  if (!info.available[kind]) return res.status(404).json({ error: `AI readiness ${kind} is not available` });
+  const busy = 'an AI readiness run is already live for this project';
+  if (info.live) return res.status(409).json({ error: busy, runId: info.live.runId, pipelineId: info.live.pipelineId });
+  const entry = liveReadinessEntryFor(ctx.runs, [p.path]);
+  if (entry) return res.status(409).json({ error: busy, runId: entry.id, pipelineId: entry.pipelineId || null });
+  const release = reserveReadinessStart([p.path]);
+  if (!release) return res.status(409).json({ error: busy });
+  try {
+    const check = kind === 'check';
+    const { status, body } = await ctx.startRun({
+      projectDir: p.path, prompt: check ? 'check' : 'set up',
+      title: check ? READINESS_CHECK_TITLE : READINESS_SETUP_TITLE,
+      workflowId: check ? READINESS_CHECK_WORKFLOW_ID : READINESS_SETUP_WORKFLOW_ID,
+      ...(req.body.mock === true ? { mock: true } : {}),
+    }, { caller: resolveIdentity(req) });
+    return res.status(status).json(body);
+  } finally { release(); }
 });
 app.put('/api/projects/:key/sync/settings', async (req, res) => {
   const p = await ctx.tmProject(req, res); if (!p) return;

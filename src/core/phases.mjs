@@ -1,6 +1,7 @@
 import { resolveModelEnv, bridgedModelInfo } from './config.mjs';
 import { SUBAGENT_AUTO, SUBAGENT_INHERIT, SUBAGENT_MODELS, EFFORTS, effectiveSubagentModel } from './model-env.mjs';
 import { renderDirectionsBlock } from './directions.mjs';
+import { formRepairBlock } from './ask-forms.mjs';
 import { PASS_COMMENT_RULE_ON } from './comment-rule.mjs';
 import { basename, dirname, join } from 'node:path';
 import { runScratchDir, playwrightSocketsDir } from './run-manifest.mjs';
@@ -311,12 +312,14 @@ export function copilotFanOutDirective() {
   return taskToolFanOutDirective('agent_type', "read-only instructions and tools, and this run's memory pointers");
 }
 
+export const WORKSPACE_CONTEXT_WINS = 'Where a member\'s instruction files describe the related repositories differently, this workspace context is current.';
+
 export function workspaceContextBlock(ws) {
   const desc = String((ws && (ws.workspaceDescription ?? ws.description)) || '').trim();
   if (!desc) return '';
   const names = (ws.projects || []).map((p) => p.projectName).filter(Boolean).join(', ');
   const note = ROLE_QUOTE_LABELS.some((l) => desc.includes(`${l}: "`)) ? `${QUOTED_TEXT_NOTE}\n\n` : '';
-  return `## Workspace Context\n\n${note}${desc}\n\nMember projects: ${names}.\n`;
+  return `## Workspace Context\n\n${note}${desc}\n\nMember projects: ${names}.\n\n${WORKSPACE_CONTEXT_WINS}\n`;
 }
 
 export function workspaceFanOutDirective(strategy, ws, opts = {}) {
@@ -514,19 +517,7 @@ export function askFormsBlock(forms, { path: askPath } = {}) {
   );
 }
 
-export function formRepairBlock(ctx) {
-  const r = ctx && ctx.formRepair;
-  if (!r) return '';
-  const lines = (Array.isArray(r.errors) ? r.errors : [])
-    .map((e) => `- ${e && e.path ? `${e.path}: ` : ''}${(e && e.message) || 'invalid'}`)
-    .join('\n');
-  return (
-    '\n\n## Your form ask was refused\n\n' +
-    `Form \`${r.form}\`:\n${lines || '- invalid'}\n\n` +
-    (r.schema ? 'data schema:\n```json\n' + JSON.stringify(r.schema, null, 2) + '\n```\n\n' : '') +
-    `Write a corrected {"form","data"} to: ${r.file}\n`
-  );
-}
+const AWAY_FORM_ANSWERS_NOTE = 'The form answers marked "answeredBy": "away" were given by Away mode while the user was away, so the user has not seen that form.';
 
 export function questionsPromptBlock(ctx) {
   if (!ctx || !ctx.questionsEnabled) return '';
@@ -535,10 +526,11 @@ export function questionsPromptBlock(ctx) {
     ? '## Already answered — DO NOT ask these again\n\n' + renderAnswers(prior) + '\n'
     : '';
   const priorForms = Array.isArray(ctx.formAnswers) ? ctx.formAnswers : [];
+  const awayForms = priorForms.some((f) => f.answeredBy === 'away');
   const formAnswered = priorForms.length
     ? '## Your form answers\n\n' + priorForms
-      .map((f) => '```json\n' + JSON.stringify({ form: f.form, version: f.version, values: f.values }, null, 2) + '\n```')
-      .join('\n\n') + '\n\n'
+      .map((f) => '```json\n' + JSON.stringify({ form: f.form, version: f.version, values: f.values, ...(f.answeredBy === 'away' ? { answeredBy: 'away' } : {}) }, null, 2) + '\n```')
+      .join('\n\n') + '\n\n' + (awayForms ? AWAY_FORM_ANSWERS_NOTE + '\n\n' : '')
     : '';
   const forms = askFormsBlock(ctx.askForms, { path: ctx.questionsFile });
   if (!ctx.questionsFile) {

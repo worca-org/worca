@@ -23,6 +23,7 @@ import { defaultProjectDeps } from './project-deps.mjs';
 import { defaultWorkspaceDeps } from './workspace-deps.mjs';
 import { defaultActionsDeps } from './actions-deps.mjs';
 import { defaultMcpServerDeps } from './mcp-deps.mjs';
+import { defaultProfileDeps } from './profile-deps.mjs';
 import { defaultProxyDeps } from './proxy-deps.mjs';
 import { defaultSecurityDeps } from './security-deps.mjs';
 import { defaultSequenceDeps } from './sequence-deps.mjs';
@@ -78,6 +79,7 @@ export function createAskToolServer({ threadId, reader = null, signal, write, lo
     defaultWorkspaceDeps(),
     defaultActionsDeps(),
     defaultMcpServerDeps(),
+    defaultProfileDeps(),
     defaultProxyDeps({ env }),
     defaultSecurityDeps({ env }),
     defaultSequenceDeps(),

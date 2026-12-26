@@ -56,7 +56,7 @@ export function createRunEvents({ deps }) {
   const {
     clearQpanel, alertRun, runStartedAts, dropSupersededPaused, historyCache, historyRowsEdited, onLog, rdOpenRun, rdUpdateSections, inRunsView,
     markLingering, scheduleOnboardingRefresh, loadHistoryView, reloadParkedHistory, parkedInHistory, renderRunningView, renderPipelineTabs,
-    updateNavCounts, refreshBudget,
+    updateNavCounts, refreshBudget, refreshReadinessAfterRun,
   } = deps;
 
   function maybeResume(r) {
@@ -233,6 +233,7 @@ export function createRunEvents({ deps }) {
       deps.alerts.onResolved(alertRun(r));
     }
     finishRun(r, msg.status || 'done', msg);
+    if (msg.status !== 'paused') refreshReadinessAfterRun(r);
     if (msg.status === 'paused') deps.alerts.onPaused(alertRun(r), r.pauseReason);
     refreshBudget();
   }
@@ -241,6 +242,7 @@ export function createRunEvents({ deps }) {
     const why = msg && msg.message != null ? String(msg.message).split('\n')[0].slice(0, 200) : '';
     if (why) r.error = why;
     finishRun(r, 'error');
+    refreshReadinessAfterRun(r);
   }
 
   return { onQuestionResolved, onState, onTitle, onArtifact, onArtifactGone, finishRun, onDone, onError };

@@ -2,6 +2,7 @@ import { getDb, tx } from '../db.mjs';
 import { rollupMemberPrs } from '../workspace-prs.mjs';
 import { actorLabel } from '../identity.mjs';
 import { attachWatchPipeline, getWatch, watchActive } from '../pr-watch.mjs';
+import { NIGHT_ACTOR } from '../night/config.mjs';
 import { readNightDecisions } from '../night/store.mjs';
 import { j, s, softWrite, projectDirOfRow, readStoreMeta, resolvePipelineId, rememberDir } from './run-rows.mjs';
 import { toPipelineRow } from './run-state.mjs';
@@ -74,9 +75,12 @@ function formFieldsOf(qWrap, aWrap) {
   return ask ? { ask, formAnswer: formAnswerOf(aWrap) } : {};
 }
 
-function formAnswerOf(aWrap) {
+export function formAnswerOf(aWrap) {
   if (!aWrap || aWrap.kind !== 'form') return null;
-  return { form: aWrap.form, version: aWrap.version, values: aWrap.values && typeof aWrap.values === 'object' ? aWrap.values : {} };
+  return {
+    form: aWrap.form, version: aWrap.version, values: aWrap.values && typeof aWrap.values === 'object' ? aWrap.values : {},
+    ...(aWrap.answeredBy === NIGHT_ACTOR ? { answeredBy: 'away' } : {}),
+  };
 }
 
 export function readStepQuestions(pipelineId) {

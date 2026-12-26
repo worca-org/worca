@@ -15,6 +15,7 @@ export function createWorkspaceOverview({ deps }) {
     state, hdMarkdown, loadTmScopes, pluginModal, cancelPluginModal, closePluginModal, openTmEnableDialog,
     paintWsMetricsRows, bindMarkdown, bindMarkdownReady, renderWsRescan, projectByKey, paintPdBranchCards,
     refreshSyncChips, paintWsPolicyLines, wsParamFor, workspaceById,
+    paintMembersReadiness, warmReadiness,
   } = deps;
 
   function paintWdMetrics(w) {
@@ -122,7 +123,9 @@ export function createWorkspaceOverview({ deps }) {
     const mb = document.createElement('b'); mb.textContent = 'Projects';
     const mc = document.createElement('span'); mc.className = 'badge'; mc.textContent = String(paths.length);
     const madd = document.createElement('button'); madd.type = 'button'; madd.className = 'btn btn-sm wd-members-add'; madd.textContent = 'Add projects';
-    mh.append(mb, mc, madd);
+    const mrd = document.createElement('span');
+    mrd.className = 'wd-members-rd';
+    mh.append(mb, mc, mrd, madd);
     const mlist = document.createElement('div');
     mlist.className = 'wd-member-list';
     paths.forEach((path, i) => {
@@ -151,13 +154,18 @@ export function createWorkspaceOverview({ deps }) {
       rm.dataset.path = path;
       rm.disabled = paths.length <= 2;
       rm.title = rm.disabled ? 'A workspace keeps at least two projects' : `Remove ${name.firstChild ? name.firstChild.textContent : basenameOf(path)} from this workspace`;
-      item.append(row, rm);
+      const rdSlot = document.createElement('span');
+      rdSlot.className = 'wd-member-rd';
+      if (proj && proj.key) rdSlot.dataset.key = proj.key;
+      item.append(row, rdSlot, rm);
       mlist.appendChild(item);
     });
     members.append(mh, mlist);
     const rescan = deps.wsRescans.get(id);
     if (rescan) members.appendChild(renderWsRescan(rescan));
     sec.appendChild(members);
+    paintMembersReadiness(members, w);
+    void warmReadiness({ keys: Array.isArray(w.projectKeys) ? w.projectKeys : [] });
 
     const desc = document.createElement('section');
     desc.className = 'card ws-desc wd-desc';
