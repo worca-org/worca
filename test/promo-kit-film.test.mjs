@@ -7,7 +7,6 @@ import vm from 'node:vm';
 import { initFilm } from '../assets/promo-kit/tools/init-film.mjs';
 import { buildData, filmData, readMascots } from '../assets/promo-kit/tools/build-data.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
-import { normalizeSetup } from '../scripts/promo-common.mjs';
 
 const KIT = fileURLToPath(new URL('../assets/promo-kit/', import.meta.url));
 const tmp = (p) => tmpDir(p);
@@ -157,64 +156,39 @@ test('CONTRACT.md is product-neutral and carries the film rules agents rely on',
   for (const tool of ['build-data.mjs', 'snap.mjs', 'fluency.mjs', 'sheet.mjs', 'opening.mjs']) assert.ok(c.includes(`promo-kit/tools/${tool}`), tool);
   const flat = c.replace(/\s+/g, ' ');
   for (const rule of [/A designed mascot has no arms and no hands/, /product's own mascot \(found in the product or attached by the person\) keeps its real anatomy/,
-    /prop point is the hand that holds things/, /\*\*Only approved elements\.\*\*/, /With mascots off there is no mascot, whatever the request or the brand guide says/,
+    /prop point is the hand that holds things/, /\*\*Only approved elements\.\*\*/, /A mascot is listed only when the person picked one in the brand step's mascot question, whatever the request or the brand guide says/,
     /no people, faces, human hands, avatars/, /only when a scene created a mascot/, /source: 'designed'/, /Never reference the file with an `<image>`/,
-    /<P>\/promo\/brand\.md/, /<P>\/promo\/brand\//, /brandReference, brandNotes, mascots, mascotSource/]) assert.match(flat, rule);
+    /<P>\/promo\/brand\.md/, /<P>\/promo\/brand\//, /brandReference, brandNotes, audio/]) assert.match(flat, rule);
   assert.doesNotMatch(flat, /no people, faces, hands,/);
   assert.doesNotMatch(c, /S\.mascot\('plain'/, 'the example scene creates no mascot (rule 12)');
   assert.match(flat, /12\. \*\*Only approved elements[\s\S]*13\. \*\*The first five seconds/);
 });
 
-test('readMascots: the setup decides, a missing or unreadable setup means mascots on, and no mascots key means off', () => {
+test('readMascots: the mascot report decides, and a missing report means a mascot', () => {
   const root = tmp('promo-kit-mascots-');
   const promo = join(root, 'P', 'promo');
-  const setup = (obj) => { mkdirSync(promo, { recursive: true }); writeFileSync(join(root, 'P', 'promo-setup.json'), typeof obj === 'string' ? obj : JSON.stringify(obj)); };
   try {
     mkdirSync(promo, { recursive: true });
-    assert.equal(readMascots(promo), true, 'no file: fail closed');
-    for (const [doc, want] of [
-      [{ values: { mascots: false } }, false],
-      [{ values: { mascots: true, mascotAmount: 0 } }, false],
-      [{ values: { mascots: 'false' } }, false],
-      [{ values: { mascots: 'off' } }, false],
-      [{ values: { mascots: true, mascotAmount: 40 } }, true],
-      [{ mascots: false }, false],
-      ['{ not json', true],
-      [[1, 2], true],
-      [{ values: {} }, false],
-      [{}, false],
-      [{ values: { mascotAmount: 40 } }, false],
-      [{ values: { mascots: true } }, true],
-      ['null', true],
-      ['5', true],
-      [{ values: [1], mascots: true }, true],
-      [{ values: 'x', mascots: false }, false],
-    ]) { setup(doc); assert.equal(readMascots(promo), want, JSON.stringify(doc)); }
-    rmSync(join(root, 'P', 'promo-setup.json'));
-    writeFileSync(join(promo, 'setup.json'), JSON.stringify({ mascots: false }));
-    assert.equal(readMascots(promo), false, 'only promo/setup.json, flat');
+    assert.equal(readMascots(promo), true, 'no report: fail closed');
+    for (const [text, want] of [
+      ['# Mascot\n\nSkipped: the film has no mascot.\n', false],
+      ['# Mascot\n\nNo mascot: the picked image shows a person.\n\nSource: not used, a person\n', false],
+      ['# Mascot\nSource: the product\'s own (assets/brand/mascot.svg)\n', true],
+      ['# Mascot\nSource: designed for Tidy\nNo mascotte here\n', true],
+      ['', true],
+    ]) { writeFileSync(join(promo, 'mascot.md'), text); assert.equal(readMascots(promo), want, JSON.stringify(text)); }
+    writeFileSync(join(root, 'P', 'promo-setup.json'), JSON.stringify({ values: { mascots: false } }));
+    writeFileSync(join(promo, 'mascot.md'), '# Mascot\nSource: designed for Tidy\n');
+    assert.equal(readMascots(promo), true, 'the setup no longer decides');
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('readMascots and the setup normalizer agree on on/off', () => {
-  const root = tmp('promo-kit-mascots-agree-');
-  const promo = join(root, 'P', 'promo');
-  try {
-    mkdirSync(promo, { recursive: true });
-    for (const values of [{ mascots: false }, { mascotAmount: 0 }, { mascots: 'false' }, { mascots: true, mascotAmount: 40 }, {}, { mascotAmount: 0.4 }, { mascotAmount: '0' }]) {
-      writeFileSync(join(root, 'P', 'promo-setup.json'), JSON.stringify({ values }));
-      const n = normalizeSetup(values);
-      assert.equal(readMascots(promo), n.mascots && n.mascotAmount !== 0, JSON.stringify(values));
-    }
-  } finally { rmSync(root, { recursive: true, force: true }); }
-});
-
-test('buildData writes FILM_DATA.mascots from the setup; filmData leaves the key out unless given a boolean', () => {
+test('buildData writes FILM_DATA.mascots from the mascot report; filmData leaves the key out unless given a boolean', () => {
   const promo = fixturePromo();
   try {
     assert.equal(buildData({ promoDir: promo }).mascots, true);
     assert.equal(loadData(join(promo, 'film', 'data.js')).mascots, true);
-    writeFileSync(join(promo, 'setup.json'), JSON.stringify({ mascots: false }));
+    writeFileSync(join(promo, 'mascot.md'), '# Mascot\n\nSkipped: the film has no mascot.\n');
     assert.equal(buildData({ promoDir: promo }).mascots, false);
     assert.equal(loadData(join(promo, 'film', 'data.js')).mascots, false);
   } finally { rmSync(promo, { recursive: true, force: true }); }

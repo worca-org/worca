@@ -70,37 +70,16 @@ export function filmData(timeline, plates = {}, { sceneFiles = [], sceneCss = []
   return { data, warnings };
 }
 
-const flag = (v, dflt) => {   // the same on/off words as scripts/promo-common.mjs normalizeSetup (the kit cannot import it)
-  if (typeof v === 'boolean') return v;
-  const t = String(v ?? '').trim().toLowerCase();
-  if (['true', 'on', 'yes', '1'].includes(t)) return true;
-  if (['false', 'off', 'no', '0'].includes(t)) return false;
-  return dflt;
-};
-
-const plainObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
-
 /**
- * Are mascots on for this film? Reads the setup (`<promoDir>/../promo-setup.json`, then `<promoDir>/setup.json`), as
- * `{values:{…}}` or a flat object. On only when `mascots` is on and the amount is not 0; a setup with no `mascots` key
- * is off, as the setup form's default is. Fails closed: with no readable setup (no file, bad JSON, or a value that is
- * not a plain object) the answer is true. The kit checks the character only when a scene created a mascot, so that is
- * harmless for a film with none.
+ * Does this film have a mascot? Reads the mascot step's report, `<promoDir>/mascot.md`: off when it says
+ * `Skipped:` or `No mascot:`, as the step writes when the person picked none. Fails closed: with no readable report
+ * the answer is true. The kit checks the character only when a scene created a mascot, so that is harmless for a film
+ * with none.
  */
 export function readMascots(promoDir) {
-  const dir = resolve(promoDir);
-  for (const file of [join(dir, '..', 'promo-setup.json'), join(dir, 'setup.json')]) {
-    let doc;
-    try { doc = readJson(file); } catch { continue; }
-    if (!plainObject(doc)) continue;
-    const v = plainObject(doc.values) ? doc.values : doc;
-    // A readable setup without a mascots key is off, as normalizeSetup({}) is.
-    if (flag(v.mascots, false) === false) return false;
-    const amount = Number(v.mascotAmount);
-    if (Number.isFinite(amount) && Math.max(0, Math.min(100, Math.round(amount))) === 0) return false;
-    return true;
-  }
-  return true;
+  let text;
+  try { text = readFileSync(join(resolve(promoDir), 'mascot.md'), 'utf8'); } catch { return true; }
+  return !/^\s*(Skipped|No mascot)\s*:/m.test(text);
 }
 
 /**

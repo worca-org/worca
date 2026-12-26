@@ -16,8 +16,7 @@ export const PACES = Object.freeze(['Relaxed', 'Lively', 'Fast']);
 export const LENGTHS = Object.freeze([30, 60, 90, 150]);
 
 export const DEFAULT_SETUP = Object.freeze({
-  tone: 'Playful', lengthSec: 60, pace: 'Lively', mascots: false, mascotSource: 'own', mascotImage: null,
-  mascotAmount: 40, narrated: false, voiceGender: 'either', music: true,
+  tone: 'Playful', lengthSec: 60, pace: 'Lively', narrated: false, voiceGender: 'either', music: true,
   brand: 'freedom', brandReference: '', brandNotes: '',
 });
 
@@ -113,12 +112,6 @@ export function normalizeSetup(values) {
   out.tone = pickCase(v.tone, TONES) || out.tone;
   out.lengthSec = parseLength(v.length ?? v.lengthSec) || out.lengthSec;
   out.pace = pickCase(v.pace, PACES) || out.pace;
-  out.mascots = bool(v.mascots, out.mascots);
-  const src = typeof v.mascotSource === 'string' ? v.mascotSource : '';
-  out.mascotSource = /attach/i.test(src) ? 'attached' : /design/i.test(src) ? 'design' : 'own';
-  out.mascotImage = typeof v.mascotImage === 'string' && v.mascotImage.trim() ? v.mascotImage.trim() : null;
-  const amount = Number(v.mascotAmount);
-  out.mascotAmount = Number.isFinite(amount) ? Math.max(0, Math.min(100, Math.round(amount))) : out.mascotAmount;
   out.narrated = typeof v.narrated === 'boolean' ? v.narrated : /^\s*narrat/i.test(String(v.audio ?? ''));
   const g = String(v.voiceGender ?? '').trim().toLowerCase();
   out.voiceGender = g.startsWith('f') ? 'female' : g.startsWith('m') ? 'male' : 'either';

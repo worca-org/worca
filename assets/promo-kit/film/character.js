@@ -1,8 +1,8 @@
 /* character.js - the kit's PLACEHOLDER character: a plain grey block with two dot eyes. It exists so a new film's
-   scenes run before the film has a character. While mascots are on and a scene creates a mascot, the render refuses a
+   scenes run before the film has a character. While the film has a mascot and a scene creates one, the render refuses a
    film that still ships this file (kit.js raises a `mascot-character:` violation). The mascot step replaces it with the
    film's own character and sets its `source`: the product's own mascot, the person's attached image, or one designed
-   for the product when the setup asks for that. With no mascot for the film, this file stays and no scene creates one.
+   for the product when the person asks for that. With no mascot for the film, this file stays and no scene creates one.
    Never keep or recolour this one for a film that has a mascot.
    Contract: CONTRACT.md "Mascots" (Mascot.register). Rig units: ground point (0,0), up is -y, faces +x. */
 (function () {

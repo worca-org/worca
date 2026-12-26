@@ -288,17 +288,17 @@ brand direction, and writes a script for you to approve. It then captures the pr
 copy of the app and animates them. Finally it reviews the film frame by frame, the first five seconds first, and
 renders a 1080p60 MP4 with captions and YouTube metadata.
 
-A setup form asks for tone, length, pace, brand, mascots and audio. The film is either silent or narrated with
+A setup form asks for tone, length, pace, brand and audio. The film is either silent or narrated with
 ElevenLabs, where you pick a voice from playable previews. The key is never stored.
 
 - **Brand.** Leave it on creative freedom and the brand step offers a few directions to pick from, or name your brand
   guide or a reference (a file, a link, a video) and the film follows it. The brand step lists the elements the film may
   use beyond the product's own screens, captions and cards; nothing else appears.
-- **Mascots are off unless you switch them on.** Switched on, the film uses the product's own mascot (found in the
-  project or its brand guide), one designed for the product if you ask for that, or an image you attach. When the
-  product has no mascot of its own, the film has none: a designed one is never a fallback. A designed mascot has no
-  arms or hands; the product's own keeps its real shape. No mascot is ever a person.
-- **Worca's own mascot** appears only in a film of Worca itself, and only when you attach its image.
+- **The mascot is your pick, once Worca has looked.** The explorer looks for the product's own mascot in the project
+  and in the images you attach; the brand step shows what it found and asks whether the film has a mascot: one of
+  those images, one designed for the product, or none. With no answer (an Away run), the film has none. A designed
+  mascot has no arms or hands; the product's own keeps its real shape. No mascot is ever a person.
+- **Worca's own mascot**, the clay crew in `docs/brand/worca-mascot-crew.svg`, is offered only in a film of Worca itself.
 - The render refuses a film whose scenes use a mascot that is still the kit placeholder.
 
 Capture and render need Chrome or Edge and ffmpeg on the host. Without them, Worca refuses the run up front.

@@ -13,7 +13,7 @@ everything the film is made of lives in `<P>/promo/`. Read the kit, never edit i
 ## Where everything lives
 
 ```
-<P>/promo-setup.json                 setup answers {form, version, values:{tone, length, pace, brand, brandReference, brandNotes, mascots, mascotSource, …}}
+<P>/promo-setup.json                 setup answers {form, version, values:{tone, length, pace, brand, brandReference, brandNotes, audio, …}}
 <P>/promo/setup.json                 the same values minus secrets (what self-skipping steps read)
 <P>/promo/product.md                 product facts in the product's own wording, audience, features + where they live in the UI
 <P>/promo/brand.md                   the brand direction: look, pace, tone, opening style, do's and don'ts, Approved elements
@@ -63,8 +63,8 @@ film-native visuals: real code, terminal sessions and diagrams drawn from the re
     graphics built from its real content (caption pills, stamps, badges, speech bubbles, simple icons, the cursor,
     terminal and code cards, diagrams of its real structure) need no approval. Anything else (a mascot or character,
     the product's own mascot included, an illustration, stock imagery, a logo animation that animates the logo artwork
-    itself, a third-party mark) appears only when brand.md's Approved elements list it. With mascots off there is no
-    mascot, whatever the request or the brand guide says.
+    itself, a third-party mark) appears only when brand.md's Approved elements list it. A mascot is listed only when the
+    person picked one in the brand step's mascot question, whatever the request or the brand guide says.
 13. **The first five seconds.** The product is on screen at 0.0 s, something visibly changes on the 1.5 s frame (start
     the first motion by 1.25 s: tools/opening.mjs samples every 0.25 s), the hook line is readable by 2 s, the payoff
     is on screen by 5 s; no fade from a blank stage.
@@ -257,12 +257,13 @@ lidT lidB lidA hap spiral squeeze brO brA brY blush sweat`. Crest: `antD antP an
 `tilt`. The channel names are abstract: a pointer channel can lift a snout, a crest channel a fin, a face channel any
 mark. `points()` is where the pointer channels take effect on the prop point.
 
-**The check.** When the setup has mascots on, `film/data.js` carries `mascots: true`, and `build-data` writes it. Then,
+**The check.** Unless the mascot step's report (`promo/mascot.md`) says `Skipped:` or `No mascot:`, `film/data.js`
+carries `mascots: true`, and `build-data` writes it. Then,
 only when a scene created a mascot, kit.js raises a `mascot-character:` violation if no character registered or if it
 is still the kit placeholder. Create mascots in `build`: one created later (from `onFrame` or a timeline call) is not
 checked. The engine raises one too, whatever `mascots` says, when it refuses the character or its code throws. `snap`
-prints it and exits 2, and the render refuses the film with a blocking finding. A film with mascots on and no mascot
-found has no mascot in any scene, so it passes the kit's check. The demo pages carry no `mascots` key, so they run no
+prints it and exits 2, and the render refuses the film with a blocking finding. A film whose report says it has no
+mascot has no mascot in any scene. The demo pages carry no `mascots` key, so they run no
 kit check.
 
 **Designing the character (the mascot step only, `source: 'designed'`).** Write `<P>/promo/film/character.js` from
@@ -299,7 +300,7 @@ node <P>/promo-kit/tools/snap.mjs --html <P>/promo/film/mascot-demo.html --from 
 # the same page copied to film/mascot-check.html with `mascots: true` in its FILM_DATA: when a scene created a mascot, no `mascot-character:` line allowed
 node <P>/promo-kit/tools/sheet.mjs --out <P>/promo/review/plates.jpg --cols 4 <P>/promo/plates/export-dialog   # plate states
 ```
-`snap` prints kit violations (unknown words, plates, states, anchors, sfx; scene overrun; failed scene files; a `mascot-character:` line when mascots are on, a scene created a mascot and the character is missing or the placeholder, or whenever the character is refused or throws) and
+`snap` prints kit violations (unknown words, plates, states, anchors, sfx; scene overrun; failed scene files; a `mascot-character:` line when the film has a mascot, a scene created one and the character is missing or the placeholder, or whenever the character is refused or throws) and
 page errors and exits 2 when there are any — fix all of them. Look at your frames (Read the JPGs). Contact sheets are
 downscaled: verify every "unreadable text" finding on a full-res frame (`--scale 1`) before acting on it. Check
 legibility at 1080p, nothing blank, nothing popping in without motion, the camera landing on what is named, mascots

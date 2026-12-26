@@ -8,12 +8,11 @@ import { gitDir } from './helpers/git-dir.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { autoAnswer } from '../src/shared/forms/answer.mjs';
 import { PROMO_VIDEO_WORKFLOW_ID } from '../src/core/graph/promo-video-workflow.mjs';
-import { normalizeSetup } from '../scripts/promo-common.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
-const SETUP_DEFAULTS = { tone: 'Playful', length: '60 s', pace: 'Lively', brand: 'Creative freedom', mascots: false, audio: 'Silent video' };
+const SETUP_DEFAULTS = { tone: 'Playful', length: '60 s', pace: 'Lively', brand: 'Creative freedom', audio: 'Silent video' };
 const HIDDEN_WHEN_SILENT = { voiceGender: 'Either', music: true };
 
 const NO_LOOKUPS = {
@@ -43,7 +42,7 @@ for (const key of ['promoSetup', 'promoVoice', 'promoWriter', 'promoBrand']) {
   Object.assign(formDefs, meta.ask?.forms || {});
 }
 
-function promoRun(tag, { auto, setup = (values) => values }) {
+function promoRun(tag, { auto }) {
   const orch = createOrchestrator({
     projectDir: gitDir(tag), workflowId: PROMO_VIDEO_WORKFLOW_ID, prompt: 'a 60 second promo video for this app',
     claude: { mock: true }, auto, mediaTools: NO_LOOKUPS,
@@ -58,7 +57,7 @@ function promoRun(tag, { auto, setup = (values) => values }) {
         const def = formDefs[q.form];
         assert.ok(def, `a form the promo agents do not declare: ${q.form}`);
         const values = autoAnswer(def, q.data);
-        orch.answer(q.id, { form: q.form, version: q.version, values: q.form === 'promo-setup' ? setup(values) : values });
+        orch.answer(q.id, { form: q.form, version: q.version, values });
       } else if (Array.isArray(q.questions) && q.questions.length) {
         orch.answer(q.id, { answers: q.questions.map((x) => ({ id: x.id, choice: (x.options || [])[0] || 'ok' })) });
       } else {
@@ -94,6 +93,7 @@ async function assertGoldenShape(orch, frames, defaults = SETUP_DEFAULTS) {
   const answers = JSON.parse(await readFile(join(dir, 'promo-setup.json'), 'utf8'));
   assert.equal(answers.form, 'promo-setup');
   for (const [k, v] of Object.entries(defaults)) assert.deepEqual(answers.values[k], v, `setup.${k}`);
+  assert.deepEqual(Object.keys(answers.values).filter((k) => /mascot/i.test(k)), [], 'the setup asks nothing about the mascot');
   for (const [k, v] of Object.entries(HIDDEN_WHEN_SILENT)) {
     assert.ok(answers.values[k] === undefined || answers.values[k] === v, `setup.${k}: ${JSON.stringify(answers.values[k])}`);
   }
@@ -106,7 +106,7 @@ async function assertGoldenShape(orch, frames, defaults = SETUP_DEFAULTS) {
     assert.equal(picked.values.voiceId, voice[0].data.voices[0].id);
   }
   for (const q of frames.filter((x) => x.kind === 'form')) {
-    assert.ok(['promo-setup', 'promo-voice', 'approve-script', 'promo-direction'].includes(q.form), q.form);
+    assert.ok(['promo-setup', 'promo-voice', 'approve-script', 'promo-direction', 'promo-mascot'].includes(q.form), q.form);
   }
   await access(join(dir, 'promo-kit', 'CONTRACT.md'));
   assertNothingSpawned();
@@ -133,16 +133,4 @@ test('wf_promo_video attended: the setup, voice and script-approval forms are ra
   const approve = frames.filter((q) => q.kind === 'form' && q.form === 'approve-script');
   assert.equal(approve.length, 1, frames.map((q) => q.form || q.kind).join(', '));
   assert.equal(approve[0].nodeId, 'n_write');
-});
-
-test('wf_promo_video attended with mascots switched on: the run ends, and the source the person never saw reads as the product\'s own', { timeout: 180000 }, async () => {
-  const { orch, frames } = promoRun('promo-golden-mascots', { auto: false, setup: (values) => ({ ...values, mascots: true }) });
-  const res = await orch.run();
-  assert.equal(res.status, 'done', res.error);
-  const { st, dir } = await assertGoldenShape(orch, frames, { ...SETUP_DEFAULTS, mascots: true });
-  assert.deepEqual(st.warnings, []);
-  const answers = JSON.parse(await readFile(join(dir, 'promo-setup.json'), 'utf8'));
-  assert.equal(answers.values.mascots, true);
-  assert.equal(answers.values.mascotSource, undefined, 'hidden while mascots were off, so the auto answer left it out');
-  assert.equal(normalizeSetup(answers.values).mascotSource, 'own');
 });
