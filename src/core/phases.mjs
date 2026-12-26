@@ -1,6 +1,7 @@
 import { resolveModelEnv, bridgedModelInfo } from './config.mjs';
 import { SUBAGENT_AUTO, SUBAGENT_INHERIT, SUBAGENT_MODELS, EFFORTS, effectiveSubagentModel } from './model-env.mjs';
 import { renderDirectionsBlock } from './directions.mjs';
+import { runAnswersPromptBlock } from './run-answers.mjs';
 import { PASS_COMMENT_RULE_ON } from './comment-rule.mjs';
 import { basename, dirname, join } from 'node:path';
 import { runScratchDir, playwrightSocketsDir } from './run-manifest.mjs';
@@ -617,8 +618,7 @@ export function runOpts(ctx, { role, prompt, systemPrompt, allowedTools }) {
   return {
     cwd: ctx.projectDir,
     systemPrompt,
-    prompt: promptHeaderFor(ctx) + prompt
-      + questionsPromptBlock(ctx) + formRepairBlock(ctx) + directionsPromptBlock(ctx),
+    prompt: promptHeaderFor(ctx) + prompt + runAnswersPromptBlock(ctx) + questionsPromptBlock(ctx) + formRepairBlock(ctx) + directionsPromptBlock(ctx),
     resumeSessionId: ctx.resumeSessionId,
     allowedTools: allowed,
     tools: builtinToolsFor(allowed),
