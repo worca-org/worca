@@ -1,7 +1,7 @@
 ---
 name: worca-run-suite-known-reds
 description: Before blaming a red test in a worca run, installing a worktree, picking tests, running a mutation sweep, changing dependencies or fixing a slow regex
-updated: 2026-12-26T13:34:57.308Z
+updated: 2026-12-26T16:09:03.792Z
 author: Denislav Prinov
 ---
 
@@ -28,10 +28,12 @@ Decomposed implementers get the SAME `$TMPDIR` (the run's `.scratch`): a sibling
 
 ## Mutation sweeps
 **A killed sweep over the worktree LEAVES THE MUTANT IN PLACE** (`finally` never runs on SIGKILL).
+- `tools/test-proof.mjs run` (2026-12-26) does the copy, the clean run and the put-back; by hand:
 - Mutate a scratch COPY: `tar -c --exclude=./node_modules --exclude=./.git --exclude=./graphify-out --exclude=./.worca-cc-test . | tar -x -C <scratch>/mut`, symlink `node_modules` (keep `.claude`: `ui-addons-pages` reads `.claude/skills/`), run `node tools/test.mjs <files>` with `cwd: <copy>`. CDP proofs take `--root`: `node <worktree>/tools/verify-chat-layout-cdp.mjs --root <copy> --report-only` (`CHAT_LAYOUT_SHOTS` to scratch).
 - Run each test file clean in the copy first (one red counts every mutant as killed), and each mutant against ONLY its covering file (`--test-name-pattern '<regex>'` runs one row).
 - Start with `run_in_background: true`, `timeout: 3600000`; log one line per mutant to a file (never pipe through `tail`), end with `exit=`; wait with a foreground node poller ([[headless-waiting-on-background]]).
 - Keep mutants as `[file, from, to]`; after any kill check each `from` occurs exactly once again, then `node --check`.
+- `tools/test.mjs` runs its suite in a SECOND process group: ending only the first leaves test processes. Read its children's groups from `ps` first.
 
 ## Dependencies
 **The repo tracks `npm-shrinkwrap.json`** (also in `package.json` `files`); the note [[run-worktree-needs-npm-ci]] saying it tracks no lockfile is stale.
