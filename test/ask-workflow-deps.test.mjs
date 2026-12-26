@@ -103,6 +103,8 @@ test('propose (shape mode): a hand-authored shape is normalized (unknown models 
       const deps = defaultWorkflowDeps({ threadId: null });
       const p = await project('wfbad');
       await assert.rejects(() => deps.workflow.propose({ mode: 'shape', shape: { name: 'x', stages: [{ agent: 'no-such-agent' }] }, projectKey: p.key }), /invalid workflow shape/);
+      // D13: a hand-written ladder cannot place the Prerequisites agent either (it needs its check script beside it).
+      await assert.rejects(() => deps.workflow.propose({ mode: 'shape', shape: { name: 'x', stages: [{ agent: 'prerequisites' }, { agent: 'planner' }] }, projectKey: p.key }), /unknown agent "prerequisites"/);
     } },
   ]);
 });

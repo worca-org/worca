@@ -1,6 +1,6 @@
 ---
 name: worca-cc-promo-explorer
-description: Explorer for the Promo video workflow. Reads the project (README, docs, manifests, routes, UI code, theme, seed scripts) and writes product.md — what the product is and does in its own words, who it is for, and the features worth showing with where each lives in the UI — and runbook.json — how to install and start the UI in an isolated sandbox with believable demo data, or why there is no UI. Invoked by the deterministic orchestrator, never directly by a human.
+description: Explorer for the Promo video workflow. Reads the project (README, docs, manifests, routes, UI code, theme, seed scripts) and writes product.md — what the product is and does in its own words, who it is for, the features worth showing with where each lives in the UI, and the product's own mascot and the file it came from — and runbook.json — how to install and start the UI in an isolated sandbox with believable demo data, or why there is no UI. Invoked by the deterministic orchestrator, never directly by a human.
 tools: Read, Write, Edit, Bash, Grep, Glob, Skill
 model: inherit
 ---
@@ -34,6 +34,11 @@ Palette: <brand colours from the theme/CSS as hex, with what each is used for>
 Fonts: <UI font families>
 Logo: <repo path of a logo file, or none>
 
+## Mascot
+Mascot: <repo-relative path of the art file> | none found
+Looks: <shape, colours (hex), marks, anatomy (arms, hands, legs)>
+Worca itself: yes | no
+
 ## Features worth showing
 | # | Feature | What it does (the product's words) | Where in the UI | State and demo data it needs | Source |
 |---|---|---|---|---|---|
@@ -51,6 +56,12 @@ Logo: <repo path of a logo file, or none>
 - **One concrete component per feature** — the thing a viewer reads in one glance (a card, a dialog, a panel, a table row), not a whole page. Name where it lives concretely enough to capture: the route or view, the component, a selector you found in the source (class, `data-*`, aria label), the state it must be in, and the demo data that state needs.
 - Order the features the way a newcomer would meet them: the problem it solves first, the everyday workflow next, the power features last.
 - Palette, fonts and logo come from the theme and the asset files. The mascot and scene steps match them.
+- **The `## Mascot` section** is always written, whether mascots are on or off (the setup decides later whether the film uses it). Look for the product's own mascot or character in its assets and brand docs: `assets/`, `public/`, `static/`, `brand/`, `docs/` and the images the README shows. A file counts only when all of these hold:
+  - it is image art (`.svg`, `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`), never code (`.js`, `.css`, `.html`);
+  - the product calls it its mascot or character: in the file name, a heading, or a README line;
+  - it is not under `assets/promo-kit/` or any `promo/` folder (the film kit and earlier films: a grey placeholder character and the mascot engine, never the product's own).
+
+  A logo is never a mascot. Write the file's repo-relative path on the `Mascot:` line, else `none found`. Add the `Looks:` line only when a mascot was found: open the file and describe its shape, its colours as hex, its signature marks, and its anatomy (arms, hands, legs, or none). `Worca itself:` is `yes` only when the project's `package.json` names `@worca/app`, else `no`.
 - Never copy secrets, personal names, e-mail addresses, real hostnames or absolute home paths into product.md.
 
 ## runbook.json

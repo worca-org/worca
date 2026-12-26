@@ -12,6 +12,8 @@ const FPS = 60;
 const MUSIC_FADE = 0.15;
 const MUSIC_MIN_SECTION = 5;
 const SFX_CONCURRENCY = 3;
+/** TTS lines spoken at once (the first new line always alone: it may add a library voice the others then use). */
+export const TTS_CONCURRENCY = 3;
 
 const TONE_VOICE = Object.freeze({
   Playful: { stability: 0.38, similarity_boost: 0.8, style: 0.4 },
@@ -142,6 +144,12 @@ function defaultRunFfmpeg(ffmpeg) {
   };
 }
 
+/**
+ * Every line spoken (cached clips reused), TTS_CONCURRENCY lines at a time. The first line that needs speaking runs
+ * alone: a shared-library voice is added on its first refusal, and every other line speaks under the id that add
+ * returns. A line the account's concurrency limit still turns away (HTTP 429 after the retries) is spoken again, one at
+ * a time, after the others. Throws an Error carrying `lineId` on the first other failure. `lines` is in script order.
+ */
 async function speakAll({ script, setup, voice, key, call, paths, log, notes }) {
   const settings = { ...(TONE_VOICE[setup.tone] || TONE_VOICE.Playful), use_speaker_boost: true, speed: PACE_SPEED[setup.pace] || 1.05 };
   let voiceId = voice.id;
@@ -154,17 +162,19 @@ async function speakAll({ script, setup, voice, key, call, paths, log, notes }) 
   let spoken = 0;
   let cached = 0;
   mkdirSync(paths.vo, { recursive: true });
+  const todo = [];
   for (let i = 0; i < script.lines.length; i += 1) {
+    const L = script.lines[i];
+    const prev = readJson(join(paths.vo, `${L.id}.json`));
+    if (prev && prev.cacheKey === JSON.stringify({ voiceId, model: TTS_MODEL, settings, text: L.text }) && present(join(paths.vo, `${L.id}.mp3`))) {
+      out[L.id] = prev;
+      cached += 1;
+    } else todo.push(i);
+  }
+  const speak = async (i) => {
     const L = script.lines[i];
     const mp3 = join(paths.vo, `${L.id}.mp3`);
     const js = join(paths.vo, `${L.id}.json`);
-    const cacheKey = JSON.stringify({ voiceId, model: TTS_MODEL, settings, text: L.text });
-    const prev = readJson(js);
-    if (prev && prev.cacheKey === cacheKey && present(mp3)) {
-      out[L.id] = prev;
-      cached += 1;
-      continue;
-    }
     const body = { text: L.text, model_id: TTS_MODEL, voice_settings: settings };
     if (script.lines[i - 1]) body.previous_text = script.lines[i - 1].text;
     if (script.lines[i + 1]) body.next_text = script.lines[i + 1].text;
@@ -200,9 +210,24 @@ async function speakAll({ script, setup, voice, key, call, paths, log, notes }) 
     writeJson(js, rec);
     out[L.id] = rec;
     spoken += 1;
-  }
+  };
+  if (todo.length) await speak(todo[0]);
+  const queue = todo.slice(1);
+  const later = [];
+  let failure = null;
+  const worker = async () => {
+    while (queue.length && !failure) {
+      const i = queue.shift();
+      try { await speak(i); } catch (e) { if (e?.status === 429) later.push(i); else failure ??= e; }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(TTS_CONCURRENCY, queue.length) }, worker));
+  if (failure) throw failure;
+  for (const i of later.sort((a, b) => a - b)) await speak(i);
+  const lines = {};
+  for (const L of script.lines) if (out[L.id]) lines[L.id] = out[L.id];
   log('info', `narration: ${spoken} line(s) spoken, ${cached} reused`);
-  return { lines: out, voiceId, spoken, cached };
+  return { lines, voiceId, spoken, cached };
 }
 
 async function makeMusic({ timeline, setup, call, paths, ffmpeg, runFfmpeg, log }) {

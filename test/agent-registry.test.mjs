@@ -11,24 +11,24 @@ import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 import { imageDataUrl, ICON_IMAGE_MAX_BYTES } from '../src/shared/graph/agent-icon.mjs';
 
-test('loadAgentRegistry returns all shipped agents (10 coding + 8 presentation + 4 workspace + 2 architecture + 8 video + 3 planning)', () => {
+test('loadAgentRegistry returns all shipped agents (10 coding + 8 presentation + 4 workspace + 2 architecture + 9 video + 3 planning + prerequisites)', () => {
   const reg = loadAgentRegistry();
   assert.deepEqual(
     Object.keys(reg).sort(),
     ['architect', 'architectSetup', 'clarify', 'deckAudit', 'deckBuilder', 'deckClarify', 'deckExport', 'deckNarrative', 'deckOutputs', 'deckReviewer', 'deckSystem',
       'decomposer', 'implementer', 'manualTestsChecklist', 'manualWebUiTesting', 'memoryDefragmenter',
-      'planReviewer', 'planner',
-      'promoCapture', 'promoExplorer', 'promoMascot', 'promoReview', 'promoScenes', 'promoSetup', 'promoVoice', 'promoWriter',
+      'planReviewer', 'planner', 'prerequisites',
+      'promoBrand', 'promoCapture', 'promoExplorer', 'promoMascot', 'promoReview', 'promoScenes', 'promoSetup', 'promoVoice', 'promoWriter',
       'refiner', 'reviewer', 'testWriter', 'workspaceReviewer', 'workspaceScanner',
       'workspaceSynthesizer', 'workspaceUsageMapper'].concat('planSizer', 'planWriter', 'planSweep').sort(),
   );
-  assert.equal(Object.keys(reg).length, 36);
+  assert.equal(Object.keys(reg).length, 38);
   const projectScoped = Object.values(reg).filter((m) => m.scope !== 'workspace-only').map((m) => m.key).sort();
   assert.deepEqual(projectScoped,
     ['architect', 'architectSetup', 'clarify', 'deckAudit', 'deckBuilder', 'deckClarify', 'deckExport', 'deckNarrative', 'deckOutputs', 'deckReviewer', 'deckSystem',
       'decomposer', 'implementer', 'manualTestsChecklist', 'manualWebUiTesting', 'memoryDefragmenter',
-      'planReviewer', 'planner',
-      'promoCapture', 'promoExplorer', 'promoMascot', 'promoReview', 'promoScenes', 'promoSetup', 'promoVoice', 'promoWriter',
+      'planReviewer', 'planner', 'prerequisites',
+      'promoBrand', 'promoCapture', 'promoExplorer', 'promoMascot', 'promoReview', 'promoScenes', 'promoSetup', 'promoVoice', 'promoWriter',
       'refiner', 'reviewer', 'testWriter'].concat('planSizer', 'planWriter', 'planSweep').sort());
 });
 
@@ -78,13 +78,13 @@ test('registry insertion order follows .order ascending', () => {
     'manualTestsChecklist', 'manualWebUiTesting', 'planReviewer', 'memoryDefragmenter',
     'deckClarify', 'deckNarrative', 'deckSystem', 'deckBuilder', 'deckAudit', 'deckReviewer', 'deckExport', 'deckOutputs',
     'architectSetup', 'architect',
-    'promoSetup', 'promoVoice', 'promoExplorer', 'promoWriter', 'promoCapture', 'promoMascot', 'promoScenes', 'promoReview',
-    'testWriter',
+    'promoSetup', 'promoVoice', 'promoExplorer', 'promoBrand', 'promoWriter', 'promoCapture', 'promoMascot', 'promoScenes', 'promoReview',
+    'prerequisites', 'testWriter',
     'planSizer', 'planWriter', 'planSweep',
   ]);
 });
 
-test('registryToSteps: 32 project steps with labels, fanOut and questions flags, equal to agentSteps()', async () => {
+test('registryToSteps: 34 project steps with labels, fanOut and questions flags, equal to agentSteps()', async () => {
   const steps = registryToSteps(loadAgentRegistry());
   await checkRows([
     { name: 'registryToSteps keeps the short labels of the original 4', run: () => {
@@ -98,7 +98,7 @@ test('registryToSteps: 32 project steps with labels, fanOut and questions flags,
       assert.deepEqual(steps, agentSteps());
     } },
     { name: 'registryToSteps appends the new agents with their display names', run: () => {
-      assert.equal(steps.length, 32);
+      assert.equal(steps.length, 34);
       assert.deepEqual(steps[0], { key: 'clarify', label: 'Clarify', fanOut: true, asksQuestions: true, questionsLocked: true, questionsDefault: true });
       assert.deepEqual(steps[3], { key: 'decomposer', label: 'Decompose', fanOut: true, asksQuestions: true, questionsLocked: false, questionsDefault: false });
       assert.deepEqual(steps[6], { key: 'manualTestsChecklist', label: 'Manual Tests Checklist', fanOut: false, asksQuestions: true, questionsLocked: false, questionsDefault: false });
@@ -108,14 +108,15 @@ test('registryToSteps: 32 project steps with labels, fanOut and questions flags,
       assert.deepEqual(steps.slice(10).map((s) => s.key),
         ['deckClarify', 'deckNarrative', 'deckSystem', 'deckBuilder', 'deckAudit', 'deckReviewer', 'deckExport', 'deckOutputs',
           'architectSetup', 'architect',
-          'promoSetup', 'promoVoice', 'promoExplorer', 'promoWriter', 'promoCapture', 'promoMascot', 'promoScenes', 'promoReview',
-          'testWriter',
+          'promoSetup', 'promoVoice', 'promoExplorer', 'promoBrand', 'promoWriter', 'promoCapture', 'promoMascot', 'promoScenes', 'promoReview',
+          'prerequisites', 'testWriter',
           'planSizer', 'planWriter', 'planSweep']);
       assert.deepEqual(steps[18], { key: 'architectSetup', label: 'C4: setup', fanOut: false, asksQuestions: true, questionsLocked: true, questionsDefault: true });
       assert.deepEqual(steps[19], { key: 'architect', label: 'C4: architect', fanOut: true, asksQuestions: false, questionsLocked: false, questionsDefault: false });
       assert.deepEqual(steps[20], { key: 'promoSetup', label: 'Promo: setup', fanOut: false, asksQuestions: true, questionsLocked: true, questionsDefault: true });
-      assert.deepEqual(steps[23], { key: 'promoWriter', label: 'Promo: script', fanOut: false, asksQuestions: true, questionsLocked: false, questionsDefault: true });
-      assert.deepEqual(steps[26], { key: 'promoScenes', label: 'Promo: scenes', fanOut: true, asksQuestions: false, questionsLocked: false, questionsDefault: false });
+      assert.deepEqual(steps[23], { key: 'promoBrand', label: 'Promo: brand', fanOut: false, asksQuestions: true, questionsLocked: false, questionsDefault: true });
+      assert.deepEqual(steps[24], { key: 'promoWriter', label: 'Promo: script', fanOut: false, asksQuestions: true, questionsLocked: false, questionsDefault: true });
+      assert.deepEqual(steps[27], { key: 'promoScenes', label: 'Promo: scenes', fanOut: true, asksQuestions: false, questionsLocked: false, questionsDefault: false });
       assert.deepEqual(steps.slice(-3), [
         { key: 'planSizer', label: 'Split', fanOut: true, asksQuestions: true, questionsLocked: false, questionsDefault: true },
         { key: 'planWriter', label: 'Plan', fanOut: true, asksQuestions: false, questionsLocked: false, questionsDefault: false },

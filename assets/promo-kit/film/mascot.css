@@ -1,4 +1,4 @@
-/* mascot.css — the mascot crew (film/mascot.js). Every rule is prefixed .mascot. No animations/transitions. */
+/* mascot.css — the film's mascot (engine mascot.js + film/character.js). Every rule is prefixed .mascot. No animations/transitions. */
 .mascot { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
 .mascot .m-inner { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
 .mascot .m-svg { position: absolute; display: block; overflow: visible; }

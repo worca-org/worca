@@ -1407,3 +1407,50 @@ test('the engine gate refuses a Claude step with no model (roleUnset) in the job
   o._roleUnset = null;
   assert.doesNotThrow(() => o._engineGate());
 });
+
+// ── the agent lockdown (agent-lockdown.mjs): a locked-down step runs on Claude Code only ──────────────────────────
+const LOCK_MSG = (key, why) => `node "${key}" runs locked down (${why}: only Read, Write and Glob, with no shell, no web, no MCP server and no secret files), which only Claude Code can hold. Run this workflow on Claude Code, or remove that step from a copy of the workflow.`;
+const WHY = { prerequisites: "it names the run's secrets", promoBrand: 'it reads a brand guide fetched from outside' };
+const ROLE_ON_CODEX = { security: { engine: 'codex', model: 'gpt-5.5', source: 'node' } };
+
+test('a locked-down step runs on Claude Code only; --allow-unguarded-engine never lifts it; a script with its key is not it', () => {
+  for (const key of ['prerequisites', 'promoBrand']) {
+    for (const engine of ['codex', 'copilot', 'cursor', 'gemini', 'goose', 'opencode', 'qwen']) {
+      for (const allowUnguardedEngine of [false, true]) {
+        const o = withNodes(orch({ engine, allowUnguardedEngine }), { n1: { kind: 'agent', key, tools: ['Read', 'Write', 'Glob'] } });
+        assert.equal(o._engineRefusal({ rules: {}, guardrailsId: 'permissive', nodes: [], allNodes: Object.values(o.resolved.nodeCtx), name: engine, allowed: allowUnguardedEngine }),
+          LOCK_MSG(key, WHY[key]), `${key} on ${engine}`);
+        assert.throws(() => o._engineGate(), (e) => e.message === `engine ${engine}: ${LOCK_MSG(key, WHY[key])}`, `${key} on ${engine}: the thrown text`);
+      }
+    }
+    // A resume's gate nodes carry no kind (agents only): still refused.
+    assert.throws(() => withNodes(orch({ engine: 'qwen' }), { n1: { key } })._engineGate(), /runs locked down/);
+    assert.doesNotThrow(() => withNodes(orch({}), { n1: { kind: 'agent', key } })._engineGate(), `${key} on claude`);
+  }
+  assert.doesNotThrow(() => withNodes(orch({ engine: 'qwen' }), { s1: { kind: 'script', key: 'prerequisites' } })._engineGate(), 'a script node is not the agent');
+});
+
+test('a Claude promoBrand step whose role review runs on Codex is refused at start and on resume', async () => {
+  const nodes = { n1: { kind: 'agent', key: 'promoBrand', roles: ROLE_ON_CODEX } };
+  const o = withNodes(orch({}), nodes);
+  assert.equal(o._stepEngine(nodes.n1, 'security'), 'codex', 'precondition: the role runs on codex');
+  assert.throws(() => o._engineGate(), /^Error: engine codex.*: node "promoBrand" runs locked down/);
+  const r = withNodes(orch({}), {});
+  r._engineGateNodes = async () => [{ key: 'promoBrand', roles: ROLE_ON_CODEX }];
+  r._engineSetRules = async () => ({ id: 'permissive', rules: {}, projectRules: null });
+  await assert.rejects(() => r._engineResumeGate({ guardrailsId: 'permissive' }), /engine codex.*: node "promoBrand" runs locked down/);
+});
+
+test('the early 409 of a locked-down step is not overridable, also when the project rules cannot be read', async () => {
+  for (const failRules of [false, true]) {
+    const o = orch({ engine: 'codex' });
+    o._gateNodes = [{ kind: 'agent', key: 'prerequisites' }];
+    if (failRules) o._engineSetRules = async () => { throw new Error('rules unreadable'); };
+    const r = await o._engineEarlyRefusal('permissive', async () => ({ engines: ['codex'], steps: { codex: ['Prerequisites'] }, signInBlocked: null }));
+    assert.deepEqual(r, { error: `engine codex (Prerequisites): ${LOCK_MSG('prerequisites', WHY.prerequisites)}`, overridable: false, engines: ['codex'] }, `rules fail: ${failRules}`);
+  }
+  const ok = orch({ engine: 'codex' });
+  ok._gateNodes = [{ kind: 'script', key: 'prerequisites' }];
+  ok._engineSetRules = async () => { throw new Error('rules unreadable'); };
+  assert.equal(await ok._engineEarlyRefusal('permissive', async () => ({ engines: ['codex'], steps: {}, signInBlocked: null })), null, 'a same-key script passes');
+});

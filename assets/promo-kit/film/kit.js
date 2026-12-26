@@ -16,6 +16,8 @@
   const SVGNS = 'http://www.w3.org/2000/svg';
   const violation = (msg) => { if (!F.violations.includes(msg)) { F.violations.push(msg); console.warn('[film] ' + msg); } };
   F.violation = violation;
+  /** Prefix of the one violation the render refuses to export over (scripts/promo-render.mjs reads the same literal). */
+  F.MASCOT_CHARACTER = 'mascot-character: ';
 
   /* ---------- DOM helpers ---------- */
   function el(tag, opts = {}) {
@@ -323,6 +325,14 @@
     // keep the master exactly the film's length
     F.master.set({}, {}, F.DUR);
     for (const d of defs) if (!D.layout.scenes.find((s) => s.id === d.id)) violation('scene file for unknown id ' + d.id);
+    // Mascots are on (FILM_DATA.mascots, from the setup) and a scene created a mascot: the film needs its own character,
+    // not the kit placeholder. With none created (the product has no mascot) nothing is checked. Scenes create their
+    // mascots in build(), which has run by now. A page whose data has no `mascots` key (the demo) is not checked.
+    if (D.mascots === true && window.Mascot && window.Mascot.all && window.Mascot.all.length > 0) {
+      const ch = window.Mascot && window.Mascot.character ? window.Mascot.character() : null;
+      if (!ch) violation(F.MASCOT_CHARACTER + 'mascots are on but film/character.js registered no character');
+      else if (ch.placeholder === true) violation(F.MASCOT_CHARACTER + 'mascots are on but film/character.js is still the kit placeholder');
+    }
     F.cues.sort((a, b) => a.t - b.t);
     // Prime: render the whole film once forward and back, so every tween records its start values in timeline
     // order now — a worker that first seeks to t=100 then renders exactly what continuous playback would.

@@ -360,3 +360,75 @@ console.log(JSON.stringify({ type: 'result', result: codes.join(','), total_cost
   assert.equal(guardDecisionsCover(events, res.readGuardDecisions), true);
   assert.equal(guardDecisionsCover(events, res.readGuardDecisions.slice(0, 1)), false);
 });
+
+// Folder-roots mode (agent lockdown, agent-lockdown.mjs): a locked step may Read and Glob only inside its roots.
+const ROOTS_NO = /^file-read guard: reads may go only inside /;
+const glob = (pattern, path_, extra = {}) => ({ tool_name: 'Glob', tool_input: { pattern, ...(path_ === undefined ? {} : { path: path_ }) }, ...extra });
+
+test('read roots: a Read or Glob inside is allowed; outside, a .. step, an absolute or .. pattern and other tools are refused', async () => {
+  const { evaluateReadRoots } = await import('../src/core/file-read-guard.mjs');
+  const o = { platform: 'linux', real: same };
+  const R = '/h/.worca-cc/store/p/pipelines/run-1';
+  assert.equal(evaluateReadRoots(read(`${R}/product.md`), [R], o), null);
+  assert.equal(evaluateReadRoots(read(`${R}/promo/brand/guide.pdf`), [R], o), null);
+  assert.equal(evaluateReadRoots(glob('**/*.md', R), [R], o), null, 'the root itself as a Glob path');
+  assert.equal(evaluateReadRoots(glob('*.json', `${R}/promo`), [R], o), null);
+  assert.equal(evaluateReadRoots(glob('*.md', undefined, { cwd: R }), [R], o), null, 'no path: the cwd decides');
+  for (const p of [`${R}-other/x.md`, '/etc/passwd', `${R}/../run-2/x.md`, 'product.md', '', null]) assert.match(evaluateReadRoots(read(p), [R], o), ROOTS_NO, String(p));
+  assert.match(evaluateReadRoots(glob('*.md', undefined, { cwd: '/work/checkout' }), [R], o), ROOTS_NO, 'a cwd outside the roots');
+  assert.match(evaluateReadRoots(glob('*.md'), [R], o), ROOTS_NO, 'neither a path nor a cwd');
+  for (const pattern of ['/etc/*', '../**/*.env', 'promo/../../x', 'a\\..\\b', 'C:/x/*']) assert.match(evaluateReadRoots(glob(pattern, R), [R], o), ROOTS_NO, pattern);
+  // A brace or bracket group can spell a `..` step without one whole `..` segment.
+  for (const pattern of ['{..,x}/*', '{../..,x}/*', '.{.,}/*', '[.][.]/*', '{a,{.,}}/*', 'x..y/*', '{a,/etc}/*']) assert.match(evaluateReadRoots(glob(pattern, R), [R], o), ROOTS_NO, pattern);
+  // An escaped dot spells a `..` step too, and on Windows a backslash is a separator: any backslash is refused.
+  for (const pattern of ['\\.\\./**', '\\.\\./\\.\\./**/*.pdf', '.\\./*', 'promo\\*.md']) assert.match(evaluateReadRoots(glob(pattern, R), [R], o), ROOTS_NO, pattern);
+  for (const pattern of ['*.{md,json}', 'promo/**/[a-z]*.md']) assert.equal(evaluateReadRoots(glob(pattern, R), [R], o), null, `${pattern}: a group with no dot or slash`);
+  for (const t of ['Grep', 'Bash', 'Write', '']) assert.match(evaluateReadRoots({ tool_name: t, tool_input: { file_path: `${R}/a.md`, path: R } }, [R], o), ROOTS_NO, t);
+  for (const bad of [null, 'x', {}, { tool_name: 'Read' }]) assert.match(evaluateReadRoots(bad, [R], o), ROOTS_NO);
+  for (const roots of [[], null, ['relative']]) assert.match(evaluateReadRoots(read(`${R}/a.md`), roots, o), /^file-read guard: /);
+  const gone = { platform: 'linux', real: () => { throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); } };
+  assert.match(evaluateReadRoots(read(`${R}/missing.md`), [R], gone), ROOTS_NO, 'a path it cannot resolve');
+  assert.equal(evaluateReadRoots(read('/etc/hosts'), [R], o), `file-read guard: reads may go only inside ${R}.`);
+});
+
+test('read roots: a link pointing out is refused; the real spelling of a root (macOS /private/var) passes', POSIX, async () => {
+  const { evaluateReadRoots } = await import('../src/core/file-read-guard.mjs');
+  const dir = tmp();
+  const root = join(dir, 'root'); const out = join(dir, 'out');
+  mkdirSync(root); mkdirSync(out);
+  writeFileSync(join(root, 'a.md'), 'a'); writeFileSync(join(out, 'secret.env'), 's');
+  symlinkSync(join(out, 'secret.env'), join(root, 'guide.md'));
+  symlinkSync(out, join(root, 'more'));
+  assert.equal(evaluateReadRoots(read(join(root, 'a.md')), [root]), null);
+  assert.match(evaluateReadRoots(read(join(root, 'guide.md')), [root]), ROOTS_NO);
+  assert.match(evaluateReadRoots(glob('*', join(root, 'more')), [root]), ROOTS_NO);
+  const real = (p) => p.replace(/^\/var\//, '/private/var/');
+  assert.equal(evaluateReadRoots(read('/var/f/run/a.md'), ['/private/var/f/run'], { platform: 'darwin', real }), null);
+  assert.equal(evaluateReadRoots(read('/private/var/f/run/a.md'), ['/var/f/run'], { platform: 'darwin', real }), null);
+});
+
+test('read roots: the hook entry (Read|Glob, --roots, $ quoted, || exit 2) and the CLI', async () => {
+  const { readRootsHookEntry } = await import('../src/core/file-read-guard.mjs');
+  const dir = tmp();
+  const root = join(dir, 'a$HOME`id`');
+  mkdirSync(root); writeFileSync(join(root, 'x.md'), 'x');
+  const e = readRootsHookEntry([root]);
+  assert.equal(e.matcher, 'Read|Glob');
+  const { command } = e.hooks[0];
+  assert.match(command, /file-read-guard-cli\.mjs" "--roots" "/);
+  assert.match(command, / \|\| exit 2$/);
+  assert.ok(command.includes('a\\$HOME\\`id\\`'), command);
+  for (const bad of [[], null, 'x', ['relative'], [root, 'rel'], ['/a/../b']]) assert.throws(() => readRootsHookEntry(bad), /readRootsHookEntry/, JSON.stringify(bad));
+  assert.equal(runHook('--roots', read(join(root, 'x.md')), { args: [root] }).status, 0);
+  const no = runHook('--roots', read(join(dir, 'other.md')), { args: [root] });
+  assert.equal(no.status, 2); assert.match(no.stderr, ROOTS_NO);
+  assert.equal(runHook('--roots', read(join(root, 'x.md'))).status, 2, 'no roots, nothing is allowed');
+  for (const bad of ['not json', '', 'null']) assert.equal(runHook('--roots', bad, { args: [root] }).status, 2, bad);
+  if (SHELL) {
+    const sh = (p) => spawnSync(SHELL[0], [SHELL[1], command], { input: JSON.stringify(p), encoding: 'utf8', timeout: 30_000 });
+    assert.equal(sh(read(join(root, 'x.md'))).status, 0);
+    assert.equal(sh(read(join(dir, 'other.md'))).status, 2);
+    const node = JSON.stringify(process.execPath.replaceAll('\\', '/'));
+    assert.equal(spawnSync(SHELL[0], [SHELL[1], command.replace(node, '"/nonexistent/worca-node"')], { input: JSON.stringify(read(join(root, 'x.md'))), encoding: 'utf8' }).status, 2);
+  }
+});

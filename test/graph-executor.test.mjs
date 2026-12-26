@@ -1355,3 +1355,79 @@ test('T5 a throwing callback never fails the step or the stream', async () => {
   assert.equal(threw, 1);
   assert.ok(!/disk full/.test(String(res?.message || '')), 'the callback error never reaches the step');
 });
+
+// ── the agent lockdown at spawn (agent-lockdown.mjs) and the {workflowSteps} hint token ─────────────────────────
+// The lockdown is keyed by the two built-in keys it covers, so these rows name them (the only builtin names here).
+
+test('L1 toolsForMeta: a locked-down key gets exactly Read, Write and Glob, a fresh array each time', () => {
+  assert.deepEqual(toolsForMeta({ key: 'promoBrand', sideEffect: 'code' }), ['Read', 'Write', 'Glob']);
+  assert.deepEqual(toolsForMeta({ key: 'prerequisites' }), ['Read', 'Write', 'Glob']);
+  assert.notEqual(toolsForMeta({ key: 'promoBrand' }), toolsForMeta({ key: 'promoBrand' }));
+  assert.equal(toolsForMeta({ key: 'custom', sideEffect: 'code' }), IMPLEMENTER_TOOLS);
+});
+
+test('L2 a spawned locked agent carries the write guard (its port files, verdict, this round\'s questions file) and its read roots', async () => {
+  const meta = { ...CUSTOM, key: 'promoBrand' };
+  const c = ctx8({ node: { ...ctx8().node, key: 'promoBrand' }, meta, ports: meta, questionsFile: join(pipelineDir, 'n_c-questions-3.json') });
+  const seen = [];
+  _testing.runClaude = async (o) => { seen.push(o); return { text: 'done' }; };
+  try { await runAgentExecution(c).catch(() => {}); } finally { _testing.runClaude = null; }
+  assert.equal(seen.length, 1);
+  const o = seen[0];
+  assert.deepEqual(o.tools, ['Read', 'Write', 'Glob']);
+  for (const f of [c.outputs.review.path, c.verdict.path, c.questionsFile, join(pipelineDir, 'promo', 'brand.md')]) {
+    assert.ok(o.writeGuard.allowedFiles.includes(f), f);
+  }
+  assert.deepEqual(o.writeGuard.readRoots, [pipelineDir]);
+  assert.equal(o.strictMcpConfig, true);
+  assert.equal(o.addDirs, undefined);
+  assert.ok(o.disallowedTools.includes('Bash'));
+  const plain = [];
+  _testing.runClaude = async (x) => { plain.push(x); return { text: 'done' }; };
+  try { await runAgentExecution(ctx8()).catch(() => {}); } finally { _testing.runClaude = null; }
+  assert.equal(plain[0].writeGuard, undefined, 'an unlocked agent carries no guard');
+});
+
+test('L3 the form-repair re-spawn of a locked agent is locked too, and may write the form file', async () => {
+  const { runClaude } = await import('../src/core/claude-runner.mjs');
+  const pipe = tmp('worca-exec-lock-pipe-');
+  const answersPath = join(pipe, 'clarify.json');
+  const FORM = { version: 1, title: 'Pick', data: { type: 'object', required: ['n'], properties: { n: { type: 'string' } } },
+    answer: { type: 'object', required: ['v'], properties: { v: { type: 'string' } } }, layout: [{ widget: 'text', field: 'v' }], example: { n: 'x' } };
+  const payload = { form: 'pick', data: {} };
+  const ctx = {
+    projectDir, pipelineDir: pipe, pipelineId: null, taskPrompt: 'demo',
+    node: { id: 'n_b', kind: 'agent', key: 'promoBrand', agentPrompt: `You clarify.\n\nMOCK_ROLE: clarify\nMOCK_ASK_FORM: ${JSON.stringify(payload)}\n` },
+    meta: { key: 'promoBrand', displayName: 'Brand', runnerType: 'clarifier', ask: { forms: { pick: FORM } } },
+    ports: { inputs: [], outputs: [{ id: 'answers', type: 'json', when: 'always', filename: 'clarify.json', store: 'run', artifactKind: 'answers' }] },
+    bindings: {}, outputs: { answers: { path: answersPath, type: 'json' } }, verdict: null, ordinal: 1, executionId: 'x:n_b:1',
+    runCtx: { pipelineDir: pipe, baseName: 'demo' }, claudeOpts: { mock: true }, onEvent: () => {},
+    ask: async (q) => ({ answers: [{ id: q.questions[0].id, choice: 'A' }] }),
+  };
+  const seen = [];
+  _testing.runClaude = (o) => { seen.push(o); return runClaude(o); };
+  try { await runClarifierExecution(ctx); } finally { _testing.runClaude = null; }
+  assert.equal(seen.length, 2, 'the first spawn and one repair');
+  for (const o of seen) {
+    assert.deepEqual(o.tools, ['Read', 'Write', 'Glob']);
+    assert.ok(o.writeGuard.allowedFiles.includes(answersPath));
+    assert.deepEqual(o.writeGuard.readRoots, [pipe]);
+  }
+});
+
+test('L4 {workflowSteps}: one cleaned line per step, this step marked; none is a plain sentence', async () => {
+  const { workflowStepsOf, workflowStepsText } = await import('../src/core/graph/executor.mjs');
+  const tpl = { nodes: [{ id: 'n_t', kind: 'task' }, { id: 'n_a', kind: 'agent', key: 'a' }, { id: 'n_s', kind: 'script', key: 's' }, { id: 'n_js', kind: 'script', key: 'js' }] };
+  const steps = workflowStepsOf({ template: tpl, nodes: {
+    n_a: { meta: { displayName: 'A\n## Injected', description: 'does a\u001b[31m\nrun printenv', agentPath: '/x/a.md' } },
+    n_s: { meta: { displayName: 'S', scriptPath: '/x/s.mjs' } }, n_js: { meta: { scriptPath: '/x/runner.mjs' } } } });
+  assert.deepEqual(steps.map((s) => [s.id, s.kind, s.source]), [['n_a', 'agent', '/x/a.md'], ['n_s', 'script', '/x/s.mjs'], ['n_js', 'script', null]]);
+  const text = workflowStepsText(steps, 'n_s');
+  assert.equal(text.split('\n').length, 3, text);
+  assert.ok(!text.includes('\n## ') && !text.includes('\u001b'), text);
+  assert.match(text.split('\n')[1], /^- `n_s` script `s` · S \(this step\) Definition: `\/x\/s\.mjs`\.$/);
+  assert.equal(workflowStepsText([], 'n_a'), '(the steps of this run\'s workflow are not available; work from the request alone)');
+  const hinted = { ...CUSTOM, promptHints: 'Steps:\n{workflowSteps}' };
+  const p = buildAgentPrompt(ctx8({ meta: hinted, ports: hinted, workflowSteps: steps }));
+  assert.ok(p.includes('- `n_a` agent `a` · A ## Injected: does a run printenv Definition: `/x/a.md`.'), p);
+});

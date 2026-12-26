@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 
-import promoRender, { youtubeChapters, youtubeMarkdown, firstParagraph } from '../scripts/promo-render.mjs';
+import promoRender, { youtubeChapters, youtubeMarkdown, firstParagraph, MASCOT_CHARACTER_PREFIX } from '../scripts/promo-render.mjs';
 import { loadScriptRegistry, DEFAULT_SCRIPTS_DIR } from '../src/core/script-registry.mjs';
 import { runPluginScriptCases } from '../src/core/plugin-script-cases.mjs';
 import { apiFor } from './helpers/promo-fixtures.mjs';
@@ -33,7 +33,9 @@ function fixture(timeline = SILENT, { film = true } = {}) {
   const p = tmp('worca-promo-render-');
   const promo = join(p, 'promo');
   mkdirSync(join(promo, 'film'), { recursive: true });
-  if (film) writeFileSync(join(promo, 'film', 'index.html'), '<!doctype html><title>film</title>');
+  if (film) writeFileSync(join(promo, 'film', 'index.html'), '<!doctype html><title>film</title><script src="character.js"></script>');
+  if (film) writeFileSync(join(promo, 'film', 'character.js'), '// character');
+  if (film) writeFileSync(join(promo, 'film', 'kit.js'), "F.MASCOT_CHARACTER = 'mascot-character: ';");
   writeFileSync(join(promo, 'script.json'), JSON.stringify({ version: 1, title: 'Meet Acme', lines: [], scenes: [] }));
   writeFileSync(join(promo, 'product.md'), PRODUCT);
   writeFileSync(join(promo, 'timeline.json'), JSON.stringify(timeline));
@@ -306,7 +308,128 @@ test('the shipped cases pass through the real bench (silent paths only, a scratc
   const r = await runPluginScriptCases(root, { home });
   assert.deepEqual(r.problems, []);
   const mine = r.scripts.filter((s) => s.key.startsWith('promo'));
-  assert.deepEqual(mine.map((s) => s.key).sort(), ['promoNarrate', 'promoRender', 'promoVoices']);
+  assert.deepEqual(mine.map((s) => s.key).sort(), ['promoBrandFetch', 'promoNarrate', 'promoRender', 'promoVoices']);
   for (const s of mine) for (const c of s.cases) assert.ok(c.pass && c.checked, `${s.key}/${c.caseId}: ${c.diffs.join('; ')}`);
   t.diagnostic(mine.map((s) => `${s.key}: ${s.cases.map((c) => c.caseId).join(', ')}`).join(' · '));
+});
+
+// ── the film's mascot must be the film's own character (kit violation `mascot-character:`) ──
+const KIT_PREFIX = `${MASCOT_CHARACTER_PREFIX}`;
+const BLOCK = `${KIT_PREFIX}mascots are on but film/character.js is still the kit placeholder`;
+const notExported = (names) => assert.ok(!names().includes('exportFilm'), 'nothing is exported');
+const criticalAtCharacter = (r) => {
+  const c = r.verdict.issues.filter((i) => i.severity === 'critical');
+  assert.equal(c.length, 1);
+  assert.equal(c[0].location, 'promo/film/character.js');
+  assert.match(c[0].detail, /kit placeholder/);
+  assert.match(c[0].detail, /The mascot step writes promo\/film\/character\.js\. If promo\/mascot\.md says "No mascot", remove every mascot from the scenes instead\.$/);
+  assert.doesNotMatch(c[0].detail, /\u2014/, 'no em dash');
+};
+
+test('the prefix is the kit.js literal', () => {
+  const kit = readFileSync(new URL('../assets/promo-kit/film/kit.js', import.meta.url), 'utf8');
+  assert.equal(/F\.MASCOT_CHARACTER = '([^']*)'/.exec(kit)?.[1], MASCOT_CHARACTER_PREFIX);
+});
+
+test('narrated film with the kit placeholder: blocked before the mix, the other violation stays a minor note', async () => {
+  const fx = fixture(NARRATED);
+  const { tools, names } = stubTools({ dumpCues: async () => ({ cues: [], violations: [BLOCK, 'unknown sfx boop'] }) });
+  const r = await promoRender(apiFor(fx.p, fx), { tools, cpus: 4 });
+  criticalAtCharacter(r);
+  assert.ok(!names().includes('thinCues') && !names().includes('mixAudio'));
+  notExported(names);
+  const minors = r.verdict.issues.filter((i) => i.severity === 'minor');
+  assert.equal(minors.length, 1);
+  assert.match(minors[0].detail, /unknown sfx boop/);
+  assert.doesNotMatch(minors[0].detail, /mascot-character/);
+  assert.equal(existsSync(join(fx.p, 'video', 'promo-1080p60.mp4')), false);
+});
+
+test('silent film, mascots on: the film is loaded once before the export, and a missing character blocks', async () => {
+  const fx = fixture(SILENT);
+  const seen = [];
+  const { tools, names } = stubTools({
+    buildData: () => ({ mascots: true }),
+    dumpCues: async () => { seen.push('dumpCues'); return { cues: [], violations: [`${KIT_PREFIX}mascots are on but film/character.js registered no character`] }; },
+  });
+  const r = await promoRender(apiFor(fx.p, fx), { tools });
+  const c = r.verdict.issues.filter((i) => i.severity === 'critical');
+  assert.equal(c.length, 1);
+  assert.match(c[0].detail, /registered no character/);
+  assert.equal(c[0].location, 'promo/film/character.js');
+  assert.deepEqual(seen, ['dumpCues']);
+  notExported(names);
+});
+
+test('silent film, mascots on, a clean film: buildData, then dumpCues, then the export', async () => {
+  const fx = fixture(SILENT);
+  const order = [];
+  let dump;
+  const base = stubTools();
+  const tools = {
+    ...base.tools,
+    buildData: () => { order.push('buildData'); return { mascots: true }; },
+    dumpCues: async (a) => { order.push('dumpCues'); dump = a; return { cues: [], violations: ['unknown sfx boop'] }; },
+    exportFilm: async (a) => { order.push('exportFilm'); return base.tools.exportFilm(a); },
+  };
+  const r = await promoRender(apiFor(fx.p, fx), { tools });
+  assert.deepEqual(order, ['buildData', 'dumpCues', 'exportFilm']);
+  assert.deepEqual(r.verdict.issues.map((i) => i.severity), ['minor']);
+  assert.equal(dump.html, join(fx.p, 'promo', 'film', 'index.html'));
+  assert.equal(dump.chrome, '/fake/chrome');
+});
+
+test('narrated film, mascots on, no mascot created (none found): no violation, so no block, and the film is exported', async () => {
+  const fx = fixture(NARRATED);
+  const { tools, names } = stubTools({ buildData: () => ({ mascots: true }), dumpCues: async () => ({ cues: [], violations: [] }) });
+  const r = await promoRender(apiFor(fx.p, fx), { tools, cpus: 4 });
+  assert.deepEqual(r.verdict.issues.filter((i) => i.severity === 'critical'), []);
+  assert.ok(names().includes('exportFilm'));
+});
+
+test('silent film, mascots on, the check throws: a major "could not be checked", no export', async () => {
+  const fx = fixture(SILENT);
+  const { tools, names } = stubTools({ buildData: () => ({ mascots: true }), dumpCues: async () => { throw new Error('chrome died'); } });
+  const r = await promoRender(apiFor(fx.p, fx), { tools });
+  assert.equal(r.verdict.issues.length, 1);
+  assert.equal(r.verdict.issues[0].severity, 'major');
+  assert.match(r.verdict.issues[0].title, /could not be checked/);
+  assert.match(r.verdict.issues[0].detail, /chrome died/);
+  notExported(names);
+});
+
+test('mascots on, a film folder from before the split: blocked before any page load, narrated or not', async () => {
+  const old = { 'character.js': 'missing', 'index.html': '<title>film</title>', 'kit.js': 'var F = {};' };
+  for (const [file, content] of Object.entries(old)) for (const timeline of [SILENT, NARRATED]) {
+    const fx = fixture(timeline);
+    const f = join(fx.p, 'promo', 'film', file);
+    if (content === 'missing') rmSync(f); else writeFileSync(f, content);
+    const { tools, names } = stubTools({ buildData: () => ({ mascots: true }), dumpCues: async () => { throw new Error('must not be called'); } });
+    const r = await promoRender(apiFor(fx.p, fx), { tools });
+    const c = r.verdict.issues.filter((i) => i.severity === 'critical');
+    assert.equal(c.length, 1, `${file} ${timeline.narrated}`);
+    assert.match(c[0].title, /before the mascot split/);
+    assert.equal(c[0].location, 'promo/film/');
+    notExported(names);
+  }
+});
+
+test('mascots off, an old film folder: nothing changes', async () => {
+  const fx = fixture(SILENT);
+  rmSync(join(fx.p, 'promo', 'film', 'character.js'));
+  const { tools, names } = stubTools({ buildData: () => ({ mascots: false }) });
+  const r = await promoRender(apiFor(fx.p, fx), { tools });
+  assert.deepEqual(r.verdict.issues, []);
+  assert.ok(names().includes('exportFilm'));
+});
+
+test('silent film, mascots off or unknown: no dumpCues, nothing changes', async () => {
+  for (const built of [{ mascots: false }, {}]) {
+    const fx = fixture(SILENT);
+    const { tools, names } = stubTools({ buildData: () => built, dumpCues: async () => { throw new Error('must not be called'); } });
+    const r = await promoRender(apiFor(fx.p, fx), { tools });
+    assert.deepEqual(r.verdict.issues, []);
+    assert.ok(!names().includes('dumpCues'));
+    assert.ok(names().includes('exportFilm'));
+  }
 });

@@ -5,23 +5,27 @@ workflow editor, and the built-in Presentation, Architecture (C4), Promo video, 
 
 ## Agents
 
-### 35 built-in agents
+### 38 built-in agents
 
 Every agent is data: a markdown prompt plus a metadata sidecar that declares its typed input and output ports. A
 new agent drops in without any engine change, and your own agents and plugin agents load the same way.
 
 The built-in agents, by group:
 
-- **Coding**: Clarify, Plan, Refine Plan, Plan Review, Decompose, Implementation, Review Implementation, Manual
-  Tests Checklist, and Manual web UI testing. Decompose splits a plan into tasks, starting from the tasks the plan
-  lists, one implementer each. Manual web UI testing runs the checklist in a browser through Playwright.
+- **Coding**: Clarify, Plan, Refine Plan, Plan Review, Decompose, Test writer, Implementation, Review Implementation,
+  Manual Tests Checklist, and Manual web UI testing. Decompose splits a plan into tasks, starting from the tasks the
+  plan lists, one implementer each. Test writer writes the failing tests from the approved plan before Implementation
+  writes any code. Manual web UI testing runs the checklist in a browser through Playwright.
+- **Any workflow**: Prerequisites, put first, lists what the run needs (API keys and their permissions, programs,
+  services, files), and the Prerequisites check script tests it before any other step runs. See
+  [Prerequisites](prerequisites.md).
 - **Workspaces**: Workspace Review gives one review per changed project, and per project that consumes what a changed one provides, and one verdict across projects. The
   workspace scan adds Workspace Survey, Workspace Usage and Workspace Synthesis, which only the scan can place.
 - **Presentations**: Deck Clarify, Narrative Spine, Visual System, Deck Builder, Deck Audit, Deck Review, Deck
   Outputs and Deck Export.
 - **Architecture**: C4: setup (the form for which file and which bands) and C4: architect (reads the code and
   writes the LikeC4 model).
-- **Video**: Promo: setup, explore, script, voice, capture, mascot, scenes and review.
+- **Video**: Promo: setup, explore, brand, script, voice, capture, mascot, scenes and review.
 - **Planning**: Split, Plan and Sweep. Split sizes a task into plans and writes a brief per plan; Plan writes one
   plan per brief, side by side; Sweep reads them together and writes the plan index.
 - **Memory defragment**: restructures one memory scope.
@@ -101,7 +105,9 @@ text.
 ### Shipped scripts
 
 Worca comes with Shell, JavaScript and Python cards, Git diff, and the steps behind the presentation, architecture
-and workspace-map workflows. Plugins can ship their own scripts and test cases.
+and workspace-map workflows. Prerequisites check tests the list the Prerequisites agent wrote, and Promo: brand
+references copies the brand guide or reference named in the Promo video setup into the run, so the brand step reads
+only local copies. Plugins can ship their own scripts and test cases.
 
 ![The Workflows view with the Library on its Scripts tab: the built-in scripts in coding, presentation, architecture, video and general folders (Git diff, Deck PDF, Deck audio, Deck bundle, C4 discover, check and render, Promo voices, narrate and render, Shell and JavaScript), each with a runtime chip and its port line, under the All, Built-in and Yours chips, beside an empty canvas holding Task and End](screenshots/scripts.png)
 
@@ -277,12 +283,23 @@ Edge, and in a container the `-full` image. Worca's own model is
 ### A product film from your real UI
 
 The built-in **Promo video** workflow (`worca --workflow wf_promo_video --prompt "…"`) makes a short film of your
-product. It explores the project and writes a script for you to approve. It then captures the product's real
-screens in a sandboxed copy of the app and animates them, with an optional mascot crew. Finally it reviews the film
-frame by frame and renders a 1080p60 MP4 with captions and YouTube metadata.
+product. It first checks what the run needs (the Prerequisites step and its check), explores the project, settles a
+brand direction, and writes a script for you to approve. It then captures the product's real screens in a sandboxed
+copy of the app and animates them. Finally it reviews the film frame by frame, the first five seconds first, and
+renders a 1080p60 MP4 with captions and YouTube metadata.
 
-A setup form asks for tone, length, pace, mascots and audio. The film is either silent or narrated with ElevenLabs,
-where you pick a voice from playable previews. The key is never stored.
+A setup form asks for tone, length, pace, brand, mascots and audio. The film is either silent or narrated with
+ElevenLabs, where you pick a voice from playable previews. The key is never stored.
+
+- **Brand.** Leave it on creative freedom and the brand step offers a few directions to pick from, or name your brand
+  guide or a reference (a file, a link, a video) and the film follows it. The brand step lists the elements the film may
+  use beyond the product's own screens, captions and cards; nothing else appears.
+- **Mascots are off unless you switch them on.** Switched on, the film uses the product's own mascot (found in the
+  project or its brand guide), one designed for the product if you ask for that, or an image you attach. When the
+  product has no mascot of its own, the film has none: a designed one is never a fallback. A designed mascot has no
+  arms or hands; the product's own keeps its real shape. No mascot is ever a person.
+- **Worca's own mascot** appears only in a film of Worca itself, and only when you attach its image.
+- The render refuses a film whose scenes use a mascot that is still the kit placeholder.
 
 Capture and render need Chrome or Edge and ffmpeg on the host. Without them, Worca refuses the run up front.
 

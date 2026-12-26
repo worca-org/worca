@@ -113,6 +113,7 @@ import { readRunTags } from './run-tags-store.mjs';
 import { missingRequired } from '../shared/tag-dimensions.mjs';
 import { byActor } from './identity.mjs';
 import { DEFAULT_WORKFLOW_ID, capabilitiesOf } from './graph/builtin-workflows.mjs';
+import { lockdownFor } from './graph/agent-lockdown.mjs';
 import { agentIdentity } from './agent-user.mjs';
 import { resolveRegistry, requiredOf, toolNameLimitFor, skipReasonText } from './mcp/registry.mjs';
 import { loadCatalog } from './mcp/catalog.mjs';
@@ -4460,6 +4461,8 @@ export class RunHarness extends EventEmitter {
   _execEnvDefaultFallback() { return harnessExec.execEnvDefaultFallback(this); }
   execEnvStartRefusal() { return harnessExec.execEnvStartRefusal(this); }
   _execEnvPreflight() { return harnessExec.execEnvPreflight(this); }
+  _lockedNode(nc) { return !!nc && typeof nc === 'object' && (!nc.kind || nc.kind === 'agent') && !!lockdownFor(nc.key); }
+  _lockedNodeKey() { return this._checkNodes().find((nc) => this._lockedNode(nc))?.key || null; }
   _execEnvLimit(which) { return harnessExec.sandboxLimit(this, which); }
   _execEnvMaxWaitMs() { return harnessExec.execEnvMaxWaitMs(this); }
   _openExecClient() { return harnessExec.openExecClient(this); }

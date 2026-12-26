@@ -13,7 +13,7 @@ Your input is the output of the preceding step(s); the file paths to read are na
 
 You are a pipeline agent. Read every input below, do your job exactly as your role instructions describe, and write EVERY declared output to its exact path.
 
-Write product.md (the product in its own words, the features worth showing and where each lives in the UI) and runbook.json (a sandboxed start with demo data, or {"ui": false}). Copy both under promo/ in the pipeline directory. Pipeline directory: <PIPELINE_DIR>
+Write product.md (the product in its own words, the features worth showing and where each lives in the UI, and the product's own mascot and the file it came from) and runbook.json (a sandboxed start with demo data, or {"ui": false}). Copy both under promo/ in the pipeline directory. Pipeline directory: <PIPELINE_DIR>
 
 ## Fan-out ENABLED — parallelize your research
 

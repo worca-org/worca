@@ -1,0 +1,73 @@
+{
+  "key": "promoBrand",
+  "metaVersion": 2,
+  "mockRole": "generic-producer",
+  "promptHints": "Read only the local copies under promo/brand/ (the refs list), product.md and the setup answers; you have no shell and no web. Write promo/brand.md: Source, Look, Pace, Tone, Opening style, Do, Don't, Changed from the guide, Approved elements (each with its source), The person's words. Pipeline directory: {pipelineDir}",
+  "inputs": [
+    { "id": "task", "type": "md" },
+    { "id": "answers", "type": "json", "as": "answers" },
+    { "id": "refs", "type": "json" },
+    { "id": "product", "type": "md" }
+  ],
+  "outputs": [
+    { "id": "brand", "type": "md", "filename": "promo-brand.md", "artifactKind": "promo-brand" }
+  ],
+  "domain": "video",
+  "displayName": "Promo: brand",
+  "description": "Settles how the promo looks, moves and reads before the script: from your brand guide or reference (local copies only), or, with creative freedom, from 2 to 4 concrete directions it offers for you to pick and adjust. Lists every approved element beyond the product's own screens, captions and cards, with where it came from; nothing else goes in the film.",
+  "color": "violet",
+  "icon": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><circle cx=\"8.6\" cy=\"10\" r=\"1.3\" fill=\"currentColor\" stroke=\"none\"/><circle cx=\"12\" cy=\"7.6\" r=\"1.3\" fill=\"currentColor\" stroke=\"none\"/><circle cx=\"15.4\" cy=\"10\" r=\"1.3\" fill=\"currentColor\" stroke=\"none\"/><path d=\"M12 20.5c-1.6 0-2.4-1-2.4-2.2 0-1.3 1.1-1.9 2.4-1.9h1.6\" stroke-linecap=\"round\"/>",
+  "agentFile": "worca-cc-promo-brand.md",
+  "runnerType": "producer",
+  "asksQuestions": true,
+  "questionsLocked": false,
+  "questionsDefault": true,
+  "order": 72.5,
+  "ask": {
+    "forms": {
+      "promo-direction": {
+        "version": 1,
+        "title": "Pick a direction",
+        "data": {
+          "type": "object",
+          "required": ["found", "directions"],
+          "properties": {
+            "found": { "type": "string", "maxLength": 2000 },
+            "directions": {
+              "type": "array", "minItems": 2, "maxItems": 4,
+              "items": {
+                "type": "object", "required": ["id", "label"],
+                "properties": {
+                  "id": { "type": "string", "maxLength": 16 },
+                  "label": { "type": "string", "maxLength": 120 },
+                  "about": { "type": "string", "maxLength": 600 }
+                }
+              }
+            }
+          }
+        },
+        "answer": {
+          "type": "object",
+          "required": ["direction"],
+          "properties": {
+            "direction": { "type": "string", "maxLength": 16, "enumFrom": "data.directions[].id", "default": "d1" },
+            "adjust": { "type": "string", "maxLength": 2000 }
+          }
+        },
+        "layout": [
+          { "widget": "markdown", "bind": "data.found" },
+          { "widget": "select", "field": "direction", "label": "Direction", "style": "cards",
+            "options": { "from": "data.directions", "value": "id", "label": "label", "description": "about" } },
+          { "widget": "textarea", "field": "adjust", "label": "Adjust it", "placeholder": "What to change in the direction you picked…", "rows": 3 }
+        ],
+        "example": {
+          "found": "Creative freedom: four directions for this product, all in its own screens and colours.",
+          "directions": [
+            { "id": "d1", "label": "Product first", "about": "The product's own colours and fonts, plain captions; calm cuts every 4–5 s; opens on the finished result, then shows how." },
+            { "id": "d2", "label": "Quick and bold", "about": "High-contrast caption pills; a cut every 3 s; opens on a question over the busiest screen." }
+          ]
+        }
+      }
+    }
+  }
+}

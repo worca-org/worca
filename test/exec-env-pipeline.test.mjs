@@ -595,3 +595,10 @@ test('a codex run executes its agents in the e2b sandbox (mock): one sandbox, ev
   assert.ok(spawns.every((s) => s.engine === 'codex'));
   assert.equal(ofType(fake, 'create').length, 1);
 });
+
+test('an E2B pick on the promo workflow is refused before the run exists: its locked-down steps run on this machine only', POSIX, async () => {
+  const orch = createOrchestrator({ projectDir: freshRepo(), workflowId: 'wf_promo_video', prompt: 'promo in e2b', auto: true,
+    claude: { mock: true }, execEnv: 'e2b' });
+  assert.equal(await orch.engineStartRefusal(), null);
+  assert.match(orch.execEnvStartRefusal() || '', /^E2B execution cannot start: .*the step "prerequisites" runs locked down \(.+\), and its guards cannot run inside the sandbox\. Pick Local for this workflow\.$/);
+});

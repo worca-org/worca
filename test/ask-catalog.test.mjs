@@ -137,6 +137,9 @@ test('buildCatalog carries allAgents beside agents: the Workflows chat\'s placea
   assert.ok(keys.includes('deckBuilder') && keys.includes('planner'));
   assert.ok(cat.agents.every((a) => keys.includes(a.key)), 'agents is a subset');
   assert.equal(cat.agents.some((a) => a.key === 'deckBuilder'), false, 'agents stays Auto\'s coding vocabulary');
+  // propose_workflow's ladder holds agents only: Prerequisites alone would hand its list to the next stage (D13).
+  assert.equal(cat.agents.some((a) => a.key === 'prerequisites'), false, 'Ask never offers Prerequisites for a ladder');
+  assert.ok(keys.includes('prerequisites'), 'the Workflows chat places it beside its check script');
 });
 
 test('takesPlan rides only a workflow whose Task step seeds the plan store', async () => {

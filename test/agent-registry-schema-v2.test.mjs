@@ -38,9 +38,9 @@ test('promptHints surfaces with a safe default; the v1 uiPhase/version fields do
   }
 });
 
-test('all 36 builtins validate as meta v2', () => {
+test('all 38 builtins validate as meta v2', () => {
   const raws = rawSidecars();
-  assert.equal(raws.length, 36);
+  assert.equal(raws.length, 38);
   for (const raw of raws) {
     assert.equal(raw.metaVersion, 2, `${raw.key} declares metaVersion 2`);
     assert.deepEqual(validateMetaV2(raw, { mockWriterRoles: MOCK_WRITER_ROLES }).errors, [], raw.key);
@@ -48,9 +48,9 @@ test('all 36 builtins validate as meta v2', () => {
   }
 });
 
-test('the 36 shipped sidecars are pure meta v2 — typed ports and nothing v1', () => {
+test('the 38 shipped sidecars are pure meta v2 — typed ports and nothing v1', () => {
   const reg = loadAgentRegistry(undefined, { userAgentsDir: null });
-  assert.equal(Object.keys(reg).length, 36);
+  assert.equal(Object.keys(reg).length, 38);
   for (const m of Object.values(reg)) {
     for (const k of ['consumes', 'optionalConsumes', 'produces', 'connectsTo', 'loopSource', 'uiPhase', 'channelDefs']) {
       assert.equal(k in m, false, `${m.key} still carries the v1 field "${k}"`);
@@ -64,7 +64,7 @@ test('the 36 shipped sidecars are pure meta v2 — typed ports and nothing v1', 
   assert.deepEqual(Object.values(reg).filter((m) => m.promptHints).map((m) => m.key).sort(),
     ['architectSetup', 'deckAudit', 'deckBuilder', 'deckClarify', 'deckExport', 'deckNarrative', 'deckOutputs', 'deckReviewer', 'deckSystem',
       'decomposer', 'implementer', 'manualTestsChecklist', 'manualWebUiTesting', 'planReviewer',
-      'planner', 'promoCapture', 'promoExplorer', 'promoMascot', 'promoReview', 'promoScenes', 'promoSetup', 'promoVoice', 'promoWriter',
+      'planner', 'prerequisites', 'promoBrand', 'promoCapture', 'promoExplorer', 'promoMascot', 'promoReview', 'promoScenes', 'promoSetup', 'promoVoice', 'promoWriter',
       'refiner', 'reviewer', 'testWriter', 'workspaceReviewer']);
   assert.deepEqual(reg.implementer.inputs.map((p) => p.id), ['fix', 'task', 'plan'],
     'the single-directive rule renders the FIRST fresh directive in DECLARED order');

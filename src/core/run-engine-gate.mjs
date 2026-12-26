@@ -25,6 +25,8 @@ import { cachedTeamFor } from './mcp/registry.mjs';
 import { effectiveNightConfig } from './night/effective.mjs';
 import { engineLabel, SESSION_SUBAGENTS_VERIFIED } from '../shared/engine-switch.mjs';
 import { resolveSessions } from '../shared/graph/sessions.mjs';
+import { SESSION_MIN_MEMBERS } from '../shared/graph/constants.mjs';
+import { lockdownRefusal } from './graph/agent-lockdown.mjs';
 import { roleReviewOf } from '../shared/graph/role-review-step.mjs';
 import { CLAUDE_AGENTS_FILE_MIN, chooseSessionMode } from './session-mode.mjs';
 import { HOST_TOOLS_MODE, CHILD_INHERITS_PARENT } from './engines/session-dispatch.mjs';
@@ -163,7 +165,10 @@ export async function sessionGate(host) {
   host._sessionDecisions = new Map();
   host._sessionsDisabled = false;
   const r = host.resolved;
-  const specs = r?.template ? resolveSessions(r.template, r.ports, { loops: r.loops }) : [];
+  // Why: A locked-down step's guards ride its own spawn, so it never joins a host; a group left too small is not formed.
+  const specs = (r?.template ? resolveSessions(r.template, r.ports, { loops: r.loops }) : [])
+    .map((spec) => ({ ...spec, members: spec.members.filter((id) => !host._lockedNode(r.nodeCtx?.[id])) }))
+    .filter((spec) => spec.members.length >= SESSION_MIN_MEMBERS);
   host._sessionSpecs = specs;
   if (!specs.length) return [];
   const lines = [];
@@ -233,6 +238,9 @@ export function engineRefusalText(host, { rules: allRules, guardrailsId, project
   const caps = getEngine(name).capabilities;
   const brokerRefusal = brokerEngineRefusal(name);
   if (brokerRefusal) return brokerRefusal;
+  // Why: Checked before the permission arms, so --allow-unguarded-engine never lifts a locked-down step off Claude Code.
+  const lock = lockdownRefusal(allNodes || nodes, name, (nc, r) => host._stepEngine(nc, r));
+  if (lock) return lock;
   const permissive = host.resumeOpts ? 'run it with the Permissive set' : 'run it with --guardrails permissive';
   if (caps.permissionRules === false && hasPermissionRules(rules) && !allowed) {
     return `guardrail set "${guardrailsId}" has permission rules this engine cannot enforce: ${permissive}, or pass --allow-unguarded-engine to run it without them`;
@@ -361,6 +369,11 @@ export async function engineEarlyRefusal(host, guardrailsId, gate) {
   }
   const others = plan.engines.filter((e) => e !== 'claude');
   if (!others.length) return null;
+  // Why: Refused before the rules are read, so a read failure cannot hide it, and the consent never lifts it.
+  for (const name of others) {
+    const lock = lockdownRefusal(host._checkNodes(), name, (nc, r) => host._stepEngine(nc, r));
+    if (lock) return { error: `${enginePrefix(name, plan.steps?.[name])}: ${lock}`, overridable: false, engines: [name] };
+  }
   await host._ensureOpencodeDefaultModel();
   let base, layer;
   try {

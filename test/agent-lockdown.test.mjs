@@ -1,0 +1,143 @@
+// test/agent-lockdown.test.mjs — the agent lockdown table (src/core/graph/agent-lockdown.mjs): its keys and deny lists, the
+// spawn's own absolute denies, the guard allow-lists, applyLockdown's spawn options, and the engine refusal text.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  AGENT_LOCKDOWN, SECRET_READ_DENY, HOST_WRITE_DENY, lockdownFor, lockdownWriteFiles, lockdownReadRoots,
+  lockdownSpawnDeny, lockdownRefusal, applyLockdown, LockdownError,
+} from '../src/core/graph/agent-lockdown.mjs';
+
+const P = '/h/.worca-cc/store/p/pipelines/run-1';
+const HOME = '/h/.worca-cc';
+const full = (key, extra = {}) => ({
+  meta: { key },
+  pipelineDir: P,
+  runRoot: '/h/.worca-cc/runs/r1',
+  outputs: { brand: { path: `${P}/promo-brand.md` }, review: { mdPath: `${P}/r.md`, jsonPath: `${P}/r.json` } },
+  verdict: { path: `${P}/verdict.json` },
+  questionsFile: `${P}/questions-2.json`,
+  formRepair: { file: `${P}/form-repair.json` },
+  ...extra,
+});
+const baseOpts = (extra = {}) => ({
+  cwd: '/work/checkout', tools: ['Read', 'Write', 'Edit', 'Bash'], allowedTools: ['Read', 'Bash'], disallowedTools: ['Agent'],
+  permissionRules: { deny: ['Read(.env*)'], allow: ['Bash(ls)'] }, mcpConfigPath: '/h/.worca-cc/runs/r1/mcp.json',
+  mcpServerGrants: ['mcp__x'], pluginDirs: ['/p'], addDirs: ['/h/.worca-cc/runs/r1/memory', '/h/.worca-cc/runs/r1/.scratch'],
+  writableDirs: [P], settingSources: ['project'], extraSettings: { autoMemoryEnabled: false }, ...extra,
+});
+
+test('the table: exactly prerequisites and promoBrand, each Read, Write and Glob', () => {
+  assert.deepEqual(Object.keys(AGENT_LOCKDOWN).sort(), ['prerequisites', 'promoBrand']);
+  for (const k of Object.keys(AGENT_LOCKDOWN)) assert.deepEqual([...lockdownFor(k).tools], ['Read', 'Write', 'Glob']);
+  assert.deepEqual([...AGENT_LOCKDOWN.prerequisites.writes], []);
+  assert.equal(AGENT_LOCKDOWN.prerequisites.reads, null);
+  assert.deepEqual([...AGENT_LOCKDOWN.promoBrand.writes], ['promo/brand.md', 'promo/brand-offer.json']);
+  assert.deepEqual([...AGENT_LOCKDOWN.promoBrand.reads], ['.']);
+  for (const k of ['planner', 'constructor', 'toString', '', null, undefined]) assert.equal(lockdownFor(k), null, String(k));
+});
+
+test('the deny list: no shell, web, search or skill; secret files; never the plugins folder, never a bare Write or Edit', () => {
+  const deny = AGENT_LOCKDOWN.promoBrand.deny;
+  for (const r of ['Bash', 'WebFetch', 'WebSearch', 'Grep', 'Skill', 'mcp__claude_ai_*', 'Read(//**/.env*)', 'Read(.env*)', 'Read(~/.ssh/**)', 'Read(~/.codex/**)',
+    'Read(//proc/**)', 'Read(~/Library/Application Support/**)', 'Read(~/.claude/projects/**)', 'Read(~/.vault-token)',
+    'Edit(~/.zshrc)', 'Edit(//**/.git/**)', 'Edit(//**/.claude/**)', 'Edit(//**/.worca-cc/engines/**)', 'Edit(~/bin/**)']) {
+    assert.ok(deny.includes(r), r);
+  }
+  for (const r of ['Write', 'Edit', 'NotebookEdit', 'Read', 'Glob']) assert.equal(deny.includes(r), false, r);
+  for (const r of ['Read(//**/.worca-cc/plugins/**)', 'Read(//**/.worca-cc/store/**)', 'Read(//**/.worca-cc/runs/**)']) {
+    assert.equal(deny.includes(r), false, `${r}: Prerequisites reads plugin agents, the pipeline dir and the run`);
+  }
+  assert.ok(SECRET_READ_DENY.every((r) => r.startsWith('Read(')), 'reads only');
+  assert.ok(HOST_WRITE_DENY.every((r) => r.startsWith('Edit(')), 'edits only');
+  assert.ok(SECRET_READ_DENY.includes('Read(//**/.worca-cc/settings.json)') && HOST_WRITE_DENY.includes('Edit(//**/.worca-cc/settings.json)'), 'the secure preset');
+  assert.deepEqual(AGENT_LOCKDOWN.prerequisites.deny, deny);
+});
+
+test('lockdownSpawnDeny: absolute rules anchored on the passed home, the run root, the cwd, memory and CLAUDE_CONFIG_DIR', () => {
+  const rules = lockdownSpawnDeny({ cwd: '/work/checkout', writableDirs: [P], memoryDirs: ['/h/mem'], worcaHome: '/worca', runRoot: '/h/runs/r1' });
+  for (const r of ['Edit(//work/checkout/**)', 'Edit(//h/mem/**)', 'Read(//worca/settings.json)', 'Edit(//worca/settings.json)',
+    'Read(//worca/proxy-login.json)', 'Read(//worca/worca-cc.db*)', 'Read(//h/runs/r1/mcp.json)']) assert.ok(rules.includes(r), r);
+  assert.ok(rules.every((r) => /^(Read|Edit)\(\/\//.test(r)), 'absolute only');
+  assert.equal(rules.some((r) => r.includes('.claude-cfg')), false, 'no CLAUDE_CONFIG_DIR: no rule');
+  assert.ok(lockdownSpawnDeny({ claudeConfigDir: '/home/a/.claude-cfg' }).includes('Read(//home/a/.claude-cfg/**)'));
+  assert.equal(lockdownSpawnDeny({ cwd: '/work', writableDirs: ['/work/out'] }).some((r) => r.startsWith('Edit(//work/')), false,
+    'a dir it must write inside the cwd keeps the cwd writable');
+  assert.deepEqual(lockdownSpawnDeny({ cwd: '/w/*', memoryDirs: ['rel', '/m/[x]'], worcaHome: 'rel', claudeConfigDir: '/c/{a}' }), [], 'glob characters and relative paths are skipped');
+});
+
+test('lockdownWriteFiles and lockdownReadRoots: the step\'s own files; roots under the pipeline dir; never an empty roots list', () => {
+  const f = full('promoBrand');
+  assert.deepEqual(lockdownWriteFiles(f, AGENT_LOCKDOWN.promoBrand), [`${P}/promo-brand.md`, `${P}/r.md`, `${P}/r.json`, `${P}/verdict.json`,
+    `${P}/questions-2.json`, `${P}/form-repair.json`, `${P}/promo/brand.md`, `${P}/promo/brand-offer.json`]);
+  assert.deepEqual(lockdownReadRoots(f, AGENT_LOCKDOWN.promoBrand), [P]);
+  assert.equal(lockdownReadRoots(f, AGENT_LOCKDOWN.prerequisites), null);
+  assert.throws(() => lockdownReadRoots({ ...f, pipelineDir: 'rel/pipe' }, AGENT_LOCKDOWN.promoBrand), LockdownError);
+  assert.throws(() => lockdownReadRoots({ ...f, pipelineDir: undefined }, AGENT_LOCKDOWN.promoBrand), (e) => e.code === 'LOCKDOWN');
+});
+
+test('applyLockdown: the exact tool set, the denies, the guards, no MCP, plugins or extra dirs, strict MCP, project settings', () => {
+  const opts = baseOpts();
+  const out = applyLockdown(opts, full('promoBrand'), { worcaHome: HOME, env: {} });
+  assert.notEqual(out, opts, 'a new object');
+  assert.deepEqual(opts.tools, ['Read', 'Write', 'Edit', 'Bash'], 'the input is left alone');
+  assert.deepEqual(out.tools, ['Read', 'Write', 'Glob']);
+  assert.deepEqual(out.disallowedTools, ['Agent', 'Bash', 'WebFetch', 'WebSearch', 'Grep', 'Skill', 'mcp__claude_ai_*'],
+    'the claude.ai connector belt beside strict MCP (phases.mjs CLAUDE_AI_TOOLS)');
+  assert.ok(out.permissionRules.deny.includes('mcp__claude_ai_*'), 'the connector belt as a permission deny too');
+  assert.ok(out.permissionRules.deny.includes('Read(.env*)') && out.permissionRules.deny.includes('Bash'));
+  assert.ok(out.permissionRules.deny.includes('Edit(//work/checkout/**)'), 'the cwd');
+  assert.ok(out.permissionRules.deny.includes('Edit(//h/.worca-cc/runs/r1/memory/**)'), 'the memory dirs, read before addDirs is cleared');
+  assert.ok(out.permissionRules.deny.includes('Read(//h/.worca-cc/settings.json)'), 'the home');
+  assert.ok(out.permissionRules.deny.includes('Read(//h/.worca-cc/runs/r1/mcp.json)'), 'the run root');
+  assert.deepEqual(out.permissionRules.allow, ['Bash(ls)']);
+  assert.deepEqual(out.writeGuard.readRoots, [P]);
+  assert.ok(out.writeGuard.allowedFiles.includes(`${P}/promo/brand.md`) && out.writeGuard.allowedFiles.includes(`${P}/questions-2.json`));
+  for (const k of ['mcpConfigPath', 'mcpServerGrants', 'pluginDirs', 'addDirs']) assert.equal(out[k], undefined, k);
+  assert.equal(out.strictMcpConfig, true);
+  assert.deepEqual(out.settingSources, ['project']);
+  assert.equal(out.disableSlashCommands, true);
+  assert.deepEqual(out.extraSettings, { autoMemoryEnabled: false, disableSkillShellExecution: true });
+  assert.equal('pluginsOff' in out, false, 'project-only run: no carry');
+  const pre = applyLockdown(baseOpts(), full('prerequisites'), { worcaHome: HOME, env: {} });
+  assert.equal('readRoots' in pre.writeGuard, false, 'prerequisites: the deny rules only on the read side');
+  assert.equal(pre.writeGuard.allowedFiles.includes(`${P}/promo/brand.md`), false);
+  const cfg = applyLockdown(baseOpts(), full('prerequisites'), { worcaHome: HOME, env: { CLAUDE_CONFIG_DIR: '/cfg/claude' } });
+  assert.ok(cfg.permissionRules.deny.includes('Read(//cfg/claude/**)'));
+});
+
+test('applyLockdown: no lock is no change; a run that loads the person\'s own Claude setup keeps only the sign-in (D6a)', () => {
+  const opts = baseOpts();
+  assert.equal(applyLockdown(opts, full('planner'), { worcaHome: HOME }), opts);
+  const { settingSources, ...noSources } = baseOpts();
+  const carry = applyLockdown(noSources, full('promoBrand', { claudeSettingSources: null }), { worcaHome: HOME, env: {} });
+  assert.deepEqual([carry.settingSources, carry.pluginsOff, carry.runLoadsUserSettings], [['project'], true, true]);
+  const nul = applyLockdown(baseOpts({ settingSources: null }), full('promoBrand'), { worcaHome: HOME, env: {} });
+  assert.deepEqual([nul.settingSources, nul.pluginsOff, nul.runLoadsUserSettings], [['project'], true, true]);
+});
+
+test('applyLockdown: refuses a non-Claude engine, a remote sandbox and a session host; no engine is Claude', () => {
+  assert.doesNotThrow(() => applyLockdown(baseOpts({ engine: undefined }), full('promoBrand'), { worcaHome: HOME, env: {} }));
+  assert.doesNotThrow(() => applyLockdown(baseOpts({ engine: 'claude', execEnv: undefined }), full('promoBrand'), { worcaHome: HOME, env: {} }));
+  for (const [o, f] of [[baseOpts({ engine: 'codex' }), full('promoBrand')], [baseOpts({ execEnv: { remote: true, title: 'E2B' } }), full('promoBrand')],
+    [baseOpts(), full('prerequisites', { sessionHost: { run() {} } })]]) {
+    assert.throws(() => applyLockdown(o, f, { worcaHome: HOME, env: {} }), (e) => e instanceof LockdownError && e.code === 'LOCKDOWN');
+  }
+  assert.throws(() => applyLockdown(baseOpts(), full('promoBrand', { pipelineDir: 'rel' }), { worcaHome: HOME, env: {} }), LockdownError,
+    'never readRoots: []');
+});
+
+test('lockdownRefusal: the text; a same-key script is not it; a role on another engine is refused; a resume node counts', () => {
+  const own = (nc) => nc.engine || 'claude';
+  const msg = 'node "promoBrand" runs locked down (it reads a brand guide fetched from outside: only Read, Write and Glob, with no shell, no web, no MCP server and no secret files), which only Claude Code can hold. Run this workflow on Claude Code, or remove that step from a copy of the workflow.';
+  assert.equal(lockdownRefusal([{ kind: 'agent', key: 'promoBrand', engine: 'codex' }], 'codex', own), msg);
+  assert.equal(lockdownRefusal([{ kind: 'agent', key: 'promoBrand', engine: 'codex' }], 'claude', own), null, 'claude never refuses');
+  assert.equal(lockdownRefusal([{ kind: 'script', key: 'prerequisites', engine: 'codex' }], 'codex', own), null, 'a script with the key');
+  assert.match(lockdownRefusal([{ key: 'prerequisites', engine: 'qwen' }], 'qwen', own), /^node "prerequisites" runs locked down \(it names the run's secrets:/, 'a resume node has no kind');
+  assert.equal(lockdownRefusal([{ kind: 'agent', key: 'promoBrand' }], 'codex', own), null, 'a Claude step, no role');
+  const roleOn = (nc, r) => (r && nc.roles?.[r]?.engine) || nc.engine || 'claude';
+  const withRole = [{ kind: 'agent', key: 'promoBrand', roles: { security: { engine: 'codex', model: 'gpt-5.5' } } }];
+  assert.equal(lockdownRefusal(withRole, 'codex', roleOn), msg, 'a role review on codex');
+  assert.equal(lockdownRefusal(withRole, 'gemini', roleOn), null);
+  assert.equal(lockdownRefusal(null, 'codex', own), null);
+  assert.equal(msg.includes('\u2014'), false, 'no em dash');
+});

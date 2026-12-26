@@ -151,10 +151,12 @@ const MOCK_ROLES = {
   manualWebUiTesting: 'manual-web-ui-testing', workspaceScanner: 'workspace-scan',
   memoryDefragmenter: 'memory-defrag', workspaceUsageMapper: 'workspace-usage', workspaceSynthesizer: 'workspace-synth',
   architectSetup: 'clarify', architect: 'c4-architect',
-  promoSetup: 'clarify', promoVoice: 'clarify', promoExplorer: 'generic-producer', promoWriter: 'generic-producer',
+  promoSetup: 'clarify', promoVoice: 'clarify', promoExplorer: 'generic-producer', promoBrand: 'generic-producer', promoWriter: 'generic-producer',
   promoCapture: 'generic-producer', promoMascot: 'generic-producer', promoScenes: 'generic-producer', promoReview: 'generic-verifier',
   testWriter: 'generic-producer',
   planSizer: 'decomposer', planWriter: 'generic-producer', planSweep: 'generic-producer',
+  // Prerequisites (any workflow, put first) rides the generic writer too.
+  prerequisites: 'generic-producer',
 };
 
 test('every builtin pins its v1 MOCK_ROLE and names its allocated outputs absolutely', () => {
