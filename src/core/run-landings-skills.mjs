@@ -1,6 +1,8 @@
-import { realpathSync, readFileSync, writeFileSync, readdirSync, lstatSync } from 'node:fs';
+import { realpathSync, readdirSync, lstatSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { redactAskText } from './ask/redact.mjs';
+import { writeFileAtomicSync } from './fs-atomic.mjs';
+import { readRegularTextSync } from './regular-file.mjs';
 import { stageImport, discardStage } from './skills-registry/import.mjs';
 import { commitImport, applyUpdate, removeLibrarySkill, readSkillLibrary } from './skills-registry/library.mjs';
 import { skillIdOf, SKILL_NAME_MAX } from './skills-registry/ids.mjs';
@@ -22,7 +24,7 @@ function secretFileIn(dir) {
       if (e.isDirectory()) { stack.push(abs); continue; }
       if (!e.isFile() || ++seen > SCAN_MAX_FILES) continue;
       if (lstatSync(abs).size > SCAN_MAX_BYTES) continue;
-      const text = readFileSync(abs, 'utf8');
+      const text = readRegularTextSync(abs, { root: dir, maxBytes: SCAN_MAX_BYTES });
       if (text.includes('\u0000')) continue;
       if (redactAskText(text) !== text) return relative(dir, abs).split(sep).join('/');
     }
@@ -55,11 +57,11 @@ function suffixedName(name, projectKey) {
 
 function renameStaged(stageDir, name) {
   const file = join(stageDir, 'SKILL.md');
-  const text = readFileSync(file, 'utf8');
+  const text = readRegularTextSync(file);
   const m = /^(\uFEFF?---\r?\n)([\s\S]*?)(\r?\n---(?:\r?\n|$))/.exec(text);
   if (!m || !/^name\s*:/m.test(m[2])) return;
   const fm = m[2].replace(/^name\s*:.*$/m, `name: ${name}`);
-  writeFileSync(file, m[1] + fm + m[3] + text.slice(m[0].length));
+  writeFileAtomicSync(file, m[1] + fm + m[3] + text.slice(m[0].length));
 }
 
 export async function landSkills({ projectKey, projectName, pipelineDir, skills }) {

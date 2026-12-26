@@ -1,6 +1,7 @@
-import { readFile, realpath, stat } from 'node:fs/promises';
+import { realpath } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import { listRunArtifacts } from './runs/artifact-index.mjs';
+import { readRegularText } from './regular-file.mjs';
 import { appendAudit } from './runs/run-record.mjs';
 import { mockEnabled } from './claude-runner.mjs';
 import { writeProjectProfile } from './project-profile.mjs';
@@ -29,11 +30,14 @@ async function newestJson(deps, pipelineId, pipelineDir, kind) {
   if (!abs.startsWith(resolve(pipelineDir) + sep)) return outside;
   try {
     const real = await realpath(abs);
-    if (!real.startsWith(await realpath(pipelineDir) + sep)) return outside;
-    const { size } = await stat(real);
-    if (size > MAX_ARTIFACT_BYTES) return { error: `${row.relPath} is larger than 1 MiB` };
-    return { value: JSON.parse(await readFile(real, 'utf8')), abs };
-  } catch (err) { return { error: `${row.relPath}: ${String(err.message).slice(0, 200)}` }; }
+    const root = await realpath(pipelineDir);
+    if (!real.startsWith(root + sep)) return outside;
+    return { value: JSON.parse(await readRegularText(real, { root, maxBytes: MAX_ARTIFACT_BYTES })), abs };
+  } catch (err) {
+    if (err.code === 'EOUTSIDE') return outside;
+    if (err.code === 'EFBIG') return { error: `${row.relPath} is larger than 1 MiB` };
+    return { error: `${row.relPath}: ${String(err.message).slice(0, 200)}` };
+  }
 }
 
 const MAX_ARTIFACT_BYTES = 1024 * 1024;

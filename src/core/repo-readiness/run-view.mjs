@@ -7,7 +7,8 @@ import { engineLabel } from '../../shared/engine-switch.mjs';
 import { DEFAULT_CONTEXT_MAX_BYTES_PER_FILE, DEFAULT_CONTEXT_MAX_BYTES_TOTAL } from '../settings.mjs';
 import { MEMORY_RULES_REL } from '../memory-sync.mjs';
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
+import { copyRegularFile } from '../regular-file.mjs';
 import { join } from 'node:path';
 import { readWorkspace, readWorkspaceMap } from '../workspaces.mjs';
 import { workspaceStorePath } from '../store.mjs';
@@ -70,7 +71,7 @@ export async function workspaceMapForRun(id, { pipelineDir } = {}) {
   if (graphPath && pipelineDir) {
     const copy = join(pipelineDir, RUN_GRAPH_FILE);
     if (!existsSync(copy)) {
-      const ok = await mkdir(pipelineDir, { recursive: true }).then(() => copyFile(graph, copy)).then(() => true, () => false);
+      const ok = await mkdir(pipelineDir, { recursive: true }).then(() => copyRegularFile(graph, copy)).then(() => true, () => false);
       graphPath = ok ? copy : null;
     } else graphPath = copy;
   }

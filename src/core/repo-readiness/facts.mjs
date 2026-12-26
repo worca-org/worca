@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { statSync, existsSync } from 'node:fs';
-import { readdir, lstat, realpath, mkdtemp, copyFile, rm } from 'node:fs/promises';
+import { readdir, lstat, realpath, mkdtemp, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
@@ -8,7 +8,7 @@ import { INTERACTIVE_TIMEOUT_MS } from '../git-sync.mjs';
 import { guardedGitEnv } from '../git-guard.mjs';
 import { stripHostCredentials } from '../host-credentials.mjs';
 import { agentIdentity } from '../agent-user.mjs';
-import { openRegularFile, readAtMost } from '../regular-file.mjs';
+import { copyRegularFile, openRegularFile, readAtMost } from '../regular-file.mjs';
 
 const FILE_CAP = 200_000;
 
@@ -83,7 +83,7 @@ async function committedIndex(dir, headSha, exclude, deadline) {
   const at = await gitOut(dir, ['rev-parse', '--git-path', 'index'], deadline);
   if (!at.ok) return fail(at, 'rev-parse');
   let copied = false;
-  try { await copyFile(resolve(dir, at.out.trim()), indexFile); copied = true; } catch {}
+  try { await copyRegularFile(resolve(dir, at.out.trim()), indexFile, { keepTime: true }); copied = true; } catch {}
   if (!copied && headSha) {
     const rt = await gitOut(dir, [...noSplit, 'read-tree', headSha], deadline, opts);
     if (!rt.ok) return fail(rt, 'read-tree');

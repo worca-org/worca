@@ -1,6 +1,6 @@
 import { join, relative, resolve, sep, dirname, basename } from 'node:path';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { isTestPipeline } from './runs/run-rows.mjs';
 import { appendAudit } from './runs/run-record.mjs';
 import { writeFileAtomic } from './fs-atomic.mjs';
@@ -564,7 +564,7 @@ async function defragInstructionFiles(host) {
   const record = join(dir, '.source.json');
   try {
     if (existsSync(record)) {
-      const r = JSON.parse(await readFile(record, 'utf8'));
+      const r = JSON.parse(await readRegularText(record));
       if (!r || !r.branch) return null;
       return { branch: r.branch, sha: r.sha, files: (r.files || []).filter((n) => DEFRAG_INSTRUCTION_FILES.includes(n)).map((name) => ({ name, path: join(dir, name) })) };
     }
@@ -574,7 +574,7 @@ async function defragInstructionFiles(host) {
     const commit = head?.ok ? head.stdout.trim() : '';
     if (!commit) {
       host._log('memory', 'info', 'memory: the project has no base branch to read CLAUDE.md and AGENTS.md from — the defragment compares notes against no instruction files');
-      await writeFile(record, `${JSON.stringify({ branch: null })}\n`);
+      await writeFileAtomic(record, `${JSON.stringify({ branch: null })}\n`);
       return null;
     }
     const short = await host._git(['rev-parse', '--short', commit], { cwd: host.projectDir });
@@ -596,7 +596,7 @@ async function defragInstructionFiles(host) {
       files.push({ name, path: copy });
     }
     files.sort((a, b) => DEFRAG_INSTRUCTION_FILES.indexOf(a.name) - DEFRAG_INSTRUCTION_FILES.indexOf(b.name));
-    await writeFile(record, `${JSON.stringify({ branch: base.branch, sha, files: files.map((f) => f.name) })}\n`);
+    await writeFileAtomic(record, `${JSON.stringify({ branch: base.branch, sha, files: files.map((f) => f.name) })}\n`);
     return { branch: base.branch, sha, files };
   } catch (err) {
     host._log('memory', 'warn', `memory: the instruction files could not be copied for the defragment: ${err?.code || err?.message || err}`);
