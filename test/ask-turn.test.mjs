@@ -7,6 +7,7 @@ import { projectKey } from '../src/core/store.mjs';
 import { addProject, displayPath } from '../src/core/projects.mjs';
 
 import { useTempHome } from './helpers/temp-home.mjs';
+import { NO_REAL_CLAUDE_SIGN_IN_CHECK } from './helpers/no-real-claude-sign-in.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { createAskTurn, humanErrorText } from '../src/core/ask/turn.mjs';
 import { normalizingOnEvent } from '../src/core/engines/claude-events.mjs';
@@ -62,9 +63,7 @@ function makeTurn({ thread, user, asst }, over = {}, deps = {}) {
       onFrame: (f) => frames.push(f),
       onOutOfTurn: (f) => outOfTurn.push(f),
       generateTitle: async () => '',
-      // Why: Without these stubs a plain node --test run asks the developer's real claude CLI for its sign-in.
-      failedBecauseSignedOut: async () => false,
-      claudeAuthState: async () => 'unknown',
+      ...NO_REAL_CLAUDE_SIGN_IN_CHECK,
       ...deps,
     },
   });
@@ -347,7 +346,7 @@ test('without WORCA_HOME the chat\'s tools get the folder that holds .worca-cc a
   const home = process.env.WORCA_HOME;
   let env = null;
   const { turn } = makeTurn(seed(), {}, {
-    worcaHome: () => join(home, '.worca-cc'),
+    worcaHome: () => join(home, 'other', '.worca-cc'),
     memoryMount: async () => { delete process.env.WORCA_HOME; return null; },
     commandBridge: () => { process.env.WORCA_HOME = home; return null; },
     runClaudeImpl: async (opts) => {
@@ -357,7 +356,7 @@ test('without WORCA_HOME the chat\'s tools get the folder that holds .worca-cc a
     },
   });
   try { await turn.run(); } finally { process.env.WORCA_HOME = home; }
-  assert.equal(env.WORCA_HOME, home);
+  assert.equal(env.WORCA_HOME, join(home, 'other'));
 });
 
 test('R-A: a valid proposal persists a card mid-turn before ask-done; an invalid one is a "Proposal rejected" notice', async () => {
@@ -2061,7 +2060,6 @@ test('1.4: the turn claims its thread folder first; a refused claim never spawns
     claimThreadDir: (id) => order.push(`claim:${id}`),
     runClaudeImpl: async () => { order.push('spawn'); throw Object.assign(new Error('claude exited with code 1: boom'), { errorClass: 'api' }); },
   }).turn.run();
-  // Why: This does not see a claim moved below the skill mount, which writes into the thread's folder.
   assert.deepEqual(order.slice(0, 2), [`claim:${s.thread.id}`, 'spawn']);
   const s2 = seed();
   let spawned = false;

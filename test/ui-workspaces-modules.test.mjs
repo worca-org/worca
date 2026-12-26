@@ -135,6 +135,19 @@ test('the wizard: new folders become projects before the scan; one that did not 
   assert.deepEqual(asked.find(([n]) => n === 'beginRun').slice(1), ['r1', '', 'Workspace scan: Shop', { workspaceId: 'ws9', workspaceName: 'Shop', projectNames: ['api', 'x-api'] }]);
 });
 
+test('the wizard: a folder refused because its name was taken meanwhile goes out under another name at the next Scan', async () => {
+  const { wiz } = wizard(wsState());
+  wiz.resetWizard();
+  page.answers['POST /api/workspaces/import-candidates'] = { candidates: [{ path: '/x/pay', key: 'n1', status: 'new', name: 'pay' }, { path: '/x/web', key: 'n2', status: 'new', name: 'web' }], workspaceName: 'Shop' };
+  await wiz.importWizardPaths({ text: '/x' });
+  const somebodyElses = { key: 'pay-9', name: 'pay', path: '/other/pay', exists: true };
+  page.answers['POST /api/projects/bulk'] = { projects: [...PROJECTS, somebodyElses], results: [{ index: 0, status: 'skipped', reason: 'name taken' }, { index: 1, status: 'added', name: 'web' }] };
+  await wiz.startWizardScan();
+  await wiz.startWizardScan();
+  const sentNames = page.sent('POST').filter(([u]) => u === '/api/projects/bulk').map(([, body]) => body.projects.map((p) => p.name));
+  assert.deepEqual(sentNames, [['pay', 'web'], ['x-pay']]);
+});
+
 const EDGE = { id: 'e1', from: 'api-1', to: 'ui-1', kind: 'http', display: 'GET /x', confidence: 'high', state: 'auto' };
 const MAP = { map: { members: [{ key: 'api-1', name: 'api' }, { key: 'ui-1', name: 'ui' }], pairs: [] }, edges: [EDGE] };
 function mapTab(state, id = 'ws1', extra = {}) {
@@ -306,6 +319,23 @@ test('the overview: the last two members cannot be removed; an open description 
   a.sec.querySelector('.ws-desc-edit').hidden = true;
   a.box.refreshWdOverview();
   assert.equal(a.sec.querySelector('.ws-desc-view').textContent, 'New words');
+});
+
+test('the overview: when the markdown reader arrives late, the description is drawn anew and an open editor keeps what was typed', async () => {
+  const reader = { ready: false };
+  const [bundle, arrive] = held(true);
+  const { box, sec } = overview(wsState(), {
+    hdMarkdown: { isReady: () => reader.ready }, bindMarkdownReady: bundle,
+    bindMarkdown: (host, text) => { host.textContent = reader.ready ? `formatted: ${text}` : text; host.classList.toggle('artifact-markdown', reader.ready); },
+  });
+  box.buildWdOverview(sec, 'ws1');
+  sec.querySelector('.ws-desc-edit').hidden = false;
+  sec.querySelector('.ws-desc-input').value = 'half a sentence';
+  assert.equal(sec.querySelector('.ws-desc-view').textContent, 'Old words');
+  reader.ready = true;
+  arrive(); await page.settle();
+  assert.equal(sec.querySelector('.ws-desc-view').textContent, 'formatted: Old words');
+  assert.deepEqual([sec.querySelector('.ws-desc-edit').hidden, sec.querySelector('.ws-desc-input').value], [false, 'half a sentence']);
 });
 
 test('the metrics home: a refused save stays in the window with its reason; a saved one closes it and reads the rows again', async () => {

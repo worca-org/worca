@@ -312,14 +312,17 @@ test('runCodexProcess: a stderr tracing line does not hide the usage limit the t
   assert.match(err.message, /apply_patch verification failed/, 'the stderr detail stays after it');
 });
 
-test('WORCA_CODEX_BIN set after import is the bin of the spawn, the preflight and the chat', POSIX, async () => {
-  const dir = tmp();
-  const was = { bin: process.env.WORCA_CODEX_BIN, path: process.env.PATH };
-  // Why: Without this stand-in, a bin name read too early would start the developer's real codex.
+function hideRealCliBehindFailingStandIn(dir) {
   const stand = join(dir, 'path');
   mkdirSync(stand);
   writeFileSync(join(stand, 'codex'), '#!/bin/sh\necho "the default bin was read at import time" >&2\nexit 3\n', { mode: 0o755 });
   process.env.PATH = `${stand}${delimiter}${process.env.PATH}`;
+}
+
+test('WORCA_CODEX_BIN set after import is the bin of the spawn, the preflight and the chat', POSIX, async () => {
+  const dir = tmp();
+  const was = { bin: process.env.WORCA_CODEX_BIN, path: process.env.PATH };
+  hideRealCliBehindFailingStandIn(dir);
   const f = fakeCodexBin(dir, 'ok');
   process.env.WORCA_CODEX_BIN = f.bin;
   try {

@@ -102,9 +102,8 @@ for (const file of fixtureDir('ask')) {
     const outcome = await runClaude({ cwd: dir, bin, prompt: 'x', onEvent: (e) => events.push(e) }).then(
       (r) => ({ text: r.text, exitCode: r.exitCode }),
       (err) => ({ error: err.message.split(dir).join('<DIR>'), errorClass: err.errorClass ?? null, stream: err.stream ?? null }));
-    // Why: The two pipes race: compared in the order they arrive, the golden files would not match every time.
-    const ordered = [...events.filter((e) => e.type !== 'stderr'), ...events.filter((e) => e.type === 'stderr')];
-    check(`spawn-orch-${name}`, { outcome, ...replayOrchestrator(ordered.map((e) => ({ ...e, role: 'planner' }))) });
-    check(`spawn-ask-${name}`, replayAsk(ordered));
+    const stdoutBeforeRacingStderr = [...events.filter((e) => e.type !== 'stderr'), ...events.filter((e) => e.type === 'stderr')];
+    check(`spawn-orch-${name}`, { outcome, ...replayOrchestrator(stdoutBeforeRacingStderr.map((e) => ({ ...e, role: 'planner' }))) });
+    check(`spawn-ask-${name}`, replayAsk(stdoutBeforeRacingStderr));
   });
 }

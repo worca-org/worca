@@ -16,7 +16,6 @@ process.on('exit', () => {
   }
 });
 
-// Why: Git's background maintenance removes files while a template is copied: the copy then fails.
 function withoutAutoMaintenance(build) {
   const keys = ['GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0'];
   const prev = Object.fromEntries(keys.map((k) => [k, process.env[k]]));

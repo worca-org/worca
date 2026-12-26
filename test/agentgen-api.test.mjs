@@ -6,15 +6,13 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { WebSocket } from 'ws';
 
-import { useTempHome } from './helpers/temp-home.mjs';
+import { useTempHomeUntilRunsStop } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
-
-// Why: before() moves WORCA_HOME only: without this line tests read the developer's real settings.json.
-useTempHome(after);
 
 const origCwd = process.cwd();
 let cwdSandbox = null;
-let homeDir, srv, base, wsBase, runs, _testing, prevHome;
+let srv, base, wsBase, runs, _testing;
+useTempHomeUntilRunsStop(after, () => runs, 'worca-cc-agentgenapi-');
 const JSONH = { 'Content-Type': 'application/json' };
 const created = [];
 
@@ -26,9 +24,6 @@ before(async () => {
   g(['add', '-A']); g(['commit', '-qm', 'init']);
   process.chdir(cwdSandbox);
 
-  homeDir = tmpDir('worca-cc-agentgenapi-');
-  prevHome = process.env.WORCA_HOME;
-  process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
   const mod = await import('../ui/server.mjs');
   runs = mod._testing.ctx.runs;
@@ -42,15 +37,9 @@ before(async () => {
 
 after(async () => {
   if (srv) await new Promise((r) => srv.close(r));
-  for (const r of runs.values()) {
-    try { r.orch && typeof r.orch.stop === 'function' && r.orch.stop(); } catch {}
-  }
-  runs.clear();
-  if (prevHome === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prevHome;
   delete process.env.WORCA_MOCK;
   process.chdir(origCwd);
   if (cwdSandbox) await rm(cwdSandbox, { recursive: true, force: true });
-  await rm(homeDir, { recursive: true, force: true });
   await Promise.all(created.map((d) => rm(d, { recursive: true, force: true })));
 });
 

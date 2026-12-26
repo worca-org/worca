@@ -49,6 +49,16 @@ test('a file swapped for a link after the check is refused, not followed', POSIX
   assert.deepEqual([result, flips], [['ELOOP', 'ELOOP'], 2]);
 });
 
+test('swappedWhileOpened: two opens at once each meet the swap, and the real folder is back after them', POSIX, async () => {
+  const base = tmpDir('worca-regular-');
+  const [docs, vault] = [join(base, 'docs'), join(base, 'vault')];
+  for (const [dir, text] of [[docs, 'IN'], [vault, 'SECRET']]) { mkdirSync(dir); for (const name of ['a', 'b']) writeFileSync(join(dir, name), text); }
+  const read = async (name) => { const fh = await open(join(docs, name)); try { return await fh.readFile('utf8'); } finally { await fh.close(); } };
+  const { result, flips } = await swappedWhileOpened({ folder: docs, target: vault }, () => Promise.all(['a', 'b'].map(read)));
+  assert.deepEqual([result, flips], [['SECRET', 'SECRET'], 2]);
+  assert.equal(await read('a'), 'IN');
+});
+
 test('a small file takes a small buffer however much may be read, and what it says it holds is no limit', async () => {
   const p = join(tmpDir('worca-regular-'), 'f');
   writeFileSync(p, 'abc');

@@ -7,6 +7,7 @@ import { repoOfSlug, lsRemoteHttps, readBranchFile, createOrphanBranch, commitFi
 import { ARCHIVE_LIMITS } from '../src/core/git-free/archive.mjs';
 import { _testing as ghTesting } from '../src/core/git-free/github.mjs';
 import { fakeGithub } from './helpers/fake-github.mjs';
+import { noAnswerUntilAborted } from './helpers/no-answer.mjs';
 import { BITBUCKET_NEEDS_GIT } from '../src/core/git-available.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -153,9 +154,8 @@ test('syncSnapshot: past 20 changed files one archive replaces the per-file read
 test('lsRemoteHttps and readBranchFile take a per-request timeout (a run start bounds its discovery)', { timeout: 5_000 }, async () => {
   gh.repo('acme/slowls', { files: { a: '1' } });
   const head = gh.commit('acme/slowls', { branch: 'worca-policy', orphan: true, files: { 'p.json': '{}' } });
-  // Why: The abort signal's own timer is unref'd: without this one Node 22 cancels this and every later test.
   ghTesting.setFetch((url, init) => (/\/git\/ref\/heads\/|\/contents\//.test(new URL(url).pathname)
-    ? new Promise((_, reject) => { const tm = setTimeout(() => reject(new Error('hung')), 3_000); init.signal.addEventListener('abort', () => { clearTimeout(tm); reject(init.signal.reason); }); })
+    ? noAnswerUntilAborted(init.signal)
     : gh.fetch(url, init)));
   try {
     const t0 = Date.now();

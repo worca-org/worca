@@ -4,13 +4,15 @@ import { chmodSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// Why: On a machine with Chrome, listing a finished design would start the real one.
-const prevChrome = process.env.WORCA_CHROME;
-process.env.WORCA_CHROME = 'none';
-after(() => {
-  if (prevChrome === undefined) delete process.env.WORCA_CHROME;
-  else process.env.WORCA_CHROME = prevChrome;
-});
+function neverStartTheRealChrome() {
+  const prevChrome = process.env.WORCA_CHROME;
+  process.env.WORCA_CHROME = 'none';
+  after(() => {
+    if (prevChrome === undefined) delete process.env.WORCA_CHROME;
+    else process.env.WORCA_CHROME = prevChrome;
+  });
+}
+neverStartTheRealChrome();
 
 const { bootDesignChat } = await import('./helpers/design-chat-boot.mjs');
 const { call, openWs, waitFrame, base } = await bootDesignChat(after);

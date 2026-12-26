@@ -3,35 +3,27 @@ import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 import { rm } from 'node:fs/promises';
 
-import { useTempHome } from './helpers/temp-home.mjs';
-import { checkRows } from './helpers/rows.mjs';
+import { useTempHomeUntilRunsStop } from './helpers/temp-home.mjs';
 import { stopAndSettle } from './helpers/stop-and-settle.mjs';
+import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// Why: before() moves WORCA_HOME only: without this line tests read the developer's real settings.json.
-useTempHome(after);
-
-let homeDir, srv, base, prevHome;
+let srv, base, runs;
+useTempHomeUntilRunsStop(after, () => runs, 'worca-cc-grapi-');
 const JSONH = { 'Content-Type': 'application/json' };
 
 before(async () => {
-  homeDir = tmpDir('worca-cc-grapi-');
-  prevHome = process.env.WORCA_HOME;
-  process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
-  const { app } = await import('../ui/server.mjs');
-  srv = appServer(app);
+  const mod = await import('../ui/server.mjs');
+  runs = mod._testing.ctx.runs;
+  srv = appServer(mod.app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
 });
 
 after(async () => {
-  const { _testing: { ctx: { runs } } } = await import('../ui/server.mjs');
-  await stopAndSettle(runs);
   if (srv) await new Promise((r) => srv.close(r));
-  if (prevHome === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prevHome;
   delete process.env.WORCA_MOCK;
-  await rm(homeDir, { recursive: true, force: true });
 });
 
 test('GET /api/guardrails lists built-ins FIRST (Permissive/Normal/Strict)', async () => {
@@ -188,7 +180,6 @@ test('POST /api/run validates guardrailsId: unknown 400, non-string 400, a built
 
 test('G13: GET /api/guardrails names the default (Normal on a fresh install); POST /api/run without guardrailsId runs it', async () => {
   const { prepare, tx } = await import('../src/core/db.mjs');
-  const { _testing: { ctx: { runs } } } = await import('../ui/server.mjs');
   const projectDir = tmpDir('worca-cc-grdef-');
   const postRun = (extra = {}) => fetch(`${base}/api/run`, {
     method: 'POST', headers: JSONH, body: JSON.stringify({ projectDir, prompt: 'demo task', mock: true, ...extra }),
@@ -207,6 +198,7 @@ test('G13: GET /api/guardrails names the default (Normal on a fresh install); PO
     assert.equal(await ranOn(await postRun()), 'permissive');
   } finally {
     tx(() => { prepare('DELETE FROM store_meta WHERE key = ?').run('guardrails:default'); });
+    await stopAndSettle(runs, (e) => e.projectDir === projectDir);
     await rm(projectDir, { recursive: true, force: true });
   }
 });

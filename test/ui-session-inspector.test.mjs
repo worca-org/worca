@@ -2,12 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { renderSessionInspector } from '../ui/public/graph/inspector.mjs';
+import { SESSION_SUBAGENTS_VERIFIED } from '../src/shared/engine-switch.mjs';
+import { SESSION_SHARED_SELECTABLE } from '../src/shared/graph/sessions.mjs';
+import { open } from './helpers/composer-shell.mjs';
+import { loopFixture } from './helpers/graph-view-fixture.mjs';
 
-// Why: No await below the first test: the runner drops tests that come after a slow one, and still passes.
-const { open } = await import('./helpers/composer-shell.mjs');
-const { SESSION_SUBAGENTS_VERIFIED } = await import('../src/shared/engine-switch.mjs');
-const { SESSION_SHARED_SELECTABLE } = await import('../src/shared/graph/sessions.mjs');
-const { loopFixture } = await import('./helpers/graph-view-fixture.mjs');
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
 const spec = { sid: 's_aaaaaaaa', members: ['n_impl', 'n_review'], closure: ['n_impl', 'n_review'], flows: [], internalWires: [], entryWires: [], exitWires: [], crossingLoops: [],
   settings: { label: 'One session', mode: 'subagents', hostModel: null, hostEffort: null } };

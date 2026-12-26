@@ -2,6 +2,7 @@ import { test, expect, pairedSidebar, snapshotOf, SLOW } from './fixtures.mjs';
 
 const send = (sidebar) => sidebar.getByRole('button', { name: 'Send' });
 const stop = (sidebar) => sidebar.getByRole('button', { name: 'Stop' });
+const untilTurnIsLive = (sidebar) => expect(sidebar.locator('.ask-msg-assistant .ask-answer').last()).toContainText('[mock]');
 const lastAssistant = (snap) => snap.messages.filter((m) => m.role === 'assistant').at(-1);
 
 test('a message carries page context; the answer STREAMS; worca stored the attachments', async ({ context, sw, extensionId, worca, site }) => {
@@ -45,8 +46,7 @@ test('a turn that ends while the socket is down still settles: hello re-syncs (r
   await sidebar.locator('textarea.ask-input').fill(`${SLOW} short`);
   await send(sidebar).click();
   await expect(stop(sidebar)).toBeVisible();
-  // Why: Wait for the live turn first, or Stop vanishes when the POST returns and this test flakes.
-  await expect(sidebar.locator('.ask-msg-assistant .ask-answer').last()).toContainText('[mock]');
+  await untilTurnIsLive(sidebar);
   await sidebar.evaluate(() => globalThis.__worcaSidebarTest.holdSocket());
   await expect.poll(async () => (await snapshotOf(worca, sidebar)).inFlight ?? null, { timeout: 30_000 }).toBeNull();
   await expect(stop(sidebar)).toBeVisible();

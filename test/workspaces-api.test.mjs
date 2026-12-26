@@ -8,12 +8,13 @@ import { basename, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 import { useTempHome } from './helpers/temp-home.mjs';
+import { sendNoProjectRunsToScratchRepo } from './helpers/scratch-cwd.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { seedWorkspacePipeline } from './helpers/db-seed.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { writeStoreMeta, recordArtifact } from '../src/core/artifacts.mjs';
 import { noProjectWorkDir, projectKey } from '../src/core/store.mjs';
-import { _resetForTests, getDb } from '../src/core/db.mjs';
+import { getDb } from '../src/core/db.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 function gitBusy(dir) {
@@ -53,33 +54,13 @@ async function rmWithRetry(dir, { attempts = 12, stepMs = 25 } = {}) {
   }
 }
 
-// Why: A run can still write after after() puts WORCA_HOME back: without this, into the caller's store.
-// Why: Runs outlive the after() below: without this, late writes land in the WORCA_HOME the shell exported.
-useTempHome(after);
+const scratchRepo = sendNoProjectRunsToScratchRepo();
 
-const origCwd = process.cwd();
-let cwdSandbox = null;
-
-let homeDir, srv, base, runs, summarizeRuns, prevHome, testing;
+let srv, base, runs, summarizeRuns, testing;
 const JSONH = { 'Content-Type': 'application/json' };
 const created = [];
 
 before(async () => {
-  cwdSandbox = tmpDir('worca-cc-wsapi-cwd-');
-  const g = (a) => spawnSync('git', a, { cwd: cwdSandbox });
-  g(['init', '-q', '-b', 'main']);
-  g(['config', 'user.email', 't@t']);
-  g(['config', 'user.name', 't']);
-  writeFileSync(join(cwdSandbox, 'README.md'), '# sandbox\n');
-  g(['add', '-A']);
-  g(['commit', '-qm', 'init']);
-  // Why: A run with no project folder works in the current one: without this, in your own checkout.
-  process.chdir(cwdSandbox);
-
-  homeDir = tmpDir('worca-cc-wsapi-');
-  prevHome = process.env.WORCA_HOME;
-  process.env.WORCA_HOME = homeDir;
-  _resetForTests();
   process.env.WORCA_MOCK = '1';
   const mod = await import('../ui/server.mjs');
   runs = mod._testing.ctx.runs;
@@ -99,15 +80,12 @@ after(async () => {
   runs.clear();
   // Why: Stopped runs still have git writing in these folders: without this wait their removal flakes.
   // Why: A stopped run's teardown git outlives stop(): removing the repos under it fails with ENOTEMPTY.
-  await drainWorktrees(launches, [...created, cwdSandbox].filter(Boolean));
-  if (prevHome === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prevHome;
+  await drainWorktrees(launches, [...created, scratchRepo]);
   delete process.env.WORCA_MOCK;
-  _resetForTests();
-  process.chdir(origCwd);
-  if (cwdSandbox) await rmWithRetry(cwdSandbox);
-  await rmWithRetry(homeDir);
   await Promise.all(created.map((d) => rmWithRetry(d)));
 });
+
+const homeDir = useTempHome(after);
 
 function freshRepo(prefix = 'worca-cc-wsapi-repo-') {
   const dir = templateRepo('wsapi-repo', { branch: 'main', user: true, files: { 'README.md': '# hi\n' }, prefix });
@@ -631,11 +609,17 @@ test('remove with rescan: partial runs wf_workspace_resynth and saves through fi
   stopRunsOf(ws.id);
 });
 
-test('partial is never left paused: unavailable → recommended full + 400 on request; a run that slips through ENDS (error); a launch over an uncovered map falls back to full; Re-scan is not refused', async () => {
-  const { ws, a } = await mappedWorkspace('Uncovered');
+async function workspaceWithUnmappedMember(name) {
+  const mapped = await mappedWorkspace(name);
   testing.setAutoRescan(false);
-  try { assert.equal((await post(`/api/workspaces/${ws.id}/members`, { add: [await freshRepo()] })).status, 200); }
+  try { assert.equal((await post(`/api/workspaces/${mapped.ws.id}/members`, { add: [await freshRepo()] })).status, 200); }
   finally { testing.setAutoRescan(true); }
+  return mapped;
+}
+const storedWorkspace = async (id) => (await (await get(`/api/workspaces/${id}`)).json()).workspace;
+
+test('a partial re-scan over a map that misses a member: full is recommended, a request gets 400, and a run that slips through ends as an error, never paused', async () => {
+  const { ws, a } = await workspaceWithUnmappedMember('Uncovered');
   const rec = (await (await get(`/api/workspaces/${ws.id}/members/remove-impact?path=${encodeURIComponent(a)}`)).json()).recommendation;
   assert.equal(rec.level, 'full');
   assert.equal(rec.partialAvailable, false);
@@ -643,10 +627,8 @@ test('partial is never left paused: unavailable → recommended full + 400 on re
   const p = await post(`/api/workspaces/${ws.id}/members`, { remove: a, rescan: 'partial' });
   assert.equal(p.status, 400);
   assert.match((await p.json()).error, /partial re-scan is not available/);
-  const cur = (await (await get(`/api/workspaces/${ws.id}`)).json()).workspace;
 
-  // Why: Before any full scan of this workspace: one that ends in time stores the map, and this flakes.
-  const started = await testing.startAutoRescan(cur, { workflowId: 'wf_workspace_resynth' });
+  const started = await testing.startAutoRescan(await storedWorkspace(ws.id), { workflowId: 'wf_workspace_resynth' });
   assert.ok(started.runId, JSON.stringify(started));
   let endedState = null;
   const ended = await until(() => {
@@ -658,8 +640,11 @@ test('partial is never left paused: unavailable → recommended full + 400 on re
   assert.equal(ended, 'error', 'a partial re-scan that cannot run ends; it never sits paused owning the workspace');
   assert.equal(endedState && endedState.target, 'workspace');
   assert.equal(endedState && endedState.workspaceId, ws.id);
+});
 
-  const out = await testing.afterMembersChanged(cur, [], { rescan: 'partial' });
+test('a member change that picks partial over a map that misses a member runs a full re-scan instead; Re-scan is not refused after it', async () => {
+  const { ws } = await workspaceWithUnmappedMember('Uncovered Launch');
+  const out = await testing.afterMembersChanged(await storedWorkspace(ws.id), [], { rescan: 'partial' });
   assert.equal(out.mode, 'full');
   assert.match(out.note, /partial re-scan could not run/);
   assert.equal(runs.get(out.runId).orch.workflowId, 'wf_workspace_scan');
@@ -671,10 +656,7 @@ test('partial is never left paused: unavailable → recommended full + 400 on re
 });
 
 test('remove with rescan: none over a map that misses a member says so on the pruned notice', async () => {
-  const { ws, a } = await mappedWorkspace('Short');
-  testing.setAutoRescan(false);
-  try { assert.equal((await post(`/api/workspaces/${ws.id}/members`, { add: [await freshRepo()] })).status, 200); }
-  finally { testing.setAutoRescan(true); }
+  const { ws, a } = await workspaceWithUnmappedMember('Short');
   const body = await (await post(`/api/workspaces/${ws.id}/members`, { remove: a, rescan: 'none' })).json();
   assert.equal(body.recommendation.level, 'full');
   assert.equal(body.rescan.mode, 'none', 'the pick stands');

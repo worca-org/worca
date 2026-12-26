@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, createVerify } from 'node:crypto';
-import { writeFileSync } from 'node:fs';
+import { readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { appConfigured, loadAppConfig, appJwt, resolveInstallation, mintInstallationToken, scopedPermissions } from '../src/core/github-app.mjs';
 import { githubEnv, readGithubCredentials, stripGithubCredentials } from '../src/core/github-credentials.mjs';
 import { githubMode } from '../src/core/deployment.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const PEM = privateKey.export({ type: 'pkcs1', format: 'pem' });
@@ -111,14 +112,15 @@ test('mint: never above what the installation grants (an App for issues only sti
   assert.deepEqual(scopedPermissions('write', null), { contents: 'write', metadata: 'read', pull_requests: 'write', issues: 'write' });
 });
 
-test('githubEnv in App mode: the minted token in this call\'s env only; the key never; nothing on disk', async () => {
-  const { env, error } = await githubEnv('write', { base: ENV, fetchImpl: fakeGithub() });
+test('githubEnv in App mode: the minted token in this call\'s env only; the key never; no file in the temp folder', async () => {
+  const temp = tmpDir('worca-app-temp-');
+  const { env, error } = await withEnv({ TMPDIR: temp, TEMP: temp, TMP: temp }, () => githubEnv('write', { base: ENV, fetchImpl: fakeGithub() }));
+  assert.deepEqual(readdirSync(temp), []);
   assert.equal(error, null);
   assert.equal(env.GH_TOKEN, 'ghs_token1');
   assert.equal(env.WORCA_GIT_TOKEN, 'ghs_token1');
   for (const k of ['WORCA_GH_APP_ID', 'WORCA_GH_APP_KEY_B64', 'WORCA_GH_APP_INSTALLATION_ID']) assert.equal(env[k], undefined, k);
   assert.equal(env.GIT_CONFIG_KEY_1, 'credential.https://github.com.helper');
-  // Why: Counting files in the shared temp folder here would flake: other suites write there too.
   const second = await githubEnv('write', { base: ENV, fetchImpl: fakeGithub() });
   assert.equal(second.env.GH_TOKEN, 'ghs_token1', 'a fresh fake, a fresh mint');
 });

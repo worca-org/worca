@@ -37,17 +37,16 @@ test('withJudgeModel stores no suggestion; a picked model must be in the list', 
   assert.equal(claudeModels([{ id: 'gpt-5', label: 'GPT-5', harnesses: ['codex'] }, ...CATALOG], { envOf: () => undefined, processEnv: {}, userEnv: {}, userSettings: {} }).length, 4);
 });
 
-// Why: Left out, claudeModels reads the developer's own env and real Claude Code settings.
-const quiet = { envOf: () => undefined, processEnv: {}, userEnv: {}, userSettings: {} };
+const withoutThisMachinesSettings = { envOf: () => undefined, processEnv: {}, userEnv: {}, userSettings: {} };
 test('P4-Q17: each model says who pays for a check with it', () => {
   assert.deepEqual(claudeModels([{ id: 'claude-opus-5-5', label: 'Opus 5.5' },
-    { id: 'claude-opus-5-5-gw', label: 'Opus 5.5 (gateway)', env: { ANTHROPIC_BASE_URL: 'https://gw.example' } }], quiet),
+    { id: 'claude-opus-5-5-gw', label: 'Opus 5.5 (gateway)', env: { ANTHROPIC_BASE_URL: 'https://gw.example' } }], withoutThisMachinesSettings),
   [{ id: 'claude-opus-5-5', label: 'Opus 5.5', pays: 'Claude sign-in', ready: true }, { id: 'claude-opus-5-5-gw', label: 'Opus 5.5 (gateway)', pays: 'Custom endpoint', ready: true }]);
 });
 
 test('N3: a cloud or broker that routes the model is named, never "Claude sign-in"', () => {
   const row = [{ id: 'claude-opus-5-5', label: 'Opus 5.5' }];
-  const pays = (o) => claudeModels(row, { ...quiet, ...o })[0].pays;
+  const pays = (o) => claudeModels(row, { ...withoutThisMachinesSettings, ...o })[0].pays;
   assert.equal(pays({ envOf: () => ({ CLAUDE_CODE_USE_VERTEX: '1' }) }), 'Google Vertex AI', 'the model env routes it');
   assert.equal(pays({ processEnv: { CLAUDE_CODE_USE_BEDROCK: '1' } }), 'Amazon Bedrock, set where Worca runs');
   assert.equal(pays({ userEnv: { CLAUDE_CODE_USE_VERTEX: 'true' } }), 'Google Vertex AI, set in your Claude Code settings');
@@ -57,8 +56,7 @@ test('N3: a cloud or broker that routes the model is named, never "Claude sign-i
     'Custom endpoint', 'the model env sends it to an endpoint and turns the cloud off ("0"), so the ambient Vertex switch does not apply');
 });
 
-const quiet2 = quiet;
-const pays2 = (o) => claudeModels([{ id: 'claude-opus-5-5', label: 'Opus 5.5' }], { ...quiet2, ...o })[0].pays;
+const pays2 = (o) => claudeModels([{ id: 'claude-opus-5-5', label: 'Opus 5.5' }], { ...withoutThisMachinesSettings, ...o })[0].pays;
 
 test('Fix round 1: a key in the model own env is named, never "Claude sign-in"', () => {
   assert.equal(pays2({ envOf: () => ({ ANTHROPIC_API_KEY: 'k' }) }), "An API key in this model's settings");
@@ -80,8 +78,8 @@ test('Fix round 1: other routing Worca can see, in P4-Q17 order', () => {
 test('Fix round 1+2: hidden built-ins are never listed, suggested or stored automatically; a saved hidden model still validates', async () => {
   const cat = CATALOG.map((m) => (m.id === 'claude-opus-5-5' ? { ...m, hidden: true } : m));
   const catalog = async () => cat;
-  assert.ok(!claudeModels(cat, quiet2).some((m) => m.id === 'claude-opus-5-5'));
-  assert.equal(suggestJudgeModel(claudeModels(cat, quiet2)).id, 'claude-sonnet-5-5', 'the hidden Opus is not suggested by the family order');
+  assert.ok(!claudeModels(cat, withoutThisMachinesSettings).some((m) => m.id === 'claude-opus-5-5'));
+  assert.equal(suggestJudgeModel(claudeModels(cat, withoutThisMachinesSettings)).id, 'claude-sonnet-5-5', 'the hidden Opus is not suggested by the family order');
   await checkJudgeModel('claude-opus-5-5', { catalog });
   assert.deepEqual(await withJudgeModel('wf_x', { judge: { model: 'claude-opus-5-5' } }, null, { catalog }), { judge: { model: 'claude-opus-5-5' } });
   await assert.rejects(checkJudgeModel('gpt-9', { catalog }), { code: 'BAD_REQUEST' });
@@ -131,16 +129,16 @@ test('a needs-sign-in row is never suggested; nothing ready gives null', () => {
   const ms = [R('claude-opus-5-5', { ready: false }), R('claude-sonnet-5-5')];
   assert.equal(suggestJudgeModel(ms, new Set(), { deep: 'claude-opus-5-5' }).id, 'claude-sonnet-5-5');
   assert.equal(suggestJudgeModel([R('a', { ready: false })], new Set()), null);
-  assert.equal(claudeModels([{ id: 'claude-x', label: 'X', needsSignIn: true }], quiet)[0].ready, false);
+  assert.equal(claudeModels([{ id: 'claude-x', label: 'X', needsSignIn: true }], withoutThisMachinesSettings)[0].ready, false);
 });
 test('a Copilot-only install (bridged ready rows, Claude signed out) gets a Copilot model, never Opus', () => {
   const bridged = { id: 'copilot-claude-opus-5-5', label: 'Opus (Copilot)', harnesses: ['claude'], connection: { kind: 'provider', provider: 'copilot', api: null, codex: false, prefer: 'claude' } };
-  const rows = claudeModels([{ id: 'claude-opus-5-5', label: 'Opus 5.5', harnesses: ['claude'] }, bridged], { ...quiet, claudeAuth: 'signed-out' });
+  const rows = claudeModels([{ id: 'claude-opus-5-5', label: 'Opus 5.5', harnesses: ['claude'] }, bridged], { ...withoutThisMachinesSettings, claudeAuth: 'signed-out' });
   assert.deepEqual(rows.map((m) => [m.id, m.ready]), [['claude-opus-5-5', false], ['copilot-claude-opus-5-5', true]]);
   assert.equal(suggestJudgeModel(rows, new Set(), { deep: 'claude-opus-5-5' }).id, 'copilot-claude-opus-5-5');
 });
 test('an endpoint row stays ready signed out', () => {
-  const rows = claudeModels([{ id: 'gw-opus', label: 'GW', env: { ANTHROPIC_BASE_URL: 'https://gw.example' } }], { ...quiet, envOf: (id) => (id === 'gw-opus' ? { ANTHROPIC_BASE_URL: 'https://gw.example' } : undefined), claudeAuth: 'signed-out' });
+  const rows = claudeModels([{ id: 'gw-opus', label: 'GW', env: { ANTHROPIC_BASE_URL: 'https://gw.example' } }], { ...withoutThisMachinesSettings, envOf: (id) => (id === 'gw-opus' ? { ANTHROPIC_BASE_URL: 'https://gw.example' } : undefined), claudeAuth: 'signed-out' });
   assert.equal(rows[0].ready, true);
 });
 test('a Deep role on a hidden built-in is followed; judgeModelOfExample: stored wins, criteria + no judge follows, none → null', async () => {

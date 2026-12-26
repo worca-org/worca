@@ -30,7 +30,6 @@ test('a header click calls onSessionClick with the sid; the aria label carries t
 });
 
 const OPEN = { claude: true };
-// Why: `after`, never afterEach: a release after each test also stops the shared app's timers.
 const trackDom = useDomRelease(after);
 function mount(opts = {}, state = groupedRunningState(), decorOpts = {}) {
   const dom = trackDom(new JSDOM('<!doctype html><body><div class="run-flow-wrap"><div id="h"></div></div></body>'));

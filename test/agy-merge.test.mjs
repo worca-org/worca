@@ -2,29 +2,21 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-const home = tmpDir('worca-cc-agy-merge-home-');
-const whome = tmpDir('worca-cc-agy-merge-whome-');
-const dirs = [home, whome];
-const prevEnv = {
-  HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_HOME: process.env.WORCA_HOME,
-  WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK,
-};
-// Why: With WORCA_HOME alone, these tests would overwrite the developer's real settings.json.
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.env.WORCA_HOME = whome;
+const home = useTempHome(after, 'worca-cc-agy-merge-home-');
+const dirs = [];
+const prevFallback = process.env.WORCA_TEST_ALLOW_HOME_FALLBACK;
 process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
 
 const { agyVariantGroups, mergeAgyVariants } = await import('../src/core/agy-merge.mjs');
 const { setNodeModel, projectModelPicks } = await import('../src/core/config.mjs');
 const { settingsFile, addGlobalModel, listGlobalModels } = await import('../src/core/settings.mjs');
 const { addProject } = await import('../src/core/projects.mjs');
-const { _resetForTests } = await import('../src/core/db.mjs');
 
 after(() => {
-  _resetForTests();
-  for (const [k, v] of Object.entries(prevEnv)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  if (prevFallback === undefined) delete process.env.WORCA_TEST_ALLOW_HOME_FALLBACK; else process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = prevFallback;
   for (const d of dirs) rmSync(d, { recursive: true, force: true });
 });
 

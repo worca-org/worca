@@ -28,8 +28,7 @@ async function untilSettled(runId, ms = 90000) {
   }
   throw new Error(`run ${runId} never settled`);
 }
-// Why: A run reads done before it stamps the scope: without this wait it still writes during teardown.
-async function untilStamped(scope, pipelineId, ms = 30000) {
+async function untilRunStoppedWriting(scope, pipelineId, ms = 30000) {
   const t0 = Date.now();
   for (;;) {
     if ((await readScopeState(memoryRoot(), scope)).lastDefragRunId === pipelineId) return;
@@ -140,7 +139,7 @@ test('the Memory view\'s Defragment button starts a run on the Settings › Memo
     const entry = runs.get(runId);
     const done = await untilSettled(runId);
     assert.equal(done.status, 'done', JSON.stringify({ status: done.status, detail: done.pauseDetail }));
-    await untilStamped(projectScope(project.key), entry.pipelineId);
+    await untilRunStoppedWriting(projectScope(project.key), entry.pipelineId);
     const node = entry.orch.getState().stepper.graph.nodes.find((n) => n.id === 'n_defrag');
     assert.deepEqual([node.model, node.effort], ['claude-haiku-4-5', 'high'], 'the wrapper sends no pair; the run resolved the setting');
   } finally { await post('/api/settings', { memoryDefrag: null }); }
@@ -167,7 +166,7 @@ test('POST /api/run: a pair named at the start of a defragment run beats the set
     const entry = runs.get(runId);
     const done = await untilSettled(runId);
     assert.equal(done.status, 'done', JSON.stringify({ status: done.status, detail: done.pauseDetail }));
-    await untilStamped(projectScope(project.key), entry.pipelineId);
+    await untilRunStoppedWriting(projectScope(project.key), entry.pipelineId);
     const node = entry.orch.getState().stepper.graph.nodes.find((n) => n.id === 'n_defrag');
     assert.deepEqual([node.model, node.effort], ['claude-opus-5-5', 'medium'], 'the pair named at start, in the catalog\'s casing — not the setting');
     const o = await post('/api/run', { projectDir: project.path, workflowId: 'wf_default', prompt: 'demo task', model: 42, effort: 'max', scheduledFor: new Date(Date.now() + 86400000).toISOString() });

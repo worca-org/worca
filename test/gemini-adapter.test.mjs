@@ -184,8 +184,14 @@ test('createAgyThinkingReader reads thinking by step from transcript_full.jsonl,
   writeFileSync(file, readFileSync(file, 'utf8') + ' done"}\nnot json\n' + line({ step_index: 4, thinking: '   ' }));
   assert.equal(read(cid, 3), 'half done');
   assert.equal(read(cid, 4), '');
-  // Why: No file is there, so this passes without the id check: an id with `..` could read another folder.
-  assert.equal(read('../etc', 1), '');
+});
+
+test('a conversation id that climbs out of the folder reads nothing, even where a transcript lies', () => {
+  const home = tmp();
+  const file = agyTranscriptPath('../etc', home);
+  mkdirSync(join(file, '..'), { recursive: true });
+  writeFileSync(file, `${JSON.stringify({ step_index: 1, thinking: 'of another folder' })}\n`);
+  assert.equal(createAgyThinkingReader({ home })('../etc', 1), '');
 });
 
 test('createAgyThinkingReader never blocks on a named pipe and never follows a symlink at the transcript path', POSIX, () => {

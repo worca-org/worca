@@ -85,9 +85,15 @@ test('derive: what the broker cannot serve is refused by name, never routed', ()
   assert.match(d.routes.get('two-keys').error, /sets both/);
   assert.match(d.routes.get('hdr').error, /not ANTHROPIC_CUSTOM_HEADERS/);
   assert.match(d.routes.get('plain-http').error, /https/);
-  // Why: Only one accepted model uses this secret, so a second host for the same secret is not tried here.
   assert.ok(d.routes.get('same-secret-other-host').slot);
   assert.equal(derivePluginSlots([{ plugin: 'x', id: 'local', env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:11434' } }]).slots.length, 0);
+});
+
+test('derive: a secret pinned to one host is never sent to a second host', () => {
+  const d = derivePluginSlots([envModel('https://llm.acme.dev'), { ...envModel('https://other.example'), id: 'acme-2' }]);
+  assert.deepEqual(d.slots.map((s) => s.upstream), ['https://llm.acme.dev']);
+  assert.ok(d.routes.get('acme-1').slot);
+  assert.match(d.routes.get('acme-2').error, /its secret "acmeKey" is used for more than one host/);
 });
 
 test('derive: a bridged plugin model gets a slot only for an origin nobody else pins', () => {

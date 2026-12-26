@@ -110,6 +110,19 @@ test('filters: member / kind / confidence / state / pair narrow the table; the c
   assert.equal(none.querySelector('.wm-none td').textContent, 'No edges');
 });
 
+test('a filter on a project that a re-scan dropped is gone: every edge is shown and the project select reads All', () => {
+  const root = renderMapTab(payload(), { doc, filters: { ...emptyMapFilters(), member: 'dropped-project' } });
+  assert.equal(root.querySelectorAll('.wm-row').length, EDGES.length);
+  assert.equal(root.querySelector('select[data-filter="member"]').value, '');
+});
+
+test('a screen reader reaches every project pair of the map: nothing around a focusable pair hides what is inside', () => {
+  const pairs = [...renderMapTab(payload(), { doc }).querySelectorAll('svg.wm-graph [tabindex="0"]')];
+  assert.ok(pairs.length > 0);
+  for (const p of pairs) assert.equal(p.parentElement.closest('[role="img"], [role="presentation"], [role="none"], [aria-hidden="true"]'), null);
+  assert.equal(pairs[0].closest('svg').getAttribute('role'), 'group');
+});
+
 test('a table longer than ROW_MAX paints the first 500 rows and a "+N more" row; the badge still counts every edge', () => {
   const many = Array.from({ length: 600 }, (_, i) => ({ id: edgeId('web', 'billing-api', 'http', `http:GET /r${i}`), from: 'web', to: 'billing-api', kind: 'http',
     norm: `http:GET /r${i}`, display: `GET /r${i}`, confidence: 'exact', state: 'auto', evidence: { from: [], to: [] } }));

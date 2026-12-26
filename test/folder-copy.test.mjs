@@ -392,7 +392,6 @@ test('an absolute link to a place in the folder leads into the copy, however the
   assert.deepEqual(asked.mock.calls.map((c) => c.arguments[0]).filter((p) => p.startsWith(away)), [], 'where a link leads out is not asked of the disk: it can be on one that does not answer');
 });
 
-// Why: A file can also become a FIFO after its lstat: an open without O_NONBLOCK then blocks forever.
 async function afterFirstLstat(swaps, fn, { before = false } = {}) {
   const { createRequire, syncBuiltinESMExports } = await import('node:module');
   const fspCjs = createRequire(import.meta.url)('node:fs/promises');

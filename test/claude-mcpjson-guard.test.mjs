@@ -4,6 +4,7 @@ import { rm, writeFile, readFile, chmod, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { runClaude } from '../src/core/claude-runner.mjs';
 import { unapprovedMcpjsonNames } from '../src/core/mcpjson-approval.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const POSIX_SHIM = { skip: process.platform === 'win32' ? 'fake claude shim is a POSIX shell script' : false };
@@ -11,10 +12,8 @@ process.env.WORCA_HOST_GUARD = '0';
 
 const dirs = [];
 const tmp = async (p = 'worca-cc-mcpjson-guard-') => { const d = tmpDir(p); dirs.push(d); return d; };
-const prevHome = process.env.HOME;
-// Why: With the real HOME, approvals in the person's own ~/.claude would decide these results.
-process.env.HOME = await tmp('worca-cc-mcpjson-guard-home-');
-after(async () => { process.env.HOME = prevHome; await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true }))); });
+useTempHome(after);
+after(async () => { await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true }))); });
 
 async function fakeBin(dir, outFile) {
   const bin = join(dir, 'fake-claude.sh');

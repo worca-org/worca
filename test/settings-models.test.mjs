@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -7,30 +7,20 @@ import {
 } from '../src/core/settings.mjs';
 import { EFFORTS } from '../src/core/model-env.mjs';
 import { checkRows } from './helpers/rows.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
 
-// Why: settings.json follows HOME, not WORCA_HOME: without a temp HOME these tests overwrite the real one.
-async function withSandbox(fn) {
-  const home = tmpDir('worca-cc-models-');
-  const prev = {
-    HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE,
-    WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK,
-  };
-  process.env.HOME = home; process.env.USERPROFILE = home;
-  process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
-  try { return await fn(home); }
-  finally {
-    for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK']) {
-      if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k];
-    }
-    await rm(home, { recursive: true, force: true });
-  }
+after(() => { delete process.env.WORCA_TEST_ALLOW_HOME_FALLBACK; });
+const home = useTempHome(after, 'worca-cc-models-');
+process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
+async function withNoSettingsYet(fn) {
+  await rm(settingsFile(), { force: true });
+  return fn();
 }
 
 const readRawSettings = async () => JSON.parse(await readFile(settingsFile(), 'utf8'));
 
 test('add: full entry round-trips; efforts normalize to EFFORTS order', async () => {
-  await withSandbox(async () => {
+  await withNoSettingsYet(async () => {
     const added = await addGlobalModel({
       id: 'glm-4.7', label: 'GLM 4.7 (proxy)', efforts: ['high', 'medium'],
       env: { ANTHROPIC_BASE_URL: 'https://proxy.example/v1', ANTHROPIC_AUTH_TOKEN: '${MY_TOKEN}' },
@@ -44,7 +34,7 @@ test('add: full entry round-trips; efforts normalize to EFFORTS order', async ()
 });
 
 test('add: minimal entry gets id-as-label and the full effort set; stored shape is MINIMAL', async () => {
-  await withSandbox(async () => {
+  await withNoSettingsYet(async () => {
     const added = await addGlobalModel({ id: 'my-fine-tune' });
     assert.deepEqual(added, { id: 'my-fine-tune', label: 'my-fine-tune', efforts: [...EFFORTS] });
     assert.deepEqual((await readRawSettings()).models, [{ id: 'my-fine-tune' }]);
@@ -52,7 +42,7 @@ test('add: minimal entry gets id-as-label and the full effort set; stored shape 
 });
 
 test('add: rejections — missing id, duplicate id (case-insensitive), unknown effort, reserved/bad env', async () => {
-  await withSandbox(async () => {
+  await withNoSettingsYet(async () => {
     await assert.rejects(addGlobalModel({}), /model id must be a non-empty string/);
     await assert.rejects(addGlobalModel({ id: '  ' }), /model id must be a non-empty string/);
     await addGlobalModel({ id: 'M1' });
@@ -67,7 +57,7 @@ test('add: rejections — missing id, duplicate id (case-insensitive), unknown e
 });
 
 test('update: label/efforts reset semantics and per-key env merge', async () => {
-  await withSandbox(async () => {
+  await withNoSettingsYet(async () => {
     await addGlobalModel({ id: 'm1', label: 'One', efforts: ['medium'], env: { A: '1', B: '2' } });
 
     let m = await updateGlobalModel('m1', { env: { B: null, C: '3' } });
@@ -87,7 +77,7 @@ test('update: label/efforts reset semantics and per-key env merge', async () => 
 });
 
 test('remove: deletes the entry, drops the key when empty, throws on unknown', async () => {
-  await withSandbox(async () => {
+  await withNoSettingsYet(async () => {
     await addGlobalModel({ id: 'm1' });
     await addGlobalModel({ id: 'm2' });
     await removeGlobalModel('M1');
@@ -100,7 +90,7 @@ test('remove: deletes the entry, drops the key when empty, throws on unknown', a
 });
 
 test('reader: hand-edited junk is dropped loudly, salvage is per-entry; a non-array models value reads as []', async () => {
-  await withSandbox(async (home) => {
+  await withNoSettingsYet(async () => {
     await checkRows([
       { name: 'reader: hand-edited junk is dropped loudly, salvage is per-entry', run: async () => {
         await mkdir(join(home, '.worca-cc'), { recursive: true });
@@ -128,7 +118,7 @@ test('reader: hand-edited junk is dropped loudly, salvage is per-entry; a non-ar
 });
 
 test('read-modify-write: catalog writes never disturb other/unknown settings keys', async () => {
-  await withSandbox(async (home) => {
+  await withNoSettingsYet(async () => {
     await mkdir(join(home, '.worca-cc'), { recursive: true });
     await writeFile(settingsFile(), JSON.stringify({ root: '/somewhere', futureKey: { a: 1 } }));
     await addGlobalModel({ id: 'm1' });
@@ -141,7 +131,7 @@ test('read-modify-write: catalog writes never disturb other/unknown settings key
 });
 
 test('cost: {free:true} and {perMtok} round-trip and are stored verbatim', async () => {
-  await withSandbox(async () => {
+  await withNoSettingsYet(async () => {
     await checkRows([
       { name: 'cost: {free:true} round-trips and is stored verbatim', run: async () => {
         const added = await addGlobalModel({
@@ -166,7 +156,7 @@ test('cost: {free:true} and {perMtok} round-trip and are stored verbatim', async
 });
 
 test('cost: free wins over perMtok; {free:false}/{} are no override', async () => {
-  await withSandbox(async () => {
+  await withNoSettingsYet(async () => {
     const a = await addGlobalModel({ id: 'a', cost: { free: true, perMtok: { input: 9 } } });
     assert.deepEqual(a.cost, { free: true });
     const b = await addGlobalModel({ id: 'b', cost: { free: false } });
@@ -178,7 +168,7 @@ test('cost: free wins over perMtok; {free:false}/{} are no override', async () =
 });
 
 test('cost: write-path rejections leak nothing', async () => {
-  await withSandbox(async () => {
+  await withNoSettingsYet(async () => {
     await assert.rejects(addGlobalModel({ id: 'x', cost: 'nope' }), /cost must be an object/);
     await assert.rejects(addGlobalModel({ id: 'x', cost: { free: 'yes' } }), /cost\.free must be a boolean/);
     await assert.rejects(addGlobalModel({ id: 'x', cost: { perMtok: 5 } }), /cost\.perMtok must be an object/);
@@ -190,7 +180,7 @@ test('cost: write-path rejections leak nothing', async () => {
 });
 
 test('cost: update adds, replaces wholesale, and clears with null', async () => {
-  await withSandbox(async () => {
+  await withNoSettingsYet(async () => {
     await addGlobalModel({ id: 'm1', label: 'One' });
     let m = await updateGlobalModel('m1', { cost: { free: true } });
     assert.deepEqual(m.cost, { free: true });
@@ -205,7 +195,7 @@ test('cost: update adds, replaces wholesale, and clears with null', async () => 
 });
 
 test('cost reader: an invalid cost is dropped loudly, the rest of the entry survives', async () => {
-  await withSandbox(async (home) => {
+  await withNoSettingsYet(async () => {
     await mkdir(join(home, '.worca-cc'), { recursive: true });
     await writeFile(settingsFile(), JSON.stringify({
       models: [{ id: 'bent', cost: { perMtok: { bogus: 1 } } }, { id: 'ok', cost: { free: true } }],
@@ -220,7 +210,7 @@ test('cost reader: an invalid cost is dropped loudly, the rest of the entry surv
 test('a damaged models value is named in the log by its place and its fault, never by what it holds', async (t) => {
   const said = [];
   t.mock.method(console, 'warn', (...a) => said.push(a.join(' ')));
-  await withSandbox(async (home) => {
+  await withNoSettingsYet(async () => {
     await mkdir(join(home, '.worca-cc'), { recursive: true });
     const key = 'k3y-0f-the-endpoint';
     const read = async (models) => { said.length = 0; await writeFile(settingsFile(), JSON.stringify({ models })); return listGlobalModels().map((m) => m.id); };

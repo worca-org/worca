@@ -215,6 +215,10 @@ test('the code that finishes an update is loaded before npm replaces the files',
   for (const file of ['ui-supervisor.mjs', 'ui-update.mjs']) assert.ok(loaded.some((url) => url.endsWith(`/src/core/${file}`)), file);
 });
 
+const waitForInstanceFileThatUiStopReads = (file, pid) => waitFor(async () => {
+  try { return JSON.parse(await readFile(file, 'utf8')).pid === pid; } catch { return false; }
+});
+
 test('lifecycle: real server start -> instance file -> restart (new pid) -> stop (graceful, exit 0)', { timeout: 90000 }, async () => {
   const home = await freshHome();
   const port = await freePort();
@@ -250,13 +254,7 @@ test('lifecycle: real server start -> instance file -> restart (new pid) -> stop
         await new Promise((res) => setTimeout(res, 150));
       }
       assert.ok(pid2, `restart did not bring up a new server: ${second.out()} ${second.err()}`);
-      // Why: /api/health answers before ui.json is written: a stop sent then looks at port 4317 and fails.
-      let named = false;
-      for (let i = 0; i < 100 && !named; i++) {
-        try { named = JSON.parse(await readFile(file, 'utf8')).pid === pid2; } catch {}
-        if (!named) await new Promise((res) => setTimeout(res, 50));
-      }
-      assert.ok(named, 'restarted server wrote its instance file');
+      await waitForInstanceFileThatUiStopReads(file, pid2);
       assert.match(second.out(), /Starting Worca UI/);
       assert.doesNotMatch(second.out(), /not running/, 'restart is quiet about the stop it just did');
 

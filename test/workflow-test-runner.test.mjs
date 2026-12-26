@@ -22,8 +22,7 @@ beforeEach(async () => {
   homes.push(home); _resetForTests(); process.env.WORCA_HOME = home;
 });
 const holders = new Set();
-// Why: The runner's cost poll is unref'd: without this timer Node 22 ends the event loop mid-test.
-const holdLoop = () => { const h = setInterval(() => {}, 60_000); holders.add(h); return () => { clearInterval(h); holders.delete(h); }; };
+const keepNodeAliveUntilReleased = () => { const h = setInterval(() => {}, 60_000); holders.add(h); return () => { clearInterval(h); holders.delete(h); }; };
 after(() => { for (const h of holders) clearInterval(h); holders.clear(); });
 after(async () => { _resetForTests(); delete process.env.WORCA_HOME; await Promise.all(homes.map((d) => rm(d, { recursive: true, force: true }))); });
 
@@ -42,7 +41,7 @@ function harness({ plan = () => ({ status: 'done', cost: 0.5 }), refuse = null }
       const p = plan(body, workflowTest.use, n);
       let finish;
       const launch = new Promise((r) => { finish = r; });
-      const release = holdLoop();
+      const release = keepNodeAliveUntilReleased();
       const e = { orch, launch, status: 'running', pipelineId, text: p.text ?? '# Result\n\nProblem solved here',
         end(status) { if (e.status !== 'running') return; e.status = status; liveNow -= 1; release(); finish(); } };
       orch.answer = (id, payload) => { e.answered = [id, payload]; setImmediate(() => e.end(p.status)); return true; };
@@ -734,7 +733,7 @@ test('an error between two tries stops the tries that still run', async () => {
   const [first, ...others] = h.started.map((s) => s.runKey);
   failWrites('UPDATE OF status ON wf_test_tries', "NEW.status = 'running'");
   h.entries.get(first).end('done');
-  await until(() => h.stopped.length > 0, 1000);
+  await until(() => h.stopped.length > 0);
   await runner.idle(run.id);
   assert.deepEqual(h.stopped, others);
   const st = store.readTestRun(run.id);

@@ -336,6 +336,13 @@ test('remote mode (#693): the probe offers an enclosing repository root only ins
   }
 });
 
+async function endTurnBeforeMockModeIsOver(store, turnId) {
+  for (const t0 = Date.now(); turnId && store.getMessage(turnId)?.status === 'streaming';) {
+    if (Date.now() - t0 > 10000) throw new Error('the event turn did not end');
+    await new Promise((res) => setTimeout(res, 25));
+  }
+}
+
 test('remote mode: a project card adding a folder outside Worca\'s folders fails FS_OUTSIDE_ALLOWED at apply and touches nothing', async () => {
   const store = await import('../src/core/ask/store.mjs');
   const t = store.createThread();
@@ -347,12 +354,7 @@ test('remote mode: a project card adding a folder outside Worca\'s folders fails
   assert.equal(r.body.block.state, 'failed');
   assert.equal(r.body.block.card.result.code, 'FS_OUTSIDE_ALLOWED');
   assert.equal(existsSync(join(dir, '.git')), false, 'no git init outside');
-  // Why: The event turn must end first: once after() puts WORCA_MOCK back, it would start the real claude.
-  const turnId = r.body.turn && r.body.turn.assistantMessageId;
-  for (const t0 = Date.now(); turnId && store.getMessage(turnId)?.status === 'streaming';) {
-    if (Date.now() - t0 > 10000) throw new Error('the event turn did not end');
-    await new Promise((res) => setTimeout(res, 25));
-  }
+  await endTurnBeforeMockModeIsOver(store, r.body.turn?.assistantMessageId);
 });
 
 test('a page of another allowed host cannot sync the team notes of a project, a page of this Worca can ask for it', async () => {

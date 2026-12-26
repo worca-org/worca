@@ -11,7 +11,6 @@ const TAP = join(HERE, 'tap.mjs');
 const NODE = process.execPath;
 
 const GIT_ID = { GIT_AUTHOR_NAME: 'Live Suite', GIT_AUTHOR_EMAIL: 'live@example.invalid', GIT_COMMITTER_NAME: 'Live Suite', GIT_COMMITTER_EMAIL: 'live@example.invalid' };
-// Why: Inherited, WORCA_SETTINGS_FILE would send the sandbox's writes to the person's real settings.
 const DROP_ENV = /^(WORCA_|ORCH_|LIVE_|NODE_TEST|ANTHROPIC_|CLAUDE_CODE_(?!OAUTH)|CLAUDECODE$|npm_)/;
 
 export async function freePort() {
@@ -150,7 +149,6 @@ export function createSandbox({ repo, profile, outDir, label, fixture = 'calc', 
 
     settingsFile: join(home, '.worca-cc', 'settings.json'),
     readSettings() { try { return JSON.parse(readFileSync(sb.settingsFile, 'utf8')); } catch { return {}; } },
-    // Why: With the vault on, a saved token would leave an item in the developer's real OS key store.
     writeSettings(obj) { mkdirSync(dirname(sb.settingsFile), { recursive: true }); writeFileSync(sb.settingsFile, JSON.stringify({ secretVault: { enabled: false }, ...obj }, null, 2)); },
   };
   if (!existsSync(sb.settingsFile)) sb.writeSettings({});

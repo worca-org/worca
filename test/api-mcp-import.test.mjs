@@ -8,9 +8,8 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
-// Why: Left set, these let discovery read the developer's real Codex, VS Code and Claude Desktop files.
-const ENV_KEYS = ['HOME', 'USERPROFILE', 'CODEX_HOME', 'XDG_CONFIG_HOME', 'APPDATA', 'WORCA_ALLOWED_HOSTS', 'WORCA_CONTAINER',
-  'WORCA_DATA_DIR', 'WORCA_ASK_NO_HOME_CONFIGS', 'WORCA_AGENT_USER', 'WORCA_AGENT_HOME'];
+const ENV_LEADING_TO_REAL_CONFIGS = ['HOME', 'USERPROFILE', 'CODEX_HOME', 'XDG_CONFIG_HOME', 'APPDATA', 'WORCA_AGENT_USER', 'WORCA_AGENT_HOME'];
+const ENV_KEYS = [...ENV_LEADING_TO_REAL_CONFIGS, 'WORCA_ALLOWED_HOSTS', 'WORCA_CONTAINER', 'WORCA_DATA_DIR', 'WORCA_ASK_NO_HOME_CONFIGS'];
 const savedEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 const home = realpathSync(tmpDir('worca-api-mcp-import-home-'));
 const projDir = realpathSync(tmpDir('worca-api-mcp-import-proj-'));

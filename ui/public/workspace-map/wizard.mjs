@@ -222,7 +222,6 @@ export function createWorkspaceWizard({ host: el, deps }) {
     const picked = new Set(paths);
     const rows = state.wizard.imports.filter((r) => r.status === 'new' && picked.has(r.path));
     if (!rows.length) return null;
-    // Why: Names set at import go stale: after a name clash every retry would send the refused name again.
     assignImportNames();
     const { ok, status, data } = await jsonResult('POST', '/api/projects/bulk', { projects: rows.map((r) => ({ name: r.name, path: r.path })) });
     if (!status) return refusalText(status, data);
@@ -252,7 +251,6 @@ export function createWorkspaceWizard({ host: el, deps }) {
     const shown = scanEngineShown({ settingsPick: data.workspaceScan, runEngine: data.runEngine });
     wizScanPickNeeded = shown === 'claude' ? !data.workspaceScanFromRole : false;
     let pick = scanModelsFrom(data);
-    // Why: An empty catalog is a failed read: replacing the stored model then scans with another one.
     if (wizModelCatalog.length && !wizModelCatalog.some((m) => m && m.id === pick.scanModel)) {
       const def = scanModelsFrom({ workspaceScanDefault: data.workspaceScanDefault });
       pick = { ...pick, scanModel: def.scanModel, scanEffort: def.scanEffort };

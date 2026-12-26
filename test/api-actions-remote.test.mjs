@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { WebSocket } from 'ws';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { TEAM, AUD, CERTS_URL, makeAccessKey, signAccessJwt, certsFetch } from './helpers/access-jwt.mjs';
+import { withPortRangeNoOtherAppUses } from './helpers/own-port-range.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const PUBLIC = 'worca-01.example.com';
@@ -37,6 +38,7 @@ function remote(method, path, body) {
     r.end();
   });
 }
+const remotePost = (path, body) => remote('POST', path, body);
 function remoteRaw(method, path, { headers = {}, jwt = true } = {}) {
   return new Promise((res, rej) => {
     const r = http.request({ host: '127.0.0.1', port, path, method, headers: {
@@ -54,19 +56,6 @@ function remoteWs(path, { jwt = true } = {}) {
   const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`, { headers: { host: PUBLIC, origin: 'null',
     ...(jwt ? { 'cf-access-jwt-assertion': signAccessJwt(accessKey) } : {}) } });
   return new Promise((res, rej) => { ws.once('open', () => { ws.terminate(); res('open'); }); ws.once('error', rej); });
-}
-// Why: On the default range these tests would depend on what this machine runs on those ports.
-async function withQuietPort(fn) {
-  const { setActionsSettings } = await import('../src/core/settings.mjs');
-  const quiet = http.createServer((q, s) => { s.writeHead(200, { 'content-type': 'text/plain' }); s.end('quiet'); });
-  await new Promise((r) => quiet.listen(0, '127.0.0.1', r));
-  const p = quiet.address().port;
-  await setActionsSettings({ portLow: p, portHigh: p });
-  try { return await fn(p); } finally {
-    await setActionsSettings({ portLow: 4400, portHigh: 4499 });
-    quiet.closeAllConnections();
-    await new Promise((r) => quiet.close(r));
-  }
 }
 async function local(method, path, body) {
   const r = await realFetch(`http://127.0.0.1:${port}${path}`, { method,
@@ -200,7 +189,7 @@ test('remote mode: the Browser tab\'s preview is refused while actions are off, 
   const mint = await remote('POST', '/api/preview/sessions', { port: 4400 });
   assert.equal(mint.status, 403);
   assert.equal(mint.body.code, 'ACTIONS_DISABLED');
-  await withQuietPort(async (p) => {
+  await withPortRangeNoOtherAppUses(remotePost, async (p) => {
     process.env.WORCA_ACTIONS_REMOTE = '1';
     const { base } = (await remote('POST', '/api/preview/sessions', { port: p })).body;
     delete process.env.WORCA_ACTIONS_REMOTE;
@@ -214,7 +203,7 @@ test('remote mode: the Browser tab\'s preview is refused while actions are off, 
 test('WORCA_ACTIONS_REMOTE=1: a signed-in person reaches the server\'s loopback through the proxy; no sign-in, no preview', async () => {
   process.env.WORCA_ACTIONS_REMOTE = '1';
   try {
-    const mint = await withQuietPort(async (p) => {
+    const mint = await withPortRangeNoOtherAppUses(remotePost, async (p) => {
       const m = await remote('POST', '/api/preview/sessions', { port: p });
       assert.equal(m.status, 201);
       const page = await remoteRaw('GET', m.body.base, { headers: { origin: 'null' } });

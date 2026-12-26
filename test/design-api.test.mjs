@@ -516,13 +516,13 @@ test('P5: a restore holds the design: a second restore, a Continue and a Delete 
   let release; const gate = new Promise((res) => { release = res; });
   let entries = 0;
   const leak = `EEXIST: file already exists, mkdir '${designWorkDir(d.id)}/assets'`;
-  const v = await mkApp({ designBuilds, versions: { list: async () => [], restore: async (id, n) => {
+  const parkOnlyTheFirstRestore = async (id, n) => {
     if (n === 7) throw Object.assign(new Error(leak), { code: 'EEXIST' });
     entries += 1;
-    // Why: A second restore that waited on the gate would hang this test instead of failing it.
     if (entries > 1) return { version: 5, restoredFrom: n };
     entered(); await gate; return { version: 4, restoredFrom: n };
-  } } });
+  };
+  const v = await mkApp({ designBuilds, versions: { list: async () => [], restore: parkOnlyTheFirstRestore } });
   const first = v('POST', `/api/design/${d.id}/versions/1/restore`, {});
   await inside;
   const busy = { status: 409, json: { error: 'A restore is running: try again in a moment' } };

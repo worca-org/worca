@@ -19,12 +19,12 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 const HOME = 'acme/platform';
 const KEY = projectKey(dir);
 const GH = `policy:${HOME}/github`; const LIN = `policy:${HOME}/linear`; const SENTRY = 'plugin:acme-tools/sentry';
-const GITHUB = { name: 'github', type: 'stdio', command: 'npx', args: ['-y', '@modelcontextprotocol/server-github'],
+const GITHUB_WITHOUT_TOKEN = { name: 'github', type: 'stdio', command: 'npx', args: ['-y', '@modelcontextprotocol/server-github'],
   env: { GITHUB_HOST: { field: 'host' }, GITHUB_PERSONAL_ACCESS_TOKEN: { field: 'token' } },
   fields: [{ key: 'host', label: 'Host', required: true }, { key: 'token', label: 'Token', secret: true, required: true }],
   values: { host: 'github.acme.io' } };
-// Why: A background Test really connects: a real address or a set GitHub token here reaches the network.
-const LINEAR = { name: 'linear', type: 'http', url: 'http://127.0.0.1:9/mcp', fields: [] };
+const CLOSED_LOOPBACK_URL = 'http://127.0.0.1:9/mcp';
+const LINEAR = { name: 'linear', type: 'http', url: CLOSED_LOOPBACK_URL, fields: [] };
 const PROBE = { name: 'probe', type: 'stdio', command: 'node', args: ['--version'], fields: [] };
 const doc = (value) => ({ schema: 1, fields: { 'plugins.required': { kind: 'soft', value: [{ name: 'acme-tools' }] }, 'mcp.required': { kind: 'soft', value } }, workspaceRuns: {}, catalogs: { guardrailSets: [], models: [] } });
 const cache = (d, warnings = []) => writeTeamPolicyPrefs(KEY, { present: true, hasOrigin: true, docKnown: true, unknownSchema: false, slug: HOME, headSha: '8c1d2e0', delegateTo: null, checkedAt: new Date().toISOString(), doc: d, warnings });
@@ -44,7 +44,7 @@ before(async () => {
 });
 after(async () => { if (srv) await new Promise((r) => srv.close(r)); });
 
-const D1 = doc([GITHUB, LINEAR, PROBE, { plugin: 'acme-tools', server: 'sentry' }]);
+const D1 = doc([GITHUB_WITHOUT_TOKEN, LINEAR, PROBE, { plugin: 'acme-tools', server: 'sentry' }]);
 
 test('install: expectHash required and checked; the definition and values come from the cached policy, never the body', async () => {
   cache(D1);
@@ -89,7 +89,7 @@ test('unknown home or entry: 404; an entry not installed here: 409', async () =>
 test('Update: a changed team definition keeps the consented copy until Update; untouched seeds follow', async () => {
   const lin = await act('install', LIN, { expectHash: hashOf(D1, 'linear') });
   assert.equal(lin.status, 200);
-  const D2 = doc([{ ...GITHUB, args: ['-y', '@modelcontextprotocol/server-github@2'], values: { host: 'github.acme.com' } }, LINEAR, { plugin: 'acme-tools', server: 'sentry' }]);
+  const D2 = doc([{ ...GITHUB_WITHOUT_TOKEN, args: ['-y', '@modelcontextprotocol/server-github@2'], values: { host: 'github.acme.com' } }, LINEAR, { plugin: 'acme-tools', server: 'sentry' }]);
   cache(D2);
   const newHash = hashOf(D2, 'github');
   const on = await act('turn-on', GH, { expectHash: newHash });
@@ -101,7 +101,7 @@ test('Update: a changed team definition keeps the consented copy until Update; u
   assert.equal(file('servers').policy[`${HOME}/github`].def.args[1], '@modelcontextprotocol/server-github@2');
   assert.deepEqual(file('sets').teams[HOME].members[GH], { enabled: true, values: { host: 'github.acme.com' }, seeded: { host: 'github.acme.com' }, consent: newHash });
   await setTeamState(HOME, GH, { values: { host: 'mine.example' } });
-  const D2b = doc([{ ...GITHUB, args: ['-y', '@modelcontextprotocol/server-github@3'], values: { host: 'github.acme.net' } }, LINEAR, { plugin: 'acme-tools', server: 'sentry' }]);
+  const D2b = doc([{ ...GITHUB_WITHOUT_TOKEN, args: ['-y', '@modelcontextprotocol/server-github@3'], values: { host: 'github.acme.net' } }, LINEAR, { plugin: 'acme-tools', server: 'sentry' }]);
   cache(D2b);
   assert.equal((await act('update', GH, { expectHash: hashOf(D2b, 'github') })).status, 200);
   const m = file('sets').teams[HOME].members[GH];
@@ -110,11 +110,11 @@ test('Update: a changed team definition keeps the consented copy until Update; u
 
 test('Team state goes only in a Team action on a present doc that no longer lists the entry; listed-but-absent or unreadable keeps it', async () => {
   await setTeamState(HOME, SENTRY, { enabled: true, consent: 'c'.repeat(64) });
-  const unread = normalizePolicyDoc(doc([GITHUB, { plugin: 'acme-tools', server: 'sentry' }, { ...LINEAR, values: { nope: 'x' } }]));
+  const unread = normalizePolicyDoc(doc([GITHUB_WITHOUT_TOKEN, { plugin: 'acme-tools', server: 'sentry' }, { ...LINEAR, values: { nope: 'x' } }]));
   cache(unread.doc, unread.warnings);
   assert.equal((await act('turn-on', LIN, { expectHash: hashOf(D1, 'linear') })).status, 404, 'not required in a shape this build reads');
   assert.ok(file('sets').teams[HOME].members[LIN], 'an entry this build drops keeps its state');
-  const D3 = doc([GITHUB, { plugin: 'acme-tools', server: 'sentry' }]);
+  const D3 = doc([GITHUB_WITHOUT_TOKEN, { plugin: 'acme-tools', server: 'sentry' }]);
   cache(D3);
   assert.equal((await fetch(`${base}/api/policy/scopes`)).status, 200);
   assert.ok(file('sets').teams[HOME].members[LIN], 'linear\'s state survives a read');
@@ -138,7 +138,7 @@ test('Forget: a home still requiring servers keeps what it lists; one this Worca
   assert.equal(unread.status, 409);
   assert.equal((await unread.json()).error, 'this Worca cannot read every MCP server the policy of acme/platform lists; nothing was removed');
   assert.ok(file('secrets').sets[setId][GH].token, 'a policy this Worca cannot read removes nothing');
-  const allDropped = normalizePolicyDoc(doc([{ ...GITHUB, values: { nope: 'x' } }]));
+  const allDropped = normalizePolicyDoc(doc([{ ...GITHUB_WITHOUT_TOKEN, values: { nope: 'x' } }]));
   cache(allDropped.doc, allDropped.warnings);
   assert.equal((await post(`/api/mcp/teams/${enc(HOME)}/forget`)).status, 409);
   assert.ok(file('secrets').sets[setId][GH].token, 'the token of an entry the team still lists stays');
@@ -160,14 +160,14 @@ test('Update runs the §4.6 field migration (a field the team dropped loses its 
     fields: [{ key: 'host', label: 'Host', required: true }, { key: 'token', label: 'Token', secret: true, required: true }],
     values: { host: 'a.example' } };
   const id = `policy:${HOME}/mig`;
-  const A = doc([GITHUB, MIG]);
+  const A = doc([GITHUB_WITHOUT_TOKEN, MIG]);
   cache(A);
   assert.equal((await act('install', id, { expectHash: hashOf(A, 'mig') })).status, 200);
   const def = (await loadCatalog()).find((c) => c.id === id).def;
   await putMember(setId, id, { secrets: { token: 'tok-12345678' } }, { team: { home: HOME }, def });
   await putMember('general', id, { enabled: true, values: { host: 'a.example' }, secrets: { token: 'tok-general1' } }, { def });
   await setTeamState(HOME, id, { enabled: false });
-  const B = doc([GITHUB, { name: 'mig', type: 'stdio', command: 'node', args: ['--version'], env: { MIG_TOKEN: { field: 'token' } }, fields: [MIG.fields[1]] }]);
+  const B = doc([GITHUB_WITHOUT_TOKEN, { name: 'mig', type: 'stdio', command: 'node', args: ['--version'], env: { MIG_TOKEN: { field: 'token' } }, fields: [MIG.fields[1]] }]);
   cache(B);
   assert.equal((await act('update', id, { expectHash: hashOf(B, 'mig') })).status, 200);
   assert.deepEqual(file('sets').teams[HOME].members[id].values, {}, 'host is no field any more');
@@ -184,10 +184,10 @@ test('a Turn on that replaces an older consented copy re-tests every switched-on
   const id = `policy:${HOME}/mig`;
   const before = file('tests').tests[`general|${id}`]?.fingerprint;
   assert.ok(before, 'the previous test tested the user set\'s membership');
-  cache(doc([GITHUB]));
+  cache(doc([GITHUB_WITHOUT_TOKEN]));
   assert.equal((await post(`/api/mcp/teams/${enc(HOME)}/forget`)).status, 200);
   assert.equal(file('sets').teams[HOME].members[id], undefined);
-  const C = doc([GITHUB, { name: 'mig', type: 'stdio', command: 'node', args: ['-v'], env: { MIG_TOKEN: { field: 'token' } }, fields: [{ key: 'token', label: 'Token', secret: true, required: true }] }]);
+  const C = doc([GITHUB_WITHOUT_TOKEN, { name: 'mig', type: 'stdio', command: 'node', args: ['-v'], env: { MIG_TOKEN: { field: 'token' } }, fields: [{ key: 'token', label: 'Token', secret: true, required: true }] }]);
   cache(C);
   assert.equal((await act('turn-on', id, { expectHash: hashOf(C, 'mig') })).status, 200);
   assert.deepEqual(file('servers').policy[`${HOME}/mig`].def.args, ['-v']);
@@ -222,9 +222,9 @@ const del = (p) => fetch(`${base}${p}`, { method: 'DELETE' });
 test('a policy server no cached home requires is retired: flagged, still in the catalog, Remove deletes it everywhere', async () => {
   cacheUnreadable();
   assert.deepEqual((await loadCatalog()).filter((c) => c.retired).map((c) => c.id), [], 'a home whose policy this Worca cannot read retires nothing');
-  cache(doc([GITHUB, { ...LINEAR, values: { nope: 'x' } }]));
+  cache(doc([GITHUB_WITHOUT_TOKEN, { ...LINEAR, values: { nope: 'x' } }]));
   assert.deepEqual((await loadCatalog()).filter((c) => c.retired).map((c) => c.id), [], 'a home listing an entry this build cannot read retires nothing');
-  cache(doc([GITHUB]));
+  cache(doc([GITHUB_WITHOUT_TOKEN]));
   const cat = await loadCatalog();
   assert.deepEqual(cat.filter((c) => c.retired).map((c) => c.id), [LIN, `policy:${HOME}/mig`, `policy:${HOME}/probe`]);
   assert.equal(cat.find((c) => c.id === GH).retired, undefined, 'still required');
@@ -243,7 +243,7 @@ test('a policy server no cached home requires is retired: flagged, still in the 
 
 test('reconcile persists the Team record of every cached home with entries (§4.4)', async () => {
   const { reconcileMcpStore } = await import('../src/core/mcp/catalog.mjs');
-  cache(doc([GITHUB]));
+  cache(doc([GITHUB_WITHOUT_TOKEN]));
   const sets = join(mcpDir(), 'sets.json');
   const before = JSON.parse(readFileSync(sets, 'utf8'));
   delete before.teams[HOME];
@@ -262,12 +262,12 @@ import { tmpDir } from './helpers/tmp.mjs';
 test('GET /api/policy/scopes carries mcpRequirements for every cached home, hashed as the routes check them', async () => {
   const j = await (await fetch(`${base}/api/policy/scopes`)).json();
   assert.deepEqual(j.mcpRequirements.map((r) => [r.home, r.serverId, r.state]), [[HOME, GH, 'never-consented']]);
-  assert.equal(j.mcpRequirements[0].hash, hashOf(doc([GITHUB]), 'github'));
+  assert.equal(j.mcpRequirements[0].hash, hashOf(doc([GITHUB_WITHOUT_TOKEN]), 'github'));
 });
 
 test('the policy page\'s off-policy card and the New Pipeline notes list the Team set\'s MCP deviations (§11.4, §6.2)', async () => {
   await addProject({ name: 'platform', path: dir });
-  const D = doc([GITHUB, LINEAR, PROBE]);
+  const D = doc([GITHUB_WITHOUT_TOKEN, LINEAR, PROBE]);
   cache(D);
   assert.equal((await act('turn-on', `policy:${HOME}/probe`, { expectHash: hashOf(D, 'probe') })).status, 200);
   const card = await (await fetch(`${base}/api/policy?scope=project:${KEY}`)).json();
@@ -278,7 +278,7 @@ test('the policy page\'s off-policy card and the New Pipeline notes list the Tea
 
 test('a live Team set through P6 and P4 routes: project tab and usedBy, Duplicate, a run opting out of a Team member (§8, §12, §6.2)', async () => {
   const PR = `policy:${HOME}/probe`;
-  assert.equal((await act('turn-on', GH, { expectHash: hashOf(doc([GITHUB, LINEAR, PROBE]), 'github') })).status, 200);
+  assert.equal((await act('turn-on', GH, { expectHash: hashOf(doc([GITHUB_WITHOUT_TOKEN, LINEAR, PROBE]), 'github') })).status, 200);
   const def = (await loadCatalog()).find((c) => c.id === GH).def;
   await putMember(setId, GH, { secrets: { token: 'ghp_team12345' } }, { team: { home: HOME }, def });
   assert.deepEqual((await (await fetch(`${base}/api/mcp/projects/${KEY}`)).json()).team, { id: setId, name: `Team · ${HOME}`, home: HOME });

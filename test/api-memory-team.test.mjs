@@ -92,13 +92,15 @@ test('an Ask remember on the project is shared through the server sink; a blocke
   mod._testing.askMemoryMutation({ scope: `projects/${shop.key}`, tool: 'remember', name: 'from-ask', threadId: 't1' });
   await writeMemory(memoryRoot(), projectScope(shop.key), 'leaky', '---\nname: leaky\ndescription: Saved by Ask\n---\nDB at 192.168.4.10.\n', { source: 'ask:t1' });
   mod._testing.askMemoryMutation({ scope: `projects/${shop.key}`, tool: 'remember', name: 'leaky', threadId: 't1' });
-  // Why: The sink queues in the background: one drain may come before the note is queued, so poll.
   const state = async (name) => (await call('GET', `/api/memory/team/${shop.key}`)).json.notes.find((n) => n.name === name)?.state;
-  for (const t0 = Date.now(); Date.now() - t0 < 10_000;) {
-    await drainTeamMemoryFlushes();
-    if ((await state('from-ask')) === 'shared' && (await state('leaky')) === 'blocked') break;
-    await new Promise((r) => setTimeout(r, 50));
-  }
+  const untilTheSinkQueuedAndFlushedBoth = async () => {
+    for (const t0 = Date.now(); Date.now() - t0 < 10_000;) {
+      await drainTeamMemoryFlushes();
+      if ((await state('from-ask')) === 'shared' && (await state('leaky')) === 'blocked') return;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  };
+  await untilTheSinkQueuedAndFlushedBoth();
   assert.equal(await state('from-ask'), 'shared');
   assert.equal(await state('leaky'), 'blocked');
   assert.ok(notes().includes(`${TEAM_NOTES_REL}/from-ask.md`));
@@ -255,14 +257,13 @@ test('D13: a restore is whole-scope — restoring the snapshot a follow took nev
   assert.equal((await call('PUT', path, { text: '---\nname: collateral\ndescription: About collateral\n---\nMine.\n' })).status, 200);
   await drainTeamMemoryFlushes();
   teammatePush('collateral', 'The teammate\'s newer version.');
-  const history = async () => (await call('GET', `/api/memory/projects/${shop.key}/history`)).json.snapshots.map((x) => x.id);
-  const had = new Set(await history());
+  const newestSnapshot = async () => (await call('GET', `/api/memory/projects/${shop.key}/history`)).json.snapshots.at(-1).id;
+  assert.match(await newestSnapshot(), /-user(-\d+)?$/, 'precondition: no follow yet');
   assert.equal((await call('POST', `/api/memory/team/${shop.key}/sync`)).status, 200);
   assert.match((await call('GET', path)).json.body, /The teammate's newer version\./);
-  // Why: Not .at(-1): within one second a team snapshot sorts before a user one, so this would flake.
-  const snap = { id: (await history()).find((id) => !had.has(id)) };
-  assert.match(snap.id, /-team(-\d+)?$/, 'the follow\'s own snapshot');
-  assert.equal((await call('POST', `/api/memory/projects/${shop.key}/history/${snap.id}/restore`)).status, 200);
+  const followSnapshot = await newestSnapshot();
+  assert.match(followSnapshot, /-team(-\d+)?$/, 'the follow\'s own snapshot');
+  assert.equal((await call('POST', `/api/memory/projects/${shop.key}/history/${followSnapshot}/restore`)).status, 200);
   await drainTeamMemoryFlushes();
   assert.match(git(bare, 'show', `${TEAM_MEMORY_BRANCH}:${TEAM_NOTES_REL}/collateral.md`), /The teammate's newer version\./, 'not reverted for the team');
   assert.equal((await call('POST', `/api/memory/team/${shop.key}/sync`)).status, 200);

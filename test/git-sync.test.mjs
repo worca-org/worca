@@ -437,8 +437,8 @@ test('a timed-out fetch kills its whole process group (no orphaned ssh left wait
   const prev = process.env.GIT_SSH_COMMAND;
   process.env.GIT_SSH_COMMAND = fake;
   let r;
-  // Why: With less time a loaded machine ends the fetch before git has started the ssh.
-  try { r = await fetchRemote(a, { timeoutMs: 3_000, maxAgeMs: 0 }); } finally { if (prev === undefined) delete process.env.GIT_SSH_COMMAND; else process.env.GIT_SSH_COMMAND = prev; }
+  const enoughToStartSshUnderLoad = 3_000;
+  try { r = await fetchRemote(a, { timeoutMs: enoughToStartSshUnderLoad, maxAgeMs: 0 }); } finally { if (prev === undefined) delete process.env.GIT_SSH_COMMAND; else process.env.GIT_SSH_COMMAND = prev; }
   assert.equal(r.ok, false); assert.equal(r.kind, 'timeout');
   const pid = Number((await readFile(pidFile, 'utf8')).trim());
   const deadline = Date.now() + 5_000;

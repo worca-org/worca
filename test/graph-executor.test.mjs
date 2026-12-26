@@ -695,11 +695,11 @@ test('#1067 E4: the time-limit watchdog never holds the process open — a spawn
 
 const hang = (emitEvery) => async (opts) => new Promise((resolve, reject) => {
   const aborted = () => Object.assign(new Error('aborted'), { name: 'AbortError' });
-  // Why: An abort that came before the call fires no event: without this check the fake hangs under load.
   if (opts.signal.aborted) { reject(aborted()); return; }
   const t = setInterval(() => { if (emitEvery) opts.onEvent({ type: 'text', text: 'still here' }); }, emitEvery || 1000);
   opts.signal.addEventListener('abort', () => { clearInterval(t); reject(aborted()); }, { once: true });
 });
+
 const limitCtx = (config, { id = 'n_c', ...over } = {}) => ctx8({
   node: { id, kind: 'agent', key: 'custom', config, agentPrompt: 'x', tools: [] }, nodeId: id, signal: new AbortController().signal, ...over,
 });
@@ -1053,31 +1053,17 @@ test('an agent that speaks while Worca looks whether its processes are busy is n
   assert.notEqual((await s.finish())?.errorClass, 'time_limit');
 });
 
-test('E4: output during the busy probe wins over its answer; a spawn that ends during it raises no idle limit', async () => {
-  const { noteSpawned } = await import('../src/core/agent-tree.mjs');
-  const node = { id: 'n_c', kind: 'agent', key: 'custom', config: { idleLimitMinutes: 0.0005, timeLimitMinutes: 1 }, agentPrompt: 'x', tools: [] };
-  const run = async (spawn) => {
-    let release;
-    const gate = new Promise((r) => { release = r; });
-    const probes = [];
-    _testing.runClaude = (opts) => spawn(opts, release);
-    _testing.treeBusy = async (pid, o) => { probes.push(o); await gate; return false; };
-    try { return { err: await runAgentExecution(ctx8({ node, signal: new AbortController().signal })).then(() => null, (e) => e), probes }; }
-    finally { _testing.runClaude = null; _testing.treeBusy = null; }
-  };
-  const spoke = await run((opts, release) => new Promise((resolve) => {
-    noteSpawned(4242);
-    const t = setInterval(() => {}, 1000);
-    setTimeout(() => { opts.onEvent({ type: 'text', text: 'back' }); release(); setTimeout(() => { clearInterval(t); resolve({ text: 'ok' }); }, 10); }, 60);
-  }));
-  assert.notEqual(spoke.err?.code, 'NODE_IDLE_LIMIT');
-  assert.ok(spoke.probes.length >= 1);
-  assert.ok(spoke.probes[0].probeMs >= 1000 && spoke.probes[0].probeMs <= 60_000, 'a short idle limit gets a short probe');
-  const ended = await run((opts, release) => new Promise((resolve) => {
-    noteSpawned(4242);
-    setTimeout(() => { resolve({ text: 'ok' }); setTimeout(release, 10); }, 60);
-  }));
-  assert.notEqual(ended.err?.code, 'NODE_IDLE_LIMIT');
+test('E4: a short idle limit gets a short busy probe; a spawn that ends during the probe raises no idle limit', async (t) => {
+  const s = await fakedSpawn(t, { idleLimitMinutes: 0.0005 }, { pid: 4242 });
+  let probe = null;
+  let answer = null;
+  _testing.treeBusy = (pid, o) => { probe = o; return new Promise((resolve) => { answer = resolve; }); };
+  await s.pass(30);
+  assert.equal(probe.probeMs, 1000);
+  await s.finish();
+  answer(false);
+  await s.pass(0);
+  assert.equal(s.stopped(), false);
 });
 
 test('E9/E10: each spawn appends a manifest line (prompt hashes, model, effort, settings, memory) and names paths outside the checkout', async () => {

@@ -54,7 +54,7 @@ test('runOpts: spawnEnv exactly for fan-out nodes; modelEnv never carries the ca
   assert.equal(runOpts({ ...base, node: { fanOut: true } }, CALL).modelEnv, undefined, 'the cap never rides modelEnv');
 });
 
-async function childEnvOf(node, ambient) {
+async function concurrencyCapSeenByChild(node, ambient) {
   const dir = await tmp();
   const out = join(dir, 'env.txt');
   const bin = join(dir, 'fake-claude-env.sh');
@@ -71,18 +71,17 @@ async function childEnvOf(node, ambient) {
     if (prev.cap === undefined) delete process.env.CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY;
     else process.env.CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY = prev.cap;
   }
-  // Why: A failed assert on the whole env would print the host's tokens into the log: return only this line.
   return (await readFile(out, 'utf8')).split(/\r?\n/).filter((l) => l.startsWith('CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY=')).join('\n');
 }
 
 test('end to end: the cap reaches a fan-out child (8, or a lower ambient 4) and never a plain child', POSIX_SHIM, async () => {
   await checkRows([
     { name: 'end to end: a fan-out node\'s child runs with the cap, a plain node\'s child without it', run: async () => {
-      assert.equal(await childEnvOf({ fanOut: true }), 'CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY=8');
-      assert.equal(await childEnvOf({ fanOut: false }), '', 'a plain node\'s child never gets the variable');
+      assert.equal(await concurrencyCapSeenByChild({ fanOut: true }), 'CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY=8');
+      assert.equal(await concurrencyCapSeenByChild({ fanOut: false }), '', 'a plain node\'s child never gets the variable');
     } },
     { name: 'end to end: an operator\'s lower ambient cap reaches the child', run: async () => {
-      assert.equal(await childEnvOf({ fanOut: true }, '4'), 'CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY=4');
+      assert.equal(await concurrencyCapSeenByChild({ fanOut: true }, '4'), 'CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY=4');
     } },
   ]);
 });

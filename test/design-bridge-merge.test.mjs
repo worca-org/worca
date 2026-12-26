@@ -383,6 +383,7 @@ test('a merge that throws after moving parsed nodes still puts the whole section
   assert.deepEqual([q('[data-section="hero"]').outerHTML, b.of('err'), b.of('applied').map((a) => [a.rev, a.added])],
     ['<section data-section="hero"><h1>d</h1></section>', [], [[1, 3], [2, 0]]]);
 });
+const READS_UNTIL_AN_ENDLESS_WALK_IS_CUT = 10_000;
 function byFormOwner(names, reads) {
   return (win) => {
     const elements = Object.getOwnPropertyDescriptor(win.HTMLFormElement.prototype, 'elements').get;
@@ -390,8 +391,7 @@ function byFormOwner(names, reads) {
       const desc = Object.getOwnPropertyDescriptor(win.Element.prototype, name) ?? Object.getOwnPropertyDescriptor(win.Node.prototype, name);
       Object.defineProperty(win.HTMLFormElement.prototype, name, { configurable: true, get() {
         const control = elements.call(this).namedItem(name);
-        // Why: Without the cap, an endless morphdom walk hangs this file instead of failing a test.
-        if (control && ++reads.n <= 10000) return control;
+        if (control && ++reads.n <= READS_UNTIL_AN_ENDLESS_WALK_IS_CUT) return control;
         return desc.get ? desc.get.call(this) : desc.value;
       } });
     }

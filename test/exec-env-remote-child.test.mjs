@@ -11,6 +11,7 @@ import { runClaude } from '../src/core/claude-runner.mjs';
 import { scratchDirs, fixture, makeEnvOpts, git } from './helpers/e2b-fixture.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { cursorReplyLines } from './helpers/fake-cursor.mjs';
+import { NO_REAL_ENGINE_CLIS } from './helpers/no-real-engine-clis.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -241,10 +242,9 @@ const CODEX_STREAM = [
   { type: 'item.completed', item: { id: 'item_0', type: 'agent_message', text: 'done' } },
   { type: 'turn.completed', usage: { input_tokens: 10, cached_input_tokens: 0, output_tokens: 2 } },
 ].map((l) => JSON.stringify(l));
-// Why: Without these paths, a broken step would start this machine's real codex, copilot or cursor-agent.
 const HOSTILE = { WORCA_MOCK: undefined, ORCH_MOCK: undefined, WORCA_HOST_GUARD: '1', WORCA_HOST_PID: String(process.pid), GH_TOKEN: 'ghp_host',
   E2B_API_KEY: 'e2b_k', WORCA_E2B_TEMPLATE: 't', WORCA_HEARTBEAT_TOKEN: 'hb', ANTHROPIC_API_KEY: 'sk-ant-host', CLAUDE_CODE_OAUTH_TOKEN: 'oat-host',
-  WORCA_CODEX_BIN: '/nonexistent/worca-test/codex', WORCA_COPILOT_BIN: '/nonexistent/worca-test/copilot', WORCA_CURSOR_BIN: '/nonexistent/worca-test/cursor-agent' };
+  ...NO_REAL_ENGINE_CLIS };
 const NOT_IN_SANDBOX = ['WORCA_HOST_PID', 'GH_TOKEN', 'E2B_API_KEY', 'WORCA_E2B_TEMPLATE', 'WORCA_HEARTBEAT_TOKEN', 'PATH', 'HOME', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'];
 
 function hostCodexHome(thread, input) {

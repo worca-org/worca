@@ -99,6 +99,20 @@ function httpVia(port, url, { method = 'GET', body = '', headers = {}, agent = f
   });
 }
 
+test('close() of the fake proxy also ends its side of an open tunnel to the origin', async () => {
+  const origin = await echoOrigin();
+  const fake = await startFakeUpstream({ scheme: 'none', originPort: origin.port });
+  const open = () => new Promise((resolve) => origin.server.getConnections((err, n) => resolve(n)));
+  const client = net.connect(fake.port, '127.0.0.1', () => client.write(`CONNECT 127.0.0.1:${origin.port} HTTP/1.1\r\n\r\n`));
+  client.on('error', () => {});
+  try {
+    await new Promise((resolve) => client.once('data', resolve));
+    assert.equal(await open(), 1);
+    await fake.close();
+    await untilTrue(async () => await open() === 0);
+  } finally { client.destroy(); origin.server.close(); }
+});
+
 test('NTLM CONNECT: Type 1 and Type 3 on ONE upstream socket, then bytes tunnel both ways', async () => {
   const o = await echoOrigin();
   const fake = await startFakeUpstream({ scheme: 'ntlm', originPort: o.port });

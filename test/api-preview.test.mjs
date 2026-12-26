@@ -205,7 +205,7 @@ test('Use this keeps an Action that was saved while Worca was looking for the de
   assert.deepEqual((await getJson(`/api/projects/${key}/actions`)).config.actions.map((a) => a.id), ['lint', 'dev']);
 });
 
-test('a preview WebSocket from a machine Worca does not trust is refused, whatever Host and token it sends', async () => withQuietPort(async (p) => {
+test('a preview WebSocket from a machine Worca does not trust is refused, whatever Host and token it sends', async () => withPortRangeNoOtherAppUses(post, async (p) => {
   const { _testing: { ctx } } = await import('../ui/server.mjs');
   const { base: prefix } = await (await post('/api/preview/sessions', { port: p })).json();
   const upgradeFrom = async (remoteAddress) => {

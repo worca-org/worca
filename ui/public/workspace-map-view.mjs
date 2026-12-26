@@ -69,7 +69,6 @@ export function renderMapTab(data, { doc = globalThis.document, filters = emptyM
   const names = new Map(members.map((m) => [m.key, str(m.name) || m.key]));
   const nameOf = (k) => names.get(k) || str(k);
   const edges = (Array.isArray(d.edges) ? d.edges : []).filter((e) => e && typeof e === 'object');
-  // Why: A re-scan can drop a filtered project: every edge would be hidden while the select reads All.
   if (!names.has(f.member)) f.member = '';
   if (!f.pair || !names.has(f.pair.from) || !names.has(f.pair.to)) f.pair = null;
   if (!KINDS.includes(f.kind)) f.kind = '';
@@ -153,7 +152,6 @@ function renderGraph(doc, { map, members, edges, nameOf, f }) {
   const hit = (from, to) => (f.pair ? f.pair.from === from && f.pair.to === to : Boolean(f.member) && (from === f.member || to === f.member));
   const root = svg(doc, 'svg', {
     class: focus ? 'wm-graph has-focus' : 'wm-graph',
-    // Why: role img hides everything inside from a screen reader: the focusable pairs would be lost.
     role: 'group',
     'aria-label': `Workspace map: ${plural(lay.nodes.length, 'project')}, ${plural(lay.edges.length, 'connection')}`,
     viewBox: `0 0 ${lay.width} ${lay.height}`,

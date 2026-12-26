@@ -14,15 +14,13 @@ import {
   startEgressPolicy, egressChildEnv, inheritsEgressProxy, egressNotice, egressSummary, EGRESS_PROXY_VAR,
 } from '../src/core/egress-policy.mjs';
 import { loadBudget } from './helpers/load-budget.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
 import { deploymentFacts } from '../src/core/deployment.mjs';
 import { buildSpawnEnv } from '../src/core/claude-runner.mjs';
 
 const PLATFORM_ALLOW = 'app.worca.dev,worca-run-broker.railway.internal';
 
-const OWN_HOME = tmpDir('worca-egress-home-');
-// Why: A proxy login another test file saves in the suite's shared HOME would change these results.
-process.env.HOME = OWN_HOME; process.env.USERPROFILE = OWN_HOME;
-after(() => rmSync(OWN_HOME, { recursive: true, force: true }));
+useTempHome(after);
 
 test('mode: missing or blank is open and not enforced (an instance from before the policy)', () => {
   for (const env of [{}, { WORCA_EGRESS_MODE: '' }, { WORCA_EGRESS_MODE: '   ' }]) {

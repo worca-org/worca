@@ -47,6 +47,11 @@ const inline = { run: (fn) => fn() };
 const settle = () => new Promise((r) => setTimeout(r, 30));
 function rig(over = {}) { const calls = []; const frames = []; const t = createThumbs({ chrome: () => '/c', queue: inline, run: shoot(calls), notify: (f) => frames.push(f), ...over }); return { t, calls, frames }; }
 
+function makeDistOlderThanAnyRebuild(d) {
+  const past = new Date(Date.now() - 60_000);
+  utimesSync(join(distDir(d.id), 'index.html'), past, past);
+}
+
 test('no Chrome: nothing happens, and it is looked for again later', async () => {
   const d = seedDone(); let lookups = 0; let clock = 1000;
   const { t } = rig({ chrome: () => { lookups += 1; return null; }, now: () => clock });
@@ -183,8 +188,7 @@ test('a render checks the round again when its turn comes: a round begun, a newe
 });
 test('a dist rebuilt while Chrome runs (a restore): the old round never lands, and the next ensure draws the new one', async () => {
   const d = seedDone(); const w = designWorkDir(d.id); const frames = [];
-  // Why: A coarse file clock can give the rebuild this build's own time: without an old stamp it flakes.
-  const past = new Date(Date.now() - 60_000); utimesSync(join(distDir(d.id), 'index.html'), past, past);
+  makeDistOlderThanAnyRebuild(d);
   const t = createThumbs({ chrome: () => '/c', queue: inline, notify: (f) => frames.push(f), run: async (c, a, o) => {
     writeFileSync(join(w, 'sections/hero/index.html'), '<section data-section="hero">BACK TO BEFORE</section>');
     assembleDesign({ workDir: w, plan: PLAN, mode: 'dist' });
@@ -208,7 +212,7 @@ test('a round or a restore begun while Chrome runs: its picture never lands', as
 });
 test('a dist rebuilt while the picture is copied in: the old round never lands, and no part file stays', async () => {
   const d = seedDone(); const w = designWorkDir(d.id); const frames = [];
-  const past = new Date(Date.now() - 60_000); utimesSync(join(distDir(d.id), 'index.html'), past, past);
+  makeDistOlderThanAnyRebuild(d);
   let rebuilt = false;
   const restore = patchFs('copyFile', (orig) => async (src, dst, ...a) => {
     if (!rebuilt && String(dst).startsWith(`${thumbFile(d.id)}.tmp-`)) {
@@ -222,7 +226,7 @@ test('a dist rebuilt while the picture is copied in: the old round never lands, 
 });
 test('nothing awaits between the last check and the rename: a dist rebuilt in an awaited rename would send the old picture', async () => {
   const d = seedDone(); const w = designWorkDir(d.id); const frames = [];
-  const past = new Date(Date.now() - 60_000); utimesSync(join(distDir(d.id), 'index.html'), past, past);
+  makeDistOlderThanAnyRebuild(d);
   let rebuilt = false;
   const restore = patchFs('rename', (orig) => async (src, dst) => {
     if (!rebuilt && dst === thumbFile(d.id)) { rebuilt = true; writeFileSync(join(w, 'sections/hero/index.html'), '<section data-section="hero">NEW</section>'); assembleDesign({ workDir: w, plan: PLAN, mode: 'dist' }); }

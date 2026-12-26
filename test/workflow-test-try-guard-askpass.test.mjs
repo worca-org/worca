@@ -55,8 +55,7 @@ test('E1 probe: with an inherited askpass, core.askPass and a GIT_CONFIG_PARAMET
   const srv = http.createServer((req, res) => { auths.push(req.headers.authorization || null); res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="x"' }); res.end(); });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   const url = `http://127.0.0.1:${srv.address().port}/x.git`;
-  // Why: Left out, git asks the machine's real credential store, and on Windows a sign-in window opens.
-  const reset = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'credential.helper', GIT_CONFIG_VALUE_0: '', GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
+  const noRealCredentialStoreOrPrompt = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'credential.helper', GIT_CONFIG_VALUE_0: '', GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
   const cases = {
     'GIT_ASKPASS': { GIT_ASKPASS: fwd(askpass) },
     'SSH_ASKPASS': { SSH_ASKPASS: fwd(askpass) },
@@ -65,7 +64,7 @@ test('E1 probe: with an inherited askpass, core.askPass and a GIT_CONFIG_PARAMET
   };
   try {
     for (const [name, extra] of Object.entries(cases)) {
-      const env0 = { ...process.env, ...reset, ...extra };
+      const env0 = { ...process.env, ...noRealCredentialStoreOrPrompt, ...extra };
       for (const k of Object.keys(env0)) if (/askpass/i.test(k) && !(k in extra)) delete env0[k];
       rmSync(marker, { force: true }); auths = [];
       await gitAsync(env0);

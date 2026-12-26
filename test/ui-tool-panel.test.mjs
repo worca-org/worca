@@ -11,9 +11,9 @@ const tick = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise((r
 const memStore = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)) }; };
 const RUN_A = { view: 'history-detail', pipelineId: 'aaaa1111', projectKey: 'app-0000aaaa' };
 const RUN_B = { view: 'history-detail', pipelineId: 'bbbb2222', projectKey: 'app-0000aaaa' };
-// Why: A window left open keeps its timers: `node --test` on this file then never ends.
 const booted = [];
-afterEach(() => { for (const b of booted.splice(0)) { b.panel.destroy(); b.win.close(); } });
+function endTimersThatKeepNodeAlive() { for (const b of booted.splice(0)) { b.panel.destroy(); b.win.close(); } }
+afterEach(endTimersThatKeepNodeAlive);
 
 function fakeKind(kind, order, log, shortcut) {
   return { kind, label: kind[0].toUpperCase() + kind.slice(1), icon: 'none', order, shortcut,

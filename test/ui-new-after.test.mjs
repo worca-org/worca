@@ -5,6 +5,7 @@ import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { lastToast, fieldErrorText, cardAlertOf } from './helpers/feedback.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { waitFor } from './helpers/wait.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
 const trackDom = useDomRelease(afterEach);
@@ -26,8 +27,7 @@ const BRANCHES = {
   '/a/svc-empty': { branches: [], current: '', runs: [] },
 };
 const tick = (n = 1) => new Promise((r) => setTimeout(r, n));
-// Why: Under load the slow branch answer can land after a fixed wait: wait for the rebuilt list.
-async function branchesReady(doc) {
+async function waitForSlowBranches(doc) {
   for (let i = 0; i < 200 && !doc.getElementById('sourceBranch').dataset.current; i++) await tick(5);
 }
 
@@ -84,7 +84,7 @@ async function boot(hash, { withSync = false, runReply = null, seedProject = '',
 test('#new/after/p1: the pick waits on the form, the branch select leads with the previous run, the submit carries both', async () => {
   const { window, runBodies } = await boot('#new/after/p1');
   const doc = window.document;
-  await branchesReady(doc);
+  await waitForSlowBranches(doc);
   assert.equal(window.location.hash, '#new');
   assert.equal(doc.getElementById('new-sched').hidden, false);
   assert.equal(doc.getElementById('new-sched-badge').textContent, 'After run');
@@ -110,7 +110,7 @@ test('#new/after/p1: the pick waits on the form, the branch select leads with th
 test('the Branches row follows the pick without a change event, and Start now instead drops the pick and the previous-run option (#527)', async () => {
   const { window } = await boot('#new/after/p1', { withSync: true });
   const doc = window.document;
-  await branchesReady(doc);
+  await waitForSlowBranches(doc);
   await tick(40);
   await checkRows([
     { name: 'the Branches row follows the value the pick sets without a change event: the run before it, then back to HEAD (#527)', run: async () => {
@@ -138,7 +138,7 @@ test('the Branches row follows the pick without a change event, and Start now in
 test('#new/after/g1: a predecessor whose branch is gone leaves "Branch of the run before it" out and submits a real source branch', async () => {
   const { window, runBodies } = await boot('#new/after/g1');
   const doc = window.document;
-  await branchesReady(doc);
+  await waitForSlowBranches(doc);
   assert.equal(doc.getElementById('new-sched-text').textContent, 'Starts when ‘Restored’ finishes · its branch is gone, so pick a source branch');
   const sel = doc.getElementById('sourceBranch');
   assert.equal([...sel.options].some((o) => o.value === '__previous__'), false, 'no option that can only fail at fire time');
@@ -207,18 +207,18 @@ test('#new/after/w1: a workspace predecessor shows the switch, disables the memb
 test('"Branch off the run before it" turned off for one pick is on again for the next', async () => {
   const { window } = await boot('#new/after/w1');
   const on = () => window.document.getElementById('ws-source-previous').classList.contains('on');
-  await tick(30);
+  await waitFor(on);
   window.document.getElementById('ws-source-previous').click();
   assert.equal(on(), false);
   window.location.hash = '#new/after/w4';
-  await tick(40);
-  assert.deepEqual([window.document.getElementById('new-sched-text').textContent, on()], ['Starts when ‘Mixed run’ finishes', true]);
+  await waitFor(() => window.document.getElementById('new-sched-text').textContent === 'Starts when ‘Mixed run’ finishes');
+  assert.equal(on(), true);
 });
 
 test('the previous-run option survives a branch rebuild for another project', async () => {
   const { window } = await boot('#new/after/p1');
   const doc = window.document;
-  await branchesReady(doc);
+  await waitForSlowBranches(doc);
   const sel = doc.getElementById('sourceBranch');
   const projects = doc.getElementById('projectSelect');
   projects.value = '/a/svc-ui';
@@ -250,7 +250,7 @@ test('a predecessor that cannot be waited on is refused (t9 unregistered project
 test('#new/after/e1: a predecessor that already ended badly is picked with the any policy', async () => {
   const { window, runBodies } = await boot('#new/after/e1');
   const doc = window.document;
-  await branchesReady(doc);
+  await waitForSlowBranches(doc);
   assert.equal(doc.getElementById('new-sched-text').textContent, 'Starts when ‘Broken’ finishes');
   doc.getElementById('prompt').value = 'Fix it';
   doc.getElementById('start-btn').click();
@@ -265,7 +265,7 @@ test('#new/after/i1|i2: an interrupted predecessor that can resume is waited for
   ].map(({ name, hash, policy, text }) => ({ name, run: async () => {
     const { window, runBodies } = await boot(hash);
     const doc = window.document;
-    await branchesReady(doc);
+    await waitForSlowBranches(doc);
     assert.equal(doc.getElementById('new-sched-text').textContent, text);
     doc.getElementById('prompt').value = 'Next slice';
     doc.getElementById('start-btn').click();
@@ -322,7 +322,7 @@ test('#new/after/w1: turning the switch off survives a member re-render', async 
 
 async function bootNew(runReply) {
   const ctx = await boot('#new', { runReply, seedProject: 'svc-iam' });
-  await branchesReady(ctx.window.document);
+  await waitForSlowBranches(ctx.window.document);
   return ctx;
 }
 const settle = async (doc) => { for (let i = 0; i < 200 && doc.getElementById('start-btn').dataset.fbState === 'busy'; i++) await tick(5); };

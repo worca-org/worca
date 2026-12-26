@@ -66,10 +66,13 @@ const teamCap = (value, extra = {}) => writeTeamPolicyPrefs(projectKey(proj), {
   doc: { schema: 1, fields: value ? { 'cost.totalLimitUsd': { kind: 'soft', value, onBreach: 'pause', ...extra } } : {}, workspaceRuns: {}, catalogs: { guardrailSets: [], models: [] } },
 });
 
-before(async () => {
-  // Why: With any other stdin the last check passes and this file hangs, waiting for an answer.
+function makeStdinDevNullSoNoRunWaitsForAnAnswer() {
   fs.fstatSync = (fd, ...rest) => (fd === 0 ? { isCharacterDevice: () => true } : realFstat(fd, ...rest));
   syncBuiltinESMExports();
+}
+
+before(async () => {
+  makeStdinDevNullSoNoRunWaitsForAnAnswer();
   const home = tmpDir('worca-bare-run-home-');
   // Why: Without WORCA_MOCK, a run that a broken check lets through starts the real Claude Code.
   const env = { HOME: home, USERPROFILE: home, WORCA_TEST_ALLOW_HOME_FALLBACK: '1', WORCA_MOCK: '1' };

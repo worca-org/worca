@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { detectorById } from '../src/core/workspace-map/detectors/index.mjs';
+import { loadProofCpuMs } from './helpers/cpu-time.mjs';
 
 const KB = 1024;
 const MB = 1024 * KB;
@@ -8,16 +9,13 @@ const fill = (unit, n) => unit.repeat(Math.ceil(n / unit.length)).slice(0, n);
 const js = (s) => `${'// ok\n'.repeat(700)}${s}`;
 const member = { key: 'm', name: 'm', dir: '/w/m', projectDir: '/w/m' };
 
-// Why: Wall time grows on a loaded machine and would break the bounds, so rows are timed in CPU time.
 function run(id, rel, text, members = [member]) {
   const d = detectorById(id);
   assert.ok(d.claims(rel), `${id} claims ${rel}`);
   const ctx = { member, members, files: [rel], state: {} };
-  const c0 = process.cpuUsage();
-  const r = d.detect({ rel, text }, ctx);
-  const f = d.finish ? d.finish(ctx) : undefined;
-  const c = process.cpuUsage(c0);
-  return { ms: (c.user + c.system) / 1000, facts: [...(r?.facts || []), ...(f?.facts || [])] };
+  let r; let f;
+  const ms = loadProofCpuMs(() => { r = d.detect({ rel, text }, ctx); f = d.finish ? d.finish(ctx) : undefined; });
+  return { ms, facts: [...(r?.facts || []), ...(f?.facts || [])] };
 }
 function linear(rows) {
   for (const [label, id, rel, text, bound] of rows) {
@@ -110,16 +108,13 @@ test('http-clients: a client path its annotation does not hold verbatim is searc
   linear([['Micronaut @Get("/a{?x}/b") ×2000', 'http-clients', 'A.java', micronaut(true), 1000]]);
 });
 
-// Why: CPU time, not wall time: on a loaded machine wall time fails this test for nothing.
 function linearCpu(rows) {
   for (const [label, id, rel, text, bound] of rows) {
     const d = detectorById(id);
     assert.ok(d.claims(rel), `${id} claims ${rel}`);
     const ctx = { member, members: [member], files: [rel], state: {} };
-    const c0 = process.cpuUsage();
-    const r = d.detect({ rel, text }, ctx);
-    const c = process.cpuUsage(c0);
-    const ms = (c.user + c.system) / 1000;
+    let r;
+    const ms = loadProofCpuMs(() => { r = d.detect({ rel, text }, ctx); });
     assert.ok(ms < bound, `${label} (${(text.length / KB).toFixed(0)} KiB): ${ms.toFixed(0)} ms CPU, bound ${bound} ms`);
     assert.equal(r?.unresolved?.[0]?.reason, 'parse error: yaml too large', `${label}: the cut is reported`);
   }
@@ -164,10 +159,8 @@ test('YAML merge sources each cost a visit: thousands of aliased merges of an em
   ]) {
     const d = detectorById(id);
     const ctx = { member, members: [member], files: [rel], state: {} };
-    const c0 = process.cpuUsage();
-    const r = d.detect({ rel, text: bomb(head) }, ctx);
-    const c = process.cpuUsage(c0);
-    const ms = (c.user + c.system) / 1000;
+    let r;
+    const ms = loadProofCpuMs(() => { r = d.detect({ rel, text: bomb(head) }, ctx); });
     assert.ok(ms < 500, `${id} (${(bomb(head).length / KB).toFixed(0)} KiB): ${ms.toFixed(0)} ms CPU, bound 500 ms`);
     assert.equal(r?.unresolved?.[0]?.reason, reason, `${id}: the cut is reported`);
   }
@@ -206,11 +199,9 @@ test('deploy-compose: a build context, dockerfile, image, alias name, depends_on
 function k8s(text) {
   const d = detectorById('deploy-k8s');
   const ctx = { member, members: [member, peer], files: ['deploy/app.yaml', 'src/app.js'], state: {} };
-  const c0 = process.cpuUsage();
-  d.detect({ rel: 'deploy/app.yaml', text }, ctx);
-  const f = d.finish(ctx);
-  const c = process.cpuUsage(c0);
-  return { ms: (c.user + c.system) / 1000, aliases: f.aliases.map((a) => [short(a.value), a.member ?? null]), facts: f.facts.map((x) => short(x.key)) };
+  let f;
+  const ms = loadProofCpuMs(() => { d.detect({ rel: 'deploy/app.yaml', text }, ctx); f = d.finish(ctx); });
+  return { ms, aliases: f.aliases.map((a) => [short(a.value), a.member ?? null]), facts: f.facts.map((x) => short(x.key)) };
 }
 const deployment = (name, image, env = '') => `apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: "${name}"}\nspec: {template: {spec: {containers: [{name: c, image: "${image}"${env}}]}}}\n`;
 

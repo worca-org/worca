@@ -19,8 +19,7 @@ const BRANCHES = {
   '/a/svc-empty': { branches: [], current: '', runs: [] },
 };
 const tick = (n = 1) => new Promise((r) => setTimeout(r, n));
-// Why: Under load the slow branch answer can land after a fixed wait: wait for the rebuilt list.
-async function branchesReady(doc) {
+async function waitForSlowBranches(doc) {
   for (let i = 0; i < 200 && !doc.getElementById('sourceBranch').dataset.current; i++) await tick(5);
 }
 
@@ -72,7 +71,7 @@ async function projectForm() {
   projects.value = '/a/svc-iam';
   projects.dispatchEvent(new ctx.window.Event('change', { bubbles: true }));
   await tick(60);
-  await branchesReady(doc);
+  await waitForSlowBranches(doc);
   doc.getElementById('sourceBranch').value = 'main';
   doc.getElementById('sourceBranch').dispatchEvent(new ctx.window.Event('change', { bubbles: true }));
   doc.getElementById('prompt').value = 'Do it';

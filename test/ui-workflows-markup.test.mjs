@@ -121,6 +121,12 @@ test('the canvas-keys fence covers every non-canvas surface', () => {
   for (const f of floats) assert.equal(f.dataset.canvasKeys, 'off', f.className);
 });
 
+test('Delete on a button of any panel beside the canvas never removes the selected step: only the canvas and the dialog host leave the canvas keys on', () => {
+  const beside = [...doc.querySelectorAll('#wfv > *, #wfv-stage > *')].filter((e) => !e.dataset.canvasKeys).map((e) => e.id || e.className);
+  assert.deepEqual(beside, ['wfv-stage', 'wfv-canvas', 'wfv-dialog-host']);
+  assert.equal(doc.getElementById('wfv-canvas').closest('[data-canvas-keys]'), null, 'the canvas itself takes the keys');
+});
+
 test('full screen: the sidebar and the top bar are hidden on the view', () => {
   assert.match(css, /body\.view-workflows \.sidebar,body\.view-workflows #topnav\{display:none !important;\}/);
   assert.match(css, /body\.view-workflows \.main\{padding:0;overflow:hidden;display:flex;flex-direction:column;\}/);

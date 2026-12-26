@@ -1,37 +1,22 @@
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { rm } from 'node:fs/promises';
+import { rmSync } from 'node:fs';
 import {
   connectionOf, harnessesOf, runsOn, effortOn, effortsOn, effortWithin, HARNESS_EFFORTS, HARNESS_DEFAULT_EFFORTS, connectionLabel, connectionKey, suggestModelHandle, runsOnText, codexReaches, pickEffortsOn,
 } from '../src/shared/connections.mjs';
 import { listModels, enginesOfModel, engineOfModel, modelRunsOn, modelForEngine, foreignRunModel, catalogHasModel, modelConnection } from '../src/core/config.mjs';
-import { addGlobalModel } from '../src/core/settings.mjs';
+import { addGlobalModel, settingsFile } from '../src/core/settings.mjs';
 import { findCodexEndpointEntry, codexModelEfforts } from '../src/core/engines/codex-endpoint.mjs';
 import { CODEX_DEFAULT_EFFORTS, effortsForEngine, defaultEffortsFor } from '../src/core/model-env.mjs';
 import { MODEL_ENGINE_NAMES } from '../src/shared/engine-switch.mjs';
 import { ENGINE_EFFORTS } from '../ui/public/engine-settings-view.mjs';
-import { _resetForTests } from '../src/core/db.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
 
-const dirs = [];
-const prevEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_HOME: process.env.WORCA_HOME, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
-beforeEach(async () => {
-  const home = tmpDir('worca-conn-home-');
-  const whome = tmpDir('worca-conn-whome-');
-  dirs.push(home, whome);
-  _resetForTests();
-  // Why: settings.json is under HOME, not WORCA_HOME: with HOME left alone
-  // this test writes the person's own settings file.
-  process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_HOME = whome;
-  process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
-});
-after(async () => {
-  _resetForTests();
-  for (const [k, v] of [['HOME', prevEnv.HOME], ['USERPROFILE', prevEnv.USERPROFILE], ['WORCA_HOME', prevEnv.WORCA_HOME], ['WORCA_TEST_ALLOW_HOME_FALLBACK', prevEnv.ALLOW]]) {
-    if (v === undefined) delete process.env[k]; else process.env[k] = v;
-  }
-  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })));
-});
+useTempHome(after);
+const prevAllow = process.env.WORCA_TEST_ALLOW_HOME_FALLBACK;
+process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
+after(() => { if (prevAllow === undefined) delete process.env.WORCA_TEST_ALLOW_HOME_FALLBACK; else process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = prevAllow; });
+beforeEach(() => rmSync(settingsFile(), { force: true }));
 
 const RESPONSES = { provider: 'openai', api: 'openai-responses', model: 'gpt-5.5', baseUrl: 'http://127.0.0.1:8000/v1' };
 

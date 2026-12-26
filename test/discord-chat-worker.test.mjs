@@ -278,8 +278,7 @@ class BeatWS extends FakeWebSocket {
 }
 
 test('gateway: the INVALID_SESSION delayed close hits only the socket that received it', async (t) => {
-  // Why: The timers are mocked here: the shared waitFor sleeps on them for ever, so use timers.settle().
-  const timers = useAppTimers(t);
+  const mockedTimers = useAppTimers(t);
   const clientRun = async (body) => {
     const sockets = [];
     class OwnWS extends RecordingWS { constructor(url) { super(url); sockets.push(this); } }
@@ -289,26 +288,26 @@ test('gateway: the INVALID_SESSION delayed close hits only the socket that recei
   await checkRows([
     { name: 'gateway: INVALID_SESSION close timer never fires on a replacement socket', run: () => clientRun(async (client, sockets) => {
       client.start();
-      await timers.settle();
+      await mockedTimers.settle();
       const s1 = sockets[0];
       s1.frame({ op: 10, d: { heartbeat_interval: 100000 } });
       s1.frame({ op: 0, t: 'READY', s: 1, d: { session_id: 'sess', user: { username: 'bot' } } });
       s1.frame({ op: 9, d: true });
       s1.close(4900);
-      await timers.settle();
+      await mockedTimers.settle();
       assert.equal(sockets.length, 2, 'the client reconnected');
-      await timers.advance(1000);
+      await mockedTimers.advance(1000);
       assert.equal(sockets[1].closedWith, undefined, 'stale timer must not kill the replacement');
     }) },
     { name: 'gateway: INVALID_SESSION still closes the socket that received it', run: () => clientRun(async (client, sockets) => {
       client.start();
-      await timers.settle();
+      await mockedTimers.settle();
       const s1 = sockets[0];
       s1.frame({ op: 10, d: { heartbeat_interval: 100000 } });
       s1.frame({ op: 9, d: true });
-      await timers.advance(999);
+      await mockedTimers.advance(999);
       assert.equal(s1.closedWith, undefined, 'not before its delay');
-      await timers.advance(1);
+      await mockedTimers.advance(1);
       assert.equal(s1.closedWith, 4901);
     }) },
   ]);

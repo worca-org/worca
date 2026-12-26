@@ -179,16 +179,21 @@ test('a reset puts the boot globals back', async (t) => {
   assert.equal(globalThis.navigator, app.window.navigator);
 });
 
-test('the reset flushes queued work before it clears overlays and empties calls', async () => {
+test('the reset flushes queued work before it clears intervals and overlays and empties calls', async () => {
   let ran = false;
+  let ticks = 0;
   setTimeout(() => {
     ran = true;
+    setInterval(() => { ticks++; }, 1);
     add('dialog', { open: '' });
     add('div', { class: 'wfv-menu' });
     app.window.fetch('/api/queued-late');
   }, 0);
   await app.fresh();
   assert.equal(ran, true, 'the queued work ran inside fresh()');
+  const seen = ticks;
+  await sleep(5);
+  assert.equal(ticks, seen, 'an interval that the queued work started is cleared too');
   assert.equal(app.document.querySelectorAll('dialog[open]').length, 0);
   assert.equal(app.document.querySelectorAll('body > .wfv-menu').length, 0);
   assert.deepEqual(app.calls, []);

@@ -45,6 +45,11 @@ function call(method, path, headers = {}) {
   });
 }
 
+function importServerThatKeepsTheStubbedFetch() {
+  globalThis.fetch = (url, opts) => (String(url) === CERTS_URL ? fakeCerts(url) : realFetch(url, opts));
+  return import('../ui/server.mjs');
+}
+
 before(async () => {
   homeDir = tmpDir('worca-dprev-remote-');
   process.env.WORCA_HOME = homeDir;
@@ -57,13 +62,10 @@ before(async () => {
   process.env.WORCA_FLAGS = 'design';
   delete process.env.WORCA_DESIGN_PREVIEW_INLINE;
   _resetForTests();
-  // Why: Stub fetch before the import: the server keeps the one it finds and would ask the real network.
-  globalThis.fetch = (url, opts) => (String(url) === CERTS_URL ? fakeCerts(url) : realFetch(url, opts));
   mine = createDesign({ kind: 'web' }, { by: 'me@example.com' }).id;
   theirs = createDesign({ kind: 'web' }, { by: 'other@example.com' }).id;
   writeAssetWork(designWorkDir(mine), 'logo.png');
-  const mod = await import('../ui/server.mjs');
-  srv = mod.server;
+  srv = (await importServerThatKeepsTheStubbedFetch()).server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   port = srv.address().port;
   const minted = await call('POST', `/api/design/${mine}/preview-token`,

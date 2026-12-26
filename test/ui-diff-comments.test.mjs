@@ -3,16 +3,18 @@ import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { detailOn, openDetail, go, settle, click, ok, fail, KEY, ROW, DETAIL, diffDetail } from './helpers/history-detail-boot.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { COMMENT_POKE_MS } from '../ui/public/page-util.mjs';
 
 const WIN = 50;
 const app = useSharedApp({ before, beforeEach: () => {}, after }, { hooks: { diffWindowLines: WIN, maxSectionCodeUnits: 2000 } });
 const { detail: savedPage } = detailOn(app);
 
+const pokeWindowOfTheLastTestOver = () => new Promise((r) => setTimeout(r, COMMENT_POKE_MS + 50));
+
 async function savedRun({ pokes = false, ...options } = {}) {
   go(app.window, '');
   await settle(app.window);
-  // Why: A frame inside the poke window an earlier test opened is held back: without this wait tests flake.
-  if (pokes) await new Promise((r) => setTimeout(r, 300));
+  if (pokes) await pokeWindowOfTheLastTestOver();
   return savedPage(options);
 }
 
@@ -778,10 +780,9 @@ test('a burst of pokes collapses into two passes, not one per frame', async () =
   const t0 = Date.now();
   for (let i = 0; i < 20; i++) ctx.wsBox.ws.dispatch('message', { data: frame });
   await settle(ctx.window, 8);
-  // Why: On a loaded machine the settle above can outlast the poke window: the trailing pass then ran already.
-  const lateTail = Date.now() - t0 >= 250;
+  const trailingPassMayHaveRun = Date.now() - t0 >= COMMENT_POKE_MS;
   const lead = cmtCalls() - m0;
-  assert.ok(lead === 1 || (lateTail && lead === 2), `the leading frame runs immediately; the other 19 are queued (got ${lead}, ${Date.now() - t0}ms elapsed)`);
+  assert.ok(lead === 1 || (trailingPassMayHaveRun && lead === 2), `the leading frame runs immediately; the other 19 are queued (got ${lead}, ${Date.now() - t0}ms elapsed)`);
   await new Promise((r) => setTimeout(r, 400));
   assert.equal(cmtCalls() - m0, 2, 'the whole tail collapsed into ONE trailing pass');
 });

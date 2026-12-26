@@ -4,11 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { bootDesignChat } from './helpers/design-chat-boot.mjs';
 
-// Why: The home guard is off here: only the boot's temp HOME keeps these tests off the real settings.json.
-const fallback = process.env.WORCA_TEST_ALLOW_HOME_FALLBACK;
-process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
-after(() => { if (fallback === undefined) delete process.env.WORCA_TEST_ALLOW_HOME_FALLBACK; else process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = fallback; });
-const { call, openWs, waitFrame, waitFor, settled, homeDir, mod } = await bootDesignChat(after);
+const { call, openWs, waitFrame, waitFor, settled, homeDir, mod } = await bootDesignChat(after, { writesSettingsInItsTempHome: true });
 const { designWorkDir, distDir } = await import('../src/core/design/paths.mjs');
 const { buildContextHeader } = await import('../src/core/ask/prompt.mjs');
 const { getDb } = await import('../src/core/db.mjs');

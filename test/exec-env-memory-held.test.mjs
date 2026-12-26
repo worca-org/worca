@@ -400,8 +400,8 @@ test('a remote run that is stopped still proposes what the interrupted execution
   const { changes } = await readJson(join(orch.getState().pipelineDir, 'memory.json'));
   assert.equal(changes.length, 1, JSON.stringify(changes));
   const [ch] = changes;
-  // Why: Abort timing decides which of the two syncs books the change: an assert on one of them flakes.
-  assert.ok(['final', at[0]].includes(ch.nodeId), ch.nodeId);
+  const eitherSyncMayBookIt = ['final', at[0]];
+  assert.ok(eitherSyncMayBookIt.includes(ch.nodeId), ch.nodeId);
   assert.deepEqual([proposedOf(ch), ch.failed.map((f) => `${f.scope}/${f.name}`), ch.added, ch.modified, ch.deleted, ch.rejected], [['project/midflight:write'], ['project/trap'], [], [], [], []]);
   assert.deepEqual((await listProposals(root, { runId: orch.pipeline.id })).map((p) => [p.scope, p.name, p.kind]), [[`projects/${project.pk}`, 'midflight', 'write']]);
   assert.deepEqual(await listMemory(root, P), [], 'nothing reached the store');

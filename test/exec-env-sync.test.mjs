@@ -683,6 +683,8 @@ test('on a reconnect, what is gone here is not looked for behind a link in the s
   await again.close('test');
 });
 
+const crashSoThatItsRelayStaysDown = (env) => { env._stopHeartbeat(); env.relay.onDrop = null; };
+
 test('reconnect after a crash: a stale resume-point tree does not reject a patch the host holds', POSIX, async () => {
   const f = fixture(); const sdk = createFakeE2b({ root: tmp('worca-e2b-root-') });
   const scratchDir = tmp('worca-e2b-scratch-');
@@ -695,13 +697,11 @@ test('reconnect after a crash: a stale resume-point tree does not reject a patch
   put(env.sb(f.repo), '.vscode/tasks.json', '{"tasks":[]}\n');
   await env.beforeSpawn();
   writeFileSync(join(env.sb(f.repo), 'q.txt'), 'interrupted spawn\n');
-  env._stopHeartbeat();
-  // Why: Else this env restarts its relay and kills the relay of the env that took over.
-  env.relay.onDrop = null;
+  crashSoThatItsRelayStaysDown(env);
   const again = await E2bExecEnv.reconnect(stale, { ...makeEnvOpts(sdk, f), scratchDir });
   assert.equal(readFileSync(join(f.repo, 'q.txt'), 'utf8'), 'interrupted spawn\n');
   assert.equal(again.fatalError(), null);
-  again._stopHeartbeat(); again.relay.onDrop = null;
+  crashSoThatItsRelayStaysDown(again);
   rmSync(join(scratchDir, 'synced-tree'), { force: true });
   const lines = [];
   const third = await E2bExecEnv.reconnect(stale, { ...makeEnvOpts(sdk, f), scratchDir, onReview: (items) => lines.push(...items) });
@@ -709,7 +709,7 @@ test('reconnect after a crash: a stale resume-point tree does not reject a patch
   assert.deepEqual(lines.map((l) => l.path), ['.vscode/tasks.json'], 'the stop may have come before the line was written');
   assert.equal(readFileSync(join(f.repo, 'p.txt'), 'utf8'), 'pulled by a sibling\n');
   assert.equal(readlinkSync(join(f.repo, 'latest')), 'p.txt');
-  third._stopHeartbeat(); third.relay.onDrop = null;
+  crashSoThatItsRelayStaysDown(third);
   const point = third.resumeRecord();
   chmodSync(join(third.sb(f.repo), 'p.txt'), 0o755);
   const fourth = await E2bExecEnv.reconnect(point, { ...makeEnvOpts(sdk, f), scratchDir });
@@ -1091,18 +1091,17 @@ function put(dir, rel, what) {
   mkdirSync(join(at, '..'), { recursive: true });
   if (typeof what === 'string') writeFileSync(at, what); else symlinkSync(what.link, at);
 }
-// Why: Without this empty home, the developer's own ~/.claude settings would decide these tests.
 function configFixture(files = {}) {
   const f = fixture();
   for (const [rel, what] of Object.entries(files)) put(f.repo, rel, what);
   if (Object.keys(files).length) git(f.repo, 'add', '--', ...Object.keys(files));
   if (Object.keys(files).length) git(f.repo, 'commit', '-qm', 'config', '--', ...Object.keys(files));
-  return { ...f, home: tmp('worca-e2b-home-') };
+  return { ...f, homeWithoutClaudeSettings: tmp('worca-e2b-home-') };
 }
 async function sandboxStep(f, write, { run = {}, ...extra } = {}) {
   const logs = []; const reviews = [];
   const sdk = createFakeE2b({ root: tmp('worca-e2b-root-') });
-  const env = makeEnv(sdk, f, { homeDir: f.home, log: (level, msg) => logs.push({ level, msg }), onReview: (items) => reviews.push(items), ...extra });
+  const env = makeEnv(sdk, f, { homeDir: f.homeWithoutClaudeSettings, log: (level, msg) => logs.push({ level, msg }), onReview: (items) => reviews.push(items), ...extra });
   await env.start(); await env.beforeSpawn();
   const sb = env.sb(f.repo);
   for (const [rel, what] of Object.entries(write)) put(sb, rel, what);
@@ -1374,7 +1373,7 @@ test('a project that is its own plugin: nothing comes home from under .claude/pl
 });
 
 async function forgedStep(f, patch) {
-  const env = makeEnv(forgingFake(patch), f, { homeDir: f.home });
+  const env = makeEnv(forgingFake(patch), f, { homeDir: f.homeWithoutClaudeSettings });
   await env.start(); await env.beforeSpawn();
   writeFileSync(join(env.sb(f.repo), 'b.txt'), 'b\n');
   await env.afterSpawn();

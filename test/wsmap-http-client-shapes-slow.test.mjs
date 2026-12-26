@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import detector from '../src/core/workspace-map/detectors/http-clients.mjs';
+import { loadProofCpuMs } from './helpers/cpu-time.mjs';
 
 test('M6: the parameter and .NET BaseAddress scans stay linear on 1 MiB adversarial input (< 2 s of CPU)', () => {
   const MB = 1024 * 1024;
@@ -28,11 +29,7 @@ test('M6: the parameter and .NET BaseAddress scans stay linear on 1 MiB adversar
   const member = { key: 'm', name: 'm', dir: '/none', projectDir: '/none' };
   for (const [i, [rel, text]] of INPUTS.entries()) {
     const ctx = { member, members: [member], files: [rel], state: {} };
-    // Why: CPU time, not wall time: on a loaded machine wall time fails this test for nothing.
-    const c0 = process.cpuUsage();
-    assert.doesNotThrow(() => { detector.detect({ rel, text }, ctx); detector.finish(ctx); }, `INPUTS[${i}] ${rel}`);
-    const { user, system } = process.cpuUsage(c0);
-    const ms = (user + system) / 1000;
+    const ms = loadProofCpuMs(() => assert.doesNotThrow(() => { detector.detect({ rel, text }, ctx); detector.finish(ctx); }, `INPUTS[${i}] ${rel}`));
     assert.ok(ms < 2000, `http-clients took ${ms.toFixed(0)} ms of CPU on INPUTS[${i}] ${rel} (${JSON.stringify(text.slice(text.startsWith('// ok') ? 4200 : 0).slice(0, 30))}…)`);
   }
 });

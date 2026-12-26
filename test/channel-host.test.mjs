@@ -17,8 +17,8 @@ import {
 } from '../src/core/chat/channel-host.mjs';
 
 useTempHome(after);
-// Why: setProxyEnv runs at once: a proxy in the developer's shell would reach the real workers below.
-after(setProxyEnv({}));
+const restoreProxyOfTheShell = setProxyEnv({});
+after(restoreProxyOfTheShell);
 
 // Why: Older Node cancels a test that waits only on unref'd timers, as channel-host's RPC timers are.
 const keepLoopAlive = setInterval(() => {}, 60_000);

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 import { rm, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { useTempHome } from './helpers/temp-home.mjs';
+import { useTempHomeUntilRunsStop } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { withGw } from './helpers/with-env.mjs';
@@ -12,8 +12,8 @@ import { createWorkspace } from '../src/core/workspaces.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { addManualServer, createSet, putMember, deleteMember, setProjectAssignment } from '../src/core/mcp/store.mjs';
 
-const home = useTempHome(after);
 let srv, base, runs, dir, key, billing;
+const home = useTempHomeUntilRunsStop(after, () => runs);
 const tempDirs = [];
 const JSONH = { 'Content-Type': 'application/json' };
 const post = (p, b) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH, body: JSON.stringify(b) });
@@ -43,9 +43,6 @@ before(async () => {
   await setProjectAssignment(key, { sets: [billing.id], includeGeneral: false });
 });
 after(async () => {
-  // Why: Runs still write to git in the background: without this wait the rm below can fail (ENOTEMPTY).
-  for (const e of runs?.values() ?? []) { try { e.orch.stop(); } catch {} }
-  await Promise.all([...(runs?.values() ?? [])].map((e) => e.launch?.catch(() => {})));
   if (srv) await new Promise((r) => srv.close(r));
   delete process.env.WORCA_MOCK;
   await Promise.all([dir, ...tempDirs].map((d) => rm(d, { recursive: true, force: true })));

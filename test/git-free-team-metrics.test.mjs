@@ -15,6 +15,7 @@ import { snapshotFromHarness, recordRunMetrics, _testing as recordTesting } from
 import { listPrEvents, resolveRunPrs } from '../src/core/metrics/prs.mjs';
 import { _testing as ghTesting } from '../src/core/git-free/github.mjs';
 import { fakeGithub } from './helpers/fake-github.mjs';
+import { noAnswerUntilAborted } from './helpers/no-answer.mjs';
 import { withNoGit, gitArrives } from './helpers/git-off.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 import { createWorkspace } from '../src/core/workspaces.mjs';
@@ -382,9 +383,8 @@ test('a flush past TEAM_FLUSH_BATCH commits one batch at a time: a failed second
 const NO_CREDS = { GH_TOKEN: undefined, GITHUB_TOKEN: undefined, WORCA_GH_READ_TOKEN: undefined, WORCA_GH_WRITE_TOKEN: undefined,
   WORCA_GH_APP_ID: undefined, WORCA_GH_APP_KEY_FILE: undefined, WORCA_GH_APP_KEY_B64: undefined };
 const projectRec = (id, project, at = '2026-10-05T09:00:00Z') => ({ ...rec(id, at), target: { kind: 'project', project } });
-// Why: The abort signal's own timer is unref'd: without this one Node 22 cancels this and every later test.
 const hangOn = (re) => (url, init) => (re.test(new URL(url).pathname)
-  ? new Promise((_, reject) => { const t = setTimeout(() => reject(new Error('hung')), 3_000); init.signal.addEventListener('abort', () => { clearTimeout(t); reject(init.signal.reason); }); })
+  ? noAnswerUntilAborted(init.signal)
   : gh.fetch(url, init));
 const gitOnFake = (bare, calls = []) => (cwd, args, o) => { calls.push(args); return teamGit.defaultGit(cwd, ['-c', `url.${dirname(dirname(bare))}/.insteadOf=https://github.com/`, ...args], o); };
 

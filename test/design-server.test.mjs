@@ -1,4 +1,4 @@
-import { test, before, after } from 'node:test';
+import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
@@ -67,6 +67,12 @@ async function endHung(buildId) {
   await mod._testing.ctx.designBuilds.stopBuild(buildId); await mod._testing.ctx.designBuilds.settled();
 }
 
+afterEach(async () => {
+  const left = mod._testing.ctx.designBuilds.live().map((b) => b.buildId);
+  for (const buildId of left) await endHung(buildId);
+  assert.deepEqual(left, [], 'every test ends its builds: a later settled() would wait for this one for ever');
+});
+
 test('hello lists open builds; an idle server says []', async () => {
   const a = connect(); const hello = await waitFor(() => a.msgs.find((m) => m.type === 'hello'));
   assert.deepEqual(hello.design, []);
@@ -77,7 +83,6 @@ test('hello lists open builds; an idle server says []', async () => {
     assert.deepEqual(h2.design.map((x) => x.buildId), [buildId]);
     assert.deepEqual(Object.keys(h2.design[0]).sort(), ['buildId', 'designId', 'status', 'title', 'waiting']);
   } finally {
-    // Why: End the hung build even when a check fails: left in memory, every later settled() waits for ever.
     await endHung(buildId);
   }
 });

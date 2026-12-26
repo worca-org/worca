@@ -210,7 +210,6 @@ export function createWorkspaceOverview({ deps }) {
     }
     buildWdOverview(sec, deps.wsDetail.id);
   }
-  // Why: Repaint the text alone: rebuilding the tab drops what is typed in an open editor.
   function repaintWsDescription() {
     if (!deps.wsDetail || !deps.wsDetail.screen) return;
     const w = workspaceById(deps.wsDetail.id);

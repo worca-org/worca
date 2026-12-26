@@ -13,15 +13,18 @@ const EXT_DIR = join(ROOT, 'extension/dist/chrome-test');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const freePort = () => new Promise((r) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => r(port)); }); });
 
+const PACE_THAT_OUTLASTS_A_CLICK_MS = 900;
+function turnOffTheRealOsKeyStore(home) {
+  mkdirSync(join(home, '.worca-cc'), { recursive: true });
+  writeFileSync(join(home, '.worca-cc', 'settings.json'), JSON.stringify({ secretVault: { enabled: false } }));
+}
+
 export async function startWorca() {
   const home = mkdtempSync(join(tmpdir(), 'wx-e2e-'));
   const port = await freePort();
-  // Why: A shorter pace lets the slow answer end before a loaded machine presses Stop or reconnects.
-  const env = { ...process.env, PORT: String(port), WORCA_MOCK: '1', WORCA_MOCK_SLOW_MS: '900', HOME: home, USERPROFILE: home, WORCA_HOME: home };
+  const env = { ...process.env, PORT: String(port), WORCA_MOCK: '1', WORCA_MOCK_SLOW_MS: String(PACE_THAT_OUTLASTS_A_CLICK_MS), HOME: home, USERPROFILE: home, WORCA_HOME: home };
   for (const k of ['WORCA_HOST_PID', 'WORCA_AGENT_USER', 'WORCA_AGENT_HOME', 'WORCA_ALLOWED_HOSTS']) delete env[k];
-  // Why: With the vault on, the server would ask the real OS key store of whoever runs these tests.
-  mkdirSync(join(home, '.worca-cc'), { recursive: true });
-  writeFileSync(join(home, '.worca-cc', 'settings.json'), JSON.stringify({ secretVault: { enabled: false } }));
+  turnOffTheRealOsKeyStore(home);
   const logFile = join(home, 'server.log');
   const fd = openSync(logFile, 'a');
   const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'ui/server.mjs'], { cwd: ROOT, env, stdio: ['ignore', fd, fd] });

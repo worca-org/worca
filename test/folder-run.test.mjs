@@ -281,8 +281,8 @@ test('two scans of a copy asked for at once take turns: the older one never writ
     const key = orch.members[0].projectKey;
     const files = orch._folderFilesFor(key);
     const undo = [
-      patchFs('open', (real) => (p, ...a) => { if (p === files.manifest) steps.push('looks'); return real(p, ...a); }),
-      patchFs('rename', (real) => (from, to) => { if (to === files.changes) steps.push('writes'); return real(from, to); }),
+      patchFs('open', (real) => (p, ...a) => { if (basename(String(p)) === basename(files.manifest)) steps.push('looks'); return real(p, ...a); }),
+      patchFs('rename', (real) => (from, to) => { if (basename(String(to)) === basename(files.changes)) steps.push('writes'); return real(from, to); }),
     ];
     try { await Promise.all([orch._refreshFolderChanges(key, files), orch._refreshFolderChanges(key, files)]); } finally { undo.reverse().forEach((f) => f()); }
     return { status: 'ok' };
@@ -312,10 +312,10 @@ test('a setup failure before the copy pauses; the resume replays the copy and ne
   first._setupFolderRunRoot = async () => { throw new Error('disk hiccup'); };
   assert.equal((await first.run()).status, 'paused');
   assert.equal(branchOf(first.state.id).workMode, 'folder', 'the mode is recorded before setup');
-  // Why: A resume does not keep `auto`: without it the mock asks a question and this test never ends.
   const r = await createOrchestratorFor({ projectDir: dir, auto: true, claude: { mock: true }, resume: readPipelineForResume(first.state.id) });
   const calls = spyGit(r);
-  assert.equal((await r.resume()).status, 'done'); assert.deepEqual(calls, []);
+  r.on('question', () => setImmediate(() => r.pendingQuestion && r.stop()));
+  assert.equal((await r.resume()).status, 'done', 'an unattended resume waits for nobody'); assert.deepEqual(calls, []);
   assert.equal(existsSync(join(dir, '.git')), false);
 });
 

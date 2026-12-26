@@ -2,6 +2,7 @@ import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, mkdirSync, writeFileSync, existsSync, readdirSync, chmodSync, symlinkSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { DatabaseSync } from 'node:sqlite';
@@ -31,7 +32,6 @@ after(() => {
   for (const d of homes) { try { rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); } catch {} }
 });
 
-// Why: Never register a real checkout in these tests: the import moves its .worca-cc/config.json away.
 function tempGitRepo(label) {
   const dir = tmpDir(`worca-cc-fsmig-${label}-`);
   homes.push(dir);
@@ -47,6 +47,10 @@ function writeText(p, text) {
   mkdirSync(join(p, '..'), { recursive: true });
   writeFileSync(p, text, 'utf8');
 }
+function registerProjects(home, projects) {
+  for (const { path } of projects) assert.ok(path.startsWith(tmpdir()), `the import moves .worca-cc/config.json out of ${path}, which is no temp folder`);
+  writeJson(join(home, 'projects.json'), projects);
+}
 
 function buildFixture(home) {
   const projA = tempGitRepo('a');
@@ -54,7 +58,7 @@ function buildFixture(home) {
   const keyA = projectKey(projA);
   const keyB = projectKey(projB);
 
-  writeJson(join(home, 'projects.json'), [
+  registerProjects(home, [
     { name: 'Worca CC', path: projA },
     { name: 'sandbox', path: projB },
   ]);
@@ -296,7 +300,7 @@ test('a corrupt projects.json imports nothing, and once it is repaired the next 
   const db = getDb();
   assert.doesNotThrow(() => maybeMigrateFromFs(db));
   assert.equal(tableCounts(db).projects, 0, 'corrupt registry imported nothing');
-  writeJson(join(home, 'projects.json'), [{ name: 'Repaired', path: join(home, 'a-project') }]);
+  registerProjects(home, [{ name: 'Repaired', path: join(home, 'a-project') }]);
   maybeMigrateFromFs(db);
   assert.deepEqual(db.prepare('SELECT name FROM projects').all().map((r) => r.name), ['Repaired']);
 });
@@ -370,7 +374,7 @@ test('imports a workspace registry + workspace-store pipeline correctly', () => 
   const kb = projectKey(b);
   const wkey = 'wks-demo-12345678';
 
-  writeJson(join(home, 'projects.json'), [
+  registerProjects(home, [
     { name: 'A', path: a }, { name: 'B', path: b },
   ]);
   writeJson(join(home, 'workspaces.json'), [{
@@ -437,7 +441,7 @@ test('m14: CI-name-colliding workspaces.json migrates without rolling back', () 
   const b = tempGitRepo('m14b');
   const c = tempGitRepo('m14c');
 
-  writeJson(join(home, 'projects.json'), [
+  registerProjects(home, [
     { name: 'A', path: a }, { name: 'B', path: b }, { name: 'C', path: c },
   ]);
   writeJson(join(home, 'workspaces.json'), [
@@ -513,7 +517,7 @@ test('an import whose commit fails leaves the legacy files where they are', () =
   const home = worcaHome();
   mkdirSync(home, { recursive: true });
   const db = getDb();
-  writeJson(join(home, 'projects.json'), [{ name: 'Kept', path: join(home, 'a-project') }]);
+  registerProjects(home, [{ name: 'Kept', path: join(home, 'a-project') }]);
   const noCommit = {
     prepare: (sql) => db.prepare(sql),
     exec: (sql) => { if (sql === 'COMMIT') throw new Error('disk full'); return db.exec(sql); },
@@ -616,7 +620,7 @@ test('M3: a successful import stamps the _meta completion marker, and re-runs ar
 test('a legacy file that comes back after the import brings no deleted project back', () => {
   const home = worcaHome();
   mkdirSync(home, { recursive: true });
-  const legacy = () => writeJson(join(home, 'projects.json'), [{ name: 'Deleted', path: join(home, 'a-project') }]);
+  const legacy = () => registerProjects(home, [{ name: 'Deleted', path: join(home, 'a-project') }]);
   const names = () => getDb().prepare('SELECT name FROM projects').all().map((r) => r.name);
   legacy();
   assert.deepEqual(names(), ['Deleted']);
@@ -635,7 +639,7 @@ test('M3: a DB with rows but NO marker still imports (handles a pre-marker DB)',
 
   db.exec('DELETE FROM store_meta WHERE key = \'__fs_migration__\';');
   assert.equal(markerRow(db), undefined, 'marker removed');
-  writeJson(join(home, 'projects.json'), [{ name: 'Reappear', path: home }]);
+  registerProjects(home, [{ name: 'Reappear', path: home }]);
 
   assert.doesNotThrow(() => maybeMigrateFromFs(db));
   assert.ok(markerRow(db), 'marker re-stamped after a marker-less re-import');
@@ -646,7 +650,7 @@ test('M-min3a: a header-less pipeline.md fabricates no pipeline_events', () => {
   mkdirSync(home, { recursive: true });
   const proj = tempGitRepo('nohdr');
   const key = projectKey(proj);
-  writeJson(join(home, 'projects.json'), [{ name: 'NoHdr', path: proj }]);
+  registerProjects(home, [{ name: 'NoHdr', path: proj }]);
 
   const keyDir = join(home, 'store', key);
   writeJson(join(keyDir, 'meta.json'), { key, path: proj, name: 'NoHdr', firstSeenAt: '2026-06-01T00:00:00.000Z' });

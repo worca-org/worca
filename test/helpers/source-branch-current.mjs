@@ -6,7 +6,6 @@ export async function setCurrentSourceBranch(...projectDirs) {
   for (const projectDir of projectDirs) writeProjectSettings({ projectDir }, { 'chat.sourceBranch': 'current' });
 }
 
-// Why: settings.json lives under HOME, not WORCA_HOME: without this a test can write the developer's own.
 export function useSandboxHome(after) {
   const prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
   const home = tmpDir('worca-cc-srcbranch-current-');

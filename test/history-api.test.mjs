@@ -83,10 +83,10 @@ test('GET /api/history is PR-light: rows carry no `pr` field and `gh pr list` ne
 });
 
 test('POST /api/history/pr returns 200 {ok:true} and leaks no gh work', async () => {
-  // Why: Without this stub the walk that runs after the reply asks the developer's real gh.
-  gitInfo.setRunner((cmd) => Promise.resolve(
+  const neverTheRealGh = (cmd) => Promise.resolve(
     cmd === 'gh' ? { ok: false, stdout: '', stderr: '', code: 1 }
-                 : { ok: true, stdout: '', stderr: '', code: 0 }));
+                 : { ok: true, stdout: '', stderr: '', code: 0 });
+  gitInfo.setRunner(neverTheRealGh);
   const r = await fetch(`${base}/api/history/pr`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: 7 }),
   });

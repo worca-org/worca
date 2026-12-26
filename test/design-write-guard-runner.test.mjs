@@ -38,9 +38,9 @@ test('the staged branch carries it too', () => {
 });
 
 test('runClaude refuses it on an engine that cannot carry it', async () => {
-  // Why: Without mock, a broken refusal would start this machine's real codex, cursor, gemini or goose.
-  for (const engine of ['codex', 'cursor', 'gemini', 'goose']) await assert.rejects(runClaude({ cwd: tmpdir(), prompt: 'p', engine, mock: true, writeGuard: DIRS }), /writeGuard/, engine);
-  for (const bad of [false, 0, '']) await assert.rejects(runClaude({ cwd: tmpdir(), prompt: 'p', engine: 'codex', mock: true, writeGuard: bad }), /writeGuard/, `${JSON.stringify(bad)} is a value, never "no guard"`);
+  const runWithNoRealEngine = (engine, writeGuard) => runClaude({ cwd: tmpdir(), prompt: 'p', engine, mock: true, writeGuard });
+  for (const engine of ['codex', 'cursor', 'gemini', 'goose']) await assert.rejects(runWithNoRealEngine(engine, DIRS), /writeGuard/, engine);
+  for (const bad of [false, 0, '']) await assert.rejects(runWithNoRealEngine('codex', bad), /writeGuard/, `${JSON.stringify(bad)} is a value, never "no guard"`);
 });
 
 async function hookSwitchesSeen(opts) {

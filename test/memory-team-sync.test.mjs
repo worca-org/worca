@@ -210,18 +210,17 @@ test('switching off drops the queue: nothing queued is pushed later, and no fetc
 test('a flush waiting on the lock when the switch goes off pushes nothing (D1: nothing queued earlier leaks out later)', { skip }, async () => {
   await writeA('in-flight', note('Read first', 'Already on its way.'));
   let waiting = null;
-  let offDone = null;
+  let offWaitsForThisFlush = null;
   const r = await flushTeamMemory(keyA, { ...noSleep, hooks: { beforePush: async ({ attempt }) => {
     if (attempt !== 1 || waiting) return;
     await writeA('leak-check', note('Queued before the switch', 'Must never reach the team.'));
     waiting = flushTeamMemory(keyA, noSleep);
     writeProjectSettings({ projectDir: dirA }, { 'memory.team': null });
-    // Why: Never await this here: it needs the lock that the running flush holds, so the test would stall.
-    offDone = teamMemorySettingChanged(keyA, dirA);
+    offWaitsForThisFlush = teamMemorySettingChanged(keyA, dirA);
   } } });
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.deepEqual(await waiting, { ok: true, skipped: 'disabled', pushed: 0 });
-  await offDone;
+  await offWaitsForThisFlush;
   assert.ok(onBranch().includes('in-flight'), 'the push already under way lands');
   assert.ok(!onBranch().includes('leak-check'), 'the waiting flush re-checked the switch');
   writeProjectSettings({ projectDir: dirA }, { 'memory.team': true });

@@ -1,42 +1,20 @@
-import { test, after, beforeEach } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { rm, mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { readSettings, getWorcaRoot, settingsFile } from '../src/core/settings.mjs';
-import { getDb, _resetForTests, dbPath } from '../src/core/db.mjs';
+import { getDb, dbPath } from '../src/core/db.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
 
-const homes = [];
-async function freshHome() {
-  const dir = tmpDir('worca-cc-set-');
-  homes.push(dir);
-  _resetForTests();
-  process.env.WORCA_HOME = dir;
-  return dir;
-}
-beforeEach(freshHome);
-after(async () => {
-  _resetForTests();
-  delete process.env.WORCA_HOME;
-  await Promise.all(homes.map((d) => rm(d, { recursive: true, force: true })));
-});
+const home = useTempHome(after, 'worca-cc-set-');
 
 test('readSettings still reads settings.json from the fixed bootstrap path', async () => {
-  const fakeHome = homes[homes.length - 1];
-  const prevHome = process.env.HOME;
-  // Why: WORCA_HOME does not move settings.json: without this HOME the raw
-  // write replaces the developer's real settings.
-  process.env.HOME = fakeHome;
-  try {
-    await mkdir(join(fakeHome, '.worca-cc'), { recursive: true });
-    await writeFile(settingsFile(), JSON.stringify({ root: '/some/root' }) + '\n', 'utf8');
-    assert.equal(getWorcaRoot(), '/some/root', 'root is read from settings.json');
-    assert.deepEqual(readSettings(), { root: '/some/root' });
-  } finally {
-    if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
-  }
+  await mkdir(join(home, '.worca-cc'), { recursive: true });
+  await writeFile(settingsFile(), JSON.stringify({ root: '/some/root' }) + '\n', 'utf8');
+  assert.equal(getWorcaRoot(), '/some/root', 'root is read from settings.json');
+  assert.deepEqual(readSettings(), { root: '/some/root' });
 });
 
 test('db.mjs locates the file via worcaHome() with no import cycle', () => {

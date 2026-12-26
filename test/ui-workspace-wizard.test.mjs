@@ -321,6 +321,20 @@ test('a stored scan model that left the catalog starts the column on the default
   assert.equal(posts.at(-1).models.scanModel, 'claude-sonnet-5');
 });
 
+test('a model catalog that cannot be read leaves the stored scan model alone: Scan sends it', async () => {
+  const posts = [];
+  const models = withModels(posts);
+  const { window } = await boot({ fetchHandler: (u, opts) => (u.includes('/api/config') ? Promise.reject(new TypeError('Failed to fetch')) : models(u, opts)) });
+  goCreate(window);
+  await settle();
+  const doc = window.document;
+  doc.querySelector('#wiz-name').value = 'Offline';
+  pick(window, ['/a/svc-iam', '/a/svc-ui']);
+  click(window, doc.querySelector('#wiz-start-scan'));
+  await settle();
+  assert.deepEqual(posts.map((p) => p.models), [WS_SETTINGS.workspaceScan]);
+});
+
 test('Scan waits for the Models column: a click before it has painted still sends the full pick', async () => {
   const posts = [];
   let release;

@@ -369,7 +369,7 @@ test('runClaude FORWARDS envScrub/envAllowlist to the spawn env (drop-at-gate gu
   assert.ok(envDump.includes('PATH='), 'the child still got a usable base env');
 });
 
-async function runWithEnvDump(extraOpts, { leak } = {}) {
+async function runAndAskItsEnv(extraOpts, { leak } = {}) {
   const dir = await tmp();
   const out = join(dir, 'env.txt');
   const bin = await fakeEnvBin(dir, out);
@@ -383,25 +383,31 @@ async function runWithEnvDump(extraOpts, { leak } = {}) {
     if (prevMock === undefined) delete process.env.WORCA_MOCK; else process.env.WORCA_MOCK = prevMock;
     if (prevLeak === undefined) delete process.env.WORCA_TEST_LEAK; else process.env.WORCA_TEST_LEAK = prevLeak;
   }
-  return readFile(out, 'utf8');
+  const dump = await readFile(out, 'utf8');
+  const lines = dump.split(/\r?\n/);
+  return {
+    has: (text) => dump.includes(text),
+    line: (key) => lines.filter((l) => l.startsWith(`${key}=`)).join('\n'),
+    keysHolding: (text) => lines.filter((l) => l.includes(text)).map((l) => l.split('=')[0]),
+  };
 }
 
 test('modelEnv reaches the spawn env: inherited around it with scrub off; survives scrub and wins an ambient collision', POSIX_SHIM, async () => {
   await checkRows([
     { name: 'runClaude FORWARDS modelEnv into the spawn env; parent env still inherited (scrub off)', run: async () => {
-      const dump = await runWithEnvDump(
+      const env = await runAndAskItsEnv(
         { modelEnv: { ANTHROPIC_BASE_URL: 'https://proxy.test/v1' } },
         { leak: 'inherited' },
       );
-      assert.ok(dump.includes('ANTHROPIC_BASE_URL=https://proxy.test/v1'), 'modelEnv reached the child');
-      assert.ok(dump.includes('WORCA_TEST_LEAK=inherited'), 'still inherits process.env around it');
+      assert.ok(env.has('ANTHROPIC_BASE_URL=https://proxy.test/v1'), 'modelEnv reached the child');
+      assert.ok(env.has('WORCA_TEST_LEAK=inherited'), 'still inherits process.env around it');
     } },
     { name: 'modelEnv SURVIVES env scrub and WINS collisions with the ambient env', run: async () => {
       const prevUrl = process.env.ANTHROPIC_BASE_URL;
       process.env.ANTHROPIC_BASE_URL = 'https://ambient.example';
-      let dump;
+      let env;
       try {
-        dump = await runWithEnvDump(
+        env = await runAndAskItsEnv(
           { envScrub: true, envAllowlist: [], modelEnv: { ANTHROPIC_BASE_URL: 'https://model.example' } },
           { leak: 'should-not-appear' },
         );
@@ -409,10 +415,10 @@ test('modelEnv reaches the spawn env: inherited around it with scrub off; surviv
         if (prevUrl === undefined) delete process.env.ANTHROPIC_BASE_URL;
         else process.env.ANTHROPIC_BASE_URL = prevUrl;
       }
-      assert.ok(dump.includes('ANTHROPIC_BASE_URL=https://model.example'), 'model env wins the collision');
-      assert.ok(!dump.includes('https://ambient.example'), 'ambient value is gone');
-      assert.ok(!dump.includes('WORCA_TEST_LEAK'), 'scrub still applies to everything else');
-      assert.ok(dump.includes('PATH='), 'scrub base env intact');
+      assert.ok(env.has('ANTHROPIC_BASE_URL=https://model.example'), 'model env wins the collision');
+      assert.ok(!env.has('https://ambient.example'), 'ambient value is gone');
+      assert.ok(!env.has('WORCA_TEST_LEAK'), 'scrub still applies to everything else');
+      assert.ok(env.has('PATH='), 'scrub base env intact');
     } },
   ]);
 });
@@ -421,73 +427,66 @@ test('reserved modelEnv keys are re-dropped at the spawn (defense-in-depth, with
   const realWarn = console.warn;
   const warnings = [];
   console.warn = (...a) => warnings.push(a.join(' '));
-  let dump;
+  let env;
   try {
-    dump = await runWithEnvDump({
+    env = await runAndAskItsEnv({
       modelEnv: { WORCA_MOCK: '1', PATH: '/evil', ANTHROPIC_BASE_URL: 'https://ok.example' },
     });
   } finally {
     console.warn = realWarn;
   }
-  assert.ok(dump.includes('ANTHROPIC_BASE_URL=https://ok.example'), 'legit key still lands');
-  assert.ok(!dump.includes('WORCA_MOCK=1'), 'reserved WORCA_ key dropped (would subvert mock mode)');
-  assert.ok(!dump.includes('PATH=/evil'), 'PATH override dropped');
-  assert.ok(dump.includes(`PATH=${process.env.PATH}`), 'parent PATH intact');
+  assert.ok(env.has('ANTHROPIC_BASE_URL=https://ok.example'), 'legit key still lands');
+  assert.ok(!env.has('WORCA_MOCK=1'), 'reserved WORCA_ key dropped (would subvert mock mode)');
+  assert.ok(!env.has('PATH=/evil'), 'PATH override dropped');
+  assert.ok(env.has(`PATH=${process.env.PATH}`), 'parent PATH intact');
   assert.equal(warnings.filter((w) => w.includes('modelEnv: dropping')).length, 2, `one warn per dropped key: ${JSON.stringify(warnings)}`);
 });
 
 test('absent/empty modelEnv keeps the spawn env byte-identical (inherit path)', POSIX_SHIM, async () => {
   for (const extra of [{}, { modelEnv: {} }, { modelEnv: undefined }]) {
-    const dump = await runWithEnvDump(extra, { leak: 'inherited' });
-    assert.ok(dump.includes('WORCA_TEST_LEAK=inherited'), `inherits for ${JSON.stringify(extra)}`);
+    const env = await runAndAskItsEnv(extra, { leak: 'inherited' });
+    assert.ok(env.has('WORCA_TEST_LEAK=inherited'), `inherits for ${JSON.stringify(extra)}`);
   }
 });
 
 const CAP_KEY = 'CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY';
 
-// Why: A failed assert on the whole env would print the host's tokens into the log: return only line() and has().
-async function dumpWithAmbientCap(ambient, extraOpts, opts) {
+async function runWithAmbientCap(ambient, extraOpts, opts) {
   const prev = process.env[CAP_KEY];
   if (ambient === undefined) delete process.env[CAP_KEY]; else process.env[CAP_KEY] = ambient;
-  let dump;
   try {
-    dump = await runWithEnvDump(extraOpts, opts);
+    return await runAndAskItsEnv(extraOpts, opts);
   } finally {
     if (prev === undefined) delete process.env[CAP_KEY]; else process.env[CAP_KEY] = prev;
   }
-  const lines = dump.split(/\r?\n/);
-  return {
-    line: (key) => lines.filter((l) => l.startsWith(`${key}=`)).join('\n'),
-    has: (text) => dump.includes(text),
-  };
 }
 
 test('spawnEnv: replaces an ambient value with the parent env inherited, survives scrub, and loses to a model env setting the same key', POSIX_SHIM, async () => {
   await checkRows([
     { name: 'runClaude FORWARDS spawnEnv into the spawn env: it replaces an ambient value, the parent env is still inherited', run: async () => {
-      const env = await dumpWithAmbientCap('2', { spawnEnv: { [CAP_KEY]: '8' } }, { leak: 'inherited' });
+      const env = await runWithAmbientCap('2', { spawnEnv: { [CAP_KEY]: '8' } }, { leak: 'inherited' });
       assert.equal(env.line(CAP_KEY), `${CAP_KEY}=8`, 'the run-level value replaces the ambient 2');
       assert.ok(env.has('WORCA_TEST_LEAK=inherited'), 'still inherits process.env around it');
     } },
     { name: 'spawnEnv survives env scrub, and a model env that sets the same key wins', run: async () => {
-      const scrubbed = await dumpWithAmbientCap(undefined,
+      const scrubbed = await runWithAmbientCap(undefined,
         { envScrub: true, envAllowlist: [], spawnEnv: { [CAP_KEY]: '8' } }, { leak: 'should-not-appear' });
       assert.equal(scrubbed.line(CAP_KEY), `${CAP_KEY}=8`);
       assert.ok(!scrubbed.has('WORCA_TEST_LEAK'), 'scrub still applies to everything else');
-      const both = await dumpWithAmbientCap(undefined, { spawnEnv: { [CAP_KEY]: '8' }, modelEnv: { [CAP_KEY]: '3' } });
+      const both = await runWithAmbientCap(undefined, { spawnEnv: { [CAP_KEY]: '8' }, modelEnv: { [CAP_KEY]: '3' } });
       assert.equal(both.line(CAP_KEY), `${CAP_KEY}=3`, 'the catalog entry wins');
     } },
   ]);
 });
 
 test('spawnEnv never sets a reserved key or a non-string; absent keeps the env byte-identical', POSIX_SHIM, async () => {
-  const bad = await dumpWithAmbientCap(undefined, { spawnEnv: { PATH: '/evil', WORCA_MOCK: '1', NUMERIC: 8 } });
+  const bad = await runWithAmbientCap(undefined, { spawnEnv: { PATH: '/evil', WORCA_MOCK: '1', NUMERIC: 8 } });
   assert.ok(!bad.has('PATH=/evil'), 'PATH override dropped');
   assert.ok(bad.has(`PATH=${process.env.PATH}`), 'parent PATH intact');
   assert.ok(!bad.has('WORCA_MOCK=1'), 'reserved WORCA_ key dropped');
   assert.equal(bad.line('NUMERIC'), '', 'non-string dropped');
   for (const extra of [{}, { spawnEnv: undefined }, { spawnEnv: {} }]) {
-    const env = await dumpWithAmbientCap(undefined, extra, { leak: 'inherited' });
+    const env = await runWithAmbientCap(undefined, extra, { leak: 'inherited' });
     assert.equal(env.line(CAP_KEY), '', JSON.stringify(extra));
     assert.ok(env.has('WORCA_TEST_LEAK=inherited'), `inherits for ${JSON.stringify(extra)}`);
   }
@@ -509,7 +508,7 @@ test('every Claude spawn turns fork sub-agents off: over the ambient env, a run 
       ['model env 1', undefined, { modelEnv: { [FORK_KEY]: '1', ANTHROPIC_BASE_URL: 'https://ok.example' } }],
     ]) {
       if (ambient === undefined) delete process.env[FORK_KEY]; else process.env[FORK_KEY] = ambient;
-      const env = await dumpWithAmbientCap(undefined, extra);
+      const env = await runWithAmbientCap(undefined, extra);
       assert.equal(env.line(FORK_KEY), `${FORK_KEY}=0`, label);
     }
   } finally {
@@ -753,21 +752,20 @@ test('no GitHub or Azure DevOps credential reaches claude: scrub off, scrub on w
     'WORCA_BB_TOKEN', 'WORCA_BB_READ_TOKEN', 'WORCA_BB_WRITE_TOKEN', 'WORCA_BB_EMAIL', 'WORCA_BB_GIT_TOKEN', 'WORCA_BB_GIT_USER'];
   const keys = ['GH_TOKEN', 'GITHUB_TOKEN', 'WORCA_GH_READ_TOKEN', 'WORCA_GH_WRITE_TOKEN', ...ADO_KEYS];
   const prev = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
-  for (const k of keys) process.env[k] = `secret-${k}`;
+  const PLANTED = 'worca-planted-credential-';
+  for (const k of keys) process.env[k] = `${PLANTED}${k}`;
   try {
-    const dumps = [
-      await runWithEnvDump({}, { leak: 'x' }),
-      await runWithEnvDump({ envScrub: true, envAllowlist: keys }),
-      await runWithEnvDump({ modelEnv: { GH_TOKEN: 'from-model', ANTHROPIC_BASE_URL: 'http://p' } }),
+    const envs = [
+      await runAndAskItsEnv({}, { leak: 'x' }),
+      await runAndAskItsEnv({ envScrub: true, envAllowlist: keys }),
+      await runAndAskItsEnv({ modelEnv: { GH_TOKEN: `${PLANTED}by-a-model`, ANTHROPIC_BASE_URL: 'http://p' } }),
     ];
-    for (const d of dumps) {
-      // Why: CI puts the branch name in the env: a looser match fails for a branch with secret- in its name.
-      const leaked = d.split('\n').filter((l) => /^[^=]+=(secret-[A-Z_]+|from-model)$/.test(l)).map((l) => l.split('=')[0]);
-      assert.deepEqual(leaked, [], 'no credential in the child env');
-      for (const k of ADO_KEYS) assert.ok(!d.includes(`${k}=`), `${k} is not in the child env`);
-      assert.ok(d.includes('PATH='), 'the child still got a usable env');
+    for (const env of envs) {
+      assert.deepEqual(env.keysHolding(PLANTED), [], 'no credential in the child env');
+      for (const k of ADO_KEYS) assert.ok(!env.has(`${k}=`), `${k} is not in the child env`);
+      assert.ok(env.has('PATH='), 'the child still got a usable env');
     }
-    assert.ok(dumps[0].includes('WORCA_TEST_LEAK=x'), 'scrub off still inherits everything else');
+    assert.ok(envs[0].has('WORCA_TEST_LEAK=x'), 'scrub off still inherits everything else');
   } finally {
     for (const k of keys) if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k];
   }

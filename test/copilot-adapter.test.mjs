@@ -499,14 +499,17 @@ test('copilotAskSupport: every lockdown flag must be in --help', POSIX, async ()
   assert.match((await copilotAskSupport({ bin: old })).refusal, /this copilot has no --available-tools, --disallow-temp-dir, --no-custom-instructions, --additional-mcp-config to lock a chat down; update the GitHub Copilot CLI to 1\.0\.100 or newer/);
 });
 
-test('WORCA_COPILOT_BIN set after import is the bin of the spawn, the preflight and the chat', POSIX, async () => {
-  const dir = tmp();
-  const was = { bin: process.env.WORCA_COPILOT_BIN, path: process.env.PATH };
-  // Why: Without this stand-in, a bin name read too early would start the developer's real copilot.
+function hideRealCliBehindFailingStandIn(dir) {
   const stand = join(dir, 'path');
   mkdirSync(stand);
   writeFileSync(join(stand, 'copilot'), '#!/bin/sh\necho "the default bin was read at import time" >&2\nexit 3\n', { mode: 0o755 });
   process.env.PATH = `${stand}${delimiter}${process.env.PATH}`;
+}
+
+test('WORCA_COPILOT_BIN set after import is the bin of the spawn, the preflight and the chat', POSIX, async () => {
+  const dir = tmp();
+  const was = { bin: process.env.WORCA_COPILOT_BIN, path: process.env.PATH };
+  hideRealCliBehindFailingStandIn(dir);
   const f = fakeCopilot(dir, { fixture: fixturePath('tools.jsonl') });
   process.env.WORCA_COPILOT_BIN = f.bin;
   try {

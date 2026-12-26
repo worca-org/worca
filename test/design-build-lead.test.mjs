@@ -18,7 +18,7 @@ import { tmpDir } from './helpers/tmp.mjs';
 useDesignEnv(after);
 
 const tick = () => new Promise((r) => setImmediate(r));
-function track(p) {
+function watchWithoutAwaiting(p) {
   const t = { state: 'pending', err: null };
   p.then(() => { t.state = 'ok'; }, (err) => { t.state = 'rejected'; t.err = err; });
   return t;
@@ -348,13 +348,12 @@ test('stop() aborts the running lead and the round ends stopped', async () => {
 });
 
 test('semaphore: FIFO, an aborted waiter leaves the queue, resize never touches a holder', async () => {
-  // Why: Never await a grant here: with a broken queue the test would hang instead of failing.
   const s = createSemaphore(1);
-  const a = track(s.acquire());
+  const a = watchWithoutAwaiting(s.acquire());
   const bAbort = new AbortController();
-  const b = track(s.acquire({ signal: bAbort.signal }));
-  const c = track(s.acquire());
-  const d = track(s.acquire());
+  const b = watchWithoutAwaiting(s.acquire({ signal: bAbort.signal }));
+  const c = watchWithoutAwaiting(s.acquire());
+  const d = watchWithoutAwaiting(s.acquire());
   await tick();
   assert.deepEqual([a.state, b.state, c.state, d.state], ['ok', 'pending', 'pending', 'pending'], 'b, c and d wait while a holds');
   bAbort.abort();
@@ -367,27 +366,27 @@ test('semaphore: FIFO, an aborted waiter leaves the queue, resize never touches 
   s.release();
   await tick();
   assert.equal(d.state, 'ok');
-  const pre = track(s.acquire({ signal: AbortSignal.abort() }));
+  const pre = watchWithoutAwaiting(s.acquire({ signal: AbortSignal.abort() }));
   await tick();
   assert.equal(pre.err?.name, 'AbortError', 'an aborted signal never queues');
 
   const up = createSemaphore(1);
-  track(up.acquire());
-  const w = track(up.acquire());
+  watchWithoutAwaiting(up.acquire());
+  const w = watchWithoutAwaiting(up.acquire());
   await tick();
   assert.equal(w.state, 'pending');
   up.resize(3);
   await tick();
   assert.equal(w.state, 'ok', 'resize up wakes a waiter');
-  const third = track(up.acquire());
-  const fourth = track(up.acquire());
+  const third = watchWithoutAwaiting(up.acquire());
+  const fourth = watchWithoutAwaiting(up.acquire());
   await tick();
   assert.deepEqual([third.state, fourth.state], ['ok', 'pending'], 'three holders fill a size of 3');
 
   const down = createSemaphore(3);
-  for (let i = 0; i < 3; i++) track(down.acquire());
+  for (let i = 0; i < 3; i++) watchWithoutAwaiting(down.acquire());
   down.resize(1);
-  const next = track(down.acquire());
+  const next = watchWithoutAwaiting(down.acquire());
   await tick();
   assert.equal(next.state, 'pending', 'resize down leaves the three holders, and the next acquire waits');
   down.release(); await tick();

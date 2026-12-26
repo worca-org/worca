@@ -140,7 +140,6 @@ export async function startFakeUpstream({ scheme = 'ntlm', offer = null, user = 
           if (buf.length) o.write(buf);
           sock.pipe(o); o.pipe(sock);
         });
-        // Why: Missing from `sockets`, this leg outlives close() and keeps the test process alive.
         sockets.add(o);
         o.on('close', () => sockets.delete(o));
         o.on('error', () => sock.destroy());

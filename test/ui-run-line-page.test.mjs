@@ -4,6 +4,7 @@ import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { runPageOn, helloRun } from './helpers/run-page-boot.mjs';
 import { detailOn, historyFetch, ok, KEY, ROW, DETAIL } from './helpers/history-detail-boot.mjs';
 import { at, moment, pipeline } from './helpers/run-line-fixtures.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
 const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: historyFetch() });
 const openRunPage = runPageOn(app);
@@ -405,9 +406,8 @@ test('repaint: a frame that changes nothing writes nothing in the slot', async (
   const { ctx, runId, pid, screen } = await live(moment(3));
   const slot = lineHost(screen);
   const rl = slot.querySelector('.rl');
-  // Why: Without this wait the first paint can still hold is-still, and the test flakes.
-  await new Promise((r) => setTimeout(r, 40));
-  assert.equal(rl.classList.contains('is-still'), false);
+  const firstPaintSettled = () => !rl.classList.contains('is-still');
+  await waitFor(firstPaintSettled);
   const records = [];
   const mo = new ctx.window.MutationObserver((list) => { records.push(...list); });
   mo.observe(slot, { subtree: true, attributes: true, childList: true, characterData: true });

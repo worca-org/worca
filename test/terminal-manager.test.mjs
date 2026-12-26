@@ -250,14 +250,15 @@ test('runCommand on a Windows shell without bash: NO_BLOCKS says to install Git 
   await assert.rejects(m.runCommand(s.id, 'ls', { by: 'ask:x' }), (e) => e.code === 'NO_BLOCKS' && /Git for Windows/.test(e.message) && /WORCA_TERMINAL_SHELL/.test(e.message));
 });
 
+const PID_NO_PROCESS_HAS = 2 ** 31 - 1;
+
 test('Windows pid file rows record the shell (the boot reap checks it before killing)', async () => {
   const file = join(work, 'win-live.json');
-  // Why: Never close this manager: on Windows, close runs taskkill on whatever process has pid 4242.
   const m = new TerminalManager({ platform: 'win32', pidFile: file, ptyInfo: () => ({ pty: null }),
     shell: () => ({ file: 'C:\\Windows\\system32\\cmd.exe', kind: 'other', platform: 'win32' }),
-    spawnImpl: () => ({ pid: 4242, mode: 'pipes', write() {}, resize() {}, signal() {}, onData() {}, onExit() {} }) });
+    spawnImpl: () => ({ pid: PID_NO_PROCESS_HAS, mode: 'pipes', write() {}, resize() {}, signal() {}, onData() {}, onExit() {} }) });
   const s = await m.open({ cwd: work, scope: 'run', by: 'ada', baseEnv });
-  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).map((r) => [r.pid, r.sessionId, r.shell]), [[4242, s.id, 'C:\\Windows\\system32\\cmd.exe']]);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).map((r) => [r.pid, r.sessionId, r.shell]), [[PID_NO_PROCESS_HAS, s.id, 'C:\\Windows\\system32\\cmd.exe']]);
 });
 
 const GIT_BASH = process.platform === 'win32'

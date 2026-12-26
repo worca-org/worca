@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { settle, waitFor } from './helpers/wait.mjs';
+import { useAppTimers } from './helpers/app-timers.mjs';
+import { settle, sleep, waitFor } from './helpers/wait.mjs';
 
 test('waitFor resolves with the first truthy value and asks no more after it', async () => {
   const answers = [undefined, 0, '', { id: 'a' }, { id: 'b' }];
@@ -36,4 +37,18 @@ test('settle waits exactly n macrotasks', async () => {
     clearTimeout(timer);
     assert.equal(ran, n);
   }
+});
+
+test('settle also ends when its window is closed and runs no timers any more', { timeout: 2_000 }, async () => {
+  await settle({ setTimeout() {} }, 1);
+});
+
+test('on the mock time of useAppTimers a real wait fails at once instead of hanging, and works again after it', async (t) => {
+  useAppTimers(t);
+  for (const wait of [() => sleep(1), () => settle(null, 1), () => waitFor(() => false)]) {
+    const failed = Promise.resolve().then(wait).then(() => 'it waited', (err) => err.message);
+    assert.match(await Promise.race([failed, new Promise((r) => setImmediate(r, 'it hangs'))]), /never end on mock time/);
+  }
+  t.mock.timers.reset();
+  await sleep(1);
 });

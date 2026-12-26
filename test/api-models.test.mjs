@@ -15,6 +15,7 @@ import { isSecretHeaderName } from '../src/shared/secret-names.mjs';
 import { WebSocket } from 'ws';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 let proj, srv, base, homeDir, worcaHomeDir;
 const prevEnv = {
@@ -32,6 +33,7 @@ const post = (path, body) => jfetch(path, {
 const patch = (path, body) => jfetch(path, {
   method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 });
+const withMockInPlaceOfTheRealClaude = (fn) => withEnv({ WORCA_MOCK: '1' }, fn);
 
 before(async () => {
   homeDir = tmpDir('worca-cc-apimodels-home-');
@@ -649,17 +651,10 @@ test('POST /api/models/:id/test: 404 unknown id, 400 for a plugin model with an 
     } },
     { name: '#422: POST /api/models/:id/test accepts a BUILT-IN id (the Title-generation card offers them)', run: async () => {
       const { PREDEFINED_MODELS } = await import('../src/core/config.mjs');
-      const prev = process.env.WORCA_MOCK;
-      // Why: Without mock mode this route starts the developer's real claude.
-      process.env.WORCA_MOCK = '1';
-      try {
-        const r = await post(`/api/models/${PREDEFINED_MODELS[0].id}/test`, {});
-        assert.notEqual(r.status, 404, JSON.stringify(r.body));
-        assert.equal(r.status, 200);
-        assert.equal(typeof r.body.ok, 'boolean');
-      } finally {
-        if (prev === undefined) delete process.env.WORCA_MOCK; else process.env.WORCA_MOCK = prev;
-      }
+      const r = await withMockInPlaceOfTheRealClaude(() => post(`/api/models/${PREDEFINED_MODELS[0].id}/test`, {}));
+      assert.notEqual(r.status, 404, JSON.stringify(r.body));
+      assert.equal(r.status, 200);
+      assert.equal(typeof r.body.ok, 'boolean');
     } },
   ]);
 });
@@ -698,15 +693,9 @@ test('every row says whether the test route takes it; team-policy models can be 
 });
 
 test('a Codex built-in still answers 404', async () => {
-  const prev = process.env.WORCA_MOCK;
-  process.env.WORCA_MOCK = '1';
-  try {
-    const r = await post('/api/models/gpt-6.1-sol/test', {});
-    assert.equal(r.status, 404);
-    assert.match(r.body.error, /unknown model id/);
-  } finally {
-    if (prev === undefined) delete process.env.WORCA_MOCK; else process.env.WORCA_MOCK = prev;
-  }
+  const r = await withMockInPlaceOfTheRealClaude(() => post('/api/models/gpt-6.1-sol/test', {}));
+  assert.equal(r.status, 404);
+  assert.match(r.body.error, /unknown model id/);
 });
 
 test('plugin rows carry their harness', async () => {

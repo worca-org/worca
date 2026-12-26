@@ -597,9 +597,9 @@ test('a "Save & add" whose add the canvas refuses still saves, and the card says
   dom.window.close();
 });
 
-// Why: A dock left open keeps its interval: `node --test` on this file then never ends.
 const docks = [];
-afterEach(() => { for (const x of docks.splice(0)) { x.dock.destroy(); x.win.close(); } });
+function closeDocksOrNodeNeverExits() { for (const x of docks.splice(0)) { x.dock.destroy(); x.win.close(); } }
+afterEach(closeDocksOrNodeNeverExits);
 
 async function bootDock(routes = [], opts = {}) {
   const { bootShell } = await import('./helpers/workflows-shell.mjs');

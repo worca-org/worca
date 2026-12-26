@@ -1,14 +1,14 @@
-import { rm } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { WebSocket } from 'ws';
 import { _resetForTests as closeDbForTests } from '../../src/core/db.mjs';
-import { tmpDir } from './tmp.mjs';
+import { envWithNoRealHome } from './temp-home.mjs';
+import { rmEvenIfStillWrittenTo, tmpDir } from './tmp.mjs';
 import { sleep, waitFor as pollFor } from './wait.mjs';
 
 const JSONH = { 'Content-Type': 'application/json' };
-const ENV_KEYS = ['WORCA_HOME', 'HOME', 'USERPROFILE', 'WORCA_MOCK', 'WORCA_FLAGS'];
+const ENV_KEYS = ['WORCA_HOME', 'HOME', 'USERPROFILE', 'WORCA_MOCK', 'WORCA_FLAGS', 'WORCA_TEST_ALLOW_HOME_FALLBACK'];
 const WAIT_MS = process.platform === 'win32' ? 60000 : 10000;
 
 function gitInit(dir) {
@@ -18,7 +18,7 @@ function gitInit(dir) {
   g(['add', '-A']); g(['commit', '-qm', 'init']);
 }
 
-export async function bootDesignChat(after) {
+export async function bootDesignChat(after, { writesSettingsInItsTempHome = false } = {}) {
   const origCwd = process.cwd();
   const prev = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
   const sockets = [];
@@ -44,16 +44,13 @@ export async function bootDesignChat(after) {
     for (const k of ENV_KEYS) { if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k]; }
     process.chdir(origCwd);
     closeDbForTests();
-    // Why: A stopped turn still writes here for a moment: a plain rm would fail the file now and then.
-    const reap = (dir) => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => {});
-    await reap(cwdSandbox);
-    await reap(homeDir);
+    for (const dir of [cwdSandbox, homeDir]) await rmEvenIfStillWrittenTo(dir).catch(() => {});
   });
 
   gitInit(cwdSandbox);
   process.chdir(cwdSandbox);
-  // Why: settings.json lives under HOME, not WORCA_HOME: without HOME here a test reads the real one.
-  Object.assign(process.env, { WORCA_HOME: homeDir, HOME: homeDir, USERPROFILE: homeDir, WORCA_MOCK: '1', WORCA_FLAGS: 'design' });
+  Object.assign(process.env, { ...envWithNoRealHome(homeDir), WORCA_MOCK: '1', WORCA_FLAGS: 'design' });
+  if (writesSettingsInItsTempHome) process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   closeDbForTests();
   mod = await import('../../ui/server.mjs');
   srv = mod.server;

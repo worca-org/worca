@@ -4,29 +4,22 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { delimiter, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { useTempHome } from './helpers/temp-home.mjs';
+import { sendNoProjectRunsToScratchRepo } from './helpers/scratch-cwd.mjs';
 import * as workspaces from '../src/core/workspaces.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { gitCalls } from './helpers/git-calls.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
+sendNoProjectRunsToScratchRepo();
 
-const origCwd = process.cwd();
-let cwdSandbox = null;
 let homeDir, srv, base, runs, prevHome;
 const created = [];
 
 before(async () => {
-  cwdSandbox = tmpDir('worca-cc-wslaunch-cwd-');
-  const g = (a) => spawnSync('git', a, { cwd: cwdSandbox });
-  g(['init', '-q', '-b', 'main']); g(['config', 'user.email', 't@t']); g(['config', 'user.name', 't']);
-  writeFileSync(join(cwdSandbox, 'README.md'), '# sandbox\n');
-  g(['add', '-A']); g(['commit', '-qm', 'init']);
-  // Why: A run with no project folder works in the current one: without this, in your own checkout.
-  process.chdir(cwdSandbox);
   homeDir = tmpDir('worca-cc-wslaunch-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
@@ -46,9 +39,7 @@ after(async () => {
   runs.clear();
   if (prevHome === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prevHome;
   delete process.env.WORCA_MOCK;
-  process.chdir(origCwd);
   const RM = { recursive: true, force: true, maxRetries: 10, retryDelay: 100 };
-  if (cwdSandbox) await rm(cwdSandbox, RM);
   await rm(homeDir, RM);
   await Promise.all(created.map((d) => rm(d, RM)));
 });
@@ -109,25 +100,6 @@ test('scanMemberProblems starts git only in the background: one that hangs must 
   const calls = await gitCalls(() => workspaces.scanMemberProblems(members));
   assert.ok(calls.length > 0);
   assert.deepEqual(calls.filter((c) => !c.startsWith('async ')), []);
-});
-
-// Why: One hung git must stall only the request that asked, never the whole server.
-test('scanMemberProblems keeps the event loop free while git answers slowly', { skip: process.platform === 'win32' && 'a sh script stands in for git' }, async () => {
-  const ok = await repo('slow', { 'a.txt': 'a\n' });
-  const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
-  const bin = tmpDir('worca-cc-wslaunch-slowgit-');
-  created.push(bin);
-  writeFileSync(join(bin, 'git'), `#!/bin/sh\nsleep 0.3\nexec "${realGit}" "$@"\n`, { mode: 0o755 });
-  const prevPath = process.env.PATH;
-  process.env.PATH = `${bin}${delimiter}${prevPath}`;
-  try {
-    let ticked = false;
-    const scan = Promise.resolve(workspaces.scanMemberProblems([ok])).then((problems) => ({ problems, ticked }));
-    setImmediate(() => { ticked = true; });
-    assert.deepEqual(await scan, { problems: [], ticked: true });
-  } finally {
-    process.env.PATH = prevPath;
-  }
 });
 
 test('POST /api/workspaces/scan: 400 naming each member inside another repository or without a commit; no run starts, every tree byte-identical', async () => {

@@ -30,7 +30,6 @@ const stamped = (st = groupedRunningState()) => ({ ...st, steps: st.steps.map((r
 const REF2 = { ...REF, turnId: `t:${FIX_SID}:7`, dispatchId: 'd:x:n_review:2:a1', memberAgentId: 'toolu_02ZZZ' };
 const cycle2 = (st) => ({ ...st, steps: [...st.steps, { key: 'x:n_review:2', executionId: 'x:n_review:2', nodeId: 'n_review', ordinal: 2, cycle: 2, status: 'done', activeMs: 1000, costUsd: 0.2, session: REF2 }] });
 const LINE2 = 'Inside session Build and review · turn 7 · dispatch d:x:n_review:2:a1';
-// Why: `after`, never afterEach: a release after each test also stops the shared app's timers.
 const trackDom = useDomRelease(after);
 
 test('v2 — the line reads only a real stamp: no sid, a turn id without a number and an unknown session', () => {

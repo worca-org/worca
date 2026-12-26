@@ -370,7 +370,6 @@ test('formatIssue names the offending node or wire', () => {
   assert.equal(formatIssue(null), '?: ');
 });
 
-// Why: Nothing here sees the limits move behind the port lookup: a huge graph would block the server.
 test('MAJ-2: an over-limit graph short-circuits to a single V1 error', () => {
   const over = { ...ok(), nodes: [...ok().nodes, ...Array.from({ length: 3 }, (_, i) => A(`x${i}`, 'clarify'))] };
   const r = V(over, { limits: { maxNodes: 4, maxWires: 99 } });

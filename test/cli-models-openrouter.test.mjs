@@ -1,32 +1,24 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { rm } from 'node:fs/promises';
-import { _resetForTests } from '../src/core/db.mjs';
 import { cmdModels } from '../src/cli/models.mjs';
 import { addGlobalModel, listGlobalModels, readSettings, updateProvider } from '../src/core/settings.mjs';
 import { testProviderConnection } from '../src/core/bridge/provider-ops.mjs';
 import { readFileSync } from 'node:fs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
 
 const OR_MODELS = JSON.parse(readFileSync(new URL('./fixtures/bridge/openrouter-models.json', import.meta.url), 'utf8'));
 
 const OR = 'https://openrouter.ai/api/v1';
 const SECRET = 'sk-or-v1-secret-value-never-printed';
-let homeDir, worcaHomeDir;
-const prevEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_HOME: process.env.WORCA_HOME, WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK, OPENROUTER_KEY: process.env.OPENROUTER_KEY };
+useTempHome(after);
+const prevEnv = { WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK, OPENROUTER_KEY: process.env.OPENROUTER_KEY };
 const realFetch = globalThis.fetch;
 const calls = [];
 const json = (b, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } });
 
 before(async () => {
-  homeDir = tmpDir('worca-cc-orcli-home-');
-  worcaHomeDir = tmpDir('worca-cc-orcli-whome-');
-  // Why: settings.json is under HOME, not WORCA_HOME: with HOME left alone
-  // this test writes the person's own settings file.
-  process.env.HOME = homeDir; process.env.USERPROFILE = homeDir; process.env.WORCA_HOME = worcaHomeDir;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   process.env.OPENROUTER_KEY = SECRET;
-  _resetForTests();
   globalThis.fetch = async (url, init = {}) => {
     const u = String(url);
     calls.push({ url: u, auth: init.headers && (init.headers.authorization || init.headers.Authorization) });
@@ -40,12 +32,9 @@ before(async () => {
     return new Response('not found', { status: 404 });
   };
 });
-after(async () => {
+after(() => {
   globalThis.fetch = realFetch;
   for (const [k, v] of Object.entries(prevEnv)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
-  _resetForTests();
-  await rm(homeDir, { recursive: true, force: true });
-  await rm(worcaHomeDir, { recursive: true, force: true });
 });
 
 const run = async (argv) => {

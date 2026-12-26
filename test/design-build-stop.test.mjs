@@ -195,10 +195,10 @@ test('M6: an end state the store cannot write still closes the row, in the drive
   try {
     let broken = false;
     const now = () => { if (broken) throw new Error('clock gone'); return Date.now(); };
+    const repairClockForPendingFrameTimers = () => { broken = false; };
     const a = hung('MOCK_SECTIONS=1', { now, snapshotVersion: async () => { broken = true; } });
     assert.deepEqual(await within(a.build.run()), { status: 'error', reason: 'engine-error' });
-    // Why: Not redundant: a pending frame timer that reads the broken clock throws, and this test flakes.
-    broken = false;
+    repairClockForPendingFrameTimers();
     assert.deepEqual([getBuild(a.build.id).status, getBuild(a.build.id).reason], ['error', 'engine-error'], 'the row is closed too');
     const b = hung('MOCK_SECTIONS=1 MOCK_ASK_SECTION=hero');
     const p = b.build.run();
@@ -210,7 +210,7 @@ test('M6: an end state the store cannot write still closes the row, in the drive
     let s;
     assert.doesNotThrow(() => { s = r.stop('user'); });
     assert.deepEqual(await s, { status: 'error', reason: 'engine-error' });
-    broken = false;
+    repairClockForPendingFrameTimers();
     const row = getBuild(b.build.id);
     assert.deepEqual([row.status, row.reason], ['error', 'engine-error'], 'no longer paused: Delete and Start work');
     assert.equal(agentOf(b.build, 'hero').status, 'stopped', 'its waiting agent ended with it');

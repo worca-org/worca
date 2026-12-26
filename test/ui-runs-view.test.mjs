@@ -1672,7 +1672,7 @@ test('run 3: on a phone (slide layout) the group pane is full screen with Back, 
     assert.equal(window.location.hash, '#runs', `${id}: Back returns to the list`);
   }
 });
-test('run 3: on a phone Back from a group puts the keyboard on the row of that group', async (t) => {
+test('on a phone Back from a group puts the keyboard on the row of that group', async (t) => {
   const { window, doc, recv } = await boot({ runGroups: [RUN_GROUP], history: [], hash: 'runs' });
   recv({ type: 'hello', runs: [live('r-live', { pipelineId: 'p-live' })] }); await settle(window);
   const { focus } = window.HTMLElement.prototype;
@@ -1968,9 +1968,8 @@ test('list keys: with a selection, E on the View button or the bar\'s Archive po
 test('list keys: E on the second of 3 finished rows leaves the focus on the row that was third', async () => {
   let hist = [...HIST, MORE];
   let late = false;
-  // Why: History waits for the test: a timed answer can beat the focus check on a slow runner.
-  let release;
-  const held = new Promise((r) => { release = r; });
+  let answerHistoryAfterTheFocusCheck;
+  const held = new Promise((r) => { answerHistoryAfterTheFocusCheck = r; });
   const { window, doc, posts } = await boot({ history: () => (late ? held.then(() => hist) : hist), bulk: (body) => {
     const id = body.targets[0].pipelineId;
     hist = hist.filter((p) => p.id !== id);
@@ -1983,7 +1982,7 @@ test('list keys: E on the second of 3 finished rows leaves the focus on the row 
   second.focus();
   press(window, second, 'e'); await settle(window, 8);
   assert.equal(doc.activeElement, second, 'the row keeps the focus until History drops it');
-  release();
+  answerHistoryAfterTheFocusCheck();
   await new Promise((r) => setTimeout(r, 60)); await settle(window);
   assert.equal(posts.length, 1);
   assert.equal(doc.querySelector(`#runs-list a.runs-row[data-row-key="${second.dataset.rowKey}"]`), null, 'the repaint dropped it');

@@ -12,6 +12,7 @@ import { normalizePolicyDoc, emptyPolicyDoc, serializePolicyDoc } from '../src/c
 import { DISCOVERY_RETRY_MS, _testing as teamGit } from '../src/core/team-branch.mjs';
 import { _testing as ghTesting } from '../src/core/git-free/github.mjs';
 import { fakeGithub } from './helpers/fake-github.mjs';
+import { noAnswerUntilAborted } from './helpers/no-answer.mjs';
 import { withNoGit } from './helpers/git-off.mjs';
 import { gitAvailable } from '../src/core/git-available.mjs';
 import { workModeForStart } from '../src/core/project-kind.mjs';
@@ -228,9 +229,8 @@ test('a run start\'s policy discovery over HTTPS is bounded by its ls / fetch ti
   const d = await project('acme/hang-pol');
   gh.commit('acme/hang-pol', { branch: 'worca-policy', orphan: true, files: { [PF]: capDoc(2) } });
   withNoGit(t);
-  // Why: The abort signal's own timer is unref'd: without this one Node 22 cancels this and every later test.
   const hangOn = (re) => (url, init) => (re.test(new URL(url).pathname)
-    ? new Promise((_, reject) => { const tm = setTimeout(() => reject(new Error('hung')), 3_000); init.signal.addEventListener('abort', () => { clearTimeout(tm); reject(init.signal.reason); }); })
+    ? noAnswerUntilAborted(init.signal)
     : gh.fetch(url, init));
   try {
     const t0 = Date.now();

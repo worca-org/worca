@@ -223,7 +223,7 @@ function ownBoots(file) {
     const callee = n.callee.type === 'Identifier' ? n.callee.name : n.callee.type === 'MemberExpression' ? n.callee.property.name : null;
     const imported = n.callee.type === 'Identifier' ? bootImports.has(callee) : HELPER_BOOTS.includes(callee);
     if (imported && !(n.callee.type === 'Identifier' && vars.has(callee))) found.push(`calls ${callee}()`);
-    if (callee === 'useDomRelease' && n.arguments[0]?.name === 'afterEach') found.push('calls useDomRelease(afterEach)');
+    if (callee === 'useDomRelease' && n.arguments[0]?.name === 'afterEach') found.push('calls useDomRelease(afterEach), which also stops the timers of the shared app');
   });
   return [...new Set(found)];
 }

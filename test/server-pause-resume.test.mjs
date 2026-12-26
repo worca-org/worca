@@ -9,6 +9,7 @@ import { seedPipeline } from './helpers/db-seed.mjs';
 import { graphResumePoint } from './helpers/graph-templates.mjs';
 import { stopAndSettle } from './helpers/stop-and-settle.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
 let homeDir, srv, base, prevHome, doneId, pausedNoWtId, app, runs, _testing;
 let resumableId, liveWt;
@@ -163,11 +164,9 @@ test('resumeRun re-attaches the Ask follower of a linked paused run: link moves 
 
   const t0 = Date.now();
   let last = null;
-  const notified = () => listMessages(t.id).some((m) => /Run finished|Run failed/.test(m.text));
-  while (Date.now() - t0 < 15000) {
-    const st = listRunLinks(t.id)[0].status;
-    // Why: The link turns terminal before the finish notice is posted: without notified() this test flakes.
-    if (/^(done|error|stopped)$/.test(st) && notified()) break;
+  const noticePosted = () => listMessages(t.id).some((m) => /Run finished|Run failed/.test(m.text));
+  const terminalAndThenNoticePosted = () => /^(done|error|stopped)$/.test(listRunLinks(t.id)[0].status) && noticePosted();
+  while (Date.now() - t0 < 15000 && !terminalAndThenNoticePosted()) {
     const pq = runs.get(out.runId)?.pendingQuestion;
     if (pq && pq !== last) {
       last = pq;
@@ -180,7 +179,7 @@ test('resumeRun re-attaches the Ask follower of a linked paused run: link moves 
   }
   const final = listRunLinks(t.id)[0];
   assert.match(final.status, /^(done|error|stopped)$/, `follower reported a terminal status, got ${final.status}`);
-  assert.ok(listMessages(t.id).some((m) => /Run finished|Run failed/.test(m.text)), 'terminal notice posted by the re-attached follower');
+  assert.ok(noticePosted(), 'terminal notice posted by the re-attached follower');
   await rm(wtD, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
@@ -212,8 +211,8 @@ test('resumeRun: a resumed run that fails leaves its applied Changes card applie
     assert.equal(out.ok, true);
     runs.get(out.runId).orch.emit('error', { message: 'boom' });
     const failedWakes = () => woke.filter((w) => w.threadId === t.id && / failed$/.test(w.notice || ''));
-    // Why: The wake reads start late: put back too early, start is the real one and runs a real claude turn.
-    for (let i = 0; i < 200 && !failedWakes().length; i++) await new Promise((r) => setTimeout(r, 25));
+    const wakeReachedTheFakeStart = () => failedWakes().length > 0;
+    await waitFor(wakeReachedTheFakeStart);
     await new Promise((r) => setTimeout(r, 50));
     assert.equal(failedWakes().length, 1, 'the failure wakes the chat once');
     assert.ok(listMessages(t.id).some((m) => /Run failed: boom/.test(m.text)), 'the resumed run is followed: the thread hears the failure');
@@ -365,7 +364,7 @@ test('a resume takes the run in one go: whoever comes next after its last check 
   let found = null;
   const { execEnvStartRefusal } = RunHarness.prototype;
   t.mock.method(RunHarness.prototype, 'execEnvStartRefusal', function (...args) {
-    queueMicrotask(() => { found ??= _testing.liveRunEntry(id)?.id ?? 'nobody'; });
+    if (this.opts.resume?.row.id === id) queueMicrotask(() => { found ??= _testing.liveRunEntry(id)?.id ?? 'nobody'; });
     return execEnvStartRefusal.apply(this, args);
   });
   const { runId } = await _testing.resumeRun(id, { mock: true });

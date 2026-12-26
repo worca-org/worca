@@ -3,12 +3,12 @@ import { fileURLToPath } from 'node:url';
 import { specIgnores } from '../../tools/quarantine.mjs';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
+const TIMEOUT_THE_EMULATED_LINUX_RENDER_NEEDS_MS = 120_000;
 export default defineConfig({
   testDir: '.',
   testMatch: /.*\.spec\.mjs$/,
   testIgnore: specIgnores(ROOT, process.env),
-  // Why: A shorter limit times out in the emulated Linux container that renders the baselines.
-  timeout: 120_000,
+  timeout: TIMEOUT_THE_EMULATED_LINUX_RENDER_NEEDS_MS,
   workers: 1,
   retries: 0,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never', outputFolder: 'playwright-report' }]] : 'list',

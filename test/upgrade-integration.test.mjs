@@ -2,7 +2,8 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile, rm, readFile, readdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { join, sep } from 'node:path';
 
 import { getDb, _resetForTests, prepare, SCHEMA_VERSION } from '../src/core/db.mjs';
 import { listProjects } from '../src/core/projects.mjs';
@@ -37,9 +38,10 @@ before(async () => {
 
   await writeFile(join(md, 'settings.json'), JSON.stringify({ note: 'bootstrap stays' }, null, 2));
 
-  // Why: Never register a real checkout here: the import moves its .worca-cc/config.json away.
-  await writeFile(join(md, 'projects.json'),
-    JSON.stringify([{ name: 'Repo A', path: repoA }, { name: 'Repo B', path: repoB }], null, 2));
+  const registered = [{ name: 'Repo A', path: repoA }, { name: 'Repo B', path: repoB }];
+  assert.deepEqual(registered.filter((p) => !p.path.startsWith(tmpdir() + sep)), [],
+    'only temporary folders here: the import moves the .worca-cc/config.json of each registered project away');
+  await writeFile(join(md, 'projects.json'), JSON.stringify(registered, null, 2));
 
   await writeFile(join(md, 'workspaces.json'),
     JSON.stringify([{

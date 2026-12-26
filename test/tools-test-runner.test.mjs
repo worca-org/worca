@@ -106,8 +106,8 @@ test('main() runs when tools/test.mjs is reached through a symlink (else npm tes
   try {
     const link = join(dir, 'tools');
     symlinkSync(TOOLS, link, 'junction');
-    // Why: A valid shard would wipe .worca-cc-test under the suite that is running this test.
-    const r = spawnSync(process.execPath, [join(link, 'test.mjs'), '--shard', '0/1'], { encoding: 'utf8' });
+    const refusedBeforeItWipesTheTestHome = ['--shard', '0/1'];
+    const r = spawnSync(process.execPath, [join(link, 'test.mjs'), ...refusedBeforeItWipesTheTestHome], { encoding: 'utf8' });
     assert.equal(r.status, 2, r.stdout + r.stderr);
     assert.match(r.stderr, /bad shard "0\/1"/);
   } finally { rmSync(dir, rmOpts); }
@@ -183,6 +183,28 @@ test('a file subset runs in its own WORCA_HOME (never the shared .worca-cc-test 
     const r = spawnSync(process.execPath, [join(TOOLS, 'test.mjs'), file], { encoding: 'utf8', env });
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /pass 1\b/);
+  } finally { rmSync(dir, rmOpts); }
+});
+
+test('a run is red when one of its tests reached the real claude, also when that test passed', () => {
+  const dir = tmpDir('worca-cc-runner-claude-');
+  try {
+    const file = join(dir, 'swallowed.test.mjs');
+    writeFileSync(file, [
+      "import { test } from 'node:test';",
+      "import { appendFileSync, mkdirSync } from 'node:fs';",
+      "import { dirname } from 'node:path';",
+      "test('swallows its failed spawn', () => {",
+      '  const log = process.env.WORCA_NO_REAL_CLAUDE_LOG;',
+      '  mkdirSync(dirname(log), { recursive: true });',
+      "  appendFileSync(log, 'args=-p a title\\n');",
+      '});',
+      '',
+    ].join('\n'));
+    const r = spawnSync(process.execPath, [join(TOOLS, 'test.mjs'), file], { encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: undefined } });
+    assert.match(r.stdout, /pass 1\b/);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /args=-p a title/);
   } finally { rmSync(dir, rmOpts); }
 });
 
@@ -396,7 +418,7 @@ test('the whole-suite timeout stops the run and every test process it started (W
   } finally { rmSync(dir, rmOpts); }
 });
 
-test('Ctrl-C and a stop signal reach the test processes, and the runner ends only after them', { skip: process.platform === 'win32' && 'no signals on Windows', timeout: 30_000 }, async () => {
+test('Ctrl-C and a stop signal reach the test processes, and the runner ends red', { skip: process.platform === 'win32' && 'no signals on Windows', timeout: 30_000 }, async () => {
   const dir = tmpDir('worca-cc-runner-signal-');
   const server = createServer((line) => line.resume());
   await once(server.listen(0, '127.0.0.1'), 'listening');

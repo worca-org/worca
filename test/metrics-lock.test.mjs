@@ -105,12 +105,12 @@ test('a live foreign lock times out with LOCK_TIMEOUT', async () => {
 
 test('the holder heartbeats, so a long critical section is not judged stale', async () => {
   const lock = join(dir, 'beat.lock');
+  const SEVERAL_LATE_BEATS_MS = 250;
   const release = await acquireLock(lock, { heartbeatMs: 20 });
   const first = (await readLock(lock)).at;
   await new Promise((r) => setTimeout(r, 120));
   assert.notEqual((await readLock(lock)).at, first);
-  // Why: Keep this several heartbeats wide: under load one late beat makes the lock look stale.
-  await assert.rejects(acquireLock(lock, { staleMs: 250, timeoutMs: 150 }), { code: 'LOCK_TIMEOUT' });
+  await assert.rejects(acquireLock(lock, { staleMs: SEVERAL_LATE_BEATS_MS, timeoutMs: 150 }), { code: 'LOCK_TIMEOUT' });
   await release();
 });
 

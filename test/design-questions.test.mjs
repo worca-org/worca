@@ -156,6 +156,8 @@ test('readAskFile never reads through a link at the file name', { skip: process.
   assert.equal(readFileSync(target, 'utf8'), JSON.stringify({ questions: [Q] }), 'the link goes, never its target');
 });
 
+const waitForThrottledBuildFrame = (frames, pred) => waitForFrame(frames, (f) => f.type === 'design-build' && pred(f), 2000);
+
 test('a builder question: waiting, others finish, answer resumes that session', async () => {
   const d = newDesign();
   const { build, frames, calls } = newBuild(d, { brief: 'MOCK_SECTIONS=3 MOCK_ASK_SECTION=features' });
@@ -169,8 +171,7 @@ test('a builder question: waiting, others finish, answer resumes that session', 
   assert.equal(framesOf(before, 'design-agent').filter((f) => f.agentId === q.agentId).at(-1).status, 'waiting', 'the agent frame goes out before the question');
   assert.equal(framesOf(before, 'design-build').at(-1).waiting, 1, 'entering waiting flushes design-build at once');
   await waitUntil(() => ['hero', 'pricing'].every((id) => frames.some((f) => f.type === 'design-section' && f.sectionId === id && f.status === 'done')));
-  // Why: design-build frames come twice a second at most: the last one may still be the planning frame.
-  await waitForFrame(frames, (f) => f.type === 'design-build' && f.status === 'building' && f.waiting === 1, 2000);
+  await waitForThrottledBuildFrame(frames, (f) => f.status === 'building' && f.waiting === 1);
   assert.equal(build.runningCount, 0, 'it waits, with no process running');
   assert.equal(build.waitingCount, 1);
   assert.throws(() => build.answer('as_00000000', [{ id: 'q1', value: 'a' }]), { status: 409 });

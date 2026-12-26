@@ -1,6 +1,12 @@
 import { performance } from 'node:perf_hooks';
 
-export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let setTimeoutOnMockTime = null;
+export const noSleepOnThisMockTime = () => { setTimeoutOnMockTime = globalThis.setTimeout; };
+
+export function sleep(ms) {
+  if (globalThis.setTimeout === setTimeoutOnMockTime) throw new Error('sleep(), settle() and waitFor() never end on mock time: use the settle() that useAppTimers returns');
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 export async function waitFor(pred, { timeout = 10_000, step = 10 } = {}) {
   const end = performance.now() + timeout;
@@ -14,7 +20,6 @@ export async function waitFor(pred, { timeout = 10_000, step = 10 } = {}) {
   }
 }
 
-// Why: Never wait on `_window`: a closed jsdom window runs no timers, so the test would hang.
 export async function settle(_window, n = 3) {
   for (let i = 0; i < n; i += 1) await sleep(0);
 }

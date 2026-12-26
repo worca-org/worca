@@ -93,8 +93,8 @@ test('detached + ZERO required skills (the default workflow) still assembles the
       const runRoot = join(worcaHome(), 'runs', s.id);
       const text = await readFile(join(runRoot, 'CLAUDE.md'), 'utf8').catch(() => null);
       const manifest = text ? await readRunManifest(runRoot) : null;
-      // Why: CLAUDE.md lands before the final run.json: without the `bytes` check this test flakes.
-      if (!live && manifest?.bytes) live = { text, manifest };
+      const finalManifestWritten = Boolean(manifest?.bytes);
+      if (!live && finalManifestWritten) live = { text, manifest };
     });
     const res = await orch.run();
     assert.equal(res.status, 'done', JSON.stringify(res));

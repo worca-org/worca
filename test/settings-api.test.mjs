@@ -6,37 +6,26 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { _resetForTests } from '../src/core/db.mjs';
 import { FLAGS } from '../src/shared/flags/registry.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-let home, srv, base, prev, testing;
+let srv, base, testing;
+after(async () => {
+  if (srv) await new Promise((r) => srv.close(r));
+});
+const home = useTempHome(after, 'worca-cc-setapi-');
 
 before(async () => {
-  home = tmpDir('worca-cc-setapi-');
-  prev = {};
-  for (const k of ['HOME', 'USERPROFILE', 'WORCA_HOME', 'WORCA_TEST_ALLOW_HOME_FALLBACK',
-    'WORCA_PROJECTS_ROOT']) prev[k] = process.env[k];
-  // Why: settings.json follows HOME, not WORCA_HOME: without a temp HOME these tests overwrite the real one.
-  process.env.HOME = home; process.env.USERPROFILE = home; delete process.env.WORCA_HOME;
+  delete process.env.WORCA_HOME;
   delete process.env.WORCA_PROJECTS_ROOT;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
-  _resetForTests();
   const { app, _testing: t } = await import('../ui/server.mjs');
   testing = t;
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
-});
-
-after(async () => {
-  if (srv) await new Promise((r) => srv.close(r));
-  _resetForTests();
-  for (const [k, v] of Object.entries(prev)) {
-    if (v === undefined) delete process.env[k]; else process.env[k] = v;
-  }
-  await rm(home, { recursive: true, force: true });
 });
 
 const post = (root) => fetch(`${base}/api/settings`, {

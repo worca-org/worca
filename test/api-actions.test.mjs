@@ -6,14 +6,15 @@ import { join, basename, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { WebSocket } from 'ws';
-import { _resetForTests, getDb } from '../src/core/db.mjs';
+import { getDb } from '../src/core/db.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { worktreeOutOfReach } from './helpers/own-worktree.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
 
-const prev = { WORCA_HOME: process.env.WORCA_HOME, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+after(stopActionsAndServer);
+const homeDir = useTempHome(after, 'worca-cc-apiact-home-');
 const created = [];
-let homeDir, srv, base, wsBase, ctx, repo, key, id, id2, id3, id4, SRV;
+let srv, base, wsBase, ctx, repo, key, id, id2, id3, id4, SRV;
 let factsWs, factsMs, factsRun;
 const JSONH = { 'Content-Type': 'application/json' };
 const NODE = `"${process.execPath}"`;
@@ -82,12 +83,6 @@ async function waitFor(pred, timeoutMs = 20000) {
 }
 
 before(async () => {
-  homeDir = tmpDir('worca-cc-apiact-home-');
-  process.env.WORCA_HOME = homeDir;
-  // Why: With WORCA_HOME alone, these tests would read the developer's real settings.json.
-  process.env.HOME = homeDir;
-  process.env.USERPROFILE = homeDir;
-  _resetForTests();
   SRV = join(homeDir, 'srv.mjs');
   await writeFile(SRV, `import http from 'node:http';
 http.createServer((q, s) => s.end('ok')).listen(Number(process.env.PORT), '127.0.0.1');
@@ -114,7 +109,7 @@ console.log('listening on ' + process.env.PORT);
   assert.equal((await configure(`${NODE} -e "console.log('installing')"`)).status, 200);
 });
 
-after(async () => {
+async function stopActionsAndServer() {
   delete process.env.WORCA_AGENT_USER; delete process.env.WORCA_AGENT_HOME;
   if (base) {
     for (const s of await getJson('/api/actions/running').catch(() => [])) {
@@ -122,10 +117,8 @@ after(async () => {
     }
   }
   if (srv) await new Promise((r) => srv.close(r));
-  _resetForTests();
-  for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
-  await Promise.all([homeDir, ...created].filter(Boolean).map((d) => rm(d, { recursive: true, force: true, maxRetries: 3 })));
-});
+  await Promise.all(created.map((d) => rm(d, { recursive: true, force: true, maxRetries: 3 })));
+}
 
 test('GET /api/runs/:id/actions shows not-checked-out with copy command', async () => {
   const r = await getJson(`/api/runs/${id}/actions?projectKey=${key}`);
@@ -232,7 +225,6 @@ test('discard stops services first then removes the worktree', async () => {
 });
 
 test('a run that reads done while its worktree is still being saved cannot be checked out yet', async () => {
-  const { ctx } = (await import('../ui/server.mjs'))._testing;
   const run = await seed('worca-cc/ending');
   ctx.runs.set('ending', { id: 'ending', pipelineId: run.id, status: 'done', events: [], settled: false });
   try {
@@ -242,7 +234,6 @@ test('a run that reads done while its worktree is still being saved cannot be ch
 });
 
 test('a run whose service or terminal belongs to another Worca on this home is in use, so its checkout is not released', async () => {
-  const { ctx } = (await import('../ui/server.mjs'))._testing;
   const files = [ctx.actionsPidFileNow(), ctx.terminalPidFileNow()];
   try {
     for (const [i, file] of files.entries()) {
@@ -277,7 +268,7 @@ test('start while setup is still running is queued (202) and runs after setup (D
   await post(`/api/runs/${id2}/actions/run/stop?projectKey=${key}`, {});
 });
 
-test('setup failure blocks start with 409 SETUP_FAILED; POST /setup re-runs it, its frames numbered on, or the page would drop them', async () => {
+test('setup failure blocks start with 409 SETUP_FAILED; POST /setup re-runs it, and the messages of the second run count on from the first', async () => {
   const { ws, msgs, opened } = openWs(); await opened;
   await configure(`${NODE} -e "process.exit(3)"`);
   await post(`/api/runs/${id3}/checkout?projectKey=${key}`, {});
@@ -457,13 +448,13 @@ test('a stack step on a member the run did not change checks it out itself, so t
   assert.equal((await post(`/api/runs/${factsRun.id}/checkout?${scope}`, { members: [cold] })).status, 409);
 
   assert.equal((await post(`/api/runs/${factsRun.id}/stacks/cold/start?${scope}`, {})).status, 200);
-  // Why: The stack can read running before the checkout record lands: wait for both, or this test flakes.
-  const model = await waitFor(async () => {
+  const stackStartedAndCheckoutRecorded = async () => {
     const m = await getJson(`/api/runs/${factsRun.id}/actions?${scope}`);
     const s = m.stackStates.find((x) => x.stackId === 'cold');
     if (!s || s.status === 'starting') return null;
     return s.error || m.members.find((x) => x.projectKey === cold)?.checkout?.worktreeDir ? m : null;
-  });
+  };
+  const model = await waitFor(stackStartedAndCheckoutRecorded);
   const state = model.stackStates.find((x) => x.stackId === 'cold');
   assert.equal(state.error, null, 'not "<name> is not checked out"');
   assert.equal(state.status, 'running');

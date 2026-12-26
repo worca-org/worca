@@ -171,6 +171,11 @@ test('MOCK_SLOW hold seam: the test holds a frame, an abort while held ends the 
   assert.ok(Date.now() - t0 < 300, `a call without a signal is never held (took ${Date.now() - t0} ms)`);
 });
 
+test('a test that lets go of a turn it never held fails, instead of passing by luck', (tc) => {
+  const release = holdMockTurn(tc, () => false);
+  assert.throws(release, /held no frame yet/);
+});
+
 test('REGRESSION: a chat message containing MOCK_ASK never writes a file; the legacy prompt-marker path still does', async () => {
   const dir = await tmp();
   const target = join(dir, 'x.json');

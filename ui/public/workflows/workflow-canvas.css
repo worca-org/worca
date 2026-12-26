@@ -176,7 +176,6 @@ input.wfv-name:focus-visible{box-shadow:0 0 0 2px var(--ink);}
 @media (max-width:760px){.wfl{position:absolute;top:8px;right:8px;bottom:8px;z-index:calc(var(--z-panel) + 5);width:min(380px,calc(100% - 16px));box-shadow:var(--shadow-sheet);}}
 @media (prefers-reduced-motion:reduce){.wfl{transition:none;}.wfl-item.is-flash{animation:none;}}
 .wfv-vstatus{margin:0 4px;white-space:nowrap;color:var(--ink-2);}
-/* Why: On a layer over the top bars this page covers the buttons that lead out of it. */
 .wfv-versions{position:absolute;inset:0;z-index:calc(var(--z-sticky) + 5);overflow:auto;background:var(--bg);border-top:64px solid var(--bg);padding:8px 32px 48px;}
 .wfv-changes{margin:4px 0 12px;padding-left:18px;}
 .wfv-changes li{margin:2px 0;}

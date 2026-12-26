@@ -16,15 +16,19 @@ import {
   runRootMode,
   DEFAULT_CONTEXT_MAX_BYTES_PER_FILE, DEFAULT_CONTEXT_MAX_BYTES_TOTAL, DEFAULT_SKILL_MOUNT,
 } from '../src/core/settings.mjs';
-import { _resetForTests } from '../src/core/db.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { existsSync } from 'node:fs';
 import { checkRows } from './helpers/rows.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-let home, srv, apiBase;
-const prev = {};
+let srv, apiBase;
 const scratch = [];
+after(async () => {
+  if (srv) await new Promise((r) => srv.close(r));
+  await Promise.all(scratch.map((d) => rm(d, { recursive: true, force: true })));
+});
+const home = useTempHome(after, 'worca-cc-projroot-');
 const projectsHome = () => join(home, '.worca-cc', 'projects');
 
 async function tmp(prefix = 'worca-cc-pr-') {
@@ -59,16 +63,9 @@ async function withWarnings(fn) {
 }
 
 before(async () => {
-  home = tmpDir('worca-cc-projroot-');
-  for (const k of ['HOME', 'USERPROFILE', 'WORCA_HOME', 'WORCA_TEST_ALLOW_HOME_FALLBACK',
-    'WORCA_PROJECTS_ROOT']) prev[k] = process.env[k];
-  // Why: settings.json follows HOME, not WORCA_HOME: without a temp HOME these tests overwrite the real one.
-  process.env.HOME = home;
-  process.env.USERPROFILE = home;
   delete process.env.WORCA_HOME;
   delete process.env.WORCA_PROJECTS_ROOT;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
-  _resetForTests();
   const { app } = await import('../ui/server.mjs');
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -76,17 +73,6 @@ before(async () => {
 });
 
 beforeEach(() => writeSettingsFile({}));
-
-after(async () => {
-  if (srv) await new Promise((r) => srv.close(r));
-  _resetForTests();
-  for (const [k, v] of Object.entries(prev)) {
-    if (v === undefined) delete process.env[k]; else process.env[k] = v;
-  }
-  _resetForTests();
-  await rm(home, { recursive: true, force: true });
-  await Promise.all(scratch.map((d) => rm(d, { recursive: true, force: true })));
-});
 
 test('getProjectsRoot precedence: env → settings → <worcaHome>/projects (absolute, never ""); blank env ignored; env not dir-validated', async () => {
   await checkRows([

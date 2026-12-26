@@ -4,6 +4,8 @@ import { mkdirSync, readFileSync, rmSync, symlinkSync, readlinkSync, writeFileSy
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { gitDir, templateRepo, templateWorld } from './helpers/git-dir.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 const made = [];
 const g = (cwd, ...a) => {
@@ -84,7 +86,7 @@ test('templateWorld: the key is required and distinct keys give distinct worlds'
   assert.deepEqual([readFileSync(join(x, 'one'), 'utf8'), readFileSync(join(y, 'two'), 'utf8')], ['1', '2']);
 });
 
-test('a template build starts no background git maintenance (it would race the copy)', () => {
+test('a template build starts no background git maintenance (it would race the copy)', async () => {
   const before = process.env.GIT_CONFIG_COUNT;
   let trace = null;
   keep(templateWorld('no-maintenance', (root) => {
@@ -94,6 +96,9 @@ test('a template build starts no background git maintenance (it would race the c
   }));
   assert.equal(/maintenance run/.test(trace), false, trace);
   assert.equal(process.env.GIT_CONFIG_COUNT, before, 'the setting is scoped to the build');
-  keep(templateRepo('tpl-maint', { files: { 'a.md': 'a\n' } }));
+  const log = join(keep(tmpDir('worca-cc-git-trace-')), 'trace');
+  await withEnv({ GIT_TRACE: log }, () => keep(templateRepo('tpl-maint', { files: { 'a.md': 'a\n' } })));
+  assert.match(readFileSync(log, 'utf8'), /git commit/);
+  assert.doesNotMatch(readFileSync(log, 'utf8'), /maintenance run/);
   assert.equal(process.env.GIT_CONFIG_COUNT, before);
 });

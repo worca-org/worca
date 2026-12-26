@@ -26,16 +26,16 @@ const prevEnv = {
   WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK,
 };
 let home;
-beforeEach(async () => {
+function moveSettingsAndStoreToTempFolders() {
   home = tmpDir('worca-cc-mcos-home-');
   const whome = tmpDir('worca-cc-mcos-whome-');
   dirs.push(home, whome);
   _resetForTests();
-  // Why: With WORCA_HOME alone, addGlobalModel would write into the developer's real settings.json.
   process.env.HOME = home; process.env.USERPROFILE = home;
   process.env.WORCA_HOME = whome;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
-});
+}
+beforeEach(moveSettingsAndStoreToTempFolders);
 after(async () => {
   _resetForTests();
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_HOME', 'WORCA_TEST_ALLOW_HOME_FALLBACK']) {

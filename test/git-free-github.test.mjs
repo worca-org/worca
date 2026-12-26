@@ -2,6 +2,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { githubRepoOf, createGithubClient, resolveCommit, resolveBranch, _testing } from '../src/core/git-free/github.mjs';
 import { fakeGithub } from './helpers/fake-github.mjs';
+import { noAnswerUntilAborted } from './helpers/no-answer.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 import { rmSync, readFileSync } from 'node:fs';
 import { generateKeyPairSync } from 'node:crypto';
@@ -383,13 +384,10 @@ test('a credential that cannot be read (GitHub App key missing) warns once, with
 test('GitHub App mode: the token is minted through the client\'s fetch, within the timeout of the request that needs it', async () => {
   const pem = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' });
   const seen = { client: [], global: [] };
-  // Why: The abort signal's own timer is unref'd: without this one Node 22 cancels this and every later test.
-  const hang = (who) => (url, init = {}) => new Promise((resolve, reject) => {
+  const hang = (who) => (url, init = {}) => {
     seen[who].push(`${init.method ?? 'GET'} ${new URL(url).pathname}`);
-    if (init.signal?.aborted) return reject(init.signal.reason);
-    const timer = setTimeout(() => reject(new Error('hung')), 3_000);
-    init.signal?.addEventListener('abort', () => { clearTimeout(timer); reject(init.signal.reason); });
-  });
+    return noAnswerUntilAborted(init.signal);
+  };
   const warns = [];
   const orig = { warn: console.warn, fetch: globalThis.fetch };
   console.warn = (...a) => { warns.push(a.join(' ')); };

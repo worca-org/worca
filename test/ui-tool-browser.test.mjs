@@ -13,8 +13,8 @@ const PK = 'app-0000aaaa';
 const P = { type: 'project', id: PK };
 const RUN = { type: 'run', id: 'run-1', projectKey: PK };
 
-// Why: Pass `clock` in a test about a slow page or service: on a busy machine a real timer fires too early.
-function harness(routes = {}, { url = 'http://localhost:4317/', services = [], waitMs = 60000, fail = false, loadTimeoutMs = 5, onPick = null, clock = null } = {}) {
+function harness(routes = {}, { url = 'http://localhost:4317/', services = [], waitMs, fail = false, loadTimeoutMs, onPick = null, clock = null } = {}) {
+  if (!clock && (waitMs ?? loadTimeoutMs) !== undefined) throw new Error('harness: a test that sets waitMs or loadTimeoutMs passes a fake clock too: on a busy machine a real timer fires too early');
   const dom = new JSDOM('<!doctype html><body><div id="host"></div></body>', { url });
   const win = dom.window;
   if (clock) { win.setTimeout = clock.set; win.clearTimeout = clock.clear; }
@@ -36,7 +36,7 @@ function harness(routes = {}, { url = 'http://localhost:4317/', services = [], w
     setTabState: (id, p) => { const t = tabs.get(id); for (const [k, v] of Object.entries(p)) { if (v === undefined) delete t.state[k]; else t.state[k] = v; } },
     openTab: () => null, close: (id) => tabs.delete(id), view: () => ({}),
   };
-  const kind = createBrowserKind({ doc: win.document, win, fetch, storage: win.localStorage, loadTimeoutMs, waitMs,
+  const kind = createBrowserKind({ doc: win.document, win, fetch, storage: win.localStorage, loadTimeoutMs: loadTimeoutMs ?? 5, waitMs: waitMs ?? 60000,
     services: () => box.services, onServices: (fn) => { box.listeners.add(fn); return () => box.listeners.delete(fn); },
     openExternal: (u) => box.opened.push(u), onPick });
   const host = win.document.getElementById('host');

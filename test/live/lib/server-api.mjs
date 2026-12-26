@@ -63,7 +63,6 @@ export const isAskTurnTap = (tp) => tp.args.includes('--disable-slash-commands')
 export const flagOf = (tp, f) => { const i = tp.args.indexOf(f); return i >= 0 ? tp.args[i + 1] : null; };
 export const GPT_RE = /\bgpt-[0-9][\w.-]*/g;
 
-// Why: The chat-title helper can outlive the reply: stopping the server then kills it mid-stream.
-export async function waitSpawnsIdle(t, timeoutMs = 120000) {
+export async function waitSpawnsExitBeforeStop(t, timeoutMs = 120000) {
   return waitFor(() => t.sb.taps().every((r) => r.endedAt), { timeoutMs, everyMs: 1000 });
 }

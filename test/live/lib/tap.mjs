@@ -79,7 +79,6 @@ child.stderr.on('data', (d) => { process.stderr.write(d); rec.stderr = ((rec.std
 for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
   process.on(sig, () => { rec.forwardedSignal = sig; try { child.kill(sig); } catch {} });
 }
-// Why: Without this, a crash of the tap leaves the real engine running and spending tokens.
 process.on('exit', () => { if (child.exitCode === null && child.signalCode === null) { try { child.kill('SIGKILL'); } catch {} } });
 
 child.on('error', (err) => { rec.spawnError = String(err && err.message || err); rec.endedAt = new Date().toISOString(); save(); process.exit(127); });

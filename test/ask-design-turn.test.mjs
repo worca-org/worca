@@ -2,6 +2,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { useTempHome } from './helpers/temp-home.mjs';
+import { NO_REAL_CLAUDE_SIGN_IN_CHECK } from './helpers/no-real-claude-sign-in.mjs';
 import { createAskTurn } from '../src/core/ask/turn.mjs';
 import { createThread, appendMessage, getMessage, listMessages, updateCardBlock } from '../src/core/ask/store.mjs';
 
@@ -35,9 +36,7 @@ function makeTurn({ thread, user, asst }, over = {}, deps = {}) {
       onFrame: (f) => frames.push(f),
       onOutOfTurn: (f) => outOfTurn.push(f),
       generateTitle: async () => '',
-      // Why: Without this stub a failed turn asks the real claude CLI whether it is signed in.
-      failedBecauseSignedOut: async () => false,
-      claudeAuthState: async () => 'unknown',
+      ...NO_REAL_CLAUDE_SIGN_IN_CHECK,
       ...deps,
     },
   });

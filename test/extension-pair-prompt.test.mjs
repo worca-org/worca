@@ -6,8 +6,11 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { lastToast } from './helpers/feedback.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Why: Close every dialog a test opens: a pair prompt waiting behind one polls for ever and the file hangs.
-const trackDom = useDomRelease(afterEach);
+const trackDom = useDomRelease((release) => afterEach(() => {
+  const leftOpen = !document.getElementById('confirm-modal').classList.contains('hidden');
+  release();
+  assert.equal(leftOpen, false, 'the test left a dialog open: answer every dialog it opens');
+}));
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 const html = readIndexHtml();

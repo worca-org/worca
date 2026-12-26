@@ -22,6 +22,7 @@ import { projectKey } from '../src/core/store.mjs';
 import { acquireSandboxSlot, _resetSlotsForTests } from '../src/core/exec-env/slots.mjs';
 import { E2bExecEnv } from '../src/core/exec-env/e2b-env.mjs';
 import { fixture, makeEnvOpts } from './helpers/e2b-fixture.mjs';
+import { NO_REAL_ENGINE_CLIS } from './helpers/no-real-engine-clis.mjs';
 import http from 'node:http';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -129,9 +130,7 @@ test('CLI: an e2b run the remote layer cannot take is refused before anything is
   const before = getDb().prepare('SELECT COUNT(*) AS n FROM pipelines').get().n;
   const r = spawnSync(process.execPath, [CLI, '--project', repo, '--prompt', 'demo task', '--yes', '--engine', 'codex', '--exec-env', 'e2b',
     '--guardrails', 'permissive'],
-    { env: { ...process.env, WORCA_HOME: home, WORCA_MOCK: '1', WORCA_RUN_ROOT: 'legacy', HOME: userHome, USERPROFILE: userHome,
-      // Why: Without this path the run's checks start the real codex of this machine, and the test still passes.
-      WORCA_CODEX_BIN: '/nonexistent/worca-test/codex' }, encoding: 'utf8' });
+    { env: { ...process.env, WORCA_HOME: home, WORCA_MOCK: '1', WORCA_RUN_ROOT: 'legacy', HOME: userHome, USERPROFILE: userHome, ...NO_REAL_ENGINE_CLIS }, encoding: 'utf8' });
   assert.notEqual(r.status, 0, r.stdout);
   assert.match(r.stdout + r.stderr, /detached run-root mode/);
   assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM pipelines').get().n, before, 'a launch error: no pipeline row');

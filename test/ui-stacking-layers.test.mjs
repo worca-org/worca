@@ -56,6 +56,12 @@ test('.pop is the place of a popup: fixed, in the popup layer, never wider than 
   assert.match(bodyOf('.pop'), /max-width:calc\(100vw - 16px\)/);
 });
 
+test('the Versions and Tests pages of a workflow cover the canvas and its overlay, and never the top bars that lead out of them', () => {
+  const pageLayer = zIndexOf(bodyOf('.wfv-versions'));
+  assert.ok(pageLayer > zIndexOf(bodyOf('.wfv-overlay')), 'over the canvas overlay');
+  assert.ok(pageLayer < zIndexOf(bodyOf('.wfv-float')), 'under the floating bars');
+});
+
 test('every picker wears the shared box and place, so none can lose them alone', () => checkRows([
   ['the source branches', ({ doc, anchor }) => openBranchTree({ doc, anchor, onPick() {} }).el, 'rpc-tree-pop'],
   ['the groups', ({ doc, anchor }) => openGroupPicker({ doc, anchor, groups: [], onPick() {}, onCreate() {}, onNew() {} }).el, 'group-picker'],

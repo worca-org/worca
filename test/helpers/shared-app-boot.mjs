@@ -119,7 +119,6 @@ export function useSharedApp(hooks, options = {}) {
     }
     if (!booted) throw new Error('useSharedApp: the app is not booted yet');
     const { window, document } = app;
-    // Why: Work the last test queued may start an interval, so let it run before the intervals are cleared.
     await app.settle(3);
     handler = fetchHandler;
     copyGlobals();

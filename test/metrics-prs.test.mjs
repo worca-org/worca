@@ -1,4 +1,4 @@
-import { test, after, afterEach } from 'node:test';
+import { test, after, afterEach, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, writeFileSync, symlinkSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
@@ -16,7 +16,7 @@ import * as azurePr from '../src/core/pr/azure.mjs';
 import * as bitbucketPr from '../src/core/pr/bitbucket.mjs';
 
 useTempHome(after);
-// Why: A test that sets no runner asks GitHub through the developer's real gh.
+beforeEach(() => _testing.setRunner((cmd) => { throw new Error(`this test sets no runner and would start the real ${cmd}`); }));
 afterEach(() => _testing.reset());
 
 const NOW = Date.parse('2026-09-24T14:30:00Z');
@@ -213,6 +213,7 @@ test('gh gets the GitHub credential only, no other host\'s and no tracker\'s', {
   t.after(() => rmSync(bin, { recursive: true, force: true }));
   const log = join(bin, 'log');
   writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho "$GH_TOKEN|$WORCA_ADO_TOKEN|$WORCA_BB_TOKEN|$WORCA_JIRA_TOKEN" >> '${log}'\nexit 1\n`, { mode: 0o755 });
+  _testing.reset();
   await withEnv({ PATH: `${bin}${delimiter}${process.env.PATH}`, GH_TOKEN: 'ghp_x', WORCA_ADO_TOKEN: 'ado-pat', WORCA_BB_TOKEN: 'bb-tok', WORCA_JIRA_TOKEN: 'jira-tok' },
     () => resolveRunPrs({ runs: [{ id: 'env1', repos: ['acme/env-check'], branch: 'x' }], sinks: [] }));
   assert.deepEqual([...new Set(readFileSync(log, 'utf8').trim().split('\n'))], ['ghp_x|||']);
