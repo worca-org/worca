@@ -1,20 +1,21 @@
 ---
 name: worca-run-suite-known-reds
 description: Before blaming a red test in a worca run, installing a worktree, picking tests, running a mutation sweep, changing dependencies or fixing a slow regex
-updated: 2026-12-26T16:09:03.792Z
+updated: 2026-12-26T22:40:01.827Z
 author: Denislav Prinov
 ---
 
 ## Known reds
 `tools/test.mjs` (`suiteTmpOutsideWorca`) moves temp files to `/tmp/worca-cc-test-tmp-<pid>-*`; macOS `/tmp` is `/private/tmp`. Red before any change:
 - Path vs realpath, not always (green scoped on 2026-12-22 and 12-26, on `dev` too: run a `dev` copy first): `api-workflow-test-project-try:268`, `api-workflow-test-round2:55` and `:122`, `workflow-test-project-copy:187`, `workflow-test-project-key:71`.
+- Many `SETTINGS_REAL_HOME`: a run's `TMPDIR` lies below `~/.worca-cc`, where `refuseRealHomeWrite` refuses settings writes of a test. The runner's temp home must be outside (`/tmp`); never loosen the guard.
 - Full suite only, green alone: `egress-policy:204` and `:254`; `skills-gate-wiring:98` (reads `run.json` while the run writes it; the listener now waits for `manifest.bytes`, so a red there is real); now and then `tools-test-runner:293`.
 - Clock: `worca-levels-facts:244` from 23:49 to 00:00 UTC; `ui-schedules-page:630` from ~22:20 local to midnight (its ticket is due now + 100 min). A schedule mutant sweep must ignore that row by name, or every mutant reads as killed.
 - Exit 1 with `ℹ fail 0` and "test spawn(s) reached the real-claude guard": a chat turn's async job outlived a file's `after()` (`ask-api-run-question`, full suite only). Map a spawn to its file by the temp-home prefix in its cwd (`git grep -l "<prefix>" -- test`).
 - **Green with rows missing:** under load a scoped run can print fewer tests than the file has, with `ℹ fail 0`, exit 0 and "held the process open after its tests: SimpleWriteWrap" (`forceExit` cut it: 79 of 123). Compare `ℹ tests` with the expected count; rerun alone.
 - **Rows that never run, alone too:** a top-level `await` BELOW the first `test(` (`ui-session-inspector`: 3 of 10). Put such imports above it; to see rows run `node --test <file>` under a temp HOME and WORCA_HOME.
 - **Green on a Mac, red in CI:** a row ordering two writes by file or folder time (Linux clock steps of 1-4 ms tie). Probe: hook `fs.promises.stat`, round `mtimeNs` down to 4 ms.
-- A full run is ~30k tests, 1200-1500 s. Attribute reds by NAME against a `git clone` at the checkpoint (a `git archive` copy has no `.git` and reds more); any other red: run the file alone, then on the checkpoint copy ([[test-suite-known-failures]]). Do not "fix" these in an unrelated change.
+- A full run is ~30k tests, 1200-1500 s. Attribute reds by NAME against a `git clone` at the checkpoint (a `git archive` copy has no `.git` and reds more); any other red: run the file alone, then on the checkpoint copy ([[test-suite-known-failures]]).
 
 ## `npm run test:related` and file lists in a run
 `tools/test.mjs` refuses `--related` with a file list and reads the whole uncommitted diff; a run commits nothing, so one edit to `artifacts.mjs`, `json-atomic.mjs` or `model-env.mjs` picks ~1,700 of 2,870 test files. Name the files and use `node tools/test.mjs <files>`; "plus the importing tests" is the same trap for hubs (420 files for `ui/server.mjs`).
