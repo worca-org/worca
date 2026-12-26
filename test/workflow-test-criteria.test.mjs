@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import { _resetForTests, prepare } from '../src/core/db.mjs';
 import * as store from '../src/core/workflow-tests/store.mjs';
+import { criterionFp } from '../src/core/workflow-tests/criteria-store.mjs';
 import { normaliseCriteria, normaliseJudge, criterionKey, CRITERIA_MAX } from '../src/shared/workflow-tests/criteria.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -30,6 +31,11 @@ test('normaliseCriteria: trims, drops empty rows, keeps ids, refuses twins, shor
   assert.equal(normaliseCriteria(Array.from({ length: CRITERIA_MAX + 1 }, (_, i) => ({ text: `Criterion number ${i}` })), newId).error, 'at most 12 criteria');
   assert.equal(normaliseCriteria('Names a metric', newId).error, 'criteria must be a list');
   assert.equal(criterionKey('Names a “success” metric.'), 'names a "success" metric');
+});
+
+test('the stored key of a criterion never changes: people\'s answers are found by it', () => {
+  assert.deepEqual(['Names a metric.', 'Does it name  a “success” metric?', 'Risks, users and the PLAN are there!'].map(criterionFp),
+    ['54aad7f527829fa3', '9ee01e765098d93f', 'f635cd61a9aaae15']);
 });
 
 test('normaliseJudge: a model id or nothing', () => {

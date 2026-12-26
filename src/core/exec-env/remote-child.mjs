@@ -24,7 +24,6 @@ export class RemoteChild extends EventEmitter {
       await env.beforeSpawn();
       code = await this._command(cmd, opts);
     } catch (err) { failure = err; }
-    // Why: Sync after a failure or a stop too: else what the agent wrote is lost, or read stale by the caller.
     if (!env.lost) { try { await env.afterSpawn(); } catch (err) { failure ||= err; } }
     if (counted) await env._spawnEnded().catch(() => {});
     if (this._stdinFile) env.removeScratch(this._stdinFile);

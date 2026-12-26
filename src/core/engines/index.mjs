@@ -2,6 +2,7 @@ import { runClaudeAdapter, claudeCapabilities } from './claude.mjs';
 import { runMock } from './mock.mjs';
 import { normalizingOnEvent } from './claude-events.mjs';
 import { classifyError } from '../recoverable-error.mjs';
+import { safeEmit } from './spawn.mjs';
 import { runCodexProcess, codexCapabilities, classifyCodexError, codexPreflight, unenforcedRules, partialRules, codexMcpProblems, CODEX_COMMAND_RULE_REACH, codexChat } from './codex.mjs';
 import * as copilot from './copilot.mjs';
 import { runCursorProcess, cursorCapabilities, classifyCursorError, cursorPreflight,
@@ -16,16 +17,14 @@ export { reapAgentGroupsAtBoot } from '../agent-groups.mjs';
 
 const normalized = (run) => (opts) => {
   const onEvent = typeof opts.onEvent === 'function' ? opts.onEvent : () => {};
-  // Why: Without this, one throwing listener loses the other events of the same frame (tool calls, usage).
-  const safe = (e) => { try { onEvent(e); } catch {} };
+  const safe = (e) => safeEmit(onEvent, e);
   return run({ ...opts, onEvent: opts.rawEvents === true ? safe : normalizingOnEvent(safe) });
 };
 
 const claudeRun = normalized(runClaudeAdapter);
 function runClaudeEngine(opts) {
   if (typeof opts.resumeSessionId === 'string' && /^[a-z]+:/.test(opts.resumeSessionId)) {
-    // Why: A listener that throws here would stop the turn before it starts.
-    try { opts.onEvent?.({ type: 'stderr', stream: 'err', text: `[worca] claude: stored session ${JSON.stringify(opts.resumeSessionId.slice(0, 16))}… belongs to another engine; starting a fresh session` }); } catch {}
+    safeEmit(opts.onEvent, { type: 'stderr', stream: 'err', text: `[worca] claude: stored session ${JSON.stringify(opts.resumeSessionId.slice(0, 16))}… belongs to another engine; starting a fresh session` });
     return claudeRun({ ...opts, resumeSessionId: undefined });
   }
   return claudeRun(opts);

@@ -127,6 +127,10 @@ test('proxy: paths off the allowlist, unknown slots and slots outside the token 
   assert.equal(r4.status, 403, 'the token was minted for anthropic only');
 });
 
+test('proxy: the connection probe of the claude CLI gets a 200, though it sends no token', async () => {
+  assert.equal((await fetch(`${base}/p/anthropic/api/hello`, { method: 'HEAD' })).status, 200);
+});
+
 test('proxy: no token, a made-up token, a revoked token, and a token on /internal are all refused', async () => {
   const none = await fetch(`${base}/p/anthropic/v1/models`);
   assert.equal(none.status, 403);

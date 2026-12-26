@@ -15,7 +15,6 @@ export default async function ({ outputs, params, ctx, log }) {
     return { summary: 'no repository' };
   }
   const own = (r) => (typeof r?.checkpointRef === 'string' ? r.checkpointRef.trim() : '');
-  // Why: A member never gets ctx.checkpointRef: that commit is in another repository, so its diff reads empty.
   const refs = repos ? repos.map((r) => explicit || own(r)) : [explicit || ctx.checkpointRef || ''];
   for (const ref of refs) if (ref.startsWith('-')) throw new Error(`a ref must not start with "-": ${ref}`);
   const section = (dir, label, ref) => {

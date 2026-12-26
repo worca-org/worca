@@ -73,7 +73,6 @@ const envReader = (dir) => {
   };
 };
 
-// Why: docker exec skips the entrypoint: without HOME and WORCA_HOME the CLI reads another, empty home.
 const BOX_SPECS_SCRIPT = 'd="${WORCA_DATA_DIR:-/data}"; HOME="$d/home" WORCA_HOME="$d/worca" exec worca exec-env specs --json';
 
 export const BOX_SPECS_MAX_BYTES = 1024 * 1024;
@@ -158,11 +157,8 @@ async function projectsWithSpec() {
   return out;
 }
 
-// Why: A password with # or / in it hides the login from the URL parser, so any @ counts as a login.
 function proxyHasLogin(v) {
   const s = String(v).trim();
-  // Why: A password with a slash parses as a path, not as a login: it would
-  // stay in the image's history as a build argument.
   if (s.includes('@')) return true;
   try { const u = new URL(s.includes('://') ? s : `http://${s}`); return Boolean(u.username || u.password); } catch { return true; }
 }

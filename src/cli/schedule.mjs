@@ -102,7 +102,6 @@ export function resolveAfterId(prefix, fail) {
   const q = String(prefix || '').trim();
   if (!q) fail('--after needs a run id (see: worca schedule list, or the History view)');
   if (q.startsWith('sch_')) fail('a repeating schedule is not supported; give the id of one of its runs');
-  // Why: listTickets is cut by run time: on a busy home it loses the runs that wait for another run.
   const like = `${q.replace(/[\\%_]/g, '\\$&')}%`;
   const tickets = getDb().prepare("SELECT id FROM scheduled_runs WHERE id LIKE ? ESCAPE '\\' ORDER BY created_at DESC LIMIT 21").all(like).map((t) => ({ kind: 'ticket', id: t.id }));
   const seen = new Set(tickets.map((h) => h.id));
@@ -137,7 +136,6 @@ export function readScheduleFlags(flags, { fail, now = Date.now(), projectDir = 
     const policy = flags.afterAny ? 'any' : 'done';
     const r = resolveAfterRef({ kind: ref.kind, id: ref.id }, { projectDir, policy });
     if (!r.ok) fail(r.error);
-    // Why: Not unused: once this run is moved to a time, these say if and how late it may still start.
     return { tz, after: r.after, afterPolicy: policy, sourceFromPrevious: !!flags.sourceFromPrevious, ifMissed: defaults.ifMissed, graceMin: defaults.graceMin };
   }
   const out = { tz, ifMissed: defaults.ifMissed, graceMin: defaults.graceMin, overlap: 'skip', maxFailures: defaults.maxFailures };
@@ -240,7 +238,6 @@ async function requestFromFlags(flags, { projectDir, extras, promptText, stageId
     ...(flags.nightMode ? { nightMode: true } : {}),
 
     ...(flags.tags?.length ? { tags: flags.tags } : {}),
-    // Why: Without these a run scheduled for a sandbox starts on this machine, with its full rights.
     ...(flags.engine ? { engine: flags.engine } : {}),
     ...(flags.allowUnguardedEngine ? { allowUnguardedEngine: true } : {}),
     ...(flags.execEnv ? { execEnv: flags.execEnv } : {}),

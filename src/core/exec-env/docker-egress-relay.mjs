@@ -1,4 +1,3 @@
-// Why: The container gets only this file: an import from Worca fails there and no sandbox starts.
 import net from 'node:net';
 
 const port = Number(process.argv[2]) || 0;
@@ -59,5 +58,4 @@ process.stdin.on('data', (d) => {
   }
   if (buf.length > MAX_LINE) { process.stderr.write('egress relay: a frame from the host is too long\n'); process.exit(3); }
 });
-// Why: Killing `docker exec` on the host does not end this process, and it would keep its port.
 process.stdin.on('end', () => process.exit(0));

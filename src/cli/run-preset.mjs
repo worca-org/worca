@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { resolve } from 'node:path';
-import { readUiInstance, probeUi, DEFAULT_UI_HOST, DEFAULT_UI_PORT, UI_TOKEN_HEADER } from '../core/ui-instance.mjs';
+import { readUiInstance, probeUi, dialHost, DEFAULT_UI_HOST, DEFAULT_UI_PORT, UI_TOKEN_HEADER } from '../core/ui-instance.mjs';
 import { projectKey } from '../core/store.mjs';
 import { presetRunBody } from '../shared/run-presets.mjs';
 import { planFromFlags } from './run-plan-flags.mjs';
@@ -49,14 +49,10 @@ export async function findUi() {
   const port = inst && inst.port ? inst.port : DEFAULT_UI_PORT;
   const probe = await probeUi({ host, port });
   if (probe.state !== 'worca' || probe.info?.legacy) return null;
-  // Why: uiUrl would keep 0.0.0.0 here, and the server answers that Host with 403.
-  const dial = !host || host === '0.0.0.0' || host === '::' ? DEFAULT_UI_HOST
-    : host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
-  return `http://${dial}:${port}`;
+  return `http://${dialHost(host)}:${port}`;
 }
 
 const HTTP_TIMEOUT_MS = 30_000;
-// Why: Not fetch: its kept-open socket crashes the CLI on Windows when it exits right after.
 function httpJson(method, url, body) {
   return new Promise((done, reject) => {
     const data = body === undefined ? null : Buffer.from(JSON.stringify(body));

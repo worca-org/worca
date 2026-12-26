@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { cmdExtension, openCommand, EXTENSION_HELP } from '../src/cli/extension.mjs';
+import { withEnv } from './helpers/with-env.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const CLI = fileURLToPath(new URL('../src/cli/worca-cc.mjs', import.meta.url));
 const ROOT = '/opt/worca';
@@ -51,6 +53,17 @@ test('--open opens the one folder with --browser, extension/dist without', async
   await cmdExtension(['--open'], { ...all, info: ALL });
   assert.equal(all.opened.length, 1);
   assert.match(all.opened[0], /extension[\\/]dist$/);
+});
+
+test('--open on a machine without a file manager still ends well', async () => {
+  const o = { ...io(), open: undefined };
+  const code = await withEnv({ PATH: tmpDir('worca-no-file-manager-') }, async () => {
+    const c = await cmdExtension(['--open'], { ...o, info: ALL });
+    await new Promise((r) => { setImmediate(r); });
+    return c;
+  });
+  assert.equal(code, 0);
+  assert.match(o.lines.at(-1), /^Opened /);
 });
 
 test('openCommand: Finder, Explorer, xdg-open', () => {

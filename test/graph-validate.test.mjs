@@ -215,6 +215,13 @@ test('V10 every cycle must cross a loop wire, not just its component (2.4)', () 
   assert.deepEqual(V(ok()).errors.filter((e) => e.code === 'V10'), [], 'one budgeted loop is fine');
 });
 
+test('V10 a node wired to itself is a cycle: with an output that always comes it is refused', () => {
+  const t = ok();
+  t.wires.push(W('w7', 'n_plan', 'plan', 'n_plan', 'revise'));
+  assert.deepEqual(V(t).errors.filter((e) => e.code === 'V10').map((e) => e.message),
+    ['cycle without a blocking-source edge: n_plan (wires w7)']);
+});
+
 test('V11 deadlock freedom', () => {
   const t = ok();
   t.wires = [W('w1', 'n_task', 'task', 'n_impl', 'plan'), W('w2', 'n_plan', 'plan', 'n_rev', 'plan'),
@@ -379,6 +386,13 @@ test('MAJ-2: an over-limit graph short-circuits to a single V1 error', () => {
   assert.equal(rw.errors[0].code, 'V1');
   assert.equal(rw.errors[0].message, 'template has 6 wires; the limit is 2');
   assert.deepEqual(rw.warnings, []);
+});
+
+test('a graph over the limit is refused before the ports of any node are looked up', () => {
+  let asked = 0;
+  const r = validateGraph(ok(), (node) => { asked += 1; return portsFn(node); }, { limits: { maxNodes: 4 } });
+  assert.deepEqual(codes(r.errors), ['V1']);
+  assert.equal(asked, 0);
 });
 
 test('MAJ-2: the issue list stays O(1) no matter how big the input is', () => {

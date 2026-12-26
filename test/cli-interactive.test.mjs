@@ -3,10 +3,14 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { writeFileSync, chmodSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { setImmediate as tick } from 'node:timers/promises';
 import { resolve, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { useTempHome } from './helpers/temp-home.mjs';
+import { attachAndDrive } from '../src/cli/shared.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { GRAPH_DEFAULT_WORKFLOW } from '../src/core/graph/builtin-workflows.mjs';
 import { writeGraphWorkflow } from '../src/core/workflows.mjs';
@@ -357,4 +361,88 @@ test('MAJ-7: a question that cannot be READ (rl already closed) stops the run to
   assert.match(r.stdout, /Pipeline stopped\./);
   const rows = pipelineStatuses();
   assert.equal(rows.filter((p) => p.status === 'running').length, 0, JSON.stringify(rows));
+});
+
+const REAL_STDIO = ['stdin', 'stdout'].map((name) => [name, Object.getOwnPropertyDescriptor(process, name)]);
+
+function attachToFakeRun(t, { terminal = false } = {}) {
+  const typed = Object.assign(new PassThrough(), { isTTY: true });
+  const shown = Object.assign(new PassThrough(), { isTTY: terminal });
+  shown.resume();
+  t.after(() => { for (const [name, own] of REAL_STDIO) Object.defineProperty(process, name, own); });
+  Object.defineProperty(process, 'stdin', { configurable: true, value: typed });
+  Object.defineProperty(process, 'stdout', { configurable: true, value: shown });
+  const lines = [];
+  const calls = [];
+  let end;
+  const ended = new Promise((res) => { end = res; });
+  const pause = () => { calls.push('pause'); orch.pauseRequested = true; return true; };
+  const orch = Object.assign(new EventEmitter(), {
+    state: { status: 'running' }, pause, pauseForSignal: pause, stop: () => calls.push('stop'),
+    answer: (id, a) => calls.push([id, a.answers[0].choice]),
+  });
+  const ask = (id) => orch.emit('question', { id, kind: 'clarify', questions: [{ id: 'q', question: `${id}?`, options: ['Red', 'Blue'] }] });
+  const code = attachAndDrive(orch, {}, () => ended, { out: (s) => lines.push(s), c: (_k, s) => s, fail: (m) => { throw new Error(m); } });
+  return { orch, ask, typed, lines, calls, finish: (status) => { end({ status }); return code; } };
+}
+
+for (const [label, answered] of [
+  ['Away mode answers', (orch, id) => orch.emit('night-decision', { id, kind: 'clarify', record: { choice: 'Red' } })],
+  ['the network is back', (orch, id) => orch.emit('recovery-auto', { id })],
+]) test(`when ${label} at an open prompt, the prompt closes, the log goes on and the next question can be answered`, async (t) => {
+  const run = attachToFakeRun(t);
+  run.ask('first');
+  run.orch.emit('log', { source: 'run', level: 'info', text: 'while it asks' });
+  answered(run.orch, 'first');
+  await tick();
+  run.orch.emit('log', { source: 'run', level: 'info', text: 'after it was answered' });
+  run.ask('second');
+  run.typed.write('2\n');
+  await tick();
+  assert.deepEqual(run.calls, [['second', 'Blue']], 'the run is not stopped, and the typed answer goes to the open question');
+  assert.deepEqual(run.lines.filter((l) => l.includes('[run]')), ['  [run] after it was answered']);
+  assert.equal(await run.finish('done'), 0);
+});
+
+test('Ctrl+C typed at an open prompt in a terminal pauses the run', async (t) => {
+  const run = attachToFakeRun(t, { terminal: true });
+  run.ask('first');
+  run.typed.write('\x03');
+  await tick();
+  assert.deepEqual(run.calls, ['pause']);
+  assert.equal(await run.finish('paused'), 0);
+});
+
+async function answerThatFails(t, pausing) {
+  const run = attachToFakeRun(t);
+  run.orch.answer = () => { pausing(run.orch); throw new Error('no question is open'); };
+  run.ask('first');
+  run.typed.write('1\n');
+  await tick();
+  return run;
+}
+const pauseNow = (orch) => { orch.pauseRequested = true; };
+const pauseInTheSameMoment = (orch) => queueMicrotask(() => pauseNow(orch));
+
+test('an answer that fails because the run is being paused does not stop the run, and the CLI ends with exit code 0', async (t) => {
+  const run = await answerThatFails(t, pauseNow);
+  assert.deepEqual(run.calls, []);
+  assert.equal(await run.finish('paused'), 0);
+});
+
+test('an answer that fails because the run is paused in the same moment does not stop the run', async (t) => {
+  const run = await answerThatFails(t, pauseInTheSameMoment);
+  assert.deepEqual(run.calls, []);
+  await run.finish('paused');
+});
+
+test('a second SIGTERM does not kill the CLI while it still finishes a run that the first one paused', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const others = process.listeners('SIGTERM');
+  t.after(() => process.listeners('SIGTERM').filter((l) => !others.includes(l)).forEach((l) => process.off('SIGTERM', l)));
+  const run = attachToFakeRun(t);
+  process.emit('SIGTERM');
+  assert.equal(await run.finish('paused'), 143);
+  assert.equal(process.emit('SIGTERM'), true, 'the signal still has a handler');
+  assert.deepEqual(run.calls, ['pause']);
 });

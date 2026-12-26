@@ -129,8 +129,6 @@ export class RemoteExecEnv {
   async _goneOnControlPlane() {
     if (!this.sandboxId) return true;
     try { await this.client.info(this.sandboxId); return false; }
-    // Why: Only a "gone" answer counts: during a network loss here info() fails too, and
-    // calling the sandbox lost ends the run with its unsynced work.
     catch (e) { return this.client.classifyError(e) === 'gone'; }
   }
   async _sh(cmd, { root = false, cwd } = {}) {
@@ -187,7 +185,6 @@ export class RemoteExecEnv {
     const secs = Math.max(1, Math.ceil(timeoutMs / 1000));
     const script = [
       `cd ${dir} || exit 1`,
-      // Why: Ignore the folder before the build: one cut short leaves graph files that a patch brings home.
       `git ls-files -- graphify-out | grep -q . || { mkdir -p graphify-out && printf '*\\n' > graphify-out/.gitignore; }`,
       `command -v graphify >/dev/null 2>&1 || { echo 'graphify is not installed in this template' >&2; exit 127; }`,
       `if command -v timeout >/dev/null 2>&1; then exec timeout ${secs} graphify update ${dir}; else exec graphify update ${dir}; fi`,
@@ -243,7 +240,6 @@ export class RemoteExecEnv {
     else if (code) this.log('warn', `pkill failed (exit ${code}) in the ${this.label}; a model relay left from before may still run and hold its port`);
     else if (out === 'running') this.log('warn', `the previous model relay is still running in the ${this.label} 2 s after pkill`);
   }
-  // Why: One restart at a time: two at once would each kill the relay that the other just started.
   _relaySerial(fn) { const run = this._relayChain.then(fn, fn); this._relayChain = run.catch(() => {}); return run; }
   async _restartRelay() {
     if (this.relay.alive) return true;
@@ -330,7 +326,6 @@ export class RemoteExecEnv {
   }
   closeEngineRoute(id, onEvent, { cost = false } = {}) {
     const book = (t) => { try { onEvent({ type: 'relayCost', messages: t.messages, byModel: t.byModel }); } catch {} };
-    // Why: Keep passing `book`: a call that outlives the spawn has its usage only after this returns.
     const rest = this.closeModelRoute(id, cost ? book : null);
     if (cost && rest?.messages) book(rest);
   }
@@ -359,8 +354,6 @@ export class RemoteExecEnv {
   async _overlay() {
     const refresh = new Set(this.refreshPaths.map((rel) => resolve(this.worktreeDir, rel)));
     const real = new Set(await this._refreshRoots());
-    // Why: Leave out a refresh mount that is now a link: overlayFiles follows a
-    // mount's own link and would upload the host files behind it.
     const injected = this.injected.filter((rel) => { const abs = resolve(this.worktreeDir, rel); return !refresh.has(abs) || real.has(abs); });
     const overlay = await overlayFiles({ worktreeDir: this.worktreeDir, injected, onSkip: (p) => this._refuseLink(p), secretPaths: this.secretPaths });
     const { files, mounts, deleted } = overlay;
@@ -396,7 +389,6 @@ export class RemoteExecEnv {
   }
 
   addInputs(paths) { for (const p of paths) if (typeof p === 'string' && p.startsWith('/')) this._inputs.add(p); }
-  // Why: Pull first: an upload would overwrite what a parallel step has just written in the sandbox.
   beforeSpawn() { return this._serial(async () => { await this._ensureRelay(); await this._pullFiles(); await this._pullCode(); await this._uploadDelta(); }); }
   afterSpawn() { return this._serial(async () => { await this._pullFiles(); await this._pullCode(); }); }
   syncBack() { return this.afterSpawn(); }
@@ -570,11 +562,9 @@ export class RemoteExecEnv {
     }
     for (const p of [...changed.keys()]) {
       if (!APPEND_ONLY.has(p.split(sep).pop())) continue;
-      // Why: Taken before the merge reads the host file: a line added during the merge would count as sent.
       const sig = changed.get(p);
       changed.delete(p);
       await this._mergeAppendOnly(p);
-      // Why: Not `_known`: an agent may append after the merge read, and only another pull brings that line home.
       this._uploaded.set(p, sig);
     }
     if (!changed.size) return;
@@ -582,7 +572,6 @@ export class RemoteExecEnv {
     await this._ensureDirs([...new Set(paths.map((p) => dirname(p)))]);
     await this._putTree('/', paths.map((p) => p.slice(1)), 'up', { dereference: false });
     for (const [p, sig] of changed) this._uploaded.set(p, sig);
-    // Why: Marked as known, or the next pull writes these copies back over newer host files.
     const snap = await this._snapshot();
     for (const p of paths) { const s = snap[this.sb(p)]; if (s) this._known.set(this.sb(p), s); }
   }
@@ -606,7 +595,6 @@ export class RemoteExecEnv {
     if (!toSandbox.length && !lead) return;
     const stage = `${this.work}/append-only-${++this._seq}`;
     await this._putHost(stage, Buffer.from(`${lead}${toSandbox.length ? `${toSandbox.join('\n')}\n` : ''}`));
-    // Why: Append in place, never rebuild and swap: a line the agent writes in between would be lost.
     const tmp = `${sbp}.merge-${this._seq}`;
     await this._sh(`{ cat ${shq(this.sb(stage))} >> ${shq(sbp)} 2>/dev/null || { cat ${shq(sbp)} ${shq(this.sb(stage))} > ${shq(tmp)} && mv -f ${shq(tmp)} ${shq(sbp)}; }; }; rc=$?; rm -f -- ${shq(this.sb(stage))} ${shq(tmp)}; exit $rc`);
   }
@@ -626,7 +614,6 @@ export class RemoteExecEnv {
     return child;
   }
 
-  // Why: Parallel steps share this folder: a file that differs per step would give one the rules of another.
   engineHome(engine, { files = [], remove = [] } = {}) {
     const spec = engineSandbox(engine);
     if (!spec.home) return Promise.resolve({});
@@ -652,7 +639,6 @@ export class RemoteExecEnv {
 
   syncEngineFiles(paths) {
     return this._serial(async () => {
-      // Why: Exclude first: an agent's `git add -A` between the two would stage worca's files.
       const lines = paths.map((p) => relative(this.worktreeDir, p)).filter((r) => r && !r.startsWith('..'))
         .map((r) => `/${r.split(sep).join('/')}`).filter((l) => !this._excluded.has(l));
       if (lines.length) {
@@ -744,11 +730,7 @@ export class RemoteExecEnv {
     this._heartbeat.unref?.();
   }
   _stopHeartbeat() { if (this._heartbeat) clearInterval(this._heartbeat); this._heartbeat = null; }
-  // Why: One at a time: a late heartbeat would cut a parked sandbox back to the short timeout and lose it.
-  // Why: One after the other: a heartbeat still under way when a park starts would cut
-  // the parked sandbox back to 30 minutes, and the run loses it.
   _timeout(ms) { const run = this._tchain.then(() => this._call(() => this.client.setTimeout(this.sandbox, ms))); this._tchain = run.catch(() => {}); return run; }
-  // Why: Held: an ask that ends after the park must not cut the sandbox of a paused run back to 30 min.
   async park(ms) { this._held = true; clearTimeout(this._maxWaitTimer); this._stopHeartbeat(); await this._timeout(ms); }
   async unpark() { this._held = false; await this._timeout(SANDBOX_TIMEOUT_MS); this._startHeartbeat(); }
 
@@ -767,10 +749,8 @@ export class RemoteExecEnv {
       if (park) {
         this._stopHeartbeat();
         await this._timeout(this._maxWaitMs);
-        // Why: A step may have started during the await: this timer would then release a sandbox in use.
         if (this._parked && !this._held) {
           clearTimeout(this._maxWaitTimer);
-          // Why: Not unref'd: it may be all that keeps a waiting run's process alive to free its sandbox.
           this._maxWaitTimer = setTimeout(() => this.onMaxWait?.(), this._maxWaitMs);
           this._setParkedUntil(Date.now() + this._maxWaitMs);
         }
@@ -800,7 +780,6 @@ export class RemoteExecEnv {
     env.sandboxId = record.sandboxId;
     try { env._adopt(await env._call(() => env.client.connect(record.sandboxId))); }
     catch (err) {
-      // Why: Only a confirmed loss: a sandbox that is just unreachable still holds work a fresh one would drop.
       if (err instanceof ExecEnvLostError) { err.sandboxGone = true; throw err; }
       throw new ExecEnvLostError(`The run's ${env.label} could not be reached on resume (${err.message}). ${LOST_HINT}`, { cause: err });
     }
@@ -809,14 +788,11 @@ export class RemoteExecEnv {
     env.syncedTree = fromFile || record.syncedTree;
     try {
       await env.unpark();
-      // Why: Count what the sandbox holds as synced: a pull would put its old
-      // copies over files changed here during the pause.
       env._known = new Map(Object.entries(await env._snapshot()));
       await env._pullCode({ tolerateApplied: true });
       await env._overlay();
       await env._uploadSupport();
       await env._killStaleRelay();
-      // Why: Upload again on a reconnect: the sandbox may still hold the relay script of an older worca.
       await env._startRelay({ upload: true });
     } catch (err) {
       await env.close('reconnect failed');

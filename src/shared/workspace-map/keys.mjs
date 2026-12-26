@@ -7,7 +7,6 @@ const LOCAL_HOSTS = Object.freeze(['localhost', '0.0.0.0', '127.0.0.1', '::1', '
 const PATH_CHARS = /^\/[\w.~!$&'()*+,;=:@%{}\-/]*$/;
 const BRACE_PARAM = /\{\*{0,2}[A-Za-z_][\w-]{0,64}(?:\?|:(?:[^{}]|\{[^{}]{0,20}\}){0,200})?\}/g;
 
-// Why: Unbounded, this pattern takes quadratic time: a 1 MB literal of colons would hang the scan.
 const USERINFO_END = /:\/\/[^\s/?#'"`]{0,256}:(?!\d{1,5}(?:[/?#]|$))[^\s/'"`@]{0,2048}@/y;
 export function queryAt(s) {
   if (typeof s !== 'string') return -1;

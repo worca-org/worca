@@ -1194,6 +1194,8 @@ test('the tool tabs line shows a Browser tab origin and path, never its query or
   const h = buildContextHeader({ tabs: [{ id: 'tab_q1', kind: 'browser', url: 'https://app.example/cb?code=SECRET&state=x#access_token=SECRET2', openedBy: 'user', scope: 'chat' }], now: CTX.now });
   assert.match(h, /^tool tabs: tab_q1 browser https:\/\/app\.example\/cb\?…$/m);
   assert.doesNotMatch(h, /SECRET/);
+  const odd = buildContextHeader({ tabs: [{ id: 'tab_q2', kind: 'browser', url: 'app.example/cb?code=SECRET#x', openedBy: 'user', scope: 'chat' }], now: CTX.now });
+  assert.doesNotMatch(odd, /SECRET/, 'also when it is no whole address');
 });
 
 test('the tool panel section (issue 1064 slice 3) is appended last, and only with the tab tools', () => {

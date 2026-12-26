@@ -8,7 +8,6 @@ const DEFAULTS = { width: 120, height: 64, pad: 8, radius: 3 };
 const round = (v) => Math.round(v * 100) / 100;
 const isNode = (n) => Boolean(n) && typeof n === 'object' && !Array.isArray(n) && typeof n.id === 'string';
 
-// Why: This markup goes into innerHTML unescaped: a name or other author text in it could run as script.
 export function thumbnailSvg(tpl, portsFn, opts = {}) {
   const { width, height, pad, radius } = { ...DEFAULTS, ...opts };
   const nodes = (Array.isArray(tpl?.nodes) ? tpl.nodes : []).filter(isNode);

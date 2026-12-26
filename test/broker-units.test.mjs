@@ -6,14 +6,14 @@ import { builtinSlots, mergeSlots, pathIssue, isAllowedPath, upstreamIssue } fro
 import { seal, open, keyId, suffixOf } from '../src/broker/vault.mjs';
 import { openStore } from '../src/broker/store.mjs';
 import { mintToken, resolveToken, parseMintRequest, tokenFromHeaders, hashToken, TOKEN_RE } from '../src/broker/tokens.mjs';
-import { createUsageTap, priceUsage, listRatesFor, UNPRICED_RATES, unpricedRates, requestWithUsage } from '../src/broker/usage.mjs';
+import { createUsageTap, emptyUsage, priceUsage, listRatesFor, UNPRICED_RATES, unpricedRates, requestWithUsage } from '../src/broker/usage.mjs';
 import { scrubText, REMOVED } from '../src/broker/scrub.mjs';
 import { findLocalCredentials, guardMessage } from '../src/core/broker-guard.mjs';
 import { withBillTo, currentBillTo, resolveBillTo, normalizeBillTo } from '../src/core/billing.mjs';
 import { redactBrokerTokens, redactDeep } from '../src/core/redact.mjs';
 import { classifyError, brokerHint } from '../src/core/recoverable-error.mjs';
 import { retryAfterMs } from '../src/core/recovery-backoff.mjs';
-import { brokerError } from '../src/broker/service.mjs';
+import { brokerError, createBrokerService } from '../src/broker/service.mjs';
 import { PREDEFINED_LIST_PRICES, CODEX_PRICES, listPriceFor } from '../src/core/list-prices.mjs';
 import { PREDEFINED_LIST_PRICES as FROM_CONFIG } from '../src/core/config.mjs';
 
@@ -128,6 +128,19 @@ test('vault: round trip; a row moved to another person or slot, a tampered row, 
   assert.equal(suffixOf('short'), '');
 });
 
+test('vault: with a new key every row that opens is sealed again; a damaged one is only counted and stops nothing', () => {
+  const vaultKeyOld = randomBytes(32); const vaultKey = randomBytes(32);
+  const store = openStore();
+  const at = (billTo) => ({ billTo, slot: 'anthropic' });
+  const save = (billTo, damage = {}) => store.putCredential({ ...at(billTo), suffix: '', sealed: { ...seal(vaultKeyOld, `key of ${billTo}`, at(billTo)), ...damage } });
+  save('ada@acme.dev', { tag: Buffer.alloc(16) });
+  save('bob@acme.dev');
+  const service = createBrokerService({ config: { mode: 'multi', vaultKey, vaultKeyOld }, slots: builtinSlots(), store });
+  assert.deepEqual(service.rotateVault(), { rotated: 1, unreadable: 1 });
+  assert.equal(open(vaultKey, store.getCredential('bob@acme.dev', 'anthropic'), at('bob@acme.dev')), 'key of bob@acme.dev');
+  store.close();
+});
+
 test('tokens: mint stores only a hash; resolve refuses unknown, revoked and expired tokens', () => {
   const store = openStore();
   const { req } = parseMintRequest({ billTo: 'Ada@Acme.dev', slots: ['anthropic'], spawnId: 'sp-1', kind: 'aux', issuer: 'srv-1' }, { slotIds: ['anthropic'], maxTtlMs: 48 * 3_600_000 });
@@ -194,6 +207,18 @@ test('usage: JSON bodies, OpenAI shapes, and an upstream-reported cost winning o
   const u = o.end();
   assert.deepEqual([u.inputTokens, u.outputTokens, u.cacheReadTokens], [5, 3, 2]);
   assert.equal(priceUsage(u), 0.0123);
+});
+
+test('usage: an answer that is not JSON books nothing and never throws', () => {
+  for (const protocol of ['anthropic', 'openai']) {
+    const page = createUsageTap(protocol, 'application/json');
+    page.write('<html>Bad gateway</html>');
+    assert.deepEqual(page.end(), emptyUsage(), protocol);
+  }
+  const stream = createUsageTap('anthropic', 'text/event-stream');
+  stream.write('data: {"type": "message_st\n\n');
+  stream.write(`data: ${JSON.stringify({ type: 'message_delta', usage: { output_tokens: 7 } })}\n\ndata: {"cut`);
+  assert.equal(stream.end().outputTokens, 7, 'the frames that can be read still count');
 });
 
 test('usage: OpenAI cached input tokens are billed once, at the cache-read rate', () => {

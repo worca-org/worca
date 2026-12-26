@@ -1,15 +1,17 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { rm, readFile } from 'node:fs/promises';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdir, rm, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { useTempHome } from './helpers/temp-home.mjs';
-import { UI_HEALTH_NAME, probeUi, waitForUiState } from '../src/core/ui-instance.mjs';
+import { UI_HEALTH_NAME, probeUi, processAlive, waitForUiState } from '../src/core/ui-instance.mjs';
+import { UPDATE_EXIT_CODE, readUpdateRecord, writeUpdateRecord } from '../src/core/ui-update.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLI = resolve(__dirname, '..', 'src', 'cli', 'worca-cc.mjs');
@@ -54,6 +56,8 @@ async function serve(handler) {
 }
 const json = (res, code, body) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
 async function freePort() { const { port, close } = await serve(() => {}); await close(); return port; }
+const preload = (code) => ({ NODE_OPTIONS: `${process.env.NODE_OPTIONS || ''} --import=data:text/javascript,${encodeURIComponent(code)}` });
+const serverStandIn = (code) => preload(`if (/server\\.mjs$/.test(process.argv[1] || '')) { ${code}; await new Promise(() => {}); }`);
 
 test('ui help / bad verb / bad port', async () => {
   let r = await run(['ui', 'help']);
@@ -152,6 +156,63 @@ test('ui stop without --port never signals a Worca UI this WORCA_HOME did not st
     await new Promise((res) => setTimeout(res, 200));
     assert.equal(signalled, null, 'the bystander must not be signalled');
   } finally { try { bystander.kill('SIGKILL'); } catch {} await close(); }
+});
+
+test('worca ui restart on a broken install refuses, and the UI that runs is left alone', async () => {
+  const asked = [];
+  const { port, close } = await serve((req, res) => {
+    asked.push(req.url);
+    if (req.url === '/api/health') return json(res, 200, { name: UI_HEALTH_NAME, version: '1.0.0', pid: 2 ** 30 });
+    json(res, 202, {});
+  });
+  try {
+    const home = await freshHome();
+    await mkdir(join(home, '.worca-cc'));
+    await writeFile(join(home, '.worca-cc', 'ui.json'), JSON.stringify({ pid: 2 ** 30, host: '127.0.0.1', port, token: 't' }));
+    const noYaml = preload(`import fs from 'node:fs'; const read = fs.readFileSync;
+      fs.readFileSync = (f, ...o) => { if (/node_modules.yaml.package\\.json$/.test(f)) throw new Error('not installed'); return read(f, ...o); };`);
+    const r = await run(['ui', 'restart'], { home, extraEnv: noYaml });
+    assert.equal(r.code, 1, r.stdout);
+    assert.match(r.stderr, /missing +yaml@/);
+    assert.deepEqual(asked, []);
+  } finally { await close(); }
+});
+
+test('worca ui --open keeps running on a machine that has no program to open a browser', { skip: process.platform === 'win32' && 'a PATH does not hide cmd.exe' }, async () => {
+  const home = await freshHome();
+  const port = await freePort();
+  const answersOnceThenEnds = serverStandIn(`const { createServer } = await import('node:http');
+    createServer((_q, res) => { res.end('{"name":"${UI_HEALTH_NAME}"}'); setTimeout(() => process.exit(0), 300); }).listen(process.env.PORT, '127.0.0.1')`);
+  const r = await run(['ui', '--open', '--port', String(port)], { home, extraEnv: { ...answersOnceThenEnds, PATH: home } });
+  assert.deepEqual([r.code, r.stderr], [0, '']);
+});
+
+test('SIGTERM during an update ends npm and `worca ui`, and no server is started again', { skip: process.platform === 'win32' && 'a shell script stands in for npm' }, async () => {
+  const home = await freshHome();
+  const [npmPid, starts, record] = ['npm.pid', 'starts', 'update.json'].map((f) => join(home, '.worca-cc', f));
+  writeUpdateRecord({ state: 'requested', from: '1.14.0', to: '1.15.0' }, record);
+  writeFileSync(join(home, 'npm'), `#!/bin/sh\necho $$ > "${npmPid}"\nexec sleep 60\n`, { mode: 0o755 });
+  const asksForTheUpdate = serverStandIn(`(await import('node:fs')).appendFileSync(${JSON.stringify(starts)}, 'x'); process.exit(${UPDATE_EXIT_CODE})`);
+  const ui = runDetachedCli(['ui', '--port', String(await freePort())], { home, extraEnv: { ...asksForTheUpdate, PATH: `${home}:${process.env.PATH}` } });
+  const guard = setTimeout(() => ui.child.kill('SIGKILL'), 20_000);
+  let pid = 0;
+  try {
+    pid = await waitFor(() => existsSync(npmPid) && Number(readFileSync(npmPid, 'utf8')));
+    ui.child.kill('SIGTERM');
+    assert.equal(await ui.exited, 130, ui.err());
+    await waitFor(() => !processAlive(pid));
+    assert.equal(readFileSync(starts, 'utf8'), 'x');
+    assert.equal(readUpdateRecord(record).state, 'failed');
+  } finally { clearTimeout(guard); ui.child.kill('SIGKILL'); if (processAlive(pid)) process.kill(pid); }
+});
+
+test('the code that finishes an update is loaded before npm replaces the files', () => {
+  const log = join(tmpDir('worca-cc-cli-ui-imports-'), 'imports.log');
+  const recorder = pathToFileURL(resolve(__dirname, 'helpers', 'import-recorder.mjs')).href;
+  const r = spawnSync(process.execPath, ['--import', recorder, CLI, '--version'], { env: { ...process.env, WORCA_TEST_IMPORT_LOG: log }, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const loaded = readFileSync(log, 'utf8').split('\n');
+  for (const file of ['ui-supervisor.mjs', 'ui-update.mjs']) assert.ok(loaded.some((url) => url.endsWith(`/src/core/${file}`)), file);
 });
 
 test('lifecycle: real server start -> instance file -> restart (new pid) -> stop (graceful, exit 0)', { timeout: 90000 }, async () => {

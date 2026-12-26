@@ -246,6 +246,13 @@ test('sub-daily slots are wall-clock across DST: the spring gap has no run, the 
   assert.equal(iso(nextOccurrence(rule({ freq: 'daily', time: '02:30' }, '2027-03-27'), Z('2027-03-27T12:00:00Z'))), '2027-03-28T01:30:00.000Z');
 });
 
+test('a time in the hour the spring clock skips has no run, and the later times of that day keep theirs', () => {
+  const r = rule({ freq: 'daily', times: ['02:15', '03:00'] }, '2027-03-27');
+  const from = Z('2027-03-27T12:00:00Z');
+  assert.equal(formatInstant(nextOccurrence(r, from), BERLIN), 'Sun Mar 28, 03:00');
+  assert.equal(countOccurrences(r, from, Z('2027-03-28T12:00:00Z')).count, 1);
+});
+
 test('until and count keep working with sub-daily rules', () => {
   const u = rule({ freq: 'daily', step: { minutes: 60, from: '09:00', to: '11:00' }, end: { type: 'until', until: '2026-09-19' } });
   assert.equal(previewOccurrences(u, Z('2026-09-18T00:00:00Z'), 20).length, 6);

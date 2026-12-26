@@ -450,6 +450,16 @@ test('M13: a spawn with a redactor and a try guard redacts the try log when it e
 const callLine = (text) => `${JSON.stringify({ ts: 't', server: 's', tool: 'post', arguments: { text } })}\n`;
 const ticks = async (n = 50) => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
 
+test('a line that a connector writes to the try log while it is redacted is kept', () => {
+  const log = join(tmp(), 'connector-calls.ndjson');
+  writeFileSync(log, callLine('late-line-secret-01'));
+  const own = createRedactor(['late-line-secret-01']);
+  let writes = 0;
+  const deep = (v) => { if (!writes++) appendFileSync(log, callLine('late')); return own.deep(v); };
+  assert.equal(redactTryLog(log, { text: own.text, deep }), true);
+  assert.equal(readFileSync(log, 'utf8'), callLine('[redacted]') + callLine('late'));
+});
+
 test('I-1: a rename refused with EPERM once is tried again and succeeds', async () => {
   const log = join(tmp(), 'connector-calls.ndjson');
   writeFileSync(log, callLine('sk-ant-retry-secret-01'));

@@ -11,6 +11,7 @@ import { runScriptExecution } from '../src/core/graph/script-runner.mjs';
 import { effectiveScriptParams } from '../src/shared/graph/script-meta.mjs';
 import { countLines } from '../src/shared/workspace-map/render.mjs';
 import { edgeId } from '../src/shared/workspace-map/ids.mjs';
+import { emptyOverrides, setEdgeState } from '../src/shared/workspace-map/overrides.mjs';
 import { scanDescriptionBudget } from '../src/shared/workspace-size.mjs';
 import { realAgentMetas } from './helpers/graph-ports.mjs';
 import resynth from '../scripts/workspace-map-resynth.mjs';
@@ -258,8 +259,8 @@ test('a member key that is not a safe file name: the brief file, its index line 
   assert.ok(existsSync(join(pipelineDir, 'usage-briefs', 'my_app.md')), 'the file the index line names exists');
 });
 
-const seedCtx = (keys) => ({ runId: 'run-resynth', workspace: { id: 'wks-x-00000001', name: 'Shop',
-  members: keys.map((k) => ({ key: k, name: k, dir: `/tmp/${k}`, projectDir: `/tmp/${k}` })), overrides: null } });
+const seedCtx = (keys, overrides = null) => ({ runId: 'run-resynth', workspace: { id: 'wks-x-00000001', name: 'Shop',
+  members: keys.map((k) => ({ key: k, name: k, dir: `/tmp/${k}`, projectDir: `/tmp/${k}` })), overrides } });
 const seedIo = (dir) => ({ outputs: { map: { path: join(dir, 'workspace-map.json') }, brief: { path: join(dir, 'synth-brief.md') } } });
 const noLog = () => {};
 
@@ -279,6 +280,18 @@ test('workspaceMapResynth seeds synth from the frozen stored map: same edges, a 
   assert.equal(brief[1], `<!-- worca:map=${join(dir, 'workspace-map.json')} -->`);
   assert.match(brief[2], /^<!-- worca:check=.*synthesis.*--map/);
   assert.match(r.summary, /2 members, 3 edges/);
+});
+
+test('workspaceMapResynth leaves a link that a person rejected out of the brief', async () => {
+  const dir = tmp('wsmap-resynth-');
+  const { map } = sampleMap({ keys: ['ka', 'kc'], names: ['a', 'c'] });
+  writeFileSync(join(dir, STORED_MAP_FILE), JSON.stringify({ map }));
+  const [http, ...kept] = map.edges;
+  const rejected = setEdgeState(emptyOverrides(), http, 'rejected', '2026-09-25T00:00:00.000Z');
+  await resynth({ inputs: {}, ...seedIo(dir), ctx: seedCtx(['ka', 'kc'], rejected), log: noLog });
+  const brief = readFileSync(join(dir, 'synth-brief.md'), 'utf8');
+  assert.ok(!brief.includes(http.display));
+  for (const e of kept) assert.ok(brief.includes(e.display), e.display);
 });
 
 test('workspaceMapResynth drops a graph the run could not copy; its last-resort guard never writes a map', async () => {

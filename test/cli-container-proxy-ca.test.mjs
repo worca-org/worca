@@ -1,11 +1,11 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { join } from 'node:path';
 
 import { useTempHome } from './helpers/temp-home.mjs';
-import { cmdContainer, boxProxyEnv, boxCaCert, isLoopbackProxy, dotenvValue, initDir } from '../src/cli/container.mjs';
+import { cmdContainer, boxProxyEnv, boxCaCert, isLoopbackProxy, dotenvValue, initDir, ensureEgressSecret } from '../src/cli/container.mjs';
 import { SPAWN_ENV_BASE } from '../src/core/engines/spawn.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -186,6 +186,24 @@ test('up with a login-only corporate proxy: the egress sidecar gets the proxy an
     assert.equal(o.lines.filter((l) => l.startsWith('proxy') && /holds the proxy login/.test(l)).length, 1);
     assert.equal(o.lines.filter((l) => l.startsWith('proxy') && /wrote WORCA_EGRESS_SECRET/.test(l)).length, 1);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('up --with proxy,egress: the sidecar with the login comes last, whatever the order given', async () => {
+  const dir = await containerDir();
+  try {
+    const { exec, calls } = sidecarExec();
+    assert.equal(await cmdContainer(['up', '--with', 'proxy,egress'], { ...io(), exec, dir, env: {}, settings: () => ({}), login: noLogin }), 0);
+    assert.deepEqual(calls.find((k) => k.args.includes('up')).args, ['compose', '-f', 'compose.yml', '-f', 'compose.egress.yml', '-f', 'compose.proxy.yml', 'up', '-d']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('an .env made by hand is closed to other users once the sidecar secret is in it', { skip: process.platform === 'win32' && 'POSIX modes' }, () => {
+  const dir = tmpDir('worca-container-');
+  const file = join(dir, '.env');
+  writeFileSync(file, 'TZ=Europe/Berlin\n');
+  chmodSync(file, 0o644);
+  assert.equal(ensureEgressSecret(dir), true);
+  assert.equal(statSync(file).mode & 0o777, 0o600);
 });
 
 test('up refuses an image without the egress sidecar, with one clear line, and starts nothing', async () => {

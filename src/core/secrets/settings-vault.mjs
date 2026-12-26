@@ -194,8 +194,6 @@ export function nothingVaulted(home, settings) {
   return !existsSync(vaultFile(home)) && settingsSecretRefs(settings).length === 0;
 }
 
-// Why: Another process may have made a vault while the key store was awaited:
-// this key would land in the config file as plain text.
 export function assertNothingVaulted(settings, reason = 'store-unavailable', { home } = {}) {
   if (!nothingVaulted(stateFor({ home }).home, settings)) throw new SettingsVaultError(reason);
 }
@@ -217,7 +215,6 @@ export async function sealOwnerSecrets(store, items, { nothingVaulted: none, fal
     if (!isVaultRef(v) || v === it.current) continue;
     if (!(it.allowRef && it.vaulted)) throw refused('cross-owner');
   }
-  // Why: A padded copy of the own reference would not count as a reference: the write would release its entry.
   const echo = (it) => isVaultRef(trimmed(it.value)) && trimmed(it.value) === it.current;
   const values = items.map((it) => (echo(it) ? it.current : it.value));
   const work = [];

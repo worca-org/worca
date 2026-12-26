@@ -26,7 +26,6 @@ const KNOWN_CONFIG = {
 };
 const KNOWN_WIRE_CONFIG = new Set(['maxCycles', 'onExhausted']);
 
-// Why: awaitAll stays out of this list: saving a model pick would then switch off the card's Await-all.
 export const AGENT_TUNABLES = ['model', 'effort', 'fanOut', 'askQuestions', 'subagentModel', 'engine'];
 
 export function nodeLimitError(value) {
@@ -38,7 +37,6 @@ const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
 export function validateGraph(tpl, portsFn, opts = {}) {
   const limits = { ...LIMITS, ...(isObj(opts?.limits) ? opts.limits : {}) };
-  // Why: This check stays first: buildContext is quadratic, and a huge graph would hang the server.
   const over = limitIssue(tpl, limits);
   if (over) return { ok: false, errors: [over], warnings: [] };
   const ctx = buildContext(tpl, portsFn, limits);
@@ -95,7 +93,6 @@ function buildContext(template, portsFn, limits) {
   for (const [id, i] of sccOf) { (components[i] = components[i] || []).push(id); }
   const selfWired = new Set(wires
     .filter((w) => nodeById.has(w?.from?.node) && w.from.node === w?.to?.node).map((w) => w.from.node));
-  // Why: A node wired to itself is a cycle too: left out, it could run again and again with no limit.
   const cycles = components.filter(Boolean).map((c) => [...c].sort())
     .filter((c) => c.length > 1 || selfWired.has(c[0]));
 

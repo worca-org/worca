@@ -472,11 +472,9 @@ export async function runCopilotProcess({
         const from = composeSpawnEnv({ ...envOpts, runEnv: cleanRunEnv(runSpawnEnv) }).env;
         for (const n of mcpEnvRefNames(mcpServers)) if (typeof from[n] === 'string') refEnv[n] = from[n];
       }
-      // Why: A pipeline agent's shell would read every registry secret if its spawn env came here too.
       const askEnv = ask ? cleanRunEnv(runSpawnEnv) : null;
       const runEnv = { ...refEnv, ...(askEnv ?? {}) };
       const { env } = composeSpawnEnv({ ...envOpts, ...(Object.keys(runEnv).length ? { runEnv } : {}), ...(tryGuard ? { tryGuard } : {}) });
-      // Why: Without this the agent's git could find a repository above a run that has no project.
       carryRunScratch(env, runSpawnEnv);
       env.COPILOT_AUTO_UPDATE = 'false';
       delete env.COPILOT_ALLOW_ALL;
@@ -532,7 +530,6 @@ export async function runCopilotProcess({
         },
       };
     },
-    // Why: Without errorClass null, a reason such as "connection closed" would be retried as a network fault.
     onLine: ({ normalizer }) => {
       const why = ask ? normalizer.mcpFailure(ASK_MCP_SERVER) : null;
       return why ? Object.assign(new Error(`${bin}: worca's tools did not start on Copilot, so this chat cannot answer: ${why}`), { errorClass: null }) : null;

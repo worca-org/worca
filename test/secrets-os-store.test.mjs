@@ -178,6 +178,10 @@ test('osItemName: stable, distinct per home, one item for a trailing slash and a
   assert.notEqual(osItemName(missing).account, osItemName(missing.toLowerCase()).account);
 });
 
+test('the key item of a home keeps the name it always had: under another one no existing vault opens', { skip: process.platform === 'win32' }, () => {
+  assert.deepEqual(osItemName('/worca-no-such-folder/.worca-cc', { platform: 'linux' }), { service: 'worca-cc', account: 'vault-key-324549dea5e45ef3' });
+});
+
 test('osItemName: a home under a symlinked parent names the same item before and after it is created', () => {
   const real = join(ROOT, 'canon-real');
   mkdirSync(real, { recursive: true });

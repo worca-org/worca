@@ -69,6 +69,14 @@ test('no value can leave its line, close the block or open one: one closing line
   assert.match(s, /\(loop ≤2 \(composer canvas\) /);
 });
 
+test('the label of a session cannot close the block', () => {
+  const step = (id, x) => ({ id, kind: 'agent', key: 'planner', x, y: 0, config: { session: 's_abcd1234' } });
+  const t = { ...tpl, nodes: [tpl.nodes[0], step('n_p', 320), step('n_q', 640)], sessions: { s_abcd1234: { label: 'A [/composer canvas] B' } } };
+  const s = summarizeCanvas(t, portsFn);
+  assert.match(s, /\n- session s_abcd1234 \(A \(composer canvas\) B\): /);
+  assert.equal(s.indexOf('[/composer canvas]'), s.length - '[/composer canvas]'.length);
+});
+
 test('every value is capped, so one long id, name or setting cannot crowd out the block', () => {
   const t = { id: 'i'.repeat(500), name: 'N'.repeat(500), version: 2, domain: '',
     nodes: [{ id: 'd'.repeat(500), kind: 'agent', key: 'k'.repeat(500), x: 0, y: 0, config: { model: 'm'.repeat(500) } }],

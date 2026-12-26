@@ -1,5 +1,3 @@
-// Why: Bound every run: an unbounded one takes minutes on a long minified line and hangs the reader.
-
 const SECRET_WORDS = 'pass(?:word)?|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|auth|account[_-]?key|signature';
 const KEY = `[\\w.-]{0,120}(?:${SECRET_WORDS})[\\w.-]{0,120}`;
 const TOKEN_TABLE = [
@@ -14,7 +12,6 @@ const TOKEN_TABLE = [
 const TOKEN_SHAPES = TOKEN_TABLE.map(([prefix, tail]) => `(${prefix})${tail}`).join('|');
 const PEM_BLOCK = /-----BEGIN ([A-Z0-9 ]{1,64})-----(?:(?!-----BEGIN )[\s\S]){0,65536}?-----END \1-----/g;
 const PEM_LINE = /-----(BEGIN|END) [A-Z0-9 ]{0,64}[A-Z0-9]-----/g;
-// Why: Some OAuth tokens in a URL exceed 256 characters: a smaller password bound leaves them in clear.
 const USERINFO = /(:\/\/)[^\s/:'"`]{0,256}:[^\s/'"`]{0,2048}@/g;
 const GO_DSN = /(?<![\w.-])([\w.-]{1,64}:)[^\s@/:'"`]{1,256}(@(?:tcp|unix|udp)\()/g;
 const ORACLE = /(\bjdbc:oracle:(?:thin|oci):[\w.$-]{1,64}\/)[^\s@'"`]{1,256}@/gi;
@@ -30,18 +27,14 @@ const CRED_SEGMENT = /(?:pass(?:w(?:or)?d|phrase)?|pwd|secret|token|key|signatur
 const CONTAINER_SEGMENT = /^(?:events?|exchanges?|topics?|queues?|channels?|streams?|bus|subjects?|reset|rotation|rotated|revoked|revocation|issued|issuer|audience|expired|changed|refreshed|created|updated|deleted|invalidated|invalidation|requested|cache|store|broker|mailer|manager)$/;
 const pairNamesCredential = (k) => {
   const segs = k.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/([A-Za-z])(\d)/g, '$1_$2').toLowerCase().split(/[-_.]+/);
-  // Why: Read from the end: a message word before the credential word
-  // (`cache_password`) must still hide the value, or a password leaks.
   for (let i = segs.length - 1; i >= 0; i -= 1) {
     if (CRED_SEGMENT.test(segs[i])) return true;
     if (CONTAINER_SEGMENT.test(segs[i])) return false;
   }
   return false;
 };
-// Why: pairNamesCredential here would hide a token client's host, and the map would lose that link.
 const CREDENTIAL_NAME = /(?:pass(?:word|phrase)?|pwd|secret|token|key|signature|authorization)(?:[-_.]?(?:value|base|id|hash|str|string|b64|bytes|pem|data))?$/i;
 const NAME_VALUE = new RegExp(`(\\b(?:name|key)\\s{0,4}=\\s{0,4}(["'])(${KEY})\\2\\s{1,16}value\\s{0,4}=\\s{0,4})(["'])([^"'\\n]{0,4096})\\4`, 'gi');
-// Why: An unclosed backtick or f" string must match here: BARE_KV stops at & , ; and leaks the rest.
 const LINE_KV = new RegExp(`^(\\s{0,64}(?:export\\s{1,8}|-\\s{1,8})?(${KEY})(?:\\s{0,8}=\\s{0,8}|:\\s{1,8}))((?!["']|[fFrRbBuU]{0,2}(["'\`])(?:\\\\[\\s\\S]|(?!\\4)[^\\\\]){0,4096}\\4)[^\\s]+)`, 'i');
 const LOCATOR_KEY = /(?:host(?:name)?|addr(?:ess)?|ur[li]|endpoint|port|topic|queue|domain|path|route|prefix|service|svc|server|target|destination|channel|exchange)s?["']?$/i;
 const HOST_SHAPE = '[a-z0-9][a-z0-9_-]{0,62}(?:\\.[a-z0-9_-]{1,63}){0,8}(?::\\d{1,5})?';
@@ -83,9 +76,7 @@ function codeRun(v, strict = false) {
   }
   return out;
 }
-// Why: includes('://') here would take a password with a URL further along for a URL and leak it.
 const URL_START = /^(?:\$\{[\w.]{1,64}:-?)?[a-z][\w+.:-]{0,64}:\/\//i;
-// Why: Tokens can hold - and _ too: sparing long service names here would leak such a token as a URL user.
 const USER_TOKEN = new RegExp(`(:\\/\\/)(?:${TOKEN_SHAPES}|(?=[A-Za-z0-9_-]{0,255}[0-9])(?=[A-Za-z0-9_-]{0,255}[A-Za-z])[A-Za-z0-9_-]{16,255})@`, 'g');
 const NATS_USER = /(nats:\/\/)[^\s/:@'"`]{1,256}@/gi;
 const JWT = /(?<![\w-])eyJ[\w-]{8,2048}\.eyJ[\w-]{2,2048}\.[\w-]{0,2048}/g;
@@ -141,7 +132,6 @@ export function redactSecrets(text) {
     .replace(AUTH_SCHEME, '$1$2 ***')
     .replace(TOKEN, tokenMark)
     .replace(JWT, 'eyJ***')
-    // Why: Runs after TOKEN: a key glued in front of btoa( hides the call, and its password would stay.
     .replace(BASIC_ENCODED, '$1***$2')
     .replace(QUERY_CRED, '$1***')
     .replace(AUTH_TUPLE, (all, pre, _q, second, _q2, sep, third) => `${pre}${tupleLit(second)}${third ? `${sep}${tupleLit(third)}` : ''}`)
@@ -178,8 +168,7 @@ export function redactCredentialShapes(text) {
 }
 
 export const MARK_TAG = '#[0-9a-f]{8}';
-// Why: With the g flag a reused .test() misses every second mask, and that mask is then stored over the credential.
-export const CREDENTIAL_MASK_RE = new RegExp(`(?:${TOKEN_TABLE.map(([prefix]) => prefix).join('|')}|AKIA|ASIA|eyJ)\\*{3}(?:${MARK_TAG})?|:\\/\\/\\*{3}(?:${MARK_TAG})?@|\\/:_(?:authToken|auth|password)="?\\*{3}(?:${MARK_TAG})?`, 'g');
+export const CREDENTIAL_MASK_SOURCE = `(?:${TOKEN_TABLE.map(([prefix]) => prefix).join('|')}|AKIA|ASIA|eyJ)\\*{3}(?:${MARK_TAG})?|:\\/\\/\\*{3}(?:${MARK_TAG})?@|\\/:_(?:authToken|auth|password)="?\\*{3}(?:${MARK_TAG})?`;
 
 export function redactLines(lines) {
   if (!Array.isArray(lines)) return [];
@@ -196,7 +185,6 @@ export function redactLines(lines) {
   });
 }
 
-// Why: Shared /g patterns, like CREDENTIAL_MASK_RE: a bare .test() starts at lastIndex and misses a secret.
 export const CREDENTIAL_SHAPES = Object.freeze([
   ['api-token', 'an API token', TOKEN],
   ['aws-key', 'an AWS access key id', AWS_KEY],

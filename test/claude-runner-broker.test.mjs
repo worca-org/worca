@@ -6,6 +6,7 @@ import { readBrokerConfig } from '../src/broker/config.mjs';
 import { builtinSlots, mergeSlots } from '../src/broker/slots.mjs';
 import { startBroker } from '../src/broker/main.mjs';
 import { runClaude, brokerRouteFor } from '../src/core/claude-runner.mjs';
+import { _testing as claudeTesting } from '../src/core/engines/claude.mjs';
 import { resetBrokerClient } from '../src/core/broker-client.mjs';
 import { withBillTo } from '../src/core/billing.mjs';
 import { probeClaudeAuth } from '../src/core/preflight.mjs';
@@ -16,6 +17,7 @@ import { E2bExecEnv } from '../src/core/exec-env/e2b-env.mjs';
 import { scratchDirs, fixture, makeEnvOpts } from './helpers/e2b-fixture.mjs';
 import { STREAM_TIMEOUT_ENV, STREAM_TIMEOUT_ENV_KEYS } from '../src/core/model-env.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 const POSIX = { skip: process.platform === 'win32' ? 'the stub CLI is a POSIX script' : false };
 const SECRET = 'r'.repeat(48);
@@ -200,13 +202,28 @@ test('a remote spawn with no broker on a first-party model: tool search and the 
   assert.doesNotMatch(JSON.stringify(envs), /server-oauth/, 'the server credential stays in worca');
 });
 
+async function mintedFor(billTo, owner, opts) {
+  await withBillTo(billTo, () => runClaude({ prompt: 'hi', model: 'claude-sonnet-5', asAgent: true, ...opts }), { owner });
+  return single.store.db.prepare('SELECT bill_to, isolated FROM tokens ORDER BY created_at DESC, rowid DESC LIMIT 1').get();
+}
+
+test('a local agent counts as isolated only when the run owner pays and has an agent user of their own', POSIX, async () => {
+  useBroker(single);
+  claudeTesting.set({ superviseSpawn: (o) => { o.cleanup(); return Promise.resolve({ text: '' }); } });
+  const isolated = async (billTo, owner) => (await mintedFor(billTo, owner, { bin: stub })).isolated;
+  try {
+    await withEnv({ WORCA_HOME: join(dir, 'home'), WORCA_AGENT_USER: 'agent', WORCA_AGENT_HOME: '/h', WORCA_AGENT_POOL: 'agent1', WORCA_AGENT_HOMES: '/homes' }, async () => {
+      assert.equal(await isolated('a@x', 'a@x'), 1);
+      assert.equal(await isolated('b@x', 'a@x'), 0, 'a teammate pays');
+      assert.equal(await isolated('c@x', 'c@x'), 0, 'no agent user is left: c shares one with a');
+    });
+  } finally { claudeTesting.reset(); }
+});
+
 test('remote subscription isolation follows the run owner', POSIX, async (t) => {
   useBroker(single);
   const { env, f } = await remoteEnv(t);
-  const isolatedOf = async (billTo, owner) => {
-    await withBillTo(billTo, () => runClaude({ cwd: f.repo, prompt: 'hi', model: 'claude-sonnet-5', execEnv: env, asAgent: true }), { owner });
-    return single.store.db.prepare('SELECT bill_to, isolated FROM tokens ORDER BY created_at DESC, rowid DESC LIMIT 1').get();
-  };
+  const isolatedOf = (billTo, owner) => mintedFor(billTo, owner, { cwd: f.repo, execEnv: env });
   assert.deepEqual({ ...await isolatedOf('a@x', 'a@x') }, { bill_to: 'a@x', isolated: 1 }, 'the owner pays: the sandbox is theirs alone');
   assert.deepEqual({ ...await isolatedOf('b@x', 'a@x') }, { bill_to: 'b@x', isolated: 0 }, 'a teammate resumes: not isolated');
 });

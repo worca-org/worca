@@ -103,3 +103,9 @@ test('a defaults patch naming the stored model and no engine keeps the engine; n
   await cfg({ model: 'gpt-5.5', engine: 'codex' });
   assert.deepEqual(await cfg({ model: 'gpt-5.6-sol' }), { model: 'gpt-5.6-sol' });
 });
+
+test('saving a model pick leaves the Await-all switch of the card as it was', async () => {
+  await writeGraphWorkflow(graph('wf_await', 'A', [{ id: 'n_a', key: 'planner', config: { model: 'claude-opus-4-8', awaitAll: true } }]));
+  const saved = await setWorkflowNodeDefaults('wf_await', { n_a: { model: 'claude-haiku-4-5' } });
+  assert.deepEqual(saved.nodes.find((n) => n.id === 'n_a').config, { model: 'claude-haiku-4-5', awaitAll: true });
+});

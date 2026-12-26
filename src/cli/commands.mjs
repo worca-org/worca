@@ -132,9 +132,8 @@ Options:
   -v, -V, --version        Print the version (worca <semver>) and exit
 `;
 
-// Why: Without `flush`, process.exit cuts an output over 64 KiB that goes to a pipe.
 const row = (name, load, traits = {}) => [name, Object.freeze({
-  load, primesVault: CLI_PRIME_COMMANDS.includes(name), egress: true, git: true, flush: false, standalone: false, ...traits,
+  load, primesVault: CLI_PRIME_COMMANDS.includes(name), egress: true, git: true, flushBeforeExit: false, standalone: false, ...traits,
 })];
 
 export const COMMANDS = new Map([
@@ -157,7 +156,7 @@ export const COMMANDS = new Map([
   row('ui', null, { egress: false, git: false }),
   row('workflow', () => import('./workflow.mjs').then((m) => m.cmdWorkflow)),
   row('metrics', () => import('./metrics.mjs').then((m) => m.cmdMetrics)),
-  row('script', () => import('./script.mjs').then((m) => m.cmdScript), { flush: true }),
+  row('script', () => import('./script.mjs').then((m) => m.cmdScript), { flushBeforeExit: true }),
   row('policy', () => import('./policy.mjs').then((m) => m.cmdPolicy)),
   row('schedule', () => import('./schedule.mjs').then((m) => m.cmdSchedule)),
   row('models', () => import('./models.mjs').then((m) => m.cmdModels)),
@@ -169,7 +168,7 @@ export const COMMANDS = new Map([
   row('secrets', () => import('./secrets.mjs').then((m) => m.cmdSecrets)),
   row('memory', () => import('./memory.mjs').then((m) => m.cmdMemory)),
   row('setup', () => import('./setup.mjs').then((m) => m.cmdSetup), { egress: false }),
-  row('sessions', () => import('./sessions.mjs').then((m) => m.cmdSessions), { flush: true }),
+  row('sessions', () => import('./sessions.mjs').then((m) => m.cmdSessions), { flushBeforeExit: true }),
   row('readiness', null),
   row('e2b', () => import('./e2b.mjs').then((m) => m.cmdE2b)),
   row('exec-env', () => import('./exec-env.mjs').then((m) => m.cmdExecEnv)),

@@ -111,6 +111,13 @@ test('no-change refusals: cancel, unreadable, server-running, unresolved and a h
       writeFileSync(f, JSON.stringify(raw), { mode: 0o600 });
       return {};
     },
+    'a reference pasted into another setting': async (c) => {
+      const f = secretFiles(c.home, c.worca).settings;
+      const raw = JSON.parse(readFileSync(f, 'utf8'));
+      raw.providers.anthropic.apiKey = raw.providers.openai.apiKey;
+      writeFileSync(f, JSON.stringify(raw), { mode: 0o600 });
+      return {};
+    },
     'lock-busy': async (c) => {
       writeFileSync(join(c.worca, MIGRATE_LOCK_FILE), JSON.stringify({ pid: process.ppid, token: 'foreign', at: new Date().toISOString() }));
       return { lockWaitMs: 100 };
@@ -125,7 +132,7 @@ test('no-change refusals: cancel, unreadable, server-running, unresolved and a h
   }
   const want = { 'settings not readable': ['refused', 'file-unreadable'], 'mcp not readable': ['refused', 'file-unreadable'],
     'plugin not readable': ['refused', 'file-unreadable'], 'proxy not readable': ['refused', 'file-unreadable'], cancelled: ['cancelled', undefined], unreadable: ['refused', 'tampered'], 'server-running': ['refused', 'server-running'],
-    unresolved: ['refused', 'unresolved'], 'lock-busy': ['refused', 'lock-busy'] };
+    unresolved: ['refused', 'unresolved'], 'a reference pasted into another setting': ['refused', 'unresolved'], 'lock-busy': ['refused', 'lock-busy'] };
   for (const [name, arrange] of Object.entries(cases)) {
     const c = await fresh();
     const opts = await arrange(c);
@@ -136,9 +143,34 @@ test('no-change refusals: cancel, unreadable, server-running, unresolved and a h
     assert.deepEqual(diffTrees(before, c.snap()), [], `${name}: no byte changed`);
     assert.deepEqual(peekKey(c.state, c.item), key, `${name}: the item is kept`);
     assert.equal(ops(c, 'deleteKey'), 0, name);
-    if (name === 'unresolved') assert.deepEqual(r.unresolved, ['Provider key: anthropic']);
+    if (r.reason === 'unresolved') assert.deepEqual(r.unresolved, ['Provider key: anthropic']);
     if (r.reason === 'file-unreadable') assert.ok(r.message, `${name}: the message names the file`);
   }
+});
+
+test('an app that starts while the export asks for the go-ahead stops it, and nothing is changed', async () => {
+  for (const seeded of [true, false]) {
+    const c = await fresh({ migrate: seeded, seed: seeded });
+    let before;
+    const confirm = async () => {
+      writeFileSync(join(c.worca, 'ui.json'), JSON.stringify({ pid: process.pid, port: 4999, host: '127.0.0.1' }));
+      before = c.snap();
+      return true;
+    };
+    const r = await exportSecrets({ confirm });
+    assert.deepEqual([r.outcome, r.reason], ['refused', 'server-running']);
+    assert.deepEqual(diffTrees(before, c.snap()), []);
+    assert.equal(ops(c, 'deleteKey'), 0);
+  }
+});
+
+test('a login file that others can read is not written, so the export keeps the vault that holds its secret', { skip: !POSIX }, async () => {
+  const c = await fresh();
+  chmodSync(secretFiles(c.home, c.worca).proxy, 0o644);
+  const r = await exportSecrets({ confirm: yes });
+  assert.deepEqual([r.outcome, r.reason], ['refused', 'changed']);
+  const got = await readSecrets({ ...c, vault: c.vault });
+  for (const s of secretSlots()) assert.equal(got[s.id].value, s.value, s.id);
 });
 
 test('a file the export has no permission to read is named, and nothing is changed', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {

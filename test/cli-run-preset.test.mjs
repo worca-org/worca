@@ -2,9 +2,13 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { resolve } from 'node:path';
-import { cmdRun } from '../src/cli/run-preset.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
+import { cmdRun, findUi } from '../src/cli/run-preset.mjs';
 import { presetRunBody } from '../src/shared/run-presets.mjs';
 import { projectKey } from '../src/core/store.mjs';
+import { UI_HEALTH_NAME, removeUiInstance, writeUiInstance } from '../src/core/ui-instance.mjs';
+
+useTempHome(after);
 
 const DIR = resolve('/tmp/worca-cli-run-preset-proj');
 const KEY = projectKey(DIR);
@@ -19,11 +23,14 @@ async function fakeServer({ presets = [QUICK, DOCS, ELSEWHERE], run = { status: 
   live = [{ id: '44599ed6', runId: 'run_1', status: 'running', live: true }] } = {}) {
   const posts = [];
   const runLists = [];
+  const connections = new Set();
   const srv = http.createServer((req, res) => {
+    connections.add(req.headers.connection);
     let raw = '';
     req.on('data', (c) => { raw += c; });
     req.on('end', () => {
       const send = (status, obj) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
+      if (req.url === '/api/health') return send(200, { name: UI_HEALTH_NAME });
       if (req.method === 'GET' && req.url === '/api/presets') return send(200, { presets });
       if (req.method === 'POST' && req.url === '/api/run') { posts.push(JSON.parse(raw)); return send(run.status, run.body); }
       if (req.method === 'GET' && req.url.startsWith('/api/runs?')) { runLists.push(new URL(req.url, 'http://x').searchParams); return send(200, { pipelines: [], live }); }
@@ -32,7 +39,7 @@ async function fakeServer({ presets = [QUICK, DOCS, ELSEWHERE], run = { status: 
   });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   servers.push(srv);
-  return { base: `http://127.0.0.1:${srv.address().port}`, posts, runLists };
+  return { base: `http://127.0.0.1:${srv.address().port}`, port: srv.address().port, posts, runLists, connections };
 }
 function io(base) {
   const lines = { out: [], err: [] };
@@ -49,6 +56,19 @@ test("worca run --preset 'Quick fix' --prompt x posts the same body as New run a
   assert.deepEqual(srv.posts[0], presetRunBody(QUICK, { projectDir: DIR, prompt: 'x' }));
   assert.match(lines.out.join('\n'), /Started run 44599ed6 from preset "Quick fix"; follow it with: worca logs 44599ed6/);
   assert.equal(srv.runLists[0].get('projectDir'), DIR);
+});
+
+test('worca run --preset leaves no connection open behind any of its requests', async () => {
+  const srv = await fakeServer();
+  assert.equal(await cmdRun(['--preset', 'Quick fix', '--prompt', 'x'], io(srv.base).opts), 0);
+  assert.equal(srv.posts.length + srv.runLists.length, 2);
+  assert.deepEqual([...srv.connections], ['close']);
+});
+
+test('a server that listens on every address is called at 127.0.0.1', async () => {
+  const srv = await fakeServer();
+  await writeUiInstance({ pid: process.pid, host: '0.0.0.0', port: srv.port });
+  try { assert.equal(await findUi(), srv.base); } finally { removeUiInstance(); }
 });
 
 test('a run whose pipeline id does not show in time points at worca runs list, never at the runs-map id', async () => {

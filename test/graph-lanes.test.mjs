@@ -103,6 +103,17 @@ test('loop pills sit on their lane run, clear of every card', () => {
   }
 });
 
+test('eleven wires that cross in one gap are routed at once', () => {
+  const rows = Array.from({ length: 11 }, (_, i) => i);
+  const across = (i) => ((i + 5) % rows.length) * 150;
+  const cards = rows.flatMap((i) => [{ id: `a${i}`, x: 0, y: i * 150, w: 232, h: 100 }, { id: `b${i}`, x: 400, y: across(i), w: 232, h: 100 }]);
+  const wires = rows.map((i) => ({ id: `w${i}`, from: `a${i}`, to: `b${i}`, a: { x: 232, y: i * 150 + 40 }, b: { x: 400, y: across(i) + 40 } }));
+  const before = process.cpuUsage();
+  assert.equal(routeLanes(cards, wires).size, rows.length);
+  const { user, system } = process.cpuUsage(before);
+  assert.ok(user + system < 1_000_000, `${Math.round((user + system) / 1000)} ms of CPU time`);
+});
+
 test('routeLanes degrades: no cards, dangling ends, a self loop and stacked duplicates never throw', () => {
   assert.equal(routeLanes([], []).size, 0);
   const cards = [{ id: 'a', x: 0, y: 0, w: 232, h: 100 }, { id: 'b', x: 0, y: 0, w: 232, h: 100 }];

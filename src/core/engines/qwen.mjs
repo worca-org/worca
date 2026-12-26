@@ -50,8 +50,6 @@ export const QWEN_ASK_SETTINGS = Object.freeze({
   disableAllHooks: true,
 });
 // Why: Qwen fills an unset or empty name from ~/.qwen/.env: one left out here could give a chat file tools.
-// Why: Qwen Code fills each unset name from ~/.qwen/.env, and one of these starts an
-// agent with file tools: keep every switch set, also one that is off.
 export const QWEN_ASK_ENV = Object.freeze({
   QWEN_CODE_SAFE_MODE: '0', QWEN_CODE_MEMORY_TEAM: '0', QWEN_CODE_MEMORY_TEAM_SYNC: '0', QWEN_CODE_MEMORY_STRUCTURED_RECALL: '0',
   QWEN_CODE_ENABLE_AGENT_TEAM: '0', QWEN_CODE_ENABLE_AGENT_COLLABORATION: '0', QWEN_CODE_ENABLE_WORKFLOWS: '0',
@@ -323,7 +321,6 @@ export async function runQwenProcess({
       const includeDirs = ask ? [] : [...new Set([...(addDirs || []), ...(writableDirs || [])].filter((d) => typeof d === 'string' && d))];
       const inHome = ask ? [] : writableRootsInWorcaHome({ cwd, roots: includeDirs });
       if (inHome.length) throw new Error(`${bin}: refusing to start Qwen Code; it would be able to write ${inHome.join(', ')}, inside Worca's home (${worcaHome()}), where Worca keeps its database, settings and plugins; Qwen Code cannot hold the rules that protect them`);
-      // Why: Qwen's file tools read only these folders, and the prompt also names files elsewhere in the store.
       for (const p of storeProjectDirs(includeDirs)) if (!includeDirs.includes(p)) includeDirs.push(p);
 
       const runEnv = cleanRunEnv(runSpawnEnv) ?? undefined;
@@ -342,7 +339,6 @@ export async function runQwenProcess({
         const file = join(staged, 'system-settings.json');
         let doc = qwenSystemSettings({ base: machineSystemSettings(bin), mcpServers, deny });
         if (tier) doc = mergeSettings(doc, { model: { reasoningEffort: tier } });
-        // Why: Merged last, or this machine's own settings could turn hooks and memory agents back on in a chat.
         if (ask) doc = mergeSettings(doc, QWEN_ASK_SETTINGS, probe ? { security: { auth: { selectedType: 'openai' } } } : {});
         writeFileSync(file, `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o644 });
         overlay.QWEN_CODE_SYSTEM_SETTINGS_PATH = file;

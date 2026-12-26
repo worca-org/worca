@@ -25,7 +25,7 @@ before(async () => {
       if (req.url === '/login/device/code') return json(200, { device_code: 'dev-1', user_code: 'ABCD-1234', verification_uri: 'https://github.com/login/device', interval: 1, expires_in: 900 });
       if (req.url === '/login/oauth/access_token') { polls++; return json(200, approved ? { access_token: approvedToken } : { error: 'authorization_pending' }); }
       if (req.url === '/copilot_internal/v2/token') {
-        if (req.headers.authorization === `token ${REFUSED}`) return json(403, { message: 'Forbidden', error_details: { message: 'Copilot is not enabled for your account', url: 'https://github.com/settings/copilot' } });
+        if (req.headers.authorization === `token ${REFUSED}`) return json(403, { message: 'Forbidden', error_details: { message: `Copilot is not enabled for your account ${REFUSED}`, url: 'https://github.com/settings/copilot' } });
         return req.headers.authorization === `token ${GH}` ? json(200, { token: 'cp-1', expires_at: Math.floor(Date.now() / 1000) + 1800 }) : json(401, { message: 'Bad credentials' });
       }
       json(404, {});
@@ -178,7 +178,7 @@ test('exchange refusal log: status, URL and GitHub\'s message; never the GitHub 
   assert.match(bare[0], /answered 401: no reason/);
 });
 
-test('device sign-in refused by Copilot: the key page shows GitHub\'s reason, never "sign in again", and nothing is sealed', async () => {
+test('device sign-in refused by Copilot: the key page shows GitHub\'s reason without the token in it, never "sign in again", and nothing is sealed', async () => {
   const email = 'bob@acme.dev';
   const { post } = await session(email);
   approved = true; approvedToken = REFUSED;
@@ -189,7 +189,7 @@ test('device sign-in refused by Copilot: the key page shows GitHub\'s reason, ne
     const { error } = await res.json();
     assert.match(error, /GitHub Copilot was not accepted|Copilot.*was not accepted/i);
     assert.match(error, /the sign-in on github\.com worked/);
-    assert.match(error, /GitHub says: "Copilot is not enabled for your account" \(https:\/\/github\.com\/settings\/copilot\)/);
+    assert.match(error, /GitHub says: "Copilot is not enabled for your account \[removed by worca broker\]" \(https:\/\/github\.com\/settings\/copilot\)/);
     assert.doesNotMatch(error, /stored token|sign in again|sign in to Copilot again/i);
   } finally { approvedToken = GH; }
   assert.equal(store.getCredential(email, 'copilot') ?? null, null);

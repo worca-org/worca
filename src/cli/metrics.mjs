@@ -32,7 +32,6 @@ export async function cmdMetrics(argv, { out, c, fail }) {
       case 'push': {
         const a = pluginArgs(rest, ['--project'], []);
         if (a._.length) fail(`unexpected argument "${a._[0]}"; see: worca metrics help`);
-        // Why: With no server running, nothing else notices that a teammate turned team metrics on.
         await sync.discoverAll().catch(() => {});
         const results = a.project ? [await sync.flushProject(resolve(a.project))] : await sync.flushAll();
         if (!results.length) { out('worca metrics push: nothing pending'); return 0; }

@@ -1,5 +1,6 @@
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -146,17 +147,19 @@ test('a named project without a spec, an unknown one, and no spec anywhere are r
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('a proxy URL with a login never reaches the build', async () => {
+test('a proxy URL with a login never reaches the build, also when a hash or a slash in the password hides it from a URL parser', async () => {
   resetSpecs();
-  const dir = await containerDir('HTTPS_PROXY=http://jdoe:s3cret@proxy.acme.example:3128\nHTTP_PROXY=jdoe:s3cret@proxy.acme.example:3128\nNO_PROXY=.acme.example\n');
-  try {
-    const rt = fakeRuntime();
-    const r = await run([], { dir, rt });
-    assert.equal(r.code, 0, r.fails.join('\n'));
-    const build = rt.calls.find((k) => k.args[0] === 'build');
-    assert.ok(!build.args.some((a) => a.includes('s3cret') || a.includes('jdoe')), 'the login is in no build argument');
-    assert.ok(build.args.includes('NO_PROXY=.acme.example'), 'NO_PROXY still reaches the build');
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  for (const password of ['s3cret', '1#s3cret', '12/s3cret']) {
+    const dir = await containerDir(`HTTPS_PROXY=http://jdoe:${password}@proxy.acme.example:3128\nHTTP_PROXY=jdoe:${password}@proxy.acme.example:3128\nNO_PROXY=.acme.example\n`);
+    try {
+      const rt = fakeRuntime();
+      const r = await run([], { dir, rt });
+      assert.equal(r.code, 0, r.fails.join('\n'));
+      const build = rt.calls.find((k) => k.args[0] === 'build');
+      assert.ok(!build.args.some((a) => a.includes('s3cret') || a.includes('jdoe')), `the login with ${password} is in no build argument`);
+      assert.ok(build.args.includes('NO_PROXY=.acme.example'), 'NO_PROXY still reaches the build');
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
 });
 
 test('a build: base id, build, labels, offline probe; then the record and WORCA_IMAGE; --status says current', async () => {
@@ -347,6 +350,19 @@ const boxWith = (answer) => {
 };
 const hardenedDir = async () => { const d = await containerDir(); writeFileSync(join(d, '.worca-container.json'), JSON.stringify({ hardened: true })); return d; };
 const GO = normalizeEnvSpec({ tools: [{ name: 'go', version: '1.23.4' }], apt: ['jq'] });
+
+test('the box is asked for its specs with its own home, which docker exec alone does not set', { skip: process.platform === 'win32' && 'needs sh' }, async () => {
+  const dir = await hardenedDir();
+  try {
+    const rt = boxWith([{ key: 'acme-box-0a1b2c3d', name: 'acme-box', spec: GO }]);
+    assert.equal((await run(['--dry-run'], { dir, rt })).code, 0);
+    const script = rt.calls.find((k) => k.args[0] === 'exec').args.at(-1);
+    writeFileSync(join(dir, 'worca'), '#!/bin/sh\necho "$HOME $WORCA_HOME $*"\n', { mode: 0o755 });
+    const inBox = (env) => spawnSync('/bin/sh', ['-c', script], { env: { PATH: dir, HOME: '/root', ...env }, encoding: 'utf8' }).stdout;
+    assert.equal(inBox({ WORCA_DATA_DIR: '/vol' }), '/vol/home /vol/worca exec-env specs --json\n');
+    assert.equal(inBox({}), '/data/home /data/worca exec-env specs --json\n');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 
 test('box specs are re-validated on this side: the key, normalizeEnvSpec, the claimed hash, plain tool names only', () => {
   const ok = checkBoxProject({ key: 'acme-box-0a1b2c3d', name: 'acme-box', spec: GO });

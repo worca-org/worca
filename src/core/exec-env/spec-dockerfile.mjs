@@ -7,7 +7,6 @@ export const MISE_SHA256 = Object.freeze({
 });
 export const MISE_ROOT = '/opt/mise';
 
-// Why: A copy on purpose: a looser rule for the stored spec must not reach a RUN line that runs as root.
 const TOOL_NAME = /^[A-Za-z0-9][A-Za-z0-9._/:@+-]{0,127}$/;
 const TOOL_VERSION = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 const APT_NAME = /^[a-z0-9][a-z0-9+.-]{1,63}$/;

@@ -109,7 +109,6 @@ export class ModelRelay {
       onStdout: (d) => { if (gen === this._gen) this._onStdout(d); },
       onStderr: (d) => { if (gen === this._gen) this.log('warn', `model relay: ${String(d).trim().slice(0, 300)}`); },
     });
-    // Why: stop() can run while the command starts: without this the relay would outlive it.
     if (this._stopped) {
       try { await handle.kill(); } catch {}
       throw new Error('the model relay was stopped while it started');
@@ -185,7 +184,6 @@ export class ModelRelay {
     else if (f?.t === 'close') this.inflight.get(f.id)?.detach();
   }
 
-  // Why: A restarted relay reuses frame ids: a late reply from before would answer another call.
   async _send(frame, gen) {
     if (!this._alive || !this.handle || gen !== this._gen) return false;
     const text = JSON.stringify(frame) + '\n';

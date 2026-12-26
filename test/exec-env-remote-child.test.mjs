@@ -1,10 +1,11 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { writeFileSync, readFileSync, existsSync, mkdirSync, rmSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { writeFileSync, readFileSync, readdirSync, existsSync, mkdirSync, rmSync } from 'node:fs';
+import { join, dirname, basename } from 'node:path';
 import { createFakeE2b } from '../src/core/exec-env/e2b-fake.mjs';
 import { E2bExecEnv } from '../src/core/exec-env/e2b-env.mjs';
+import { RemoteExecEnv } from '../src/core/exec-env/remote-env.mjs';
 import { superviseSpawn } from '../src/core/engines/spawn.mjs';
 import { runClaude } from '../src/core/claude-runner.mjs';
 import { scratchDirs, fixture, makeEnvOpts, git } from './helpers/e2b-fixture.mjs';
@@ -57,6 +58,29 @@ test('a non-zero exit rejects with the code and stderr', POSIX, async () => {
   const { f, env } = await started();
   await assert.rejects(supervise(env, { args: ['-c', 'echo boom >&2; exit 3'], cwd: f.repo }), /claude exited with code 3: boom/);
   await env.close('test');
+});
+
+test('a command that fails or is stopped still brings home what it wrote, code and files', POSIX, async () => {
+  const { f, env } = await started();
+  for (const end of ['exit 3', 'sleep 5']) {
+    const out = join(f.pipelineDir, `${end}.md`); const code = `${end}.txt`;
+    const ac = new AbortController();
+    const p = supervise(env, { args: ['-c', `echo code > '${code}'; echo written > '${env.sb(out)}'; ${end}`], cwd: f.repo, signal: ac.signal });
+    if (end !== 'exit 3') { await until(() => existsSync(env.sb(out)), p); ac.abort(); }
+    await assert.rejects(p);
+    assert.deepEqual([out, join(f.repo, code)].map((file) => existsSync(file)), [true, true], end);
+  }
+  await env.close('test');
+});
+
+test('an agent may work in the sandbox for a day: its command never gets the short deadline of the provider', async () => {
+  let deadline;
+  const env = new RemoteExecEnv({ backend: {}, scratchDir: '', client: { run: async (box, cmd, opts) => { deadline = opts.timeoutMs; return { pid: 1, wait: async () => ({ exitCode: 0 }) }; } } });
+  env.beforeSpawn = env.afterSpawn = async () => {};
+  const child = env.spawn('claude', [], { cwd: '/repo' });
+  child.stdout.resume(); child.stderr.resume();
+  await once(child, 'close');
+  assert.ok(deadline >= 24 * 3600_000, `${deadline} ms`);
 });
 
 test('an abort kills the handle and rejects with AbortError', POSIX, async () => {
@@ -138,12 +162,14 @@ function withEnv(vars, fn) {
   return fn().finally(() => { for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
 }
 
-test('runClaude runs claude in the sandbox: no host guard, allowlisted env, never the server credential', POSIX, () =>
+test('runClaude runs claude in the sandbox: no host guard, allowlisted env, never the server credential, hidden in every event should claude print it', POSIX, () =>
   withEnv({ WORCA_MOCK: undefined, ORCH_MOCK: undefined, WORCA_HOST_GUARD: '1', GH_TOKEN: 'ghp_host', WORCA_HOST_PID: String(process.pid),
     WORCA_HEARTBEAT_TOKEN: 'hb', OTEL_EXPORTER_OTLP_HEADERS: 'Authorization=Bearer x', E2B_API_KEY: 'e2b_k', WORCA_E2B_TEMPLATE: 't' }, async () => {
     let seen;
-    const { f, env } = await started({ env: { CLAUDE_CODE_OAUTH_TOKEN: 'oat' } }, { onCommand: (cmd, o) => {
-      if (cmd.startsWith("'claude'")) { seen = { cmd, envs: o.envs }; return { lines: STREAM, exitCode: 0 }; }
+    const credential = 'server-oauth-0123456789';
+    const said = JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: `it is ${credential}` }] } });
+    const { f, env } = await started({ env: { CLAUDE_CODE_OAUTH_TOKEN: credential } }, { onCommand: (cmd, o) => {
+      if (cmd.startsWith("'claude'")) { seen = { cmd, envs: o.envs }; return { lines: [STREAM[0], said, STREAM[2]], exitCode: 0 }; }
       return null;
     } });
     const events = [];
@@ -151,6 +177,8 @@ test('runClaude runs claude in the sandbox: no host guard, allowlisted env, neve
       onEvent: (e) => events.push(e), resumeSessionId: 'abc-session' });
     assert.equal(r.text, 'done');
     assert.ok(events.some((e) => e.type === 'session' && e.sessionId === '11111111-2222-3333-4444-555555555555'));
+    assert.equal(events.find((e) => e.type === 'text').text, 'it is [redacted]');
+    assert.equal(JSON.stringify(events).includes(credential), false);
     assert.match(seen.cmd, /'--resume' 'abc-session'/);
     assert.doesNotMatch(seen.cmd, /host-guard\.mjs/, 'no host guard hook in --settings');
     assert.equal(seen.envs.WORCA_HOST_PID, undefined);
@@ -228,18 +256,21 @@ function hostCodexHome(thread, input) {
   return home;
 }
 
-test('codex runs in the sandbox: the template CLI, the relay provider with a dummy key, no host guard, no host MCP', POSIX, () =>
+test('codex runs in the sandbox: the template CLI, the relay provider with a dummy key, no host guard, no host MCP, no other run\'s role file', POSIX, () =>
   withEnv({ ...HOSTILE, OPENAI_API_KEY: 'sk-host-inherited', CODEX_API_KEY: undefined, CODEX_HOME: hostCodexHome('t-remote', 900) }, async () => {
     let seen;
     let reply = { lines: CODEX_STREAM, exitCode: 0 };
     const { f, env } = await started({ env: { CODEX_API_KEY: 'sk-codex-server' } }, { onCommand: (cmd, o) => {
       if (!cmd.startsWith("'codex'")) return null;
       const role = cmd.match(/\.config_file="([^"]+)"/)?.[1];
-      seen = { cmd, envs: o.envs, role, roleInSandbox: !!role && existsSync(o.sandbox.pathPrefix + role) };
+      seen = { cmd, envs: o.envs, role, roleFiles: role ? readdirSync(dirname(o.sandbox.pathPrefix + role)) : [] };
       return reply;
     } });
     const mcpConfigPath = join(f.runRoot, 'mcp.json');
     writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers: { local: { command: 'node', args: ['/Users/x/s.mjs'] }, web: { type: 'http', url: 'https://mcp.example.com/x' } } }));
+    const sharedRoles = join(worcaHome(), 'tmp', 'codex-roles');
+    mkdirSync(sharedRoles, { recursive: true });
+    writeFileSync(join(sharedRoles, 'another-run.toml'), 'x');
     const events = [];
     const r = await runClaude({ engine: 'codex', cwd: f.repo, prompt: 'hello', systemPrompt: 'sys', execEnv: env, mcpConfigPath, bin: '/opt/host/codex',
       permissionRules: { deny: ['Bash(rm:*)'] }, onEvent: (e) => events.push(e),
@@ -259,7 +290,7 @@ test('codex runs in the sandbox: the template CLI, the relay provider with a dum
     assert.ok(events.some((e) => e.type === 'stderr' && /\/opt\/host\/codex \(this machine's binary\) is ignored/.test(e.text)));
     assert.match(readFileSync(join(seen.envs.CODEX_HOME, 'rules', 'worca.rules'), 'utf8'), /prefix_rule\(pattern=\["rm"\]/);
     assert.equal(existsSync(join(worcaHome(), 'engines', 'codex', 'homes')), false, 'no host guarded CODEX_HOME for a remote spawn');
-    assert.ok(seen.role && seen.roleInSandbox, `the role file was uploaded: ${seen.role}`);
+    assert.deepEqual(seen.roleFiles, [basename(seen.role)], 'its own role file was uploaded, and no other run\'s');
     await env.beforeSpawn();
     assert.equal(existsSync(env.sb(dirname(seen.role))), false, 'the role dir is removed from the sandbox');
     const sessionId = events.find((e) => e.type === 'session')?.sessionId;
@@ -272,6 +303,27 @@ test('codex runs in the sandbox: the template CLI, the relay provider with a dum
     await assert.rejects(runClaude({ engine: 'codex', cwd: f.repo, prompt: 'once more', execEnv: env, bin: '/opt/host/codex', resumeSessionId: sessionId,
       onEvent: (e) => early.push(e) }), /codex died/);
     assert.equal(early.some((e) => e.type === 'result' && e.usage), false, 'no spend booked from the host rollout');
+    await env.close('test');
+  }));
+
+test('steps with their own prompt and helper leave the same files in the engine home that they share in the sandbox', POSIX, () =>
+  withEnv({ ...HOSTILE, CODEX_API_KEY: undefined, CURSOR_API_KEY: undefined }, async () => {
+    const homes = [];
+    const { f, env } = await started({ env: { CODEX_API_KEY: 'sk-codex-server', CURSOR_API_KEY: 'crsr-server' } }, { onCommand: (cmd, { envs }) => {
+      const codex = cmd.startsWith("'codex'"); const home = codex ? envs.CODEX_HOME : envs.CURSOR_CONFIG_DIR;
+      if (!codex && !cmd.startsWith("'cursor-agent'")) return null;
+      const files = readdirSync(home, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name));
+      homes.push(files.map((file) => [file, readFileSync(file, 'utf8')]));
+      return { lines: codex ? CODEX_STREAM : cursorReplyLines('done').map((l) => JSON.stringify(l)), exitCode: 0 };
+    } });
+    for (const engine of ['codex', 'cursor']) {
+      for (const who of ['planner', 'reviewer']) {
+        await runClaude({ engine, cwd: f.repo, prompt: who, systemPrompt: `You are the ${who}.`, execEnv: env, permissionRules: { deny: ['Bash(rm:*)'] },
+          allowedTools: ['Read', 'Agent'], agents: { 'worca-investigator': { prompt: `Help the ${who}.` } } });
+      }
+    }
+    assert.deepEqual(homes.map((files) => files.length), [1, 1, 1, 1]);
+    assert.deepEqual([homes[1], homes[3]], [homes[0], homes[2]]);
     await env.close('test');
   }));
 

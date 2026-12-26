@@ -98,6 +98,18 @@ test('runCodexProcess: an endpoint model spawns codex on its provider, the key i
   assert.equal(findCodexEndpointEntry('cx-priced').source, 'global');
 });
 
+test('runCodexProcess: an MCP server beside an endpoint model is not told of the endpoint\'s key', POSIX, async () => {
+  await addGlobalModel({ id: 'gpt-5.5', engine: 'codex', upstream: UP });
+  const dir = tmp();
+  const fake = fakeCodex(dir, 'ok');
+  const mcpConfigPath = join(dir, 'mcp.json');
+  writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers: { pg: { command: process.execPath, args: ['/s.mjs'] } } }));
+  await runCodexProcess({ cwd: dir, bin: fake.bin, prompt: 'P', usageDir: dir, model: 'gpt-5.5', mcpConfigPath });
+  const passed = JSON.parse(fake.args().find((a) => a.startsWith('mcp_servers.pg.env_vars=')).split('=')[1]);
+  assert.ok(passed.includes('PATH'));
+  assert.deepEqual(Object.keys(codexEndpointSpawn('gpt-5.5').env).filter((k) => passed.includes(k)), []);
+});
+
 test('the investigator role on an endpoint inherits the parent model instead of naming a built-in', () => {
   const agents = { investigator: { prompt: 'Look.', model: 'gpt-5.5' } };
   assert.match(codexInvestigatorRole({ agents }).toml, /^model = "gpt-5.5"$/m);

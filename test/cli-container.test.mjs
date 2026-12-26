@@ -314,6 +314,15 @@ test('maskAliases: a mask that another spelling opens on this filesystem is name
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
+test('maskAliases: a mask that the other Unicode form of its name opens is named, also when the name has no letter case', { skip: POSIX_ONLY }, (t) => {
+  const d = realpathSync.native(tmp());
+  const [composed, decomposed] = ['\u304c'.normalize('NFC'), '\u304e'.normalize('NFD')];
+  for (const f of [composed, decomposed]) writeFileSync(join(d, f), 'k\n');
+  if (!existsSync(join(d, composed.normalize('NFD')))) { t.skip('this disk keeps the Unicode forms of a name apart'); return; }
+  assert.deepEqual(maskAliases(d, [composed, decomposed]),
+    [{ rel: composed, alias: composed.normalize('NFD') }, { rel: decomposed, alias: decomposed.normalize('NFC') }]);
+});
+
 test('up --project refuses masks the box could read past under another spelling, and starts nothing (audit 2.2)', { skip: POSIX_ONLY }, async () => {
   const dir = tmp();
   const repo = secretProject();

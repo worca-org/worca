@@ -19,7 +19,6 @@ export function classifyUrl(text) {
   return { kind: 'local', port, path, url: `http://localhost:${port}${path}` };
 }
 
-// Why: Show the assistant this, never the raw tab.url: its query and fragment often carry a sign-in or session token.
 export function tabAddress(url) {
   if (typeof url !== 'string' || !url) return url ?? null;
   try {

@@ -68,7 +68,6 @@ export function startEnvironmentBuild({ projectKey, backend: backendName, mock =
       line(`build failed: ${job.error}; the previous ${backend.environmentNoun} stays in use`);
     } finally {
       job.endedAt = new Date().toISOString();
-      // Why: Nobody awaits this promise: a listener that throws would reject it and end the Worca server.
       try { onState(job); } catch {}
       setTimeout(() => JOBS.delete(job.id), KEEP_MS).unref?.();
     }

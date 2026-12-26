@@ -116,7 +116,6 @@ export function guardedCodexHome(rulesText, { base = codexHomesBase(), userHome 
       const tmp = join(dir, 'rules', `.worca.rules.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
       try { writeFileSync(tmp, rulesText); renameSync(tmp, file); } finally { rmSync(tmp, { force: true }); }
     }
-    // Why: Linked last: with a sign-in and no rules file, codex would run without its command rules.
     keepAuthLinked(dir, userHome);
   } catch {}
   return dir;
@@ -131,7 +130,6 @@ function keepAuthLinked(dir, userHome) {
   if (!existsSync(want)) { if (link !== undefined) rmSync(auth, { force: true }); return; }
   if (link === want) return;
   const tmp = join(dir, `.auth.json.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
-  // Why: Swap the link by rename: removed and made again, it is missing for a codex that starts in between.
   try { symlinkSync(want, tmp); renameSync(tmp, auth); } finally { rmSync(tmp, { force: true }); }
 }
 
@@ -304,7 +302,6 @@ export function latestCodexRolloutLimits(homes = knownCodexHomes()) {
 export function codexLimitsPoll({ homes } = {}) {
   let lastSig = null;
   return async () => {
-    // Why: Without this a test server run by plain `node --test` reads the person's own Codex sessions.
     if (!homes && process.env.NODE_TEST_CONTEXT) return null;
     try {
       const files = recentCodexRollouts(homes ?? knownCodexHomes());
@@ -718,7 +715,6 @@ export async function runCodexProcess({
       const role = Array.isArray(allowedTools) && allowedTools.some((t) => t === 'Agent' || t === 'Task') && !askLockdown
         ? codexInvestigatorRole({ agents, subagentSystemPrompt: appendSubagentSystemPrompt, inheritModel: !!endpoint, parentModel: model }) : null;
       const { env } = composeSpawnEnv({ ...envOpts, ...(Object.keys(ownEnv).length ? { runEnv: ownEnv } : {}), ...(tryGuard ? { tryGuard } : {}) });
-      // Why: Without this the agent's git could find a repository above a run that has no project.
       carryRunScratch(env, runSpawnEnv);
       if (!remote && plan.prefixes.length) env.CODEX_HOME = guardedCodexHome(codexRulesFile(plan.prefixes));
       home = (env.CODEX_HOME && String(env.CODEX_HOME).trim()) || join(homedir(), '.codex');
@@ -728,7 +724,6 @@ export async function runCodexProcess({
       if (plan.webSearchOff) extra.push('-c', 'web_search="disabled"');
       if (role) {
         try {
-          // Why: A folder of its own: the whole folder is uploaded, and the shared one holds other runs' role files.
           if (remote) { roleDir = mkdtempSync(join(tmpdir(), 'worca-codex-role-')); defer(() => rmSync(roleDir, { recursive: true, force: true })); }
           const dir = roleDir ?? join(worcaHome(), 'tmp', 'codex-roles');
           mkdirSync(dir, { recursive: true });
@@ -747,8 +742,6 @@ export async function runCodexProcess({
         defer(closeRoute);
         extra.push(...route.args);
       } else if (endpoint) {
-        // Why: Only now: codexMcpOverrides above passes every name in env to each
-        // MCP server, and this key must not reach them.
         Object.assign(env, endpoint.env); extra.push(...endpoint.args);
       }
       const sentEffort = codexEffortFor(model, effort, { cliDefault: !model });

@@ -91,7 +91,6 @@ export async function projectFileState(run, dir) {
   const prefix = pre.stdout.trim();
   const exclude = resolve(dir, ex.stdout.trim());
 
-  // Why: Not --show-toplevel: it gives the real path, and behind a link an agent's file is never committed.
   const top = resolve(dir, ...prefix.split('/').filter(Boolean).map(() => '..'));
   for (const path of foreign) {
     const r = await run(['-c', 'core.quotePath=false', 'check-ignore', '-v', '--no-index', '--', path]);
@@ -101,7 +100,6 @@ export async function projectFileState(run, dir) {
     const line = excludeLine(prefix, path);
     if (!left.endsWith(`:${line}`)) continue;
     const source = left.slice(0, -(line.length + 1)).replace(/:\d+$/, '').replace(/^"(.*)"$/, '$1');
-    // Why: The project's own .gitignore can hold this very line: a file the user keeps out would be committed.
     if (resolve(top, source) === exclude) state.forced.push(path);
   }
   return state;
@@ -123,7 +121,6 @@ function recordOwned(engine, abs, text) {
   const now = Date.now();
   for (const f of readdirSync(dir)) {
     const p = join(dir, f);
-    // Why: Another process can remove an entry, and a crash can leave half of one: neither may stop a spawn.
     try { if (now - statSync(p).mtimeMs > LEDGER_PRUNE_AGE_MS && !existsSync(JSON.parse(readFileSync(p, 'utf8')).path)) rmSync(p, { force: true }); }
     catch {}
   }
@@ -181,7 +178,6 @@ export function writeProjectFiles(engine, cwd, files, { git: useGit = true } = {
       try { appendGitExclude(cwd, exclude, `${cur && !cur.endsWith('\n') ? '\n' : ''}${have.has(note) ? '' : `${note}\n`}${want.join('\n')}\n`); }
       catch (err) { throw new Error(`worca will not write ${label}'s config where git would stage it: ${err.message}. Add ${want.join(' and ')} to ${exclude} yourself to run this on ${label}`); }
     }
-    // Why: Not checked: another step's git may hold the index, and the next staging takes these out anyway.
     if (promised.length) git(cwd, ['rm', '--cached', '-q', '--ignore-unmatch', '--', ...promised.map((p) => `:(literal)${p}`)]);
   }
   for (const [rel, text] of entries) {
@@ -194,8 +190,6 @@ export function writeProjectFiles(engine, cwd, files, { git: useGit = true } = {
     recordOwned(engine, file, text);
     try {
       inRealFolderSync(trustedAbove(cwd), dirname(resolve(file)), (at) => {
-        // Why: Under a strict umask an agent user could not enter the folder and would run without the deny rules.
-        // Why: An agent that runs as another OS user cannot read its rules here when the server's umask is strict.
         if (made) chmodSync(at('.'), 0o755);
         writeFileAtomicSync(at(basename(file)), text, { mode: 0o644 });
       });

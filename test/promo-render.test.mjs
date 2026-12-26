@@ -137,8 +137,11 @@ test('a narrated film without SFX files mixes the voice and music only (no cues)
   assert.deepEqual(calls.find((c) => c.name === 'mixAudio').args[0].cues, []);
 });
 
-test('the mix voice check fails: blocking, naming the lines, and nothing is exported', async () => {
+test('the mix voice check fails: blocking, naming the lines, nothing is exported, and the video files of the run before are gone', async () => {
   const fx = fixture(NARRATED);
+  mkdirSync(join(fx.p, 'video'));
+  const before = ['promo-1080p60.mp4', 'promo.en.srt', 'youtube.md'].map((f) => join(fx.p, 'video', f));
+  for (const f of before) writeFileSync(f, 'the run before');
   let mixes = 0;
   const { tools, names } = stubTools({
     mixAudio: async ({ promoDir }) => (mixes += 1, {
@@ -154,7 +157,7 @@ test('the mix voice check fails: blocking, naming the lines, and nothing is expo
   assert.match(blocking[0].detail, /v02/);
   assert.doesNotMatch(blocking[0].detail, /v01/);
   assert.ok(!names().includes('exportFilm'));
-  assert.equal(existsSync(join(fx.p, 'video', 'promo-1080p60.mp4')), false);
+  assert.deepEqual(before.filter((f) => existsSync(f)), []);
   assert.match(read(fx.outputs.findings.path), /v02/);
   assert.equal(mixes, 2, 'one automatic retry with harder ducking before blocking');
   assert.match(read(fx.outputs.findings.path), /voice check FAILED on 1 of 2 line/);

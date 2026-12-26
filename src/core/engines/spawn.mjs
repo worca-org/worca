@@ -27,8 +27,6 @@ export function sigkillGraceMs() {
   return Number.isFinite(n) && n >= 0 ? n : DEFAULT_SIGKILL_GRACE_MS;
 }
 
-// Why: No cloud credentials here: every agent of a scrubbed run could
-// read them. A project that needs one allowlists it.
 export const SPAWN_ENV_BASE = [
   'PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'SHELL', 'USER', 'LOGNAME', 'TERM',
   'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy',
@@ -69,7 +67,6 @@ let agentHomeDir = null;
 // Why: mkdtemp: in a shared /tmp another local user could claim a guessable name first and own this home.
 export function agentHome() {
   if (!agentHomeDir) {
-    // Why: An unwritable temp folder must not stop every spawn.
     try { agentHomeDir = mkdtempSync(join(tmpdir(), 'worca-cc-agent-home-')); } catch { agentHomeDir = join(tmpdir(), `worca-cc-agent-home-${process.pid}`); }
     const dir = agentHomeDir;
     process.once('exit', () => { try { rmSync(dir, { recursive: true, force: true }); } catch {} });
@@ -79,7 +76,6 @@ export function agentHome() {
 
 export function composeSpawnEnv({ envScrub, envAllowlist, prefixes, runEnv, overlay, hostPid, tryGuard = null, signInEnv = null, signInOverModel = false } = {}) {
   const scrubbedEnv = buildSpawnEnv(envScrub, envAllowlist, prefixes);
-  // Why: Set it also when the server has none: without it a `worca` command of an agent writes the person's live data.
   let env = { ...(scrubbedEnv ?? process.env), WORCA_HOME: agentHome() };
   if (process.env.WORCA_SETTINGS_FILE) env.WORCA_SETTINGS_FILE = process.env.WORCA_SETTINGS_FILE;
   if (runEnv) env = { ...env, ...runEnv };
@@ -98,11 +94,7 @@ export function composeSpawnEnv({ envScrub, envAllowlist, prefixes, runEnv, over
 }
 
 export function safeEmit(onEvent, e) {
-  try {
-    onEvent(e);
-  } catch {
-    // Why: A listener that throws here would break the stream reader and could take the server down with it.
-  }
+  try { onEvent(e); } catch {}
 }
 
 const STDERR_DETAIL_MAX = 2000;
@@ -111,7 +103,6 @@ const liveGroups = new Set();
 const groupRecord = createGroupTracker({ dir: () => agentGroupsDir(worcaHome()) });
 const trackGroup = (pid, bin) => { liveGroups.add(pid); groupRecord.add(pid, { bin }); };
 const untrackGroup = (pid) => { liveGroups.delete(pid); groupRecord.delete(pid); };
-// Why: A detached agent gets no Ctrl+C from the terminal: without this it runs on after Worca has exited.
 process.on('exit', () => {
   for (const pid of liveGroups) { try { process.kill(-pid, 'SIGKILL'); } catch {} }
   groupRecord.clear();
@@ -204,7 +195,6 @@ export function superviseSpawn(o) {
       else signalTree(child, 'SIGTERM', { group: ownGroup });
       killTimer = setTimeout(() => {
         const stuck = child.exitCode === null && child.signalCode === null;
-        // Why: The leader can be gone while a job that ignored SIGTERM holds its pipes: the stop would never end.
         if (ownGroup) { signalTree(child, 'SIGKILL'); return; }
         // Why: After sudo has exited its pid may belong to someone else: a late group kill would hit a stranger.
         if (!stuck) return;
@@ -270,11 +260,9 @@ export function superviseSpawn(o) {
         const fromStderr = stderrBuf.split('\n').filter((l) => !isBenignStderr(l)).join('\n').trim();
         const streamDetail = stdoutErrorDetail();
         const found = fromStderr || streamDetail || stderrBuf.trim() || 'no stderr';
-        // Why: The stdout detail is still raw: the tail cut could leave a piece of a secret that matches no value.
         const raw = redactText ? redactText(found) : found;
         const detail = raw.length > STDERR_DETAIL_MAX ? `… ${redactTail(raw, STDERR_DETAIL_MAX)}` : raw;
         const err = new Error(`${displayBin} exited with code ${code}: ${detail}`);
-        // Why: Unrelated stderr can fill the message: without the stream's class a rate limit would fail the run.
         err.errorClass = fromStderr
           ? strongestClass(stderrClass, streamDetail ? classify(streamDetail) : null)
           : classify(raw);

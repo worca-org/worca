@@ -1,8 +1,8 @@
-import { CREDENTIAL_MASK_RE, MARK_TAG } from '../../shared/secret-redact.mjs';
+import { CREDENTIAL_MASK_SOURCE, MARK_TAG } from '../../shared/secret-redact.mjs';
 import { TAGGED_MARK_RE, maskTagged, redactAskText } from './redact.mjs';
 import { markTag } from './mark-tags.mjs';
 
-const MARK_RE = new RegExp(`<redacted(?:-jwt)?(?:${MARK_TAG})?>|\\[redacted\\]|${CREDENTIAL_MASK_RE.source}|\\*{3}${MARK_TAG}`, 'g');
+const MARK_RE = new RegExp(`<redacted(?:-jwt)?(?:${MARK_TAG})?>|\\[redacted\\]|${CREDENTIAL_MASK_SOURCE}|\\*{3}${MARK_TAG}`, 'g');
 const TAG_RE = new RegExp(`(${MARK_TAG})[>@]?$`);
 const marksOf = (s) => (typeof s === 'string' ? s.match(MARK_RE) : null) || [];
 const tagIn = (mark) => TAG_RE.exec(mark)?.[1].slice(1) ?? null;

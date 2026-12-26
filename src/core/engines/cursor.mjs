@@ -100,7 +100,6 @@ export function buildCursorArgs({ prompt = '', model, resumeChatId, approveMcps 
   return args;
 }
 
-// Why: Linux refuses to start a program with one argument over 128 KiB, whatever the total limit is.
 export const CURSOR_ARGV_LIMIT = process.platform === 'win32' ? ARGV_INLINE_LIMIT : 100_000;
 
 const str = (v) => (typeof v === 'string' ? v : '');
@@ -303,8 +302,6 @@ export async function runCursorProcess({
       let stagedDir = null;
       let positional = full;
       if (Buffer.byteLength(full, 'utf8') > CURSOR_ARGV_LIMIT) {
-        // Why: A folder per spawn: this spawn's agent user gets all of it, so in a
-        // shared one it could read other people's prompts.
         const base = join(worcaHome(), 'tmp', 'cursor-prompts');
         mkdirSync(base, { recursive: true });
         stagedDir = mkdtempSync(join(base, `prompt-${process.pid}-`));

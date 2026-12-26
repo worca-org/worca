@@ -37,6 +37,22 @@ test('a slot held for a count that finds the provider full is given back', async
   await assert.rejects(p, (e) => e.name === 'AbortError');
   (await freeSlot())();
 });
+test('runs that wait on a full provider each ask it once per poll and do not wake each other', async (t) => {
+  _resetSlotsForTests();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const turns = async (n) => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
+  const ac = new AbortController();
+  let asked = 0;
+  const wait = () => acquireSandboxSlot({ cap: 2, pollMs: 1000, signal: ac.signal, countRunning: async () => { asked += 1; await turns(1); return 2; } });
+  const runs = [wait(), wait()];
+  await turns(20);
+  assert.equal(asked, 2);
+  t.mock.timers.tick(1000);
+  await turns(20);
+  assert.equal(asked, 4);
+  ac.abort();
+  await Promise.allSettled(runs);
+});
 test('a provider that cannot be asked holds nobody up, whether its answer fails or the question itself', async () => {
   for (const countRunning of [async () => { throw new Error('no answer'); }, () => { throw new Error('no key'); }]) {
     _resetSlotsForTests();

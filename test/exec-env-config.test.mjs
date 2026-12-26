@@ -2,6 +2,8 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import os from 'node:os';
 import { join } from 'node:path';
 import { selectExecEnv, ExecEnvLostError, ExecEnvSyncError, isExecEnvFatal, isSandboxGone, isSandboxUnreachable } from '../src/core/exec-env/index.mjs';
 import { shq, shellJoin, mkdirsScript } from '../src/core/exec-env/shell.mjs';
@@ -122,6 +124,15 @@ test('the instance tag is stored in worca home: stable across calls and hostname
   assert.equal(instanceTag(home), first);
   writeFileSync(join(home, INSTANCE_ID_FILE), 'abcdef012345\n');
   assert.equal(instanceTag(home), 'abcdef012345', 'the stored id, whatever the hostname is now');
+});
+
+test('two machines with the same worca home path get different instance tags: a sweep of one leaves the sandboxes of the other', (t) => {
+  const home = tmpDir('worca-instance-'); scratch.push(home);
+  let host;
+  t.mock.method(os, 'hostname', () => host); syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  const firstTagOn = (name) => { host = name; rmSync(join(home, INSTANCE_ID_FILE), { force: true }); return instanceTag(home); };
+  assert.notEqual(firstTagOn('one'), firstTagOn('two'));
 });
 
 test('modelCredential prefers the OAuth token', () => {

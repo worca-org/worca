@@ -43,12 +43,14 @@ test('buildCodeGraph runs graphify update in the sandbox worktree; the graph nev
 });
 
 test('buildCodeGraph without graphify in the template, or a failing build, reports why and never throws', POSIX, async () => {
-  const { env } = await started();
+  const { f, env } = await started();
   try {
     let r = await withPath('/usr/bin:/bin', () => env.buildCodeGraph({ timeoutMs: 30_000 }));
     assert.equal(r.ok, false); assert.match(r.error, /graphify is not installed in this template/);
-    r = await withPath(graphifyPath('echo kaboom >&2; exit 1'), () => env.buildCodeGraph({ timeoutMs: 30_000 }));
+    r = await withPath(graphifyPath('echo half > "$2/graphify-out/graph.json"; echo kaboom >&2; exit 1'), () => env.buildCodeGraph({ timeoutMs: 30_000 }));
     assert.equal(r.ok, false); assert.match(r.error, /kaboom/);
+    await env.afterSpawn();
+    assert.equal(existsSync(join(f.repo, 'graphify-out')), false, 'no patch brings home what a build that broke off has left');
   } finally { await env.close('test'); }
 });
 

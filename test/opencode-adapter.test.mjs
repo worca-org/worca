@@ -373,7 +373,7 @@ test('spawn: prompt on stdin; system prompt, rules and MCP ride OPENCODE_CONFIG_
   writeFileSync(mcp, JSON.stringify({ mcpServers: { gh: { command: 'gh-mcp', args: [], env: { GITHUB_TOKEN: '${MCPSECRET_GH}' } } } }));
   const events = [];
   const r = await runOpencodeProcess({ cwd, bin: fake.bin, prompt: 'go', systemPrompt: 'Be terse.', model: 'anthropic/x', effort: 'high', mcpConfigPath: mcp,
-    permissionRules: { deny: ['Bash(curl)'] }, spawnEnv: { MCPSECRET_GH: 's3cret' }, onEvent: (e) => events.push(e) });
+    permissionRules: { deny: ['Bash(curl)'] }, spawnEnv: { MCPSECRET_GH: 's3cret', MCPSECRET_DB: 'other' }, onEvent: (e) => events.push(e) });
   assert.equal(r.text, 'done');
   const rec = fake.record();
   assert.equal(rec.stdin, 'go');
@@ -382,6 +382,7 @@ test('spawn: prompt on stdin; system prompt, rules and MCP ride OPENCODE_CONFIG_
   assert.equal(rec.env.PWD, cwd, 'OpenCode takes its project folder from PWD, not the process cwd');
   assert.equal(rec.env.OPENCODE_DISABLE_AUTOUPDATE, '1');
   assert.equal(rec.env.MCPSECRET_GH, 's3cret');
+  assert.equal(rec.env.MCPSECRET_DB, undefined, 'a run secret that no attached server names stays away from the agent\'s shell');
   const cfg = fake.config();
   assert.deepEqual(cfg.permission, { bash: { curl: 'deny' } });
   assert.deepEqual(cfg.mcp.gh.environment, { GITHUB_TOKEN: '{env:MCPSECRET_GH}' }, 'no secret value in the config');
@@ -413,7 +414,7 @@ test('spawn: the investigator\'s read allow repeats the run\'s read rules after 
     const p = fake.config().agent['worca-investigator'].permission;
     assert.deepEqual(p.read, want, `${deny}: the run's read rules still hold for the investigator`);
     assert.deepEqual(Object.keys(p.read === 'deny' ? {} : p.read)[0], p.read === 'deny' ? undefined : '*', 'the allow comes first, so the denies after it win');
-    assert.equal(p['*'], 'deny');
+    assert.deepEqual(Object.entries(p)[0], ['*', 'deny'], 'the last rule that matches wins: the deny of all stands before what is allowed');
   }
 });
 

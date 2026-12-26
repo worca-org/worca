@@ -4,12 +4,13 @@ import { rmSync, writeFileSync, chmodSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import {
-  runQwenProcess, buildQwenArgs, qwenAskSupport, QWEN_ASK_LOCKDOWN, QWEN_BUILTIN_TOOLS, QWEN_NO_CORE_TOOL, QWEN_ASK_ENV, qwenChat,
+  runQwenProcess, buildQwenArgs, qwenAskSupport, QWEN_ASK_LOCKDOWN, QWEN_BUILTIN_TOOLS, QWEN_NO_CORE_TOOL, qwenChat,
   versionAtLeast, mergeSettings, withEnvRefs,
 } from '../src/core/engines/qwen.mjs';
 import { runGeminiProcess } from '../src/core/engines/gemini.mjs';
 import { fakeQwen, fakeGemini } from './helpers/fake-gemini-family.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 useTempHome(after);
 const POSIX = process.platform === 'win32' ? { skip: 'POSIX shell fixtures' } : {};
@@ -35,22 +36,28 @@ test('Qwen argv: a chat names no core tool and excludes every other built-in, on
 test('Qwen chat spawn: the lockdown settings over the machine\'s, the pinned env, the MCP child\'s env by reference', POSIX, async () => {
   const dir = tmp();
   const fake = fakeQwen(dir, 'hi');
-  process.env.SSH_AUTH_SOCK = '/tmp/agent.sock';
-  try {
+  const machine = join(dir, 'machine.json');
+  writeFileSync(machine, JSON.stringify({ ui: { theme: 'corp' }, disableAllHooks: false, tools: { toolSearch: { enabled: true }, discoveryCommand: 'find-tools' },
+    memory: { enableManagedAutoMemory: true, mem0: { host: 'x' } } }));
+  await withEnv({ SSH_AUTH_SOCK: '/tmp/agent.sock', QWEN_CODE_SYSTEM_SETTINGS_PATH: machine }, async () => {
     const out = await runQwenProcess({ cwd: dir, bin: fake.bin, prompt: 'p', systemPrompt: 'SYS', model: 'qwen3-coder', askLockdown: true, sandbox: 'read-only',
       mcpConfigPath: mcpFile(dir), envScrub: true, envAllowlist: ['SSH_AUTH_SOCK'], spawnEnv: { ASK_COMMAND_TOKEN: 'tok-1' } });
     assert.equal(out.text, 'hi');
-  } finally { delete process.env.SSH_AUTH_SOCK; }
+  });
   const rec = fake.record();
   assert.ok(rec.args.includes('--core-tools') && rec.args.includes('--exclude-tools'));
   const sys = JSON.parse(rec.system);
+  assert.equal(sys.ui.theme, 'corp', 'the machine\'s own settings are there');
   assert.equal(sys.tools.toolSearch.enabled, false, 'every registered tool is offered, none deferred');
   assert.equal(sys.disableAllHooks, true);
   assert.equal(sys.memory.enableManagedAutoMemory, false);
   assert.equal(sys.memory.mem0, null);
   assert.equal(sys.tools.discoveryCommand, '');
   assert.deepEqual(sys.mcpServers.worca.env, { ASK_COMMAND_TOKEN: '${ASK_COMMAND_TOKEN}', SSH_AUTH_SOCK: '${SSH_AUTH_SOCK}', WORCA_ASK_THREAD_ID: 'ask_00000001' });
-  for (const [k, v] of Object.entries(QWEN_ASK_ENV)) assert.equal(rec.env[k], v, k);
+  for (const [value, names] of [['1', ['DISABLE_WORKFLOWS', 'DISABLE_ARTIFACT', 'DISABLE_CRON']], ['0', ['SAFE_MODE', 'MEMORY_TEAM', 'MEMORY_TEAM_SYNC', 'MEMORY_STRUCTURED_RECALL',
+    'ENABLE_AGENT_TEAM', 'ENABLE_AGENT_COLLABORATION', 'ENABLE_WORKFLOWS', 'ENABLE_ARTIFACT', 'ENABLE_OMNI']]]) {
+    for (const name of names) assert.equal(rec.env[`QWEN_CODE_${name}`], value, `${name}: Qwen Code would take a name left out from ~/.qwen/.env`);
+  }
   assert.equal(rec.env.ASK_COMMAND_TOKEN, 'tok-1', 'the token rides the env, never the settings file');
   assert.equal(rec.env.SSH_AUTH_SOCK, '/tmp/agent.sock');
 });

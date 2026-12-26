@@ -12,7 +12,6 @@ import { engineLabel } from '../../shared/engine-switch.mjs';
 
 export const SANDBOX_TIMEOUT_MS = 30 * 60_000;
 export const HEARTBEAT_MS = 5 * 60_000;
-// Why: E2B ends a command after 60 seconds unless told otherwise, and an agent can work for many hours.
 export const AGENT_COMMAND_TIMEOUT_MS = 24 * 3600_000;
 export const SHELL_COMMAND_TIMEOUT_MS = 10 * 60_000;
 
@@ -120,7 +119,6 @@ export function instanceTag(worcaHomeDir) {
   const file = join(worcaHomeDir, INSTANCE_ID_FILE);
   try { const id = readFileSync(file, 'utf8').trim(); if (/^[0-9a-f]{12}$/.test(id)) return id; } catch {}
   let home = worcaHomeDir; try { home = realpathSync(worcaHomeDir); } catch {}
-  // Why: Two hosts can share a home path: with the same tag, a sweep of one ends the other's sandboxes.
   const id = createHash('sha1').update(`${home}\0${hostname()}`).digest('hex').slice(0, 12);
   try {
     mkdirSync(worcaHomeDir, { recursive: true });

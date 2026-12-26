@@ -2,7 +2,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, rmSync, writeFileSync, mkdirSync, existsSync, statSync, symlinkSync, readdirSync, chmodSync, lstatSync, readlinkSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   buildCursorArgs, createCursorNormalizer, classifyCursorError, cursorChatOf, CURSOR_SESSION_PREFIX,
   cursorRulePlan, cursorCapabilities, cursorPreflight, runCursorProcess, CURSOR_ASK_LOCKDOWN, cursorMcpDocument,
@@ -12,6 +12,7 @@ import { EVENT_TYPES, isNormalized } from '../src/core/engines/events.mjs';
 import { CAPABILITY_KEYS } from '../src/core/engines/capabilities.mjs';
 import { fakeCursor } from './helpers/fake-cursor.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 const FIX = new URL('./fixtures/cursor/', import.meta.url);
 const frames = (name) => readFileSync(new URL(name, FIX), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
@@ -242,14 +243,19 @@ test('an is_error result rejects with its errorClass', POSIX, async () => {
   await assert.rejects(runCursorProcess({ cwd: tmp(), bin: fake.bin, prompt: 'x' }), (err) => err.errorClass === 'usage_limit');
 });
 
-test('a prompt over the argv limit is staged to a file the positional points at, and removed after', POSIX, async () => {
-  const fake = fakeCursor(tmp(), 'ok');
-  await runCursorProcess({ cwd: tmp(), bin: fake.bin, prompt: 'y'.repeat(200_000) });
-  const last = fake.args().at(-1);
-  const file = /read the whole file (\S+) first/.exec(last)?.[1];
-  assert.ok(file && last.length < 1000, last.slice(0, 200));
-  assert.ok(!existsSync(file), 'staged prompt removed');
-});
+test('a prompt of 128 KiB, which Linux refuses as one argument, is staged to a file the positional points at, and removed after; each spawn has a folder of its own', POSIX, () => withEnv({ WORCA_HOST_GUARD: '0' }, async () => {
+  const folders = [];
+  for (const prompt of ['y'.repeat(128 * 1024), 'é'.repeat(64 * 1024)]) {
+    const fake = fakeCursor(tmp(), 'ok');
+    await runCursorProcess({ cwd: tmp(), bin: fake.bin, prompt });
+    const last = fake.args().at(-1);
+    const file = /read the whole file (\S+) first/.exec(last)?.[1];
+    assert.ok(file && last.length < 1000, last.slice(0, 200));
+    assert.ok(!existsSync(file), 'staged prompt removed');
+    folders.push(dirname(file));
+  }
+  assert.notEqual(folders[0], folders[1], 'an agent user is given the whole folder of its own prompt');
+}));
 
 test('cursorMcpDocument rewrites ${VAR} to ${env:VAR} in every string: env, args, url, headers', () => {
   const doc = cursorMcpDocument({

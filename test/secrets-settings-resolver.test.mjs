@@ -57,6 +57,18 @@ test('before a key is installed a reference resolves to \'\' and reports locked'
   assert.equal(resolver.settingsVaultState().loaded, false);
 });
 
+test('a vault that is there when the watch starts is reported by the first read, and only once while its file stays the same', async () => {
+  const { vault, file } = await memoryVault();
+  const ref = await vault.put({ store: 'settings', field: OPENAI, value: 'sk-watched' });
+  let told = 0;
+  resolver.watchSettingsVaultFile(file, () => { told += 1; });
+  assert.deepEqual(resolver.resolveSettingsRef(ref, OPENAI), { code: 'locked' });
+  assert.equal(told, 1);
+  for (let i = 0; i < 10; i++) resolver.resolveSettingsRef(ref, OPENAI);
+  assert.equal(told, 1, 'each report asks the OS key store');
+  resolver.onSettingsVaultStale(null);
+});
+
 test('settingsSecretField names the D6 fields and throws on anything else', () => {
   assert.equal(resolver.settingsSecretField('providers', 'openai', 'apiKey'), OPENAI);
   assert.equal(resolver.settingsSecretField('providers', 'speech', 'tts', 'apiKey'), 'providers.speech.tts.apiKey');

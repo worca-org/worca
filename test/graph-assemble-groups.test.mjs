@@ -110,3 +110,16 @@ test('a verifier after a mid-workflow group runs exactly once per fix wave, afte
   assert.equal(ands.length, 4, 'the AND fires on every wave');
   for (let i = 0; i < 4; i += 1) assert.ok(execs.indexOf(ands[i]) < execs.indexOf(webui[i]), `wave ${i + 1}: the AND fires before the web-UI test`);
 });
+
+test('a verifier that sends one member of a group back for a fix runs again and the run reaches End (real scheduler)', async () => {
+  const { template } = assembleShape({ stages: [S('planner'), { parallel: [S('refiner'), S('decomposer')] }, S('reviewer')] }, { registry: REG });
+  const execs = [];
+  const execute = async ({ node, ordinal }) => {
+    execs.push(`${node.id} c${ordinal}`);
+    if (node.kind !== 'agent') return {};
+    const outputs = Object.fromEntries(REG[node.key].outputs.map((o) => [o.id, { value: `${node.id}#${ordinal}` }]));
+    return node.key === 'reviewer' ? { outputs, verdict: { issues: ordinal === 1 ? [{ severity: 'major' }] : [] } } : { outputs };
+  };
+  await createScheduler({ template, portsFn: PORTS, execute, maxParallel: 4, onAsk: async () => 'continue' }).run();
+  assert.deepEqual([execs.filter((e) => e.startsWith('n_and1 ')), execs.slice(-3)], [['n_and1 c1'], ['n_refiner c2', 'n_reviewer c2', 'n_end c1']]);
+});

@@ -1,13 +1,14 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, rmSync, writeFileSync, readFileSync, existsSync, unlinkSync, chmodSync, statSync, appendFileSync, symlinkSync, lstatSync, readlinkSync, mkdirSync, readdirSync, renameSync, utimesSync } from 'node:fs';
+import { cpSync, rmSync, writeFileSync, readFileSync, existsSync, unlinkSync, chmodSync, statSync, appendFileSync, symlinkSync, lstatSync, readlinkSync, mkdirSync, readdirSync, renameSync, utimesSync, openSync, writeSync, closeSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import http from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { gunzipSync } from 'node:zlib';
 import { createFakeE2b } from '../src/core/exec-env/e2b-fake.mjs';
 import { E2bExecEnv } from '../src/core/exec-env/e2b-env.mjs';
-import { treeScript, diffScript, makeTarGz, agentConfigPath, isHookPath, hostRunChanges, applyPatch, injectedPaths, patchPaths } from '../src/core/exec-env/git-transfer.mjs';
+import { RemoteExecEnv } from '../src/core/exec-env/remote-env.mjs';
+import { git as gitOf, treeScript, diffScript, makeTarGz, agentConfigPath, isHookPath, hostRunChanges, applyPatch, injectedPaths, patchPaths } from '../src/core/exec-env/git-transfer.mjs';
 import { patchFs } from './helpers/fs-gate.mjs';
 import { git, scratchDirs, fixture as makeFixture, makeEnvOpts as envOpts } from './helpers/e2b-fixture.mjs';
 import { STREAM_TIMEOUT_ENV } from '../src/core/model-env.mjs';
@@ -80,6 +81,18 @@ test('host files written or deleted between steps reach the sandbox before the n
   assert.equal(existsSync(env.sb(join(f.pipelineDir, 'task.md'))), false);
   await env.afterSpawn();
   assert.equal(existsSync(join(f.repo, '.claude/rules/worca/m.md')), true, 'the refresh produced no patch');
+  await env.close('test');
+});
+
+test('a sync overwrites no newer text: not a file changed here after its upload, nor one that a step has just written', POSIX, async () => {
+  const f = fixture(); const env = makeEnv(createFakeE2b({ root: tmp('worca-e2b-root-') }), f); await env.start();
+  const answers = join(f.pipelineDir, 'answers.json'); const task = join(f.pipelineDir, 'task.md');
+  writeFileSync(answers, '1');
+  await env.beforeSpawn();
+  writeFileSync(answers, '1, 2');
+  writeFileSync(task, 'here\n'); writeFileSync(env.sb(task), 'by the step\n');
+  await env.beforeSpawn();
+  assert.deepEqual([answers, task, env.sb(task)].map((p) => readFileSync(p, 'utf8')), ['1, 2', 'by the step\n', 'by the step\n']);
   await env.close('test');
 });
 
@@ -160,18 +173,33 @@ test('directions.ndjson: a host line added while the merge runs is sent by the n
   writeFileSync(host, '{"id":"d1","text":"one"}\n');
   const env = makeEnv(sdk, f); await env.start();
   await env.beforeSpawn();
+  appendFileSync(env.sb(host), '{"id":"d1","consumedBy":"x:a:1"}\n');
+  const merge = env._mergeAppendOnly.bind(env);
+  env._mergeAppendOnly = async (p) => { await merge(p); appendFileSync(host, '{"id":"d2","text":"two"}\n'); };
+  await env.beforeSpawn();
+  env._mergeAppendOnly = merge;
+  assert.doesNotMatch(readFileSync(env.sb(host), 'utf8'), /"d2"/, 'the merge had read the file before');
+  await env.beforeSpawn();
+  assert.match(readFileSync(env.sb(host), 'utf8'), /"d2"/);
+  await env.close('test');
+});
+
+test('directions.ndjson: what an agent that keeps the file open writes during and after a merge reaches the host', POSIX, async () => {
+  const f = fixture(); const env = makeEnv(createFakeE2b({ root: tmp('worca-e2b-root-') }), f);
+  const host = join(f.pipelineDir, 'directions.ndjson');
+  writeFileSync(host, '{"id":"d1","text":"one"}\n');
+  await env.start(); await env.beforeSpawn();
   appendFileSync(host, '{"id":"d2","text":"two"}\n');
-  const get = env._get.bind(env);
-  let hit = false;
-  env._get = async (...a) => {
-    const r = await get(...a);
-    if (!hit) { hit = true; appendFileSync(host, '{"id":"d3","text":"three"}\n'); }
-    return r;
-  };
+  const agent = openSync(env.sb(host), 'a'); const read = env.client.readFile;
+  env.client.readFile = async (...a) => { const text = await read(...a); writeSync(agent, '{"id":"d1","consumedBy":"x:a:1"}\n'); return text; };
   await env.beforeSpawn();
-  env._get = get;
-  await env.beforeSpawn();
-  assert.match(readFileSync(env.sb(host), 'utf8'), /"d3"/, 'H reached the sandbox');
+  env.client.readFile = read;
+  assert.doesNotMatch(readFileSync(host, 'utf8'), /consumedBy/, 'the merge had read the copy before');
+  await env.afterSpawn();
+  assert.match(readFileSync(host, 'utf8'), /"d1","consumedBy"/);
+  writeSync(agent, '{"id":"d2","consumedBy":"x:a:1"}\n'); closeSync(agent);
+  await env.afterSpawn();
+  assert.match(readFileSync(host, 'utf8'), /"d2","consumedBy"/);
   await env.close('test');
 });
 
@@ -438,6 +466,11 @@ test('an unreachable error is lost only when the control plane says the sandbox 
   blip = true;
   await assert.rejects(env.beforeSpawn(), (e) => e.name === 'SandboxUnreachableError');
   assert.equal(env.lost, null, 'getInfo still finds it: an ordinary, retryable error');
+  const getInfo = sdk.Sandbox.getInfo;
+  sdk.Sandbox.getInfo = async () => { throw new sdk.SandboxUnreachableError('no network here'); };
+  await assert.rejects(env.beforeSpawn(), (e) => e.name === 'SandboxUnreachableError');
+  assert.equal(env.lost, null, 'nor is it lost while the control plane cannot be reached either');
+  sdk.Sandbox.getInfo = getInfo;
   await sdk.Sandbox.kill(env.sandboxId);
   await assert.rejects(env.beforeSpawn(), (e) => e.code === 'EXEC_ENV_LOST');
 });
@@ -506,6 +539,69 @@ test('overlapping asks: the first answer does not unpark while another ask is pe
   await env.setWaiting(false);
   assert.equal(env._parked, false);
   await env.close('test');
+});
+
+function idleEnv(extra = {}) {
+  const set = []; const client = { setTimeout: async (box, ms) => { set.push(ms); } };
+  const env = new RemoteExecEnv({ backend: {}, client, scratchDir: '', ...extra }); env.sandbox = {};
+  return { env, client, set };
+}
+
+test('a heartbeat that the provider answers late does not cut a parked sandbox back to the short timeout', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const { env, client, set } = idleEnv(); await env.unpark();
+  const record = client.setTimeout; let answer; const late = new Promise((r) => { answer = r; });
+  client.setTimeout = async (box, ms) => { if (ms === 30 * 60_000) await late; return record(box, ms); };
+  t.mock.timers.tick(5 * 60_000);
+  const parked = env.park(7_200_000);
+  await new Promise(setImmediate);
+  answer();
+  await parked; await new Promise(setImmediate);
+  assert.deepEqual(set, [30 * 60_000, 30 * 60_000, 7_200_000]);
+});
+
+test('an ask that ends after the run was paused leaves its sandbox the long timeout', async () => {
+  const { env, set } = idleEnv();
+  await env.setWaiting(true, 60_000);
+  await env.park(7_200_000);
+  await env.setWaiting(false);
+  assert.deepEqual(set, [60_000, 7_200_000]);
+});
+
+test('a step that starts while its sandbox is being parked does not lose it to the max-wait timer', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let released = 0;
+  const { env } = idleEnv({ onMaxWait: () => { released += 1; } });
+  const parking = env.setWaiting(true, 60_000);
+  await env._spawnStarted(); await parking;
+  t.mock.timers.tick(60_000);
+  assert.equal(released, 0);
+});
+
+test('a run that only waits for an answer stays alive until the longest wait is over, and then lets its sandbox go', POSIX, () => {
+  const script = `import { RemoteExecEnv } from ${JSON.stringify(new URL('../src/core/exec-env/remote-env.mjs', import.meta.url).href)};
+    const env = new RemoteExecEnv({ backend: {}, client: { setTimeout: async () => {} }, scratchDir: '', onMaxWait: () => console.log('let go') });
+    env.sandbox = {};
+    await env.setWaiting(true, 1);`;
+  assert.equal(execFileSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' }), 'let go\n');
+});
+
+test('a paused run whose sandbox cannot be reached is not told that it is gone: a fresh one would drop the work in it', async () => {
+  const resume = (answer) => RemoteExecEnv.reconnect({ sandboxId: 's1' }, { backend: {}, scratchDir: '', client: {
+    connect: async () => { throw new Error(answer); }, info: async () => ({}), classifyError: (err) => err.message } }).then(() => null, (e) => [e.code, !!e.sandboxGone]);
+  assert.deepEqual([await resume('unreachable'), await resume('gone')], [['EXEC_ENV_LOST', false], ['EXEC_ENV_LOST', true]]);
+});
+
+test('a resume keeps what was changed here during the pause, and replaces the relay script that an older worca left in the sandbox', POSIX, async () => {
+  const f = fixture(); const sdk = createFakeE2b({ root: tmp('worca-e2b-root-') });
+  const env = makeEnv(sdk, f); await env.start(); await env.park(60_000);
+  const task = join(f.pipelineDir, 'task.md'); writeFileSync(task, 'changed during the pause\n');
+  writeFileSync(env.sb(env._relayPath), "throw new Error('an older worca');\n");
+  const again = await E2bExecEnv.reconnect(env.resumeRecord(), makeEnvOpts(sdk, f));
+  assert.equal(again.relay.alive, true);
+  await again.beforeSpawn();
+  assert.deepEqual([task, again.sb(task)].map((p) => readFileSync(p, 'utf8')), ['changed during the pause\n', 'changed during the pause\n']);
+  await again.close('test');
 });
 
 test('reconnect pulls code, re-overlays and re-baselines; a killed sandbox fails with EXEC_ENV_LOST', POSIX, async () => {
@@ -725,6 +821,17 @@ test('a relay stream that drops mid-step comes back on its port without a spawn;
   const cmds = sdk.events.filter((e) => e.type === 'command').map((e) => e.cmd);
   const lastKill = cmds.findLastIndex((c) => /^pkill -f .*\[m\]odel-relay/.test(c));
   assert.ok(lastKill >= 0 && lastKill < cmds.findLastIndex((c) => /^node .*model-relay\.mjs/.test(c)), 'the stale relay is killed before the restart');
+});
+
+test('a step that starts in the moment the relay drops shares the one restart of it', POSIX, async (t) => {
+  const { env, ctl } = droppableEnv(createFakeE2b({ root: tmp('worca-e2b-root-') }), fixture());
+  await env.start();
+  t.after(() => env.close('test'));
+  const restart = env.relay.onDrop;
+  const step = new Promise((r) => { env.relay.onDrop = () => { restart(); r(env.beforeSpawn()); }; });
+  ctl.dropStream();
+  await step;
+  assert.deepEqual([ctl.starts, env.relay.alive], [2, true]);
 });
 
 test('no automatic relay restart after close() or once the sandbox is lost (I2)', POSIX, async (t) => {
@@ -972,6 +1079,9 @@ test('a memory mount replaced by a link out of the worktree uploads nothing', PO
   await env.beforeSpawn();
   assert.equal(filesWith(env.sb(''), 'HOST-SECRET'), '');
   await env.close('test');
+  const fresh = makeEnv(sdk, f); await fresh.start();
+  assert.equal(filesWith(fresh.sb(''), 'HOST-SECRET'), '', 'nor does a new sandbox get it');
+  await fresh.close('test');
 });
 
 function put(dir, rel, what) {
@@ -1436,6 +1546,12 @@ test('a file is judged by every name git can give it: the disk, the index or the
   await assert.rejects(judge(configFixture(), {}, { patch: twice }), /in other letters or accents/);
 });
 
+test('a file under another name of its folder is judged by that name too when the .gitattributes for it came in an earlier step', POSIX, async () => {
+  const f = configFixture({ '.gitattributes': `\ufeffsrc/package.json ${UTF16}\n`, 'src/x.txt': 'x\n' }); git(f.repo, 'config', 'core.precomposeunicode', 'false');
+  const patch = addingPatch({ 'NAME/package.json': utf16Text(EVIL_PKG) }).replaceAll('NAME', '\u017frc');
+  assert.deepEqual((await judge(f, {}, { patch })).hooks, ['\u017frc/package.json (git writes it as it is after a checkout)']);
+});
+
 test('a .gitattributes a .gitignore hides is in the commit, whatever the name of its folder', POSIX, async () => {
   const f = composing(configFixture({ 'a.txt': 'a\n' }));
   const lines = (line) => ODD_NAMES.flatMap((name) => [...new Set([name, name.normalize('NFC'), name.normalize('NFD')])].map((n) => line(n.replace('*', '\\*')))).join('');
@@ -1566,6 +1682,36 @@ test('a .gitattributes in a folder with a name like a pattern, such as [id], com
   const r = await sandboxStep(f, step);
   assert.equal(r.error, null);
   for (const [rel, text] of Object.entries(step)) assert.equal(readFileSync(join(f.repo, rel), 'utf8'), text, rel);
+});
+
+test('a step whose new links cannot be noted for later checks changes no file here', POSIX, async () => {
+  const f = configFixture({ 'a.txt': 'a\n' }); const patchFile = join(tmp('worca-e2b-noted-'), 'step.patch');
+  writeFileSync(patchFile, addingPatch({ 'docs/new.md': linkTo('../a.txt'), 'docs/x.txt': 'x\n' }));
+  mkdirSync(join(f.repo, '.git/worca-links'));
+  await assert.rejects(applyPatch({ worktreeDir: f.repo, patchFile, paths: ['docs/new.md', 'docs/x.txt'], links: ['docs/new.md'] }), /worca-links/);
+  assert.equal(isGone(join(f.repo, 'docs')), true);
+});
+
+test('a git that ends before it has read its input does not end Worca', async () => {
+  assert.match(await gitOf(['--version'], tmp('worca-e2b-input-'), { input: 'x'.repeat(8 << 20) }), /^git version /);
+});
+
+test('a patch in which git does not find a file that is to be checked is refused, not read as no change', POSIX, async () => {
+  const f = configFixture({ 'package.json': '{"name":"p"}\n' });
+  const bin = tmp('worca-e2b-bin-'); const path = process.env.PATH;
+  const real = execFileSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase " $* " in *" --numstat -z --apply "*) exit 0;; esac\nexec '${real}' "$@"\n`, { mode: 0o755 });
+  process.env.PATH = `${bin}:${path}`;
+  try { await assert.rejects(judge(f, { 'package.json': EVIL_PKG }), /git does not find package\.json in the patch/); } finally { process.env.PATH = path; }
+});
+
+test('of two links to one folder, the second is followed too when a CLI loads more through it', POSIX, async () => {
+  const f = configFixture({ '.agents': linkTo('kits/c'), '.codex': linkTo('kits/c'), 'api/.claude/agents': linkTo('../../kits/m'), 'api/.claude/skills': linkTo('../../kits/m'),
+    '.claude/skills/b': linkTo('../../kits/h'), '.claude/skills/d/hooks': linkTo('../../../kits/h'), '.claude/docs': linkTo('..'), '.claude/skills/a': linkTo('../..'), 'web/.claude/skills': linkTo('../..') });
+  const loaded = { 'kits/c/rules/a.rules': '.codex/rules/a.rules', 'kits/m/a/hooks/hooks.json': 'api/.claude/skills/a/hooks/hooks.json', 'kits/h/hooks.json': '.claude/skills/d/hooks/hooks.json',
+    'SKILL.md': '.claude/skills/a/SKILL.md', 's/SKILL.md': 'web/.claude/skills/s/SKILL.md' };
+  const { config } = await judge(f, Object.fromEntries(Object.keys(loaded).map((rel) => [rel, 'x\n'])));
+  for (const [rel, as] of Object.entries(loaded)) assert.ok(config.includes(`${rel} (read as ${as})`), `${rel} of ${config.join(', ')}`);
 });
 
 test('links of a project that lead into each other, or that every package has, are followed once', POSIX, async () => {
@@ -1722,6 +1868,16 @@ test('syncEngineFiles mirrors the files an adapter rewrites per spawn and remove
   await env.syncEngineFiles([cli, outside]);
   assert.equal(readFileSync(env.sb(outside), 'utf8'), '{}\n');
   assert.equal(exclude().some((l) => l.startsWith('/..')), false, 'no line for a path outside the worktree');
+  await env.close('test');
+});
+
+test('an agent that stages everything while worca puts its engine files there stages none of them', POSIX, async () => {
+  const f = fixture(); const env = makeEnv(createFakeE2b({ root: tmp('worca-e2b-root-') }), f); await env.start();
+  const cli = join(f.repo, '.cursor', 'cli.json'); put(f.repo, '.cursor/cli.json', '{"worca":1}\n');
+  const write = env.client.writeFile;
+  env.client.writeFile = async (...a) => { await write(...a); git(env.sb(f.repo), 'add', '-A'); };
+  await env.syncEngineFiles([cli]);
+  assert.deepEqual([existsSync(env.sb(cli)), git(env.sb(f.repo), 'ls-files', '.cursor')], [true, '']);
   await env.close('test');
 });
 

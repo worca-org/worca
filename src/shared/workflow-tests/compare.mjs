@@ -51,7 +51,6 @@ export function agoText(iso, now = Date.now()) {
   return d === 1 ? 'yesterday' : `${d} days ago`;
 }
 
-// Why: An unchecked or unreliable criterion counted here is shown as the reason why a version did worse.
 function missCounts(list) {
   const counts = new Map();
   for (const t of list) {

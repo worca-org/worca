@@ -23,6 +23,7 @@ import { renderGeminiSheet } from '../ui/public/bridge-view.mjs';
 import { addStep2Plan, renderAddStep2 } from '../ui/public/models/add-model-dialog.mjs';
 import { fakeGemini } from './helpers/fake-gemini-family.mjs';
 import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 useTempHome(after);
 const POSIX = process.platform === 'win32' ? { skip: 'POSIX shell fixtures' } : {};
@@ -80,6 +81,14 @@ test('createGeminiNormalizer maps init, text deltas, canonical tool inputs/resul
   assert.equal(events[7].results[0].text, 'denied');
   assert.deepEqual(events[8], { type: 'result', text: 'Let me check.', isError: false, usage: { input_tokens: 278, cache_read_input_tokens: 30214, output_tokens: 50 } });
   assert.deepEqual(n.finish(), { text: 'Let me check.', error: null });
+});
+
+test('createGeminiNormalizer gives the file of a file tool as file_path, under each name agy has for it', () => {
+  const cwd = tmp();
+  for (const [tool, key] of [['write_to_file', 'TargetFile'], ['replace_file_content', 'TargetFile'], ['view_file', 'AbsolutePath'], ['read_file', 'Path']]) {
+    const [call] = createGeminiNormalizer({ cwd }).push({ event: 'step_update', step_update: { step_index: 1, state: 'ACTIVE', step_type: 'tool', tool_name: tool, tool_info: { name: tool, parameters: { [key]: 'src/a.js' } } } });
+    assert.equal(call.calls[0].input.file_path, join(cwd, 'src', 'a.js'), `${tool} ${key}`);
+  }
 });
 
 test('createGeminiNormalizer reports ERROR result status and handles fallback response without deltas', () => {
@@ -282,6 +291,11 @@ test('geminiRulePlan maps deny rules to AGY permissions.deny syntax: resolves ex
   assert.deepEqual(agySettingsDoc(['command(rm)'], ['command(git)']), { permissions: { allow: ['command(git)'], deny: ['command(rm)'] } });
 });
 
+test('a deny rule with a wildcard inside its command is reported as not enforced, never sent as a rule that blocks nothing', () => {
+  const inner = ['Bash(git * push)', 'Bash(rm ?.txt)', 'Bash(git * push:*)'];
+  assert.deepEqual(geminiRulePlan({ deny: inner }), { deny: [], partial: [], unenforced: inner });
+});
+
 test('agyAllowRules keeps default commands in the sandbox, lets only listed ones out, and drops what agy cannot hold', () => {
   assert.deepEqual(agyAllowRules({
     cwd: '/repo', writableDirs: ['/store/p', '/repo', '', '/x/app (copy)', '/x/a*b'],
@@ -406,6 +420,16 @@ test('geminiPreflight verifies agy login --status and refuses missing binary or 
     else process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = prevAllow;
     if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
   }
+});
+
+test('runGeminiProcess: a scrubbed agy still gets the variables through which it finds its sign-in in the Linux keyring', POSIX, async () => {
+  const dir = tmp();
+  const keyring = { DBUS_SESSION_BUS_ADDRESS: `unix:path=${join(dir, 'bus')}`, XDG_RUNTIME_DIR: join(dir, 'run'), XDG_CONFIG_HOME: join(dir, 'config'), XDG_DATA_HOME: join(dir, 'data') };
+  const fake = fakeGemini(dir, 'ok');
+  await withEnv({ ...keyring, SOME_SERVER_KEY: 'x' }, () => runGeminiProcess({ cwd: dir, bin: fake.bin, prompt: 'p', envScrub: true, noGit: true }));
+  const got = fake.env();
+  assert.deepEqual(Object.fromEntries(Object.keys(keyring).map((k) => [k, got[k]])), keyring);
+  assert.equal('SOME_SERVER_KEY' in got, false, 'the scrub is on');
 });
 
 test('runGeminiProcess calls onUsageLimit on a usage-limit failure only', POSIX, async () => {
@@ -645,11 +669,13 @@ test('Antigravity MCP approval (#1940): unapproved repo .agents/mcp_config.json 
 
   mkdirSync(join(extraDir, '.agents'), { recursive: true });
   writeFileSync(join(extraDir, '.agents', 'mcp_config.json'), repoMcp);
-  await assert.rejects(
-    () => runGeminiProcess({ cwd: tmp(), addDirs: [extraDir], homeDir: home, bin: fake.bin, prompt: 'hi', noGit: true }),
-    /unapproved MCP server \(repo-srv\)/,
-  );
-  assert.equal(fake.record(), null, 'agy must not spawn while --add-dir has unapproved .agents/mcp_config.json');
+  for (const extra of [{ addDirs: [extraDir] }, { writableDirs: [extraDir] }]) {
+    await assert.rejects(
+      () => runGeminiProcess({ cwd: tmp(), ...extra, homeDir: home, bin: fake.bin, prompt: 'hi', noGit: true }),
+      /unapproved MCP server \(repo-srv\)/, Object.keys(extra)[0],
+    );
+    assert.equal(fake.record(), null, 'agy must not spawn while --add-dir has unapproved .agents/mcp_config.json');
+  }
 
   const symDir = tmp();
   mkdirSync(join(symDir, '.agents'), { recursive: true });

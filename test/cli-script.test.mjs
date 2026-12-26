@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import { useTempHome } from './helpers/temp-home.mjs';
 import { userScriptsDir } from '../src/core/script-registry.mjs';
+import { benchStopper } from '../src/cli/shared.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -338,6 +339,45 @@ test('script test: an EMPTY number is refused (Number("") is 0), and an @file ov
   assert.match(over.stderr, /--input plan: .*over-cap\.md is over 262144 bytes/);
   writeFileSync(big, 'x'.repeat(262144));
   assert.equal((await run(['script', 'test', 'probeFour', '--input', `plan=@${big}`])).code, 0, 'exactly the cap is fine');
+});
+
+test('worca script test goes on to its own result when the reader of its log goes away', async () => {
+  const gone = join(scratchCwd, 'reader-gone');
+  writeFileSync(join(writeUserScript('chatty'), 'chatty.mjs'), [
+    "import { existsSync } from 'node:fs';",
+    'export default async function ({ params }) {',
+    "  console.log('first line');",
+    '  while (!existsSync(params.word)) await new Promise((r) => setTimeout(r, 5));',
+    "  console.log('a line that nobody reads');",
+    "  return { outputs: { out: { value: '# done\\n' } }, summary: 'done' };",
+    '}',
+    '',
+  ].join('\n'));
+  const child = spawn(process.execPath, [CLI, 'script', 'test', 'chatty', '--param', `word=${gone}`, '--json'], {
+    env: { ...process.env, WORCA_MOCK: '1', WORCA_HOME: HOME }, cwd: scratchCwd, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stdout = '';
+  child.stdout.on('data', (b) => (stdout += b));
+  child.stderr.once('data', () => { child.stderr.destroy(); writeFileSync(gone, ''); });
+  const code = await new Promise((res) => child.on('close', res));
+  assert.equal(code, 0);
+  assert.equal(JSON.parse(stdout).summary, 'done');
+});
+
+test('Ctrl+C, SIGTERM and a closed terminal each stop the script under test, also when they come before it has started', () => {
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+    for (const early of [false, true]) {
+      const stopper = benchStopper();
+      let stops = 0;
+      const start = () => stopper.onBench({ stop: () => { stops += 1; } });
+      try {
+        if (!early) start();
+        assert.equal(process.emit(signal), true, `${signal} is handled`);
+        if (early) start();
+        assert.equal(stops, 1, `${signal} ${early ? 'before the start' : 'while it runs'}`);
+      } finally { stopper.release(); }
+    }
+  }
 });
 
 for (const [label, args, line] of [

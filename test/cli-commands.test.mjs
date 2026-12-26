@@ -25,10 +25,10 @@ test('what main gets ready for a command: the exceptions are these, every other 
   assert.deepEqual([...CLI_PRIME_COMMANDS].sort(), having('primesVault', true));
   assert.deepEqual(having('egress', false), ['proxy', 'setup', 'ui']);
   assert.deepEqual(having('git', false), ['help', 'ui']);
-  assert.deepEqual(having('flush', true), ['script', 'sessions']);
+  assert.deepEqual(having('flushBeforeExit', true), ['script', 'sessions']);
   assert.deepEqual(having('standalone', true), ['egress']);
   for (const [name, row] of COMMANDS) {
-    assert.deepEqual(Object.keys(row).sort(), ['egress', 'flush', 'git', 'load', 'primesVault', 'standalone'], name || 'the bare run');
+    assert.deepEqual(Object.keys(row).sort(), ['egress', 'flushBeforeExit', 'git', 'load', 'primesVault', 'standalone'], name || 'the bare run');
     for (const [trait, v] of Object.entries(row)) if (trait !== 'load') assert.equal(typeof v, 'boolean', `${name}.${trait}`);
   }
 });

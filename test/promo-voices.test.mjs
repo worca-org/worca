@@ -29,12 +29,12 @@ const ACCOUNT = {
 };
 const PREVIEW = Buffer.from('ID3-fake-mp3-bytes');
 
-function elevenRoute({ account = ACCOUNT, shared = { voices: [] }, status = 200 } = {}) {
+function elevenRoute({ account = ACCOUNT, shared = { voices: [] }, status = 200, sharedStatus = 200 } = {}) {
   return (url) => {
     if (url.startsWith('https://cdn.example/')) return { body: PREVIEW };
     if (status !== 200) return { status, json: { detail: { status: 'invalid_api_key', message: `Invalid API key: ${KEY}` } } };
     if (url.includes('/v2/voices')) return { json: account };
-    if (url.includes('/v1/shared-voices')) return { json: shared };
+    if (url.includes('/v1/shared-voices')) return { status: sharedStatus, json: shared };
     return { status: 404, json: { detail: 'not found' } };
   };
 }
@@ -203,6 +203,18 @@ test('the shared library fills the list up to six; a library voice carries its o
   const lib = doc.voices.find((v) => v.source === 'library');
   assert.equal(lib.publicOwnerId, 'owner0');
   assert.ok(!f.calls.find((c) => c.url.includes('/v1/shared-voices')).url.includes('gender='), '"Either" asks the library for every gender');
+});
+
+test('the shared library refuses or is down: the account\'s own voices are still offered, with no error', async () => {
+  for (const sharedStatus of [401, 500]) {
+    const p = tmp('worca-promo-voices-');
+    const answers = writeSetup(p, NARRATED);
+    const f = stubFetch(elevenRoute({ sharedStatus }));
+    await promoVoices(apiFor(p, { inputs: { answers: { type: 'json', path: answers } }, outputs: outPaths(p) }), { fetchImpl: f.impl, env: { ELEVENLABS_API_KEY: KEY }, sleep: async () => {} });
+    const doc = JSON.parse(readFileSync(join(p, 'promo-voice-list.json'), 'utf8'));
+    assert.deepEqual(doc.voices.map((v) => v.name), ['Ada', 'Cleo'], String(sharedStatus));
+    assert.equal(doc.error, undefined);
+  }
 });
 
 test('rankVoices: "either" interleaves genders; narration-like use cases rank first', () => {

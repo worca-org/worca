@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { spawn, execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { dockerClient, dockerBackend, dockerPreflight, dockerNetwork, sandboxResources, buildProxyArgs, hardeningArgs, assertHardened,
-  KEPT_CAPS, SANDBOX_USER, HELPER_USER, ROOT_USER, WATCHDOG_SCRIPT, DEADLINE_SCRIPT, DEADLINE_FILE, cliEnv, dockerProbe,
+  KEPT_CAPS, SANDBOX_USER, HELPER_USER, ROOT_USER, WATCHDOG_SCRIPT, DEADLINE_SCRIPT, DEADLINE_FILE, RELAY_PATH, cliEnv, dockerProbe, dockerCliRunner,
   _resetDockerProbeForTests, DOCKER_MISSING } from '../src/core/exec-env/backends/docker.mjs';
 import { createFakeDocker } from '../src/core/exec-env/backends/docker-fake.mjs';
 import { defaultImageName } from '../src/core/exec-env/backends/docker-image.mjs';
@@ -175,6 +176,57 @@ test('run: the env goes as -e NAME with the value in the CLI env, never on the a
   assert.deepEqual(Object.keys(cliEnv({ PATH: '/b', DOCKER_HOST: 'unix:///x', ANTHROPIC_API_KEY: 'k', HOME: '/h' })).sort(), ['DOCKER_HOST', 'HOME', 'PATH']);
 });
 
+test('the docker CLI is started without the secrets of the server, for a command and for the look whether Docker runs', async () => {
+  const env = { ...process.env, ANTHROPIC_API_KEY: 'server-key', GH_TOKEN: 'server-token', DOCKER_CONTEXT: 'acme' };
+  const child = dockerCliRunner({ bin: process.execPath, env }).spawn(['-p', 'JSON.stringify(process.env)'], { env: { RUN_ONLY: 'r' } });
+  let out = ''; for await (const d of child.stdout) out += d;
+  let probed = null;
+  _resetDockerProbeForTests();
+  dockerProbe(env, { spawn: (bin, args, o) => { probed = o.env; return { status: 0, stdout: '27\n' }; } });
+  _resetDockerProbeForTests();
+  for (const got of [JSON.parse(out), probed]) assert.deepEqual([got.ANTHROPIC_API_KEY, got.GH_TOKEN, got.DOCKER_CONTEXT], [undefined, undefined, 'acme']);
+  assert.equal(JSON.parse(out).RUN_ONLY, 'r');
+});
+
+test('a listener that throws ends neither its command, nor a build, nor Worca', async () => {
+  const boom = () => { throw new Error('listener'); };
+  const client = dockerClient(stubRunner(() => ({ stdout: 'out\nlast', stderr: 'err\n' })));
+  assert.deepEqual(await client.run(box, 'x', { onStdout: boom, onStderr: boom }), { exitCode: 0, stdout: 'out\nlast', stderr: 'err\n' });
+  assert.equal((await client.buildEnvironment(normalizeEnvSpec({}), { name: 'acme-box', onLog: boom })).name, 'acme-box');
+});
+
+function relayRunner() {
+  const stub = stubRunner((args) => (args[0] === 'inspect' ? { stdout: JSON.stringify([{ State: { Running: true } }]) } : { stdout: 'sha256:1\n' }));
+  const relays = [];
+  return { ...stub, network: true, relays, spawn(args, o) {
+    if (args.at(-2) !== RELAY_PATH) return stub.spawn(args, o);
+    stub.calls.push({ args });
+    const child = spawn(process.execPath, [fileURLToPath(new URL('../src/core/exec-env/docker-egress-relay.mjs', import.meta.url)), '0'], { stdio: 'pipe' });
+    relays.push(new Promise((r) => child.on('exit', r)));
+    return child;
+  } };
+}
+
+test('removing a container stops its network relay, also one that another client started', async () => {
+  const runner = relayRunner();
+  const h = await dockerClient(runner, { resources: {} }).create({ environment: 'acme/tools:1', timeoutMs: 60_000 });
+  const second = dockerClient(runner);
+  assert.equal(second._relay(h.id)?.alive, true);
+  await second.remove(h.id);
+  await runner.relays[0];
+  assert.equal(second._relay(h.id), null);
+});
+
+test('connecting to a container ends the relay of an earlier Worca process before a new one takes its port', async () => {
+  const runner = relayRunner();
+  const client = dockerClient(runner);
+  await client.connect(box.name);
+  await client.remove(box.name);
+  await runner.relays[0];
+  const steps = runner.calls.map((c) => (c.args.at(-2) === RELAY_PATH ? 'start' : /^pkill .*egress-rela/.test(c.args.at(-1)) ? 'end the old one' : '')).filter(Boolean);
+  assert.deepEqual(steps, ['end the old one', 'start']);
+});
+
 test('errors: a gone container is "gone", an unreachable daemon "unreachable", and a command that prints the same is neither', async () => {
   let running = 'missing';
   const r = stubRunner((args) => {
@@ -306,6 +358,14 @@ test('stdin: true keeps stdin open (the model relay) and keeps none of its outpu
   assert.equal(got.join(''), 'echo:one\necho:end\n');
   assert.equal(r.stdout, '', 'a relay\'s bodies are not kept');
   await client.remove(h.id);
+});
+
+test('a new deadline takes the place of the old file whole: the watchdog never reads one that is half written', POSIX, () => {
+  const f = join(tmp(), 'deadline'); const old = `${f}.old`;
+  writeFileSync(f, '17\n'); linkSync(f, old);
+  execFileSync('sh', ['-c', DEADLINE_SCRIPT, 'worca-deadline', f, '60']);
+  assert.ok(Number(readFileSync(f, 'utf8')) > Date.now() / 1000);
+  assert.equal(readFileSync(old, 'utf8'), '17\n', 'the old file was never written to');
 });
 
 test('the watchdog ends at its deadline, and a new deadline keeps it alive', POSIX, async () => {

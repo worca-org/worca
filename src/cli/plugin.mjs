@@ -428,7 +428,6 @@ export async function cmdPlugin(argv, { out, c, fail }) {
       case 'list': {
         const plugins = store.listInstalledPlugins();
         if (!plugins.length) {
-          // Why: A damaged lock reads as empty: this throws, instead of saying that no plugin is installed.
           pluginsLockToChange();
           out('No plugins installed. Browse marketplaces with `worca marketplace list` or add one with `worca marketplace add <repo-url>`.');
           return 0;

@@ -1,6 +1,6 @@
 import { test, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, chmodSync, readFileSync, rmSync, mkdirSync, existsSync, symlinkSync } from 'node:fs';
+import { writeFileSync, chmodSync, readFileSync, rmSync, mkdirSync, existsSync, symlinkSync, statSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { execSync, execFileSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -349,6 +349,16 @@ test('the claude adapter never resumes another engine\'s session', POSIX, async 
   await runClaude({ bin, cwd: dir, prompt: 'P', resumeSessionId: 'cursor:abc', onEvent: (e) => cursorEvents.push(e) });
   assert.equal(JSON.parse(readFileSync(argsOut, 'utf8')).includes('--resume'), false);
   assert.ok(cursorEvents.some((e) => e.type === 'stderr' && /belongs to another engine/.test(e.text)));
+});
+
+test('a listener that throws loses nothing but its own event: the turn starts, and the tool call beside a text still arrives', POSIX, async () => {
+  const bin = join(tmp(), 'claude');
+  const frame = { type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text: 'Hi' }, { type: 'tool_use', id: 't1', name: 'Read', input: {} }] } };
+  writeFileSync(bin, `#!/bin/sh\ncat <<'EOF'\n${JSON.stringify(frame)}\n{"type":"result","result":"ok"}\nEOF\n`, { mode: 0o755 });
+  const seen = [];
+  const r = await runClaude({ bin, cwd: tmp(), prompt: 'P', resumeSessionId: 'codex:th-1', onEvent: (e) => { seen.push(e.type); throw new Error('listener'); } });
+  assert.equal(r.text, 'ok');
+  assert.deepEqual(seen, ['stderr', 'text', 'tool', 'result']);
 });
 
 test('runOpts names the directories a node writes its outputs to (and reads its bound inputs from)', () => {
@@ -1044,6 +1054,8 @@ test('_engineConfigState: owned and forced, no git without a .cursor file, the u
   assert.deepEqual(await o._engineConfigState(wt), { owned: ['.cursor/cli.json'], forced: ['.cursor/mcp.json'] });
   writeFileSync(join(wt, '.gitignore'), '!.cursor/mcp.json\n');
   assert.deepEqual((await o._engineConfigState(wt)).forced, [], 'a negation decides: plain add -A stages it');
+  writeFileSync(join(wt, '.gitignore'), '/.cursor/mcp.json\n');
+  assert.deepEqual((await o._engineConfigState(wt)).forced, [], 'the project\'s own rule keeps the file out also when it reads like the line worca adds');
 });
 
 test('a later claude run in the same repository still commits the agent\'s .cursor file (no registration needed)', async () => {
@@ -1145,6 +1157,15 @@ test('_engineConfigState in a subdirectory of a plain repo: the exclude source r
   writeFileSync(join(repo, '.git', 'info', 'exclude'), '/sub/.cursor/mcp.json\n');
   writeFileSync(join(sub, '.cursor', 'mcp.json'), AGENT_MCP);
   assert.deepEqual(await harnessOn(sub)._engineConfigState(sub), { owned: [], forced: ['.cursor/mcp.json'] });
+});
+
+test('_engineConfigState in a checkout reached through a link: the agent\'s file still goes into the commit', async () => {
+  const repo = tmp();
+  git(repo, ['init', '-q']);
+  const link = join(tmp(), 'link');
+  symlinkSync(repo, link, 'junction');
+  cursorCheckout(link);
+  assert.deepEqual(await harnessOn(link)._engineConfigState(link), { owned: ['.cursor/cli.json'], forced: ['.cursor/mcp.json'] });
 });
 
 test('stopPaused registers the Cursor files even when memory never mounted, and a failure there never fails the stop', { timeout: 120000 }, async () => {
@@ -1274,6 +1295,35 @@ test('worca\'s staging does not make its config the project\'s in a folder of a 
   writeFileSync(file, ''); git(cwd, ['add', '-f', '.cursor/mcp.json']); git(cwd, ['commit', '-qm', 'the project has one']); rmSync(file);
   assert.throws(() => writeProjectFiles('cursor', cwd, { '.cursor/mcp.json': MCP }), /the checkout tracks \.cursor\/mcp\.json/);
   assert.equal(existsSync(file), false);
+});
+
+test('worca writes its config while another step holds the git index', () => {
+  const repo = tmp();
+  git(repo, ['init', '-q']);
+  const file = join(repo, '.cursor', 'mcp.json');
+  writeProjectFiles('cursor', repo, { '.cursor/mcp.json': MCP });
+  git(repo, ['add', '-N', '-f', '.cursor/mcp.json']);
+  rmSync(file);
+  writeFileSync(join(repo, '.git', 'index.lock'), '');
+  writeProjectFiles('cursor', repo, { '.cursor/mcp.json': MCP });
+  assert.equal(readFileSync(file, 'utf8'), MCP);
+});
+
+test('worca writes its config although a crash left half an entry in its list of written files', () => {
+  const list = join(worcaHome(), 'engines', 'cursor', 'owned');
+  mkdirSync(list, { recursive: true });
+  writeFileSync(join(list, 'half.json'), '{"path":');
+  utimesSync(join(list, 'half.json'), 1, 1);
+  const cwd = tmp();
+  writeProjectFiles('cursor', cwd, { '.cursor/cli.json': CLI }, { git: false });
+  assert.equal(readFileSync(join(cwd, '.cursor', 'cli.json'), 'utf8'), CLI);
+});
+
+test('another OS user can open the config worca writes, however strict the server\'s umask is', POSIX, () => {
+  const cwd = tmp();
+  const before = process.umask(0o077);
+  try { writeProjectFiles('cursor', cwd, { '.cursor/cli.json': CLI }, { git: false }); } finally { process.umask(before); }
+  assert.deepEqual(['.cursor', '.cursor/cli.json'].map((p) => (statSync(join(cwd, p)).mode & 0o777).toString(8)), ['755', '644']);
 });
 
 test('worca\'s config an agent changed, or emptied, and added to git itself stays, and the refusal names the command that takes it out', async () => {

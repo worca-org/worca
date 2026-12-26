@@ -272,6 +272,8 @@ test('pieces (chat flow C20): a piece that does not hold, or two on one row, is 
   bad({ clock: { since: '' } });
   bad({ clock: { since: 'yesterday' } });
   bad({ clock: { since: '2026-12-05' } });
+  bad({ clock: { since: '2026-12-05T10:00' } });
+  bad({ clock: { until: '2026-12-05T10:00:00' } });
   bad({ clock: { until: 1764928800000 } });
   bad({ clock: { since: '2026-12-05T10:00:00Z', until: '2026-12-05T11:00:00Z' } });
   bad({ clock: { at: '2026-12-05T10:00:00Z' } });

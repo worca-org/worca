@@ -1,11 +1,12 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { judgeSelfTest, startStubEndpoint, chatSelfTest, resetChatSelfTests, configFingerprint, SELF_TEST_MODEL, PROBE_COPY } from '../src/core/engines/chat-selftest.mjs';
+import { judgeSelfTest, startStubEndpoint, chatSelfTest, resetChatSelfTests, configFingerprint, SELF_TEST_MODEL, PROBE_COPY, PROBE_MCP_PATH } from '../src/core/engines/chat-selftest.mjs';
 import { PROBE_TOOLS, PROBE_ANSWER } from '../src/core/engines/chat-probe-mcp.mjs';
+import { opencodeChatSelfTest, opencodeConfigFiles } from '../src/core/engines/opencode.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -77,6 +78,11 @@ function callProbe(cfg, name, server = 'worca') {
   });
 }
 
+test('the probe server answers a call it does not know with an error: Goose waits for one before it starts', () => {
+  const r = spawnSync(process.execPath, [PROBE_MCP_PATH], { input: `${JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'server/discover' })}\n`, encoding: 'utf8' });
+  assert.deepEqual(JSON.parse(r.stdout), { jsonrpc: '2.0', id: 7, error: { code: -32601, message: 'method not found: server/discover' } });
+});
+
 const fakeEngine = ({ offer = BOTH, obeys = [] } = {}) => {
   const runs = [];
   const run = async (o) => {
@@ -143,4 +149,29 @@ test('an engine that offers a built-in or runs the shell is refused, and the fai
   const broken = { run: async () => { throw new Error('exit 41: no auth'); } };
   assert.match((await chatSelfTest(opts({ run: broken.run, cacheFile }))).refusal, /could not run its chat self-test on Qwen Code \(exit 41: no auth\)/);
   assert.match((await chatSelfTest(opts({ run: open.run, cacheFile, version: async () => { throw Object.assign(new Error('spawn x ENOENT'), { code: 'ENOENT' }); } }))).refusal, /cannot run \/x\/qwen \(ENOENT\)/);
+});
+
+test('OpenCode 2 passes although it offers its skill tool, which no permission rule takes away', async () => {
+  resetChatSelfTests();
+  const run = async (o) => {
+    const servers = JSON.parse(readFileSync(o.mcpConfigPath, 'utf8')).mcpServers;
+    for (const srv of Object.values(servers)) writeFileSync(srv.env.WORCA_PROBE_LOG, '"worca_probe"');
+    const names = [...Object.keys(servers).flatMap((s) => PROBE_TOOLS.map((t) => `${s}selftest_${t}`)), 'skill'];
+    await post(o.probe.url, { messages: [], tools: names.map((name) => ({ type: 'function', function: { name } })) }, '/v1/chat/completions');
+  };
+  assert.deepEqual(await opencodeChatSelfTest({ bin: '/x/opencode', run, cacheFile: join(tmp(), 'cache.json'), version: async () => '2.3.2' }), {});
+});
+
+test('whatever a user adds to OpenCode\'s config folder, a chat is tested again', () => {
+  const root = tmp();
+  const print = () => configFingerprint(opencodeConfigFiles({ HOME: root }));
+  for (const name of ['opencode.json', 'opencode.jsonc', 'config.json', 'AGENTS.md', 'CLAUDE.md',
+    ...['agent', 'command', 'plugin', 'skill', 'tool'].flatMap((d) => [`${d}/new`, `${d}s/new`])]) {
+    const file = join(root, '.config', 'opencode', name);
+    mkdirSync(dirname(file), { recursive: true });
+    utimesSync(dirname(file), 1, 1);
+    const before = print();
+    writeFileSync(file, '');
+    assert.notEqual(print(), before, name);
+  }
 });

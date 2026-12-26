@@ -2,7 +2,6 @@
 import http from 'node:http';
 import readline from 'node:readline';
 
-// Why: Without this cap one huge request makes a frame so long that worca stops the relay for every call.
 const MAX_BODY = Number(process.argv[2]) > 0 ? Number(process.argv[2]) : 32 << 20;
 const PORT = Number.isInteger(Number(process.argv[3])) && Number(process.argv[3]) > 0 ? Number(process.argv[3]) : 0;
 const pending = new Map();

@@ -109,7 +109,7 @@ test('gitDiff: a fenced diff against the checkpoint ref (or the ref param), --st
   assert.match(readFileSync(head.outputs.diff.path, 'utf8'), /-hello\n\+hello world/, 'the ref param wins over the checkpoint');
 });
 
-test('gitDiff on a workspace run: each member diffs against ITS OWN checkpoint, an explicit ref still wins for all', async () => {
+test('gitDiff on a workspace run: each member diffs against ITS OWN checkpoint, one without a checkpoint against its working tree, an explicit ref still wins for all', async () => {
   const mk = (tag, file) => {
     const repo = gitDir(tag);
     scratch.push(repo);
@@ -121,10 +121,12 @@ test('gitDiff on a workspace run: each member diffs against ITS OWN checkpoint, 
   };
   const a = mk('bi-diff-ws-a', 'a-new.txt');
   const b = mk('bi-diff-ws-b', 'b-new.txt');
+  const c = mk('bi-diff-ws-c', 'c-new.txt');
   assert.notEqual(a.base, b.base, 'precondition: each member has its own base commit');
-  const repos = [{ projectKey: 'api', dir: a.repo, checkpointRef: a.base }, { projectKey: 'web', dir: b.repo, checkpointRef: b.base }];
+  const repos = [{ projectKey: 'api', dir: a.repo, checkpointRef: a.base }, { projectKey: 'web', dir: b.repo, checkpointRef: b.base },
+    { projectKey: 'docs', dir: c.repo, checkpointRef: null }];
   const events = [];
-  const extra = { runRoot: tmp('worca-bi-root-'), workspace: { kind: 'metadata', projects: [{ projectKey: 'api' }, { projectKey: 'web' }] }, repos,
+  const extra = { runRoot: tmp('worca-bi-root-'), workspace: { kind: 'metadata', projects: [{ projectKey: 'api' }, { projectKey: 'web' }, { projectKey: 'docs' }] }, repos,
     onEvent: (e) => events.push(e) };
   const ctx = ctxFor('gitDiff', { cwd: a.repo, checkpointRef: a.base, extra });
   await runScriptExecution(ctx);
@@ -134,6 +136,7 @@ test('gitDiff on a workspace run: each member diffs against ITS OWN checkpoint, 
   const sectionOf = (key) => (md.split(/^## /m).find((s) => s.startsWith(`${key}\n`)) || '');
   assert.match(sectionOf('web'), /b-new\.txt/, 'web lists its own new file');
   assert.match(sectionOf('api'), /a-new\.txt/);
+  assert.match(sectionOf('docs'), /^docs\n\n```diff\n[^]*c-new\.txt/, 'no base of its own: its uncommitted changes, never the run\'s commit');
   assert.match(sectionOf('web'), new RegExp(`^web\\n\\nBase: \`${b.base}\`\\n`));
   assert.match(sectionOf('api'), new RegExp(`^api\\n\\nBase: \`${a.base}\`\\n`));
   assert.match(md, /^# Diff against each project's diff base\n/);

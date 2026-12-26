@@ -140,7 +140,6 @@ export default async function promoRender(api, deps = {}) {
     return finish();
   }
 
-  // Why: Without this, a render that stops early leaves the last video in place, and it looks current.
   for (const f of [VIDEO_FILE, SRT_FILE, YOUTUBE_FILE]) rmSync(join(paths.video, f), { force: true });
 
   const missingTools = [];

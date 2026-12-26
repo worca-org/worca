@@ -26,11 +26,14 @@ import { fencedBlocks, safeParseJson } from '../src/core/protocol.mjs';
 import { fenceTrackerText } from '../src/core/requirements/attachments.mjs';
 import { authorLabel, splitCriteria } from '../src/core/requirements/ticket-import.mjs';
 import { shellKind } from '../src/core/telemetry/recorder.mjs';
-import { checkIconFile, checkPastedMarkup } from '../src/shared/graph/agent-icon.mjs';
+import { crashLine } from '../src/shared/error-text.mjs';
+import { checkIconFile, checkPastedMarkup, ICON_SOURCE_MAX_BYTES } from '../src/shared/graph/agent-icon.mjs';
+import { sanitizeIcon } from '../src/shared/graph/icon-sanitize.mjs';
 import { extractChecklist } from '../src/shared/review/checklist.mjs';
 import { criteriaList } from '../src/shared/review/coverage.mjs';
 import { splitSections } from '../src/shared/review/perspectives.mjs';
-import { linksIn } from '../src/shared/workflow-tests/exact-checks.mjs';
+import { redactCredentialShapes } from '../src/shared/secret-redact.mjs';
+import { linksIn, numbersCheck, personalCheck } from '../src/shared/workflow-tests/exact-checks.mjs';
 
 const LIMIT_MS = 1000;
 const FENCE = '```';
@@ -42,6 +45,8 @@ const graphifyCount = (command) => {
     { nodeId: 'n1', stepIndex: 2, cycle: 1, stepKey: '2:n1' });
   return orch.state.steps[0].graphifyCount ?? 0;
 };
+const SVG = '<svg xmlns="http://www.w3.org/2000/svg">';
+const iconFile = (inner, maxBytes) => checkIconFile({ bytes: new TextEncoder().encode(`${SVG}${inner}</svg>`), maxBytes });
 const manifest = (name, text) => { const dir = tmpDir('worca-cc-linear-'); mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, name), text); return dir; };
 
 const ROWS = [
@@ -53,6 +58,9 @@ const ROWS = [
   ['title reply: a run of quotes', () => sanitizeTitle(`a${run('"', 100_000)}b`), (r) => assert.equal(typeof r, 'string')],
   ['title reply: a run of dots', () => sanitizeTitle(`a${run('.', 100_000)}b`), (r) => assert.equal(typeof r, 'string')],
   ['links: closing punctuation inside one', () => linksIn(`https://a.test/${run('!', 200_000)}b`), (r) => assert.equal(r.length, 1)],
+  ['personal data: one very long word', () => personalCheck(run('a', 100_000)), (r) => assert.equal(r.met, true)],
+  ['numbers: closing marks inside a word', () => numbersCheck(`a${run('!', 100_000)}b`, ''), (r) => assert.equal(r.met, true)],
+  ['npm logins: "//" that starts none', () => redactCredentialShapes(run('//a', 60_000)), (r) => assert.ok(r.startsWith('//a'))],
   ['suggestion: a run of dots', () => sanitizeSuggestion(`a${run('.', 60_000)}b`), (r) => assert.equal(typeof r, 'string')],
   ['uploaded file: a DOCTYPE that never closes', () => sniffMime(Buffer.from(`<!DOCTYPE ${run('a', 60_000)}`)), (r) => assert.notEqual(r, 'image/svg+xml')],
   ['fingerprint: blank lines in go.mod', () => fingerprintProject(manifest('go.mod', `module x\n${run('\n', 60_000)}x`)), (r) => assert.ok(r)],
@@ -83,6 +91,11 @@ const ROWS = [
   ['agent icon: spaces in url()', () => checkIconFile({ bytes: new TextEncoder().encode(`<svg xmlns="http://www.w3.org/2000/svg">url(${run(' ', 4000)}</svg>`) }), (r) => assert.equal(r.ok, true)],
   ['agent icon: a tag name that never ends', () => checkPastedMarkup(`<svg xmlns="http://www.w3.org/2000/svg"><${run('a', 90_000)}`), (r) => assert.ok(r)],
   ['agent icon: spaces after "<"', () => checkPastedMarkup(`<svg xmlns="http://www.w3.org/2000/svg"><${run(' ', 98_000)}`), (r) => assert.ok(r)],
+  ['agent icon: an attribute name that never gets its "="', () => iconFile(`<path ${run('a', 90_000)}/>`), (r) => assert.equal(r.ok, true)],
+  ['agent icon: "<!DOCTYPE" that never closes', () => iconFile(run('<!DOCTYPE', 40_000), ICON_SOURCE_MAX_BYTES), (r) => assert.equal(r.ok, true)],
+  ['agent icon: "<!--" that never closes, in a big picture', () => iconFile(run('<!--', 60_000), ICON_SOURCE_MAX_BYTES), (r) => assert.equal(r.ok, true)],
+  ['icon of a plugin: quote pairs in a tag that never closes', () => sanitizeIcon(`<path ${run('""', 18)}`), (r) => assert.equal(r, '')],
+  ['last words of a dead program: "[Error" that never closes', () => crashLine(`${run('[Error ', 28_000)} {\n}`), (r) => assert.ok(r.startsWith('[Error'))],
   ['checklist: spaces in an item', () => extractChecklist(`### Checklist\n- [ ] R-qa-1 ${run(' ', 4000)}a\u2028b\n`), (r) => assert.ok(r)],
   ['criteria: spaces in an item', () => criteriaList(`- **R-qa-1** ${run(' ', 60_000)}a\u2028b\n`), (r) => assert.ok(Array.isArray(r))],
   ['plan sections: spaces in a heading', () => splitSections(`## ${run(' ', 4000)}\u2028b\nx\n`), (r) => assert.ok(r)],

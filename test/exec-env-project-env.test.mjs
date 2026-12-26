@@ -168,6 +168,18 @@ test('in the server process: a build records name/specHash/baseVersion/builtAt/b
   } finally { markServerProcess(false); }
 });
 
+test('a listener that throws at the end of a build does not reject the build nobody waits for, or change its outcome', async () => {
+  markServerProcess(true);
+  try {
+    const k = key(); setProjectEnvSpec(k, {});
+    for (const [backend, state] of [['loopback', 'done'], ['loopfail', 'error']]) {
+      const job = startEnvironmentBuild({ projectKey: k, backend, onState: (j) => { if (j.state !== 'running') throw new Error('listener'); } });
+      await assert.doesNotReject(job.done);
+      assert.equal(job.state, state);
+    }
+  } finally { markServerProcess(false); }
+});
+
 test('a failed build keeps the previous record', async () => {
   markServerProcess(true);
   try {

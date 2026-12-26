@@ -10,7 +10,7 @@ import { createVault, vaultFile } from '../src/core/secrets/vault.mjs';
 import { HUNG_STORE, dropItem, fileFakeOsStore, hungBudget, peekKey, readFakeCalls, writeFakeState } from './helpers/os-store-fake.mjs';
 import { readSecrets, secretFiles, secretSlots, seedLiterals } from './helpers/secret-literals.mjs';
 import { ptyAvailable, runInTerminal } from './helpers/terminal-cli.mjs';
-import { NEEDS_TERMINAL_TEXT, NO_YES_TEXT } from '../src/cli/secrets.mjs';
+import { NEEDS_TERMINAL_TEXT, NO_YES_TEXT, confirmWord } from '../src/cli/secrets.mjs';
 import { CLI_PRIME_COMMANDS } from '../src/cli/commands.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 const PTY = { skip: !ptyAvailable() };
@@ -139,6 +139,12 @@ test('doctor: a secrets line per state, exit 0, the vault and the OS item untouc
   assert.ok(peekKey(sb.state, sb.item).equals(key));
   assert.equal(setKeys(sb), calls);
   noCanary(ready);
+});
+
+test('the word to type is another one each time, so no script can know it in advance', () => {
+  const words = Array.from({ length: 20 }, () => confirmWord('export'));
+  for (const w of words) assert.match(w, /^EXPORT-[A-Z2-9]{4}$/);
+  assert.ok(new Set(words).size > 10, words.join(' '));
 });
 
 test('reset: terminal-only: no TTY refuses (1) and --yes is refused (2), both before anything is read; nothing moves', async () => {

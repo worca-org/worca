@@ -595,8 +595,6 @@ export async function runOpencodeProcess({
       const guardOn = hostGuardEnabled();
       const sys = guardOn ? [hostGuardSystemPrompt(process.pid), systemPrompt].filter(Boolean).join('\n\n') : String(systemPrompt || '');
       const fanOut = !ask && Array.isArray(allowedTools) && allowedTools.some((t) => t === 'Agent' || t === 'Task');
-      // Why: With a name that can be guessed, an agent of that name in the
-      // user config adds its permissions to the chat.
       const nodeAgent = ask ? `worca-chat-${rand()}${rand()}` : OPENCODE_NODE_AGENT;
 
       const scratch = join(scratchBase || join(worcaHome(), 'tmp', 'opencode'), `${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
@@ -607,8 +605,6 @@ export async function runOpencodeProcess({
         writeFileSync(join(scratch, 'node.md'), sys || 'You are an agent of a worca pipeline. Follow the task you are given.', { mode: 0o600 });
         if (fanOut) {
           writeFileSync(join(scratch, 'investigator.md'), [INVESTIGATOR_PROMPT, appendSubagentSystemPrompt].filter(Boolean).join('\n\n'), { mode: 0o600 });
-          // Why: OpenCode obeys the last rule that matches: a `*` placed later cancels
-          // the rules before it, and a denied file could be read.
           const runRead = rules.permission.read;
           const read = runRead === 'deny' ? 'deny' : { '*': 'allow', ...(runRead && typeof runRead === 'object' ? runRead : {}) };
           agent[OPENCODE_INVESTIGATOR_AGENT] = { mode: 'subagent', description: 'Read-only investigator for a worca pipeline agent: give it an area, a question and the directories to look in.', prompt: `{file:${join(scratch, 'investigator.md')}}`,
@@ -630,16 +626,12 @@ export async function runOpencodeProcess({
       const config = { agent, ...(Object.keys(rules.permission).length ? { permission: rules.permission } : {}), ...(mcp ? { mcp } : {}),
         ...(instructions.length ? { instructions } : {}), ...(provider ? { provider } : {}) };
 
-      // Why: Only a chat keeps its provider's key: a run's agent has a shell
-      // and could read the key the scrub took away.
       const envOpts = { envScrub, envAllowlist, prefixes: [...OPENCODE_ENV_PREFIXES, ...(ask ? providerEnvPrefixes(model) : [])], hostPid: guardOn ? process.pid : null };
       const refEnv = {};
       if (mcp) {
         const from = { ...composeSpawnEnv({ ...envOpts, runEnv: cleanRunEnv(runSpawnEnv) }).env, ...(ask ? Object.fromEntries((envAllowlist || []).filter((k) => typeof process.env[k] === 'string').map((k) => [k, process.env[k]])) : {}) };
         for (const n of envRefNames(mcp)) if (typeof from[n] === 'string') refEnv[n] = from[n];
       }
-      // Why: The run env holds the secrets of every MCP server of the run, and
-      // the agent's shell can read all that joins here.
       ({ env } = composeSpawnEnv({ ...envOpts, ...(Object.keys(refEnv).length ? { runEnv: refEnv } : {}), ...(tryGuard ? { tryGuard } : {}) }));
       carryRunScratch(env, runSpawnEnv);
       Object.assign(env, { PWD: cwd, OPENCODE_CONFIG_CONTENT: JSON.stringify(config), OPENCODE_DISABLE_PROJECT_CONFIG: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_SHARE: '1' },
@@ -712,7 +704,6 @@ export async function opencodeAskSupport({ bin = opencodeDefaultBin(), timeoutMs
   return older ? { refusal: `this ${bin} is ${v[0]}; a chat needs OpenCode ${min.join('.')} or newer (${is2 ? '2.x' : '1.x'}); update it (npm i -g ${is2 ? '@opencode/cli@latest' : 'opencode-ai@1'})` } : {};
 }
 
-// Why: A config folder missing here lets a chat go on with a new user plugin or agent and no new test of its lockdown.
 export function opencodeConfigFiles(env = process.env) {
   const home = (typeof env.HOME === 'string' && env.HOME.trim()) || homedir();
   const dir = join((typeof env.XDG_CONFIG_HOME === 'string' && env.XDG_CONFIG_HOME.trim()) || join(home, '.config'), 'opencode');
@@ -759,7 +750,6 @@ export function opencodeProviderSignInEnv(model, env = process.env) {
   return [...names].sort();
 }
 
-// Why: OpenCode 2 offers `skill` even when it is denied; without this no chat on it passes the self-test.
 export function opencodeChatSelfTest({ bin = opencodeDefaultBin(), ...o } = {}) {
   return chatSelfTest({
     engine: 'opencode', label: 'OpenCode', bin, protocol: 'openai', model: 'worcaselftest/worca-self-test',

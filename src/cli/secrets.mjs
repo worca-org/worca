@@ -26,7 +26,6 @@ export const NEEDS_TERMINAL_TEXT = 'worca: run this in your own terminal: it ask
 export const NO_YES_TEXT = 'worca: --yes is not accepted: this command asks you to type a word in your own terminal';
 
 const WORD_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-// Why: With a fixed word, a script written in advance could confirm the export of the secrets.
 export function confirmWord(verb, pick = (n) => randomInt(n)) {
   let tail = '';
   for (let i = 0; i < 4; i++) tail += WORD_CHARS[pick(WORD_CHARS.length)];

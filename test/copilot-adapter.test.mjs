@@ -341,17 +341,17 @@ test('a foreign stored session starts a fresh copilot session and says so', POSI
   assert.ok(events.some((e) => e.type === 'stderr' && /is not a Copilot session/.test(e.text)));
 });
 
-test('guardrails, tools, fan-out and MCP reach copilot; secret values reach its env, never argv or the config file', POSIX, async () => {
+test('guardrails, tools, fan-out and MCP reach copilot; the secrets its servers name reach its env, no other one does, and none is on argv or in the config file', POSIX, async () => {
   const dir = tmp();
   const mcpPath = join(dir, 'mcp.json');
   writeFileSync(mcpPath, JSON.stringify({ mcpServers: { probe: { command: 'node', args: ['srv.mjs'], env: { TOKEN: '${MCPSECRET_PROBE_TOKEN}' } } } }));
-  const f = fakeCopilot(dir, { fixture: fixturePath('tools.jsonl'), envNames: ['MCPSECRET_PROBE_TOKEN', 'GH_TOKEN', 'COPILOT_AUTO_UPDATE', 'COPILOT_ALLOW_ALL', 'COPILOT_ASSISTED_APPROVAL'] });
+  const f = fakeCopilot(dir, { fixture: fixturePath('tools.jsonl'), envNames: ['MCPSECRET_PROBE_TOKEN', 'MCPSECRET_OTHER', 'GH_TOKEN', 'COPILOT_AUTO_UPDATE', 'COPILOT_ALLOW_ALL', 'COPILOT_ASSISTED_APPROVAL'] });
   const prevGh = process.env.GH_TOKEN;
   process.env.GH_TOKEN = 'ghp_should_not_pass';
   process.env.COPILOT_ALLOW_ALL = 'true';
   process.env.COPILOT_ASSISTED_APPROVAL = 'true';
   try {
-    await runCopilotProcess({ bin: f.bin, cwd: dir, prompt: 'x', mcpConfigPath: mcpPath, spawnEnv: { MCPSECRET_PROBE_TOKEN: 's3cret-value' },
+    await runCopilotProcess({ bin: f.bin, cwd: dir, prompt: 'x', mcpConfigPath: mcpPath, spawnEnv: { MCPSECRET_PROBE_TOKEN: 's3cret-value', MCPSECRET_OTHER: 'other-value' },
       permissionRules: { deny: ['Bash(git push:*)', 'mcp__probe__wipe', 'WebSearch'] }, allowedTools: ['Read', 'Edit', 'Write', 'Bash', 'Agent'],
       agents: { investigator: { prompt: 'Look only.' } }, appendSubagentSystemPrompt: 'MEMORY', usageDir: join(dir, 'u'), scratchBase: join(dir, 's') });
   } finally {
@@ -367,6 +367,7 @@ test('guardrails, tools, fan-out and MCP reach copilot; secret values reach its 
   assert.ok(!rec.argv.includes('--deny-tool=shell') && !rec.argv.some((a) => a.startsWith('--available-tools')));
   assert.deepEqual(JSON.parse(rec.mcp), { mcpServers: { probe: { type: 'local', command: 'node', args: ['srv.mjs'], env: { TOKEN: '${MCPSECRET_PROBE_TOKEN}' }, tools: ['*'] } } });
   assert.equal(rec.env.MCPSECRET_PROBE_TOKEN, 's3cret-value');
+  assert.equal(rec.env.MCPSECRET_OTHER, null, 'the agent\'s shell could read it');
   assert.equal(rec.env.GH_TOKEN, null, 'a GitHub credential never reaches the agent');
   assert.equal(rec.env.COPILOT_AUTO_UPDATE, 'false');
   assert.ok(!rec.argv.join(' ').includes('s3cret-value'));
@@ -462,15 +463,18 @@ test('Ask Worca on copilot: only worca\'s MCP server, no custom instructions, no
   assert.ok(!node.record().argv.includes('--no-custom-instructions'));
 });
 
-test('a chat whose worca server failed to start stops with copilot\'s reason instead of answering without its tools', POSIX, async () => {
+test('a chat whose worca server failed to start stops with copilot\'s reason instead of answering without its tools, and is not tried again', POSIX, async () => {
   const dir = tmp();
   const mcpPath = join(dir, 'mcp.json');
   writeFileSync(mcpPath, JSON.stringify({ mcpServers: { worca: { type: 'stdio', command: 'node', args: ['mcp-stdio.mjs'] } } }));
-  const f = fakeCopilot(dir, { fixture: fixturePath('mcp-failed.jsonl') });
+  const fixture = join(dir, 'failed.jsonl');
+  writeFileSync(fixture, readFileSync(fixturePath('mcp-failed.jsonl'), 'utf8').replaceAll('Cannot find module mcp-stdio.mjs', 'connection closed'));
+  const f = fakeCopilot(dir, { fixture });
   const events = [];
   await assert.rejects(runCopilotProcess({ bin: f.bin, cwd: dir, prompt: 'hi', askLockdown: true, sandbox: 'read-only', mcpConfigPath: mcpPath, envScrub: true,
     usageDir: join(dir, 'u'), scratchBase: join(dir, 's'), onEvent: (e) => events.push(e) }), (err) => {
-    assert.match(err.message, /: worca's tools did not start on Copilot, so this chat cannot answer: MCP server process exited before completing the MCP initialize handshake \(exit code 1\); last stderr: Error: Cannot find module mcp-stdio\.mjs$/);
+    assert.match(err.message, /: worca's tools did not start on Copilot, so this chat cannot answer: MCP server process exited before completing the MCP initialize handshake \(exit code 1\); last stderr: Error: connection closed$/);
+    assert.equal(classifyCopilotError(err.message), 'network', 'its words alone would be retried');
     assert.equal(classifyCopilotError(err), null, 'not retried: the next attempt would fail the same way');
     return true;
   });

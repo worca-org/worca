@@ -10,6 +10,7 @@ import {
 } from '../src/core/engines/qwen.mjs';
 import { EVENT_TYPES, isNormalized } from '../src/core/engines/events.mjs';
 import { CAPABILITY_KEYS } from '../src/core/engines/capabilities.mjs';
+import { worcaHome } from '../src/core/projects.mjs';
 import { fakeCursor } from './helpers/fake-cursor.mjs';
 import { fakeQwen, qwenReplyLines } from './helpers/fake-gemini-family.mjs';
 import { fakeGoose } from './helpers/fake-goose.mjs';
@@ -194,6 +195,13 @@ test('spawn: rules and MCP servers ride a system settings file outside the check
   assert.equal(rec.env.MCPSECRET_GH, 's3cret');
   assert.ok(!existsSync(file), 'removed after the spawn');
   assert.ok(!existsSync(join(cwd, '.qwen')), 'nothing written into the checkout');
+});
+
+test('spawn: a step that writes to one folder of the project\'s store can read all of that store, and no other project\'s', POSIX, async () => {
+  const fake = fakeQwen(tmp(), 'ok');
+  const store = join(worcaHome(), 'store', 'shop-1a2b');
+  await runQwenProcess({ cwd: tmp(), bin: fake.bin, prompt: 'go', writableDirs: [join(store, 'plans')] });
+  assert.deepEqual(fake.args().filter((_, i, a) => a[i - 1] === '--include-directories'), [join(store, 'plans'), store]);
 });
 
 test('spawn: a system prompt too long for argv is folded into stdin', POSIX, async () => {

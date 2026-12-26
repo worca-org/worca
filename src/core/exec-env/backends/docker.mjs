@@ -14,7 +14,6 @@ export const SANDBOX_USER = '1000:1000';
 export const HELPER_USER = '990:990';
 export const ROOT_USER = '0:0';
 const HOMES = Object.freeze({ [SANDBOX_USER]: '/home/user', [HELPER_USER]: '/nonexistent', [ROOT_USER]: '/root' });
-// Why: Only the helper user can write here, so an agent cannot move its own deadline.
 export const RUN_DIR = '/run/worca';
 export const DEADLINE_FILE = `${RUN_DIR}/deadline`;
 export const RELAY_PATH = `${RUN_DIR}/egress-relay.mjs`;
@@ -44,7 +43,6 @@ export const WATCHDOG_SCRIPT = [
   '  [ "$(date +%s)" -lt "$d" ] || exit 0',
   'done',
 ].join('\n');
-// Why: The watchdog ends the container on an empty deadline file, so write another file and rename it.
 export const DEADLINE_SCRIPT = 't=$(( $(date +%s) + $2 )); echo "$t" > "$1.tmp" && mv -f "$1.tmp" "$1"';
 export const WRAPPER_SCRIPT = [
   't=$0; w=$1; c=$2',
@@ -96,7 +94,6 @@ class DockerExitError extends Error {
 const goneError = (name, why) => new DockerSandboxError(`the container ${name} is gone${why ? ` (${why})` : ''}`, { state: 'gone' });
 const unreachableError = (why, cause) => new DockerSandboxError(`Docker could not be reached (${why})`, { state: 'unreachable', cause });
 
-// Why: The docker CLI and its plugins must get no secret of the server, so only listed names pass.
 const CLI_ENV = /^(PATH|HOME|USER|LOGNAME|TMPDIR|LANG|LC_ALL|XDG_RUNTIME_DIR|XDG_CONFIG_HOME|SSH_AUTH_SOCK|DOCKER_HOST|DOCKER_CONTEXT|DOCKER_CONFIG|DOCKER_CERT_PATH|DOCKER_TLS_VERIFY|DOCKER_API_VERSION|DOCKER_BUILDKIT|BUILDKIT_PROGRESS)$/;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const SECRET_NAME = /(TOKEN|SECRET|KEY|PASSWORD|PASSWD|CREDENTIAL)/i;
@@ -205,7 +202,6 @@ const userOf = (u) => {
   if (u === HELPER_USER || u === SANDBOX_USER || u === ROOT_USER) return u;
   throw new Error(`unknown sandbox user ${JSON.stringify(u)}`);
 };
-// Why: Shared by all clients: the one that removes a container must stop the relay another one started.
 const relays = new Map();
 const building = new Map();
 
@@ -260,7 +256,6 @@ export function dockerClient(runner, { env = process.env, resources = null, look
     try { child = runner.spawn(args, { env: pass, stdin }); } catch (err) { throw unreachableError(err?.code || err?.message, err); }
     let out = ''; let err = ''; let killed = false; let timedOut = false; let killing = null;
     child.stdout?.setEncoding('utf8'); child.stderr?.setEncoding('utf8');
-    // Why: A listener that throws inside a stream event would end the whole Worca server.
     child.stdout?.on('data', (d) => { if (!stdin && out.length < KEEP_OUTPUT) out += d; try { onStdout?.(d); } catch {} });
     child.stderr?.on('data', (d) => { if (!stdin) err = (err + d).slice(-KEEP_STDERR); try { onStderr?.(d); } catch {} });
     child.stdin?.on?.('error', () => {});
@@ -425,7 +420,6 @@ export function dockerClient(runner, { env = process.env, resources = null, look
       if (runner.network && !relays.get(id)?.alive) {
         await stopEgress(id);
         let network = null; try { network = JSON.parse(info.Config?.Labels?.[LABEL('network')] || 'null'); } catch {}
-        // Why: A relay left by the last Worca process may still hold the port, and the new one could not listen.
         await c(['exec', '-u', HELPER_USER, id, 'sh', '-c', 'pkill -f "egress-rela[y].mjs" ; exit 0']).catch(() => {});
         await startEgress(h.box, network, () => {});
       }

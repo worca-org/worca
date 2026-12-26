@@ -1,7 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readFakeCalls, writeFakeState, fileFakeOsStore } from './helpers/os-store-fake.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -291,18 +291,23 @@ test('two setters started in the same tick both survive with the vault on', asyn
   assert.equal(resolveProviderSecret(p.openrouter.apiKey, process.env, 'providers.openrouter.apiKey'), 'sk-or-tick-0002');
 });
 
-test('store unavailable before vaulting: the save goes to the config file and no vault file appears', async () => {
+test('store unavailable before vaulting: the save goes to the config file, unless another process makes a vault before the write', async () => {
   const home = join(ROOT, 'plain-home');
-  const worca = join(ROOT, 'plain-worca');
+  const vault = join(home, '.worca-cc', 'worca-vault.enc');
   mkdirSync(home, { recursive: true });
   const was = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_HOME: process.env.WORCA_HOME };
   const keys = JSON.parse(readFileSync(STATE, 'utf8')).items;
   writeFakeState(STATE, { state: 'unavailable', items: Object.fromEntries(Object.entries(keys).map(([a, k]) => [a, Buffer.from(k, 'base64')])) });
-  Object.assign(process.env, { HOME: home, USERPROFILE: home, WORCA_HOME: worca });
+  Object.assign(process.env, { HOME: home, USERPROFILE: home, WORCA_HOME: home });
   try {
     await updateProvider('openai', { apiKey: 'sk-plain-fallback' });
     assert.equal(readSettings().providers.openai.apiKey, 'sk-plain-fallback');
-    assert.equal(existsSync(join(worca, '.worca-cc', 'worca-vault.enc')), false);
+    assert.equal(existsSync(vault), false);
+    const { values, recheck } = await settings.sealSecrets([{ field: OPENAI, value: 'sk-plain-late', current: 'sk-plain-fallback', vaulted: true }]);
+    assert.deepEqual(values, ['sk-plain-late']);
+    recheck(readSettings());
+    writeFileSync(vault, '{}');
+    assert.throws(() => recheck(readSettings()), { code: 'VAULT_UNREACHABLE' });
   } finally {
     Object.assign(process.env, was);
   }

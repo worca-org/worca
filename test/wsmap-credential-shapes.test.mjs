@@ -187,12 +187,11 @@ test('cutQuery: a query or fragment outside every placeholder is cut, one in a p
     ['/plain/path', '/plain/path'],
   ]) assert.equal(keys.cutQuery?.(input), want, input);
   const MiB = 1 << 20;
-  for (const unit of ['${', "{'", '{a?', '${`${', '://a:b', '#{x}']) {
-    const s = unit.repeat(Math.floor(MiB / unit.length));
+  for (const s of [...['${', "{'", '{a?', '${`${', '://a:b', '#{x}'].map((unit) => unit.repeat(Math.floor(MiB / unit.length))), `://${':a'.repeat(MiB / 16)}`]) {
     const c0 = process.cpuUsage();
     keys.cutQuery(s);
     const { user, system } = process.cpuUsage(c0);
-    assert.ok((user + system) / 1000 < 1000, `${JSON.stringify(unit)}: ${((user + system) / 1000).toFixed(0)} ms of CPU`);
+    assert.ok((user + system) / 1000 < 1000, `${JSON.stringify(s.slice(0, 8))}: ${((user + system) / 1000).toFixed(0)} ms of CPU`);
   }
 });
 

@@ -193,6 +193,30 @@ test('redactSecrets: the password of a Basic header goes in one pass, also with 
   for (const call of ['Buffer.from', 'btoa']) assert.equal(redactSecrets(`${token}${call}("svc:Zq9pw")`), `npm_***${call}("svc:***")`);
 });
 
+test('redactSecrets: a message word before the credential word in a name (cache_password) still hides the value', () => {
+  assert.equal(redactSecrets('config.set("CACHE_PASSWORD", "admin:zq9pw")'), 'config.set("CACHE_PASSWORD", "***")');
+});
+
+test('redactSecrets: the host of a token client stays, it is an address and no secret', () => {
+  assert.equal(redactSecrets('token_client = TokenClient("auth-svc:8080")'), 'token_client = TokenClient("auth-svc:8080")');
+});
+
+test('redactSecrets: a value whose backtick or f-string does not close on its line is hidden whole, past & , and ;', () => {
+  for (const open of ['`', "f'", 'f"']) assert.equal(redactSecrets(`password = ${open}Zq9ab&cd,ef;gh`), 'password = ***', open);
+});
+
+test('redactSecrets: a password with a URL further along in it is no URL and is hidden', () => {
+  assert.equal(redactSecrets('DB_PASSWORD=Zq9abcd#http://x'), 'DB_PASSWORD=***');
+});
+
+test('redactSecrets: a long URL user of letters and digits is a token, also with - and _ in it', () => {
+  assert.equal(redactSecrets('https://ab12-cd34_ef56-gh78@host/x'), 'https://***@host/x');
+});
+
+test('redactSecrets: a URL password of 2,000 characters is hidden, as some OAuth tokens are that long', () => {
+  assert.equal(redactSecrets(`https://oauth:${'a1'.repeat(1000)}@host/x`), 'https://***@host/x');
+});
+
 test('redactLines: a multi-line PEM body never reaches a per-line reader; the line count is kept', () => {
   const lines = ['cert: |', '  -----BEGIN PRIVATE KEY-----', '  MIIEvQIBADANBgkqhkiG9w0BAQEFAASC', '  token=abc123', '  -----END PRIVATE KEY-----',
     "const h = '-----BEGIN CERTIFICATE-----';", 'KEY="-----BEGIN RSA PRIVATE KEY-----', 'b64body', '-----END RSA PRIVATE KEY-----"', 'password=hunter2'];
@@ -233,7 +257,7 @@ test('redactSecrets and redactLines stay linear on long single-line input (ReDoS
       () => ('!a:' + '!'.repeat(255)).repeat(3656), () => ('a:' + 'b'.repeat(250) + '@tc').repeat(4096), () => ('://a:' + 'b'.repeat(2040) + ' ').repeat(511),
       () => ('://' + 'a@'.repeat(128) + ':' + 'b'.repeat(2000) + ' ').repeat(460), () => ("Auth('a', '" + 'x'.repeat(300)).repeat(3380),
       () => (' -u ' + 'a'.repeat(128) + ':' + 'b'.repeat(256)).repeat(2703), () => ('?sig=' + 'a'.repeat(4096)).repeat(256),
-      () => (' sk-' + 'a'.repeat(31) + '.').repeat(29127), () => ('jdbc:oracle:thin:' + 'a'.repeat(64) + '/' + 'b'.repeat(256)).repeat(3106),
+      () => (' sk-' + 'a'.repeat(31) + '.').repeat(29127), () => 'jdbc:oracle:thin:a/'.repeat(55188), () => ('jdbc:oracle:thin:' + 'a'.repeat(64) + '/' + 'b'.repeat(256)).repeat(3106),
       () => 'token = a.b("' + '\\"'.repeat(1 << 19), () => 'token=f"' + 'x'.repeat(4095) + '"' + 'y'.repeat(1 << 20),
       () => ('"' + 'pwd'.repeat(41) + '": "/' + 'a/'.repeat(128) + '" ').repeat(3900),
       () => 'token = F(' + '"a",'.repeat(262143), () => 'token = F(' + 'host="a",'.repeat(116508), () => ('const token = F("a" ').repeat(52428),

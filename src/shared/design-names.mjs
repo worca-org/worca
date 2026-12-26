@@ -7,7 +7,6 @@ export function isBoardKind(kind) {
   return isDeckKind(kind) || kind === 'video';
 }
 export const SECTION_ID_RE = /^[a-z][a-z0-9-]{0,31}$/;
-// Why: The preview bridge has its own copy of this cap: raised here alone, it refuses a bigger design.
 export const MAX_SECTIONS = 40;
 
 export const OPEN_BUILD_STATUSES = Object.freeze(['planning', 'building', 'integrating', 'paused']);

@@ -164,12 +164,15 @@ test('drops headers outside the allowlist', POSIX, async (t) => {
   assert.equal(h.cookie, undefined); assert.equal(h['x-forwarded-for'], undefined); assert.equal(h['x-api-key'], undefined);
 });
 
-test('body over 32 MiB → 413', POSIX, async (t) => {
+test('a body over 32 MiB gets a 413, however long it is, and the relay goes on with the next call', POSIX, async (t) => {
   const up = await stubUpstream(t);
   const { relay } = await startRelay(t);
   const { baseUrl } = relay.addRoute(route(up.url));
-  await relayError(await post(`${baseUrl}/v1/messages`, { body: Buffer.alloc((32 << 20) + 1, 0x61) }), 413);
+  for (const size of [(32 << 20) + 1, 40 << 20]) {
+    await relayError(await post(`${baseUrl}/v1/messages`, { body: Buffer.alloc(size, 0x61) }), 413);
+  }
   assert.equal(up.seen.length, 0);
+  assert.equal((await post(`${baseUrl}/v1/messages`)).status, 200);
 });
 
 test('upstream redirect → 502, not followed', POSIX, async (t) => {
@@ -454,9 +457,10 @@ async function fakeRelay(opts = {}) {
   const client = { run: async (box, cmd, o) => { onStdout = o.onStdout; setImmediate(() => onStdout('{"t":"ready","port":4999}\n')); return handle; } };
   const logs = [];
   const relay = new ModelRelay({ log: (level, msg) => logs.push(`${level} ${msg}`), ...opts });
-  await relay.start({ client, box: {}, scriptPath: '/x/relay.mjs' });
+  const start = () => relay.start({ client, box: {}, scriptPath: '/x/relay.mjs' });
+  await start();
   return {
-    relay, sent, logs,
+    relay, sent, logs, start,
     req: (id, routeId, body = '') => onStdout(`${JSON.stringify({ t: 'req', id, method: 'POST', path: `/r/${routeId}/v1/messages`, headers: {}, b64: Buffer.from(body).toString('base64') })}\n`),
     raw: (text) => onStdout(text),
     hold: () => { gate = new Promise((r) => { open = r; }); },
@@ -604,6 +608,32 @@ test('a write to an old relay process that ends after a restart leaves the new p
   assert.equal(neu.maxBusy, 1);
   assert.equal(relay._queued, 0, 'the old batch is not taken off the new queue');
   await relay.stop();
+});
+
+test('an error reply to a call from before a restart never reaches the new relay process, where another call may have its id', async () => {
+  let asked; const underWay = new Promise((r) => { asked = r; });
+  let answer; const upstream = new Promise((r) => { answer = r; });
+  const { relay, sent, req, start } = await fakeRelay({ fetchImpl: () => { asked(); return upstream; } });
+  const { id } = relay.addRoute(route('http://upstream.invalid'));
+  req(1, id);
+  await underWay;
+  await relay._lose();
+  await start();
+  answer(new Response('{"error":"busy"}', { status: 429, headers: { 'content-type': 'application/json' } }));
+  await relay.removeRoute(id);
+  assert.deepEqual(sent, []);
+  await relay.stop();
+});
+
+test('stop() while the relay is still starting ends the process that arrives late', async () => {
+  let arrive; let killed = 0;
+  const relay = new ModelRelay();
+  const start = relay.start({ client: { run: () => new Promise((r) => { arrive = r; }) }, box: {}, scriptPath: '/x/relay.mjs' });
+  const refused = assert.rejects(start, /was stopped while it started/);
+  await relay.stop();
+  arrive({ wait: async () => {}, kill: async () => { killed++; } });
+  await refused;
+  assert.equal(killed, 1);
 });
 
 test('a response header that carries a secret is dropped, on a 2xx and on an error reply', async () => {

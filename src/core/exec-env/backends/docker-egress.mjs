@@ -32,7 +32,6 @@ function ownAddresses() {
 export function addressRefusal(addr, mode, own = ownAddresses()) {
   const a = unmapAddress(addr);
   if (!net.isIP(a)) return 'it is not an IP address';
-  // Why: This machine can hold a public address, and a server bound to 0.0.0.0 listens on it too.
   if (own.has(a)) return 'it is an address of this machine';
   const kind = classifyAddress(a);
   if (kind === 'public') return null;
@@ -104,7 +103,6 @@ export function sandboxConnector({ mode, env = process.env, lookup, onRefuse = (
     route: () => 'upstream',
     async tunnel({ host, port }) {
       const r = await route(host, port);
-      // Why: Dial the checked address, never the name: a second lookup can answer with a local one.
       return r.proxy ? tunnelVia(r.proxy, host, port) : dialDirect(r.address, port);
     },
     forward(req, res, { host, port, url }) {

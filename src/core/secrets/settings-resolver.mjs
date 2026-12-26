@@ -49,7 +49,6 @@ export function clearSettingsVaultReader({ file } = {}) {
 export function watchSettingsVaultFile(file, hook) {
   if (reader) return;
   watched = file;
-  // Why: The current signature here would hide a vault made since the caller looked: its keys would read as empty.
   seen = 'none';
   staleHook = hook;
 }
@@ -63,7 +62,6 @@ export function resolveVaultRefSync(ref, { store, field } = {}) {
   if (!reader) {
     if (watched && staleHook) {
       const sig = signature(watched);
-      // Why: Without this check every read of a locked secret asks the OS key store: endless unlock prompts.
       if (sig !== seen) {
         seen = sig;
         try { staleHook(); } catch {}

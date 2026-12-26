@@ -92,6 +92,10 @@ test('toolReadsOutside: Worca\'s outside tools, another server\'s tools and the 
   assert.equal(toolReadsOutside('mcp__worca__web_fetch'), true, 'no input');
 });
 
+test('toolReadsOutside: an engine tool it does not know counts as outside', () => {
+  for (const name of ['web_fetch', 'shell', 'Monitor', 'read', 'a_tool_of_tomorrow', '']) assert.equal(toolReadsOutside(name, {}), true, name);
+});
+
 test('toolReadsOutside: open_tab with a browser counts, with a file or a terminal not, with no readable kind it counts', () => {
   assert.equal(toolReadsOutside('mcp__worca__open_tab', { kind: 'browser', url: 'https://example.com' }), true);
   assert.equal(toolReadsOutside('mcp__worca__open_tab', { kind: 'files', path: 'README.md' }), false);
@@ -117,6 +121,12 @@ const REFUSED_JUDGED_INSIDE = ['change_setting', 'pause_run', 'resume_run', 'sen
   'open_worktree', 'remove_worktree', 'stop_command', 'start_design', 'start_design_build', 'change_design', 'design_questions',
   'edit_canvas', 'build_workflow', 'draft_agent', 'draft_script', 'ask_question', 'list_branches'];
 const REFUSED_BY_INPUT = ['open_tab'];
+const ALLOWED_JUDGED_INSIDE = ['get_run_checkout', 'list_runs', 'list_run_artifacts', 'list_running_actions', 'list_people',
+  'read_attachment', 'list_worktrees', 'read_file', 'grep', 'glob', 'list_projects', 'list_workflows', 'get_workflow', 'get_agent',
+  'list_presets', 'list_scripts', 'get_script', 'list_models', 'get_providers', 'get_network_proxy', 'list_mcp_servers',
+  'get_project_actions', 'get_workspace_stacks', 'get_away_mode', 'list_settings', 'list_task_sources', 'list_memory', 'read_memory',
+  'list_schedules', 'get_schedule', 'list_schedule_activity', 'preview_schedule', 'get_design', 'get_canvas', 'get_security_posture',
+  'get_execution_environments', 'get_project_environment', 'get_secrets_status', 'set_widgets', 'get_widgets'];
 
 test('every tool a woken turn refuses is judged: in OUTSIDE_TOOLS, in the judged-inside list, or judged by its input', () => {
   const outside = new Set(OUTSIDE_TOOLS);
@@ -132,6 +142,15 @@ test('every tool a woken turn refuses is judged: in OUTSIDE_TOOLS, in the judged
 });
 
 const toolBlock = (name, input) => ({ kind: 'tool', id: 'toolu_1', name, input, status: 'done' });
+
+test('every tool a woken turn may use is judged: it answers with outside text, with a run\'s text, proposes, or is listed as inside', () => {
+  const readsRun = (name) => Object.hasOwn(RUN_READER_TOOLS, name) || Object.hasOwn(RUN_COPY_TOOLS, name);
+  for (const name of RUN_EVENT_TOOLS_ALLOWED) {
+    const where = [OUTSIDE_TOOLS.includes(name), readsRun(name), name.startsWith('propose_'), ALLOWED_JUDGED_INSIDE.includes(name)].filter(Boolean).length;
+    assert.equal(where, 1, `${name} is judged exactly once`);
+  }
+  for (const name of ALLOWED_JUDGED_INSIDE) assert.ok(RUN_EVENT_TOOLS_ALLOWED.includes(name), name);
+});
 
 test('threadReadOutside: a marked chat, an old reply\'s web_fetch, an old open_tab whose input was cut; and neither', () => {
   assert.equal(threadReadOutside({ id: 'ask_00000001', readOutside: '2026-12-05T10:00:00.000Z' }, []), true, 'the mark');

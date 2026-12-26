@@ -65,6 +65,7 @@ console.log(JSON.stringify({ type: 'result', result: JSON.stringify([process.env
 test('a guarded spawn never inherits CLAUDE_CODE_SIMPLE or CLAUDE_CODE_SAFE_MODE, which switch every settings hook off', POSIX, async () => {
   assert.deepEqual(await hookSwitchesSeen((dir) => ({ writeGuard: { allowedDirs: [dir] } })), [null, null], 'writeGuard');
   assert.deepEqual(await hookSwitchesSeen((dir) => ({ readGuard: join(dir, 'a.pdf') })), [null, null], 'readGuard');
+  assert.deepEqual(await hookSwitchesSeen((dir) => ({ tryGuard: { logFile: join(dir, 'try.log') } })), [null, null], 'tryGuard');
   assert.deepEqual(await hookSwitchesSeen(() => ({})), ['1', '1'], 'an unguarded spawn keeps the ambient env as it was');
   for (const k of ['CLAUDE_CODE_SIMPLE', 'CLAUDE_CODE_SAFE_MODE']) assert.equal(isReservedModelEnvKey(k), true, `a model entry cannot set ${k}`);
 });

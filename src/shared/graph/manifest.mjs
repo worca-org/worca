@@ -63,7 +63,6 @@ export function buildGraphManifest(tpl, agentsByKey, opts = {}) {
       cell.icon = sanitizeIcon(meta?.icon);
       if (isIconImageUrl(meta?.iconImage)) cell.iconImage = meta.iconImage;
       cell.model = over.model ?? cfg.model ?? '';
-      // Why: An undefined effort means none: the template's would go to a model it was not chosen for on resume.
       cell.effort = Object.hasOwn(over, 'effort') ? (over.effort ?? '') : (cfg.effort ?? '');
       const stepEngine = over.engine ?? (typeof cfg.model === 'string' && cfg.model ? cfg.engine : undefined);
       if (typeof stepEngine === 'string' && stepEngine && stepEngine !== runEngine) cell.engine = stepEngine;

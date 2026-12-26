@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildGraphManifest, manifestPortsFn, manifestTemplate, manifestEngines, manifestWithoutEngines } from '../src/shared/graph/manifest.mjs';
+import { buildGraphManifest, manifestPortsFn, manifestTemplate, manifestEngines, manifestWithoutEngines, sanitizeIcon } from '../src/shared/graph/manifest.mjs';
 import { validateGraph } from '../src/shared/graph/validate.mjs';
 import { normalizeAgentMeta } from '../src/shared/graph/agent-meta.mjs';
 import { imageDataUrl } from '../src/shared/graph/agent-icon.mjs';
@@ -108,6 +108,12 @@ test('node overlays win over template config', () => {
   assert.equal(plan.askQuestions, true);
 });
 
+test('a step whose picked model has no effort gets none, not the effort of the template', () => {
+  const tpl = { ...TPL, nodes: TPL.nodes.map((n) => (n.id === 'n_plan' ? { ...n, config: { ...n.config, effort: 'max' } } : n)) };
+  const effortWith = (pick) => buildGraphManifest(tpl, AGENTS, { overlays: { nodes: { n_plan: pick } } }).graph.nodes.find((n) => n.id === 'n_plan').effort;
+  assert.deepEqual([effortWith({ model: 'claude-haiku-4-5', effort: undefined }), effortWith({ askQuestions: true })], ['', 'max']);
+});
+
 test('a node carries its sub-agent model policy and investigator effort so a resumed run keeps them', async () => {
   await checkRows([
     { name: 'a node carries its sub-agent model policy so a resumed run keeps it', run: () => {
@@ -141,6 +147,18 @@ test('the icon is sanitized and dropped when oversized or script-ish', () => {
     '<circle cx="12" cy="17" r="0.7" fill="currentColor" stroke="none"/>');
   assert.equal(iconOf('<rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9.5 4V2.8h5V4" stroke-linejoin="round"/>'),
     '<rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9.5 4V2.8h5V4" stroke-linejoin="round"/>');
+});
+
+test('an icon with an attribute or a tag that is not on the list is refused, also one that looks harmless', () => {
+  for (const tag of ['use', 'image', 'text', 'style', 'animate', 'defs']) assert.equal(sanitizeIcon(`<${tag}/><path d="M1 1"/>`), '', tag);
+  for (const attr of ['style="fill:url(https://x.test/a)"', 'class="a"', 'id="a"', 'href="#a"', 'filter="url(https://x.test/a)"']) {
+    assert.equal(sanitizeIcon(`<path ${attr} d="M1 1"/>`), '', attr);
+  }
+});
+
+test('an icon is refused when a browser would run what hides between two tags, in a closing tag or behind a stray quote', () => {
+  const evil = '<img src=x onerror=alert(1)';
+  for (const icon of [`${evil} <path d="M1 1"/>`, `<g></g "> ${evil}>">`, `<path "> ${evil}>" d="M1 1"/>`]) assert.equal(sanitizeIcon(icon), '', icon);
 });
 
 test('malformed nodes/wires entries never throw a manifest build', () => {

@@ -49,7 +49,6 @@ export function autoLayout(tpl, portsFn, { x0 = RANK_X0, dx = RANK_DX, y0 = RANK
   const ids = new Set(nodes.map((n) => n.id));
   const edges = nonLoopEdges(tpl, loops, ids);
   const loopFrom = loopOnlyCards(tpl, loops, ids, edges);
-  // Why: Keep the pass limit: two cards wired only to each other by loop wires would never settle, a hang.
   for (let pass = 0; pass < loopFrom.size; pass += 1) {
     let moved = false;
     for (const [id, srcs] of loopFrom) {

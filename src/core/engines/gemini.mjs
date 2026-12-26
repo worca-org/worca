@@ -354,7 +354,6 @@ function normalizeAgyInput(input, cwd) {
       if (typeof v === 'string' && v && !isAbsolute(v) && !v.startsWith('~')) out[k] = resolve(cwd, v);
     }
   }
-  // Why: A parameter name not mapped here hides the written file from the memory write check and the run log.
   if (out.command === undefined && typeof out.CommandLine === 'string') out.command = out.CommandLine;
   if (out.file_path === undefined) {
     const fp = out.TargetFile ?? out.AbsolutePath ?? out.Path;
@@ -642,8 +641,6 @@ export async function runGeminiProcess({
       }
       for (const p of storeProjectDirs(includeDirs)) if (!includeDirs.includes(p)) includeDirs.push(p);
 
-      // Why: agy starts every server in .agents/mcp_config.json of the cwd and of every
-      // --add-dir, approved or not, and has no flag to stop it.
       const { unapprovedAgyMcpStatus, agyMcpRefusalText } = await import('../mcpjson-approval.mjs');
       const mcpCheckOpts = { ...(homeDir ? { homeDir } : {}), git: !noGit };
       const resolvedCwd = resolve(cwd);
@@ -692,7 +689,6 @@ export async function runGeminiProcess({
         });
       }
 
-      // Why: On Linux agy's sign-in sits in the keyring, which it cannot reach without these variables.
       const agyKeepEnv = ['XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'];
       const mergedAllowlist = [...new Set([...(Array.isArray(envAllowlist) ? envAllowlist : []), ...agyKeepEnv])];
       const { env } = composeSpawnEnv({

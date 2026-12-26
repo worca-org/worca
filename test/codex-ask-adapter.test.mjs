@@ -12,6 +12,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { runClaude } from '../src/core/claude-runner.mjs';
 import { fakeCodex } from './helpers/fake-codex.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 const POSIX = process.platform === 'win32' ? { skip: 'POSIX fake bin' } : {};
 const dirs = [];
@@ -428,7 +429,10 @@ test('codexLimitsPoll: a reading when one of the newest rollouts moved; null whe
   const apiKey = tmp();
   rolloutAt(apiKey, THREAD_A, [tokenCount(1, 1, 0, { timestamp: TS, rate_limits: null })], '2026-12-12T10:00:00.000Z');
   assert.equal(await codexLimitsPoll({ homes: [apiKey] })(), null, 'an API-key sign-in: no reading, nothing logged');
-  assert.equal(await codexLimitsPoll()(), null, 'under the test runner the real codex homes are never read');
+  await withEnv({ CODEX_HOME: home }, async () => {
+    assert.ok(latestCodexRolloutLimits(), 'the default codex home has a reading');
+    assert.equal(await codexLimitsPoll()(), null, 'under the test runner the real codex homes are never read');
+  });
 });
 
 test('runCodexProcess: settling records the reading after a completed turn', POSIX, async () => {

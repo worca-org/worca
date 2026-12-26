@@ -7,6 +7,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { gitState } from '../src/core/git-available.mjs';
 import { writeCursorProjectFiles } from '../src/core/engines/cursor.mjs';
 import { snapshotWorktreePatch } from '../src/core/worktree.mjs';
+import { applyPatch, overlayFiles } from '../src/core/exec-env/git-transfer.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -38,6 +39,19 @@ test('Cursor: writing the run checkout\'s .cursor files runs no planted core.fsm
   writeCursorProjectFiles(dir, { '.cursor/cli.json': '{"permissions":{"deny":["Shell(rm)"]}}\n' });
   assert.ok(existsSync(join(dir, '.cursor', 'cli.json')));
   assert.equal(existsSync(mark), false, existsSync(mark) ? readFileSync(mark, 'utf8') : '');
+});
+
+test('sandbox: reading what changed here and applying what a step changed there run no planted core.fsmonitor', POSIX, async () => {
+  const { dir, g } = repo('sandbox');
+  writeFileSync(join(dir, 'f.txt'), 'two\n');
+  const patchFile = join(root, 'step.patch');
+  writeFileSync(patchFile, execFileSync('git', ['diff'], { cwd: dir })); g('checkout', 'f.txt');
+  const { mark, script } = marker(dir, 'sandbox-fsmonitor');
+  g('config', 'core.fsmonitor', script);
+  await overlayFiles({ worktreeDir: dir });
+  await applyPatch({ worktreeDir: dir, patchFile, paths: ['f.txt'] });
+  assert.equal(readFileSync(join(dir, 'f.txt'), 'utf8'), 'two\n');
+  assert.equal(existsSync(mark), false);
 });
 
 test('snapshot: the retained run\'s patch is never made by an external diff (GIT_EXTERNAL_DIFF in worca\'s env)', POSIX, async () => {

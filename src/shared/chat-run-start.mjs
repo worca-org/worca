@@ -5,7 +5,6 @@ export const RUN_START_MODES = Object.freeze(['auto', 'ask']);
 
 export const RUN_START_LIMITS = Object.freeze({ perTurn: 3, perChatPerHour: 10, confirm: 120, startMs: 120_000 });
 
-// Why: A new tool that returns outside text or a run's text must be listed here or below, or that text can start a run.
 export const OUTSIDE_TOOLS = Object.freeze([
   'web_fetch', 'web_search', 'read_tab', 'screenshot_tab', 'find_tasks', 'get_task', 'run_command', 'wait_for', 'read_output',
   'list_blocks', 'test_script', 'discover_mcp_servers',
@@ -14,7 +13,6 @@ export const OUTSIDE_TOOLS = Object.freeze([
 ]);
 
 const WORCA_PREFIX = 'mcp__worca__';
-// Why: An engine tool not named here may bring in outside text: counted as inside, a run could start unasked.
 const ENGINE_INSIDE = new Set(['Read', 'Grep', 'Glob', 'ToolSearch', 'Skill', 'Task', 'Agent', 'TodoWrite']);
 const ENGINE_LISTING_RE = /__(list_mcp_resources|list_mcp_resource_templates)$/;
 const OPEN_TAB_INSIDE = new Set(['files', 'terminal']);

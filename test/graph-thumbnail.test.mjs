@@ -27,6 +27,18 @@ test('thumbnailSvg: numbers only, wires under cards, deterministic', () => {
   assert.equal(svg.includes('fill="none"'), true, 'wire paths never fill');
 });
 
+test('no text of an author gets into the markup of a thumbnail: it could run as script', () => {
+  const evil = '"><img src=x onerror=alert(1)>';
+  const hostile = portsFnFor({ [evil]: { key: evil, displayName: evil, color: evil, icon: evil,
+    inputs: [{ id: 'task', type: 'md', required: true }], outputs: [{ id: 'plan', type: 'md', when: 'always' }] } });
+  const step = (id, x) => ({ id, kind: 'agent', key: evil, x, y: 80, label: evil, config: { model: evil, promptHints: evil, session: evil } });
+  const svg = thumbnailSvg({ id: evil, name: evil, domain: evil, version: 2, sessions: { [evil]: { label: evil } },
+    nodes: [TPL.nodes[0], step(evil, 400), { ...step('n_2', evil), y: evil }, TPL.nodes[2]],
+    wires: [{ id: evil, from: { node: 'n_task', port: 'task' }, to: { node: evil, port: 'task' }, config: { label: evil } }] }, hostile);
+  assert.equal((svg.match(/<rect /g) || []).length, 4);
+  assert.doesNotMatch(svg, /<img|onerror|alert/);
+});
+
 test('thumbnailSvg degrades on empty, dangling and malformed input (never throws, junk never reaches the markup)', async () => {
   await checkRows([
     { name: 'thumbnailSvg degrades on empty / dangling input', run: () => {

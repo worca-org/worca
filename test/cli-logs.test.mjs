@@ -9,6 +9,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { projectStorePath } from '../src/core/store.mjs';
 import { RUN_LOG_FILE } from '../src/core/run-log.mjs';
+import { cmdLogs } from '../src/cli/logs.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -281,4 +282,49 @@ test('a link or a pipe planted at the log is no log: neither printed nor waited 
       assert.doesNotMatch((await done).text, /canary/);
     } },
   ]));
+});
+
+async function followHere(t, id, afterRead) {
+  const lines = [];
+  const db = getDb();
+  const prepare = db.prepare.bind(db);
+  let reads = 0;
+  t.mock.method(db, 'prepare', (sql) => { if (lines.length) afterRead(reads += 1); return prepare(sql); });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let ended = false;
+  const follow = cmdLogs([id, '-f', '--json'], { out: (s) => lines.push(s), c: (_n, s) => s, fail: (m) => { throw new Error(m); } });
+  follow.catch(() => {}).then(() => { ended = true; });
+  while (!ended) { await new Promise((r) => { setImmediate(r); }); t.mock.timers.tick(1000); }
+  assert.equal(await follow, 0);
+  return lines;
+}
+const ends = (id) => getDb().exec(`UPDATE pipelines SET status = 'done' WHERE id = '${id}'`);
+
+test('follow goes on when another process keeps the store locked for a moment', async (t) => {
+  const id = '33330008';
+  const first = line('orchestrator', 'info', 'first line');
+  seedLog(id, [first]);
+  const lines = await followHere(t, id, (n) => { if (n === 1) { ends(id); throw new Error('database is locked'); } });
+  assert.deepEqual(lines, [first, `run ${id} done.`]);
+});
+
+test('follow prints a character whole although it arrived in two reads', async (t) => {
+  const id = '33330009';
+  const [first, rec] = [line('orchestrator', 'info', 'first line'), line('claude', 'info', 'tests pass \u2713')];
+  const file = join(seedLog(id, [first]), RUN_LOG_FILE);
+  const bytes = Buffer.from(`${rec}\n`);
+  const inside = bytes.indexOf('\u2713') + 1;
+  const lines = await followHere(t, id, (n) => {
+    if (n === 1) appendFileSync(file, bytes.subarray(0, inside));
+    if (n === 2) { appendFileSync(file, bytes.subarray(inside)); ends(id); }
+  });
+  assert.deepEqual(lines, [first, rec, `run ${id} done.`]);
+});
+
+test('follow still prints the lines that are written just after the run has ended', async (t) => {
+  const id = '33330010';
+  const [first, last] = [line('orchestrator', 'info', 'first line'), line('orchestrator', 'info', 'last line')];
+  const file = join(seedLog(id, [first]), RUN_LOG_FILE);
+  const lines = await followHere(t, id, () => { ends(id); appendFileSync(file, `${last}\n`); });
+  assert.deepEqual(lines, [first, last, `run ${id} done.`]);
 });

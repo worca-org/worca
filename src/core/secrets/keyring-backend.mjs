@@ -43,8 +43,6 @@ export function keyringOsStore({ keyring, item, kind, probeItem, now = Date.now 
     return track('get', () => entryOf().getSecret(signal));
   }
 
-  // Why: A set or delete that timed out while it waited must not run later: the vault
-  // lock is gone, and the key there may be another vault's.
   async function nativeSet(bytes, signal) {
     while (pending) await pending.promise.catch(() => {});
     if (signal?.aborted) throw storeError('locked');
@@ -100,7 +98,6 @@ export function keyringOsStore({ keyring, item, kind, probeItem, now = Date.now 
       if (signal?.aborted) throw storeError('locked');
       return track('probe', () => nativeProbe(signal));
     },
-    // Why: A delete that timed out must not run later: it could remove the key of a new vault.
     async deleteKey({ signal } = {}) {
       dropPrimed();
       while (pending) await pending.promise.catch(() => {});

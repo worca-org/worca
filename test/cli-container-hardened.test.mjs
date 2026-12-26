@@ -214,6 +214,31 @@ test('up --hardened: checks, writes .env, assembles the files in order, remember
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+const upArgs = async (argv, { dir }) => {
+  const { exec, calls } = fakeDocker();
+  const o = io();
+  assert.equal(await cmdContainer(['up', ...argv], { ...o, exec, dir, env: { WORCA_BROKER_KEY_ANTHROPIC: KEY }, stdin: notTty, ...quiet }), 0, o.fails.join('\n'));
+  return calls.find((k) => k.args.at(-2) === 'up' && k.args.at(-1) === '-d').args;
+};
+
+test('the first up of the hardened box, in an empty folder, already mounts the corporate CA it was given', async () => {
+  const dir = tmp();
+  try {
+    const ca = join(dir, 'corp.pem');
+    writeFileSync(ca, '-----BEGIN CERTIFICATE-----\nMII\n-----END CERTIFICATE-----\n');
+    assert.ok((await upArgs(['--hardened', '--yes', '--no-proxy', '--ca-file', ca, '--projects', '/srv/dev'], { dir })).includes('compose.ca.yml'));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the hardened box keeps its own name and files after a plain up --project', { skip: process.platform === 'win32' && 'POSIX paths' }, async () => {
+  const dir = await readyDir();
+  const project = tmp();
+  try {
+    assert.ok((await upArgs(['--project', project], { dir })).includes('project-mount.yml'));
+    assert.deepEqual(await upArgs(['--hardened', '--yes', '--no-proxy'], { dir }), ['compose', ...FILES, 'up', '-d']);
+  } finally { rmSync(dir, { recursive: true, force: true }); rmSync(project, { recursive: true, force: true }); }
+});
+
 test('up --hardened refuses: --with ssh, a missing key, Podman, an old image, a sign-in left on the volume, a running plain box', async () => {
   const env = { WORCA_BROKER_KEY_ANTHROPIC: KEY, PATH: '/usr/bin' };
   const run = async (argv, over = {}, e = env) => {
@@ -366,6 +391,14 @@ test('posture: every protection on, read from the running box', () => {
   assert.equal(row.status, 'on');
   assert.doesNotMatch(row.detail, /needs no login/);
   assert.match(row.detail, /no login is saved for the proxy proxy\.acme\.example:8080.*worca container proxy login/);
+});
+
+test('posture: the last start in the logs counts, not an earlier one', () => {
+  const on = "worca-entrypoint: agents run as worca-agent; they cannot read worca's settings, database or environment\n";
+  const off = 'worca-entrypoint: cannot start commands as worca-agent (sudo refused); agents run as worca instead\n';
+  const agents = (logs) => postureRows(box({ logs })).rows.find((r) => r.id === 'agents').status;
+  assert.equal(agents(on + off), 'off');
+  assert.equal(agents(off + on), 'on');
 });
 
 test('posture: each protection that is off says so and how to fix it', () => {

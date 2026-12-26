@@ -184,6 +184,10 @@ test('C1: sandboxProblem names the first part the CLI would reject; null when va
   assert.equal(sandboxProblem({ credentials: { envVars: [{ name: 'T', mode: 'mask', decode: 'jwt', extract: '(x)' }] } }), 'sandbox.credentials.envVars[0].decode');
   assert.equal(sandboxProblem({ credentials: { files: [{ path: '/d/', mode: 'mask' }] } }), 'sandbox.credentials.files[0].path');
   assert.equal(sandboxProblem({ credentials: { files: [{ path: '/d', mode: 'mask', maskClaims: ['sub'] }] } }), 'sandbox.credentials.files[0].maskClaims');
+  const pairs = (...names) => sandboxProblem({ credentials: { awsPairs: names.map(([accessKeyIdVar, secretAccessKeyVar]) => ({ accessKeyIdVar, secretAccessKeyVar })) } });
+  assert.equal(pairs(['K1', 'S1'], ['K2', 'S2']), null);
+  assert.equal(pairs(['K1', 'S1'], ['K2', 'S1']), 'sandbox.credentials.awsPairs[1]', 'one variable in two pairs');
+  assert.equal(pairs(['K1', 'K1']), 'sandbox.credentials.awsPairs[0]', 'one variable twice in a pair');
   assert.equal(sandboxProblem(JSON.parse('{"ignoreViolations":{"__proto__":["x"]}}')), 'sandbox.ignoreViolations');
 });
 

@@ -45,12 +45,14 @@ test('cleanText: ANSI, control and format characters are stripped; whitespace co
   assert.equal(cleanText('  x\t\ty​ z  ', 60), 'x y z');
   assert.equal(cleanText('long'.repeat(20), 10), 'longlonglo');
   assert.equal(cleanText(null, 5), '');
+  const c1 = Array.from({ length: 32 }, (_, i) => String.fromCharCode(0x80 + i)).join('');
+  assert.equal(cleanText(`a\u009b31mb${c1}c`, 60), 'a31mbc', 'a terminal can read U+009B as ESC [');
   const s = normalizeShape({ name: 'Plan\x1b[2J\nit', reasoning: 'why\n\nnot', stages: [{ agent: 'implementer' }] });
   assert.equal(s.name, 'Plan it');
   assert.equal(s.reasoning, 'why not', 'reasoning is a single line');
   assert.throws(() => normalizeShape({ stages: [{ id: 'a\x1b[31m', agent: 'implementer' }, { id: 'a', agent: 'reviewer' }] }),
     (e) => e.issues.some((i) => i.code === 'DUP_STAGE_ID' && i.message.includes('"a"') && !i.message.includes('\x1b')));
-  assert.equal(normalizeShape({ stages: [{ agent: 'planner', model: ' claude-\x1b[31mopus-5-5 ' }] }).stages[0].tunables.model, 'claude-opus-5-5');
+  assert.deepEqual(normalizeShape({ stages: [{ agent: 'planner', model: ' claude-\x1b[31mopus-5-5 ', effort: ' hi\x1b[31mgh ' }] }).stages[0].tunables, { model: 'claude-opus-5-5', effort: 'high' });
 });
 
 test('parallel groups mint lettered member ids; nesting and tiny groups are refused', () => {

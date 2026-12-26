@@ -203,7 +203,6 @@ export async function cmdWorkflow(argv, { out, c, fail }) {
         for (const p of applied.written) out(`${c('green', 'wrote')}\t${p}`);
         for (const p of applied.skipped) out(`${c('gray', 'skip')}\t${p}`);
         if (applied.conflicts.length) {
-          // Why: A skipped file can leave a skill that does not run: exit 0 would tell a script it worked.
           out(c('yellow', `\n${applied.conflicts.length} conflict(s) left unresolved (--on-conflict=${onConflict}). Re-run with --on-conflict=overwrite|namespace.`));
           return 1;
         }

@@ -300,7 +300,6 @@ export function detectProxy({ env = process.env, settings, login } = {}) {
 }
 
 const envMap = (c) => Object.fromEntries((c?.Config?.Env || []).map((l) => { const i = l.indexOf('='); return [l.slice(0, i), l.slice(i + 1)]; }));
-// Why: The logs hold earlier starts too: an old line must not report a protection that is off now.
 const lastMatch = (text, pairs) => {
   let best = null; let at = -1;
   for (const [re, v] of pairs) {

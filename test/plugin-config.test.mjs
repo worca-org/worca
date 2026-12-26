@@ -297,3 +297,23 @@ test('vault on: deleteProfile releases that profile\'s entries and keeps the oth
   try { await writePluginConfig(P2, SCHEMA, { token: 'tok-work-0007' }, 'work'); } finally { Date.now = realNow; }
   assert.deepEqual((await vaultOf().list()).filter((e) => e.field === `${P2}/client/token`), [], 'marked entries included');
 }));
+
+test('vault on: a save or a deleted profile of one plugin leaves a dropped entry that another plugin\'s file names again', () => vaultOn(async () => {
+  const { LOCKLESS_GRACE_MS } = await import('../src/core/secrets/store-vault.mjs');
+  await writePluginConfig('scope-other', SCHEMA, { token: 'tok-other-0001' });
+  const text = secretsText('scope-other');
+  const ref = bucket('scope-other').token;
+  await writePluginConfig('scope-other', SCHEMA, { token: 'tok-other-0002' });
+  writeFileSync(join(pluginDataDir('scope-other'), 'secrets.json'), text);
+  createProfile('scope-own', 'work', 'Work');
+  await writePluginConfig('scope-own', SCHEMA, { token: 'tok-own-0003' });
+  await writePluginConfig('scope-own', SCHEMA, { token: 'tok-own-0004' }, 'work');
+  const realNow = Date.now;
+  Date.now = () => realNow() + LOCKLESS_GRACE_MS + 1;
+  try {
+    for (const [how, act] of [['save', () => writePluginConfig('scope-own', SCHEMA, { token: 'tok-own-0005' })], ['deleted profile', () => deleteProfile('scope-own', 'work')]]) {
+      await act();
+      assert.ok((await vaultOf().list()).some((e) => e.ref === ref), how);
+    }
+  } finally { Date.now = realNow; }
+}));

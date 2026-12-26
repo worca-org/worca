@@ -5,6 +5,8 @@ import { join } from 'node:path';
 
 import { createModelChangeValidator, mergeEditPatch, maskEntry, LOCAL_MIN_WINDOW, MODEL_CHANGE_KINDS, MODEL_ERRORS } from '../src/core/ask/model-proposal.mjs';
 import { applyModelChange, defaultModelDeps, validateModelChange } from '../src/core/ask/model-deps.mjs';
+import { findLocalCredentials } from '../src/core/broker-guard.mjs';
+import { SECRET_HEADER_RE, isSecretHeaderName } from '../src/shared/secret-names.mjs';
 import { createAskTools } from './helpers/ask-tools.mjs';
 import { ASK_SYSTEM_RULES } from '../src/core/ask/prompt.mjs';
 import { checkRows } from './helpers/rows.mjs';
@@ -91,6 +93,17 @@ test('credentials only as ${VAR}: literal env tokens, upstream keys and auth hea
   r = await validate({ kind: 'add_model', model: { id: 'oa', upstream: { ...LLAMA, baseUrl: 'https://api.openai.com/v1', apiKey: '${OPENAI_KEY}' } } });
   assert.equal(r.ok, true);
   assert.deepEqual(r.card.warnings, [], 'the variable is set');
+});
+
+test('a header name the shared list calls secret is refused by the chat and reported by the broker too', async () => {
+  const { validate } = fixture();
+  for (const word of SECRET_HEADER_RE.source.split('|')) {
+    const name = `X-${word.replace('[-_]?', '-')}`;
+    assert.ok(isSecretHeaderName(name), name);
+    const model = { id: 'oa', upstream: { ...LLAMA, headers: { [name]: 'value-1' } } };
+    assert.equal((await validate({ kind: 'add_model', model })).errors?.[0], MODEL_ERRORS.secretHeader(name));
+    assert.deepEqual(findLocalCredentials({ models: [model] }), [`catalog model "oa": upstream.headers ${name}`]);
+  }
 });
 
 test('warnings: no prompt limit on a translated model (chat and openai-responses), a too-small local window, a provider that is not ready', async () => {

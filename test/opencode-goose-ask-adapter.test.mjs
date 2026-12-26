@@ -12,6 +12,7 @@ import { buildSpawnEnv } from '../src/core/engines/spawn.mjs';
 import { fakeOpencode } from './helpers/fake-opencode.mjs';
 import { fakeGoose } from './helpers/fake-goose.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 useTempHome(after);
 const POSIX = process.platform === 'win32' ? { skip: 'POSIX shell fixtures' } : {};
@@ -38,7 +39,7 @@ test('OpenCode chat spawn: its own agent denies every tool but worca\'s server, 
   assert.match(agentName, /^worca-chat-[a-z0-9]+$/);
   const server = Object.keys(cfg.mcp)[0];
   assert.match(server, /^worca[a-z0-9]{6}$/, 'a server name no user server can take');
-  assert.deepEqual(cfg.agent[agentName].permission, { '*': 'deny', [`${server}_*`]: 'allow' });
+  assert.deepEqual(Object.entries(cfg.agent[agentName].permission), [['*', 'deny'], [`${server}_*`, 'allow']], 'the last rule that matches wins: the deny of all stands first');
   assert.deepEqual(cfg.agent.general, { disable: true });
   assert.deepEqual(cfg.agent.explore, { disable: true });
   assert.equal(cfg.permission, undefined, 'a chat applies no run guardrail rule: the agent denies everything');
@@ -56,13 +57,29 @@ test('OpenCode chat spawn: its own agent denies every tool but worca\'s server, 
   assert.equal(opencodeChat.modelProblemShort('anthropic/claude-sonnet-5-5'), null);
 });
 
+test('with the key scrub on, a run never gets the key of its provider, unless the allowlist names it: its agent has a shell', POSIX, async () => {
+  await withEnv({ GOOGLE_API_KEY: 'k-1', ANTHROPIC_API_KEY: 'k-1' }, () => Promise.all([
+    [runGooseProcess, fakeGoose, 'google/gemini-3-flash', 'GOOGLE_API_KEY'],
+    [runOpencodeProcess, fakeOpencode, 'anthropic/claude-sonnet-5-5', 'ANTHROPIC_API_KEY'],
+  ].map(async ([run, fakeCli, model, key]) => {
+    const dir = tmp();
+    const fake = fakeCli(dir, 'hi');
+    const keyWith = async (envAllowlist) => {
+      await run({ cwd: dir, bin: fake.bin, prompt: 'p', model, envScrub: true, envAllowlist, scratchBase: tmp() });
+      return fake.env()[key];
+    };
+    assert.deepEqual([await keyWith([]), await keyWith([key])], [undefined, 'k-1'], model);
+  })));
+});
+
 test('OpenCode: a chat\'s per-spawn server name reads as worca\'s own in the stream', () => {
   const n = createOpencodeNormalizer({ mcpServers: ['worcaab12cd'], serverNames: { worcaab12cd: 'worca' } });
   const ev = n.push({ type: 'tool_use', sessionID: 'ses_x', part: { tool: 'worcaab12cd_list_projects', callID: 'c1', state: { status: 'completed', input: {}, output: 'ok' } } });
   assert.equal(ev.find((e) => e.type === 'tool').calls[0].name, 'mcp__worca__list_projects');
 });
 
-test('OpenCode chat: a server alias is stable per thread (a resumed session\'s learned names stay callable), random only without a seed', POSIX, async () => {
+test('OpenCode chat: a server alias is stable per thread (a resumed session\'s learned names stay callable), random only without a seed; its agent name is new on every spawn', POSIX, async () => {
+  const agents = [];
   const spawn = async (seed) => {
     const dir = tmp();
     const fake = fakeOpencode(dir, 'hi', { version: '1.19.4' });
@@ -71,6 +88,7 @@ test('OpenCode chat: a server alias is stable per thread (a resumed session\'s l
       await runOpencodeProcess({ cwd: dir, bin: fake.bin, prompt: 'p', model: 'anthropic/claude-sonnet-5-5', askLockdown: true, sandbox: 'read-only',
         mcpConfigPath: mcpFile(dir), envScrub: true, envAllowlist: [], scratchBase: tmp(), serverAliasSeed: seed });
     } finally { delete process.env.ANTHROPIC_API_KEY; }
+    agents.push(fake.args()[fake.args().indexOf('--agent') + 1]);
     return Object.keys(fake.config().mcp)[0];
   };
   const a1 = await spawn('ask_2867fe2b');
@@ -91,6 +109,7 @@ test('OpenCode chat: a server alias is stable per thread (a resumed session\'s l
   const c2 = await spawn(null);
   assert.notEqual(c2, c1, 'no seed: random per spawn, as before');
   assert.match(c1, /^worca[a-z0-9]{6}$/);
+  assert.equal(new Set(agents).size, agents.length, 'no agent in the user\'s config can be named like the chat\'s and add its permissions');
 });
 
 test('runClaude forwards the thread\'s serverAliasSeed to an opencode chat spawn (drop-at-the-gate guard)', POSIX, async () => {

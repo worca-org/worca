@@ -88,7 +88,6 @@ export function maskAliases(projectDir, masks) {
   const out = [];
   for (const rel of masks) {
     let st; try { st = statSync(join(projectDir, rel)); } catch { continue; }
-    // Why: A case-sensitive Mac volume still opens a name in its other Unicode form, past the mask.
     for (const alias of new Set([swapCase(rel), rel.normalize('NFD'), rel.normalize('NFC')])) {
       if (alias === rel) continue;
       let as; try { as = lstatSync(join(projectDir, alias)); } catch { continue; }

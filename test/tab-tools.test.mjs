@@ -107,6 +107,15 @@ test('addresses: the proxy\'s port rules, and web_fetch\'s allowlist for any oth
   ]);
 });
 
+test('the assistant gets the address of a tab without its query and fragment, which often hold a sign-in token', async () => {
+  const id = mirror.add('', `chat:${CHAT}`, { kind: 'browser', url: 'http://localhost:4400/cb?code=SIGNIN1#token=SIGNIN2' }).id;
+  const shot = await tools.screenshot(CHAT, { tabId: id });
+  const page = await tools.read(CHAT, { tabId: id });
+  assert.match(captured.url, /SIGNIN1/, 'the capture itself opens the whole address');
+  assert.deepEqual([shot.url, shot.caption, page.url],
+    ['http://localhost:4400/cb?…', 'Screenshot of http://localhost:4400/cb?…', 'http://localhost:4400/cb?…']);
+});
+
 test('open_tab: kinds, the project rule, and the assistant mark', async () => {
   await checkRows([
     { name: 'a chat with no project opens nothing', run: () => refuses(tools.open(BARE, { kind: 'files' }), 'NO_PROJECT') },

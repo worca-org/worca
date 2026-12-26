@@ -14,6 +14,7 @@ import { assembleSkills, skillsRelFor } from '../src/core/run-context.mjs';
 import { renderMemoryBlock, MEMORY_BLOCK_INTRO } from '../src/core/memory-store.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
 
 useTempHome(after);
 const POSIX = { skip: process.platform === 'win32' };
@@ -95,6 +96,30 @@ test('guardedCodexHome: the sign-in link follows the user\'s codex home on every
   rmSync(join(a, 'auth.json')); writeFileSync(join(a, 'auth.json'), '{"own":1}');
   guardedCodexHome('A\n', { base, userHome: user });
   assert.equal(readFileSync(join(a, 'auth.json'), 'utf8'), '{"own":1}', 'a sign-in codex wrote in this home is its own');
+});
+
+test('guardedCodexHome: a home whose rules file cannot be written gets no sign-in, so codex never runs without its rules', POSIX, () => {
+  const base = tmp(); const user = tmp();
+  const home = guardedCodexHome('A\n', { base, userHome: user });
+  const rules = join(home, 'rules', 'worca.rules');
+  rmSync(rules); mkdirSync(rules);
+  writeFileSync(join(user, 'auth.json'), '{}');
+  guardedCodexHome('A\n', { base, userHome: user });
+  assert.equal(existsSync(join(home, 'auth.json')), false);
+  rmSync(rules, { recursive: true });
+  guardedCodexHome('A\n', { base, userHome: user });
+  assert.ok(existsSync(join(home, 'auth.json')), 'signed in again once the rules are there');
+});
+
+test('guardedCodexHome: a codex that starts while the sign-in link moves finds one at every moment', POSIX, () => {
+  const base = tmp(); const user = tmp(); const moved = tmp();
+  for (const d of [user, moved]) writeFileSync(join(d, 'auth.json'), '{}');
+  const auth = join(guardedCodexHome('A\n', { base, userHome: user }), 'auth.json');
+  const signedIn = [];
+  const restore = ['rmSync', 'unlinkSync', 'symlinkSync', 'renameSync'].map((name) => patchFs(name, (orig) => (...a) => { const r = orig(...a); signedIn.push(existsSync(auth)); return r; }));
+  try { guardedCodexHome('A\n', { base, userHome: moved }); } finally { for (const undo of restore) undo(); }
+  assert.equal(readlinkSync(auth), join(moved, 'auth.json'));
+  assert.ok(signedIn.length > 0 && !signedIn.includes(false), signedIn.join(', '));
 });
 
 const THREAD = '00000000-0000-4000-8000-0000000000ad';

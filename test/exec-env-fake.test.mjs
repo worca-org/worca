@@ -97,10 +97,12 @@ test('fake: background command streams chunks, kill ends it, killed sandbox is g
   const sdk = createFakeE2b({ root });
   const sb = await sdk.Sandbox.create('worca-agent', { metadata: { worca: '1', worcaRunId: 'r1' }, timeoutMs: 1000 });
   const chunks = [];
-  const h = await sb.commands.run('echo a; sleep 5', { background: true, onStdout: (d) => chunks.push(d) });
+  const h = await sb.commands.run('echo a; sleep 30', { background: true, onStdout: (d) => chunks.push(d) });
   await new Promise((r) => setTimeout(r, 100));
+  const t0 = Date.now();
   await h.kill();
   await assert.rejects(h.wait(), (e) => e.name === 'CommandExitError');
+  assert.ok(Date.now() - t0 < 10_000, 'the children of the command are killed with it');
   assert.equal(chunks.join(''), 'a\n');
   const p = sdk.Sandbox.list({ query: { metadata: { worcaRunId: 'r1' } } });
   assert.equal((await p.nextItems()).length, 1);
@@ -186,6 +188,15 @@ test('e2bClient.readFile with maxBytes streams the file and stops past it (audit
   await assert.rejects(client.readFile(box.box, p, { maxBytes: 100_000 }), (e) => e.code === 'E_TOO_LARGE');
   assert.equal((await client.readFile(box.box, p)).length, 300_000, 'no cap without maxBytes');
   await sdk.Sandbox.kill(box.id);
+});
+
+test('a sandbox file without an end is read no further than the cap', async () => {
+  let sent = 0; let cancelled = false;
+  const endless = new ReadableStream({ pull(c) { if (++sent > 1000) c.close(); else c.enqueue(new Uint8Array(100)); }, cancel() { cancelled = true; } });
+  const client = e2bClient({}, { opts: {} }, { mock: true });
+  await assert.rejects(client.readFile({ files: { read: async () => endless } }, '/x', { maxBytes: 1000 }), (e) => e.code === 'E_TOO_LARGE');
+  assert.ok(sent < 20, `${sent} chunks of 100 bytes were read`);
+  assert.equal(cancelled, true, 'and the download is stopped');
 });
 
 test('the pinned e2b SDK reads a file as a stream (readFile maxBytes, audit 2.7)', (t) => {

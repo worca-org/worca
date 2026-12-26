@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeEnvSpec } from '../src/core/exec-env/env-spec.mjs';
+import { envSpecHash, normalizeEnvSpec } from '../src/core/exec-env/env-spec.mjs';
 import {
   renderSpecLayers, shellWord, SpecDockerfileError, MISE_VERSION, MISE_SHA256, MISE_ROOT,
 } from '../src/core/exec-env/spec-dockerfile.mjs';
@@ -100,6 +100,14 @@ test('values a spec would refuse are refused here too, before any line is writte
     'node@1',
   ];
   for (const b of bad) assert.throws(() => renderSpecLayers(b), SpecDockerfileError, JSON.stringify(b));
+});
+
+test('a value with a quote, a line break, a space or a leading dash never reaches a RUN line, even in a spec with the right hash', () => {
+  for (const bad of ["a'b", 'a\nRUN id', 'a b', '-a']) {
+    for (const s of [{ tools: [{ name: bad, version: '1' }], apt: [] }, { tools: [{ name: 'node', version: bad }], apt: [] }, { tools: [], apt: [bad] }]) {
+      assert.throws(() => renderSpecLayers({ ...s, version: 1, hash: envSpecHash(s) }), SpecDockerfileError, JSON.stringify(s));
+    }
+  }
 });
 
 test('shellWord quotes a single quote safely even though no rule lets one through', () => {

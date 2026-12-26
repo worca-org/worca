@@ -8,6 +8,7 @@ import net from 'node:net';
 
 import { DEFAULT_ALLOW, parseAllow, isAllowed, createProxy } from '../src/core/egress-proxy.mjs';
 import { uiInstanceFile } from '../src/core/ui-instance.mjs';
+import { INFLIGHT_BODY_BYTES } from '../src/broker/service.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -336,6 +337,11 @@ test('compose.broker.yml: worca gets the broker address and no key; the broker p
   assert.doesNotMatch(broker, /^\s+ports:/m, 'no published ports: worca reaches it on the compose network');
   assert.match(broker, /cap_drop:\s*\n\s*- ALL/);
   assert.match(broker, /\/healthz/, 'its own healthcheck (the image\'s targets worca\'s port)');
+});
+
+test('compose.broker.yml: the request bodies the broker holds at once fit four times into its memory limit', () => {
+  const [, mb] = /^ {4}mem_limit: (\d+)m$/m.exec(part(read('docker/compose.broker.yml'), '\n  broker:', '\nvolumes:'));
+  assert.ok(INFLIGHT_BODY_BYTES * 4 <= Number(mb) << 20, `${INFLIGHT_BODY_BYTES} bytes of bodies in ${mb} MB`);
 });
 
 test('compose.instance.yml: cloudflared only under the tunnel profile, in its own container, nothing published', () => {

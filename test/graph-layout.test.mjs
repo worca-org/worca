@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { rankNodes, autoLayout, ROW_GAP } from '../src/shared/graph/layout.mjs';
 import { classifyLoops } from '../src/shared/graph/loops.mjs';
 import { portsFnFor } from '../src/shared/graph/ports.mjs';
@@ -69,6 +70,18 @@ test('autoLayout/rankNodes never throw: malformed entries ignored, empty and wir
       assert.deepEqual(solo, { x: { x: 60, y: 55 } });
     } },
   ]);
+});
+
+test('autoLayout ends for two cards that only feed each other by loop wires', () => {
+  const url = (file) => JSON.stringify(new URL(`../src/shared/graph/${file}`, import.meta.url).href);
+  const reg = { ver: { key: 'ver', verdict: { filename: 'v.json' }, inputs: [{ id: 'fix', type: 'md', required: false, loop: true }], outputs: [{ id: 'review', type: 'md', when: 'blocking' }] } };
+  const tpl = { version: 2, nodes: ['a', 'b'].map((id) => ({ id, kind: 'agent', key: 'ver', x: 0, y: 0, config: {} })),
+    wires: [['a', 'b'], ['b', 'a']].map(([from, to]) => ({ id: `w_${from}`, from: { node: from, port: 'review' }, to: { node: to, port: 'fix' } })) };
+  const script = `import { autoLayout } from ${url('layout.mjs')}; import { portsFnFor } from ${url('ports.mjs')};
+    console.log(Object.keys(autoLayout(${JSON.stringify(tpl)}, portsFnFor(${JSON.stringify(reg)}))).join());`;
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: 20_000 });
+  assert.equal(child.error?.code, undefined, 'it was stopped after 20 seconds');
+  assert.equal(child.stdout.trim(), 'a,b', child.stderr);
 });
 
 test('autoLayout {describe}: a stacked edit-host card clears the label row of the card below it', () => {

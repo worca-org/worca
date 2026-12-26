@@ -103,6 +103,20 @@ test('a good key is stored encrypted, shown only as its last 4 characters, and n
   assert.equal((await call('POST', '/api/slots/anthropic/test')).status, 200);
 });
 
+test('a provider answer that repeats the refused key shows it neither on the key page nor in the store', async () => {
+  const { call } = await session('eve@acme.dev');
+  assert.equal((await call('PUT', '/api/slots/anthropic', { secret: GOOD_KEY })).status, 200);
+  up.set({ mode: 'echo-key' });
+  try {
+    for (const [method, path, body] of [['PUT', '/api/slots/anthropic', { secret: GOOD_KEY }], ['POST', '/api/slots/anthropic/test']]) {
+      const res = await call(method, path, body);
+      assert.equal(res.status, 422);
+      assert.match((await res.json()).error, /Incorrect API key provided: \[removed by worca broker\]/);
+    }
+  } finally { up.set({ mode: 'ok' }); }
+  assert.match(store.getCredential('eve@acme.dev', 'anthropic').verify_error, /provided: \[removed by worca broker\]/);
+});
+
 test('each person sees and changes only their own credentials', async () => {
   const bob = await session('bob@acme.dev');
   assert.equal(bob.me.slots.find((s) => s.id === 'anthropic').state, 'missing');

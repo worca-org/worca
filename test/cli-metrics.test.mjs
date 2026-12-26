@@ -8,7 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { useGitSandbox, makeOrigin, cloneAs, branchFiles } from './helpers/metrics-git.mjs';
 import { addProject } from '../src/core/projects.mjs';
-import { enableTeamMetrics, writeOutbox } from '../src/core/metrics/sync.mjs';
+import { projectKey } from '../src/core/store.mjs';
+import { readTeamMetricsPrefs } from '../src/core/config.mjs';
+import { discoverProject, enableTeamMetrics, writeOutbox } from '../src/core/metrics/sync.mjs';
 import { makeRecord } from './fixtures/team-metrics/records.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -57,6 +59,21 @@ test('worca metrics push flushes a real outbox against a bare origin', { skip: p
   const p = await runCli(['metrics', 'push', '--project', dir]);
   assert.equal(p.code, 0, p.stderr);
   assert.match(p.stdout, /billing-api: nothing pending/);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('worca metrics push finds out that a teammate turned team metrics on, also with nothing to push', { skip: process.platform === 'win32' }, async () => {
+  const root = tmpDir('worca-cli-metrics-mate-');
+  const bare = makeOrigin(root, 'ledger-api');
+  const dir = cloneAs(root, 'machineA', bare, 'ledger-api');
+  await addProject({ name: 'ledger-api', path: dir });
+  await discoverProject(dir, { now: Date.now() - 2 * 3_600_000 });
+  const enabledHere = () => readTeamMetricsPrefs(projectKey(dir)).enabled;
+  assert.equal(enabledHere(), false);
+  await enableTeamMetrics(cloneAs(root, 'machineB', bare, 'ledger-api'), { mode: 'here', attribution: 'git-user' });
+  const r = await runCli(['metrics', 'push']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(enabledHere(), true);
   rmSync(root, { recursive: true, force: true });
 });
 

@@ -156,20 +156,21 @@ test('a lockless release (graceMs) marks a dropped entry, unmarks it when writte
   assert.deepEqual(await marks(), { [r3]: null, [other]: null }, 'an entry of another field is never touched');
 });
 
-test('a scoped lockless release settles a marked entry of a deleted owner on another field, past the grace', async () => {
+test('a scoped lockless release settles a marked entry of a deleted owner on another field, past the grace, never one out of its scope', async () => {
   const c = fresh();
   const { values: [gone, live, other] } = await sealStoreSecrets('plugin',
     [{ field: 'p/old/k', value: 'g-0001' }, { field: 'p/default/k', value: 'l-0002' }, { field: 'q/default/k', value: 'o-0003' }], { home: c.home, env: c.env });
   let t = 1_000_000;
-  const held = new Set([live, other]);
+  const held = new Set([live]);
   const release = (dropped) => releaseStoreRefs('plugin', dropped, { home: c.home, env: c.env, graceMs: 600_000, now: () => t,
     stillReferenced: (ref) => held.has(ref), scope: (field) => field.startsWith('p/') });
   assert.deepEqual(await release([{ ref: gone, field: 'p/old/k' }]), { removed: 0, kept: 0, marked: 1 });
   const { values: [next] } = await sealStoreSecrets('plugin', [{ field: 'p/default/k', value: 'l-0004' }], { home: c.home, env: c.env });
   held.delete(live); held.add(next);
+  assert.deepEqual(await release([{ ref: other, field: 'q/default/k' }]), { removed: 0, kept: 0, marked: 1 });
   t += 600_000;
   assert.deepEqual(await release([{ ref: live, field: 'p/default/k' }]), { removed: 1, kept: 0, marked: 1 });
-  assert.deepEqual((await entries(c)).map((e) => e.ref).sort(), [live, next, other].sort(), 'the deleted owner has no entry left; q is out of scope');
+  assert.deepEqual((await entries(c)).map((e) => e.ref).sort(), [live, next, other].sort(), 'the deleted owner has no entry left; the marked one of q is out of scope');
 });
 
 test('settleDroppedOnPrime removes a past-grace marked entry no file holds and unmarks a held one, once per home', async () => {

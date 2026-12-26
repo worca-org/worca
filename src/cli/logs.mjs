@@ -114,7 +114,6 @@ async function follow(row, path, opts, startOffset, { out, c }) {
   };
   const status = () => {
     try { return (getDb().prepare('SELECT status FROM pipelines WHERE id = ?').get(row.id) || {}).status; }
-    // Why: A store that another process keeps locked must not end the follow.
     catch { return null; }
   };
   const onInt = () => {
@@ -126,7 +125,6 @@ async function follow(row, path, opts, startOffset, { out, c }) {
   try {
     let offset = startOffset;
     let pending = '';
-    // Why: A read can end inside a character: decoding each read alone garbles it.
     let decoder = new StringDecoder('utf8');
     const drain = async () => {
       let fh = null;
@@ -152,7 +150,6 @@ async function follow(row, path, opts, startOffset, { out, c }) {
       await drain();
       const st = status();
       if (st && SETTLED.includes(st)) {
-        // Why: The writer flushes on a timer: the last lines can land just after the status flips.
         await new Promise((r) => setTimeout(r, ms));
         await drain();
         if (pending) print(pending);

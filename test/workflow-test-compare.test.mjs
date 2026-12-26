@@ -65,6 +65,16 @@ test('board 5: tries passed, better, worse, same, why, steady and In short', () 
   assert.deepEqual(m.look, { exampleId: 1, name: 'Bulk invoice export', before: 'Look at ', after: ' before you share v5 draft.' });
 });
 
+test('a criterion that is unreliable or not checked is never named as the reason a version did worse', () => {
+  const quiet = [{ label: 'Unreliable one', met: false, decides: false }, { label: 'Unchecked one', met: null, decides: false }];
+  const failing = tries('b', 1, 'FFF', { cost: 0.5, ms: 1000 });
+  for (const t of failing) { t.verdict.criteria = quiet; t.verdict.checks.push({ label: 'Links not reached', met: false, notChecked: true }); }
+  const m = compareModel({ examples: [{ id: 1, name: 'X' }], a: { label: 'v4' }, b: { label: 'v5 draft' }, tries: [...tries('a', 1, 'PPP', { cost: 0.5, ms: 1000 }), ...failing] });
+  assert.deepEqual(m.examples[0].missedList.map((x) => x.label), [SECTIONS]);
+  assert.equal(m.examples[0].why, `v5 draft missed "${SECTIONS}" (3 of 3 tries)`);
+  assert.deepEqual(m.inShort, [`v5 draft is worse on 1 example, X: it missed "${SECTIONS}" (3 of 3 tries).`]);
+});
+
 test('a difference of one try is "might be luck" and names no reason; nothing changed reads as the same', () => {
   const luck = compareModel({ examples: [{ id: 1, name: 'X' }], a: { label: 'v4' }, b: { label: 'v5 draft' },
     tries: [...tries('a', 1, 'PPF', { cost: 0.5, ms: 1000 }), ...tries('b', 1, 'PPP', { cost: 0.5, ms: 1000 })] });

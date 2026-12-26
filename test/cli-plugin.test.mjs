@@ -137,6 +137,17 @@ test('link + list reflect the lock (name, enabled, linked)', async () => {
   assert.match(list.stdout, /linked/);
 });
 
+test('plugin list over a damaged lock file fails and names the file; it never says that nothing is installed', async () => {
+  const home = await freshDir('worca-cc-cli-plugin-');
+  const root = join(home, '.worca-cc', 'plugins');
+  await mkdir(root, { recursive: true });
+  await writeFile(join(root, 'plugins.lock.json'), '{oops');
+  const r = await run(['plugin', 'list'], { home });
+  assert.equal(r.code, 1, r.stdout);
+  assert.match(r.stderr, /plugins\.lock\.json/);
+  assert.equal(r.stdout, '');
+});
+
 test('exec under WORCA_MOCK prints the canned frame result as JSON on stdout', async () => {
   const home = await freshDir('worca-cc-cli-plugin-');
   const dir = join(await freshDir('worca-cc-plugin-init-'), 'exec-plugin');

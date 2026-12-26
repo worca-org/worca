@@ -1,6 +1,8 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { rmSync } from 'node:fs';
+import { promisify } from 'node:util';
 import { EXEC_ENVS, selectExecEnv, isExecEnvName, describeExecEnvs, getExecBackend } from '../src/core/exec-env/index.mjs';
 import { _registerExecBackendForTests } from '../src/core/exec-env/registry.mjs';
 import { assertBackend } from '../src/core/exec-env/backend.mjs';
@@ -15,6 +17,13 @@ test('EXEC_ENVS is derived from the registry: local first, then e2b and docker',
   assert.equal(getExecBackend('docker').label, 'Local sandbox (Docker)');
   assert.equal(getExecBackend('e2b').label, 'E2B sandbox');
   assert.throws(() => getExecBackend('podman'), /unknown execution environment "podman" \(known: local, e2b, docker\)/);
+});
+
+test('the registry and each sandbox backend can be the first module that a process loads', async () => {
+  await Promise.all(['registry', 'backends/e2b', 'backends/docker'].map((name) => {
+    const url = new URL(`../src/core/exec-env/${name}.mjs`, import.meta.url).href;
+    return promisify(execFile)(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(url)})`]);
+  }));
 });
 
 test('a registered backend is selectable, listed with its label, and its secrets are stripped from host children', () => {

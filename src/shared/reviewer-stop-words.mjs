@@ -1,6 +1,5 @@
 export const REVIEWER_STOP_WORDS = 'Stopped by the reviewer';
 
-// Why: The reason is a model's text: a page must set it as text, as markup it could add its own elements.
 export function reviewReasonText(reason) {
   return typeof reason === 'string' ? reason.replace(/[.\s]+$/, '') : '';
 }

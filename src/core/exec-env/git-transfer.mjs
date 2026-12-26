@@ -15,10 +15,8 @@ import { DEFAULT_SECRET_PATHS, HISTORY_ADDED_ARGS, HISTORY_REMEDY, isSecretPath 
 
 const execFileP = promisify(execFile);
 const MAX_BUFFER = 256 * 1024 * 1024;
-// Why: The project's git config can name programs, and git would start them as Worca: git-guard's env turns them off.
 export const git = async (args, cwd, { env, input } = {}) => {
   const run = execFileP('git', args, { cwd, maxBuffer: MAX_BUFFER, env: env ?? await guardedGitEnv(cwd) });
-  // Why: Git can end before it has read all its input; without a handler that error ends the process.
   if (input !== undefined) { run.child.stdin.on('error', () => {}); run.child.stdin.end(input); }
   return (await run).stdout;
 };
@@ -110,7 +108,6 @@ export async function makeTarGz({ cwd, files, outFile, dereference = true }) {
 }
 
 const APPLY = ['-c', 'core.precomposeunicode=false', '-c', 'attr.tree=', 'apply', '--binary', '--whitespace=nowarn'];
-// Why: Git reads these names as patterns, so a name with brackets would not match itself.
 const only = (way, paths) => paths.map((rel) => `--${way}=${rel.replace(/[\\*?[\]]/g, '\\$&')}`);
 function* commandLines(names) {
   const most = process.platform === 'win32' ? 20_000 : 60_000;
@@ -154,7 +151,6 @@ export async function applyPatch({ worktreeDir, patchFile, paths, links = [] }) 
   await git([...APPLY, '--check', patchFile], worktreeDir);
   const room = new Set(await makingRoom({ worktreeDir, patchFile, paths }));
   const last = paths.filter((p) => isAttributes(p) && !room.has(p));
-  // Why: Noted before the patch is written: after a crash in between, later checks would miss these links.
   if (links.length) await appendRegularFile(await notedLinksFile(worktreeDir), `\0${links.join('\0')}\0`);
   const takeBack = last.length ? await keepInIndex({ worktreeDir, patchFile, paths: last }) : null;
   try {
@@ -214,7 +210,6 @@ export function runFileRefusal(rel, data = '') {
   return pkg && PACKAGE_HOOK_KEYS.some((k) => Object.hasOwn(pkg, k)) ? 'it configures git hooks' : null;
 }
 const isMcpJson = (rel) => fold(rel) === '.mcp.json';
-// Why: Every rule needs a matching name here, or a second link that only this rule refuses is skipped as already known.
 const BELOW = ['x', 'x.md', 'x.rules', 'settings.json', 'hooks.json', '.mcp.json', 'skill.md', 'x/skill.md', 'hooks/x', 'rules/x.rules'];
 const linkNames = (rel, hooksPath) => [rel, ...BELOW.map((n) => `${rel}/${n}`), ...(isIn(fold(hooksPath), fold(rel)) ? [`${hooksPath}/x`] : [])];
 const numstatPaths = (out) => out.split('\0').map((t) => t.replace(/^[\d-]+\t[\d-]+\t/, '')).filter(Boolean);
@@ -309,7 +304,6 @@ async function inScratch({ worktreeDir, filters, names, patchFile, rels, also = 
     const patch = async (paths) => {
       for (const some of commandLines(paths)) {
         const found = new Set(numstatPaths(await git(['-c', 'core.symlinks=true', ...APPLY, '--numstat', '-z', '--apply', ...only('include', some), patchFile], dir, { env: inNone })));
-        // Why: A name that git does not find in the patch would read as no change, and the checks would pass it.
         const missed = some.find((rel) => !found.has(rel) || rel.includes('\ufffd'));
         if (missed !== undefined) throw new Error(missed.includes('\ufffd') ? `the name ${missed} is not UTF-8` : `git does not find ${missed} in the patch`);
       }
@@ -336,8 +330,6 @@ async function inScratch({ worktreeDir, filters, names, patchFile, rels, also = 
       const later = await ask(asked, ['--cached'], inCommit);
       return new Map(paths.map((p) => {
         const each = [...new Set([p, ...all.get(p)])].map((n) => ({ here: here.get(n), later: (all.get(p).includes(n) ? later : here).get(n) }));
-        // Why: One doubtful name is enough: git can commit the file under any of these,
-        // and a checkout then writes another text than was checked.
         return [p, { ...each.find(isUnsure) ?? each[0], each }];
       }));
     };
@@ -440,7 +432,6 @@ async function followLinks(dir, target, textOf = linkText) {
 const relIn = (root, abs) => (abs !== null && isIn(fold(abs), fold(root)) ? abs.split('/').slice(root.split('/').length).join('/') : null);
 
 const readAs = (at, path, to) => [at, ...path.split('/').slice(to ? to.split('/').length : 0)].join('/');
-// Why: readdir's own recursive follows links: a few loops in a submodule would never end.
 async function linksBelow(root, rel) {
   const found = []; const look = [rel];
   for (const p of look) {

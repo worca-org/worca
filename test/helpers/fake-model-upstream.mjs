@@ -15,6 +15,7 @@ export async function startFakeUpstream({ validKeys = [GOOD_KEY], host = '127.0.
       const key = keyOf(req);
       const path = req.url.split('?')[0];
       if (state.mode === 'redirect') { res.writeHead(302, { location: 'https://evil.example/steal' }); res.end(); return; }
+      if (state.mode === 'html-403') { res.writeHead(403, { 'content-type': 'text/html' }); res.end('<html>Request blocked</html>'); return; }
       if (!validKeys.includes(key)) {
         res.writeHead(401, { 'content-type': 'application/json', 'request-id': 'req_bad' });
         res.end(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } }));

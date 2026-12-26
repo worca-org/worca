@@ -133,7 +133,6 @@ export const REMOVED_FLAGS = Object.freeze([
   'chatRunReplies', 'chatWidgets', 'chatsColumn', 'flagsDemo', 'proposedPerspectives', 'rail', 'runPresets', 'runTags',
   'shapeFirst', 'shapeRequirements', 'shaperSmallRuns',
 ]);
-// Why: A step at start still reads these: a key put into REMOVED_FLAGS instead loses what the person chose.
 export const UPGRADED_FLAGS = Object.freeze(['corporateProxy', 'gitAutomations', 'keepAwake', 'secretVault']);
 export const wasFlag = (key) => REMOVED_FLAGS.includes(key) || UPGRADED_FLAGS.includes(key);
 

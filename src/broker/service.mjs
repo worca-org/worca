@@ -9,7 +9,6 @@ import { gheTenantOfUrl } from '../core/ghe-host.mjs';
 import { fetchUpstream } from './upstream-request.mjs';
 import { MAX_REQUEST_BYTES, UPSTREAM_IDLE_MS, CLIENT_DRAIN_MS, OAUTH_BETA, mergeBetas, upstreamRequestHeaders, agentResponseHeaders } from './wire.mjs';
 
-// Why: The container has 256 MB (docker/compose.broker.yml): a larger budget gets the broker OOM-killed.
 export const INFLIGHT_BODY_BYTES = 64 << 20;
 const MAX_SCRUBBED_BODY = 8 << 20;
 const MAX_ERROR_BODY = 64 << 10;
@@ -36,8 +35,6 @@ function readBody(req, limit, take = null, { idleMs = 0, totalMs = 0 } = {}) {
   return new Promise((resolveP, rejectP) => {
     const parts = []; let n = 0; let stopped = false;
     let idle = null;
-    // Why: The idle deadline alone is not enough: a body that trickles in would hold the shared budget for good.
-    // Why: Without the total deadline a client that drips bytes holds the shared budget for good.
     const total = totalMs > 0 ? setTimeout(() => stop('E_TIMEOUT'), totalMs) : null;
     const clear = () => { clearTimeout(idle); clearTimeout(total); };
     const arm = () => { if (idleMs > 0) { clearTimeout(idle); idle = setTimeout(() => stop('E_TIMEOUT'), idleMs); } };
@@ -295,7 +292,6 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
           store.resealCredential(r.bill_to, r.slot, seal(config.vaultKey, secret, { billTo: r.bill_to, slot: r.slot }));
           rotated++;
           continue;
-        // Why: One row that cannot be opened must not throw here: the broker would not start for anybody.
         } catch {}
       }
       unreadable++;
@@ -317,7 +313,6 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
     const fail = (status, type, message, extra) => { const e = brokerError(slot.protocol, status, type, message); sendJson(res, e.status, e.body, extra); };
     const refuseAuth = (message) => fail(403, 'authentication_error', message);
 
-    // Why: Without a 200 here the claude CLI's connection probe fails; it sends no token.
     if (req.method === 'HEAD' && rest === '/api/hello') { res.writeHead(200, { 'content-length': '0' }); res.end(); return; }
     if (pathIssue(rest) || !isAllowedPath(slot, req.method, rest)) {
       fail(403, 'permission_error', `${req.method} ${rest} is not allowed for slot ${slot.id}`);
@@ -373,7 +368,6 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
     }
 
     const baseHeaders = { ...upstreamRequestHeaders(req.headers, slot.headers), 'content-length': String(body.length) };
-    // Why: Copilot's slot also serves Messages: read as OpenAI, a reply loses its model and input tokens.
     const tapProtocol = /\/v1\/messages$/.test(rest) ? 'anthropic' : slot.protocol;
 
     const plan = subscription ? 'subscription' : (slot.auth === 'copilot' ? 'copilot' : null);
@@ -398,9 +392,9 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
       log(`${new Date(now()).toISOString()} ${tok.bill_to} ${slot.id} ${usage?.model || '-'} ${status} in=${usage?.inputTokens || 0} out=${usage?.outputTokens || 0} usd=${usd.toFixed(4)} ${now() - started}ms`);
     };
 
+    const dropBody = () => { body = null; hold.release(); };
     let up = null;
     let tap = null; let tapStatus = 0;
-    // Why: A Copilot token has no known key shape: only this list scrubs it from an echoed error.
     let authSecrets = [];
     let clientGone = false;
     res.on('close', () => { if (!res.writableFinished) clientGone = true; });
@@ -429,8 +423,7 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
       });
       up.on('response', (ur) => onResponse(ur, attempt));
       up.end(body);
-      // Why: Without `body = null` a long stream keeps a body in memory that the budget no longer counts.
-      if (slot.auth !== 'copilot') { body = null; hold.release(); }
+      if (slot.auth !== 'copilot') dropBody();
     };
 
     const onResponse = (ur, attempt) => {
@@ -441,7 +434,7 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
         send(1);
         return;
       }
-      body = null; hold.release();
+      dropBody();
       if (status >= 300 && status < 400) {
         ur.resume();
         finish(502, null);
@@ -458,7 +451,6 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
             store.setVerify(tok.bill_to, slot.id, { ok: false, error: `${status} from the provider`, now: now() });
             credCache.delete(`${tok.bill_to}|${slot.id}`);
             let detail = text;
-            // Why: An error page may be HTML: a throw in this event handler ends the whole broker.
             try { const j = JSON.parse(text); detail = j?.error?.message || detail; } catch {}
             refuseAuth(`your ${slotName(slot)} was rejected by the provider (${String(detail).slice(0, 200)}). Replace it: ${whereToAdd(slot)}`);
             return;
@@ -509,7 +501,6 @@ export function createBrokerService({ config, slots: baseSlots, store, log = () 
         }
       });
       ur.on('end', () => { if (!clientGone) res.end(); finish(status, tap.end()); });
-      // Why: A stream that breaks off was still paid for: booked as null, it would cost nothing.
       ur.on('error', () => { finish(status, tap.end()); res.destroy(); });
     };
     await send(0);

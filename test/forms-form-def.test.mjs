@@ -125,6 +125,10 @@ test('a row widget binds ROWS: a list of objects, with a text id where the answe
   assert.deepEqual(codes(below), [], 'and so is a bind below an opaque object (C3)');
 });
 
+test('a table may show a file: it does not have to bind rows', () => {
+  assert.deepEqual(codes(edit(releaseForm, (f) => { f.layout.push({ widget: 'table', bind: 'data.report' }); })), []);
+});
+
 test('`options.from` binds rows too; a file widget binds a FILE', () => {
   const at = (f) => validateFormDef(f, { id: 'f' }).errors.map((e) => `${e.path}|${e.code}|${e.message}`);
   assert.deepEqual(at(edit(planForm, (f) => { f.layout[2].columns[1][0].options = { from: 'data.goal' }; })), ['layout#5|bad-bind|"options.from": "select" needs a list of objects']);

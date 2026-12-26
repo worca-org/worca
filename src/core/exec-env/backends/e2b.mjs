@@ -1,4 +1,3 @@
-// Why: Load e2b-sdk.mjs only inside a call: a static import closes a cycle through settings.mjs and can crash at start.
 import { createHash } from 'node:crypto';
 import { E2B_DEFAULT_TEMPLATE, CONTROL_REQUEST_TIMEOUT_MS, FILE_REQUEST_TIMEOUT_MS, STATUS_REQUEST_TIMEOUT_MS, DEFAULT_E2B_MAX_SANDBOXES,
   DEFAULT_E2B_MAX_WAIT_MIN, e2bConnection, e2bPreflight, redactKey } from '../e2b-config.mjs';
@@ -82,7 +81,6 @@ export function e2bClient(sdk, conn, { mock = false } = {}) {
       if (stdin) { handle = r; drain(r); }
       return r;
     },
-    // Why: The sandbox decides the size: reading the whole file before the check could use up all memory.
     readFile: async (box, path, { maxBytes = null } = {}) => {
       if (maxBytes == null) return Buffer.from(await box.files.read(path, { format: 'bytes', requestTimeoutMs: FILE_REQUEST_TIMEOUT_MS }));
       const stream = await box.files.read(path, { format: 'stream', requestTimeoutMs: FILE_REQUEST_TIMEOUT_MS });

@@ -169,6 +169,25 @@ test('codex: a custom provider at the relay with a dummy key; worca signs with t
     } finally { await env.close('test'); }
   }));
 
+test('codex that is gone while a reply still streams: the tokens of that reply are booked once it ends', POSIX, async () => {
+  const { env } = await sandboxFor({ cli: 'codex', stub: null, lines: [], serverEnv: { CODEX_API_KEY: CODEX_KEY } });
+  try {
+    let end;
+    env.relay.fetchImpl = async () => new Response(new ReadableStream({ start(c) {
+      c.enqueue(Buffer.from(sse([{ type: 'response.created' }])));
+      end = () => { c.enqueue(Buffer.from(sse([{ type: 'response.completed', response: { model: 'gpt-5.5', usage: { input_tokens: 9, output_tokens: 7 } } }]))); c.close(); };
+    } }), { headers: { 'content-type': 'text/event-stream' } });
+    const { id } = env.openEngineRoute('codex');
+    const reply = await fetch(`${env.relay.baseUrlFor(id)}/responses`, { method: 'POST', body: '{}' });
+    const booked = [];
+    env.closeEngineRoute(id, (e) => booked.push(e), { cost: true });
+    assert.deepEqual(booked, []);
+    end();
+    await reply.text();
+    assert.deepEqual(booked.map((e) => [e.type, e.byModel['gpt-5.5'].output_tokens]), [['relayCost', 7]]);
+  } finally { await env.close('test'); }
+});
+
 for (const [model, type, path, wire] of [['claude-sonnet-4.5', 'anthropic', '/v1/messages', undefined], ['gpt-5-mini', 'openai', '/responses', 'responses'],
   ['gpt-4.1', 'openai', '/chat/completions', 'completions']]) {
   test(`copilot (${model}): offline mode pointed at the relay; worca signs ${path} with the PAT and the CLI's headers`, POSIX, () =>

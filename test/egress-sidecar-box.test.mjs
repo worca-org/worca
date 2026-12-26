@@ -184,6 +184,18 @@ test('worca proxy in the box acts on the sidecar: login (stdin), status, test, l
   } finally { await r.close(); rmSync(home, { recursive: true, force: true }); }
 });
 
+test('worca proxy login next to a sidecar deletes the login an older Worca saved in the box', async () => {
+  const r = await rig();
+  const home = boxHome();
+  try {
+    saveProxyLoginPlain(LOGIN, { home, env: {} });
+    const o = io();
+    assert.equal(await cmdProxy(['login'], { ...o, env: boxEnv(r.s), home, input: Readable.from(['Domain\\User\nPassword\n']) }), 0, o.lines.join('\n'));
+    assert.equal(existsSync(proxyLoginFile(home)), false);
+    assert.match(o.lines.join('\n'), /the old login in the box was deleted/);
+  } finally { await r.close(); rmSync(home, { recursive: true, force: true }); }
+});
+
 test('the broker\'s call to a model provider gets out through a sidecar that logs in to an NTLM proxy', { timeout: 30_000 }, async () => {
   const model = await startFakeModel();
   const modelPort = Number(new URL(model.url).port);

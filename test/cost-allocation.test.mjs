@@ -33,6 +33,11 @@ test('by client then project: top 5 + Other + Unallocated; spend sums equal the 
   assert.equal(m.rows[0].runs, 2, 'the spender counts money, not a run');
 });
 
+test('spend of a run with a plain tag, one without a value, is in the row of that tag and not Unallocated', () => {
+  const m = allocate([run('a', 5, { spike: '' }), run('b', 2, {})], { by: 'tag:spike' });
+  assert.deepEqual(m.rows.map((r) => [r.kind, r.label, r.spentUsd]), [['value', 'spike', 5], ['none', 'Unallocated', 2]]);
+});
+
 test('Ask Worca is a last row and is part of the total; allocated share leaves it and Unallocated out', () => {
   const m = allocate(RUNS, { by: 'tag:client', rate: 35, askUsd: 1.2 });
   assert.equal(m.rows.at(-1).label, 'Chat');

@@ -25,10 +25,13 @@ test('gate 1: secret/envDefault are typed, text-widget-only, and a secret field 
       const bad2 = validateFormDef(def((d) => { d.layout[3].envDefault = 'not a name'; }));
       assert.match(JSON.stringify(bad2.errors), /environment variable NAME/);
     } },
-    { name: 'gate 1: a secret field cannot carry a default, an enum, or be required', run: async () => {
+    { name: 'gate 1: a secret field cannot carry a default, an enum, one of them taken from data, or be required', run: async () => {
+      const fromData = (d, key) => { d.data.properties.keys = { type: 'array', items: { type: 'string' } }; d.data.properties.key = { type: 'string' }; d.answer.properties.apiKey[key] = key === 'enumFrom' ? 'data.keys[]' : 'data.key'; };
       for (const [label, mutate] of [
         ['default', (d) => { d.answer.properties.apiKey.default = 'x'; }],
         ['enum', (d) => { d.answer.properties.apiKey.enum = ['a', 'b']; }],
+        ['defaultFrom', (d) => fromData(d, 'defaultFrom')],
+        ['enumFrom', (d) => fromData(d, 'enumFrom')],
         ['required', (d) => { d.answer.required = ['apiKey']; }],
       ]) {
         const r = validateFormDef(def(mutate));

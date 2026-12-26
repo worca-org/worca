@@ -138,6 +138,18 @@ test('an isolated spawn uses the subscription: Bearer + merged betas, tokens rec
   assert.ok(s.inputTokens > 0);
 });
 
+test('a provider that refuses with an HTML page: the agent and the key page are told so, and the broker goes on', { timeout: 10_000 }, async () => {
+  const save = () => broker.service.saveCredential('hal@acme.dev', 'anthropic', GOOD_KEY);
+  assert.equal((await save()).ok, true);
+  up.set({ mode: 'html-403' });
+  try {
+    const res = await call(await mint('hal@acme.dev'));
+    assert.equal(res.status, 403);
+    assert.match((await res.json()).error.message, /was rejected by the provider \(<html>Request blocked<\/html>\)/);
+    assert.match((await save()).error, /was not accepted: 403: <html>Request blocked/);
+  } finally { up.set({ mode: 'ok' }); }
+});
+
 test('an API key still goes as x-api-key and is priced', async () => {
   assert.equal((await broker.service.saveCredential('bob@acme.dev', 'anthropic', GOOD_KEY)).kind, 'api-key');
   const token = await mint('bob@acme.dev');

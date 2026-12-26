@@ -40,7 +40,6 @@ export const leftOutText = (why, dir) => `${why}. Make it and its folder accessi
 const NODE_CLOSING = /^(?:Node\.js v\d|\(Use `node --trace)/;
 const isFrame = (row) => /^\s*(?:at (?:.*(?::\d+:\d+\)?|:line \d+|<anonymous>\)?|\((?:native|index \d+)\))|[^\s(]+\(.*\))(?: \{|,)?|\.\.\. \d+ (?:lines matching .*|more))\s*$/.test(row ?? '');
 const BARE_ERROR = /^(.*?)\[([\w$.]*(?:Error|Exception)\b.*)\](?: \{)?$/;
-// Why: BARE_ERROR alone is quadratic: one long line of a dead program's stderr would block the server.
 const isBare = (row) => /\](?: \{)?$/.test(row) && BARE_ERROR.test(row);
 const ERROR_HEAD = /^(?:\S.* )?[\w$.]*(?:Error|Exception)(?: \[\w+\])?(?::|$)/;
 

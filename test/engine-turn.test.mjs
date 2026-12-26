@@ -256,6 +256,14 @@ test('a failure\'s own code in the stream gives its class, whatever stderr and t
   })));
 });
 
+test('a stop that comes after the process ended well keeps the finished turn', POSIX, async () => {
+  const ctrl = new AbortController();
+  const late = { type: 'message', message: { id: 'm2', role: 'assistant', created: 2, content: [{ type: 'text', text: 'bye' }] } };
+  const { out, err } = await turn(ENGINES.goose, { opts: { signal: ctrl.signal }, lines: [...ENGINES.goose.ok('hello', 0), late], onEvent: (ev) => { if (ev.text === 'bye') ctrl.abort(); } });
+  assert.equal(ctrl.signal.aborted, true);
+  assert.equal(out?.text, 'hello\nbye', String(err));
+});
+
 test('a sub-agent\'s tool calls do not count against the turn cap', POSIX, async () => {
   const [init, call, ...rest] = ENGINES.qwen.ok('hello', 1);
   const { out, err } = await turn(ENGINES.qwen, { opts: { maxTurns: 1 }, lines: [init, call, { ...call, parent_tool_use_id: 'a1', message: { ...call.message, id: 's1' } }, ...rest] });

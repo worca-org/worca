@@ -115,7 +115,6 @@ const CREDENTIALS = Object.freeze({
   envVars: listOf((e, at) => credentialProblem(e, true, at)),
   allowPlaintextInject: isBool,
   awsPairs: { problem: (v, at) => {
-    // Why: The CLI refuses a variable used in two slots and then drops the whole settings file, guards too.
     const seen = new Set();
     return listOf((e, here) => {
       const p = shapeProblem(e, AWS_PAIR, here);

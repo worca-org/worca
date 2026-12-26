@@ -53,8 +53,6 @@ export async function copyStoreRefs(store, items, { home, env, subject = 'The se
   }
 }
 
-// Why: `stillReferenced` must know every field `scope` accepts: a marked entry
-// it denies is removed though a file still names it.
 export async function releaseStoreRefs(store, dropped, opts = {}) {
   const out = await releaseOwn(store, dropped, opts);
   await retryPendingSettle(opts.home ?? worcaHome(), opts.env);
@@ -99,7 +97,6 @@ function releaseFailed(err, log) {
   return { removed: 0, kept: 0, error };
 }
 
-// Why: Never settle a marked entry out of scope: another plugin's file may still use it, and it would be lost.
 async function releaseAfterGrace(store, dropped, { home, env, stillReferenced, graceMs, scope, now, log }) {
   try {
     const vault = await vaultForHome({ home, env });

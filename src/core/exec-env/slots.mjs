@@ -30,7 +30,6 @@ export async function acquireSandboxSlot({ pool = 'e2b', cap, signal = null, onW
         inUse.set(pool, mine + 1);
         remote = countRunning ? await Promise.resolve().then(countRunning).catch(() => 0) : 0;
         if (remote < cap) break;
-        // Why: No wake here: the waiting runs would wake each other in a loop and flood the provider with counts.
         give(pool);
       }
       if (!told) { told = true; waiters.set(pool, slotWaiters(pool) + 1); onWait({ inUse: Math.max(mine, remote), cap }); }

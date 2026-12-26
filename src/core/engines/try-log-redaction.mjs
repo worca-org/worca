@@ -36,8 +36,6 @@ export function redactTryLogOnce(file, redactor) {
       const next = [...lines, torn].join('\n');
       if (next === text) return 'unchanged';
       const now = lstatSync(file);
-      // Why: A line that a connector appends after the read is lost when the rename replaces the file.
-      // Why: A line written meanwhile would be lost with the rename, so a log that grew is read again.
       if (now.size !== st.size || now.mtimeMs !== st.mtimeMs) continue;
       tmp = `${file}.worca-${process.pid}-${randomBytes(4).toString('hex')}.tmp`;
       writeFileSync(tmp, next, { encoding: 'utf8', flag: 'wx' });

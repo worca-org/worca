@@ -7,7 +7,6 @@ const CRIT_ID_RE = /^k_[a-z0-9]{1,24}$/;
 const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:[\]-]{0,99}$/;
 
 export const criterionText = (s) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim() : '');
-// Why: People's answers are stored under a hash of this key: change its form and they no longer count.
 export const criterionKey = (s) => normText(criterionText(s)).replace(/[.!]+$/, '').trim();
 
 export function normaliseCriteria(raw, newId) {

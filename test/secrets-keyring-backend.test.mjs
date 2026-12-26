@@ -107,6 +107,36 @@ test('a timed-out setKey never writes later: the hung read is released, and 0 se
   assert.equal(log.sets, 0);
 });
 
+test('a setKey given up while it waits behind another one never writes later', async () => {
+  let release;
+  const { keyring, log } = fakeModule({ setImpl: () => (log.sets > 1 ? Promise.resolve() : new Promise((r) => { release = r; })) });
+  const s = keyringOsStore({ keyring, item: ITEM, kind: 'keychain' });
+  const ac = new AbortController();
+  const first = s.setKey(randomBytes(32));
+  const late = s.setKey(randomBytes(32), { signal: ac.signal });
+  await new Promise((r) => setImmediate(r));
+  ac.abort();
+  release();
+  await first;
+  await assert.rejects(late, { code: 'locked' });
+  assert.equal(log.sets, 1);
+});
+
+test('a deleteKey given up while it waits behind a pending read never deletes later', async () => {
+  let release;
+  const { keyring, log } = fakeModule({ held: randomBytes(32), getImpl: () => new Promise((r) => { release = r; }) });
+  const s = keyringOsStore({ keyring, item: ITEM, kind: 'keychain' });
+  const ac = new AbortController();
+  const read = s.getKey();
+  const late = s.deleteKey({ signal: ac.signal });
+  await new Promise((r) => setImmediate(r));
+  ac.abort();
+  release(null);
+  await read;
+  await assert.rejects(late, { code: 'locked' });
+  assert.equal(log.deletes ?? 0, 0);
+});
+
 test('primed: returned once within 1000 ms; a second getKey, or one after 1000 ms, asks the library', async () => {
   let t = 1_000_000;
   const now = () => t;

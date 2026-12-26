@@ -10,7 +10,7 @@ import {
 } from '../src/core/engines/goose.mjs';
 import { EVENT_TYPES, isNormalized } from '../src/core/engines/events.mjs';
 import { CAPABILITY_KEYS } from '../src/core/engines/capabilities.mjs';
-import { fakeGoose } from './helpers/fake-goose.mjs';
+import { fakeGoose, gooseReplyLines } from './helpers/fake-goose.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const FIX = new URL('./fixtures/goose/', import.meta.url);
@@ -243,6 +243,28 @@ test('spawn: resume passes --resume --name; a gone session retries fresh once, s
   assert.equal(r.text, 'fresh');
   assert.ok(events.some((e) => e.type === 'stderr' && /is gone; starting a fresh one/.test(e.text)));
   assert.ok(!second.args().includes('--resume'));
+});
+
+test('a resumed session starts its MCP servers from the same path as the run before', POSIX, async () => {
+  const mcpConfigPath = join(tmp(), 'mcp.json');
+  writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers: { gh: { command: 'gh-mcp' } } }));
+  const fake = fakeGoose(tmp(), 'done');
+  const opts = { cwd: tmp(), bin: fake.bin, prompt: 'go', mcpConfigPath, scratchBase: tmp() };
+  const started = () => fake.args()[fake.args().indexOf('--with-extension') + 1];
+  let sessionId = null;
+  await runGooseProcess({ ...opts, onEvent: (e) => { sessionId = e.sessionId ?? sessionId; } });
+  const first = started();
+  await runGooseProcess({ ...opts, resumeSessionId: sessionId });
+  assert.ok(fake.args().includes('--resume'));
+  assert.equal(started(), first);
+});
+
+test('goose is told the project folder, not the one Worca runs in, in PWD', POSIX, async () => {
+  const cwd = tmp();
+  const bin = join(tmp(), 'goose');
+  const lines = gooseReplyLines('the PWD').map((l) => JSON.stringify(l)).join('\n');
+  writeFileSync(bin, `#!/usr/bin/env node\nconsole.log(${JSON.stringify(lines)}.replace('the PWD', process.env.PWD));\n`, { mode: 0o755 });
+  assert.equal((await runGooseProcess({ cwd, bin, prompt: 'go', scratchBase: tmp() })).text, cwd);
 });
 
 test('spawn: a provider error fails the run with its class even though goose exits 0', POSIX, async () => {

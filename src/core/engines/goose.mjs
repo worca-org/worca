@@ -277,9 +277,6 @@ export async function runGooseProcess({
       const realHome = agentId ? agentId.home : (process.env.HOME || homedir());
 
       const guardOn = hostGuardEnabled();
-      // Why: A run's agent has a shell and could read a provider key, so only a chat gets those variables.
-      // Why: With the key scrub on, a provider prefix here would hand the provider's key to a
-      // run's agent, which has a shell. Only the allowlist may pass a key.
       const envOpts = { envScrub, envAllowlist, prefixes: ['GOOSE_', ...(ask ? providerEnvPrefixes(model) : [])], hostPid: guardOn ? process.pid : null };
 
       const base = scratchBase || join(worcaHome(), 'tmp', 'goose');
@@ -306,7 +303,6 @@ export async function runGooseProcess({
       const mcpNames = Object.keys(scripts);
       const writeWrappers = () => {
         if (!mcpNames.length) return { dir: null, extensions: direct };
-        // Why: goose starts a session's stored extensions again on resume, so their paths must stay the same.
         const dir = join(base, sessionName);
         try {
           mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -322,7 +318,6 @@ export async function runGooseProcess({
       if (sys && Buffer.byteLength(sys, 'utf8') > GOOSE_ARGV_LIMIT) { stdin = foldSystemPrompt(sys, stdin); sys = ''; }
 
       const { env } = composeSpawnEnv({ ...envOpts, ...(Object.keys(mcpEnv).length ? { runEnv: mcpEnv } : {}), ...(tryGuard ? { tryGuard } : {}) });
-      // Why: An inherited PWD names Worca's folder, and a tool that trusts it works in the wrong project.
       Object.assign(env, { PWD: cwd, GOOSE_MODE: 'auto' });
       if (ask) {
         if (!agentId) for (const d of ['.config', '.local/share', '.local/state', '.cache']) mkdirSync(join(home, d), { recursive: true, mode: 0o700 });

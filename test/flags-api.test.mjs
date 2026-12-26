@@ -59,14 +59,15 @@ test('createFlags: set validates, cascades requires, stores only non-defaults, e
       await assert.rejects(h.f.set({ typoFlag: null }), (e) => e.code === 'invalid', 'it is not stored any more');
     } },
     { name: 'a key that was a flag once: cleared whether it is stored or not, and one a step at start still reads stays through any other change', run: async () => {
-      const h = harness('', { flagsDemo: true, keepAwake: false, gitAutomations: true, typoFlag: true });
+      const readAtStart = { corporateProxy: true, gitAutomations: true, keepAwake: false, secretVault: false };
+      const h = harness('', { flagsDemo: true, ...readAtStart, typoFlag: true });
       await h.f.set({ typoFlag: null });
-      assert.deepEqual(h.stored(), { keepAwake: false, gitAutomations: true });
+      assert.deepEqual(h.stored(), readAtStart);
       await h.f.set({ flagsDemo: null, baseFlag: true });
-      assert.deepEqual(h.stored(), { keepAwake: false, gitAutomations: true, baseFlag: true });
+      assert.deepEqual(h.stored(), { ...readAtStart, baseFlag: true });
       await assert.rejects(h.f.set({ keepAwake: true }), (e) => e.code === 'invalid' && e.key === 'keepAwake');
       await h.f.set({ keepAwake: null, baseFlag: null });
-      assert.deepEqual(h.stored(), { gitAutomations: true });
+      assert.deepEqual(h.stored(), { corporateProxy: true, gitAutomations: true, secretVault: false });
     } },
     { name: '409-class: env-locked key, locked prerequisite, locked dependent', run: async () => {
       await assert.rejects(harness('baseFlag').f.set({ baseFlag: false }), (e) => e.code === 'locked' && e.key === 'baseFlag');

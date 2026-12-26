@@ -28,6 +28,11 @@ test('every credential shape is flagged once per line — and each sample is one
   }
 });
 
+test('a text scanned again and again shows the same secret every time', () => {
+  const line = `see postgres://app:s3cr3tPass@db/x and ${T('ghp_', 36)} there`;
+  for (let i = 0; i < 4; i += 1) assert.deepEqual(scanSecrets(line).map((x) => x.rule), ['api-token'], `scan ${i + 1}`);
+});
+
 test('credential assignments, query credentials and connection strings are flagged; references, limits and prose are not', () => {
   for (const [s, rule] of [
     ['DB_PASSWORD=Sup3rS3cret', 'env-credential'], ['export API_KEY="abcdef123456"', 'env-credential'],

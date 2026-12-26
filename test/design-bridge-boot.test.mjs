@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
-import { SECTION_ID_RE } from '../src/core/design/ids.mjs';
+import { MAX_SECTIONS, SECTION_ID_RE } from '../src/core/design/ids.mjs';
 import { bootBridge, BRIDGE_SRC, FINISHED_HERO } from './helpers/design-bridge.mjs';
 
 const WRONG = { mode: 'run', kind: 'web', canvas: { w: 1440 } };
@@ -11,6 +11,14 @@ test('morphdom is an exact pin', () => {
   assert.match(v, /^\d+\.\d+\.\d+$/);
 });
 test("the bridge's section id rule is P1's", () => { assert.ok(BRIDGE_SRC.includes(SECTION_ID_RE.source)); });
+test('the preview takes a plan with as many sections as a design may have, and not one more', () => {
+  const answersTo = (n) => {
+    const b = bootBridge();
+    b.send('plan', { sections: Array.from({ length: n }, (_, i) => ({ id: `s${i}` })) });
+    return b.of('err').map((e) => e.code);
+  };
+  assert.deepEqual([answersTo(MAX_SECTIONS), answersTo(MAX_SECTIONS + 1)], [[], ['bad-message']]);
+});
 test('ready once, with the envelope, posted to *', async () => {
   const b = bootBridge();
   assert.deepEqual(b.sent, [{ m: { ns: 'worca-design', v: 1, n: 'n1', t: 'ready', mode: 'build', vw: 1024, vh: 768, dpr: 1 }, o: '*' }]);

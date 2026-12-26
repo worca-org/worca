@@ -10,6 +10,7 @@ import { getDb } from '../src/core/db.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { listTickets, listSchedules, createTicket, createSchedule, recordOutcome, claimTicket, markTicketFired, getTicket } from '../src/core/scheduler.mjs';
 import { addNotification } from '../src/core/notifications.mjs';
+import { resolveAfterId } from '../src/cli/schedule.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLI = resolve(__dirname, '..', 'src', 'cli', 'worca-cc.mjs');
@@ -63,6 +64,14 @@ test('--night is stored on the ticket, so the scheduled run opts into night mode
   const t = listTickets().find((x) => x.title === 'Night refactor');
   const req = JSON.parse(getDb().prepare('SELECT request FROM scheduled_runs WHERE id = ?').get(t.id).request);
   assert.equal(req.nightMode, true);
+});
+
+test('--engine, --allow-unguarded-engine and --exec-env are stored on the ticket, so the scheduled run starts where it was asked to', async () => {
+  const r = await run(['--project', proj, '--prompt', 'Sandboxed later', '--at', 'tomorrow 03:00', '--engine', 'codex', '--allow-unguarded-engine', '--exec-env', 'docker']);
+  assert.equal(r.code, 0, r.stderr);
+  const t = listTickets().find((x) => x.title === 'Sandboxed later');
+  const { engine, allowUnguardedEngine, execEnv } = JSON.parse(getDb().prepare('SELECT request FROM scheduled_runs WHERE id = ?').get(t.id).request);
+  assert.deepEqual({ engine, allowUnguardedEngine, execEnv }, { engine: 'codex', allowUnguardedEngine: true, execEnv: 'docker' });
 });
 
 test('--guardrails is stored on the ticket as the run body\'s guardrailsId', async () => {
@@ -204,11 +213,12 @@ test('schedule list / show print the predecessor; move --after re-chains a ticke
   assert.match((await run(['schedule', 'list'])).stdout, /after ‘Refactor \(v2\)’  ·  waiting/);
 });
 
-test('the management verbs find an after-ticket on a busy home: it sits at the 9999 sentinel, past listTickets\' cap', async () => {
+test('--after and the management verbs find an after-ticket on a busy home: it sits at the 9999 sentinel, past listTickets\' cap', async () => {
   const t = listTickets().find((x) => x.title === 'Add tests');
   const ins = getDb().prepare("INSERT INTO scheduled_runs (id, title, project_dir, run_at, request, status, created_at, updated_at) VALUES (?, 'filler', ?, ?, '{}', 'canceled', ?, ?)");
   const ts = new Date().toISOString();
   for (let i = 0; i < 2000; i++) ins.run(`ffff${String(i).padStart(4, '0')}-0000-4000-8000-000000000000`, proj, `2000-01-01T00:00:00.${String(i % 1000).padStart(3, '0')}Z`, ts, ts);
+  assert.equal(resolveAfterId(t.id.slice(0, 8), assert.fail).id, t.id);
   const show = await run(['schedule', 'show', t.id.slice(0, 8)]);
   assert.equal(show.code, 0, show.stderr);
   assert.match(show.stdout, /after {6}‘/);
@@ -222,6 +232,20 @@ const writeHomeSettings = (obj) => {
   writeFileSync(join(home, '.worca-cc', 'settings.json'), JSON.stringify(obj));
 };
 const SEE_SETTINGS = { WORCA_TEST_ALLOW_HOME_FALLBACK: '1' };
+
+test('an --after run that is moved to a time keeps the missed-run defaults of the settings', async () => {
+  const parent = createTicket({ title: 'Moved parent', projectDir: proj, runAtMs: Date.now() + 3_600_000, request: { prompt: 'p' } });
+  writeHomeSettings({ scheduleIfMissed: 'skip', scheduleGraceMin: 45 });
+  try {
+    const made = await run(['--project', proj, '--prompt', 'Moved child', '--after', parent.id.slice(0, 8), '--yes'], SEE_SETTINGS);
+    assert.equal(made.code, 0, made.stderr);
+    const { id } = listTickets().find((x) => x.title === 'Moved child');
+    const moved = await run(['schedule', 'move', id.slice(0, 8), '--at', 'tomorrow 05:00'], SEE_SETTINGS);
+    assert.equal(moved.code, 0, moved.stderr);
+    const t = getTicket(id);
+    assert.deepEqual([t.after, t.ifMissed, t.graceMin], [null, 'skip', 45]);
+  } finally { writeHomeSettings({}); }
+});
 
 test('enforced tags: worca run refuses with the server message and exit 2; a default fills it (D14)', async () => {
   const cc = { key: 'cc', label: 'Cost centre', values: ['4410'], required: true };

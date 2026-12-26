@@ -38,7 +38,6 @@ export const _testing = { set({ superviseSpawn: sup = _ov.superviseSpawn } = {})
 
 export const CLAUDE_SPAWN_ENV = Object.freeze({ CLAUDE_CODE_FORK_SUBAGENT: '0' });
 
-// Why: With either of these set, Claude Code runs no hooks, so no guard hook would block anything.
 const HOOKS_OFF_ENV_KEYS = Object.freeze(['CLAUDE_CODE_SIMPLE', 'CLAUDE_CODE_SAFE_MODE']);
 
 const RUNNER_SETTINGS_KEYS = new Set(['permissions', 'hooks', 'disableAllHooks', 'env']);
@@ -310,7 +309,6 @@ export function runClaudeProcess({ cwd, systemPrompt, prompt, allowedTools, perm
   const carry = pretendTryCarry({ pluginsOff, modelEnv, asAgent, cwd, settingSources, runLoadsUserSettings, permissionRules });
   const baseRedactValues = [...(Array.isArray(redactValues) ? redactValues : []), ...carryRedactValues(carry)];
   let redactor = baseRedactValues.length ? createRedactor(baseRedactValues) : null;
-  // Why: A remote spawn gets its redactor later; unwrapped, its events could leak the model credential.
   if (redactor || execEnv?.remote) { const emit = onEvent; onEvent = (e) => emit(redactor ? redactor.deep(e) : e); }
   return new Promise((resolveRaw, rejectRaw) => {
     const resolveP = (r) => resolveRaw(redactor ? { ...r, text: redactor.text(r.text) } : r);
@@ -495,7 +493,6 @@ export function runClaudeProcess({ cwd, systemPrompt, prompt, allowedTools, perm
             ...(cost != null ? { costUsd: cost } : {}),
             ...(relay ? { relay } : {}),
           });
-          // Why: Without the <synthetic> check, an answer that only talks about a usage limit would stop the run.
           if (evt?.type === 'assistant' && evt?.message?.model === '<synthetic>' && text
               && classifyError(text) === 'usage_limit') {
             const err = new Error(`${bin} reported: ${text.trim()}`);
@@ -590,7 +587,6 @@ async function runViaBroker(opts) {
   const kind = ['aux', 'test', 'ask', 'phase'].includes(opts.spawnKind) ? opts.spawnKind
     : (opts.permissionMode === 'dontAsk' ? 'ask' : 'phase');
   const owner = normalizeBillTo(currentOwner()) || billTo;
-  // Why: If this is wrongly true, another person's agent can read a token that spends a Claude subscription.
   const isolated = opts.execEnv?.remote ? owner === billTo
     : opts.asAgent
       ? owner === billTo && !!agentIdentityFor(owner)?.dedicated

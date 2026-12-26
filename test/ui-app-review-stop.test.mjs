@@ -62,6 +62,18 @@ test('the run page says who ended a stopped run: the reviewer with its reason, a
       const row = stopRow(app.document, '#hist-detail');
       assert.equal(row.querySelector('.rov-need-text').textContent, endsAt('Stopped by the reviewer: The base check failed. Finished at', endedAt));
     } },
+    { name: 'a tag in the reason is shown as text and adds no element', run: async () => {
+      await app.fresh();
+      hello(app, 'r-rs4', LIVE_ID);
+      app.go('running/r-rs4');
+      await app.settle(6);
+      app.dispatch({ type: 'state', runId: 'r-rs4', id: LIVE_ID, status: 'stopped', reviewStop: { reason: 'See <img src=x onerror=1>', nodeId: 'n_review' } });
+      app.dispatch({ type: 'done', runId: 'r-rs4', status: 'stopped' });
+      await app.settle(6);
+      const row = stopRow(app.document, '#run-detail');
+      assertNow(row, 'Stopped by the reviewer: See <img src=x onerror=1>. Finished at');
+      assert.equal(row.querySelector('img'), null);
+    } },
     { name: 'a user stop without reviewStop still reads "Stopped by you."', run: async () => {
       await app.fresh();
       hello(app, 'r-rs3', PERSON_ID);

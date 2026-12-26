@@ -17,7 +17,6 @@ const BINDS = Object.freeze({ compare: ['before', 'after'] });
 const bindKeys = (item) => BINDS[item.widget] || (item.bind !== undefined ? ['bind'] : []);
 const NEEDS_BIND = new Set(['markdown', 'image', 'gallery', 'pdf', 'code', 'diff', 'table', 'json', 'file-list', 'media',
   'rank', 'table-select', 'review-list']);
-// Why: `table` is left out on purpose: it may bind a `file`, and as a row widget such a form is refused.
 const ROW_WIDGETS = new Set(['rank', 'table-select', 'review-list', 'gallery', 'file-list']);
 const FILE_WIDGETS = new Set(['image', 'pdf', 'media', 'compare']);
 
@@ -157,7 +156,6 @@ export function validateFormDef(def, { id } = {}) {
       if (typeof eff.field !== 'string') errors.push(err(at, 'unknown-field', `"${eff.widget}" needs a "field"`));
       else if (!s) errors.push(err(at, 'unknown-field', `"${eff.field}" is not an answer property`));
       else if (!widgetAcceptsType(eff.widget, s)) errors.push(err(at, 'bad-pairing', `"${eff.widget}" cannot fill "${eff.field}" (${s.type})`));
-      // Why: A secret with a default or enum, also one taken from data, would be stored in the ask and the prompt.
       if (s && eff.secret === true) {
         if (s.type !== 'string') errors.push(err(at, 'bad-pairing', `"${eff.field}" is secret, so it is a string`));
         for (const k of ['default', 'defaultFrom', 'enum', 'enumFrom']) {

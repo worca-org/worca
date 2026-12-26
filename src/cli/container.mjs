@@ -155,7 +155,6 @@ export function composeFileArgs(overlays, { project = false, override = false } 
   const args = ['-f', 'compose.yml'];
   for (const o of overlays) args.push('-f', `compose.${o}.yml`);
   if (override) args.push('-f', OVERRIDE_FILE);
-  // Why: The mount file goes last: an override that binds the same path would undo a secret's mask.
   if (project) args.push('-f', MOUNT_FILE);
   return args;
 }
@@ -288,7 +287,6 @@ export function ensureEgressSecret(dir, { random = () => randomBytes(32).toStrin
   if (readEnvValue(dir, 'WORCA_EGRESS_SECRET')) return false;
   const file = join(dir, '.env');
   appendFileSync(file, `\n# The egress sidecar's shared secret (compose.proxy.yml), written by worca container.\nWORCA_EGRESS_SECRET=${random()}\n`, { mode: 0o600 });
-  // Why: The mode above counts only for a new file: an .env made by hand would stay readable to other users.
   try { chmodSync(file, 0o600); } catch {}
   return true;
 }
@@ -327,7 +325,6 @@ export async function cmdContainer(argv, { out, c, fail, exec = defaultExec, dir
   const box = selectBox(a.box, state);
   let overlays = box === 'hardened' ? [...HARDENED_OVERLAYS] : Array.isArray(state.with) ? state.with : [];
   const plainProject = typeof state.project === 'string' && state.project ? state.project : null;
-  // Why: A project the plain box remembers would start the hardened box under another name, on other volumes.
   let project = box === 'hardened' ? null : plainProject;
   const mountFile = () => !!project && existsSync(join(dir, MOUNT_FILE));
   let composeEnv;
@@ -365,7 +362,6 @@ export async function cmdContainer(argv, { out, c, fail, exec = defaultExec, dir
     composeEnv = Object.fromEntries(Object.entries({ ...hostEnv, ...proxy.set, ...caEnv, ...sideEnv }).filter(([, v]) => v !== undefined));
     if (a.tag) composeEnv.WORCA_TAG = a.tag;
   };
-  // Why: compose.egress.yml after compose.proxy.yml would replace the sidecar that logs in to the proxy.
   const ordered = () => { const all = [...new Set([...overlays, ...extra])]; return [...all.filter((o) => o !== 'proxy'), ...(all.includes('proxy') ? ['proxy'] : [])]; };
   const nameArgs = (p) => (p ? ['-p', boxName(p)] : []);
   const envFor = (p) => (p ? { ...(composeEnv || hostEnv), WORCA_PROJECTS: p, WORCA_PROJECTS_MOUNT: p } : composeEnv);
@@ -405,7 +401,6 @@ export async function cmdContainer(argv, { out, c, fail, exec = defaultExec, dir
   const proxyLoginVerb = (a.verb === 'proxy' && a._[0] === 'login') || (a.verb === 'run' && a.passthrough[0] === 'proxy' && a.passthrough[1] === 'login');
   if (proxyLoginVerb && readState(dir).sidecar !== true) writeState(dir, { ...readState(dir), sidecar: true });
   if (!['down', 'status', 'logs', 'pull'].includes(a.verb)) {
-    // Why: Before init and the setup .env is not written yet: a first up would miss its proxy and its CA.
     prepare();
     if (imageRefusal) { fail(imageRefusal); return 1; }
   }

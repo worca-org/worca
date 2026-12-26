@@ -18,6 +18,11 @@ test('setupFromBody keeps only the whitelist and never the task', () => {
   assert.deepEqual(Object.keys(s).sort(), PRESET_SETUP_KEYS.filter((k) => k in BODY).sort());
 });
 
+test('a consent given for one start never becomes part of a preset', () => {
+  const consents = { allowUnguardedEngine: true, pastTeamCap: true, policyReason: 'release day', syncPolicy: 'last-fetch', syncOnDiverged: 'origin' };
+  for (const scope of ['project', 'global']) assert.deepEqual(setupFromBody({ engine: 'codex', ...consents }, { scope }), { engine: 'codex' });
+});
+
 test('pr is a setup key and round-trips through a preset start; a schedule keeps it when the start set it', () => {
   assert.ok(PRESET_SETUP_KEYS.includes('pr'));
   const setup = setupFromBody(BODY, { scope: 'project' });

@@ -53,6 +53,13 @@ test('hostile or non-UTC startedAt values cannot blow up the series', () => {
   assert.equal(agg.kpis.runs, 2);
 });
 
+test('one record dated far ahead leaves the real weeks and their spend in the chart', () => {
+  const recs = [makeRecord({ id: 'a', startedAt: '2026-09-10T10:00:00Z', usd: 3 }), makeRecord({ id: 'b', startedAt: '9999-01-01T00:00:00Z', usd: 1 })];
+  const { spend } = aggregate(recs, { range: 'all', now: NOW }).series;
+  assert.equal(spend.find((p) => p.weekStartMs === Date.parse('2026-09-07T00:00:00Z'))?.totalUsd, 3);
+  assert.ok(spend.at(-1).weekStartMs <= NOW + 31 * 86_400_000);
+});
+
 test('record-supplied keys such as constructor / __proto__ stay ordinary stack keys', () => {
   const recs = [
     makeRecord({ id: '1', startedAt: '2026-09-07T10:00:00Z', usd: 2, workflow: { id: 'constructor', name: 'constructor' } }),
@@ -228,6 +235,11 @@ test('groupBy tag:client: per-client rows plus (no client), summing to the total
   const sum = agg.breakdowns.tag.reduce((s, r) => s + r.usd, 0);
   assert.equal(Math.round(sum * 100) / 100, agg.kpis.spendUsd);
   assert.deepEqual(agg.series.stackKeys.map((k) => k.label), ['(no client)', 'acme', 'globex']);
+});
+
+test('a record with invalid tags counts as one without a tag, it breaks no page', () => {
+  const agg = aggregate([{ ...tagged[0], tags: [7, 'client:', 'client:acme'] }, { ...tagged[1], tags: [null] }], { range: 'this-month', groupBy: 'tag:client', now: NOW });
+  assert.deepEqual(agg.breakdowns.tag.map((r) => [r.label, r.usd]), [['acme', 3], ['(no client)', 2]]);
 });
 
 test('tag filter narrows every panel; AND across tags; a bare key matches any value', () => {

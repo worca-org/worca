@@ -76,7 +76,6 @@ export function createUsageTap(protocol, contentType) {
     if (!line.startsWith('data:')) return;
     const data = line.slice(5).trim();
     if (!data || data === '[DONE]') return;
-    // Why: A throw in write() or end() escapes the response's event handler and ends the whole broker.
     try { apply(u, JSON.parse(data)); } catch {}
   };
 
@@ -104,7 +103,6 @@ export function createUsageTap(protocol, contentType) {
     end() {
       if (sse) { if (buf && !skipping) onLine(buf.replace(/\r$/, '')); }
       else if (jsonLen && jsonLen <= MAX_JSON) {
-        // Why: A throw here crashes the broker: an upstream may answer 200 with a body that is not JSON.
         try { apply(u, JSON.parse(jsonParts.join(''))); } catch {}
       } else if (jsonLen) {
         const { model, usage } = bigJsonSummary(head, tail);

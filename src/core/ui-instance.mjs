@@ -74,7 +74,7 @@ export function uiUrl({ host = DEFAULT_UI_HOST, port = DEFAULT_UI_PORT } = {}) {
   return `http://${urlHost(host)}:${port}`;
 }
 
-function dialHost(host) {
+export function dialHost(host) {
   if (!host || host === '0.0.0.0' || host === '::') return DEFAULT_UI_HOST;
   return host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
 }

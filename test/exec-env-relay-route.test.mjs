@@ -54,6 +54,11 @@ test('keyless third-party gateway never gets the server credential', () => {
   assert.deepEqual(r.secrets, []);
 });
 
+test('a host whose name only starts like Anthropic\'s never gets the server credential', () => {
+  const r = route({ spawnEnv: { ANTHROPIC_BASE_URL: 'https://api.anthropic.com.gw.example' }, serverEnv: { ...OAUTH, ANTHROPIC_API_KEY: 'k' } });
+  assert.deepEqual([r.authHeaders({}), r.secrets, r.firstParty], [{}, [], false]);
+});
+
 test('broker slot: wbt_ token as Bearer, upstream as given', () => {
   const base = 'http://broker:8080/p/anthropic';
   const r = route({ spawnEnv: { ANTHROPIC_BASE_URL: base }, modelEnv: { ANTHROPIC_BASE_URL: base, ANTHROPIC_AUTH_TOKEN: 'wbt_abc' }, serverEnv: OAUTH });

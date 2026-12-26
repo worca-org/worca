@@ -36,6 +36,11 @@ test('csvCell guards formulas and leaves null empty', () => {
   assert.equal(csvCell('a\nb'), '"a\nb"');
 });
 
+test('csvCell guards every start that a spreadsheet runs as a formula: = + - @, a tab and a CR', () => {
+  for (const start of ['=', '+', '-', '@', '\t']) assert.equal(csvCell(`${start}1+1`), `'${start}1+1`, JSON.stringify(start));
+  assert.equal(csvCell('\r=1+1'), '"\'\r=1+1"');
+});
+
 test('csvCell keeps negative numbers as numbers; strings that start with "-" stay guarded', () => {
   assert.equal(csvCell(-15), '-15');
   assert.equal(csvCell(-0.5), '-0.5');

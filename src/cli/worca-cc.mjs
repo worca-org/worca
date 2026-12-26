@@ -30,7 +30,6 @@ import { useEnvProxy, reinstallEnvProxy, proxyNotice } from '../core/env-proxy.m
 import { startLiveEgress, egressNotice } from '../core/egress-policy.mjs';
 import { gitState, GIT_MISSING } from '../core/git-available.mjs';
 import { workModeOfRow } from '../core/project-kind.mjs';
-// Why: npm replaces these files in an update: a later import() would load the new version's code.
 import { superviseUi } from '../core/ui-supervisor.mjs';
 import { SUPERVISOR_ENV, DRY_RUN_ENV, runNpmInstall, readUpdateRecord, writeUpdateRecord } from '../core/ui-update.mjs';
 import { envOptIn } from '../core/model-env.mjs';
@@ -48,7 +47,6 @@ if (process.argv[2] === 'version' || process.argv.slice(2).some((a) => VERSION_F
   process.exit(0);
 }
 preflightNode();
-// Why: Checked before any command: `ui restart` would stop a working UI and then fail to start it.
 if (process.argv[2] !== 'help' && !process.argv.slice(2).some((a) => a === '-h' || a === '--help')) {
   preflightDeps();
 }
@@ -123,7 +121,6 @@ function openBrowser(url) {
     : ['xdg-open', [url]];
   try {
     const p = spawn(cmd, args, { stdio: 'ignore', detached: true });
-    // Why: With no opener installed (a server without xdg-open) the spawn error would crash `worca ui`.
     p.on('error', () => {});
     p.unref();
   } catch {}
@@ -161,7 +158,6 @@ async function uiStart(a) {
   if (a.mock) env.WORCA_MOCK = '1';
   let child = null;
   const ac = new AbortController();
-  // Why: During an update there is no server to signal: only this abort ends the npm install and the loop.
   const forward = (sig) => () => { ac.abort(); if (child) { try { child.kill(sig); } catch {} } };
   const handlers = { SIGTERM: forward('SIGTERM'), SIGINT: forward('SIGINT'), SIGHUP: forward('SIGHUP') };
   for (const [sig, fn] of Object.entries(handlers)) process.on(sig, fn);
@@ -763,9 +759,7 @@ async function main() {
   const rest = name ? argv.slice(1) : argv;
   const command = COMMANDS.get(name);
   const run = async () => (HERE[name] || await command.load())(rest, { out, c, fail });
-  // Why: The sidecar reads its secret from the environment: sealed below first, its API would stay off.
   if (command.standalone) return run();
-  // Why: Before anything is spawned: every child, an agent too, would inherit the sidecar's secret.
   sealEgressSecret();
   tightenSettingsFileMode();
   warnSettingsProblem();
@@ -804,7 +798,7 @@ async function main() {
   const uiFlag = argv.includes('--ui');
   if (command.git && !uiFlag) await gitState();
   if (!name && uiFlag) return cmdUi(argv.filter((t) => t !== '--ui'));
-  return command.flush ? flushed(run()) : run();
+  return command.flushBeforeExit ? flushed(run()) : run();
 }
 
 main()

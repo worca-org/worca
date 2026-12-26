@@ -1,6 +1,5 @@
 import { clip, plural } from '../text.mjs';
 
-// Why: An unbounded repeat in these patterns freezes the server on a try's text with one very long word.
 const MAX_SCAN = 2 * 1024 * 1024;
 const more = (n) => (n > 0 ? ` and ${n} more` : '');
 
@@ -185,7 +184,6 @@ const CHAIN_RE = /[\p{L}\p{N}]+(?:[-_.][\p{L}\p{N}]+)*/gu;
 const idWord = (w) => /\p{L}/u.test(w) && /\d/.test(w) && (!/^\d+\p{L}+$/u.test(w) || (w.length >= 6 && /^[0-9a-f]+$/i.test(w)));
 const pathToken = (w) => {
   let a = 0;
-  // Why: Trimmed by hand: a regex anchored at the end freezes the server on a long run of marks.
   let b = w.length;
   while (a < b && '([<"\'*_'.includes(w[a])) a += 1;
   while (b > a && ')]>"\'*_,;:!?.'.includes(w[b - 1])) b -= 1;

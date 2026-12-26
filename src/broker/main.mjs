@@ -58,7 +58,6 @@ export async function startBroker({ config, slots, store, log = (l) => process.s
     ports.ui = await listen(ui, config.uiPort);
   }
   const sweep = setInterval(() => {
-    // Why: A full or locked database throws here, and a throw in a timer ends the broker.
     try { st.deleteExpiredTokens(); st.deleteOldUsage(); } catch {}
   }, 3_600_000);
   sweep.unref();
