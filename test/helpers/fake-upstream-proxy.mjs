@@ -5,7 +5,7 @@ import { ntHash, ntowfv2, parseType3 } from '../../src/core/ntlm.mjs';
 export async function startFakeUpstream({ scheme = 'ntlm', offer = null, user = 'User', domain = 'Domain',
   password = 'Password', originPort, closeOn407 = false, silent = false, headNoBody407 = true,
   afterType3 = null, status = 200, statusChallenge = false, rejectDelayMs = 0, holdType3 = false,
-  algorithm = 'SHA-256', realm = 'ACME', forgetAuthAfter = null, forgetDelayMs = 0, staleOnce = false, early = false } = {}) {
+  algorithm = 'SHA-256', realm = 'ACME', forgetAuthAfter = null, forgetDelayMs = 0, staleOnce = false, early = false, hold407 = false, headBody = false } = {}) {
   const stats = { sockets: 0, closed: 0, type1: 0, type3: 0, basic: 0, digest: 0, stale: 0, bodyBytes: 0, heads: [], authHeaders: [] };
   const sockets = new Set();
   const held = [];
@@ -59,8 +59,11 @@ export async function startFakeUpstream({ scheme = 'ntlm', offer = null, user = 
         const reply407 = (h) => {
           const body = 'auth required';
           const sendBody = !(method === 'HEAD' && headNoBody407);
-          sock.write(`HTTP/1.1 407 Proxy Authentication Required\r\n${h}Content-Length: ${body.length}\r\n${closeOn407 ? 'Connection: close\r\n' : ''}\r\n${sendBody ? body : ''}`);
-          if (closeOn407) sock.end();
+          const send = () => {
+            sock.write(`HTTP/1.1 407 Proxy Authentication Required\r\n${h}Content-Length: ${body.length}\r\n${closeOn407 ? 'Connection: close\r\n' : ''}\r\n${sendBody ? body : ''}`);
+            if (closeOn407) sock.end();
+          };
+          if (hold407) held.push(send); else send();
         };
         const refuse = (h) => setTimeout(() => { reply407(h); sock.end(); }, rejectDelayMs);
         const offers = offer || defaultOffers() || ['Basic realm="ACME"'];
@@ -143,7 +146,7 @@ export async function startFakeUpstream({ scheme = 'ntlm', offer = null, user = 
         return 'return';
       }
       const body = `upstream relayed ${method} ${target}`;
-      sock.write(`HTTP/1.1 200 OK\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${method === 'HEAD' ? '' : body}`);
+      sock.write(`HTTP/1.1 200 OK\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${method === 'HEAD' && !headBody ? '' : body}`);
       return 'continue';
     }
     sock.on('data', onData);

@@ -199,7 +199,6 @@ function readLoginRecord({ home = defaultHome(), platform = process.platform, ui
   return { record: r };
 }
 
-// Why: A file that others can read still names its vault entry: skipped, a logout would leave the secret in the vault.
 export function storedRef(home = defaultHome()) {
   const file = proxyLoginFile(home);
   try {
@@ -256,7 +255,6 @@ export function clearProxyLoginPlain({ home = defaultHome() } = {}) {
   return true;
 }
 
-// Why: Thrown when the file changed before the rename: without that check a login saved meanwhile is lost.
 const STALE = Symbol('stale login');
 
 export function markLoginRejected(id, { upstream = '', home = defaultHome(), platform = process.platform, exec = execFileSync,
@@ -280,8 +278,6 @@ export function proxyLoginLiteral({ home = defaultHome(), platform = process.pla
   const raw = readLoginRecord({ home, platform, uid });
   if (!raw) return null;
   if (raw.error) return { insecure: true };
-  // Why: A login with an upstream belongs to the egress sidecar, which
-  // cannot read the vault: moved there it is lost to it.
   if (keptUpstream(raw.record).upstream) return null;
   const hash = raw.record.ntHash;
   return hash && !isVaultRef(hash) ? { id: String(raw.record.id || ''), value: hash } : null;
@@ -334,7 +330,6 @@ export function loginView(r) {
     savedAt: r.savedAt, rejected: r.rejected || null };
 }
 
-// Why: The vault state is part of the key: a login read while the vault was locked is read again once it opens.
 export function watchProxyLogin(onChange, { home = defaultHome(), intervalMs = 1000 } = {}) {
   const file = proxyLoginFile(home);
   if (!file) return () => {};
@@ -349,7 +344,6 @@ export function watchProxyLogin(onChange, { home = defaultHome(), intervalMs = 1
     const cur = sig();
     if (cur === last) return;
     last = cur;
-    // Why: A throw in this timer has nobody to catch it and would end the server.
     try { onChange(); } catch {}
   }, intervalMs);
   timer.unref();

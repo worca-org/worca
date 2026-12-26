@@ -48,7 +48,7 @@ test('onSkillSideloadRefused: fan-out siblings refused together say it once; a r
   orch.on('log', (l) => logs.push(l));
   orch.on('state', (s) => states.push(s));
   orch.onSkillSideloadRefused();
-  await orch._mcpTail;
+  await orch._manifestWrites;
   assert.equal(orch.skillLayer, null);
   assert.equal(await readRunManifest(orch.runRoot), null, 'nothing recorded');
   assert.deepEqual([logs.length, states.length], [0, 0], 'nothing said');
@@ -56,7 +56,7 @@ test('onSkillSideloadRefused: fan-out siblings refused together say it once; a r
   orch.state.skillMount = { base: '/b', plugins: [], skipped: [], layer: { blocked: null, text: null } };
   orch.onSkillSideloadRefused();
   orch.onSkillSideloadRefused();
-  await orch._mcpTail;
+  await orch._manifestWrites;
   const m = await readRunManifest(orch.runRoot);
   assert.deepEqual(m.warnings, [LINE]);
   assert.deepEqual(m.skillMount.layer, { blocked: 'sideload-disabled', text: skillLayerText('sideload-disabled') });

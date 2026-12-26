@@ -12,7 +12,6 @@ export class ResumeError extends Error {
 
 export async function projectDirForKey(key) {
   const list = await listProjects();
-  // Why: One loop would let another project, whose path now gives this key, win over the one that stored it.
   for (const p of list) if (p.key === key) return p.path;
   for (const p of list) if (projectKey(p.path) === key) return p.path;
   return null;

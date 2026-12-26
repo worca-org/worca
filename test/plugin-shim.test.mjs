@@ -14,7 +14,10 @@ import { egressChildEnv } from '../src/core/egress-policy.mjs';
 import { startProxyNet, setProxyEnv, assertProxyRouting, NO_PROXY_HOST } from './helpers/proxy-net.mjs';
 import { importClosure } from './helpers/import-closure.mjs';
 import { withNoDescriptors } from './helpers/no-descriptors.mjs';
+import { fakeVault } from './helpers/vault-on.mjs';
 import { redactAskText } from '../src/core/ask/redact.mjs';
+import { clearSettingsVaultReader } from '../src/core/secrets/settings-resolver.mjs';
+import { _resetSettingsVaultForTests } from '../src/core/secrets/settings-vault.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -31,6 +34,7 @@ const CONNECTOR = [
   "               cursor: await ctx.state.get('cursor'), api: ctx.apiVersion };",
   '    },',
   '    async envKeys() { return Object.keys(process.env).sort(); },',
+  '    async whatOthersSee() { return JSON.stringify([process.argv, process.execArgv, process.env]); },',
   '    async bumpState() {',
   "      await ctx.state.set('cursor', 'page-2');",
   "      ctx.log('info', 'cursor advanced');",
@@ -277,6 +281,12 @@ test('child env is scrubbed to PATH, HOME and the network variables — no WORCA
   assert.ok(!keys.includes('WORCA_HOME'), 'WORCA_HOME must NOT leak (it IS set in this test process)');
   assert.ok(!keys.some((k) => k.startsWith('WORCA_') || k.startsWith('npm_')),
     `unexpected env leak: ${keys.join(',')}`);
+});
+
+test('neither the keys nor the state of a plugin stand in the arguments or the environment of its process', async () => {
+  const seen = await callSource({ plugin: NAME, sourceId: 'main', op: 'whatOthersSee' });
+  assert.match(seen, /plugin-shim-child\.mjs/);
+  assert.doesNotMatch(seen, /sekret|page-\d/);
 });
 
 test('real child: with the proxy variables set, a connector fetch() goes through the proxy; loopback and NO_PROXY go direct', async (t) => {
@@ -603,6 +613,11 @@ test('WORCA_MOCK=1: the export ops answer (A6 design §4): options, tickets numb
   }
 });
 
+test('a proxy login written without http:// is withheld from plugins too', () => {
+  const env = scrubbedEnv('linux', { PATH: '/bin', HTTPS_PROXY: 'user:s3cret@proxy.corp:8080' });
+  assert.deepEqual(env, { PATH: '/bin' });
+});
+
 test('corporate proxy: the credential-free loopback URL reaches plugins, nothing is withheld', () => {
   const vars = egressChildEnv('http://127.0.0.1:41234', ['intranet.example']);
   const restore = setProxyEnv({ HTTPS_PROXY: vars.HTTPS_PROXY, HTTP_PROXY: vars.HTTP_PROXY, https_proxy: vars.https_proxy,
@@ -709,3 +724,12 @@ test('every plugin child kill in the channel host goes through killPluginChild (
   assert.doesNotMatch(src, /\.kill\(\s*['"]SIG/, 'a direct signal to a plugin child');
   assert.ok((src.match(/killPluginChild\(/g) || []).length >= 2, 'the worker stop and the check timeout');
 });
+
+test('a key in the vault reaches the connector from a process that has not opened the vault yet', () => fakeVault(tmpDir('worca-shim-vault-')).vaultOn(async () => {
+  createProfile(NAME, 'vaulted', 'Vaulted');
+  await writePluginConfig(NAME, SCHEMA, { token: 'tok-vaulted' }, 'vaulted');
+  assert.doesNotMatch(readFileSync(join(pluginDataDir(NAME), 'secrets.json'), 'utf8'), /tok-vaulted/);
+  _resetSettingsVaultForTests();
+  clearSettingsVaultReader();
+  assert.equal((await callSource({ plugin: NAME, sourceId: 'prof', op: 'echoOp', profile: 'vaulted' })).token, 'tok-vaulted');
+}));

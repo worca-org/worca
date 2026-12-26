@@ -314,20 +314,36 @@ const PLAIN_WRITES = {
   },
 };
 
+const REPO = new URL('../', import.meta.url);
+const serverFiles = () => ['src/', 'ui/routes/', 'ui/server/'].flatMap((top) => readdirSync(new URL(top, REPO), { recursive: true }).filter((f) => f.endsWith('.mjs')).map((f) => top + f)).concat('ui/server.mjs')
+  .filter((f) => !/(?:^|[/-])(?:mock[^/]*|e2b-fake)\.mjs$/.test(f));
+
 test('every plain write in the server\'s code is on the register, with why it is safe', () => {
   const WRITE = /(?<![\w$])(?:fsp?\.)?(?:writeFile|writeFileSync|appendFile|appendFileSync|createWriteStream|copyFile|copyFileSync|cp|cpSync)\(|(?<![\w$.])(?:open|openSync)\([^\n]*['"][wa]\+?['"]/;
   const SAFE = /flag:\s*['"]wx['"]|COPYFILE_EXCL|O_EXCL/;
   const HANDLE = /(?:fh|handle|to|client|res)\.(?:writeFile|appendFile)\(/;
-  const root = new URL('../', import.meta.url);
-  const files = ['src/', 'ui/routes/', 'ui/server/'].flatMap((top) => readdirSync(new URL(top, root), { recursive: true }).filter((f) => f.endsWith('.mjs')).map((f) => top + f)).concat('ui/server.mjs')
-    .filter((f) => !/(?:^|[/-])(?:mock[^/]*|e2b-fake)\.mjs$/.test(f));
   const found = {};
-  for (const f of files) {
-    const n = readFileSync(new URL(f, root), 'utf8').split('\n').filter((l) => !/^\s*(?:\/\/|\*|\/\*)|^import\b/.test(l) && WRITE.test(l) && !SAFE.test(l) && !HANDLE.test(l)).length;
+  for (const f of serverFiles()) {
+    const n = readFileSync(new URL(f, REPO), 'utf8').split('\n').filter((l) => !/^\s*(?:\/\/|\*|\/\*)|^import\b/.test(l) && WRITE.test(l) && !SAFE.test(l) && !HANDLE.test(l)).length;
     if (n) found[f] = n;
   }
   const sorted = (o) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : 1)));
   assert.deepEqual(sorted(found), sorted(Object.assign({}, ...Object.values(PLAIN_WRITES))));
+});
+
+const PLAIN_JSON_READS = {
+  'Worca\'s own home, where no agent writes': ['agent-icon-store', 'marketplaces', 'mcpjson-approval', 'memory-proposals', 'plugin-config', 'plugins-lock', 'settings'],
+  'the settings of the person and of the machine': ['skills-registry/host'],
+  'a clone of this call alone, made without links': ['marketplace-publish'],
+};
+
+test('the JSON readers that follow links and wait on pipes read only where no agent can write: every module that uses them is on the register, with why', () => {
+  const USES = /import \{[^}]*\breadJsonFile(?:Sync)?\b[^}]*\} from '[^']*\/json-file\.mjs'/;
+  const found = [];
+  for (const f of serverFiles()) {
+    if (USES.test(readFileSync(new URL(f, REPO), 'utf8'))) found.push(f);
+  }
+  assert.deepEqual(found.sort(), Object.values(PLAIN_JSON_READS).flat().map((m) => `src/core/${m}.mjs`).sort());
 });
 
 test('the modules that read a run\'s folder or a checkout read through the guarded readers only', () => {

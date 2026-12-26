@@ -67,6 +67,7 @@ test('generateOverview stays excluded from run context: no tools, no --mcp-confi
 
   assert.ok(seen, 'the agent ran');
   assert.deepEqual(seen.allowedTools, [], 'pure reasoning over the prompt: no tools granted');
+  assert.deepEqual([seen.tools, seen.strictMcpConfig], [[], true], 'not even the tools and servers the CLI grants on its own');
   assert.equal(seen.mcpConfigPath, undefined, 'no merged MCP config is handed to the overview agent');
   assert.equal(seen.mcpServerGrants, undefined, 'and therefore no server grants');
   const argv = buildClaudeArgs({

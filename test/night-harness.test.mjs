@@ -207,6 +207,16 @@ test('per-run override off: never decided even with the global toggle on', async
   assert.throws(() => orch.setNightOverride('maybe'), (e) => e.code === 'BAD_NIGHT_MODE');
 });
 
+test('a try of a workflow test is never answered by Away mode, not even with the global toggle on and the run opted in', async () => {
+  await setNightMode({ enabled: true, graceMinutes: 1 });
+  await setNightModeToggle('on');
+  const clock = fakeClock();
+  const orch = createOrchestrator({ projectDir: '/tmp/night-try', nightClock: clock, nightMode: true, workflowTest: true });
+  orch._ask({ id: 't1', kind: 'clarify', questions: Q }).catch(() => {});
+  await clock.tick(10 * 60_000);
+  assert.equal(orch.pendingQuestion?.id, 't1');
+});
+
 test('window-only config (grace null) wakes the open question at the window start', async () => {
   await setNightMode({ enabled: true, graceMinutes: null, window: '13:00-14:00', timeZone: 'UTC', strategy: 'weights' });
   const clock = fakeClock();

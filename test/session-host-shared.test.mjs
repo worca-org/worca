@@ -315,6 +315,17 @@ test('no figure where none follows: a turn-cost engine books the turn\'s usage a
   assert.equal(b.openCut, null);
 });
 
+test('a shared turn saves its snapshot before it stamps the row: a cut that the turn paid is gone from it', async () => {
+  let saved = null;
+  const stamps = [];
+  const port = fakePort({ mock: false, saveSnapshot: (sid, s) => { saved = s; }, stampRow: (key) => { stamps.push([key, saved?.turns, saved?.openCut?.turnId ?? null]); } });
+  const host = sharedHost(port, sharedTransport((h, i) => turnEvents({ usd: [null, 0.9][i] })).transport);
+  await host.run(memberOpts(), member('n_a'));
+  await host.run(memberOpts(), member('n_b'));
+  const cut = `t:${SID}:1`;
+  assert.deepEqual(stamps, [['x:n_a:1', 1, null], ['x:n_a:1', 1, cut], ['x:n_b:1', 1, cut], ['x:n_b:1', 2, null]], 'each row at its session, then at its booking');
+});
+
 test('Stop mid-turn: the AbortError, the turn held as a cut from its usage, booked as an estimate when the host closes', async () => {
   const port = fakePort({ mock: false });
   const { transport } = sharedTransport(() => turnEvents({ usd: 0.4 }).slice(0, 3), { hang: () => true });

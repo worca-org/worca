@@ -17,7 +17,6 @@ import { branchWorktreeRoot } from './terminal/paths.mjs';
 import { isHandedOver, noteFreedBranch } from './runs/freed-branches.mjs';
 import { tryGitEnv } from './workflow-tests/try-guard-env.mjs';
 
-// Why: Git in the test copy of a project needs the guarded env: an agent can write its config and hooks.
 export const copyEnvOr = (projectDir, gitEnv) => gitEnv || (projectDir && testCopyKeyOf(projectDir) ? tryGitEnv() : null);
 
 const FOLD = process.platform === 'win32';
@@ -37,15 +36,13 @@ export async function gitCommonDir(projectDir, { gitEnv = null } = {}) {
   return out ? realpath(resolve(projectDir, out)).catch(() => null) : null;
 }
 
-// Why: Unguarded: only for git calls that run no program a repository's config or hooks can name.
-async function plainGit(dir, args, { gitEnv = null, timeout } = {}) {
+async function gitWithoutGuard(dir, args, { gitEnv = null, timeout } = {}) {
   const held = blockedGitFile(dir);
   return held ? { ok: false, stdout: '', stderr: `${held} is not a file`, code: -1 } : runGit(dir, args, { fullEnv: gitEnv, timeout, guard: false });
 }
 
-// Why: null is no answer, not a missing branch: Archive would take the branch for gone.
 export async function branchTip(projectDir, branch, { gitEnv = null, timeout } = {}) {
-  const r = await plainGit(projectDir, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { gitEnv, timeout });
+  const r = await gitWithoutGuard(projectDir, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { gitEnv, timeout });
   return r.ok ? r.stdout.trim() : r.code === 1 ? '' : null;
 }
 
@@ -57,11 +54,11 @@ async function mayHaveBranchSettings(projectDir, branch, gitEnv) {
 }
 
 export async function dropBranchSettings(projectDir, branch, { gitEnv = null } = {}) {
-  if (await mayHaveBranchSettings(projectDir, branch, gitEnv)) await plainGit(projectDir, ['config', '--local', '--remove-section', `branch.${branch}`], { gitEnv });
+  if (await mayHaveBranchSettings(projectDir, branch, gitEnv)) await gitWithoutGuard(projectDir, ['config', '--local', '--remove-section', `branch.${branch}`], { gitEnv });
 }
 
 async function registeredWorktrees(projectDir, { gitEnv = null, must = false } = {}) {
-  const r = await plainGit(projectDir, ['worktree', 'list', '--porcelain'], { gitEnv });
+  const r = await gitWithoutGuard(projectDir, ['worktree', 'list', '--porcelain'], { gitEnv });
   if (must) mustAnswer(r, projectDir);
   const out = [];
   for (const line of r.ok ? r.stdout.split(/\r?\n/) : []) {
@@ -73,8 +70,6 @@ async function registeredWorktrees(projectDir, { gitEnv = null, must = false } =
 }
 const shortBranch = (ref) => ref.trim().replace(/^refs\/heads\//, '');
 
-// Why: git lists a submodule's own checkout by its git folder, which has no .git:
-// Worca would tell a person to move that repository away.
 export const holdsWorktree = (dir) => existsSync(dir) && (mayBeThere(join(dir, '.git')) || existsSync(join(dir, 'HEAD')));
 
 export const holderText = (dir) => {
@@ -87,7 +82,6 @@ export async function worktreePathForBranch(projectDir, branch) {
   return (await registeredWorktrees(projectDir, { must: true })).find((w) => w.branch === branch)?.dir ?? null;
 }
 
-// Why: The last name is never resolved: an agent can put a link to a person's folder there.
 async function realAsFar(p, realOf = realpath) {
   const rest = [basename(p)];
   for (let up = dirname(p); ; up = dirname(up)) {
@@ -99,7 +93,6 @@ async function realAsFar(p, realOf = realpath) {
 
 const waysOf = (p) => Promise.all([resolve(p), realAsFar(resolve(p)), realAsFar(resolve(p), promisify(nodeRealpath))]);
 
-// Why: An unread file says nothing: taken for empty, a branch somebody still needs would be deleted.
 const unread = (err) => !!err?.syscall && !notThere(err);
 
 async function entryDir(folder, id) {
@@ -112,7 +105,6 @@ async function entryDir(folder, id) {
   } catch (err) { if (unread(err)) throw err; return null; } finally { await admin.close(); }
 }
 
-// Why: A link on the way now is not followed: behind it may be a person's folder.
 function standsIn(roots, e) {
   const holds = (dir, fold = FOLD) => roots.some((r) => pathInside(r, asGitWrites(dir), { strict: true, fold }));
   if (holds(e.dir)) return true;
@@ -129,9 +121,7 @@ async function withEntries(projectDir, gitEnv, fn) {
   try { folder = await openFolder(common, ['worktrees']); } catch { return false; }
   if (!folder) return missing(join(common, 'worktrees'));
   let all = true;
-  // Why: Read again: git gives a freed entry name to the next worktree it makes.
   const drop = async (e) => { if (await entryDir(folder, e.id) === e.dir) await removeTreeEntry(folder, e.id).catch(() => {}); };
-  // Why: Commits made there may be only on its branch: an entry whose branch cannot be noted stays.
   const letGo = async (e, { theirs = false } = {}) => {
     if (theirs || isHandedOver(e.dir)) {
       const at = (await registeredWorktrees(projectDir, { gitEnv })).find((w) => same(w.dir, e.dir));
@@ -152,13 +142,10 @@ async function withEntries(projectDir, gitEnv, fn) {
   return all;
 }
 
-// Why: Only these two codes mean gone: a disk that errors would cost a person their worktree's entry.
 const missing = (p) => lstat(p).then(() => false, (err) => err?.code === 'ENOENT' || err?.code === 'ENOTDIR');
 export const isGone = async (dir, { removed = false } = {}) => await missing(join(dir, '.git'))
   || (removed && await lstat(dir).then((st) => st.isSymbolicLink(), () => false));
 
-// Why: In doubt the answer is no: a disk that is not connected, a link or a moved worktree looks just
-// like a deleted one, and without its entry a person's branch can be deleted.
 async function deletedByHand(dir, entry, top) {
   if (!(await missing(dir)) || !respelledOnDisk(dir)) return false;
   try {
@@ -166,7 +153,6 @@ async function deletedByHand(dir, entry, top) {
     const { dev } = await stat(own);
     const isIt = (at) => readRegularText(join(at, '.git'), { ...ENTRY_FILE, follow: true }).then((text) => {
       const p = gitPointerIn(text);
-      // Why: A relative pointer breaks once the worktree stands higher or deeper; its end still names the entry.
       return (!isAbsolute(p) && basename(dirname(p)) === 'worktrees' && basename(p) === basename(own)) || same(realFrom(at, p), own);
     }).catch(() => false);
     let others = false;
@@ -192,7 +178,6 @@ async function deletedByHand(dir, entry, top) {
 // Why: Only the entry holds these: a paused rebase, a merge message, the commits made in submodules.
 const ONLY_THERE = ['rebase-merge', 'rebase-apply', 'sequencer', 'MERGE_MSG', 'BISECT_LOG', 'modules'];
 
-// Why: away: a disk that is not mounted hides checkouts, so one that is not seen may still be there.
 async function ownFolders(projectDir) {
   const real = [];
   let away = false;
@@ -217,7 +202,6 @@ async function pausedBranches(admin) {
   } finally { await admin.close(); }
 }
 
-// Why: During a rebase or bisect git lists a worktree as detached, yet it goes back to its branch.
 export async function branchHolder(projectDir, branch, { gitEnv = null } = {}) {
   gitEnv = copyEnvOr(projectDir, gitEnv);
   const all = await registeredWorktrees(projectDir, { gitEnv });
@@ -269,7 +253,6 @@ export async function forgetGoneWorktrees(projectDir, { dir = null, branch = nul
   });
 }
 
-// Why: An entry with an index had files put in it: only one without is the half-made checkout.
 export async function forgetHalfMade(projectDir, dir, { gitEnv = null } = {}) {
   const at = await waysOf(dir);
   let stands;
@@ -298,7 +281,6 @@ export async function removingWorktreesIn(root, projectDirs, remove, { gitEnv = 
     await withEntries(projectDir, env, async ({ entries, drop }) => {
       for (const e of entries.filter((x) => standsIn([real], x))) {
         if (!(await isGone(e.dir))) stood.set(e.id, e.dir);
-        // Why: A checkout that a person moved looks gone too: its entry is what makes it work again.
         else if (!away && !isHandedOver(e.dir)) await drop(e);
       }
     });

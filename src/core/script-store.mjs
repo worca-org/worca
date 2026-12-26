@@ -48,7 +48,6 @@ function requireUserDir() {
   return dir;
 }
 
-// Why: `reg[key]` alone finds `constructor` on the prototype, and a missing script would be saved to.
 const pick = (reg, key) => (Object.hasOwn(reg, key) ? reg[key] : null);
 function registryNow() {
   return loadScriptRegistry({ agentKeys: Object.keys(loadAgentRegistry()) });
@@ -76,7 +75,6 @@ function platformNames(file) {
 const writeAtomic = (path, text) => writeFileAtomic(path, text, { platform: 'win32', retries: RENAME_RETRIES });
 
 const removeFile = (path) => rm(path, { force: true, recursive: true, maxRetries: RENAME_RETRIES });
-// Why: Not recursive: a hand-edited sidecar can name "." as its file, and that would delete every user script.
 const removeNamedFile = async (path) => {
   try { await rm(path, { force: true, maxRetries: RENAME_RETRIES }); }
   catch (e) { if (e?.code !== 'ERR_FS_EISDIR' && e?.code !== 'EISDIR') throw e; }
@@ -159,7 +157,6 @@ export async function readScript(key) {
     const read = await readProgram(join(dir, win32));
     sourceWin32 = read.text;
     if (read.truncated) sourceTruncated = true;
-    // Why: A .cmd that could not be read must block the save too, or that save deletes it.
     if (read.unreadable) sourceUnreadable = true;
   }
   const { own, overlay } = await bothCaseLists(meta);
@@ -282,17 +279,14 @@ async function writeCasesFile(dir, key, cases) {
   else await removeFile(path);
 }
 
-// Why: Meta after the program, old programs last: a crash must not leave a script whose program is gone.
 async function writeFiles(key, meta, files, { cases = null, drop = [] } = {}) {
   const dir = requireUserDir();
   await mkdir(dir, { recursive: true });
-  // Why: A damaged cases file must stop the save before the program is overwritten.
   if (cases) assertCasesReadable(dir, key);
   if (files.def) await writeAtomic(join(dir, files.def), files.source);
   if (files.win32) await writeAtomic(join(dir, files.win32), files.sourceWin32);
   if (cases) await writeCasesFile(dir, key, cases);
   await writeAtomic(join(dir, `${key}.meta.json`), JSON.stringify(meta, null, 2) + '\n');
-  // Why: Last: a crash before the meta names the new program would leave the script without one.
   for (const name of drop) if (name) await removeFile(join(dir, name));
 }
 

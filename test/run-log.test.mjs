@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { rm, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createRunLogWriter, appendRunLog, RUN_LOG_FILE } from '../src/core/run-log.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -26,6 +27,29 @@ test('buffers before bind, then flushes the full ordered stream on close', async
     assert.equal(lines[500].text, 'line 499', 'append order preserved (serialized chain)');
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a slow append to the run log holds the next one back, so the lines land in the order they came', async () => {
+  const dir = tmpDir('worca-cc-rlw-');
+  const slow = Promise.withResolvers();
+  let started = 0;
+  const restore = patchFs('open', (orig) => async (...a) => {
+    if (++started === 1) await slow.promise;
+    return orig(...a);
+  });
+  try {
+    const w = createRunLogWriter({ flushMs: 60000, maxBuffer: 1 });
+    w.bind(dir);
+    for (const text of ['first', 'second']) w.push({ source: 'a', level: 'info', text, ts: 't' });
+    await new Promise(setImmediate);
+    assert.equal(started, 1, 'the second append waits for the first');
+    slow.resolve();
+    await w.close();
+    assert.deepEqual(readLines(await readFile(join(dir, RUN_LOG_FILE), 'utf8')).map((l) => l.text), ['first', 'second']);
+  } finally {
+    slow.resolve();
+    restore();
   }
 });
 

@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { abortError, isAbort, mapLimit, sleep } from '../src/core/async-util.mjs';
 
 test('abortError: an Error named AbortError with the message asked for, and a code only when one is given', () => {
@@ -34,6 +35,12 @@ test('sleep: waits its time, never rejects, and an abort ends it early', async (
   await waits;
   assert.deepEqual(ended, ['timer', 'abort']);
   for (const [ms, signal] of [[0], [-1], [undefined], [null], [100_000, stop.signal]]) assert.equal(await sleep(ms, signal), undefined, String(ms));
+});
+
+test('a command that only waits in sleep still ends its work', () => {
+  const url = new URL('../src/core/async-util.mjs', import.meta.url).href;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', `import { sleep } from ${JSON.stringify(url)}; await sleep(5); console.log('worked');`], { encoding: 'utf8' });
+  assert.deepEqual([r.stdout.trim(), r.status], ['worked', 0]);
 });
 
 test('sleep leaves no listener on the signal it was given', async () => {

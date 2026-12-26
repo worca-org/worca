@@ -10,7 +10,6 @@ import { worcaHome } from './projects.mjs';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-// Why: Claude loads the CLAUDE.md and settings of its folder: a project's own would steer this answer.
 function scratchDir() {
   const dir = join(worcaHome(), 'tmp', 'pr-comment-check');
   mkdirSync(dir, { recursive: true });
@@ -98,8 +97,6 @@ export async function triagePrComment({ body, author, projectKey = null, engine 
       cwd,
       systemPrompt: TRIAGE_SYSTEM_PROMPT,
       prompt: buildTriagePrompt({ body, author }),
-      // Why: Anyone can write the comment: with a tool, an MCP server or a
-      // writable sandbox it could make the model act.
       allowedTools: [],
       tools: [],
       strictMcpConfig: true,

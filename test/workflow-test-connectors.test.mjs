@@ -224,7 +224,7 @@ test('a pretend try: only stand-ins in mcp.json, no secret anywhere in the spawn
   let orch = null;
   r.producer = async (ctx) => {
     orch._onSessionEvent('producer', { init: true, mcpServers: [{ name: pg, status: 'connected' }] }, {});
-    await orch._mcpTail;
+    await orch._manifestWrites;
     return producer(ctx);
   };
   orch = createOrchestrator({ projectDir: dir, prompt: 'x', auto: true, claude: { mock: true }, runners: r,

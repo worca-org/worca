@@ -96,6 +96,10 @@ test('helper jobs run on the run engine when it runs them, else on Claude', () =
   assert.deepEqual(effortsForEngine('opencode'), ['minimal', 'low', 'medium', 'high', 'max']);
 });
 
+test('helper jobs read untrusted text: they run only on the engines whose shell Worca can switch off', () => {
+  assert.deepEqual(RUN_ENGINES.filter((e) => helperEngineFor(e) === e), ['claude', 'codex', 'copilot']);
+});
+
 test('a usage limit an agent hit records its engine on every copy of the pause', async () => {
   const dir = gitDir();
   const orch = createOrchestrator({

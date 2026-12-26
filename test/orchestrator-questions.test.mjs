@@ -123,6 +123,7 @@ test('enabled node: ask -> answer -> resume same session -> done; rounds persist
         file: ctx.questionsFile || null,
         resume: ctx.resumeSessionId || null,
         answered: (ctx.questionsAnswered || []).length,
+        saved: readStepQuestions(orch.getState().id).map((r) => r.answers?.[0]?.choice),
       });
       if (calls.length === 1) {
         qPath1 = ctx.questionsFile;
@@ -155,6 +156,7 @@ test('enabled node: ask -> answer -> resume same session -> done; rounds persist
   assert.equal(basename(calls[0].file), 'questions-x-n_ask-c1-r1.json', 'round 1 path');
   assert.equal(calls[1].resume, 'sess-1', 'the resume re-attaches the captured session');
   assert.equal(calls[1].answered, 1, 'answers injected into the resume ctx');
+  assert.deepEqual(calls[1].saved, ['Postgres'], 'saved before the agent goes on: a crash does not ask again');
 
   const rows = readStepQuestions(orch.getState().id);
   assert.equal(rows.length, 1);
@@ -359,4 +361,24 @@ test('pause during a parallel question gate: the queued sibling ask never opens'
   for (const nodeId of ['n_pa', 'n_pb']) {
     assert.equal(st.steps.find((s) => s.nodeId === nodeId)?.status, 'paused', `${nodeId} ended paused`);
   }
+});
+
+test('a question still open when the run reaches its end is withdrawn, and the agent goes on', { timeout: 60000 }, async () => {
+  const asked = Promise.withResolvers();
+  let rounds = 0;
+  const orch = await orchFor({ ...G_MIXED, id: 'wf_q_late', name: 'Questions late', nodes: G_MIXED.nodes.filter((n) => n.id !== 'n_and'),
+    wires: [G_MIXED.wires[0], G_MIXED.wires[1], { id: 'w3', from: { node: 'n_off', port: 'plan' }, to: { node: 'n_end', port: 'result' } }] }, {
+    tag: 'q7',
+    producer: async (ctx) => {
+      if (ctx.nodeId === 'n_off') await asked.promise;
+      else if ((rounds += 1) === 1) await writeQuestions(ctx.questionsFile, QUESTION('q1', 'Which storage?'));
+      return { outputs: outsOf(ctx), verdict: null, summary: 'x' };
+    },
+  });
+  orch.on('question', () => asked.resolve());
+  let open;
+  orch.on('exec', (e) => { if (e.nodeId === 'n_end' && e.status === 'done') { open = orch.pendingQuestion; if (open) orch.stop(); } });
+  const res = await orch.run();
+  assert.equal(open, null);
+  assert.equal(res.status, 'done', res.error);
 });

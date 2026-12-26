@@ -183,6 +183,14 @@ test('preset table snapshot — changing a preset is a deliberate, release-noted
   assert.throws(() => { GUARDRAIL_PRESETS.normal.deny.push('Bash(x)'); }, TypeError);
 });
 
+test('every preset path with a slash counts outside the run\'s folder too, and every Bash rule also with arguments', () => {
+  for (const [level, { protectedPaths, deny }] of Object.entries(GUARDRAIL_PRESETS)) {
+    assert.deepEqual(protectedPaths.filter((p) => p.includes('/') && !/^(?:\*\*\/|\/\/|~\/)/.test(p)), [], level);
+    const bash = deny.filter((r) => /^Bash\(.*[^*]\)$/.test(r));
+    assert.deepEqual(bash.filter((r) => !deny.includes(r.replace(/\)$/, ':*)'))), [], level);
+  }
+});
+
 test('Strict denies the extra egress commands (exact+prefix); Normal denies none', () => {
   const cmds = [
     'git clone', 'git fetch', 'git pull', 'git ls-remote', 'git remote add', 'git remote set-url',

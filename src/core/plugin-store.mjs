@@ -97,11 +97,9 @@ export function buildInstallInventory(versionDir) {
       try {
         rawMeta = JSON.parse(readFileSync(join(aDir, f), 'utf8'));
         const af = rawMeta?.agentFile;
-        // Why: Also reads plugins nobody checked yet: agentFile may point outside the folder, even at a device.
         if (typeof af === 'string' && af.trim() && insideDir(aDir, af.trim())) mdFile = af.trim();
       } catch {}
       let tools = [];
-      // Why: A linked plugin may lack this file while it is edited; a throw would fail the whole Plugins list.
       try { tools = parseFrontmatter(readFileSync(join(aDir, mdFile), 'utf8'))?.tools ?? []; } catch {}
       const forms = [];
       const accepts = new Set();
@@ -293,7 +291,6 @@ function swapCurrent(name, target) {
   try { renameSync(tmp, current); } catch (err) { rmLink(tmp); throw err; }
 }
 
-// Why: Put the old link back when an update fails after the swap: it points at a folder that was just deleted.
 function cleanupFailedVersion(name, versionDir, prevCurrent) {
   rmSync(versionDir, { recursive: true, force: true });
   if (prevCurrent) { try { swapCurrent(name, prevCurrent); } catch {} }
@@ -350,7 +347,6 @@ export async function installPlugin({ repoUrl, subdir = '', name, sha, marketpla
       ...(ref ? { ref } : {}),
     };
     writePluginsLock(lock);
-    // Why: Must not throw: the outer catch would delete the version folder that the saved lock now points at.
     let workflowSkips = null;
     try {
       const wf = await importPluginWorkflows(name, versionDir);
@@ -531,7 +527,6 @@ export async function uninstallPlugin(name, { purge = false } = {}) {
   }
   await checkMcpStoreWritable(name);
   await removePluginWorkflows(name);
-  // Why: Only after every guard: a refused uninstall must keep the plugin's set memberships and secrets.
   await removePluginServers(name);
   await removePluginSkills(name);
   clearBindingsForPlugin(name);
@@ -577,7 +572,6 @@ export async function purgePluginData(name) {
   return { ok: true, name };
 }
 
-// Why: Delete the file first: if that failed after the release, the secrets it names would be lost.
 async function removeDataWithSecrets(name, rm) {
   const { vaultInUse } = await import('./secrets/flag.mjs');
   const refs = vaultInUse() ? (await import('./plugin-config.mjs')).pluginSecretRefs(name) : [];

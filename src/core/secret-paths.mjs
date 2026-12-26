@@ -3,8 +3,6 @@ import { join } from 'node:path';
 
 export const DEFAULT_SECRET_PATHS = Object.freeze(['.env*', '*.pem', '*.key', '.npmrc', '.netrc', 'id_*']);
 
-// Why: With rename detection git reports a file renamed to .env as no add, and
-// nobody is told that the secret is still in the history.
 export const HISTORY_ADDED_ARGS = Object.freeze(['log', '--format=', '--name-only', '-z', '--no-renames', '--diff-filter=A']);
 export const HISTORY_REMEDY = 'Deleting a file in a new commit keeps it in the older ones: rewrite the history (for example with git filter-repo) and rotate the secret.';
 
@@ -72,8 +70,6 @@ export function isSecretPath(rel, patterns = DEFAULT_SECRET_PATHS) {
   const base = full.slice(full.lastIndexOf('/') + 1);
   for (const p of patterns) {
     if (typeof p !== 'string' || !p || p.startsWith('~/') || p.startsWith('//')) continue;
-    // Why: Lower-case the pattern too: a project pattern written in capitals would
-    // match nothing, and its secret file would be uploaded.
     if (globMatch(globSteps(p.toLowerCase()), p.includes('/') ? full : base)) return true;
   }
   return false;

@@ -605,6 +605,17 @@ test('a remote that moved after the snapshot gets one fresh snapshot, then a ret
   assert.equal(getWatch(URL).retryState.preflight, undefined);
 });
 
+test('a remote branch that moves again while the local one catches up gets one fresh look, and no run from the old head', async () => {
+  setWatch({ prUrl: URL, pipelineId: seedOrigin(), enabled: true });
+  const { io, deps, watcher } = harness({ pr: openPr({ threads: [thread('T1', 1)] }) });
+  Object.assign(io.repo, { headSha: 'R0', behind: 1 });
+  const catchUp = deps.git.fastForward;
+  deps.git.fastForward = async () => { const done = await catchUp(); io.repo.remoteSha = 'R2'; return done; };
+  await watcher.tick();
+  assert.deepEqual([io.calls.ff.length, io.calls.snapshot, io.calls.start.length], [1, 2, 0]);
+  assert.equal(getWatch(URL).retryState.preflight.count, 1);
+});
+
 test('publishing re-reads the PR first: a PR closed meanwhile ends the watch with no push and no replies', async () => {
   const origin = seedOrigin();
   setWatch({ prUrl: URL, pipelineId: origin, enabled: true });
@@ -702,6 +713,14 @@ test('a refused start needs a person and still counts toward the cap', async () 
   const w = getWatch(URL);
   assert.deepEqual([w.status, w.reason, w.fixRuns, w.activeRunId], ['needs-person', 'start-refused', 1, null]);
   assert.deepEqual(h.io.calls.notify, ['needs-person']);
+});
+
+test('a listener that throws does not keep a reserved fix run from starting', async () => {
+  setWatch({ prUrl: URL, pipelineId: seedOrigin(), enabled: true });
+  const { io, deps, watcher } = harness({ pr: openPr({ threads: [thread('T1', 1)] }) });
+  deps.onChange = () => { throw new Error('boom'); };
+  await watcher.tick();
+  assert.deepEqual([io.calls.start.length, getWatch(URL).status], [1, 'fixing']);
 });
 
 test('start outcomes: a 200 is only accepted, a throw is refused, a busy checkout waits, a foreign one needs a person', async () => {
@@ -1498,12 +1517,22 @@ test('no stop, end or waiting reason from an old read lands on a watch a fix run
       h.io.merge = { ok: true, merged: false, markers: [] };
       h.deps.git.mergeBase = async () => ({ ok: true, merged: true, to: 'M1', baseSha: BASE_SHA }); } },
     'base not fetched': { name: 'baseContains', setup: (h) => { h.io.contains = missing; } },
+    'all fix runs used': { group: 'host', name: 'snapshot', setup: () => {
+      getDb().prepare('UPDATE pr_watches SET fix_runs=? WHERE pr_url=?').run(MAX_FIX_RUNS, PR_URL); } },
   };
   for (const [label, c] of Object.entries(cases)) {
     const { io, w } = await overtaken(c);
     assert.deepEqual([w.status, w.reason, w.enabled, w.handled], ['starting', null, true, ['conflict:other']], label);
     assert.deepEqual([io.calls.notify, io.calls.audit], [[], []], label);
   }
+});
+
+test('a tick and a Resolve that read the same conflict start one fix run, not two', async () => {
+  const { io, watcher } = upstreamWatch();
+  const w = getWatch(PR_URL);
+  await Promise.all([watcher.tickOne(w), watcher.resolveOnce(w)]);
+  assert.equal(io.calls.start.length, 1);
+  assert.equal(getWatch(PR_URL).status, 'fixing');
 });
 
 test('a push made while a fix run was reserved keeps that run\'s claim and handled keys', async () => {

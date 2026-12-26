@@ -302,6 +302,7 @@ test('guard: every reachable credential is a finding, named by where it is, neve
     models: [
       { id: 'gw', env: { ANTHROPIC_BASE_URL: 'https://gw.acme.dev', ANTHROPIC_AUTH_TOKEN: '${GW_TOKEN}', CLAUDE_CODE_MAX_OUTPUT_TOKENS: '8000' } },
       { id: 'routed', env: { ANTHROPIC_BASE_URL: 'http://broker:8080/p/anthropic' } },
+      { id: 'typed', env: { ANTHROPIC_AUTH_TOKEN: 'tok-REAL-VALUE-9' } },
       { id: 'local', upstream: { provider: 'openai', baseUrl: 'http://127.0.0.1:11434/v1' } },
       { id: 'oai', upstream: { provider: 'openai', baseUrl: 'https://api.openai.com/v1', apiKey: 'sk-XYZ' } },
     ],
@@ -309,9 +310,9 @@ test('guard: every reachable credential is a finding, named by where it is, neve
     brokerUrl: 'http://broker:8080',
   });
   const text = findings.join('\n');
-  assert.ok(!text.includes('sk-ant-REAL-VALUE-123') && !text.includes('sk-XYZ') && !text.includes('gho_x'));
+  assert.ok(!text.includes('REAL-VALUE') && !text.includes('sk-XYZ') && !text.includes('gho_x'));
   for (const re of [/env ANTHROPIC_API_KEY \(set, 21 chars\)/, /credentials\.json: a stored Claude Code sign-in/, /\/x\/settings\.json: an apiKeyHelper/,
-    /"gw": env ANTHROPIC_BASE_URL routes around the broker/, /"gw": env ANTHROPIC_AUTH_TOKEN = \$\{GW_TOKEN\}/, /"oai": upstream\.apiKey/,
+    /"gw": env ANTHROPIC_BASE_URL routes around the broker/, /"gw": env ANTHROPIC_AUTH_TOKEN = \$\{GW_TOKEN\}/, /"typed": env ANTHROPIC_AUTH_TOKEN \(set, 16 chars\)/, /"oai": upstream\.apiKey/,
     /"oai": upstream\.baseUrl api\.openai\.com/, /providers\.openai\.apiKey/, /providers\.copilot\.githubToken/]) {
     assert.match(text, re);
   }

@@ -12,6 +12,9 @@ import { mkdirSync, symlinkSync, renameSync, rmSync, writeFileSync, existsSync, 
 import { spawnSync } from 'node:child_process';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { withNoGit } from './helpers/git-off.mjs';
+import { withEnv } from './helpers/with-env.mjs';
+import { projectKey } from '../src/core/store.mjs';
+import { _testing as gitTesting } from '../src/core/git-available.mjs';
 import { getDb, _resetForTests } from '../src/core/db.mjs';
 import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
@@ -131,6 +134,17 @@ test('POSIX: getProjectByPath matches through a symlinked path', { skip: process
   assert.equal(getProjectByPath(link)?.name, 'real');
 });
 
+test('a linked worktree added before Worca has looked for git gets the key of its repository', async () => {
+  const repo = repoOf('projdb-linked', { branch: 'main', user: true, files: { 'a.txt': 'a\n' } });
+  const linked = join(mk('worca-projdb-wt-'), 'linked');
+  assert.equal(spawnSync('git', ['worktree', 'add', '-q', '-b', 'side', linked], { cwd: repo }).status, 0);
+  await withEnv({ WORCA_GIT: undefined }, async () => {
+    gitTesting.reset();
+    try { await addProject({ name: 'linked', path: linked }); } finally { gitTesting.reset(); }
+  });
+  assert.equal((await named('linked')).key, projectKey(repo));
+});
+
 test('R8: a Folder inside a git work tree is refused — git on (rev-parse) and git missing (stat walk, S53)', async () => {
   const outer = repoOf('projdb-outer', { branch: 'main', user: true, files: { 'o.txt': 'o\n' } });
   const inner = join(outer, 'inner'); mkdirSync(inner);
@@ -245,6 +259,13 @@ test('removeProjectAndFolder: worca\'s own Folder projects go with their folder;
         assert.equal(out.removed.name, name, `${name} is still unregistered`);
         assert.equal(existsSync(p.path), true, name);
       }
+    } },
+    { name: 'kept: a Folder project inside another project of the projects folder', run: async () => {
+      const inner = join(dir('holder'), 'inner'); mkdirSync(inner);
+      await addProject({ name: 'inner', path: inner });
+      assert.equal(ownsProjectFolder(await named('inner')), false);
+      assert.equal((await removeProjectAndFolder('inner')).folder, null);
+      assert.equal(existsSync(inner), true);
     } },
     { name: 'kept: a symlink (or junction) in the projects folder is never followed out', run: async () => {
       const target = tmpDir('worca-cc-projdb-tgt-'); homes.push(target);

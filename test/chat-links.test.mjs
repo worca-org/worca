@@ -1,10 +1,11 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync, symlinkSync, rmSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync, symlinkSync, rmSync, realpathSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { createChatLinks, ChatLinkError, CHAT_LINK_LIMITS, mapLimit, linkRefusal } from '../src/core/chat-links.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 let repo, outside, links, dirRoot, branchRoot;
 const sh = (...a) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' });
@@ -18,7 +19,7 @@ before(() => {
   put('src/a.js', Array.from({ length: 10 }, (_, i) => `line ${i + 1}`).join('\n') + '\n');
   put('src/dup/app.js', 'a\n'); put('lib/app.js', 'b\n'); put('uniq.md', '# u\n');
   put('.env', 'K=v\n'); put('keys/id_rsa', 'k\n'); put('.claude/rules/worca/x.md', 'm\n');
-  writeFileSync(join(repo, 'bin.dat'), Buffer.from([1, 0, 2, 3]));
+  writeFileSync(join(repo, 'bin.dat'), Buffer.from([1, 0, 0xff, 0x80, 3]));
   symlinkSync(outside, join(repo, 'out'));
   symlinkSync('src/a.js', join(repo, 'inlink'));
   symlinkSync('.env', join(repo, 'envlink'));
@@ -101,9 +102,23 @@ test('linkRefusal: credential files the show_files rule misses outside the home 
   for (const p of ['src/a.js', 'README.md', '.claude/settings.json']) assert.ok(!linkRefusal(p), p);
 });
 
-test('a binary branch blob reaches the raw handle byte-exact (why readBlobHead is not runGitCapture)', async () => {
+test('a binary branch blob reaches the raw handle byte-exact', async () => {
   const { fh, cleanup } = await links.openRaw({ ...branchRoot, ref: 'refs/heads/dev' }, 'bin.dat');
-  try { assert.deepEqual([...(await fh.readFile())], [1, 0, 2, 3]); } finally { await fh.close(); cleanup(); }
+  try { assert.deepEqual([...(await fh.readFile())], [1, 0, 0xff, 0x80, 3]); } finally { await fh.close(); cleanup(); }
+});
+
+test('opening a file of the branch runs no program that the git config of the project names', { skip: process.platform === 'win32' && 'the planted program is a shell script' }, async () => {
+  const lazy = realpathSync(tmpDir('chat-links-lazy-'));
+  const git = (...a) => execFileSync('git', ['-C', lazy, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' }).trim();
+  const ran = join(lazy, 'ran');
+  writeFileSync(join(lazy, 'planted.sh'), `#!/bin/sh\ntouch '${ran}'\nexit 1\n`, { mode: 0o755 });
+  git('init', '-q', '-b', 'dev'); writeFileSync(join(lazy, 'a.js'), 'a\n'); git('add', 'a.js'); git('commit', '-qm', 'base');
+  const sha = git('rev-parse', 'HEAD:a.js');
+  rmSync(join(lazy, '.git', 'objects', sha.slice(0, 2), sha.slice(2)), { force: true });
+  for (const [k, v] of [['extensions.partialClone', 'origin'], ['remote.origin.promisor', 'true'], ['remote.origin.url', 'ssh://nowhere.invalid/x'],
+    ['core.sshCommand', join(lazy, 'planted.sh')]]) git('config', k, v);
+  await withEnv({ GIT_SSH: 'false', GIT_SSH_COMMAND: undefined }, () => code(links.read({ ...branchRoot, repoDir: lazy, ref: 'refs/heads/dev' }, 'a.js'), 'NOT_FOUND'));
+  assert.equal(existsSync(ran), false);
 });
 
 test('resolve checks at most resolveConcurrency paths at once (review minor 8)', async () => {

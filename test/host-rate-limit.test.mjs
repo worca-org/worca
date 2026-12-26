@@ -95,6 +95,13 @@ test('windows: path, clamp, never shortened, per host and resource', async () =>
   ]);
 });
 
+test('a limit that cannot be written to the disk still answers the call that hit it', () => {
+  const file = join(tmp(), 'a-file');
+  writeFileSync(file, '');
+  limits.useDir(join(file, 'pr'));
+  assert.deepEqual(noteLimited(GQL, { resetAt: NOW + MIN, now: NOW }), { until: NOW + MIN });
+});
+
 test('parseRetryAfter and isRateLimitText', async () => {
   await checkRows([
     { name: 'delta seconds', run: () => assert.equal(parseRetryAfter('120', { now: NOW }), NOW + 2 * MIN) },

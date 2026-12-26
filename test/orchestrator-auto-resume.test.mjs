@@ -7,11 +7,15 @@ import { gitDir, templateRepo } from './helpers/git-dir.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { workspaceKey } from '../src/core/workspaces.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
-import { normalizeShape } from '../src/shared/graph/assemble.mjs';
+import { assembleShape, normalizeShape } from '../src/shared/graph/assemble.mjs';
+import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
+import { writeGraphWorkflow } from '../src/core/workflows.mjs';
 import { ClassifierError } from '../src/core/auto/classify.mjs';
 import { readPipelineForResume, listSubAgents, reconcileStaleRunning } from '../src/core/artifacts.mjs';
 import { setPipelineCostLimitUsd } from '../src/core/settings.mjs';
+import { getDb } from '../src/core/db.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 useTempHome(after);
 let sandboxHome;
@@ -369,11 +373,12 @@ test('finding 2: the revise answer is persisted BEFORE the next classifier call 
 test('finding 3: a failure inside _autoAdopt keeps the accepted proposal on the point — the resume replays it with no classifier bill instead of re-classifying', { timeout: 120000 }, async () => {
   const dir = gitDir('auto-adopt-fail');
   let calls = 0;
-  const first = orchFor(dir, { humanInLoop: false, classify: async (i) => { calls += 1; return shapeOf(QUICK, 0.02)(i); } });
-  first._autoAdopt = async () => { throw new Error('SQLITE_FULL: database or disk is full'); };
-  const r1 = await first.run();
+  const NEW_SHAPE = { name: 'Quick fix', taskKind: 'prompt', stages: [S('planner'), S('implementer')] };
+  const first = orchFor(dir, { humanInLoop: false, classify: async (i) => { calls += 1; return shapeOf(NEW_SHAPE, 0.02)(i); } });
+  getDb().exec("CREATE TEMP TRIGGER disk_full BEFORE INSERT ON workflows BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END");
+  const r1 = await first.run().finally(() => getDb().exec('DROP TRIGGER disk_full'));
   assert.equal(r1.status, 'paused', JSON.stringify(r1));
-  assert.equal(r1.reason, 'error', 'the setup site pauses every error with reason "error"');
+  assert.deepEqual([r1.reason, r1.detail], ['error', 'database or disk is full'], 'the setup site pauses every error with reason "error"');
   assert.equal(calls, 1);
   const saved = readPipelineForResume(first.getState().id);
   assert.equal(saved.row.status, 'paused');
@@ -471,4 +476,22 @@ test('workspace, human out of the loop: a classifier that stays rate-limited fal
       assert.ok(agents.every((n) => n.fanOut === true), 'every workspaceFanOut node fans out');
     });
   } finally { delete process.env.WORCA_RECOVERY_BACKOFF_MS; }
+});
+
+test('a workflow chosen only on the resume keeps its shared sessions', { timeout: 120000 }, async () => {
+  const sid = 's_aaaaaaaa';
+  const shape = { name: 'Build and review', taskKind: 'prompt', stages: [S('implementer'), S('reviewer')] };
+  const { template } = assembleShape(normalizeShape(shape), { registry: loadAgentRegistry() });
+  const nodes = template.nodes.map((n) => (['implementer', 'reviewer'].includes(n.key) ? { ...n, config: { ...n.config, session: sid } } : n));
+  await withEnv({ WORCA_FLAGS: 'sessionGroups' }, async () => {
+    await writeGraphWorkflow({ ...template, nodes, id: 'wf_auto_sessions', name: 'Build and review, one session' });
+    const dir = gitDir('auto-sessions');
+    const first = orchFor(dir, { classify: failing('no reply from the model') });
+    assert.equal((await first.run()).status, 'paused');
+    const second = createOrchestrator({ projectDir: dir, claude: { mock: true }, resume: readPipelineForResume(first.getState().id), classify: shapeOf(shape) });
+    const res = await second.resume();
+    assert.equal(res.status, 'done', res.error);
+    assert.equal(second.getState().stepper.auto.workflowId, 'wf_auto_sessions');
+    assert.deepEqual(Object.keys(second.getState().sessionHosts ?? {}), [sid]);
+  });
 });

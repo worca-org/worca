@@ -63,12 +63,16 @@ test('isGitRepo: a bare repository is still found (git discovers it from inside,
   assert.equal(isGitRepo(bare), true, 'as before: rev-parse succeeds there');
 });
 
-test('isGitRepo: a no from git with a marker present (an unusable .git file) is asked again after a short while', () => {
-  const dir = tmp(); writeFileSync(join(dir, '.git'), 'gitdir: /nowhere/at/all\n');
+test('isGitRepo: a no from git with a marker present (an unusable .git file) is asked again after a short while', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const [dir, main] = [tmp(), tmp()]; writeFileSync(join(dir, '.git'), `gitdir: ${join(main, '.git')}\n`);
   assert.equal(isGitRepo(dir), false);
   const n = _isGitRepoTesting.spawns();
   assert.equal(isGitRepo(dir), false);
   assert.equal(_isGitRepoTesting.spawns(), n, 'within the window: from the memo');
+  git(main, 'init', '-q');
+  t.mock.timers.tick(5_000);
+  assert.equal(isGitRepo(dir), true, 'cured with its .git file as it was');
 });
 
 test('primeGitRepoFacts: one async git call per cold path fills isGitRepo and canonicalProjectRoot; warm paths ask nothing', async () => {

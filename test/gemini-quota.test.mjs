@@ -131,3 +131,23 @@ test('createUsagePoller: records under its own engine, logs with its own label, 
   assert.deepEqual(lines, ['[usage] Codex limits: no reading (unreadable)']);
   p.stop();
 });
+
+test('createUsagePoller: a run or a record that throws never leaves the tick, and the next tick records again', async () => {
+  let tickFn = null;
+  const answers = [null, new Error('no network'), { ok: true, reading: 'refused' }, { ok: true, reading: 'taken' }];
+  const recorded = [];
+  const p = createUsagePoller({
+    engine: 'codex', label: 'Codex limits',
+    run: async () => { const a = answers.shift(); if (a instanceof Error) throw a; return a; },
+    record: (_, reading) => { if (reading === 'refused') throw new Error('disk full'); recorded.push(reading); },
+    now: () => T0,
+    timers: { setInterval: (fn) => { tickFn = fn; return { unref() {} }; }, clearInterval: () => { tickFn = null; } },
+  });
+  p.setPagePresent(true);
+  await Promise.resolve();
+  await assert.doesNotReject(tickFn(), 'the run throws');
+  await assert.doesNotReject(tickFn(), 'the record throws');
+  await tickFn();
+  assert.deepEqual(recorded, ['taken']);
+  p.stop();
+});

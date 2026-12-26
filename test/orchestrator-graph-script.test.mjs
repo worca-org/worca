@@ -129,6 +129,51 @@ test('wired params in a real run: the orchestrator hands the card its params por
   assert.deepEqual([audit.params, audit.wiredParams, Object.keys(audit.inputs)], [{ failUntilMarker: marker }, ['failUntilMarker'], ['done']]);
 });
 
+const scriptIn = (dir, key, meta, body) => {
+  writeFileSync(join(dir, `${key}.mjs`), body);
+  writeFileSync(join(dir, `${key}.meta.json`), JSON.stringify({ key, metaVersion: 2, displayName: key, runtime: 'node', file: `${key}.mjs`, params: [], ...meta }));
+};
+
+const lineOf = (id, ...steps) => {
+  const all = [{ kind: 'task', key: 'task', out: 'task' }, ...steps, { kind: 'end', key: 'end', in: 'result' }];
+  return writeGraphWorkflow({
+    id, name: id, domain: 'coding',
+    nodes: all.map(({ kind, key }, i) => ({ id: `n_${key}`, kind, ...(kind === key ? {} : { key }), x: 300 * i, y: 0, config: {} })),
+    wires: all.slice(1).map((to, i) => ({ id: `w${i}`, from: { node: `n_${all[i].key}`, port: all[i].out }, to: { node: `n_${to.key}`, port: to.in } })),
+  });
+};
+
+test('a key typed in the form of one step reaches the script of a later step', { timeout: 60000 }, async () => {
+  const typed = `typed-${'k'.repeat(20)}`;
+  const scriptsDir = scriptLayer((d) => scriptIn(d, 'speak', { inputs: [{ id: 'in', type: 'json' }], outputs: [{ id: 'out', type: 'md', when: 'always', filename: 'used.md' }] },
+    "import { writeFileSync } from 'node:fs';\nexport default async ({ outputs }) => writeFileSync(outputs.out.path, process.env.ELEVENLABS_API_KEY || 'none');\n"));
+  await lineOf('wf_script_secret', { kind: 'agent', key: 'deckOutputs', in: 'task', out: 'answers' }, { kind: 'script', key: 'speak', in: 'in', out: 'out' });
+  const orch = createOrchestrator({ projectDir: gitDir('gscript-secret'), workflowId: 'wf_script_secret', prompt: 'demo', claude: { mock: true }, auto: false, scriptsDir });
+  orch.on('question', (q) => setImmediate(() => orch.answer(q.id, { values: {
+    deliverables: 'PDF only', audio: 'Generate narration audio (ElevenLabs)', voiceId: 'v', apiKey: typed } })));
+  const res = await orch.run();
+  assert.equal(res.status, 'done', res.error);
+  assert.equal(readFileSync(orch.getState().result.path, 'utf8'), typed);
+});
+
+test('the extra files a script writes are among the files of the run', { timeout: 60000 }, async () => {
+  const scriptsDir = scriptLayer((d) => scriptIn(d, 'shoot', { inputs: [{ id: 'in', type: 'md' }],
+    outputs: [{ id: 'out', type: 'md', when: 'always', filename: 'report.md', extraFiles: [{ kind: 'shot', glob: 'shots/*.png' }] }] },
+  `import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+export default async function ({ outputs }) {
+  const shots = join(dirname(outputs.out.path), 'shots');
+  mkdirSync(shots);
+  writeFileSync(join(shots, 'home.png'), 'x');
+  writeFileSync(outputs.out.path, '# report');
+}\n`));
+  await lineOf('wf_script_extra', { kind: 'script', key: 'shoot', in: 'in', out: 'out' });
+  const orch = createOrchestrator({ projectDir: gitDir('gscript-extra'), workflowId: 'wf_script_extra', prompt: 'demo', claude: { mock: true }, auto: true, scriptsDir });
+  const res = await orch.run();
+  assert.equal(res.status, 'done', res.error);
+  assert.deepEqual((await listArtifacts(orch.getState().id)).filter((a) => a.kind === 'shot').map((a) => a.relPath), ['shots/home.png']);
+});
+
 test('a script failure pauses the run as an error (never retried), and resume re-runs the script from scratch', { timeout: 120000 }, async () => {
   const scriptsDir = scriptLayer();
   const marker = join(scriptsDir, 'crashed-once');

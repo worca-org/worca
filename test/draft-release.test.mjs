@@ -48,6 +48,14 @@ test('MERGED → exactly one draft release with the stored version; not before t
   assert.ok(row.release_at);
 });
 
+test('a run is marked as released before its draft release is made, so a second server does not make another', async () => {
+  const r = releasedRun();
+  let marked = null;
+  await draftReleasesOnMerge({ prState: async ({ prUrl }) => (prUrl === r.prUrl ? 'MERGED' : 'OPEN'),
+    createRelease: async () => { marked = releaseRow(r.id).release_at; return { ok: true }; } });
+  assert.ok(marked);
+});
+
 test('a failed create stores release_error and is never called again; a run without a release is never asked', async () => {
   const r = releasedRun();
   const none = releasedRun({ version: null });

@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync, readdirSync } from 'node:fs';
 import { testModel, hintFor, bridgeHintFor, CLAUDE_SIGNED_OUT_HINT, CODEX_SIGNED_OUT_HINT } from '../src/core/model-test.mjs';
 
 // Why: Left out, a failing testModel asks the developer's real claude CLI whether it is signed in.
@@ -148,6 +149,21 @@ test('testModel on a Claude model: no engine, no sandbox (unchanged spawn)', asy
   await testModel('claude-haiku-4-5', { signedOut: notSignedOut, run: async (o) => { seen = o; return { text: 'OK', exitCode: 0 }; } });
   assert.equal('engine' in seen, false);
   assert.equal('sandbox' in seen, false);
+});
+
+test('testModel on a Claude model has no tool and no MCP server: a tested endpoint cannot edit the server\'s folder', async () => {
+  let seen = null;
+  await testModel('claude-haiku-4-5', { signedOut: notSignedOut, run: async (o) => { seen = o; return { text: 'OK', exitCode: 0 }; } });
+  assert.deepEqual([seen.tools, seen.strictMcpConfig], [[], true]);
+});
+
+test('testModel on a CLI that reads its folder\'s config or keeps a shell runs in an empty folder, gone afterwards', async () => {
+  for (const engine of ['copilot', 'cursor', 'gemini', 'goose', 'opencode', 'qwen']) {
+    let cwd = null; let held = null;
+    const run = async (o) => { cwd = o.cwd; held = readdirSync(cwd); return { text: 'OK', exitCode: 0 }; };
+    await testModel('m', { engine, signedOut: notSignedOut, run });
+    assert.deepEqual([held, existsSync(cwd)], [[], false], engine);
+  }
 });
 
 test('the hints name the page that fixes the problem: the Models page, the Providers page (with the CLI alternative)', () => {

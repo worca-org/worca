@@ -7,7 +7,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { stopAndSettle } from './helpers/stop-and-settle.mjs';
-import { createWorkspace, readWorkspace, rootsHash, workspaceKey } from '../src/core/workspaces.mjs';
+import { addWorkspaceMembers, createWorkspace, readWorkspace, rootsHash, workspaceKey } from '../src/core/workspaces.mjs';
 import { listModels } from '../src/core/config.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { addGlobalModel } from '../src/core/settings.mjs';
@@ -107,6 +107,26 @@ test('a workspace whose projects changed between two re-scans in the same tick i
   release();
   assert.deepEqual([await first, await second, await other].map((r) => r.status), [200, 409, 200]);
   assert.equal((await starter.start(ws)).status, 200, 'the hold ends with the start');
+});
+
+test('the models of a scan come from the member its run uses, in whatever order the projects are given', async () => {
+  const { createScanStarter } = await import('../src/core/workspace-map/start.mjs');
+  const paths = ['/w/1/zeta', '/w/2/alpha', '/w/3/mid'];
+  const ws = await createWorkspace({ name: 'Members', projectPaths: [repo(), repo()] });
+  const asked = [];
+  const starter = createScanStarter({ runs: new Map(), startRun: null, mockMode: () => true, listModels: async (dir) => { asked.push(dir); return listModels(); } });
+  for (const order of [paths, [...paths].reverse(), ws.projectPaths, [...ws.projectPaths].reverse()]) await starter.scanModelsFor({ models: PICK }, order);
+  assert.deepEqual(asked, ['/w/2/alpha', '/w/2/alpha', ws.projectPaths[0], ws.projectPaths[0]]);
+});
+
+test('a live run holds back a scan of the projects its workspace has now, not of those it was made with', async () => {
+  const { starter, runs } = await rig();
+  const [a, b, c] = [repo(), repo(), repo()];
+  const ws = await createWorkspace({ name: 'Moved on', projectPaths: [a, b] });
+  await addWorkspaceMembers(ws.id, [c]);
+  runs.set('live', { kind: 'workspace-run', workspaceId: ws.id, status: 'running', orch: { workflowId: 'wf_default' } });
+  assert.equal((await starter.start(targetOf('Now', [a, b, c]))).status, 409);
+  assert.equal((await starter.start(targetOf('Before', [a, b]))).status, 200);
 });
 
 test('a start that throws lets the next one through', async () => {

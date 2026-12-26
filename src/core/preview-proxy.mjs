@@ -21,8 +21,6 @@ const HOP = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-au
   'transfer-encoding', 'upgrade']);
 const DROP_REQUEST = new Set(['cookie', 'authorization', 'forwarded', 'x-real-ip']);
 const IDENTITY_PREFIX_RE = /^(?:x-auth-request-|x-amzn-oidc-|x-goog-iap-|x-goog-authenticated-|x-pomerium-|x-ms-token-|x-ms-client-principal)/;
-// Why: The browser takes these headers as Worca's own: one Alt-Svc from an
-// app could send all of Worca's traffic elsewhere.
 const DROP_RESPONSE = new Set(['set-cookie', 'clear-site-data', 'strict-transport-security', 'alt-svc', 'public-key-pins',
   'service-worker-allowed', 'x-frame-options', 'cross-origin-resource-policy', 'access-control-allow-origin',
   'access-control-allow-credentials', 'referrer-policy', 'nel', 'report-to', 'reporting-endpoints', 'accept-ch',
@@ -291,7 +289,6 @@ function withCrossorigin(html, prefix) {
   let from = 0;
   for (let m = SCRIPT_OR_LINK_RE.exec(html); m; m = SCRIPT_OR_LINK_RE.exec(html)) {
     const end = html.indexOf('>', m.index);
-    // Why: No '>' after this tag means none after a later one: going on would scan the page again for every tag.
     if (end < 0) break;
     SCRIPT_OR_LINK_RE.lastIndex = end;
     const tag = html.slice(m.index, end);
@@ -391,7 +388,6 @@ export function createPreviewProxy({ tokens, refuse, pageOrigins = () => [], dro
     const run = (async () => {
       for (const h of LOOPBACK_HOSTS) {
         if (!(await canConnect(h, port, connectTimeoutMs))) continue;
-        // Why: A probe that throws must refuse the port, or a previewed page could reach another Worca.
         let worca = true;
         try { worca = (await isWorca(h, port)) === true; } catch {}
         const entry = { host: h, worca, until: Date.now() + hostCacheMs };
@@ -465,9 +461,7 @@ export function createPreviewProxy({ tokens, refuse, pageOrigins = () => [], dro
     });
     ur.on('end', () => {
       if (res.headersSent) return;
-      // Why: Some browsers send no Sec-Fetch-Dest: it may be the page itself, which breaks without the shim.
       const inject = dest == null || NAV_DEST.has(String(dest));
-      // Why: latin1 keeps every byte: utf8 would spoil the text of a page sent in another charset.
       const text = Buffer.concat(chunks).toString('latin1');
       const body = Buffer.from(css ? rewriteCss(text, prefix) : rewriteHtml(text, { prefix, port: p.port, inject }), 'latin1');
       delete headers['content-length'];
@@ -478,7 +472,6 @@ export function createPreviewProxy({ tokens, refuse, pageOrigins = () => [], dro
   }
 
   async function upgrade(req, socket, head) {
-    // Why: After end() an upgraded socket stays open until the other side ends too: always destroy() it.
     const fail = (status, text) => { socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`, () => socket.destroy()); };
     socket.on('error', () => socket.destroy());
     track(socket);
@@ -486,7 +479,6 @@ export function createPreviewProxy({ tokens, refuse, pageOrigins = () => [], dro
     if (code === 'NOT_FOUND' || (p && p.bare)) return fail(404, 'Not Found');
     if (code) return fail(403, 'Forbidden');
     const at = await hostFor(p.port);
-    // Why: Its 'close' is past, so abandon() never runs: a dev server that stays silent would hold a socket.
     if (socket.destroyed) return undefined;
     if (!at) return fail(502, 'Bad Gateway');
     if (at.worca) return fail(409, 'Conflict');

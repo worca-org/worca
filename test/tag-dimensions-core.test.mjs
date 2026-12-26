@@ -32,6 +32,15 @@ test('allTagDimensions: union of every project policy, then Settings; policy win
   assert.deepEqual(r.dims.map((d) => d.label), ['Cost centre', 'Client']);
 });
 
+test('allTagDimensions: a project whose policy cannot be read costs its own dimensions only', async () => {
+  const r = await allTagDimensions({
+    projects: async () => [{ path: '/broken', exists: true }, { path: '/a', exists: true }],
+    resolveProject: async (p) => { if (p === '/broken') throw new Error('boom'); return withCc; },
+    user: () => [LOCAL],
+  });
+  assert.deepEqual(r.dims.map((d) => d.label), ['Cost centre', 'Client']);
+});
+
 test('dimensionsForTarget: enforce = policy runs.enforceTags, else false under a policy list, else the local switch', async () => {
   const io = (r, enforce) => ({ resolveProject: async () => r, user: () => [LOCAL], userEnforce: () => enforce });
   const both = policy({ 'runs.tagDimensions': { kind: 'soft', value: [CC] }, 'runs.enforceTags': { kind: 'soft', value: true } });

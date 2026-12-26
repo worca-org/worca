@@ -37,7 +37,6 @@ export class ProxyCredentials {
     this.saved = hash !== null;
     this.#ntHash = PASSWORD_MODES.includes(auth) ? null : (hash ? Buffer.from(hash) : ntHash(password));
     this.#basic = auth === 'basic' && !hash ? Buffer.from(`${raw ?? user}:${password}`, 'utf8').toString('base64') : null;
-    // Why: Only this mode needs the password itself: the NTLM modes keep a hash that cannot be read back.
     this.#digest = auth === 'digest' && !hash ? Object.freeze({ user: String(raw ?? user), password: String(password) }) : null;
   }
   get digestUser() { return this.#digest ? this.#digest.user : null; }
@@ -207,7 +206,6 @@ function readResponseHead(socket, timeoutMs) {
       settled = true;
       clearTimeout(timer);
       socket.off('data', onData); socket.off('end', onEnd); socket.off('close', onEnd); socket.off('error', onErr);
-      // Why: Without the pause, bytes that arrive before the next reader listens are lost.
       socket.pause();
       if (err) reject(err); else resolve(value);
     };
@@ -284,7 +282,6 @@ function drainBody(socket, head, timeoutMs, { noBody = false } = {}) {
 function connectTcp(host, port, timeoutMs) {
   return new Promise((resolve, reject) => {
     const s = net.connect({ host, port });
-    // Why: Between two readers nobody else listens: a socket error then would end the process.
     s.on('error', () => {});
     const fail = (err) => { s.destroy(); reject(err); };
     const onTimeout = () => fail(new ProxyError(504, `the corporate proxy ${hostPort(host, port)} did not accept a connection in time`));
@@ -321,11 +318,9 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
   const T = upstream.timeouts;
   const urlCreds = upstream.urlCredentials || null;
   const urlFallback = upstream.passwordFallback || null;
-  // Why: With a saved login in use, the URL's password must never go out as Basic in its place.
   let cur = { gen: 0, creds: upstream.credentials, auth: upstream.auth, loginId, fallback: upstream.login ? null : urlFallback };
   const label = hostPort(upstream.host, upstream.port);
   const directAgent = new http.Agent({ keepAlive: false });
-  // Why: A logger that throws in a socket event would end the process and leave a login slot taken.
   const say = (l) => { try { log(l); } catch {} };
   const needsLogin = `proxy needs login: the corporate proxy ${label} did not accept the credentials, so Worca stopped sending them to keep the account from being locked. Run \`worca proxy login\` (or Log in under Settings › Network proxy) with the right password; a login in HTTPS_PROXY needs a corrected URL, then restart Worca.`;
   const gate = createAuthGate({ tripped: startTripped ? needsLogin : '' });
@@ -351,12 +346,10 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
   function tripped(ctx, scheme) {
     const kerberos = scheme === 'Negotiate' ? ' If the corporate proxy accepts only Kerberos, Worca cannot log in to it (Kerberos is not supported).' : '';
     say(`${label} did not accept the ${scheme} login for ${ctx.creds.label}; no credentials are sent until a new login is saved (proxy needs login).${kerberos}`);
-    // Why: Marking the saved login can fail on a full disk: a throw here would end the process.
     try { onTrip({ upstream: label, loginId: ctx.loginId }); } catch {}
     retirePool(ctx);
     return loginError();
   }
-  // Why: Only for the login in use: an older login's failure would block the new login that was just saved.
   const trip = (ctx, scheme) => (live(ctx) && gate.rejected(needsLogin) ? tripped(ctx, scheme) : loginError());
   const strike = (ctx, scheme, err) => (live(ctx) && gate.unconfirmed(needsLogin, 2) ? tripped(ctx, scheme) : asProxyError(err));
   function judge(ctx, status, scheme, challenges) {
@@ -426,7 +419,6 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
     if (!h1.persistent) throw new ProxyError(502, `the corporate proxy ${label} closed the connection during NTLM authentication`);
     const left = await drainBody(socket, h1, deadline - now(), { noBody: headProbe });
     if (left.length) socket.unshift(left);
-    // Why: After a login swap the old password would still go out, one more wrong attempt toward the account's lockout.
     if (!live(ctx)) throw loginChanged();
     let t3;
     try {
@@ -468,11 +460,9 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
       const left = await drainBody(s, h1, deadline - now(), { noBody: headProbe });
       if (left.length) s.unshift(left);
     } else {
-      // Why: Digest logs in a request, not a connection: a proxy may close after its 407.
       s.destroy();
       s = await connectTcp(upstream.host, upstream.port, T.connectMs);
     }
-    // Why: A login swapped meanwhile must not be sent once more: wrong tries can lock the account.
     if (!live(ctx)) throw loginChanged();
     const creds = ctx.creds;
     let authz;
@@ -533,9 +523,7 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
         stopPooling('closes the connection after a login');
         throw new ProxyError(502, `the corporate proxy ${label} does not keep logged-in connections open; Worca logs in per request from now on. Send the request again.`);
       }
-      // Why: A login swapped during the handshake: this request would go out under the account just replaced.
       if (!live(ctx)) throw loginChanged();
-      // Why: A later request on this socket could read the stray bytes as its own answer.
       if (h.rest.length || (h.status >= 500 && h.headers.has('proxy-authenticate'))) socket[NO_REUSE] = true;
       return socket;
     } catch (err) {
@@ -558,7 +546,6 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
     let settled = false;
     let clientGone = false;
     let credentialsOut = false;
-    // Why: Release before the verdict and the next waiting request sends the same wrong password again.
     const settle = (fn) => { if (settled) return; settled = true; fn?.(); release(); };
     const reply = (err) => { if (!clientGone) replyError(res, err); };
     up.on('timeout', () => up.destroy(new ProxyError(504, `the corporate proxy ${label} did not answer in time`)));
@@ -662,7 +649,6 @@ export function createUpstreamConnector(upstream, { log = () => {}, now = Date.n
           socket = r.socket;
           if (r.unchallenged) { socket.destroy(); socket = null; }
         }
-        // Why: The client left during the login: its missing body would time out and count as a refused login.
         if (res.destroyed) { socket?.destroy(); release(); return; }
         const own = socket;
         const opts = own ? { createConnection: () => own } : { agent: directAgent };

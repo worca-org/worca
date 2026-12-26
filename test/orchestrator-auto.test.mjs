@@ -273,8 +273,8 @@ test('B3: a twin saved while the proposal is open is reused at Accept instead of
   orch.on('question', (q) => {
     if (q.kind !== 'workflow') { setImmediate(() => orch.answer(q.id, q.kind === 'clarify' || q.kind === 'questions' ? { answers: [] } : { decision: 'continue' })); return; }
     matchAtProposal = q.workflow.match;
-    const built = assembleShape(SMALL, { registry: REG });
-    writeGraphWorkflow({ ...built.template, id: 'wf_meanwhile', name: 'Meanwhile', domain: 'coding' })
+    const twin = JSON.parse(JSON.stringify(assembleShape(SMALL, { registry: REG }).template).replaceAll('n_implementer', 'n_build'));
+    writeGraphWorkflow({ ...twin, id: 'wf_meanwhile', name: 'Meanwhile', domain: 'coding' })
       .then(() => orch.answer(q.id, { decision: 'accept', name: 'Small change', nodes: { n_implementer: { model: 'claude-opus-5-5', effort: 'high' } } }));
   });
   const res = await orch.run();
@@ -284,7 +284,7 @@ test('B3: a twin saved while the proposal is open is reused at Accept instead of
   assert.deepEqual(st.stepper.auto, { status: 'decided', via: 'reused', rounds: 1, humanInLoop: true, workflowId: 'wf_meanwhile' });
   assert.deepEqual(await ids(), [...before, 'wf_meanwhile'].sort(), 'no duplicate row');
   const impl = st.stepper.graph.nodes.find((n) => n.key === 'implementer');
-  assert.deepEqual([impl.model, impl.effort], ['claude-opus-5-5', 'high'], 'the table edit was remapped onto the twin\'s node ids');
+  assert.deepEqual([impl.id, impl.model, impl.effort], ['n_build', 'claude-opus-5-5', 'high'], 'the table edit was remapped onto the twin\'s node ids');
 });
 
 test('finding 5: with human-in-the-loop OFF, a reused twin whose per-project overrides are ignored still says so in the run log', { timeout: 120000 }, async () => {

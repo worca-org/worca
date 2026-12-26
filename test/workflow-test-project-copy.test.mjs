@@ -16,6 +16,7 @@ import { tmpDir } from './helpers/tmp.mjs';
 import { patchFs } from './helpers/fs-gate.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { withEnv } from './helpers/with-env.mjs';
+import { gitCalls } from './helpers/git-calls.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 const commit = (cwd, msg) => git(cwd, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-am', msg);
@@ -466,11 +467,15 @@ test('round 4: Worca removes a checkout of its copy under the try env (no hook o
   writeFileSync(join(dir, '.git', 'hooks', 'reference-transaction'), `#!/bin/sh\necho "ran $GH_TOKEN" >> "${marker}"\n`);
   const prev = process.env.GH_TOKEN;
   process.env.GH_TOKEN = 'secret-token';
+  const withToken = [];
   try {
-    const r = await removeWorktree({ projectDir: dir, worktreeDir: wt, branch: 'worca-cc/try-r4000003', force: true });
+    let r;
+    await gitCalls(async () => { r = await removeWorktree({ projectDir: dir, worktreeDir: wt, branch: 'worca-cc/try-r4000003', force: true }); },
+      { before: (args, opts) => { if ((opts?.env ?? process.env).GH_TOKEN) withToken.push(args.join(' ')); } });
     assert.ok(r.ok, JSON.stringify(r.steps));
   } finally { if (prev === undefined) delete process.env.GH_TOKEN; else process.env.GH_TOKEN = prev; }
   assert.equal(existsSync(marker) ? readFileSync(marker, 'utf8') : '', '', 'the copy\'s reference-transaction hook never ran');
+  assert.deepEqual(withToken, [], 'git in the copy gets no token of the person');
   assert.throws(() => git(dir, 'rev-parse', '--verify', '--quiet', 'refs/heads/worca-cc/try-r4000003'), undefined, 'the branch went');
 });
 

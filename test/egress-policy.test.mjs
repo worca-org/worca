@@ -296,6 +296,24 @@ test('limits: sane defaults', () => {
   assert.ok(PROXY_LIMITS.headersTimeoutMs <= 60_000 && PROXY_LIMITS.connectTimeoutMs <= 60_000);
 });
 
+test('limits: a request has no limit on its whole duration, so a long upload is not cut', () => {
+  assert.equal(createProxy({}).requestTimeout, 0);
+});
+
+test('limits: an answer may take longer than the time a client has for its request head', async () => {
+  let pport = 0;
+  const slow = http.createServer(async (req, res) => {
+    await once(net.connect(pport, '127.0.0.1').resume(), 'close');
+    res.end('late answer');
+  });
+  const proxy = createProxy({ policy: BLOCK, limits: { headersTimeoutMs: 150 } });
+  pport = await listen(proxy);
+  const port = await listen(slow);
+  try {
+    assert.match(await rawRequest(pport, `GET http://127.0.0.1:${port}/ HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`), /late answer/);
+  } finally { proxy.close(); slow.close(); }
+});
+
 test('DoS: malformed CONNECT and request lines get 400, never an exception', async () => {
   const o = await origin();
   const proxy = createProxy({ policy: BLOCK });
@@ -955,9 +973,9 @@ test('AC-2.6: a second process watching settings.json swaps within 5 s', async (
   } finally { await live.close(); await a.close(); await b.close(); o.server.close(); }
 });
 
-test('AC-2.7 (core): a fixedPort change switches at once; the old port keeps answering for the children holding it', async () => {
+test('AC-2.7 (core): a fixedPort change switches at once; every old port keeps answering for the children holding it', async () => {
   const fake = await startFakeUpstream({ scheme: 'none', originPort: 1 });
-  const p1 = await freePort(); const p2 = await freePort();
+  const p1 = await freePort(); const p2 = await freePort(); const p3 = await freePort();
   const env = {}; let envChanges = 0;
   const live = await startLiveEgress({ env, settings: () => ({ networkProxy: { enabled: true, upstream: fake.url(), fixedPort: p1 } }), login: () => null, watch: () => () => {}, onEnvChange: () => { envChanges += 1; } });
   try {
@@ -973,6 +991,8 @@ test('AC-2.7 (core): a fixedPort change switches at once; the old port keeps ans
     assert.equal(live.current().fixedPort, p2);
     assert.equal(envChanges, 1);
     assert.deepEqual((await live.apply({ enabled: true, upstream: fake.url(), fixedPort: p2 })).pending, [], 'applying it again changes nothing');
+    await live.apply({ enabled: true, upstream: fake.url(), fixedPort: p3 });
+    assert.deepEqual(await Promise.all([p1, p2, p3].map((p) => isWorcaProxy(p))), [true, true, true], 'after a second change');
   } finally { await live.close(); await fake.close(); }
   assert.equal(await isWorcaProxy(p2), false, 'close() stops the extra listener too');
 });
@@ -1028,6 +1048,18 @@ test('Decision 6a: a swap to an upstream that does not resolve keeps the running
     assert.ok(out.upstreamError);
     assert.equal(live.current().connector, conn);
   } finally { await live.close(); await a.close(); o.server.close(); }
+});
+
+test('an apply that fails does not make the next one fail', async () => {
+  let locked = false;
+  const login = () => { if (locked) throw new Error('the vault is locked'); return null; };
+  const live = await startLiveEgress({ env: { PATH: '/bin' }, settings: () => ({ networkProxy: { enabled: true, upstream: 'http://127.0.0.1:9' } }), login, watch: () => () => {} });
+  try {
+    locked = true;
+    await assert.rejects(live.apply({ enabled: true, upstream: 'http://127.0.0.1:10' }), /the vault is locked/);
+    locked = false;
+    assert.equal((await live.apply({ enabled: true, upstream: 'http://127.0.0.1:10' })).changed, true);
+  } finally { await live.close(); }
 });
 
 test('R-sec-6: after a swap to a credentialed upstream, only the local URL is in env', async () => {
@@ -1119,6 +1151,18 @@ test('auto-started proxy: a save that leaves enabled unset keeps the upstream; e
     assert.equal(live.current().connector, null);
     for (const [k, v] of Object.entries(env)) assert.doesNotMatch(String(v), /Password/, `${k} carries no password`);
   } finally { await live.close(); await fake.close(); o.server.close(); }
+});
+
+test('auto-started proxy: a settings file saved with networkProxy.enabled unset keeps the upstream', async () => {
+  let saved = null; let stored = {};
+  const live = await startLiveEgress({ env: { HTTPS_PROXY: 'http://u:pw@127.0.0.1:9', PATH: '/bin' }, settings: () => ({}), readStrict: () => stored,
+    login: () => null, watchLogin: () => () => {}, watch: (fn) => { saved = fn; return () => {}; } });
+  try {
+    stored = { networkProxy: { noProxy: 'intranet.example' } };
+    saved();
+    await new Promise((r) => setImmediate(r));
+    assert.equal(live.current().upstream?.upstream, '127.0.0.1:9');
+  } finally { await live.close(); }
 });
 
 for (const scheme of ['basic', 'digest']) {
@@ -1246,6 +1290,23 @@ test('live: a settings change adds, swaps and removes the tenant entries without
     stored = tenantSettings('acme.ghe.com'); tick();
     assert.equal(allowed('acme.ghe.com'), true);
   } finally { await live.close(); }
+});
+
+test('live: the running proxy refuses a tenant removed in Settings and lets the new one through', async () => {
+  const o = await origin();
+  const fake = await startFakeUpstream({ scheme: 'none', originPort: o.port });
+  const saved = (host) => ({ ...tenantSettings(host), networkProxy: { enabled: true, upstream: fake.url() } });
+  let tick = null; let stored = saved('acme.ghe.com');
+  const live = await startLiveEgress({ env: allowEnv(), settings: () => stored, readStrict: () => stored, login: () => null, unref: true,
+    watch: (fn) => { tick = fn; return () => {}; } });
+  const port = Number(new URL(live.current().url).port);
+  const connect = (host) => rawRequest(port, `CONNECT ${host}:443 HTTP/1.1\r\nHost: ${host}\r\n\r\nGET /t HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`);
+  try {
+    assert.match(await connect('api.acme.ghe.com'), /origin saw \/t/);
+    stored = saved('other.ghe.com'); tick();
+    assert.match(await connect('api.acme.ghe.com'), /^HTTP\/1\.1 403/);
+    assert.match(await connect('api.other.ghe.com'), /origin saw \/t/);
+  } finally { await live.close(); await fake.close(); o.server.close(); }
 });
 
 const sandboxPolicy = () => import('../src/core/sandbox-egress.mjs');

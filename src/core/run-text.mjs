@@ -21,7 +21,6 @@ export function firstLine(text) {
   return '';
 }
 
-// Why: Mask before the cut: no pattern knows half a credential, and that half would stand in the log.
 export function clip(text, n) {
   if (!text) return '';
   const s = String(text).replace(/\s+/g, ' ').trim();

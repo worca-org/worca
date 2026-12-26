@@ -9,10 +9,13 @@ import { writeSyncPrefs } from '../src/core/config.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { fetchRemote, _testing as gitSyncTesting } from '../src/core/git-sync.mjs';
 import {
-  effectiveSyncSettings, projectSyncBlock, chipState, worstChipState,
+  effectiveSyncSettings, projectSyncBlock, workspaceSyncBlocks, sourcePushRemote, sourcePushStatus, chipState, worstChipState,
   startProjectSyncBackground, projectSyncEvents, noteProjectActive, QUIET_AFTER_MS, _testing,
 } from '../src/core/project-sync.mjs';
 import { checkoutRun } from '../src/core/checkout.mjs';
+import { _testing as gitInfoTesting } from '../src/core/git-info.mjs';
+import { addProject } from '../src/core/projects.mjs';
+import { createWorkspace } from '../src/core/workspaces.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -91,6 +94,32 @@ test('effectiveSyncSettings: project over instance over built-in; unregistered k
   } finally {
     await setSyncDefaults(null);
   }
+});
+
+test('sourcePushRemote: a recorded remote that git would read as an option gives way to the project\'s remote', async () => {
+  const key = projectKey(await mkdtemp(join(root, 'remote-')));
+  writeSyncPrefs(key, { remote: 'upstream' });
+  assert.equal(sourcePushRemote({ sync: { remote: 'fork' } }, key), 'fork');
+  assert.equal(sourcePushRemote({ sync: { remote: '--receive-pack=x' } }, key), 'upstream');
+});
+
+test('sourcePushStatus: two tips git cannot compare are commits that are only here, never "pushed"', async (t) => {
+  t.after(() => gitInfoTesting.reset());
+  const refs = `refs/heads/dev ${'a'.repeat(40)}\nrefs/remotes/origin/dev ${'b'.repeat(40)}\n`;
+  gitInfoTesting.setRunner(async (_cmd, args) => (args[0] === 'for-each-ref' ? { ok: true, stdout: refs, stderr: '', code: 0 }
+    : { ok: false, stdout: '', stderr: 'fatal: bad object', code: 128 }));
+  assert.deepEqual(await sourcePushStatus('/r', { source: 'dev' }, null), { remote: 'origin', state: 'ahead' });
+});
+
+test('workspaceSyncBlocks: a Folder member is never fetched or moved: it can lie inside a repository Worca does not know', async () => {
+  const dirs = [await mkdtemp(join(root, 'plain-a-')), await mkdtemp(join(root, 'plain-b-'))];
+  for (const [i, path] of dirs.entries()) await addProject({ name: `sync-plain-${i}`, path });
+  const ws = await createWorkspace({ name: 'sync plain', projectPaths: dirs });
+  const asked = [];
+  gitSyncTesting.setRunner(async (args) => { asked.push(args); return { ok: false, stdout: '', stderr: '', code: 128 }; });
+  const blocks = await workspaceSyncBlocks(ws.id, { mode: 'ff' });
+  assert.deepEqual(blocks.map(({ projectKey: _key, ...b }) => b), dirs.map(() => ({ base: null, remote: null, state: 'unknown', folder: true })));
+  assert.deepEqual(asked, []);
 });
 
 test('projectSyncBlock: no remote → remote:null', async () => {

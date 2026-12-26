@@ -64,13 +64,11 @@ export async function checkedMemoryLedger(host, { cwd, mount, dirs }) {
   const baseline = Object.fromEntries(Object.entries(ledger.baseline).filter(([key]) => keptRels.has(relOf(key))));
   const rules = cwd ? memoryRulesPath(cwd) : null;
   const legacyMount = !!rules && ledger.mount === rules && existsSync(rules) && await realDirsBelow(cwd, MEMORY_RULES_REL);
-  // Why: An agent can write a null in here: unfiltered, the resume crashes before the paused step's notes are stored.
   return { mount: legacyMount ? rules : mount, legacyMount, dirs: kept, dropped, baseline, changes: Array.isArray(ledger.changes) ? ledger.changes.filter(isObj) : [] };
 }
 
 export async function mountRunMemory(host, { resume = false } = {}) {
   if (!host.pipeline?.dir) return;
-  // Why: Notes of a try would be synced into the real store. A resumed try is known by its row only.
   if (host.opts.workflowTest === true || isTestPipeline(host.pipeline.id)) return;
   if (host.memoryOff) {
     if (!resume) await appendAudit(host.pipeline.dir, 'Memory: off for this run (started without memory).');
@@ -93,7 +91,6 @@ export async function mountRunMemory(host, { resume = false } = {}) {
 
 export async function mountRunMemoryUnguarded(host, { resume }) {
   const root = memoryRoot();
-  // Why: In the project's own folder the mount would replace the user's .claude/rules/worca.
   const cwd = host.runCwd || null;
   if (!cwd || (cwd === host.projectDir && host.workMode !== 'none')) throw new Error('no run cwd to mount into');
   if (!host.pipeline?.dir) throw new Error('no pipeline dir for the writable memory copy');
@@ -106,7 +103,6 @@ export async function mountRunMemoryUnguarded(host, { resume }) {
   const dirs = mountDirs({ members: host.members, isWorkspace: host.isWorkspace, memoryScope: host.memoryScope });
   const onError = (p, err) => host._memoryReadWarn(p, err);
   let keep = null;
-  // Why: Sync first: a check below can fail, and the interrupted step's notes would never be stored.
   if (resume) {
     const ledger = await host._checkedMemoryLedger({ cwd, mount, dirs });
     let synced = null;
@@ -117,11 +113,9 @@ export async function mountRunMemoryUnguarded(host, { resume }) {
       try {
         synced = await host._syncMemoryWith({ mount: prev, dirs: ledger.dirs, baseline: ledger.baseline, nodeId: 'resume', executionId: null, agentKey: null, label: 'the interrupted execution' });
       } catch (err) {
-        // Why: A remount here would delete the interrupted step's notes before they are stored.
         host._log('memory', 'warn', `memory: the interrupted execution's writes could not be synced (${err?.message || err}); keeping the previous mount`);
         host.memory = { root, mount: prev, rules: null, dirs: ledger.dirs, baseline: ledger.baseline };
         host.state.memoryMount = prev; host.state.memoryRules = null;
-        // Why: The old rules copy still stands in the checkout: unregistered, the notes would go into the run's commit.
         await host._registerMemoryMount(scope);
         host._refreshMemoryBlock();
         return;
@@ -138,7 +132,6 @@ export async function mountRunMemoryUnguarded(host, { resume }) {
     if (!tracked.ok) throw new Error(`cannot tell whether the checkout tracks ${MEMORY_RULES_REL} (git ls-files: ${tracked.stderr.trim() || `exit ${tracked.code}`})`);
     if (tracked.stdout.trim()) throw new Error(`the checkout tracks ${MEMORY_RULES_REL}; untrack it${host.memoryScope ? ' (or start the defragment from another project)' : ''}`);
   }
-  // Why: Register first: a mount that fails half-way leaves notes here that would go into the run's commit.
   await host._registerMemoryMount(scope);
   if (!host.memoryScope) { await host._mountFrozenMemory({ root, mount, rules, dirs, onError, keep, scope }); return; }
 
@@ -147,7 +140,6 @@ export async function mountRunMemoryUnguarded(host, { resume }) {
   const loadDirs = loadFilteredDirs(dirs, plans);
   const ownSource = host._memorySource();
   const m = await mountMemory({ root, mount, dirs: loadDirs, onError, ownSource });
-  // Why: Without the ignore file an agent's own `git add -A` would commit the notes.
   await host._inRulesFolder(cwd, scope, (within) => mountMemory({ root, mount: rules, dirs: loadDirs, onError, gitIgnore: true, ownSource, within }));
   const team = host.memoryScope ? [] : (await host._mountTeamDirs(rules, dirs, plans)) ?? [];
   host.memory = { root, mount, rules, dirs, baseline: m.baseline, team, scoped: await host._memoryScoped(rules) };
@@ -174,7 +166,6 @@ export async function mountFrozenMemory(host, { root, mount, rules, dirs, onErro
   const loaded = memoryLoadedPath(host.pipeline.dir);
   const resumed = existsSync(loaded);
   if (!resumed) {
-    // Why: Refresh first: the set is frozen for the whole run and would hold the team's old notes.
     await host._refreshTeamMemory(dirs);
     const plans = await memoryLoadPlans(dirs);
     const loadDirs = loadFilteredDirs(dirs, plans);
@@ -199,7 +190,6 @@ export async function mountFrozenMemory(host, { root, mount, rules, dirs, onErro
   host._log('memory', 'info', `Memory ${resumed ? 'mounted again from the set this run started with' : 'frozen for this run'}${keep ? ' (the writable copy keeps what the run wrote)' : ''}: ${entries.length} file(s) across ${dirs.length} scope(s), ${always} bytes load into every agent; set ${host.memory.manifest.set.slice(0, 12)}`);
 }
 
-// Why: Kept with a baseline that does not describe it, the copy would overwrite the notes in the store.
 export async function resumeKeep(host, { ledger, synced, mount, dirs }) {
   if (!host._ordinaryLocalRun()) return null;
   const loaded = existsSync(memoryLoadedPath(host.pipeline.dir));
@@ -259,7 +249,6 @@ export async function registerEngineConfig(host) {
   if (host.runRoot) await updateRunManifest(host.runRoot, { injectedPaths: map }).catch(() => {});
 }
 
-// Why: What is left out here is the user's or an agent's own file: the teardown would delete it.
 export function injectedFor(host, key, dir = null) {
   const entries = host.injectedPaths?.[key] ?? [];
   if (!Array.isArray(entries)) return [];
@@ -293,7 +282,6 @@ export function memoryWarn(host, text) {
   host._log('memory', 'warn', text);
 }
 
-// Why: Two syncs on one baseline would both write and report the same notes: each waits for the last.
 export function syncMemory(host, nc, ctx) {
   if (!host.memory) return Promise.resolve(null);
   const job = async () => {
@@ -394,7 +382,6 @@ export async function syncMemoryWith(host, o) {
     root: memoryRoot(), mount, dirs, baseline, source, now,
     caps: memoryCaps(host._settingsScope()), onWarn: (w) => host._log('memory', 'warn', w),
     onError: (p, err) => host._memoryReadWarn(p, err),
-    // Why: The copy's `team:` line is from mount time: stored, a later team delete could remove a local note.
     prepare: teamClientText,
   });
   if (host.memory && host.memory.mount === mount) host.memory.baseline = res.baseline;
@@ -424,9 +411,7 @@ export async function syncMemoryWith(host, o) {
     await appendAudit(host.pipeline.dir, `${head}: ${details.join('; ')}${held}`);
     await host._recordFailedWrites([...failed, ...refused], now, dirs);
   }
-  // Why: A defragment's rewrites and deletions would reach every teammate, and no person is asked.
   if (res.total && !host.memoryScope) await host._queueTeamMemory(res, dirs);
-  // Why: Only for a defragment run: an ordinary run must keep loading the set it started with.
   if (res.total && host.memoryScope && host.memory && host.memory.mount === mount && host.memory.rules) {
     try {
       // Why: An agent can swap the run's folder for a link: the notes would then be written outside the run.
@@ -563,7 +548,6 @@ export function takeFailedMemoryWrites(host, executionId) {
 export async function writeMemoryLedger(host, { neutralised = false } = {}) {
   if (!host.pipeline?.dir || (!host.memory && !neutralised)) return;
   const file = host._memoryLedgerPath();
-  // Why: A half-made mount against the old baseline would read as deletions, and the store would lose notes.
   const payload = neutralised
     ? { mount: null, rules: null, dirs: [], baseline: {}, changes: host.memoryChanges }
     : { mount: host.memory.mount, rules: host.memory.rules, dirs: host.memory.dirs, baseline: host.memory.baseline, changes: host.memoryChanges,

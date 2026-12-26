@@ -1,10 +1,11 @@
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { tmpDir } from './helpers/tmp.mjs';
 import { withNoGit } from './helpers/git-off.mjs';
+import { gitCalls } from './helpers/git-calls.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { gitMissingResult, notSeenBy, unseenIn } from '../src/core/git-available.mjs';
@@ -15,7 +16,7 @@ import { clearStaleGitLocks } from '../src/core/git-lock.mjs';
 import { importCandidates } from '../src/core/workspace-import.mjs';
 import { gitOutput as mapGit } from '../src/core/workspace-map/files.mjs';
 import { ensureTestCopy, projectUnsupported } from '../src/core/workflow-tests/project-copy.mjs';
-import { _testing as gitInfo } from '../src/core/git-info.mjs';
+import { pushBranch, _testing as gitInfo } from '../src/core/git-info.mjs';
 import { commitStagedWork, runGitCapture } from '../src/core/worktree.mjs';
 import { _resetForTests } from '../src/core/db.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
@@ -192,6 +193,9 @@ test('a repository the guard refuses: the refusal is the answer and git does not
 test('startSignal keeps a call from starting, and leaves one that runs alone', POSIX, async () => {
   const stopped = fakeGit('echo done');
   assert.deepEqual([(await stopped.run(['x'], { startSignal: AbortSignal.abort() })).ok, stopped.lines()], [false, []]);
+  const late = new AbortController();
+  const calls = await gitCalls(() => stopped.run(['x'], { startSignal: late.signal }), { before: () => late.abort() });
+  assert.deepEqual(calls.map((c) => c.split(' ')[1]), ['config'], 'stopped while the config is read');
   const stop = new AbortController();
   const held = fakeGit('until [ -e "$LOG.go" ]; do sleep 0.01; done; echo done');
   const r = held.run(['x'], { startSignal: stop.signal });
@@ -267,16 +271,26 @@ test('calls for one repository that start together share one config listing, wha
   } finally { guard.setRacyMs(was); }
 });
 
-test('a group still running when this process ends is ended with it', POSIX, async () => {
-  const g = fakeGit('echo "pid $$" >> "$LOG"; exec sleep 8');
+function inAProcessThatExits(g, code) {
   const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
     import { existsSync, readFileSync } from 'node:fs';
     import { runGit } from ${JSON.stringify(new URL('../src/core/git-run.mjs', import.meta.url).href)};
     const [dir, bin, log] = process.argv.slice(1);
-    runGit(dir, ['fetch'], { group: true, guard: false, env: { PATH: bin + ':' + process.env.PATH } });
-    setInterval(() => { if (existsSync(log) && readFileSync(log, 'utf8').includes('pid ')) process.exit(0); }, 20);
+    const fetch = (opts) => runGit(dir, ['fetch'], { group: true, guard: false, env: { PATH: bin + ':' + process.env.PATH }, ...opts });
+    ${code}
   `, g.dir, join(g.dir, 'bin'), join(g.dir, 'log')], { env: { ...process.env, WORCA_GIT: '1' }, encoding: 'utf8', timeout: 7_000 });
   assert.equal(child.status, 0, child.stderr);
+}
+
+test('a group still running when this process ends is ended with it', POSIX, async () => {
+  const g = fakeGit('echo "pid $$" >> "$LOG"; exec sleep 8');
+  inAProcessThatExits(g, "fetch(); setInterval(() => { if (existsSync(log) && readFileSync(log, 'utf8').includes('pid ')) process.exit(0); }, 20);");
+  assert.ok(await until(() => !alive(logged(g, 'pid')), 2_000), 'the detached git is gone');
+});
+
+test('a git that ignores the request to stop is killed when this process exits, even right after its call was answered', POSIX, async () => {
+  const g = fakeGit(`trap '' TERM; echo "pid $$" >> "$LOG"; printf 0123456789; ${BUSY}`);
+  inAProcessThatExits(g, "fetch({ kill: 'term', maxBytes: 4 }).then((r) => process.exit(r.truncated ? 0 : 1));");
   assert.ok(await until(() => !alive(logged(g, 'pid')), 2_000), 'the detached git is gone');
 });
 
@@ -359,6 +373,18 @@ test('git-info and worktree keep their own words for a call past its limit', POS
     { name: 'worktree adds what git said', run: async () => assert.equal((await runGitCapture(g.dir, ['x'], { timeoutMs: 1_500 })).stderr, 'git timed out: half\n') },
     { name: 'a call inside its limit has only what git said', run: async () => assert.equal((await runGitCapture(g.dir, ['quiet'], { timeoutMs: 9_000 })).stderr, 'half\n') },
   ]));
+});
+
+test('a push has no time limit: one that takes a day still ends by itself', POSIX, async () => {
+  const g = fakeGit('until [ -e "$LOG.go" ]; do sleep 0.01; done');
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const pushed = g.first(() => pushBranch(g.dir, 'feat'));
+    await new Promise((r) => { const look = setInterval(() => { if (g.lines().includes('call push -u origin feat')) { clearInterval(look); r(); } }, 10); });
+    mock.timers.tick(24 * 3_600_000);
+    writeFileSync(join(g.dir, 'log.go'), '');
+    assert.equal((await pushed).ok, true);
+  } finally { mock.timers.reset(); }
 });
 
 test('what a caller took out of the environment does not reach git, nor a hook git starts', POSIX, async () => {

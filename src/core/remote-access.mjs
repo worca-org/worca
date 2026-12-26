@@ -84,8 +84,6 @@ export function checkRemoteAccessConfig(cfg, { bindHost = '127.0.0.1', gateways 
     if (!secureUrl(id.issuer)) errors.push('WORCA_IDENTITY_ISSUER must be an https URL (http only for localhost)');
     if (!secureUrl(id.jwksUrl)) errors.push('WORCA_IDENTITY_JWKS_URL must be an https URL (http only for localhost)');
     if (!id.audience.length) errors.push('WORCA_IDENTITY_ISSUER is set but there is no audience: set WORCA_IDENTITY_AUDIENCE or an exact host in WORCA_ALLOWED_HOSTS');
-    // Why: Instances of one issuer share a domain: a suffix entry would let
-    // the pages of every other instance call this one.
     const suffixes = cfg.allowedHosts.filter((h) => h.startsWith('.'));
     if (suffixes.length) errors.push(`WORCA_ALLOWED_HOSTS: with WORCA_IDENTITY_ISSUER, list exact hosts only (remove ${suffixes.join(', ')})`);
   } else if (cfg.identity) {
@@ -154,7 +152,6 @@ export function isLoopbackPeer(address) {
   return a === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(a);
 }
 
-// Why: Only the default route counts: a VPN or a second network names a LAN router, whose callers are not Docker's.
 export function routeGateways(table) {
   const out = [];
   for (const line of String(table || '').split('\n').slice(1)) {
@@ -172,7 +169,6 @@ export function readRouteGateways(read = () => fs.readFileSync('/proc/net/route'
   try { return routeGateways(read()); } catch { return []; }
 }
 
-// Why: On an open bind anyone can send "Host: localhost", so the address of the caller has to be checked as well.
 export function createPeerGuard(cfg, { gateways = [], relays = null } = {}) {
   if (isRemoteMode(cfg)) return () => true;
   const trusted = new Set(gateways.map(unmapV4));
@@ -189,13 +185,10 @@ export function watchRelayPeers(env = process.env, { lookup, intervalMs = 15_000
   const look = lookup || ((h) => dns.promises.lookup(h, { all: true }));
   const refresh = async () => {
     const next = new Set();
-    // Why: The relay may not be up yet: a failed lookup that gets out of here would end the server.
     for (const h of hosts) { try { for (const r of await look(h)) next.add(unmapV4(r.address)); } catch {} }
     addrs = next;
   };
   refresh();
-  // Why: A restarted relay gets a new address: looked up only once, the new
-  // relay stays shut out and the old address trusted.
   const t = setInterval(refresh, intervalMs);
   t.unref?.();
   return { has: (a) => addrs.has(unmapV4(a)), stop: () => clearInterval(t), refresh };

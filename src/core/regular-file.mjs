@@ -4,8 +4,6 @@ import { join, sep } from 'node:path';
 import { atomicTmpName } from './fs-atomic.mjs';
 
 const READ_THROUGH = fsc.O_RDONLY | (fsc.O_NONBLOCK ?? 0);
-// Why: An agent can put a link to one of Worca's own files here after the
-// check by path: the open itself must refuse it.
 const READ = READ_THROUGH | (fsc.O_NOFOLLOW ?? 0);
 const WRITE = fsc.O_WRONLY | fsc.O_CREAT | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0);
 const OVERWRITE = WRITE | fsc.O_TRUNC;
@@ -122,7 +120,6 @@ export async function appendRegularFile(path, text) {
   } finally { await fh.close(); }
 }
 
-// Why: Opened without waiting: a pipe an agent put here would stop the whole server, not only this call.
 export function appendRegularFileSync(path, text, { follow = false } = {}) {
   const fd = openSync(path, follow ? APPEND & ~(fsc.O_NOFOLLOW ?? 0) : APPEND);
   try {

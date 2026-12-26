@@ -2,9 +2,10 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
-import { getDb } from '../src/core/db.mjs';
+import { getDb, migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
 import { recordArtifact, writeReview } from '../src/core/artifacts.mjs';
 import { projectStorePath } from '../src/core/store.mjs';
 import { backfillHumanHours } from '../src/core/human-backfill.mjs';
@@ -74,6 +75,16 @@ test('a database without the artifacts or the reviews table credits nothing and 
     try { assert.deepEqual(backfillHumanHours(db), { runs: 0, credited: 0 }, table); }
     finally { db.exec(`ALTER TABLE ${table}_gone RENAME TO ${table}`); }
   }
+});
+
+test('the upgrade that credits old runs finishes when the credit itself fails', () => {
+  const db = new DatabaseSync(':memory:');
+  migrate(db);
+  db.exec('ALTER TABLE reviews RENAME COLUMN verdict TO moved; PRAGMA user_version = 32');
+  assert.throws(() => backfillHumanHours(db), /no such column: verdict/);
+  migrate(db);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
+  db.close();
 });
 
 test('a plan-only stopped run: its verdicts count as json, and without a code diff there is no verifier read', async () => {

@@ -12,7 +12,8 @@ import {
   readNightModePrefs, writeNightModePrefs, readSyncPrefs, writeSyncPrefs, readProjectDefaultTags, writeProjectDefaultTags,
 } from '../src/core/config.mjs';
 import { PREDEFINED_MODELS, CODEX_BUILTIN_MODELS } from '../src/core/config.mjs';
-import { getDb, _resetForTests } from '../src/core/db.mjs';
+import { DatabaseSync } from 'node:sqlite';
+import { dbPath, getDb, _resetForTests } from '../src/core/db.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -381,6 +382,20 @@ test('project prefs: a write changes its own key only, and an emptied key goes',
     assert.deepEqual(await write(key, dir), returns);
     assert.deepEqual(extraOf(key), emptied ? other : { ...other, [name]: next });
   } })));
+});
+
+test('project prefs: a key that another process saves just before a write is not lost', async (t) => {
+  const key = projectKey(await freshProject());
+  storeExtra(key, { teamRepo: 'acme/old' });
+  const other = new DatabaseSync(dbPath());
+  const db = getDb();
+  const exec = db.exec.bind(db);
+  t.mock.method(db, 'exec', (sql) => {
+    if (sql.startsWith('BEGIN')) other.prepare("UPDATE project_config SET extra = json_set(extra, '$.teamRepo', 'acme/shop') WHERE project_key = ?").run(key);
+    return exec(sql);
+  });
+  try { updateProjectExecEnv(key, (rec) => { rec.spec = { a: 1 }; }); } finally { other.close(); }
+  assert.deepEqual([readTeamRepo(key), readProjectExecEnv(key).spec], ['acme/shop', { a: 1 }]);
 });
 
 test('project prefs: a stored list or text is no record, and the next write makes one', async () => {

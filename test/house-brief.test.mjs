@@ -12,6 +12,7 @@ import {
   componentLine, cardTypeNames, workflowLines, normalisePins, writeHouseBriefPins, HOUSE_BRIEF_WORD_BUDGET, HOUSE_BRIEF_FILE,
 } from '../src/core/house-brief.mjs';
 import { PROPOSAL_CARD_TYPES } from '../src/shared/chat-card-types.mjs';
+import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -172,6 +173,14 @@ test('extractors: components, card types, workflows', () => {
   assert.deepEqual(workflowLines('wf.mjs', "deepFreeze({ id: 'wf_default', name: 'Default', nodes: [] })"), ['wf_default — Default (wf.mjs)']);
 });
 
+test('a broken workflow file costs the brief that file only', async () => {
+  const dir = tmpDir('worca-cc-house-brief-');
+  put(dir, 'workflows/a.json', '{ "id": "wf_a", ');
+  put(dir, 'workflows/b.json', '{ "id": "wf_b", "name": "B", "nodes": [] }');
+  const { lines } = await collectHouseBriefSources({ projectKey: null, projectDir: dir });
+  assert.deepEqual(lines.workflows, ['wf_b — B (workflows/b.json)']);
+});
+
 test('the brief of this repository names every settings card the chat can propose', async () => {
   const { lines } = await collectHouseBriefSources({ projectKey: null, projectDir: fileURLToPath(new URL('..', import.meta.url)) });
   assert.deepEqual([...PROPOSAL_CARD_TYPES].filter((type) => !lines['card-types'].some((l) => l.startsWith(`${type} (`))), []);
@@ -188,4 +197,13 @@ test('pins: blank dropped, duplicates collapsed, limits rejected', () => {
 test('renderHouseBrief is deterministic', () => {
   const lines = { memory: ['a — b'], endpoints: ['GET /x'] };
   assert.equal(renderHouseBrief(lines, ['p']).text, renderHouseBrief(lines, ['p']).text);
+});
+
+test('a review of a project whose brief cannot be made goes on without one', async () => {
+  const { key, dir } = await fixture();
+  mkdirSync(join(projectStorePath(key), HOUSE_BRIEF_FILE), { recursive: true });
+  const orch = createOrchestrator({ projectDir: dir, claude: { mock: true } });
+  orch.members = [{ projectKey: key, projectDir: dir }];
+  await assert.rejects(ensureHouseBrief({ projectKey: key, projectDir: dir }));
+  assert.equal(await orch._fitHouseBrief(), '');
 });

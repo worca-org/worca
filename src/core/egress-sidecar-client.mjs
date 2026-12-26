@@ -26,8 +26,7 @@ export function sealEgressSecret({ env = process.env, readFile = readFileSync } 
   delete env[`${EGRESS_SECRET_VAR}_FILE`];
 }
 
-// Why: Only for the child that runs the UI server: an agent or script with this secret can change the proxy login.
-export function egressSecretChildEnv() {
+export function egressSecretEnvForUiServerOnly() {
   if (!sealed) return {};
   if (sealed.file) return { [`${EGRESS_SECRET_VAR}_FILE`]: sealed.file };
   return sealed.value ? { [EGRESS_SECRET_VAR]: sealed.value } : {};

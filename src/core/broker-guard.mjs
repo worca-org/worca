@@ -15,7 +15,6 @@ const SECRET_ENV_RE = /(^|_)(TOKEN|KEY|SECRET|PASSWORD|PASSWD|CREDENTIALS?)(_|$)
 const SECRET_HEADER_RE = /authorization|api[-_]?key|token|secret|cookie|password/i;
 const LOOPBACK_RE =/^https?:\/\/(127\.\d+\.\d+\.\d+|localhost|\[::1\])(:\d+)?(\/|$)/i;
 
-// Why: Never print a key's value: these lines go to the server log, where others can read it.
 const describe = (v) => `(set, ${String(v).length} chars)`;
 
 export function findLocalCredentials({ env = {}, files = [], models = [], providers = {}, brokerUrl = '', slotOrigins = [], brokeredModels = [], pluginSecrets = [] } = {}) {

@@ -102,7 +102,6 @@ export function validateSkills(required, ctx) {
   return resolved;
 }
 
-// Why: The project's own folder as a target would get skills written into the user's work tree.
 export async function injectSkills(resolutions, { targets, rel = join('.claude', 'skills') }) {
   const injected = [];
   for (const [skill, r] of resolutions) {

@@ -3,7 +3,6 @@ import { currentBillTo } from './billing.mjs';
 import { personGithubToken } from './broker-client.mjs';
 import { withGitConfig } from './git-guard.mjs';
 
-// Why: A key missing here reaches every agent and script: they start with a copy of this environment.
 export const GITHUB_CREDENTIAL_KEYS = Object.freeze([
   'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN',
   'WORCA_GH_READ_TOKEN', 'WORCA_GH_WRITE_TOKEN', 'WORCA_GIT_TOKEN',
@@ -42,8 +41,6 @@ export async function githubEnv(role, { base = process.env, repo = null, fetchIm
     const p = await personWriteEnv(base, person === undefined ? currentBillTo() : person);
     if (p) return p;
   }
-  // Why: Installs, metrics and other reads everyone shares never set readAsPerson:
-  // one person's access would decide what all others get.
   if (role === 'read' && asPerson && readAsPerson) {
     const p = await personReadEnv(base, person === undefined ? currentBillTo() : person, now);
     if (p) return p;

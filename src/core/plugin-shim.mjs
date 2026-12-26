@@ -185,7 +185,6 @@ export async function callSource({ plugin, sourceId, op, args = {}, profile, tim
     ? logger
     : (level, msg) => console.error(`[plugin:${plugin}] ${level}: ${msg}`);
   const prof = profile || DEFAULT_PROFILE;
-  // Why: Loads the vault key first: without it the config read below sees a vaulted secret as unset.
   await (await import('./settings.mjs')).primeSettingsVaultIfEnabled();
 
   if (mockMode()) {
@@ -250,9 +249,7 @@ export async function callSource({ plugin, sourceId, op, args = {}, profile, tim
       settle(rejectFrame, new PluginOpError('protocol',
         `plugin "${plugin}" op "${op}": non-JSON on stdout (stdout is protocol-reserved; use ctx.log); got: ${redactAskText(stdout).slice(0, 200)}`));
     });
-    // Why: A child that ends without reading its input raises EPIPE here, which would crash the server.
     child.stdin?.on('error', () => {});
-    // Why: Any user can read process arguments and child processes inherit the env, so secrets go only over stdin.
     child.stdin?.end(payload);
   });
 

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { settingsErrorReply, SETTINGS_FIELD_LABELS } from '../src/core/settings-errors.mjs';
+import { settingsErrorReply, SETTINGS_FIELD_LABELS, userLine } from '../src/core/settings-errors.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { CHAT_SOURCE_BRANCH_SETTING, SOURCE_BRANCH_TEXT } from '../src/shared/chat-source-branch.mjs';
 
@@ -78,4 +78,10 @@ test('the per-project refusal maps to field chat.sourceBranch and names the proj
   const reply = settingsErrorReply(new Error(SOURCE_BRANCH_TEXT.perProject), 'chat');
   assert.equal(reply.field, 'chat.sourceBranch');
   assert.equal(reply.error, '“Chat runs: source branch” is set per project. Set in this project\'s Settings › Chat › Chat runs: source branch.');
+});
+
+test('a login in an address is taken out also where the text is cut to length', () => {
+  const line = userLine(`${'word '.repeat(56)}https://bob:${'pw9'.repeat(10)}@git.test/x`);
+  assert.match(line, /https:\/\/git\.test\/x\.$/);
+  assert.doesNotMatch(line, /bob|pw9/);
 });

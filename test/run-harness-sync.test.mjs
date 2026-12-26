@@ -7,6 +7,10 @@ import { spawnSync } from 'node:child_process';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { readPipelineForResume } from '../src/core/artifacts.mjs';
 import { projectKey } from '../src/core/store.mjs';
+import { worcaHome } from '../src/core/projects.mjs';
+import { deletePipeline } from '../src/core/pipeline-delete.mjs';
+import { markTerminal } from '../src/core/failure-policy.mjs';
+import { deriveBranchName } from '../src/core/naming.mjs';
 import { _testing as gitSync } from '../src/core/git-sync.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { writeGraphWorkflow } from '../src/core/workflows.mjs';
@@ -16,6 +20,7 @@ import { checkoutRun } from '../src/core/checkout.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { templateWorld } from './helpers/git-dir.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 useTempHome(after);
 
@@ -132,6 +137,17 @@ async function upToSetup(orch) {
   orch.state.pipelineDir = dir;
   if (orch.isWorkspace) await orch._ensureGitCheckpointAll(); else await orch._ensureGitCheckpoint();
 }
+async function pausedInSetup(w, extra) {
+  const orch = orchFor(w, extra);
+  const checkpoint = orch._ensureGitCheckpoint.bind(orch);
+  let blocker = null;
+  orch._ensureGitCheckpoint = async () => { await checkpoint(); blocker = blockWorktree(orch, w); };
+  const res = await orch.run();
+  assert.equal(res.status, 'paused', JSON.stringify(res));
+  rmSync(blocker, { recursive: true, force: true });
+  return orch;
+}
+const resumed = (w, id) => createOrchestrator({ projectDir: w.a, auto: true, claude: { mock: true }, resume: readPipelineForResume(id) });
 const auditText = (id) => getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ?').all(id).map((r) => r.text).join('\n');
 
 test('behind + sync on: fast-forwards dev, moves the diff base, records the sync (fetch time charged to x:sync:1), keeps preflight ticking', { timeout: 60000 }, async () => {
@@ -350,7 +366,7 @@ test('a git that is silent before the sync: asked once more, and a run that cann
   const real = spawnSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
   const path = process.env.PATH;
   t.after(() => { process.env.PATH = path; });
-  const run = async (asks, { always = false, diverged = false, sync = on } = {}) => {
+  const run = async (asks, { always = false, diverged = false, workspace = false, sync = on } = {}) => {
     const w = world();
     const remote = teammate(w, ['up.txt']);
     if (diverged) localCommit(w.a, 'mine.txt');
@@ -359,7 +375,7 @@ test('a git that is silent before the sync: asked once more, and a run that cann
 case "$*" in ${asks}) ${always ? '' : `rm "${join(bin, 'silent')}" 2>/dev/null && `}kill -9 $$;; esac
 exec "${real}" "$@"
 `, { mode: 0o755 });
-    const orch = orchFor(w, { branch: { source: 'dev' }, ...(sync && { sync: sync(w.key) }) });
+    const orch = orchFor(w, { branch: { source: 'dev' }, ...(sync && { sync: sync(w.key) }), ...(workspace && wsOpts([w.a])) });
     process.env.PATH = `${bin}${delimiter}${path}`;
     let res;
     try { res = await orch.run(); } finally { process.env.PATH = path; }
@@ -375,6 +391,8 @@ exec "${real}" "$@"
     const never = await run(asks, { always: true });
     assert.deepEqual([never.status, /git gave no answer in .*\. Start the run again\.$/.test(never.error)], ['error', true], JSON.stringify(never));
   }
+  const whole = await run(top, { always: true, workspace: true });
+  assert.deepEqual([whole.status, /git gave no answer in .*\. Start the run again\.$/.test(whole.error)], ['error', true], JSON.stringify(whole));
   for (const asks of [known, top, head]) {
     const apart = await run(asks, { diverged: true });
     assert.deepEqual([apart.status, /dev has diverged from origin\/dev/.test(apart.error), apart.sync], ['error', true, 'diverged'], JSON.stringify(apart));
@@ -659,6 +677,86 @@ test('paused setup with a pre-existing feature branch: diff base never moves; a 
   assert.doesNotMatch(diffText(res2.pipelineDir || res.pipelineDir), /mate1\.txt/);
 });
 
+test('a resume stays in the run root the run was set up in, whatever WORCA_RUN_ROOT says by then', { timeout: 60000 }, async () => {
+  const w = world();
+  const { state: { id } } = await pausedInSetup(w);
+  const again = resumed(w, id);
+  const res = await withEnv({ WORCA_RUN_ROOT: 'detached' }, () => again.resume());
+  assert.equal(res.status, 'done', JSON.stringify(res));
+  assert.deepEqual([again.getState().branch.runRootMode, existsSync(join(worcaHome(), 'runs', id))], ['legacy', false]);
+});
+
+test('a replay keeps the branch name the run chose at its start: the plain one is a person\'s own branch', { timeout: 60000 }, async () => {
+  await withEnv({ WORCA_FLAGS: 'smartRunNaming' }, async () => {
+    const w = world();
+    const theirs = deriveBranchName({ prompt: 'sync demo', projectDir: w.a });
+    git(w.a, ['branch', theirs]);
+    const orch = await pausedInSetup(w);
+    const chosen = orch.getState().branch.plannedFeature;
+    assert.notEqual(chosen, theirs);
+    await orch._setupRunRoot({ replay: true });
+    assert.equal(git(orch.getState().branch.worktreeDir, ['branch', '--show-current']), chosen);
+    await orch._teardownRunRoot();
+  });
+});
+
+test('archive of a run that paused in its set-up keeps the person\'s branch the run was to work on', { timeout: 60000 }, async () => {
+  const w = world();
+  git(w.a, ['branch', 'feat/x']);
+  const { state: { id } } = await pausedInSetup(w, { branch: { source: 'dev', feature: 'feat/x' } });
+  assert.equal((await deletePipeline({ key: w.key, id })).archived, true);
+  assert.equal(git(w.a, ['branch', '--list', '--format=%(refname:short)', 'feat/x']), 'feat/x');
+});
+
+test('workspace: a set-up that ends right after it made a checkout leaves no checkout behind', { timeout: 60000 }, async () => {
+  const w = world();
+  const orch = createOrchestrator({ ...wsOpts([w.a]), prompt: 'x', auto: true, claude: { mock: true } });
+  let made = null;
+  orch._baseRefsNow = async () => { made = git(w.a, ['worktree', 'list']); throw markTerminal(new Error('no base')); };
+  const res = await orch.run();
+  assert.equal(res.status, 'error', JSON.stringify(res));
+  assert.ok(made.includes(orch.state.id));
+  assert.ok(!git(w.a, ['worktree', 'list']).includes(orch.state.id));
+});
+
+test('a reused branch that a person deleted during the pause is made again: the run diffs from its new start', { timeout: 60000 }, async () => {
+  const w = world();
+  git(w.a, ['branch', 'feat/x']);
+  localCommit(w.a, 'later.txt');
+  const orch = await pausedInSetup(w, { branch: { source: 'dev', feature: 'feat/x' } });
+  git(w.a, ['branch', '-D', 'feat/x']);
+  await orch._setupRunRoot({ replay: true });
+  const st = orch.getState();
+  assert.deepEqual([st.checkpointRefs[w.key], st.branch.diffBase], [sha(w.a, 'dev'), sha(w.a, 'dev')], 'later.txt is no change of this run');
+  await orch._teardownRunRoot();
+});
+
+test('a reused branch with a history of its own diffs from its tip: the source is no base for it', { timeout: 60000 }, async () => {
+  const w = world();
+  git(w.a, ['branch', 'feat/own', git(w.a, ['commit-tree', 'dev^{tree}', '-m', 'a history of its own'])]);
+  const orch = orchFor(w, { branch: { source: 'dev', feature: 'feat/own' } });
+  await upToSetup(orch);
+  await orch._setupRunRoot();
+  const st = orch.getState();
+  assert.deepEqual([st.checkpointRefs[w.key], st.branch.diffBase], [sha(w.a, 'feat/own'), sha(w.a, 'feat/own')]);
+  await orch._teardownRunRoot();
+});
+
+test('a resume keeps the diff base of a reused branch: it no longer knows which remote the run was told', { timeout: 60000 }, async () => {
+  const w = world();
+  git(w.a, ['checkout', '-q', '-b', 'feat/x']);
+  localCommit(w.a, 'upstream.txt');
+  const fork = sha(w.a, 'HEAD');
+  git(w.a, ['update-ref', 'refs/remotes/upstream/dev', fork]);
+  localCommit(w.a, 'mine.txt');
+  git(w.a, ['checkout', '-q', 'dev']);
+  const { state: { id, branch } } = await pausedInSetup(w, { branch: { source: 'dev', feature: 'feat/x' }, sync: { members: { [w.key]: { enabled: false, remote: 'upstream' } } } });
+  assert.deepEqual([branch.diffBase, branch.diffBaseFrom], [fork, 'upstream/dev']);
+  const again = resumed(w, id);
+  assert.equal((await again.resume()).status, 'done');
+  assert.deepEqual([again.getState().checkpointRef, again.getState().branch.diffBaseFrom], [fork, 'upstream/dev']);
+});
+
 function wsOpts(dirs, { branch = { source: 'dev' } } = {}) {
   const projects = dirs.map((d) => ({ projectDir: d, projectKey: projectKey(d), projectName: basename(d) }))
     .sort((x, y) => (x.projectKey < y.projectKey ? -1 : x.projectKey > y.projectKey ? 1 : 0));
@@ -788,6 +886,17 @@ for (const onDiverged of ['fail', 'origin']) {
     assert.equal(sha(w.a, 'dev'), before);
   });
 }
+
+test('same-branch workspace: a project without the named branch ends the run, and its default branch stays where it was', { timeout: 60000 }, async () => {
+  const [w1, w2] = [world(), world()];
+  git(w1.a, ['branch', 'release']);
+  const before = sha(w2.a, 'dev');
+  const orch = createOrchestrator({ ...wsOpts([w1.a, w2.a], { branch: { source: 'release', sameAsSource: true } }), prompt: 'x', auto: true, claude: { mock: true } });
+  const res = await orch.run();
+  assert.equal(res.status, 'error', JSON.stringify(res));
+  assert.match(res.error, /has no branch "release" to commit onto/);
+  assert.equal(sha(w2.a, 'dev'), before);
+});
 
 test('same-branch + sync on + behind + dirty checkout: refused (terminal) with the fix in the message', { timeout: 60000 }, async () => {
   const w = world();

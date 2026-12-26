@@ -403,7 +403,6 @@ export function createPrWatcher(deps = {}) {
     notify('needs-person', next, message);
     return next;
   };
-  // Why: A tick and a Resolve can overlap: a write from an old read takes the watch from a running fix.
   const unchanged = (seen) => {
     const cur = getWatch(seen.prUrl);
     return cur && ['status', 'activeRunId', 'enabled', 'fixRuns'].every((k) => cur[k] === seen[k]) ? cur : null;
@@ -469,7 +468,6 @@ export function createPrWatcher(deps = {}) {
       s = await deps.git.status(where);
       if (!s?.ok) return { retry: s || {} };
     }
-    // Why: Another fetch can move the remote ref between the two reads; the run would start on an old head.
     if (s.remoteSha !== pr.headSha) return { moved: true };
     return { ok: true, startSha: s.headSha, expectedRemoteSha: s.remoteSha };
   }
@@ -572,9 +570,7 @@ export function createPrWatcher(deps = {}) {
       reviewComment: triggers.reviewOnlyComment || (triggers.comments?.length > 0),
       ...(triggers.conflict ? { conflict: triggers.conflict } : {}), ...(once ? { once: true } : {}) };
     const reserved = reserveBatch(w.prUrl, { fixRuns: w.fixRuns, handled: w.handled }, pending, runId, { once });
-    // Why: Another flow claimed the watch meanwhile: going on would launch a second run that no watch owns.
     if (!reserved) return getWatch(w.prUrl);
-    // Why: A throw here would leave the watch claimed by a fix run that never starts.
     try { deps.onChange?.(reserved); } catch {}
     const num = String(pr.url || w.prUrl).split('/').pop();
     const body = {

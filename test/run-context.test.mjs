@@ -23,7 +23,7 @@ import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { NO_PROJECT_KEY } from '../src/shared/no-project.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 import { swappedWhileOpened } from './helpers/folder-flipper.mjs';
-import { patchFs, watchOpens } from './helpers/fs-gate.mjs';
+import { patchFs, watchOpens, withUnopenable } from './helpers/fs-gate.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { strictMcpFor } from '../src/core/phases.mjs';
 import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
@@ -198,17 +198,18 @@ test('agents under their own user: nothing a project links to or imports from ou
 });
 
 test('agents under their own user: a skill of the project is mounted without what its links lead to outside', WIN_SYMLINK, async () => {
-  const vault = await writeTree(await tmp('worca-cc-rc-vault-'), { 'token.txt': 'VAULT-SECRET\n' });
+  const vault = await writeTree(await tmp('worca-cc-rc-vault-'), { 'token.txt': 'VAULT-SECRET\n', 'secret-name/x.md': 'VAULT-SECRET\n' });
   const dir = await writeTree(await tmp('worca-cc-rc-uproj-'), { '.claude/skills/own/SKILL.md': '---\nname: own\n---\nOWN\n', 'shared/notes.md': 'NOTES\n' });
   await symlink(join(vault, 'token.txt'), join(dir, '.claude', 'skills', 'own', 'token.txt'));
+  await symlink(vault, join(dir, '.claude', 'skills', 'own', 'vault'));
   await symlink(join(dir, 'shared', 'notes.md'), join(dir, '.claude', 'skills', 'own', 'notes.md'));
   const mounted = async (over) => {
     const worktreeDir = await tmp('worca-cc-rc-uwt-');
     await assemble({ runRoot: await mkRunRoot(), members: [{ projectKey: 'k1', projectName: 'P', projectDir: dir, worktreeDir }], ...over });
     return (await readdir(join(worktreeDir, '.claude', 'skills', 'own'))).sort();
   };
-  assert.deepEqual(await mounted({ agentIsolated: true }), ['SKILL.md', 'notes.md']);
-  assert.deepEqual(await mounted({}), ['SKILL.md', 'notes.md', 'token.txt']);
+  assert.deepEqual(await mounted({ agentIsolated: true }), ['SKILL.md', 'notes.md'], 'nor the names of the folders outside');
+  assert.deepEqual(await mounted({}), ['SKILL.md', 'notes.md', 'token.txt', 'vault']);
 });
 
 test('agents under their own user: a folder of the project swapped for a link only while Worca opens a file hands over nothing', WIN_SYMLINK, async () => {
@@ -442,6 +443,9 @@ test('a Codex run links the user\'s own skills into .agents/skills; Copilot runs
   await assemble({ runRoot: await mkRunRoot(), members: [copilot], homeDir: home, engine: 'copilot', platform: 'linux' });
   assert.equal((await lstat(join(copilot.worktreeDir, '.agents', 'skills', 'mine'))).isSymbolicLink(), false,
     'no codex sandbox: its file tools would write through the link');
+  const both = await member();
+  await assemble({ runRoot: await mkRunRoot(), members: [both], homeDir: home, engine: 'codex', engines: ['codex', 'copilot'], platform: 'linux' });
+  assert.equal((await lstat(join(both.worktreeDir, '.agents', 'skills', 'mine'))).isSymbolicLink(), false, 'one Copilot step is enough for a copy');
   const windows = await member();
   await assemble({ runRoot: await mkRunRoot(), members: [windows], homeDir: home, engine: 'codex', platform: 'win32' });
   assert.equal((await lstat(join(windows.worktreeDir, '.agents', 'skills', 'mine'))).isSymbolicLink(), false);
@@ -613,6 +617,28 @@ test('§5.6: collision renames cover member / root / worca-cc classes with front
   });
   assert.deepEqual(rc.injectedSkillNames.slice().sort(),
     ['deploy', 'root-deploy', 'root-deploy-2', 'worca-cc-deploy']);
+});
+
+test('skillMount "symlink": a skill that gets another name is a copy that carries it, and its source stays as it was', WIN_SYMLINK, async () => {
+  const text = '---\nname: deploy\n---\nBODY\n';
+  const [projectDir, projectsRoot] = [await tmp('worca-cc-rc-renamed-'), await tmp('worca-cc-rc-renamedroot-')];
+  for (const dir of [projectDir, projectsRoot]) await writeTree(dir, { '.claude/skills/deploy/SKILL.md': text });
+  const worktreeDir = await tmp('worca-cc-rc-renamedwt-');
+  await withSettings({ skillMount: 'symlink' }, async () => assemble({ runRoot: await mkRunRoot(), projectsRoot, members: [{ projectKey: 'k1', projectName: 'P', projectDir, worktreeDir }] }));
+  const mounted = (name) => join(worktreeDir, '.claude', 'skills', name);
+  assert.deepEqual([(await lstat(mounted('deploy'))).isSymbolicLink(), (await lstat(mounted('root-deploy'))).isSymbolicLink()], [true, false]);
+  assert.equal(await readFile(join(mounted('root-deploy'), 'SKILL.md'), 'utf8'), text.replace('deploy', 'root-deploy'));
+  assert.equal(await readFile(join(projectsRoot, '.claude', 'skills', 'deploy', 'SKILL.md'), 'utf8'), text);
+});
+
+test('a skill that needs another name never takes one that the checkout ships', async () => {
+  const worktreeDir = await writeTree(await gitRepo('worca-cc-rc-takenwt-'), { '.claude/skills/root-deploy/SKILL.md': 'COMMITTED\n' });
+  spawnSync('git', ['add', '-A'], { cwd: worktreeDir });
+  const [projectDir, projectsRoot] = [await tmp('worca-cc-rc-taken-'), await tmp('worca-cc-rc-takenroot-')];
+  for (const dir of [projectDir, projectsRoot]) await writeTree(dir, { '.claude/skills/deploy/SKILL.md': '---\nname: deploy\n---\nD\n' });
+  const rc = await assemble({ runRoot: await mkRunRoot(), projectsRoot, members: [{ projectKey: 'k1', projectName: 'P', projectDir, worktreeDir }] });
+  assert.equal(await readFile(join(worktreeDir, '.claude', 'skills', 'root-deploy', 'SKILL.md'), 'utf8'), 'COMMITTED\n');
+  assert.deepEqual(rc.injectedSkillNames, ['deploy', 'root-deploy-2']);
 });
 
 test('§5.6: root skills are SKIPPED when projectsRoot === homeDir (already on the scan path, E4)', async () => {
@@ -1034,6 +1060,17 @@ test('§5.5: the generated mcp.json is written, valid JSON, and its servers are 
   assert.match(text, /`db`/, 'the server roster is published to the model');
 });
 
+test('a resume with no MCP server left removes the mcp.json of the start before', async () => {
+  const projectDir = await writeTree(await tmp('worca-cc-rc-mcpgone-'), { '.mcp.json': JSON.stringify({ mcpServers: { db: { command: 'node', args: ['/abs/db.js'] } } }) });
+  const runRoot = await mkRunRoot();
+  const start = () => assemble({ runRoot, isWorkspace: true, members: [{ projectKey: 'k1', projectName: 'P', projectDir, worktreeDir: join(runRoot, 'repos', 'k1') }] });
+  const { mcpConfigPath } = await start();
+  assert.ok(existsSync(mcpConfigPath));
+  await rm(join(projectDir, '.mcp.json'));
+  assert.equal((await start()).mcpConfigPath, null);
+  assert.equal(existsSync(mcpConfigPath), false, 'it can hold servers and secrets that are left out now');
+});
+
 test('auditAncestors: every CLAUDE.md / .claude/skills from <runRoot> up to / is warned about', async () => {
   const base = await tmp('worca-cc-rc-anc-');
   await writeTree(base, { 'CLAUDE.md': 'contaminant\n', 'mid/.claude/skills/sneaky/SKILL.md': 'x\n' });
@@ -1369,6 +1406,16 @@ test('§8.19 v2: a deny-only permissions-ONLY settings file lifts silently — n
   assert.deepEqual(settingsWarn(rc.warnings), [], `nothing remains unhonored: ${JSON.stringify(rc.warnings)}`);
 });
 
+test('the deny rules of a settings.json that is a link count like those of a file', WIN_SYMLINK, async () => {
+  const runRoot = await mkRunRoot('pidsettings8');
+  const rules = { deny: ['Edit(secrets/**)'] };
+  const shared = await writeTree(await tmp('worca-cc-rc-slink-'), { 'settings.json': JSON.stringify({ permissions: rules }) });
+  const worktreeDir = await writeTree(join(runRoot, 'repos', 'k1'), { '.claude/rules/r.md': 'R\n' });
+  await symlink(join(shared, 'settings.json'), join(worktreeDir, '.claude', 'settings.json'));
+  const rc = await assemble({ runRoot, isWorkspace: true, members: [{ projectKey: 'k1', projectName: 'P', projectDir: await tmp(), worktreeDir }] });
+  assert.deepEqual(rc.projectPermissions, rules);
+});
+
 test('§8.19 v2: per-member honor — an opted-out member is NOT lifted (full warning), its neighbour still is', async () => {
   const rr = await mkRunRoot('pidsettings8');
   const realA = await writeTree(await tmp('worca-cc-rc-sha-'), { 'CLAUDE.md': 'A\n' });
@@ -1449,6 +1496,34 @@ test('re-assembly PRUNES a stale skill mount whose source disappeared (never com
     JSON.stringify(second.warnings));
 });
 
+test('a run.json that cannot be read for now stops the start: a stale skill it names would stay for the next commit', async () => {
+  const projectDir = await writeTree(await tmp('worca-cc-rc-unread-'), { '.claude/skills/gone/SKILL.md': '---\nname: gone\n---\nG\n' });
+  const runRoot = await mkRunRoot('pidunread');
+  const worktreeDir = join(runRoot, 'repos', 'k1');
+  const start = () => assemble({ runRoot, members: [{ projectKey: 'k1', projectName: 'P', projectDir, worktreeDir }] });
+  assert.deepEqual((await start()).injectedSkillNames, ['gone']);
+  await rm(join(projectDir, '.claude'), { recursive: true });
+  await assert.rejects(withUnopenable((name) => name === 'run.json', start), { code: 'EMFILE' });
+  await start();
+  assert.equal(existsSync(join(worktreeDir, '.claude', 'skills', 'gone')), false, 'the next start still knows of it');
+});
+
+test('a resume leaves an engine config on the record alone, with what an agent wrote in it', async () => {
+  const runRoot = await mkRunRoot('pidconfig');
+  const worktreeDir = await writeTree(join(runRoot, 'repos', 'k1'), { '.cursor/cli.json': 'THE AGENT\'S\n' });
+  await updateRunManifest(runRoot, { injectedPaths: { k1: [{ path: '.cursor/cli.json', kind: 'engineConfig' }] } });
+  await assemble({ runRoot, members: [{ projectKey: 'k1', projectName: 'P', projectDir: await tmp(), worktreeDir }] });
+  assert.equal(await readFile(join(worktreeDir, '.cursor', 'cli.json'), 'utf8'), 'THE AGENT\'S\n');
+});
+
+test('without a project, a resume for Claude Code and Codex replaces no skill that an agent wrote in work/', async () => {
+  const runRoot = await mkRunRoot('pidnoproject');
+  const files = { '.claude/skills/own/SKILL.md': 'FOR CLAUDE CODE\n', '.agents/skills/own/SKILL.md': 'FOR CODEX\n' };
+  const work = await writeTree(join(runRoot, 'work'), files);
+  await assemble({ runRoot, engines: ['claude', 'codex'], members: [{ projectKey: NO_PROJECT_KEY, projectName: 'No project', projectDir: work, worktreeDir: work, workMode: 'none' }] });
+  for (const [rel, text] of Object.entries(files)) assert.equal(await readFile(join(work, rel), 'utf8'), text, rel);
+});
+
 test('a resume behind a `.claude` an agent swapped for a link: no skill is written there, and no stale one removed', WIN_SYMLINK, async () => {
   const skill = '---\nname: x\n---\nX\n';
   const real = await writeTree(await tmp('worca-cc-rc-planted-'), { '.claude/skills/keep/SKILL.md': skill, '.claude/skills/gone/SKILL.md': skill });
@@ -1481,6 +1556,18 @@ test('a project that links its own `.claude` out of the checkout: a resume mount
   await rm(join(projectsRoot, '.claude', 'skills', 'extra'), { recursive: true });
   const { warnings } = await again();
   assert.deepEqual(await readdir(join(shared, 'skills')), ['own'], JSON.stringify(warnings));
+});
+
+test('a skill that is itself a link in a skills folder the project shares stays that link', WIN_SYMLINK, async () => {
+  const elsewhere = await writeTree(await tmp('worca-cc-rc-elsewhere-'), { 'SKILL.md': '---\nname: own\n---\nO\n' });
+  const shared = await writeTree(await tmp('worca-cc-rc-sharedlink-'), { 'skills/plain/SKILL.md': '---\nname: plain\n---\nP\n' });
+  await symlink(elsewhere, join(shared, 'skills', 'own'));
+  const [projectDir, worktreeDir] = [await tmp('worca-cc-rc-linked-'), await tmp('worca-cc-rc-linkedwt-')];
+  for (const dir of [projectDir, worktreeDir]) await symlink(shared, join(dir, '.claude'));
+  const mountLinks = await readMountLinks(worktreeDir, { home: await emptyDir(), projectDir });
+  const rc = await assemble({ runRoot: await mkRunRoot(), members: [{ projectKey: 'k1', projectName: 'P', projectDir, worktreeDir, mountLinks }] });
+  assert.ok((await lstat(join(shared, 'skills', 'own'))).isSymbolicLink());
+  assert.deepEqual([rc.injectedSkillNames, rc.injectedPaths], [['own', 'plain'], {}]);
 });
 
 test('re-assembly after an upgrade: a previous skill record in the old backslash path form is not stale — the fresh mount survives', async () => {

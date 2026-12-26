@@ -136,7 +136,6 @@ export function createAzureAutomationHost({ env = () => process.env, fetchHead, 
     async issueComments({ repo, number }) {
       return this.listComments({ repo, since: null, numbers: [Number(number)] });
     },
-    // Why: The patch sets the whole tag field: sending only the new tags would delete the work item's others.
     async addLabels({ repo, number, labels }) {
       try {
         const c = coords(repo);
@@ -227,7 +226,6 @@ export function createAzureAutomationHost({ env = () => process.env, fetchHead, 
       };
       const out = new Set(); let complete = true;
       for (const get of [(u) => code('write', u, { version: '7.1-preview.1' }), (u) => wi('write', u, { version: '7.1-preview.1' })]) {
-        // Why: If one token's account is unknown, Worca's own comment could start the next round, without end.
         try { for (const n of await who(get)) out.add(n); } catch { complete = false; }
       }
       const value = { logins: [...out], complete };

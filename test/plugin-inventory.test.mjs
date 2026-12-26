@@ -2,7 +2,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, readdirSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
@@ -77,4 +77,38 @@ test('inventory git runs in the C locale, so a failed sync reads the same on eve
     if (saved.LC_ALL === undefined) delete process.env.LC_ALL; else process.env.LC_ALL = saved.LC_ALL;
     rmSync(bin, { recursive: true, force: true });
   }
+});
+
+async function repoWith(name, dir, fill) {
+  const root = join(scratch, name);
+  mkdirSync(join(root, dir, 'agents'), { recursive: true });
+  writeFileSync(join(root, dir, 'worca-cc-plugin.json'), JSON.stringify({ name, version: '1.0.0', engines: { 'worca-cc-api': '>=3 <4' } }));
+  fill(join(root, dir, 'agents'));
+  await git(root, 'init', '-q', '-b', 'main');
+  await git(root, 'add', '-A');
+  await git(root, 'commit', '-qm', 'c1');
+  return root;
+}
+
+test('a plugin folder named like a git option is read like any other, and git writes no file', async () => {
+  const root = await repoWith('option-plugin', '--output=x', (agents) => writeFileSync(join(agents, 'helper.meta.json'), '{}'));
+  const ran = join(scratch, 'ran-here');
+  mkdirSync(ran);
+  const exec = (cmd, args, opts) => execFileP(cmd, args, { cwd: ran, ...opts });
+  const { sha, discovered: [found] } = await addPluginRepo(root, { exec });
+  assert.equal(found.subdir, '--output=x');
+  assert.deepEqual((await inventoryFromCache(root, sha, found.subdir, { exec })).agents.map((a) => a.key), ['helper']);
+  assert.deepEqual(readdirSync(ran), []);
+});
+
+test('a link that leads out of a plugin is not read for its inventory', { skip: process.platform === 'win32' && 'creating symlinks needs a privilege on Windows' }, async () => {
+  const outside = join(scratch, 'outside.md');
+  writeFileSync(outside, '---\ntools: Stolen\n---\n');
+  const root = await repoWith('link-plugin', '.', (agents) => {
+    writeFileSync(join(agents, 'spy.meta.json'), '{}');
+    symlinkSync(outside, join(agents, 'spy.md'));
+    symlinkSync(outside, join(agents, 'other.meta.json'));
+  });
+  const { sha } = await addPluginRepo(root);
+  assert.deepEqual((await inventoryFromCache(root, sha, '')).agents, [{ key: 'spy', tools: [], forms: [], fileTypes: [] }]);
 });

@@ -137,7 +137,6 @@ function maxCyclesFor(workflow, nodeId) {
 }
 
 function stepFacts(steps) {
-  // Why: A step's key can hold a task id made from the user's words, so it must not ship.
   return (steps || []).map((s) => ({
     nodeId: s.nodeId ?? null,
     agentKey: s.agentKey ?? s.phase ?? null,
@@ -300,7 +299,6 @@ function failureEvidence({ row, state, steps }) {
     failedSteps: failed.map((s) => ({ nodeId: s.nodeId, agentKey: s.agentKey,
                                       cycle: s.cycle, status: s.status })),
     lastStepStatus: last ? last.status : null,
-    // Why: pauseDetail is raw error text and often holds absolute paths: it must never go into a public issue.
     pauseReason,
     pauseReasonLabel: pauseReason ? describePauseReason(pauseReason) : null,
   };
@@ -422,7 +420,6 @@ export async function buildRunReport(pipelineId, opts = {}) {
       if (Array.isArray(results.newFiles)) payload.files.newFiles = results.newFiles.map(pickFile);
       if (Array.isArray(results.changedFiles)) payload.files.changedFiles = results.changedFiles.map(pickFile);
     }
-    // Why: The narrative is written from the diff and names files: it may only ship when `paths` was chosen.
     if (overview && typeof overview.narrative === 'string' && overview.narrative.trim()) {
       payload.narrative = overview.narrative.trim();
     }
@@ -456,7 +453,6 @@ const TRUNCATION_NOTICE =
 
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 
-// Why: The cut can split an emoji, and encodeURIComponent throws on half of one: the route would fail.
 function enc(text) {
   const s = String(text);
   try {
@@ -596,7 +592,6 @@ export function renderIssueBodyFull(payload) {
   return [...head, ...pasteTail(payload)].join('\n');
 }
 
-// Why: `gh` files on github.com: a slug taken from another host could name a stranger's repository.
 export function repoSlugFromBugsUrl(bugsUrl) {
   const m = /^https?:\/\/(?:www\.)?github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?(?:\/(?:issues|pulls)?\/?)?$/
     .exec(String(bugsUrl || '').trim());

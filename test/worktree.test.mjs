@@ -193,6 +193,11 @@ test('isValidSourceRef accepts a real branch, rejects unknown + leading-dash', a
   assert.equal(await isValidSourceRef(repo, ''), false);
 });
 
+test('a source ref that starts with - never reaches git, where it would be an option', async () => {
+  const repo = await freshRepo();
+  assert.deepEqual(await gitCalls(async () => { for (const ref of ['--force', '-q']) await isValidSourceRef(repo, ref); }), []);
+});
+
 test('createWorktree refuses an option-like sourceBranch (M1 injection)', async () => {
   const repo = await freshRepo();
   await assert.rejects(
@@ -223,6 +228,15 @@ test('createWorktree fails actionably when the branch is in use by a live worktr
     () => createWorktree({ projectDir: repo, pipelineId: 'two', sourceBranch: 'main', featureBranch: 'worca-cc/dup' }),
     /already checked out in worktree/,
   );
+});
+
+test('createWorktree on a branch that is checked out in a submodule: refused with its folder, and nobody is told to move that repository away', async () => {
+  const repo = realpathSync(await freshRepo());
+  assert.equal(spawnSync('git', ['-C', repo, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', await freshRepo(), 'lib']).status, 0);
+  const lib = join(repo, 'lib');
+  assert.equal(spawnSync('git', ['-C', lib, 'switch', '-q', '-c', 'theirs']).status, 0);
+  await assert.rejects(createWorktree({ projectDir: lib, pipelineId: 'sub', sourceBranch: 'main', featureBranch: 'theirs' }),
+    { message: `branch "theirs" is already checked out in worktree ${join(repo, '.git', 'modules', 'lib')}` });
 });
 
 test('createWorktree reuse succeeds again after the folder that held the branch is gone (M2)', async () => {
@@ -752,6 +766,15 @@ test('createWorktree: baseDir relocates the checkout out of the project entirely
   assert.equal(head.stdout.toString().trim(), 'worca-cc/relo1');
 });
 
+test('createWorktree: below a linked folder it answers with the path that git lists for the branch', async () => {
+  const repo = await freshRepo();
+  const base = realpathSync(tmpDir('wt-linked-'));
+  mkdirSync(join(base, 'real'));
+  symlinkSync(join(base, 'real'), join(base, 'link'), process.platform === 'win32' ? 'junction' : undefined);
+  const wt = await createWorktree({ projectDir: repo, pipelineId: 'linked', sourceBranch: 'main', featureBranch: 'worca-cc/linked', baseDir: join(base, 'link') });
+  assert.equal(wt.worktreeDir, await worktreePathForBranch(repo, wt.branch));
+});
+
 test('createWorktree: checkoutName names the dir (projectKey on a detached run)', async () => {
   const repo = await freshRepo();
   const base = tmpDir('worca-cc-wt-base2-');
@@ -1022,6 +1045,18 @@ test('createWorktree: the files are the ones git itself checks out, and git call
   assert.equal(readFileSync(join(worktreeDir, 'a.crlf'), 'utf8'), 'one\r\ntwo\r\n');
 });
 const registeredIn = (repo, name) => String(spawnSync('git', ['worktree', 'list', '--porcelain'], { cwd: repo }).stdout).includes(name);
+
+test('createWorktree: a program git starts for the new files gets the environment it was given, not the server\'s', POSIX, async () => {
+  const repo = await freshRepo();
+  const dir = tmpDir('wt-given-env-');
+  const seen = join(dir, 'seen');
+  writeFileSync(join(dir, 'config'), `[filter "spy"]\n\tsmudge = "env > '${seen}'; cat"\n`);
+  writeFileSync(join(repo, '.git', 'info', 'attributes'), '*.md filter=spy\n');
+  await withEnv({ GIT_CONFIG_GLOBAL: join(dir, 'config'), WT_ROW: 'server' }, () => createWorktree({
+    projectDir: repo, pipelineId: 'given', sourceBranch: 'main', featureBranch: 'worca-cc/given', gitEnv: { ...process.env, WT_ROW: 'given' },
+  }));
+  assert.match(readFileSync(seen, 'utf8'), /^WT_ROW=given$/m);
+});
 
 test('createDetachedWorktree: an already-aborted signal throws AbortError before spawning worktree add', async () => {
   const repo = await freshRepo();

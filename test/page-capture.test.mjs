@@ -16,20 +16,23 @@ test('padClip: padded, clamped to the viewport, null when nothing is left', () =
   assert.equal(padClip({ x: NaN, y: 0, width: 1, height: 1 }, vp), null);
 });
 
-function fakeBrowser({ probe = [], hops = [], headers = {}, painted = true, text = 'Hello', boom = null } = {}) {
-  const seen = { verdicts: [], closedCtx: 0 };
+const UNREADY = 'a popup, not ready yet';
+function fakeBrowser({ probe = [], hops = [], headers = {}, painted = true, text = 'Hello', boom = null, duringShot = () => {} } = {}) {
+  const seen = { verdicts: [], closedCtx: 0, closed: 0 };
   const listeners = {};
+  const hop = (url, top) => listeners.request?.({ url: () => url, redirectedFrom: () => ({}), isNavigationRequest: () => !!top,
+    frame: () => { if (top === UNREADY) throw new Error('Frame for this navigation request is not available'); return 'main'; } });
   const page = {
     on() {}, setDefaultTimeout() {}, mainFrame: () => 'main',
     goto: async () => {
-      for (const [url, top] of hops) listeners.request?.({ url: () => url, redirectedFrom: () => ({}), isNavigationRequest: () => top, frame: () => 'main' });
+      for (const [url, top] of hops) hop(url, top);
       listeners.request?.({ url: () => 'http://a/plain', redirectedFrom: () => null, isNavigationRequest: () => false, frame: () => 'main' });
       if (boom) throw new Error(boom);
       return { headers: () => headers, status: () => 200 };
     },
     waitForLoadState: async () => {}, waitForTimeout: async () => {}, title: async () => 'T',
     evaluate: async (fn, arg) => (fn.name === 'paintedInPage' ? painted : fn.name === 'textInPage' ? text.slice(0, arg) : { x: 0, y: 0, width: 10, height: 10 }),
-    screenshot: async () => Buffer.from('png'),
+    screenshot: async () => { await duringShot(hop); return Buffer.from('png'); },
   };
   const ctx = {
     on: (ev, fn) => { listeners[ev] = fn; },
@@ -42,7 +45,7 @@ function fakeBrowser({ probe = [], hops = [], headers = {}, painted = true, text
     },
     routeWebSocket: async () => {}, close: async () => { seen.closedCtx += 1; },
   };
-  return { seen, browser: { isConnected: () => true, newContext: async () => ctx, close: async () => {}, on() {} } };
+  return { seen, browser: { isConnected: () => true, newContext: async () => ctx, close: async () => { seen.closed += 1; }, on() {} } };
 }
 const capOf = (f, extra = {}) => createPageCapture({ launch: async () => f.browser, ...noTimers, ...extra });
 
@@ -68,6 +71,42 @@ test('every redirect hop passes the allow rule too: one it refuses refuses the w
   await assert.rejects(capOf(fakeBrowser({ hops: [['http://127.0.0.1:4317/api/x', true]], boom: 'net::ERR_ABORTED' })).capture(opts), { code: 'REFUSED' }, 'even when the load then fails');
   assert.ok(Buffer.isBuffer((await capOf(fakeBrowser({ hops: [['http://a/next', true]] })).capture(opts)).png), 'an allowed hop');
   await assert.rejects(capOf(fakeBrowser({ hops: [['http://a/x', true]] })).capture({ ...opts, allow: () => { throw new Error('rule broke'); } }), { code: 'REFUSED' }, 'a throwing rule refuses');
+});
+
+test('a redirect to a refused address while the picture is taken refuses the capture', async () => {
+  const f = fakeBrowser({ duringShot: (hop) => hop('http://127.0.0.1:4317/api/settings', true) });
+  await assert.rejects(capOf(f).capture({ url: 'http://a/ok', allow: (u) => u.startsWith('http://a/'), viewport: VP, shot: true }), { code: 'REFUSED' });
+});
+
+test('a request of a popup that has no frame yet is checked as any other, and the capture goes on', async () => {
+  const asked = [];
+  const f = fakeBrowser({ hops: [['http://a/popup', UNREADY]] });
+  const r = await capOf(f).capture({ url: 'http://a/ok', allow: (...a) => { asked.push(a); return true; }, viewport: VP, shot: true });
+  assert.ok(Buffer.isBuffer(r.png));
+  assert.deepEqual(asked, [['http://a/popup', false]]);
+});
+
+test('a capture that waits for its turn when Worca shuts down starts no new Chrome', async () => {
+  let launches = 0; let cap;
+  const f = fakeBrowser({ duringShot: () => cap.close() });
+  cap = createPageCapture({ launch: async () => { launches += 1; return f.browser; }, ...noTimers });
+  const opts = { url: 'x', allow: () => true, viewport: VP, shot: true };
+  const [, waiting] = await Promise.allSettled([cap.capture(opts), cap.capture(opts)]);
+  assert.deepEqual([waiting.reason?.code, launches], ['CLOSED', 1]);
+});
+
+test('a browser that is about to close for want of work stays open for a new capture, and closes after it', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let wait = 0; let closedMeanwhile;
+  const f = fakeBrowser({ duringShot: () => { t.mock.timers.tick(wait); closedMeanwhile = f.seen.closed; } });
+  const cap = createPageCapture({ launch: async () => f.browser });
+  const opts = { url: 'x', allow: () => true, viewport: VP, shot: true };
+  await cap.capture(opts);
+  wait = CAPTURE_LIMITS.idleCloseMs;
+  await cap.capture(opts);
+  assert.equal(closedMeanwhile, 0);
+  t.mock.timers.tick(CAPTURE_LIMITS.idleCloseMs);
+  assert.equal(f.seen.closed, 1);
 });
 
 test('a load failure, no Chrome, a full queue and a closed capture are CaptureErrors', async () => {

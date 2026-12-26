@@ -203,13 +203,15 @@ test("a run started from a run keeps the origin's consent to an unguarded engine
   assert.deepEqual([seen[0].engine, seen[0].allowUnguardedEngine], ['codex', true], 'the round starts on the engine, with the OK');
 });
 
-test("a refused round drops the copies of the origin's files at once", async () => {
+test("the temporary copies of the origin's files stay until a started round has taken them over; a refused round drops them at once", async () => {
   const p = await runWithFiles();
   let handed = null;
   const card = { type: 'changes', text: 'tweak', landing: { kind: 'round', target: { roundOf: p.id, round: 2 } }, run: { prompt: 'tweak', projectDir: '/p' } };
-  const r = await applyRunChanges(card, { inherit: inheritFromRun, nextRound: () => 2,
-    startRun: async (_b, extra) => { handed = extra; return { status: 409, body: { error: 'refused', code: 'engine-refused' } }; } });
-  assert.equal(r.ok, false);
+  const apply = (answer) => applyRunChanges(card, { inherit: inheritFromRun, nextRound: () => 2, startRun: async (_b, extra) => { handed = extra; return answer; } });
+  assert.equal((await apply({ status: 202, body: { runId: 'r2' } })).ok, true);
+  assert.equal(existsSync(handed._extrasPaths[0]), true);
+  await handed._dropOnceCopied();
+  assert.equal((await apply({ status: 409, body: { error: 'refused', code: 'engine-refused' } })).ok, false);
   assert.equal(typeof handed._dropOnceCopied, 'function');
   assert.equal(existsSync(handed._extrasPaths[0]), false);
 });

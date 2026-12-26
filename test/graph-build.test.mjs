@@ -11,6 +11,8 @@ import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { waitFor } from './helpers/wait.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 const POSIX_SHIM = { skip: process.platform === 'win32' ? 'fake claude shim is a POSIX shell script (no .exe stand-in on Windows)' : false };
 
@@ -275,6 +277,48 @@ test('_buildWorktreeGraph: the run never waits for the build; a stop kills it an
   await again._buildWorktreeGraph();
   assert.equal(again._graphBuild, null, 'no build started');
   assert.equal(again.toolInstruction, worktreeGraphInstruction());
+});
+
+async function graphOrch(work, script) {
+  const [dir, binDir] = [await makeTmpDir(), await makeTmpDir('worca-cc-bin-')];
+  await fakeGraphify(binDir, `#!/bin/sh\n${script}\n`);
+  const orch = newOrch(dir);
+  Object.assign(orch, { workDir: work, pipeline: { dir }, members: [{ projectKey: 'a', projectDir: dir }], workDirs: new Map([['a', work]]) });
+  orch.state.tools = { kind: 'cli' };
+  return { orch, onPath: (fn) => withEnv({ PATH: `${binDir}:${process.env.PATH}` }, fn) };
+}
+
+test('a graph that a killed build left half done is built again on resume, in a project and in a workspace run', POSIX_SHIM, async () => {
+  for (const build of ['_buildWorktreeGraph', '_buildWorktreeGraphAll']) {
+    const work = await makeTmpDir('worca-cc-work-');
+    const graph = join(work, 'graphify-out', 'graph.json');
+    mkdirSync(join(work, 'graphify-out'));
+    writeFileSync(graph, '{"nodes": [');
+    const { orch, onPath } = await graphOrch(work, 'echo whole > "$2/graphify-out/graph.json"');
+    await onPath(async () => { await orch[build](); await orch._graphBuild?.done; });
+    assert.equal(await readFile(graph, 'utf8'), 'whole\n', build);
+  }
+});
+
+test('a build in a repository that tracks graphify-out/ leaves nothing of Worca there for its branch to commit', POSIX_SHIM, async () => {
+  const work = templateRepo('tracked', { branch: 'main', files: { 'graphify-out/graph.json': '{}\n' } });
+  tmpDirs.push(work);
+  const { orch, onPath } = await graphOrch(work, 'exit 0');
+  await onPath(async () => { await orch._buildWorktreeGraph(); await orch._graphBuild.done; });
+  assert.equal(orch.toolInstruction, worktreeGraphInstruction(), 'the build went well');
+  assert.equal(spawnSync('git', ['-C', work, 'status', '--porcelain', '--untracked-files=all']).stdout.toString(), '');
+});
+
+test('a stop of the graph build ends only once graphify is gone, so the checkout can be deleted next', POSIX_SHIM, async () => {
+  const work = await makeTmpDir('worca-cc-work-');
+  const { orch, onPath } = await graphOrch(work, 'echo $$ > "$2/pid.part"; mv "$2/pid.part" "$2/pid"; exec sleep 30');
+  await onPath(async () => {
+    await orch._buildWorktreeGraph();
+    await waitFor(() => existsSync(join(work, 'pid')));
+  });
+  const pid = Number(await readFile(join(work, 'pid'), 'utf8'));
+  await orch._stopGraphBuild();
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
 });
 
 test('_buildWorktreeGraph: success is fail-safe even when the audit write fails', POSIX_SHIM, async () => {

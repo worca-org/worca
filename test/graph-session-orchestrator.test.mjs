@@ -7,11 +7,15 @@ import { gitDir } from './helpers/git-dir.mjs';
 import { writeGraphWorkflow } from '../src/core/workflows.mjs';
 import { createOrchestrator, verdictSummary } from '../src/core/orchestrator.mjs';
 import { SEED_TEMPLATES } from '../src/core/graph/seed-templates.mjs';
+import { GRAPH_DEFAULT_WORKFLOW } from '../src/core/graph/builtin-workflows.mjs';
+import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
+import { buildGraphManifest } from '../src/shared/graph/manifest.mjs';
 import { SessionHostError } from '../src/core/engines/session-dispatch.mjs';
 import { tracePath, readTrace } from '../src/core/session-trace.mjs';
 import { _testing as mockT } from '../src/core/engines/mock-session.mjs';
 import { createSessionHosts } from '../src/core/session-host.mjs';
 import { fakePort, spec, decisions, gatedTransport, memberOpts, member } from './helpers/session-host-fakes.mjs';
+import { pausingOnce } from './helpers/orchestrator-runners.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -121,6 +125,49 @@ test('v2 — _closeSessions closes with the run\'s outcome, then refreshes the l
   assert.equal(o.state.resumePoint, null, 'no point, nothing to refresh');
 });
 
+test('a held cut is off the resume point before it is booked, so a crash in between never books it twice', () => {
+  const o = unit();
+  const cut = { turnId: 't1', executionId: 'x:n_impl:1', nodeId: 'n_impl', cutUsd: 0.2 };
+  o._sessionRestore = { [SID]: { sid: SID, openCut: cut } };
+  o.state.resumePoint = o._buildResumePoint(null);
+  const seen = [];
+  o._bookSessionTurn = (b) => { seen.push([b.turnId, o.state.resumePoint.sessionHosts[SID].openCut, o._buildResumePoint(null).sessionHosts[SID].openCut]); };
+  o._bookHeldCuts();
+  assert.deepEqual(seen, [['t1', null, null]]);
+});
+
+test('the point of a paused run is built after its sessions have closed, so the cost of a cut turn is in it', { timeout: 60000 }, async () => {
+  let orch = null;
+  orch = createOrchestrator({ projectDir: gitDir('sess-close'), workflowId: 'wf_sess_orch', prompt: 'demo', auto: true, claude: { mock: true },
+    runners: { producer: pausingOnce(() => orch, {}) } });
+  const order = [];
+  const close = orch._closeSessions.bind(orch);
+  const build = orch._buildResumePoint.bind(orch);
+  orch._closeSessions = async (...a) => { await close(...a); order.push('closed'); };
+  orch._buildResumePoint = (...a) => { order.push('built'); return build(...a); };
+  assert.equal((await orch.run()).status, 'paused');
+  assert.deepEqual(order.slice(-2), ['closed', 'built']);
+});
+
+test('a resume that stops in its preflight still knows its sessions: the point it leaves names them', async () => {
+  const o = unit();
+  o.registry = loadAgentRegistry();
+  o._preflightMediaTools = async () => { throw new Error('ffmpeg is not installed'); };
+  const sessionHosts = { [SID]: { sid: SID, hostSessionId: 'mock-host-1' } };
+  const snapshot = { execs: [] };
+  await assert.rejects(o._restoreFromResumePoint({ manifest: buildGraphManifest(GRAPH_DEFAULT_WORKFLOW, o.registry), snapshot, sessionHosts }), /ffmpeg/);
+  assert.deepEqual(o._engineLastPoint().sessionHosts, sessionHosts);
+});
+
+test('no model guard watches a step inside a live session: its first event names the model of the session', () => {
+  const o = unit();
+  const nc = { kind: 'agent', key: 'implementer', model: 'claude-opus-5-5', meta: {} };
+  assert.equal(o._modelGuardOpts(nc, NODE, 'x:n_impl:1', null).modelGuard.requested, 'claude-opus-5-5');
+  o._sessions = { hostFor: (id) => (id === 'n_impl' ? { mode: 'subagents' } : null) };
+  assert.deepEqual(o._modelGuardOpts(nc, NODE, 'x:n_impl:1', null), {});
+  assert.ok(o._modelGuardOpts(nc, { ...NODE, id: 'n_plan' }, 'x:n_plan:1', null).modelGuard, 'a step outside it keeps the guard');
+});
+
 test('C5 — verdictSummary keeps counts only', () => {
   assert.deepEqual(verdictSummary(null), { verdict: 'none', issues: 0 });
   assert.deepEqual(verdictSummary({ issues: [] }), { verdict: 'clean', issues: 0 });
@@ -157,7 +204,7 @@ test('v3 — C29 / C30: a member of a degraded session runs plain and keeps the 
   assert.equal(runs, 2, 'its own lost session re-runs fresh, as ungrouped');
   assert.equal(ctx.resumeSessionId, undefined);
   assert.equal(o.logs.filter((l) => /session resume failed .*re-running the execution fresh/.test(l.text)).length, 1);
-  const host = { mode: 'subagents' };
+  const host = { mode: 'subagents', resumesPlain: () => true };
   const p = unit();
   let n = 0;
   p._runners = { producer: async () => { n += 1; host.mode = 'separate'; throw new SessionHostError('SESSION_HOST_NO_DISPATCH', 'no dispatch'); } };

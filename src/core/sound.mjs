@@ -79,7 +79,6 @@ async function call(path, { key, method, query, body, read, fetch, signal, sleep
   const fetchImpl = (url, init) => send(url, { ...init, redirect: 'error' });
   const attempt = async () => {
     if (signal?.aborted) throw stopError();
-    // Why: A deadline that ends with the headers would let a stalled body hang the call.
     const deadline = AbortSignal.timeout(timeoutMs);
     try {
       const res = await elevenFetch(path, {

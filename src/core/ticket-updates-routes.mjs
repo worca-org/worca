@@ -85,7 +85,6 @@ export function registerTicketUpdatesRoutes(app, { requirePlugin, readManifest, 
     const kind = (err && err.kind) || 'plugin';
     if (kind === 'unimplemented') return res.status(409).json({ error: CANNOT_UPDATE });
     const first = String((err && err.message) || err).split(/\r?\n/)[0];
-    // Why: Redact first, then cut: a cut through a token leaves a half that is no longer recognised.
     console.error(`ticket updates: ${op} via ${ctx.name}/${ctx.source.id} failed (${kind}):`, redactAskText(first).slice(0, 200));
     const error = DISABLED.test(first) ? `Worca could not reach ${ctx.tracker}: the ${ctx.tracker} plugin is disabled.`
       : reachSentence(ctx.tracker, { kind, message: err && err.message });
@@ -160,7 +159,6 @@ export function registerTicketUpdatesRoutes(app, { requirePlugin, readManifest, 
     let ok;
     try { ok = await capable(ctx); } catch (err) { return failed(res, ctx, 'capabilities', err); }
     if (!ok) return res.status(409).json({ error: CANNOT_UPDATE });
-    // Why: The plugin was asked just above: a profile removed meanwhile must not get its rules back.
     if (ctx.profile && !listProfiles(ctx.name).some((p) => p.id === ctx.profile)) {
       return res.status(400).json({ error: `plugin "${ctx.name}" has no profile "${ctx.profile}". Create it first` });
     }

@@ -142,12 +142,9 @@ export async function probeUi({ host = DEFAULT_UI_HOST, port = DEFAULT_UI_PORT, 
 
 export async function callUi(path, { method = 'GET', body, signal } = {}) {
   const target = readUiInstance();
-  // Why: Neither the default port nor another pid will do: that server can belong to
-  // another Worca home, and the call would reach the wrong projects.
   if (!target?.port) return null;
   const probe = await probeUi({ host: target.host, port: target.port }).catch(() => null);
   if (probe?.state !== 'worca') return null;
-  // Why: Another Worca may hold this port now: the call would reach a server with a different home.
   if (target.pid && probe.info?.pid && probe.info.pid !== target.pid) return null;
   const text = body === undefined ? undefined : JSON.stringify(body);
   const res = await request(`http://${dialHost(target.host)}:${target.port}${path}`, { method, signal, body: text,
@@ -196,7 +193,6 @@ export async function stopUi({ host = DEFAULT_UI_HOST, port = DEFAULT_UI_PORT, t
       });
       if (res.status === 202 || res.status === 200) method = 'request';
     } catch {
-      // Why: The server can drop this connection while it exits: that is a stop, not a refusal.
       method = 'request';
     }
   }

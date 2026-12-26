@@ -9,6 +9,7 @@ import {
 import { addGlobalModel } from '../src/core/settings.mjs';
 import { getDb, _resetForTests } from '../src/core/db.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 const dirs = [];
 const prevEnv = {
@@ -45,6 +46,11 @@ test('modelHasBaseUrlRouting: only global entries with an ANTHROPIC_BASE_URL key
   assert.equal(modelHasBaseUrlRouting('plain'), false);
   assert.equal(modelHasBaseUrlRouting('claude-opus-5-5'), false, 'unshadowed predefined never routes');
   assert.equal(modelHasBaseUrlRouting(''), false);
+});
+
+test('with the broker on, every model has its sign-in there, a built-in one too', async () => {
+  await withEnv({ WORCA_BROKER_URL: 'http://broker:8080' }, () => assert.equal(modelHasBaseUrlRouting('claude-opus-5-5'), true));
+  await withEnv({ WORCA_BROKER_URL: ' ' }, () => assert.equal(modelHasBaseUrlRouting('claude-opus-5-5'), false));
 });
 
 test('observe: unrouted models are never observed, whatever they report', async () => {

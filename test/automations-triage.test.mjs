@@ -4,10 +4,11 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { getDb } from '../src/core/db.mjs';
 import {
   createRule, issueEvent, listEvents, validateRule, optionsError, normalizeOptions, parseTriageOutput, labelsFromValues,
-  labelChanges, groupOf, triageInstructions, buildTask, picturesText, createAutomationEngine, AUTOMATION_MARKER,
+  labelChanges, groupOf, triageInstructions, buildTask, picturesText, createAutomationEngine, recordPostedComment, AUTOMATION_MARKER,
 } from '../src/core/automations.mjs';
 import { imageUrlsFromHtml, isAttachmentUrl, sniffImage, downloadIssueImages } from '../src/core/automation-images.mjs';
-import { AUTOMATION_TEMPLATES, TEMPLATE_FOR_ACTION } from '../src/core/automation-templates.mjs';
+import { AUTOMATION_TEMPLATES, TEMPLATE_FOR_ACTION, ensureAutomationTemplate } from '../src/core/automation-templates.mjs';
+import { readWorkflow, writeGraphWorkflow } from '../src/core/workflows.mjs';
 
 useTempHome(after, 'automations-triage-');
 
@@ -263,6 +264,20 @@ test('pictures: downloaded at once within the limits; expired, oversize, wrong t
   assert.equal(total.images.length, 1);
 });
 
+test('pictures: a redirect to a private address is never followed', async () => {
+  const start = 'https://private-user-images.githubusercontent.com/8/hop.png?jwt=x';
+  const inside = 'http://169.254.169.254/latest/meta-data';
+  const asked = [];
+  const likeFetch = async (url, init) => {
+    asked.push(url);
+    if (url !== start) return resp(200, PNG);
+    return init.redirect === 'manual' ? resp(302, null, { location: inside }) : likeFetch(inside, init);
+  };
+  const out = await downloadIssueImages([{ from: 'the issue', html: `<img src="${start}">` }], { fetch: likeFetch });
+  assert.deepEqual(asked, [start]);
+  assert.deepEqual([out.images, out.skipped.map((s) => s.why)], [[], ['it is not a GitHub attachment']]);
+});
+
 test('ghApi asks for the full media type only when told, and refuses any other Accept value', async () => {
   const { ghApi, _testing: gi } = await import('../src/core/git-info.mjs');
   const seen = [];
@@ -311,6 +326,27 @@ test('security: pictures only from a trusted issue author, trusted commenters an
   h.gh.issues.set(8, issue(8));
   await engine.handleEvent(issueEvent(REPO, issue(8)));
   assert.deepEqual([seen.issueTrusted, seen.filter.allowLogins, seen.ownLogins], [true, ['dave'], ['worca-bot']]);
+});
+
+test('security: no picture is loaded from a trusted bot or from a comment Worca posted: both can repeat an outsider\'s', async () => {
+  const { createGithubIssuePictures } = await import('../src/core/automation-github.mjs');
+  const said = (id, login, type) => ({ id, user: { login, type }, author_association: 'MEMBER',
+    body_html: `<img src="https://private-user-images.githubusercontent.com/${id}/p.png?jwt=x">` });
+  recordPostedComment(REPO, 92);
+  const comments = [said(91, 'helper', 'Bot'), said(92, 'carol', 'User'), said(93, 'carol', 'User')];
+  const asked = [];
+  const get = createGithubIssuePictures({ ghApi: async ({ path }) => ({ ok: true, json: path.includes('/comments') ? comments : {} }), allowHost: () => true,
+    fetch: async (url) => { asked.push(new URL(url).pathname); return resp(200, PNG); } });
+  const out = await get({ repo: REPO, number: 7 });
+  await out.cleanup();
+  assert.deepEqual(asked, ['/93/p.png']);
+});
+
+test('a workflow for automations that a person changed is used as it is', async () => {
+  const id = await ensureAutomationTemplate('triage');
+  await writeGraphWorkflow({ ...(await readWorkflow(id)), name: 'Our triage' });
+  assert.equal(await ensureAutomationTemplate('triage'), id);
+  assert.equal((await readWorkflow(id)).name, 'Our triage');
 });
 
 test('review: a failed label change is tried again; a failed add removes nothing; it is given up after a few tries', async () => {

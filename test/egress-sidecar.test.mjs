@@ -13,12 +13,13 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 const HASH = 'a4f49c406510bdcab6824ee7c30fd852';
 const LOGIN = { domain: 'Domain', user: 'User', password: 'Password' };
-const assertNoSecret = (v) => { const t = JSON.stringify(v); assert.ok(!t.includes(HASH) && !t.includes('Password'), `a secret leaked: ${t}`); };
+const SECRETS = [HASH, [...Buffer.from(HASH, 'hex')].join(), 'Password'];
+const assertNoSecret = (v) => { const t = JSON.stringify(v); assert.ok(!SECRETS.some((s) => t.includes(s)), `a secret leaked: ${t}`); };
 
-async function rig({ scheme = 'ntlm', env = {}, creds = '' } = {}) {
+async function rig({ scheme = 'ntlm', env = {}, creds = '', dataDir } = {}) {
   const origin = await echoOrigin();
   const fake = await startFakeUpstream({ scheme, originPort: origin.port });
-  const s = await startSidecar({ HTTPS_PROXY: fake.url(creds), ...env });
+  const s = await startSidecar({ HTTPS_PROXY: fake.url(creds), ...env }, { dataDir });
   return { origin, fake, s, close: async () => { await s.close(); await fake.close(); await origin.close(); } };
 }
 
@@ -112,6 +113,17 @@ test('the API: the shared secret, constant answers without it, JSON only, strict
     assert.equal(out.body.deleted, true);
     assert.equal(out.body.login, null);
     assert.equal(existsSync(join(r.s.dataDir, 'proxy-login.json')), false);
+  } finally { await r.close(); }
+});
+
+test('no answer of the API holds the saved password or its NT hash', async () => {
+  const r = await rig();
+  try {
+    for (const [method, path, body] of [['POST', '/v1/login', LOGIN], ['GET', '/v1/status'], ['GET', '/v1/settings'], ['POST', '/v1/test', {}], ['POST', '/v1/logout', {}]]) {
+      const res = await r.s.api(method, path, body);
+      assert.equal(res.status, 200, path);
+      assertNoSecret(res.body);
+    }
   } finally { await r.close(); }
 });
 
@@ -564,6 +576,21 @@ test('a refused login is not sent again when its file could not take the mark', 
   assert.match(await connect(), /echo:ping/, 'a new login is sent');
 });
 
+test('a saved login that the proxy refuses in a proxy test is not sent again by the running sidecar', async (t) => {
+  const { s, other, connect } = await setByFile(t, { login: { ...LOGIN, password: 'wrong' } });
+  assert.equal((await s.api('POST', '/v1/test', {})).body.ok, false);
+  const sent = other.stats.type3;
+  assert.match(await connect(), /^HTTP\/1\.1 407 /);
+  assert.deepEqual([sent > 0, other.stats.type3], [true, sent]);
+});
+
+test('a value in the settings file that no proxy can be made from does not end the sidecar, nor its connection', async (t) => {
+  const { other, settings, look, connect } = await setByFile(t);
+  writeFileSync(settings, JSON.stringify({ upstream: `127.0.0.1:${other.port}`, noProxy: { toString: 'no function' } }));
+  look(3);
+  assert.match(await connect(), /echo:ping/);
+});
+
 test('the operator\'s login file: a late refusal of the file before does not take back the one of the file now', () => {
   const file = join(tmpDir('worca-egress-op-'), 'proxy-login.secret.json');
   const logins = createLoginSource({ dataDir: null, env: {}, settings: createSettingsSource({ dataDir: null }), loginFile: file });
@@ -595,6 +622,19 @@ test('managed mode: the operator\'s login file logs in, and every write is refus
     assert.equal((await r.s.api('POST', '/v1/test', {})).body.ok, true, 'a test with the operator\'s login is allowed');
     assert.equal(existsSync(join(r.s.dataDir, 'proxy-login.json')), false, 'nothing written');
   } finally { await r.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('managed mode: a settings file left on the volume does not send the operator\'s login to the proxy it names', async (t) => {
+  const [dataDir, file] = [tmpDir('worca-egress-'), join(tmpDir('worca-egress-op-'), 'proxy-login.secret.json')];
+  writeFileSync(file, JSON.stringify({ v: 1, domain: 'Domain', user: 'User', ntHash: HASH }), { mode: 0o600 });
+  const left = await startFakeUpstream({ status: 502 });
+  t.after(() => left.close());
+  writeFileSync(join(dataDir, 'proxy-settings.json'), JSON.stringify({ upstream: `127.0.0.1:${left.port}` }));
+  const r = await rig({ env: { WORCA_EGRESS_LOGIN_FILE: file }, dataDir });
+  t.after(() => r.close());
+  const got = await connectVia(r.s.proxyPort, 'origin.acme.invalid:443');
+  assert.deepEqual([r.fake.stats.type3, left.stats.type3], [1, 0]);
+  assert.match(got, /echo:ping/);
 });
 
 test('managed mode: a new login file is used when it reads the same twice, and one that could not be read is read again', async (t) => {

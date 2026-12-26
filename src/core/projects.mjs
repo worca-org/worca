@@ -160,7 +160,6 @@ export function getProjectByFolder(dir) {
 
 export async function addProject(input) {
   await gitState();
-  // Why: Until git is probed it counts as missing, and a linked worktree would get a key of its own.
   insertProject(input);
   return listProjects();
 }
@@ -207,7 +206,6 @@ export function ownsProjectFolder(project) {
     const projectsDir = realOrNullSync(folder);
     const home = realOrNullSync(dirname(folder));
     if (!me || !projectsDir || !home) return false;
-    // Why: Only a direct child is a project Worca made: Remove would delete a folder inside another project.
     if (dirname(me) !== projectsDir) return false;
     return !isWithin(projectsDir, me) && !isWithin(home, me);
   } catch {
@@ -235,8 +233,6 @@ async function unregisterProject(name, { pruneWaitMs }) {
         if (acks && typeof acks === 'object') extra.teamPolicy = { acks }; else delete extra.teamPolicy;
         dirty = true;
       }
-      // Why: Team memory goes off here for a workspace member too: nothing could switch
-      // it off later, and its notes would go on being shared.
       const mem = extra && typeof extra === 'object' && extra.settings && typeof extra.settings === 'object' ? extra.settings.memory : null;
       if (mem && typeof mem === 'object' && Object.hasOwn(mem, 'team')) {
         delete mem.team;
@@ -259,7 +255,6 @@ async function unregisterProject(name, { pruneWaitMs }) {
     try {
       const { discardTeamState } = await import('./memory-team.mjs');
       const drop = discardTeamState(teamKey, { projectDir: removed?.path ?? null }).catch(() => false);
-      // Why: A push can hold the lock of the team state for minutes: waiting for it would hang the removal.
       await Promise.race([drop, new Promise((r) => setTimeout(r, pruneWaitMs).unref?.())]);
     } catch {}
   }

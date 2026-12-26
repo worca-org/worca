@@ -44,7 +44,6 @@ export function addNotification({
   `).run(scope, kind, sev, scheduleId, ticketId, pipelineId, projectDir, title, String(message), ts, sev === 'info' ? ts : null);
   const row = rowToNotification(getDb().prepare('SELECT * FROM notifications WHERE id = ?').get(Number(info.lastInsertRowid)));
   for (const fn of listeners) {
-    // Why: A throw from a listener would stop the scheduler before it plans the next occurrence.
     try { fn(row); } catch {}
   }
   return row;

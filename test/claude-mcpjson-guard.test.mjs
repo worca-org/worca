@@ -22,12 +22,12 @@ async function fakeBin(dir, outFile) {
   await chmod(bin, 0o755);
   return bin;
 }
-async function fixture(names, approved = []) {
+async function fixture(names, approved = [], disabled = []) {
   const cwd = await tmp();
   await writeFile(join(cwd, '.mcp.json'), JSON.stringify({ mcpServers: Object.fromEntries(names.map((n) => [n, { command: n }])) }));
   const real = await tmp();
   await mkdir(join(real, '.claude'), { recursive: true });
-  await writeFile(join(real, '.claude', 'settings.local.json'), JSON.stringify({ enabledMcpjsonServers: approved }));
+  await writeFile(join(real, '.claude', 'settings.local.json'), JSON.stringify({ enabledMcpjsonServers: approved, disabledMcpjsonServers: disabled }));
   return { cwd, real };
 }
 async function argvOf(opts) {
@@ -45,6 +45,11 @@ test('unapprovedMcpjsonNames: the cwd\'s servers not approved by the project fol
   assert.deepEqual(await unapprovedMcpjsonNames(cwd, real), ['b', 'c']);
   assert.deepEqual(await unapprovedMcpjsonNames(cwd), ['a', 'b', 'c'], 'judged by the cwd itself when no project folder is given');
   assert.deepEqual(await unapprovedMcpjsonNames(await tmp()), []);
+});
+
+test('unapprovedMcpjsonNames: a server turned off in the project\'s settings is named too, as the work tree has no such settings and Claude Code would start it', async () => {
+  const { cwd, real } = await fixture(['a', 'off'], ['a', 'off'], ['off']);
+  assert.deepEqual(await unapprovedMcpjsonNames(cwd, real), ['off']);
 });
 
 test('runClaude: the unapproved committed servers ride --settings as disabledMcpjsonServers, merged with the caller\'s', POSIX_SHIM, async () => {

@@ -138,13 +138,15 @@ async function linkWorkflowPlugin(name, key) {
   return (await linkPlugin(name, dir)).workflows.imported[0];
 }
 
-test('an uninstall refused by a reference guard keeps every MCP membership', async () => {
+test('an uninstall refused by a reference guard keeps every MCP and skill membership', async () => {
   const wf = await linkWorkflowPlugin('held-tools', 'heldAgent');
   const { setActiveWorkflow } = await import('../src/core/config.mjs');
   await setActiveWorkflow(mkdtempSync(join(scratch, 'proj-')), wf);
-  put('sets', { sets: { general: { name: 'General', members: [member('plugin:held-tools/jira')] } } });
+  const skills = [{ skill: 'skill:plugin:held-tools/lint', enabled: true }];
+  put('sets', { sets: { general: { name: 'General', members: [member('plugin:held-tools/jira')], skills } } });
   await assert.rejects(() => uninstallPlugin('held-tools'), /still referenced/);
-  assert.deepEqual((await readMcpStore()).sets.general.members.map((m) => m.server), ['plugin:held-tools/jira']);
+  const { general } = plain(await readMcpStore()).sets;
+  assert.deepEqual([general.members.map((m) => m.server), general.skills?.map((s) => s.skill)], [['plugin:held-tools/jira'], ['skill:plugin:held-tools/lint']]);
 });
 
 for (const [name, key] of [['sets', 'dmgSetsAgent'], ['secrets', 'dmgSecretsAgent']]) {

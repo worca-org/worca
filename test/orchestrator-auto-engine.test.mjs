@@ -1,10 +1,13 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { normalizeShape } from '../src/shared/graph/assemble.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 useTempHome(after);
 
@@ -45,9 +48,6 @@ test('Auto on Claude is unchanged: the sign-in is probed and only Claude models 
 });
 
 test('Auto on cursor: Claude classifies (Claude\'s sign-in, no cursor-agent bin); the nodes pick from Cursor\'s catalog', { timeout: 120000 }, async () => {
-  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
   const { addGlobalModel } = await import('../src/core/settings.mjs');
   const prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
   const home = tmpDir('worca-auto-cursor-home-');
@@ -119,4 +119,20 @@ test('an Auto run that adopts a workflow pinning a step to Codex warns once, and
   assert.equal(r2.status, 'done', r2.error);
   assert.equal(second.getState().warnings.filter((w) => RE.test(w)).length, 1, JSON.stringify(second.getState().warnings));
   assert.equal(logs.filter((t) => RE.test(t)).length, 1, logs.filter((t) => RE.test(t)).join('\n'));
+});
+
+test('a run on Cursor asks Claude Code for the Claude sign-in, never the program of Cursor', { skip: process.platform === 'win32' ? 'POSIX shell fixtures' : false }, async () => {
+  const dir = tmpDir('worca-auto-probe-');
+  const program = (name, loggedIn) => {
+    const file = join(dir, name);
+    writeFileSync(file, `#!/bin/sh\necho '{"loggedIn": ${loggedIn}}'\n`, { mode: 0o755 });
+    return file;
+  };
+  const cursor = program('cursor-agent', false);
+  const claude = program('claude', true);
+  await withEnv({ WORCA_CLAUDE_BIN: claude, WORCA_MOCK: undefined, WORCA_BROKER_URL: undefined, ANTHROPIC_API_KEY: undefined, ANTHROPIC_AUTH_TOKEN: undefined, CLAUDE_CODE_OAUTH_TOKEN: undefined }, async () => {
+    const asked = async (own) => (await createOrchestrator({ projectDir: dir, claude: own })._claudeAuth()).state;
+    assert.equal(await asked({ engine: 'cursor', bin: cursor }), 'signed-in');
+    assert.equal(await asked({ bin: cursor }), 'signed-out', 'a Claude run asks its own program');
+  });
 });

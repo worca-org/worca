@@ -19,7 +19,6 @@ export function copilotWireModel(id) {
 }
 export const MODEL_ENGINES = [...MODEL_ENGINE_NAMES];
 export const RUN_ENGINES = [...ENGINE_NAMES];
-// Why: Helpers read untrusted text: on an engine whose shell cannot be switched off, that text could run commands.
 export function helperEngineFor(engine) { return RUN_ENGINES.includes(engine) && ENGINES[engine].helpers ? engine : 'claude'; }
 export const OWN_SIGNIN_ENGINES = [...SIGN_IN_ENGINE_NAMES];
 const OWN_SIGNIN_NOTE = Object.freeze({ cursor: 'cursor-agent connects with its own sign-in', gemini: 'Antigravity (agy) connects with its own Google sign-in',
@@ -73,7 +72,6 @@ export function withProviderModesOff(env) {
   return out;
 }
 
-// Why: Some gateways send nothing for minutes: a lower limit cuts the answer, and each retry starts over.
 export const STREAM_TIMEOUT_MS = '1800000';
 export const STREAM_TIMEOUT_ENV = Object.freeze({
   API_FORCE_IDLE_TIMEOUT: '0',
@@ -95,7 +93,6 @@ export function withStreamTimeouts(env) {
   return out;
 }
 
-// Why: A model entry that may set one of these can switch off the guard hooks or change the permission mode.
 export const RESERVED_MODEL_ENV_KEYS = [
   'PATH', 'HOME', 'TMPDIR', 'SHELL', 'USER', 'LOGNAME', 'TERM',
   'NODE_OPTIONS', 'NODE_EXTRA_CA_CERTS',
@@ -258,7 +255,6 @@ export const PROVIDER_APIS = Object.freeze({
 });
 export const TRANSLATED_APIS = Object.freeze(['openai-chat', 'openai-responses']);
 export function isTranslatedApi(api) { return TRANSLATED_APIS.includes(api); }
-// Why: With ANTHROPIC_API_KEY set the CLI prefers that key over the bridge's token.
 export const BRIDGE_ROUTING_KEYS = Object.freeze([
   'ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_MODEL',
 ]);

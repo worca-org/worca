@@ -755,7 +755,7 @@ test('restoreRulesCopy: two calls on one copy run one after the other: the first
 import fs, { readFileSync, realpathSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { rename, chmod } from 'node:fs/promises';
-import { dirname, sep } from 'node:path';
+import { basename, dirname, sep } from 'node:path';
 import { tmpDir } from './helpers/tmp.mjs';
 
 async function withFsHook(name, wrap, fn) {
@@ -768,6 +768,106 @@ async function withFsHook(name, wrap, fn) {
 const noLinks = process.platform === 'win32';
 const noModes = process.platform === 'win32' || process.getuid?.() === 0;
 const missingDir = (rel) => `memory: mount dir ${rel} is missing; skipped this sync (nothing deleted)`;
+
+test('a note in a copy that an agent may be reading keeps its old text until the new one is renamed over it: restoreRulesCopy and refreshMount', async () => {
+  const textAtRename = async (name, write) => {
+    const seen = [];
+    await withFsHook('rename', (real) => async function (src, dst, ...a) {
+      if (basename(String(dst)) === name) seen.push(await readFile(dst, 'utf8').catch(() => 'gone'));
+      return real.call(this, src, dst, ...a);
+    }, write);
+    return seen;
+  };
+  const entries = await frozenEntries();
+  const rules = await rulesCopy(entries);
+  await writeFile(join(rules, 'global', 'a.md'), 'Edited by an engine.\n');
+  assert.deepEqual(await textAtRename('a.md', () => restoreRulesCopy({ entries, cwd: cwdOf(rules) })), ['Edited by an engine.\n']);
+  const { root, mount, d } = await fixture();
+  const old = await readFile(join(mount, 'global', 'testing.md'), 'utf8');
+  await writeMemory(root, GLOBAL_SCOPE, 'testing', 'T2', { source: 'user', now: NOW, caps: CAPS });
+  assert.deepEqual(await textAtRename('testing.md', () => refreshMount({ root, mount, dirs: d })), [old]);
+});
+
+test('refreshMount: a note that cannot be written because the disk is full keeps its old copy in the mount', async () => {
+  const { root, mount, d } = await fixture();
+  const old = await readFile(join(mount, 'global', 'testing.md'), 'utf8');
+  await writeMemory(root, GLOBAL_SCOPE, 'testing', 'T2', { source: 'user', now: NOW, caps: CAPS });
+  const r = await withFsHook('writeFile', (real) => async function (p, ...a) {
+    if (basename(String(p)).startsWith('testing.md')) throw Object.assign(new Error('ENOSPC: injected'), { code: 'ENOSPC' });
+    return real.call(this, p, ...a);
+  }, () => refreshMount({ root, mount, dirs: d }));
+  assert.deepEqual(r, { files: 2, failed: ['testing'] });
+  assert.equal(await readFile(join(mount, 'global', 'testing.md'), 'utf8'), old);
+});
+
+test('writeFrozenCopies: a rules copy that breaks off half way has its .gitignore already, so git never sees the notes in it', async () => {
+  const entries = await frozenEntries();
+  const rules = join(await tmp('worca-mem-cwd-'), '.claude', 'rules', 'worca');
+  const broken = { ...entries[0], rel: 'global/a.md/deeper' };
+  await assert.rejects(writeFrozenCopies({ entries: [entries[0], broken], mount: null, rules, dirs: RULE_DIRS }));
+  assert.deepEqual((await treeOf(rules)).files, { '.gitignore': '*\n', 'global/a.md': entries[0].text });
+});
+
+test('mountMemory and writeFrozenCopies: a folder of the old copy swapped for a link while the copy is removed: nothing behind the link is deleted', async () => {
+  if (noLinks) return;
+  const { root, mount, d } = await fixture();
+  const entries = await frozenEntries();
+  const rules = await rulesCopy(entries);
+  for (const [copy, note, make] of [
+    [mount, 'conv.md', () => mountMemory({ root, mount, dirs: d })],
+    [rules, 'p.md', () => writeFrozenCopies({ entries, mount: null, rules, dirs: RULE_DIRS })],
+  ]) {
+    const [victim, away, folder] = [await tmp('worca-mem-victim-'), await tmp('worca-mem-away-'), join(copy, 'project')];
+    await writeFile(join(victim, note), 'A server-only file.\n');
+    let swapped = false;
+    await withFsHook('readdir', (real) => async function (p, ...a) {
+      const out = await real.call(this, p, ...a);
+      if (!swapped && resolvesTo(p, folder)) { swapped = true; fs.renameSync(folder, join(away, 'project')); fs.symlinkSync(victim, folder); }
+      return out;
+    }, make).catch(() => {});
+    assert.ok(swapped, 'the removal walks the folders it has opened: an rm by path goes past this hook and would follow the link');
+    assert.deepEqual((await treeOf(victim)).files, { [note]: 'A server-only file.\n' });
+  }
+});
+
+test('mountMemory and writeFrozenCopies: a link planted at a note\'s name while the copy is made is never written through', async () => {
+  if (noLinks) return;
+  const { root, mount, d } = await fixture();
+  const entries = await frozenEntries();
+  const rules = await rulesCopy(entries);
+  for (const [call, destAt, note, make] of [
+    ['copyFile', 1, 'testing.md', () => mountMemory({ root, mount, dirs: d })],
+    ['writeFile', 0, 'a.md', () => writeFrozenCopies({ entries, mount: null, rules, dirs: RULE_DIRS })],
+  ]) {
+    const canary = join(await tmp('worca-mem-canary-'), 'secret.md');
+    await writeFile(canary, 'A server-only file.\n');
+    const err = await withFsHook(call, (real) => async function (...a) {
+      if (basename(String(a[destAt])) === note) fs.symlinkSync(canary, String(a[destAt]));
+      return real.call(this, ...a);
+    }, make).catch((e) => e);
+    assert.equal(await readFile(canary, 'utf8'), 'A server-only file.\n', call);
+    assert.equal(err?.code, 'EEXIST', call);
+  }
+});
+
+test('restoreRulesCopy: a note swapped for a pipe right after it was looked at holds nothing up, and the note is put back', async () => {
+  if (noLinks) return;
+  const entries = await frozenEntries();
+  const rules = await rulesCopy(entries);
+  const p = join(rules, 'global', 'a.md');
+  let swapped = false;
+  const run = withFsHook('lstat', (real) => async function (file, ...a) {
+    const st = await real.call(this, file, ...a);
+    if (!swapped && basename(String(file)) === 'a.md') { swapped = true; fs.rmSync(p); assert.equal(spawnSync('mkfifo', [p]).status, 0, 'mkfifo'); }
+    return st;
+  }, () => restoreRulesCopy({ entries, cwd: cwdOf(rules) }));
+  let timer;
+  const first = await Promise.race([run, new Promise((r) => { timer = setTimeout(r, 20_000, null); })]);
+  clearTimeout(timer);
+  if (!first) { await writeFile(p, ''); await run.catch(() => {}); }
+  assert.ok(first, 'it waited on the pipe');
+  assert.deepEqual(putBack(first), ['global|a|changed']);
+});
 
 test('syncBack C8: the writable copy, or a folder above a scope folder, swapped for a link is skipped: nothing imported through it, nothing deleted, the link target untouched', async () => {
   if (noLinks) return;

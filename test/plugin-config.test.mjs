@@ -1,6 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { statSync, readFileSync, readdirSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, statSync, readFileSync, readdirSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -102,6 +102,42 @@ test('profile roster: create is idempotent, delete removes the data too', async 
   const secrets = JSON.parse(readFileSync(join(pluginDataDir(P), 'secrets.json'), 'utf8'));
   assert.equal('client' in secrets.profiles, false, 'bucket removed, not just emptied');
   if (process.platform !== 'win32') assert.equal(statSync(join(pluginDataDir(P), 'secrets.json')).mode & 0o777, 0o600, 'delete keeps 0600');
+});
+
+test('a profile whose files cannot all be read is not removed by half', async () => {
+  const P = 'half-plugin';
+  createProfile(P, 'work', 'Work');
+  await writePluginConfig(P, SCHEMA, { token: 'tok-half', repo: 'x/y' }, 'work');
+  writePluginState(P, { cursor: 'c' }, 'work');
+  writeTicketUpdates(P, 'work', 'jira', TU_REC);
+  const at = (name) => join(pluginDataDir(P), name);
+  const texts = () => Object.fromEntries(readdirSync(pluginDataDir(P)).sort().map((name) => [name, readFileSync(at(name), 'utf8')]));
+  const whole = texts();
+  assert.equal(Object.keys(whole).length, 5);
+  for (const name of Object.keys(whole)) {
+    writeFileSync(at(name), '{');
+    await assert.rejects(deleteProfile(P, 'work'), { code: 'JSON_UNREADABLE' });
+    assert.deepEqual(texts(), { ...whole, [name]: '{' }, `${name} cannot be read`);
+    writeFileSync(at(name), whole[name]);
+  }
+});
+
+test('two settings of one plugin saved at the same time are both kept', async () => {
+  const P = 'twice-plugin';
+  const fields = ['site', 'repo'].map((key) => ({ key, type: 'text', label: key }));
+  await Promise.all([writePluginConfig(P, fields, { site: 'acme.example' }), writePluginConfig(P, fields, { repo: 'acme/twice' })]);
+  assert.deepEqual(readPluginConfig(P, fields), { site: 'acme.example', repo: 'acme/twice' });
+});
+
+test('a setting that turns secret, and back, stands in one file only and reads as last saved', async () => {
+  const P = 'turned-plugin';
+  const field = (secret) => [{ key: 'token', type: 'text', label: 'Token', secret }];
+  const holding = () => ['config.json', 'secrets.json'].filter((name) => readFileSync(join(pluginDataDir(P), name), 'utf8').includes('"token"'));
+  for (const [secret, value, file] of [[false, 'one', 'config.json'], [true, 'two', 'secrets.json'], [false, 'three', 'config.json']]) {
+    await writePluginConfig(P, field(secret), { token: value });
+    assert.equal(readPluginConfig(P, field(secret)).token, value);
+    assert.deepEqual(holding(), [file]);
+  }
 });
 
 test('the roster reserves "default": the shared bucket is never creatable or deletable', async () => {
@@ -316,4 +352,40 @@ test('vault on: a save or a deleted profile of one plugin leaves a dropped entry
       assert.ok((await vaultOf().list()).some((e) => e.ref === ref), how);
     }
   } finally { Date.now = realNow; }
+}));
+
+test('a key replaced or removed after the vault was turned off is dropped from the vault too', () => vaultOn(async () => {
+  const { setSecretVaultEnabled } = await import('../src/core/settings.mjs');
+  const P = 'vault-off-plugin';
+  await writePluginConfig(P, SCHEMA, { token: 'tok-off-0001' });
+  await writePluginConfig(P, SCHEMA, { token: 'tok-off-0002' }, 'work');
+  assert.equal((await pluginEntries(`${P}/`)).length, 2);
+  await setSecretVaultEnabled(false);
+  try {
+    await writePluginConfig(P, SCHEMA, { token: 'tok-off-0003' });
+    await writePluginConfig(P, SCHEMA, { token: null }, 'work');
+  } finally { await setSecretVaultEnabled(true); }
+  assert.equal(bucket(P).token, 'tok-off-0003', 'saved with the vault off');
+  assert.deepEqual(await pluginEntries(`${P}/`), []);
+}));
+
+test('vault on: a secrets.json that cannot be read after a save makes the vault give up no key', (t) => vaultOn(async () => {
+  const P = 'unread-plugin';
+  await writePluginConfig(P, SCHEMA, { token: 'tok-unread-0001' });
+  const file = join(pluginDataDir(P), 'secrets.json');
+  const real = fs.renameSync;
+  t.mock.method(console, 'warn', () => {});
+  const rename = t.mock.method(fs, 'renameSync', (from, to) => { real(from, to); if (to === file) writeFileSync(file, '{'); });
+  await writePluginConfig(P, SCHEMA, { token: 'tok-unread-0002' });
+  rename.mock.restore();
+  assert.equal(readFileSync(file, 'utf8'), '{');
+  assert.equal((await pluginEntries(`${P}/`)).length, 2, 'the replaced key and the new one');
+}));
+
+test('vault on: a data folder that cannot be deleted keeps its keys', { skip: (process.platform === 'win32' || process.getuid?.() === 0) && 'needs a folder this user may not write in' }, () => vaultOn(async () => {
+  const P = 'stuck-plugin';
+  await writePluginConfig(P, SCHEMA, { token: 'tok-stuck-0001' });
+  chmodSync(pluginDataDir(P), 0o500);
+  try { await assert.rejects(purgePluginData(P), { code: /^E(ACCES|NOTEMPTY|PERM)$/ }); } finally { chmodSync(pluginDataDir(P), 0o700); }
+  assert.equal(readPluginConfig(P, SCHEMA).token, 'tok-stuck-0001');
 }));

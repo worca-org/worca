@@ -1,10 +1,12 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync, readFileSync, existsSync, statSync, chmodSync, symlinkSync, readlinkSync, rmSync, utimesSync, renameSync, realpathSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync, readFileSync, existsSync, statSync, chmodSync, symlinkSync, readlinkSync, rmSync, utimesSync, renameSync, realpathSync, lstatSync, openSync, closeSync, constants as fsc } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { basename, dirname, join, sep } from 'node:path';
 import { copyFolder, checkFolderSize, folderCopyLimits, sizeLabel, scanChanges, buildChangesPatch,
-  writeChangesFiles, readChangesFile, readFolderManifest, folderCopyRoot, rewriteLinkTarget, openRegular, _testing } from '../src/core/folder-copy.mjs';
+  writeChangesFiles, readChangesFile, readFolderManifest, folderCopyRoot, rewriteLinkTarget, openRegular, copyHandle, _testing } from '../src/core/folder-copy.mjs';
 import { folderFiles } from '../src/core/project-kind.mjs';
 import { withFlipper } from './helpers/folder-flipper.mjs';
 import { patchFs } from './helpers/fs-gate.mjs';
@@ -18,6 +20,8 @@ const within = (promise, ms, blocked) => {
   let timer;
   return Promise.race([promise, new Promise((res) => { timer = setTimeout(() => res(blocked), ms); })]).finally(() => clearTimeout(timer));
 };
+
+const freeReader = (pipe) => { try { closeSync(openSync(pipe, fsc.O_WRONLY | fsc.O_NONBLOCK)); } catch {} };
 
 test('copyFolder copies files and folders, leaves out .git (any depth), .worca-cc and the worca home, and writes a sha1 manifest', async () => {
   const src = tmp('src'); const dest = join(tmp('dst'), 'copy');
@@ -171,22 +175,38 @@ test('POSIX: the files of a folder the agent made unreadable in the copy are lis
   mkdirSync(join(src, 'keep')); writeFileSync(join(src, 'keep', 'k1.txt'), 'k1\n'); writeFileSync(join(src, 'keep', 'k2.txt'), 'k2\n');
   writeFileSync(join(src, 'top.txt'), 't\n');
   const { manifest } = await copyFolder(src, dest);
-  chmodSync(join(dest, 'keep'), 0o000);
   try {
-    assert.deepEqual((await scanChanges(dest, manifest)).files.map((f) => `${f.change} ${f.path}`), ['modified keep/k1.txt', 'modified keep/k2.txt']);
+    for (const [mode, why] of [[0o000, 'closed'], [0o311, 'its files can be looked up, only not listed']]) {
+      chmodSync(join(dest, 'keep'), mode);
+      assert.deepEqual((await scanChanges(dest, manifest)).files.map((f) => `${f.change} ${f.path}`), ['modified keep/k1.txt', 'modified keep/k2.txt'], why);
+    }
   } finally { chmodSync(join(dest, 'keep'), 0o755); }
 });
 
 test('POSIX: a FIFO the user put in the folder at a path the run deleted never blocks the scan or the patch', { skip: process.platform === 'win32' }, async () => {
-  const { execFileSync } = await import('node:child_process');
-  const { openSync, closeSync, constants: fsc } = await import('node:fs');
   const { src, dest, manifest } = await pair({ 'gone.txt': 'g\n' });
   rmSync(join(dest, 'gone.txt')); rmSync(join(src, 'gone.txt')); execFileSync('mkfifo', [join(src, 'gone.txt')]);
   try {
     const scanAndPatch = scanChanges(dest, manifest).then(async (sc) => { await buildChangesPatch({ realRoot: src, copyDir: dest, manifest, files: sc.files }); return sc; });
     const r = await within(scanAndPatch, 3000, { files: 'blocked' });
     assert.deepEqual(r.files, [{ path: 'gone.txt', change: 'deleted', size: 2 }]);
-  } finally { try { closeSync(openSync(join(src, 'gone.txt'), fsc.O_WRONLY | fsc.O_NONBLOCK)); } catch {} }
+  } finally { freeReader(join(src, 'gone.txt')); }
+});
+
+test('POSIX: a pipe that takes the place of a file right after its lstat is no file: nobody waits for it', { skip: !posix }, async () => {
+  const at = join(tmp('pipe'), 'a.txt'); writeFileSync(at, 'a\n');
+  const st = lstatSync(at);
+  rmSync(at); execFileSync('mkfifo', [at]);
+  try { assert.equal(await within(openRegular(at, st, { root: realpathSync(dirname(at)) }), 3000, 'blocked'), null); } finally { freeReader(at); }
+});
+
+test('POSIX: a link planted where a copy is to be written fails the copy, and the file it leads to keeps its text', { skip: !posix }, async () => {
+  const dir = tmp('planted');
+  writeFileSync(join(dir, 'a.txt'), 'a\n'); writeFileSync(join(dir, 'theirs.txt'), 'theirs\n');
+  symlinkSync('theirs.txt', join(dir, 'copy.txt'));
+  const fh = await open(join(dir, 'a.txt'));
+  try { await assert.rejects(copyHandle(fh, join(dir, 'copy.txt')), { code: 'EEXIST' }); } finally { await fh.close(); }
+  assert.equal(readFileSync(join(dir, 'theirs.txt'), 'utf8'), 'theirs\n');
 });
 
 test('POSIX: a file the user cannot read is left out of the copy with the unreadable warning, never a failed copy', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {

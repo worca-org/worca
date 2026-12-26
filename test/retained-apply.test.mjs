@@ -7,9 +7,12 @@ import { spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipeline, seedPipelineRow } from './helpers/db-seed.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
+import { withGitAnswering } from './helpers/git-off.mjs';
+import { checkRows } from './helpers/rows.mjs';
 import { createWorktree, listLocalBranches } from '../src/core/worktree.mjs';
 import { lookupPipelineRow, retainedWorkFor, branchRecordsOf, recordArtifact } from '../src/core/artifacts.mjs';
-import { updateBranchRecords } from '../src/core/checkout.mjs';
+import { updateBranchRecords, withRunLock } from '../src/core/checkout.mjs';
+import { getDb } from '../src/core/db.mjs';
 import { applyRetainedWork } from '../src/core/pipeline-delete.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { writeRunManifest, readRunManifest } from '../src/core/run-manifest.mjs';
@@ -159,6 +162,42 @@ test('a project that does not track .claude/rules/worca: a memory mount teardown
   assert.equal(report.applied.length, 1, JSON.stringify(report));
   assert.doesNotMatch(git(repo, ['ls-tree', '-r', '--name-only', wt.branch]).stdout, /rules\/worca/);
   assert.equal(git(repo, ['cat-file', '-e', `${wt.branch}:login.js`]).status, 0);
+});
+
+test('Apply waits for the action that has the run, and refuses when that one resumed it', async () => {
+  const { repo, id, key, wt } = await retainedRun();
+  let refused;
+  await withRunLock(id, async () => {
+    refused = assert.rejects(applyRetainedWork({ key, id }), { code: 'RUNNING' });
+    getDb().prepare("UPDATE pipelines SET status = 'running' WHERE id = ?").run(id);
+  });
+  await refused;
+  assert.equal(existsSync(wt.worktreeDir), true);
+  assert.notEqual(git(repo, ['cat-file', '-e', `${wt.branch}:login.js`]).status, 0, 'nothing was committed');
+});
+
+test('Apply commits the work of a run in a sandbox without the hooks of the project', POSIX, () => checkRows([
+  { name: 'a run on this machine', execEnv: 'local', hookRuns: true },
+  { name: 'a run in a sandbox', execEnv: 'e2b', hookRuns: false },
+].map(({ name, execEnv, hookRuns }) => ({ name, run: async () => {
+  const { repo, id, key } = await retainedRun();
+  getDb().prepare('UPDATE pipelines SET outcome = ? WHERE id = ?').run(JSON.stringify({ execEnv }), id);
+  const ran = join(repo, '.git', 'hook-ran');
+  const hook = join(repo, '.git', 'hooks', 'pre-commit');
+  await writeFile(hook, `#!/bin/sh\n: > '${ran}'\n`);
+  await chmod(hook, 0o755);
+  assert.equal((await applyRetainedWork({ key, id })).applied[0]?.committed, true);
+  assert.equal(existsSync(ran), hookRuns);
+} }))));
+
+test('Apply fails when git cannot say whether the branch has a skill that Worca had mounted, and the branch keeps it', POSIX, async () => {
+  const SKILL = '.claude/skills/local/SKILL.md';
+  const { repo, id, key, wt } = await retainedRun({ files: { [SKILL]: 'the project\'s own\n' } });
+  updateBranchRecords(id, [key], (br) => { br.commitFailed.mountsLeft = [{ path: dirname(SKILL), source: join(repo, dirname(SKILL)), kind: 'skill' }]; });
+  const report = await withGitAnswering("*' ls-tree '*) exit 1;;", () => applyRetainedWork({ key, id }));
+  assert.deepEqual([report.applied, report.failed.map((f) => f.message)], [[], ['git cannot tell whether the branch has .claude/skills/local']]);
+  assert.equal((await applyRetainedWork({ key, id })).applied.length, 1, 'and it works once git answers');
+  assert.equal(git(repo, ['show', `${wt.branch}:${SKILL}`]).stdout, 'the project\'s own\n');
 });
 
 test('nothing retained: an idempotent empty report; unknown id: null', async () => {

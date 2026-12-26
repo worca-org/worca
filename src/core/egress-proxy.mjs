@@ -30,7 +30,6 @@ export function endToEndHeaders(headers) {
 export function sendBody(req, up) {
   const drained = () => up.emit('drain');
   const idle = () => up.destroy();
-  // Why: A client may leave once it has sent its whole body: the server must still get the rest.
   const gone = () => { if (!req.complete) up.destroy(); };
   up.on('socket', (s) => s.on('drain', drained).on('timeout', idle));
   up.on('response', () => req.socket.on('close', gone));
@@ -199,7 +198,6 @@ export function createProxy({ allow, policy = null, log = () => {}, limits = {},
     const cur = current;
     pin(cur, res);
     const { connector, L } = cur;
-    // Why: Without this the short limit for the head stays on and cuts every answer that takes longer.
     req.socket.setTimeout(L.idleTimeoutMs);
     req.on('error', () => res.destroy());
     let url;
@@ -284,7 +282,6 @@ export function createProxy({ allow, policy = null, log = () => {}, limits = {},
   const server = http.createServer({
     maxHeaderSize: L.maxHeaderSize,
     headersTimeout: L.headersTimeoutMs,
-    // Why: Node ends a request after 5 minutes by default, which would cut a long upload.
     requestTimeout: 0,
   }, (req, res) => {
     try { onRequest(req, res); } catch { try { res.destroy(); } catch {} }
@@ -327,7 +324,6 @@ function isEntryPoint() {
 if (isEntryPoint()) {
   const port = Number(process.env.WORCA_EGRESS_PORT) || 3128;
   const policy = readEgressPolicy(process.env);
-  // Why: With no mode the policy reads as open: passing it here would let every host through.
   const opts = String(process.env.WORCA_EGRESS_MODE ?? '').trim()
     ? { policy }
     : { allow: parseAllow(process.env.WORCA_EGRESS_ALLOW) };

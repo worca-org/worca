@@ -19,6 +19,7 @@ import { WORKSPACE_SCAN_WORKFLOW_ID } from '../src/core/graph/builtin-workflows.
 import { withNoGit } from './helpers/git-off.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { settle } from './helpers/wait.mjs';
 
 useTempHome(after);
 const prevMode = process.env.WORCA_RUN_ROOT;
@@ -289,6 +290,19 @@ test('a stopped mixed workspace run whose only changes are its Folder member\'s 
   const file = join(orch.getState().pipelineDir, 'results.json');
   assert.ok(existsSync(file), 'results.json is written for the Folder member\'s changes');
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).perProject[kf].summary.filesNew, 1);
+});
+
+test('a Folder member that cannot be copied: the run pauses only when its Git sibling has its checkout, and that checkout is on record', async () => {
+  const g = repo(); const f = folder('fails');
+  const orch = createOrchestrator({ ...wsOpts([[g, 'git'], [f, 'folder']]), prompt: 'Add x', auto: true, claude: { mock: true } });
+  let failed;
+  const copyFailed = new Promise((r) => { failed = r; });
+  orch._setupFolderMember = async () => { failed(); throw new Error('ENOSPC: no space left on device'); };
+  const resolveBranches = orch._resolveMemberBranches.bind(orch);
+  orch._resolveMemberBranches = async (...a) => { await copyFailed; await settle(); return resolveBranches(...a); };
+  assert.equal((await orch.run()).status, 'paused');
+  const { worktreeDir } = JSON.parse(readPipelineForResume(orch.getState().id).row.workspace_meta).branches[projectKey(g)] ?? {};
+  assert.ok(worktreeDir && existsSync(worktreeDir), String(worktreeDir));
 });
 
 test('an all-Git workspace run writes no Folder key anywhere (byte-identical without a Folder member)', async () => {

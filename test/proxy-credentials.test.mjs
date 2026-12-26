@@ -8,10 +8,12 @@ import { writeJsonAtomic } from '../src/core/json-atomic.mjs';
 import { ntHash } from '../src/core/ntlm.mjs';
 import { EGRESS_PROXY_VAR } from '../src/core/egress-policy.mjs';
 import {
-  saveProxyLogin, readProxyLogin, clearProxyLogin, markLoginRejected, watchProxyLogin, redactProxyLine,
+  saveProxyLogin, readProxyLogin, clearProxyLogin, markLoginRejected, watchProxyLogin, redactProxyLine, swapProxyLoginLiteral, restoreProxyLoginRef,
   proxyState, stateLine, STATE_TEXT, upstreamEnv, loginView, parseAccount, ownerAclArgs, windowsAccount,
   proxyLoginFile, ProxyLoginError, PROXY_LOGIN_FILE,
 } from '../src/core/proxy-credentials.mjs';
+import { newVaultRef } from '../src/core/secrets/refs.mjs';
+import { clearSettingsVaultReader, installSettingsVaultReader } from '../src/core/secrets/settings-resolver.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const POSIX = process.platform !== 'win32';
@@ -208,6 +210,23 @@ test('markLoginRejected only marks the login it was given, checked again before 
   assert.deepEqual(readdirSync(home), [PROXY_LOGIN_FILE], 'no tmp file left');
 });
 
+test('a login saved while the one before it is moved into the vault or back out stays as it was saved', (t) => {
+  const home = tempHome(t);
+  const file = join(home, PROXY_LOGIN_FILE);
+  const [id, value, ref] = ['a1b2c3d4e5f60718', ntHash('one').toString('hex'), newVaultRef()];
+  const old = { v: 1, id, domain: 'ACME', user: 'jdoe', ntHash: value, savedAt: '2026-10-20T08:00:00.000Z', rejected: null };
+  const fresh = { ...old, id: 'f0f1f2f3f4f5f6f7', ntHash: ntHash('two').toString('hex') };
+  const io = { platform: 'win32', env: {}, exec: () => writeJsonAtomic(file, fresh, { mode: 0o600 }) };
+  for (const [way, ntHashBefore, move] of [
+    ['into the vault', value, () => swapProxyLoginLiteral({ home, id, value, ref }, io)],
+    ['back out', ref, () => restoreProxyLoginRef({ home, id, ref, value }, io)],
+  ]) {
+    writeJsonAtomic(file, { ...old, ntHash: ntHashBefore }, { mode: 0o600 });
+    assert.equal(move(), false, way);
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), fresh, way);
+  }
+});
+
 test('watchProxyLogin fires on a new save and on a marker for the same id', async (t) => {
   const home = tempHome(t);
   let calls = 0;
@@ -232,6 +251,33 @@ test('watchProxyLogin sees a save made right after it starts, even with the thre
   await saveProxyLogin({ user: 'jdoe', password: 'x' }, { home });
   await Promise.all(jobs);
   await until(() => calls >= 1);
+});
+
+test('watchProxyLogin reports a login again once the vault opens, also when its file did not change', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const home = tempHome(t);
+  await saveProxyLogin({ user: 'jdoe', password: 'x' }, { home });
+  clearSettingsVaultReader();
+  t.after(() => clearSettingsVaultReader());
+  let calls = 0;
+  t.after(watchProxyLogin(() => { calls += 1; }, { home, intervalMs: 50 }));
+  t.mock.timers.tick(50);
+  assert.equal(calls, 0, 'nothing changed yet');
+  installSettingsVaultReader({ file: join(home, 'vault'), read: () => null });
+  t.mock.timers.tick(50);
+  assert.equal(calls, 1);
+});
+
+test('watchProxyLogin goes on after a listener that throws, and reports the next save', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const home = tempHome(t);
+  let calls = 0;
+  t.after(watchProxyLogin(() => { calls += 1; throw new Error('the listener broke'); }, { home, intervalMs: 50 }));
+  for (const password of ['one', 'two']) {
+    await saveProxyLogin({ user: 'jdoe', password }, { home });
+    t.mock.timers.tick(50);
+  }
+  assert.equal(calls, 2);
 });
 
 test('redactProxyLine masks credential-shaped text', () => {

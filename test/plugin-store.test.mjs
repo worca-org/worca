@@ -7,7 +7,7 @@ import { join, dirname, isAbsolute, resolve } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import {
-  pluginDir, pluginCurrentDir, pluginDataDir, readPluginsLock, pluginsRoot, writePluginsLock,
+  pluginDir, pluginCurrentDir, pluginDataDir, readPluginsLock, pluginsLockFile, pluginsRoot, writePluginsLock,
 } from '../src/core/plugins-lock.mjs';
 import { writePluginConfig, createProfile } from '../src/core/plugin-config.mjs';
 import { setBinding, listBindingsForScope } from '../src/core/source-bindings.mjs';
@@ -17,6 +17,7 @@ import {
   listOrphanPluginData, purgePluginData, pluginReferences,
   pythonNoticeFor, pythonProbeOrNull, PYTHON_MISSING_NOTICE,
 } from '../src/core/plugin-store.mjs';
+import { getDb } from '../src/core/db.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -518,6 +519,24 @@ test('buildInstallInventory reads the tools of the file agentFile names (C-1)', 
     [{ key: 'demoAgent', tools: ['Read', 'Bash'], forms: [], fileTypes: [] }]);
 });
 
+test('an agentFile that leads out of the agents folder is not read for the inventory', () => {
+  const dir = join(scratch, 'inv-outside');
+  const stolen = '---\ntools: Stolen\n---\n';
+  writeTree(dir, { ...PLUGIN_FILES('inv-outside'), 'outside.md': stolen });
+  writeTree(scratch, { 'outside.md': stolen });
+  for (const agentFile of ['../outside.md', '../../outside.md', join(scratch, 'outside.md')]) {
+    writeTree(dir, { 'agents/demoAgent.meta.json': JSON.stringify({ ...V2_SIDECAR, agentFile }) });
+    assert.deepEqual(buildInstallInventory(dir).agents.map((a) => a.tools), [['Read', 'Bash']], agentFile);
+  }
+});
+
+test('a linked plugin whose agent text is gone for the moment is still in the list', async () => {
+  const dir = await installLocal('half-edited');
+  rmSync(join(dir, 'agents', 'demoAgent.md'));
+  const row = listInstalledPlugins().find((p) => p.name === 'half-edited');
+  assert.deepEqual([row.broken, row.contributions.agents], [false, 1]);
+});
+
 const COLLIDING_FILES = (name, cleanKey) => ({
   'worca-cc-plugin.json': JSON.stringify({ name, version: '0.1.0', engines: { 'worca-cc-api': '>=3 <4' } }),
   [`agents/${cleanKey}.meta.json`]: JSON.stringify({ ...V2_SIDECAR, key: cleanKey, agentFile: `${cleanKey}.md` }),
@@ -796,6 +815,41 @@ test('updatePlugin: swapping an existing `current` link (junction on Windows) le
   assert.equal(readlinkSync(pluginCurrentDir(name)), curTarget(name, sha2.slice(0, 7)), 'current -> new version');
   assert.equal(existsSync(join(pluginCurrentDir(name), 'worca-cc-plugin.json')), true, 'new current resolves');
   assert.equal(existsSync(oldManifest), true, 'old version files survive the swap (target not deleted through the link)');
+});
+
+test('an update that cannot be recorded leaves the old version in use', async () => {
+  const name = 'unrecorded-plugin';
+  const { root, sha } = await makeOriginRepo('origin-unrecorded', name);
+  const { exec } = makeExec();
+  await installPlugin({ repoUrl: root, subdir: '', name, sha }, { exec });
+  writeFileSync(join(root, 'connector/index.mjs'), 'export default () => ({ v: 2 });\n');
+  await git(root, 'commit', '-qam', 'c2');
+  const lock = readFileSync(pluginsLockFile(), 'utf8');
+  const damaging = async (cmd, args, opts) => {
+    if (isNpm(cmd, args)) writeFileSync(pluginsLockFile(), '{');
+    return exec(cmd, args, opts);
+  };
+  await assert.rejects(updatePlugin(name, { exec: damaging }), { code: 'JSON_UNREADABLE' });
+  writeFileSync(pluginsLockFile(), lock);
+  assert.equal(readlinkSync(pluginCurrentDir(name)), curTarget(name, sha.slice(0, 7)));
+  assert.equal(listInstalledPlugins().find((p) => p.name === name).broken, false);
+});
+
+test('templates that the database refuses undo neither an install nor an update', async (t) => {
+  const name = 'refused-plugin';
+  const { root } = await makeOriginRepo('origin-refused', name);
+  const { exec } = makeExec();
+  const warn = t.mock.method(console, 'warn', () => {});
+  getDb().exec("CREATE TRIGGER refuse_all BEFORE INSERT ON workflows BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+  try {
+    await installPlugin({ repoUrl: root, subdir: '', name }, { exec });
+    assert.ok(existsSync(join(pluginCurrentDir(name), 'worca-cc-plugin.json')), 'installed');
+    writeFileSync(join(root, 'connector/index.mjs'), 'export default () => ({ v: 2 });\n');
+    await git(root, 'commit', '-qam', 'c2');
+    assert.equal((await updatePlugin(name, { exec })).updated, true);
+    assert.match(readFileSync(join(pluginCurrentDir(name), 'connector/index.mjs'), 'utf8'), /v: 2/, 'updated');
+  } finally { getDb().exec('DROP TRIGGER refuse_all'); }
+  assert.equal(warn.mock.calls.filter((c) => /workflow import failed \(disk full\)/.test(c.arguments[0])).length, 2);
 });
 
 test('vault on: plain uninstall keeps the entries and a reinstall reads them; purge and purgePluginData leave none', async () => {

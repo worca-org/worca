@@ -228,3 +228,9 @@ test('POST /api/workflows answers ONE V1 issue for an over-limit graph', async (
   assert.deepEqual(r.body.warnings, []);
   assert.equal(prepare('SELECT COUNT(*) AS n FROM workflows WHERE id = ?').get('wf_too-big').n, 0);
 });
+
+test('POST /api/workflows takes no origin from the body: no plugin owns what the user saved', async () => {
+  const r = await api('POST', '/api/workflows', { ...GOOD, name: 'Mine', origin: 'plugin:x' });
+  assert.equal(r.status, 201);
+  assert.equal(prepare('SELECT origin FROM workflows WHERE id = ?').get(r.body.workflow.id).origin, null);
+});

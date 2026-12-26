@@ -1,13 +1,14 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile, readFile, rm, unlink } from 'node:fs/promises';
-import { closeSync, constants as fsc, existsSync, openSync } from 'node:fs';
+import { closeSync, constants as fsc, existsSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { uncommittedPatch } from '../src/core/git-info.mjs';
 import { editInTheIndexSecond, templateRepo } from './helpers/git-dir.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 import { withUnopenable } from './helpers/fs-gate.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 const created = [];
 after(() => Promise.all(created.map((d) => rm(d, { recursive: true, force: true }))));
@@ -132,6 +133,33 @@ test('a moved submodule is a Subproject commit hunk git apply can use, whatever 
   const patch = await readFile(r.file, 'utf8');
   assert.match(patch, /^\+Subproject commit [0-9a-f]{40}$/m);
   assert.doesNotMatch(patch, /^Submodule sm /m);
+});
+
+test('the patch is of the folder it is given, also when Worca was started from a hook of another repository', async () => {
+  const dir = repo();
+  const other = templateRepo('ucp-hook', { branch: 'main', user: true, files: { 'theirs.txt': 'theirs\n' } });
+  created.push(other);
+  await writeFile(join(dir, 'a.txt'), 'one\ntwo\n');
+  const outFile = join(await outDir(), 'u.patch');
+  const r = await withEnv({ GIT_DIR: join(other, '.git') }, () => uncommittedPatch(dir, { base: 'HEAD', outFile }));
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual((await readFile(outFile, 'utf8')).match(/^diff --git .*$/gm), ['diff --git a/a.txt b/a.txt']);
+});
+
+test('git apply takes the patch of a file that the person\'s own git config shows converted', { skip: process.platform === 'win32' }, async () => {
+  const dir = repo();
+  mkdirSync(join(dir, '.git', 'info'), { recursive: true });
+  await writeFile(join(dir, '.git', 'info', 'attributes'), '*.txt diff=loud\n');
+  await writeFile(join(dir, 'a.txt'), 'one\ntwo\n');
+  const out = await outDir();
+  await writeFile(join(out, 'gitconfig'), '[diff "loud"]\n\ttextconv = tr a-z A-Z <\n');
+  await withEnv({ GIT_CONFIG_GLOBAL: join(out, 'gitconfig') }, async () => {
+    assert.match(git(dir, ['diff']).stdout, /\+TWO/, 'git itself shows it converted');
+    assert.equal((await uncommittedPatch(dir, { base: 'HEAD', outFile: join(out, 'u.patch') })).ok, true);
+  });
+  const clean = repo();
+  const applied = git(clean, ['apply', join(out, 'u.patch')]);
+  assert.deepEqual([applied.stderr, await readFile(join(clean, 'a.txt'), 'utf8')], ['', 'one\ntwo\n']);
 });
 
 test('missing arguments fail without throwing', async () => {

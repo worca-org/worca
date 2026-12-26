@@ -129,6 +129,28 @@ test('noteSequenceStates tells a stop once: a second call, and a call after the 
   assert.ok(run1);
 });
 
+test('two passes that overlap tell a stop once, also while the first is still telling it', async () => {
+  ran(make(), 1, 'error');
+  let told = 0; let release;
+  const held = new Promise((r) => { release = r; });
+  const tell = async () => { told += 1; await held; return null; };
+  const passes = [noteSequenceStates({ now: T0, tell }), noteSequenceStates({ now: T0, tell })];
+  release();
+  assert.deepEqual(await Promise.all(passes), [{ stopped: 1, ended: 0 }, { stopped: 0, ended: 0 }]);
+  assert.equal(told, 1);
+});
+
+test('a listener that throws does not end the pass: the stop of the next sequence is told too', async () => {
+  const stopped = [make(), make(FOUR, { now: T0 + MIN })];
+  for (const made of stopped) ran(made, 1, 'error');
+  const offThrows = onSequenceEvent(() => { throw new Error('the listener broke'); });
+  const { events, off } = listen();
+  try {
+    assert.deepEqual(await noteSequenceStates({ now: T0 }), { stopped: 2, ended: 0 });
+    assert.deepEqual(events.map((e) => e.id), stopped.map((made) => made.id));
+  } finally { offThrows(); off(); }
+});
+
 test('the stopped event carries the card id tell returned, or null with no chat', async () => {
   const withChat = make(FOUR.slice(0, 2), { askThreadId: 'ask_0000c001' });
   ran(withChat, 1, 'stopped');

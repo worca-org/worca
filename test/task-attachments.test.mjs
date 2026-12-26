@@ -1,6 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -179,6 +179,16 @@ test('T7 gone, forbidden, not sent, empty, size mismatch and a link at dest are 
   assert.deepEqual([r.copied, r.dir], [[], null]);
   assert.deepEqual(left(dir), []);
   assert.equal(readFileSync(outside, 'utf8'), 'not yours');
+});
+
+test('a connector that keeps its download open and writes to it after the answer changes nothing in the staged file', { skip: !POSIX && 'an open file cannot be removed on Windows' }, async () => {
+  let fd;
+  const f = fake({ download: (args) => { fd = openSync(args.dest, 'wx'); writeSync(fd, 'checked'); return { bytes: 7 }; } });
+  const r = await fetchTaskAttachments(SRC, [att('1', 'a.txt')], {}, { callSource: f.callSource, base: base() });
+  writeSync(fd, 'CHANGED', 0);
+  closeSync(fd);
+  assert.equal(readFileSync(r.copied[0].path, 'utf8'), 'checked');
+  r.cleanup();
 });
 
 test('T8 unsafe names become safe unique names inside the staging folder', async () => {

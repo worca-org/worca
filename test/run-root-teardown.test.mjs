@@ -180,7 +180,7 @@ test('detached: a completed run removes <worcaHome>/runs/<id>, copies run.json t
   });
 });
 
-test('detached + keep on-success: a finished run keeps its checkout, protected and recorded', async () => {
+test('detached + keep on-success: a finished run keeps its checkout, protected and recorded, also when the base check fails and the run is saved again', async () => {
   const repo = await freshRepo();
   const prevHome = process.env.HOME;
   const prevProfile = process.env.USERPROFILE;
@@ -191,6 +191,8 @@ test('detached + keep on-success: a finished run keeps its checkout, protected a
       const orch = createOrchestrator({
         projectDir: repo, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' },
       });
+      const checkBase = orch._checkBaseAfterRun.bind(orch);
+      orch._checkBaseAfterRun = async () => { await checkBase(); throw new Error('the base check broke'); };
       const res = await orch.run();
       assert.equal(res.status, 'done', JSON.stringify(res));
       const st = orch.getState();
@@ -251,6 +253,61 @@ test('detached: a failed teardown commit retains the worktree + run root and per
     const patchText = await readFile(join(st.pipelineDir, 'retained-work.patch'), 'utf8');
     assert.match(patchText, /diff --git/, 'a durable patch exists the moment work is retained');
   });
+});
+
+async function atTeardown(id, { checkout = false } = {}) {
+  const repo = await freshRepo();
+  const orch = createOrchestrator({ projectDir: repo, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' } });
+  const key = projectKey(repo); const feature = `worca-cc/${id}`;
+  const runRoot = join(worcaHome(), 'runs', id);
+  mkdirSync(runRoot, { recursive: true });
+  Object.assign(orch, { runRoot, runRootMode: 'detached', pipeline: { id, dir: await tmp('worca-cc-rrt-pipe-') } });
+  if (!checkout) return { orch, repo, key, runRoot, dir: orch.pipeline.dir };
+  const { worktreeDir } = await createWorktree({ projectDir: repo, pipelineId: id, sourceBranch: 'main', featureBranch: feature });
+  await writeFile(join(worktreeDir, 'work.txt'), 'x\n');
+  orch.state.branch = { source: 'main', feature, worktreeDir };
+  orch.branchInfos = new Map([[key, { worktreeDir, branch: feature }]]);
+  return { orch, repo, key, runRoot, feature, worktreeDir };
+}
+
+test('a teardown that throws at a checkout has already removed the merged MCP config with its secrets', async () => {
+  const { orch, repo, key, runRoot } = await atTeardown('mcpgone1');
+  await writeFile(join(runRoot, 'mcp.json'), '{}');
+  orch.branchInfos = new Map([[key, { worktreeDir: join(repo, 'wt') }]]);
+  orch._teardownMember = async () => { throw new Error('git broke'); };
+  await assert.rejects(orch._teardownRunRoot(), /git broke/);
+  assert.equal(existsSync(join(runRoot, 'mcp.json')), false);
+});
+
+test('a skill at the run root that an agent changed is kept beside the run when the run root goes', async () => {
+  const { orch, runRoot, dir } = await atTeardown('rootskil');
+  const source = await tmp('worca-cc-rrt-skill-');
+  await writeFiles(source, { 'SKILL.md': 'v1' });
+  await writeFiles(runRoot, { '.claude/skills/deploy/SKILL.md': 'v2' });
+  orch.injectedPaths = { runRoot: [{ path: '.claude/skills/deploy', kind: 'skill', source }] };
+  await orch._teardownRunRoot();
+  assert.equal(existsSync(runRoot), false);
+  assert.equal(await readFile(join(dir, 'stray', 'runRoot', '.claude/skills/deploy/SKILL.md'), 'utf8'), 'v2');
+});
+
+test('an agent that deleted the CLAUDE.md with Worca\'s section in it loses no work: the rest is committed at the end', async () => {
+  const { orch, repo, key, feature } = await atTeardown('nomemory', { checkout: true });
+  orch.injectedPaths = { [key]: [{ path: 'CLAUDE.md', kind: 'claudeMdSection' }] };
+  await orch._teardownRunRoot();
+  assert.ok(treeOf(repo, feature).includes('work.txt'));
+});
+
+test('a merge back that throws is recorded as failed: the work stays on its branch and the teardown goes on', async () => {
+  const { orch, repo, feature, worktreeDir, runRoot } = await atTeardown('mergebad', { checkout: true });
+  orch.state.status = 'done';
+  orch.state.branch.sameAsSource = true;
+  const realGit = orch._git.bind(orch);
+  orch._git = async (args, opts) => { if (args.at(-1) === `refs/heads/${feature}^{commit}`) throw new Error('git broke'); return realGit(args, opts); };
+  await orch._teardownRunRoot();
+  const { mergeBack } = orch.state.branch;
+  assert.deepEqual([mergeBack?.merged, mergeBack?.kind, mergeBack?.reason], [false, 'failed', 'git broke']);
+  assert.ok(treeOf(repo, feature).includes('work.txt'));
+  assert.deepEqual([existsSync(worktreeDir), existsSync(runRoot)], [false, false]);
 });
 
 test('a Cursor run\'s .cursor config at a workspace run root is a known entry, not a stray', async () => {
@@ -1165,6 +1222,14 @@ test('the end-of-run commit leaves the paths a test try keeps out as they are, a
   assert.equal(spawnSync('git', ['-C', repo, 'show', 'main:setup.txt'], { encoding: 'utf8' }).stdout, 'before\n');
 });
 
+test('an end-of-run commit with nothing in the checkout but Worca\'s mounts is no failure: there is nothing to commit', async () => {
+  const repo = await freshRepo();
+  await writeFiles(repo, { '.claude/skills/deploy/SKILL.md': 'mounted\n' });
+  const orch = createOrchestrator({ projectDir: repo, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' } });
+  assert.deepEqual(await orch._commitWork({ worktreeDir: repo, branch: 'main' }, undefined, { excludePathspecs: [':(exclude).claude/skills/deploy'] }),
+    { ok: true, committed: false, sha: null });
+});
+
 test('git locks: a stale index or branch ref lock left by a killed git is removed and the commit goes through; a fresh one is left alone', async () => {
   await checkRows([
     { name: 'a stale index.lock left by a killed git is removed and the commit goes through', run: async () => {
@@ -1289,6 +1354,16 @@ test('_recordCommitFailure: synthesizes a branch record when none exists, and th
       assert.equal(orch.state.branch.commitFailed.code, 'commit_failed');
       assert.equal(orch.state.branch.worktreeDir, join(repo, 'wt'));
       assert.equal(orch.state.branch.worktreeRemoved, false);
+    } },
+    { name: 'a workspace member with no record gets one under its own key', run: async () => {
+      const repo = await freshRepo();
+      const orch = createOrchestrator({ projectDir: repo, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' } });
+      orch.isWorkspace = true;
+      orch.state.branches = {};
+      await orch._recordCommitFailure({ ok: false, step: 'commit', message: 'hook failed' },
+        { key: 'proj-a', info: { worktreeDir: join(repo, 'wt'), branch: 'worca/x' }, branchRecord: null });
+      const kept = orch.state.branches['proj-a'];
+      assert.deepEqual([kept?.worktreeDir, kept?.commitFailed.code, kept?.worktreeRemoved], [join(repo, 'wt'), 'commit_failed', false]);
     } },
     { name: 'the retention stamp is durable in the DB before _recordCommitFailure returns', run: async () => {
       const repo = await freshRepo();

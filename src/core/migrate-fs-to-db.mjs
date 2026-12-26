@@ -47,7 +47,6 @@ export function maybeMigrateFromFs(db) {
   if (alreadyMigrated(db)) return;
 
   const plan = collectLegacy(home);
-  // Why: No rows can mean an unreadable file: marking the import done would never read it again.
   if (!plan.hasRows) return;
 
   db.exec('BEGIN');
@@ -59,7 +58,6 @@ export function maybeMigrateFromFs(db) {
     throw err;
   }
 
-  // Why: Archiving before COMMIT would lose the legacy data when the commit fails or the process dies between the two.
   archive(home, plan.consumed);
 }
 
@@ -72,8 +70,6 @@ function legacyPresent(home) {
   );
 }
 
-// Why: Without this check a legacy file still on disk is imported again at every
-// open: deleted projects return and run events double.
 function alreadyMigrated(db) {
   return db.prepare('SELECT 1 FROM store_meta WHERE key = ?').get(MIGRATION_MARKER_KEY) !== undefined;
 }

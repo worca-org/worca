@@ -323,6 +323,23 @@ test('API: Archive and Delete leave a run alone whose work was never committed, 
   } }]));
 });
 
+test('API: Archive of a run whose checkout holds no edits takes the checkout too, on its own and in bulk', async () => {
+  const repo = templateRepo('bulk-clean', { branch: 'main', user: true, files: { 'README.md': '# hi\n' } });
+  await addProject({ name: 'bulk-clean', path: repo });
+  const ask = (path, init) => fetch(`${base}${path}`, { ...init, signal: AbortSignal.timeout(10_000) });
+  await checkRows([
+    ['alone', (id) => ask(`/api/runs/${id}?projectKey=${projectKey(repo)}`, { method: 'DELETE' })],
+    ['bulk', (id) => ask('/api/runs/bulk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'archive', targets: [{ pipelineId: id }] }) })],
+  ].map(([name, archive]) => ({ name, run: async () => {
+    const feature = `worca-cc/clean-${name}`;
+    spawnSync('git', ['branch', feature], { cwd: repo });
+    const { id } = await seedPipeline(repo, { status: 'done', title: name, branch: { source: 'main', feature, runRootMode: 'detached', worktreeRemoved: true, branchKept: true } });
+    const { members: [m] } = await checkoutRun({ id });
+    assert.equal((await archive(id)).status, 200);
+    assert.deepEqual([existsSync(m.worktreeDir), !!stamps(id).archived_at], [false, true]);
+  } })));
+});
+
 test('API: an archive the server stopped in is finished by the next Archive, and by Delete', async () => {
   await checkRows([
     { name: 'archive', action: 'archive' },

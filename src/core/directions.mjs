@@ -56,7 +56,6 @@ export async function appendDelivery(pipelineDir, { id, deliveredTo }) {
   return appendLine(pipelineDir, { id: String(id), ts: new Date().toISOString(), deliveredTo: String(deliveredTo) });
 }
 
-// Why: Must not throw: settled() is awaited outside a try, so a failed write would fail the step.
 export function deliveryStamp(pipelineDir, { pending, executionId, onRecord = () => {} }) {
   let records = null;
   const write = async () => {
@@ -67,7 +66,6 @@ export function deliveryStamp(pipelineDir, { pending, executionId, onRecord = ()
         await appendDelivery(pipelineDir, { id, deliveredTo: executionId });
         onRecord(id);
       }
-    // Why: The finished step waits for these records: a throw here, on a full disk, would fail that step.
     } catch {}
   };
   return Object.assign(() => (records ??= write()), { settled: async () => { await records; } });

@@ -103,11 +103,11 @@ test('generateTitle is called with the RUN CWD, never the live projectDir (detac
     let runRootAtKickoff = null;
     let workDirAtKickoff = null;
     const orig = orch._kickoffTitleGeneration.bind(orch);
-    orch._kickoffTitleGeneration = () => {
-      cwdAtKickoff = orch.runCwd ?? orch.projectDir;
+    orch._kickoffTitleGeneration = async () => {
       runRootAtKickoff = orch.runRoot;
       workDirAtKickoff = orch.workDirs.get(key) || null;
-      return orig();
+      orig();
+      cwdAtKickoff = (await orch._titleGenOpts()).cwd;
     };
     const res = await orch.run();
     assert.equal(res.status, 'done', JSON.stringify(res));
@@ -155,6 +155,27 @@ test('_titleGenOpts mirrors the run\'s claude policy: bin + mock travel with the
   assert.equal(o.mock, true);
   assert.equal(o.signal, orch.abort.signal);
   assert.equal(o.cwd, orch.projectDir, 'before _setupRunRoot the cwd falls back to projectDir');
+});
+
+test('the title agent starts without the secrets that the run\'s guardrails take out of the environment', async () => {
+  const orch = createOrchestrator({ projectDir: await makeTmpDir(), claude: { mock: true } });
+  const scrub = async (guardrails) => {
+    orch.guardrails = guardrails;
+    const { envScrub, envAllowlist } = await orch._titleGenOpts();
+    return { envScrub, envAllowlist };
+  };
+  assert.deepEqual(await scrub({ envScrub: true, envAllowlist: ['NPM_TOKEN'] }), { envScrub: true, envAllowlist: ['NPM_TOKEN'] });
+  assert.deepEqual(await scrub({ envScrub: false, envAllowlist: ['NPM_TOKEN'] }), { envScrub: undefined, envAllowlist: undefined });
+});
+
+test('an error in the title options keeps the started title and does not end the process', async () => {
+  const orch = createOrchestrator({ projectDir: await makeTmpDir(), prompt: 'Add a settings page', claude: { mock: true } });
+  orch.pipeline = { id: 'p-title-options', promptText: 'Add a settings page' };
+  orch.state.title = 'Settings';
+  orch._titleGenOpts = async () => { throw new Error('the settings cannot be read'); };
+  orch._kickoffTitleGeneration();
+  await assert.doesNotReject(orch._titlePromise);
+  assert.equal(orch.state.title, 'Settings');
 });
 
 test('a run given an old shape.slice is titled like any run: the title call runs', async () => {

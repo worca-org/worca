@@ -51,6 +51,7 @@ function codexRun(dir, names, { engine = 'codex', pause = false, ...opts } = {})
 test('on codex, set skills mount in the checkout\'s .agents/skills before the first spawn, never as --plugin-dir; recorded, kept out of commits, gone at teardown', async () => {
   const { dir, set } = await fixture();
   const { orch, seen } = codexRun(dir, ['deploy-checklist', 'release-notes']);
+  orch._skillHostFacts = () => ({ installedPluginNames: [], sideloadDisabled: true });
   assert.equal((await orch.run()).status, 'done');
   assert.ok(seen.length >= 2);
   for (const r of seen) {
@@ -64,7 +65,7 @@ test('on codex, set skills mount in the checkout\'s .agents/skills before the fi
   assert.ok(orch._excludePathspecs(key).includes(':(exclude).agents/skills/deploy-checklist'), 'excluded from every commit');
   assert.deepEqual(m.skillMount.names, ['deploy-checklist', 'release-notes']);
   assert.equal(m.skillMount.rel, AGENTS);
-  assert.deepEqual(m.skillMount.layer, { blocked: null, text: null });
+  assert.deepEqual(m.skillMount.layer, { blocked: null, text: null }, 'a Claude Code that refuses --plugin-dir blocks nothing on another engine');
   assert.deepEqual(m.skillMount.plugins.map((p) => [p.pluginName, p.skills]), [[set.slug, ['deploy-checklist', 'release-notes']]]);
   assert.match(await auditOf(orch), /2 set skills in \.agents\/skills \(deploy-checklist, release-notes; 0 skipped\)\./);
   assert.equal(existsSync(join(seen[0].wt, AGENTS, 'deploy-checklist')), false, 'teardown removes the mount');
@@ -164,7 +165,7 @@ function shipsSkills(skills, { local, link = null }) {
 }
 
 test('a finished run keeps the project\'s own skills in its commit, wherever a link leads worca\'s mounts to', WIN_SYMLINK, async () => {
-  const finished = async (dir, engine, act, { pause = false } = {}) => {
+  const finished = async (dir, engine, act, { pause = false, then = 'resume' } = {}) => {
     let acted = false; let mounted = null; let hang = pause;
     const step = (orch) => async (ctx) => {
       const wt = orch().workDirs.get(projectKey(dir));
@@ -180,7 +181,8 @@ test('a finished run keeps the project\'s own skills in its commit, wherever a l
     if (pause) {
       assert.equal((await orch.run()).status, 'paused');
       orch = make({ resume: readPipelineForResume(orch.state.id) });
-      assert.equal((await orch.resume()).status, 'done');
+      if (then === 'stop') assert.equal((await orch.stopPaused('ada')).status, 'stopped');
+      else assert.equal((await orch.resume()).status, 'done');
     } else assert.equal((await orch.run()).status, 'done');
     assert.ok(mounted, 'worca mounted the skill the project does not commit');
     const { branch } = orch.getState();
@@ -212,6 +214,14 @@ test('a finished run keeps the project\'s own skills in its commit, wherever a l
     { name: 'the same, and the run is paused and resumed after it', run: async () => {
       const { files } = await finished(shipsSkills(OWN.map((p) => p.slice(0, -9)), { local: '.claude/skills/local' }), 'codex', relink, { pause: true });
       assert.deepEqual(files, ['.agents/skills', ...OWN, 'work.txt']);
+    } },
+    { name: 'the same with an edit, and the run is paused and stopped after it', run: async () => {
+      const { files, read } = await finished(shipsSkills(OWN.map((p) => p.slice(0, -9)), { local: '.claude/skills/local' }), 'codex', (wt) => {
+        relink(wt);
+        writeFileSync(join(wt, OWN[1]), skillText('tool', 'the agent\'s edit'));
+      }, { pause: true, then: 'stop' });
+      assert.deepEqual(files, ['.agents/skills', ...OWN, 'work.txt']);
+      assert.match(read(OWN[1]), /the agent's edit/);
     } },
     { name: 'the agent moves them to a shared folder and links both there', run: async () => {
       const { files } = await finished(shipsSkills(OWN.map((p) => p.slice(0, -9)), { local: '.claude/skills/local' }), 'codex', (wt) => {

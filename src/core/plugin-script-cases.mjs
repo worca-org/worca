@@ -39,7 +39,6 @@ export async function runPluginScriptCases(absDir, deps = {}) {
   const out = { scripts: [], passed: 0, failed: 0, unchecked: 0, stopped: false, problems: [] };
   const stopRequested = typeof deps.stopRequested === 'function' ? deps.stopRequested : () => false;
   if (!existsSync(dir)) return out;
-  // Why: With the host's agent keys here, a script named like an agent is skipped and its cases never run.
   const registry = loadScriptRegistry({
     scriptsDir: dir, userScriptsDir: null, includePlugins: false, agentKeys: [],
   });

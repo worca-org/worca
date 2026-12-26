@@ -55,7 +55,6 @@ export function engineGate(host, nodes = host._checkNodes()) {
   const dflt = host.claude.engine || 'claude';
   const plan = host._harnessPlan(nodes);
   if (dflt === 'claude') {
-    // Why: Refuse, never drop it: without its model every step runs on the CLI's default, often the dearest one.
     const why = foreignRunModel(host.claude.model, dflt, host.projectDir);
     if (why) throw engineRefusal(dflt, why, plan.steps[dflt]);
   }
@@ -173,7 +172,6 @@ export async function sessionGate(host) {
     lines.push('Sessions disabled by WORCA_SESSIONS_DISABLE=1: every session runs as separate sessions.');
   } else {
     const runEngine = host.claude.engine || 'claude';
-    // Why: A mock run set by env only counts too: else it starts the real Claude Code to probe it.
     const mock = mockEnabled(host.claude);
     let claudeProbe;
     const harnessFacts = async (engine) => {
@@ -465,7 +463,6 @@ export async function codexNeedsSignIn(host) {
   }
 }
 
-// Why: Unknown counts as yes: the default OpenCode picks itself may be a free model that gets the person's code.
 export async function opencodeOnDefaultModel(host) {
   try {
     return (await host._engineSpawnModels('opencode', null)).has(null);

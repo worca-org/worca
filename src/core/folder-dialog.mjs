@@ -6,7 +6,6 @@ const PROMPTS = Object.freeze({
   plugin: 'Select the plugin folder',
   repos: 'Select repositories or a folder of repositories',
 });
-// Why: A closed set: the title goes into a script command line, where a caller's text could run as code.
 const promptFor = (purpose) => PROMPTS[purpose] || PROMPTS.project;
 const DIALOG_TIMEOUT_MS = 5 * 60 * 1000;
 

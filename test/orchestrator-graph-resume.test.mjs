@@ -130,21 +130,19 @@ test('E5: a resumed run keeps a resume point on its row from the start — befor
 test('3.2: the row\'s resume point advances at every completion, not one completion behind', { timeout: 120000 }, async () => {
   const dir = gitDir('gresume-32');
   const snaps = [];
-  let orch;
-  const producer = async (ctx) => {
-    const row = readPipelineForResume(orch.getState().id)?.row;
-    const rp = row?.resume_point ? JSON.parse(row.resume_point) : null;
-    snaps.push({ node: ctx.nodeId, done: (rp?.snapshot?.execs || []).filter((e) => e.status === 'done').map((e) => e.nodeId) });
-    return { outputs: outsOf(ctx), verdict: null, summary: 'ok' };
-  };
-  orch = createOrchestrator({
+  const orch = createOrchestrator({
     projectDir: dir, workflowId: 'wf_default', prompt: 'demo', auto: true, claude: { mock: true },
-    runners: { producer, verifier: okVerifier, clarifier: okClarifier },
+    runners: { producer: okClarifier, verifier: okVerifier, clarifier: okClarifier },
+  });
+  const doneIn = (steps) => (steps || []).filter((e) => e.status === 'done' && e.executionId !== 'x:preflight:1').map((e) => e.executionId).sort();
+  orch.on('exec', (e) => {
+    if (e.status !== 'start' || !e.executionId.startsWith('x:n_')) return;
+    const { resumePoint } = readPipelineForResume(orch.getState().id);
+    snaps.push({ node: e.nodeId, saved: doneIn(resumePoint?.snapshot?.execs), ended: doneIn(orch.getState().steps.map((s) => ({ ...s, executionId: s.key }))) });
   });
   assert.equal((await orch.run()).status, 'done');
-  const later = snaps.slice(1);
-  assert.ok(later.length >= 1, JSON.stringify(snaps));
-  for (const s of later) assert.ok(s.done.length >= 1, `the point persisted before ${s.node} started: ${JSON.stringify(snaps)}`);
+  assert.ok(snaps.length > 2, JSON.stringify(snaps));
+  for (const s of snaps) assert.deepEqual(s.saved, s.ended, `what the point holds when ${s.node} starts`);
 });
 
 const LIMIT_GRAPH = (implConfig) => ({
@@ -318,4 +316,14 @@ test('a resumed run keeps its progress facts', { timeout: 120000 }, async () => 
   assert.ok(persisted, 'the resumed run persisted');
   assert.equal(JSON.parse(firstOutcome || 'null')?.progressFacts?.tasks?.n_impl, 8, 'the first persist keeps the facts');
   assert.equal(during?.tasks?.n_impl, 8, 'the resumed run reads the facts it had before the pause');
+});
+
+test('worca stops while a run is being resumed: the run pauses for that reason again, so the next start resumes it', { timeout: 120000 }, async () => {
+  const { dir, seen, saved } = await pausedWithLimits('gresume-drain');
+  const orch = createOrchestrator({ projectDir: dir, auto: false, claude: { mock: true }, resume: saved, runners: { producer: pausingOnce(() => null, seen) } });
+  const register = orch._registerEngineConfig.bind(orch);
+  orch._registerEngineConfig = async () => { await register(); orch.pauseForDrain(); };
+  const res = await orch.resume();
+  assert.deepEqual([res.status, res.reason], ['paused', 'drain']);
+  assert.equal(readPipelineForResume(orch.getState().id).resumePoint.pauseReason, 'drain');
 });

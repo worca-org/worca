@@ -277,7 +277,6 @@ export async function writeMemory(root, scope, name, text, { source, now, caps, 
   if (before === null && caps?.maxFilesPerScope && existing >= caps.maxFilesPerScope) {
     throw new MemoryError('EFULL', `memory: scope is full (${caps.maxFilesPerScope} files)`);
   }
-  // Why: Before the snapshot too: each refused write would else push the oldest undo copy out.
   await assertUnchanged(target, name, expectHash);
   if (typeof snapshot === 'function') await snapshot();
   else if (snapshot !== false) await snapshotScope(root, scope, { source, now: when });

@@ -367,6 +367,13 @@ test('writeMemory / removeMemory expectHash: a compare-and-swap checked after th
   assert.equal(await removeMemory(r, scope, 'cas', { source: 'team', now: NOW, snapshot: false, expectHash: hashText(now.text) }), true);
 });
 
+test('writeMemory: a write refused because the note changed takes no snapshot, so it pushes no older one out', async () => {
+  const r = await root();
+  await writeMemory(r, GLOBAL_SCOPE, 'cas', 'v1\n', { source: 'user', now: NOW, caps: CAPS });
+  await assert.rejects(writeMemory(r, GLOBAL_SCOPE, 'cas', 'v2\n', { source: 'user', now: NOW, caps: CAPS, expectHash: hashText('an older text') }), { code: 'ESTALE' });
+  assert.deepEqual(await listSnapshots(r, GLOBAL_SCOPE), []);
+});
+
 test('renderMemoryBlock: a team folder adds ONE sentence to the ONE intro line; dir lines and the parser are unchanged', () => {
   const sections = [{ label: 'Global', dir: '/m/global' }, { label: 'Project shop', dir: '/m/project' }];
   const plain = renderMemoryBlock(sections);

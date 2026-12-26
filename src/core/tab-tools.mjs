@@ -9,7 +9,6 @@ import { tabScope, TabMirrorError } from './tool-tabs-mirror.mjs';
 export const TAB_TOOL_KINDS = Object.freeze(['browser', 'terminal', 'files']);
 export const TAB_VIEWPORT = Object.freeze({ width: 1280, height: 800 });
 const TAB_ID_RE = /^tab_[A-Za-z0-9]{1,32}$/;
-// Why: Copy of SELECTOR_MAX in element-snippet.mjs: smaller here, Pick element refuses valid selectors.
 const SELECTOR_MAX = 300;
 export const PRIVATE_SUFFIX_RE = /\.(local|localhost|localdomain|internal|intranet|intra|corp|lan|home|home\.arpa)$/i;
 
@@ -163,7 +162,6 @@ export function createTabTools(d) {
       const shown = target || (mirrorTarget?.dir ? { path: '.', type: 'dir' } : null);
       const same = (url || mirrorTarget) ? reachable(threadId, 'open_tab').tabs.find((x) => x.kind === kind
         && (url ? sameUrl(x.url, url) : x.scope === 'chat' && sameTarget(x.target, mirrorTarget))) : null;
-      // Why: `used` is stale after the awaits above: another open_tab call of this turn may have counted.
       if (turn) {
         const n = opens.get(turn) || 0;
         if (n >= ASK_LIMITS.tabs.opensPerTurn) {

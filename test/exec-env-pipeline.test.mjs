@@ -435,6 +435,13 @@ test('a resumed run that fails before it reconnects kills its parked sandbox', P
   assert.equal(existsSync(join(worcaHome(), 'tmp', 'e2b', id)), false, 'the scratch dir goes too');
 });
 
+test('a resume point built before the run is back in its parked sandbox still names that sandbox', () => {
+  const orch = createOrchestrator({ projectDir: tmp('worca-e2b-parked-'), claude: { mock: true } });
+  orch.pipeline = { id: 'p_parked', dir: tmp('worca-e2b-parked-run-') };
+  orch._savedExecEnv = { kind: 'e2b', sandboxId: 'sb-parked' };
+  assert.deepEqual(orch._buildResumePoint(null).execEnv, { kind: 'e2b', sandboxId: 'sb-parked' });
+});
+
 test('a pause while queued for a slot resumes into a newly created sandbox', POSIX, () => withCap1(async () => {
   const fake = useFake();
   const hold = await acquireSandboxSlot({ cap: 1 });

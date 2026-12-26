@@ -45,7 +45,6 @@ function memberPathFor(paths, candidate, field = 'metricsProject') {
   return hit;
 }
 
-// Why: A matching id becomes a folder name in the store: one that lets / or .. through would escape it.
 export const WORKSPACE_KEY_RE = /^wks-[a-z0-9][a-z0-9-]*-[0-9a-f]{8}$/;
 
 const WORKSPACE_COLUMNS =
@@ -57,7 +56,6 @@ function isDir(p) {
   try { return statSync(p).isDirectory(); } catch { return false; }
 }
 
-// Why: A "no" can be cured without a change of .git (safe.directory), so it is kept only for a moment.
 const _isGitRepoCache = new Map();
 const known = (hit, marker) => !!hit && hit.marker === marker && !(hit.until <= Date.now())
   && (hit.ok ? gitMarkerTargetOk(marker) : Date.now() - hit.at < IS_GIT_NO_MS);
@@ -83,7 +81,6 @@ export function isGitRepo(p) {
       ok = true;
     } catch (err) {
       held = !!err?.signal;
-      // Why: Git that could not start said nothing: kept as a "no", it would hide a repository.
       if (!held && !gitAnswered(err)) { _isGitRepoCache.delete(dir); return false; }
     }
   }
@@ -128,7 +125,6 @@ export function memberKind(path, { rowOf = getProjectByPath } = {}) {
   return normalizeVcs(rowOf(path)?.vcs);
 }
 
-// Why: Never a blocking git call here: one that hangs would freeze the whole server.
 export async function scanMemberProblems(projectPaths, { modeOf = memberWorkMode } = {}) {
   const ctx = await probeContext([]);
   const out = [];
@@ -215,7 +211,6 @@ function memberPaths(id) {
   ).all(id).map((r) => r.path);
 }
 
-// Why: Stays synchronous: a scan launch that awaits between check and reservation starts two scans.
 export function workspaceSetHash(id) {
   getDb();
   if (!prepare('SELECT 1 FROM workspaces WHERE id = ?').get(id)) return null;
@@ -297,7 +292,6 @@ function normalizeMembers(projectPaths, git = LIVE_GIT) {
   for (const raw of Array.isArray(projectPaths) ? projectPaths : []) {
     const norm = normalizeProjectPath(raw);
     if (!norm) continue;
-    // Why: Before rootOf, which runs git in the folder: an agent can write in the work folder of a run.
     if (isNoProjectWorkDir(norm)) throw err(NO_PROJECT_ERRORS.register, 'BAD_REQUEST');
     const root = git.onDisk(git.rootOf(norm));
     if (seenRoots.has(root)) continue;
@@ -363,7 +357,6 @@ function checkName(raw, selfId) {
   return name;
 }
 
-// Why: When writing, call it inside tx(): else another process can take the name or the set in between.
 function assertNoDuplicate(name, members) {
   checkName(name, null);
   assertUniqueSet(members, null);
@@ -424,7 +417,6 @@ export async function createWorkspace(input = {}) {
   });
 }
 
-// Why: The id never follows a rename: the store folder, runs and schedules hang off it.
 export async function updateWorkspace(id, patch = {}) {
   const entry = entryOrThrow(id);
 
@@ -449,7 +441,6 @@ export async function updateWorkspace(id, patch = {}) {
 
   tx(() => {
     checkName(name, id);
-    // Why: Read again under the lock: a scan in another process may have saved since the read above.
     fresh = readEntry(id);
     if (!fresh) throw err(`workspace not found: ${id}`, 'NOT_FOUND');
     if (patch && typeof patch.description === 'string') {
@@ -479,7 +470,6 @@ export function planWorkspaceRename(id, name) {
 export function planMembersAdd(id, projectPaths, git = LIVE_GIT) {
   const entry = entryOrThrow(id);
   const tooMany = (n) => err(`a workspace holds at most ${WORKSPACE_MAX_PROJECTS} member projects (${n} after this change)`, 'BAD_REQUEST');
-  // Why: Before normalizeMembers: that runs git for each path, so a flood of paths would hang the server.
   const distinct = new Set((Array.isArray(projectPaths) ? projectPaths : []).map(normalizeProjectPath).filter(Boolean)).size;
   if (entry.projectPaths.length + distinct > WORKSPACE_MAX_PROJECTS) throw tooMany(entry.projectPaths.length + distinct);
   const current = new Set(entry.projectPaths.map((p) => git.onDisk(git.rootOf(p))));
@@ -515,7 +505,6 @@ const NO_GRAPH = Object.freeze({ mode: 'none', file: null, nodes: 0, bridges: 0 
 
 export const _testing = { beforeRemoveTx: null };
 
-// Why: The map can name any path: only Worca's own copy may be rewritten or deleted.
 function storedGraphFile(id, map) {
   const file = map && map.graph && typeof map.graph.file === 'string' ? map.graph.file : '';
   return file && file === join(workspaceStorePath(id), STORED_GRAPH_FILE) ? file : null;
@@ -659,7 +648,6 @@ export function removeImpactFor(id, projectPath, { pendingRescan = null, now = D
 export async function addWorkspaceMembers(id, projectPaths) {
   const now = new Date().toISOString();
   const git = memoGitProbe();
-  // Why: Asks git and the disk before the write lock: under it a slow answer stalls every other writer.
   planMembersAdd(id, projectPaths, git);
   const { entry, next } = tx(() => {
     const plan = planMembersAdd(id, projectPaths, git);
@@ -692,7 +680,6 @@ export async function removeWorkspaceMember(id, projectPath, { git = memoGitProb
       const key = keyOf.get(p.removed) ?? projectKey(p.removed);
       const map = p.entry.mapDoc && p.entry.mapDoc.map;
       const lockGraph = storedGraphFile(id, map);
-      // Why: A scan or another removal may commit after the prune: its map must not get this graph.
       const same = key === removedKey && mapStamp(map) === stamp0 && lockGraph === graphFile
         && p.next.length === p0.next.length && p.next.every((x, i) => x === p0.next[i]);
       const graphAfter = !graphFile && !lockGraph ? undefined : same ? pruned : null;
@@ -736,7 +723,6 @@ export async function readWorkspaceMap(id) {
 export async function saveWorkspaceScanResult(id, { description = '', map = null, synthesis = null, scanModels = null, replaceScanModels = null } = {}) {
   getDb();
   const memberKeys = memberPaths(id).map((p) => projectKey(p));
-  // Why: The model may quote a credential it read in a checkout: checkSynthesis redacts it before it is stored.
   const checked = synthesis === null ? null : checkSynthesis(synthesis, { memberKeys }).value;
   const mapDoc = isWorkspaceMap(map) ? { map, synthesis: checked } : null;
   const now = new Date().toISOString();
@@ -744,14 +730,12 @@ export async function saveWorkspaceScanResult(id, { description = '', map = null
   const entry = tx(() => {
     const cur = readEntry(id);
     if (!cur) throw err(`workspace not found: ${id}`, 'NOT_FOUND');
-    // Why: From the row under the lock: an override saved while the scan ran must not be lost.
     const overrides = mapDoc ? rekeyOverrides(cur.overrides, mapDoc.map) : cur.overrides;
     const text = mapDoc ? renderFor(cur, mapDoc, overrides) : (typeof description === 'string' ? description : '');
     prepare('UPDATE workspaces SET description = ?, map_json = ?, description_origin = ?, updated_at = ? WHERE id = ?')
       .run(text, mapDoc ? JSON.stringify(mapDoc) : null, 'generated', now, id);
     if (overrides !== cur.overrides) prepare('UPDATE workspaces SET map_overrides_json = ? WHERE id = ?').run(JSON.stringify(overrides), id);
     let savedScanModels = cur.scanModels;
-    // Why: A pick saved while the scan ran must stay, so compare with the one the scan passed over.
     if (pick && (!cur.scanModels || (replaceScanModels && JSON.stringify(cur.scanModels) === JSON.stringify(scanModelsPick(replaceScanModels))))) {
       prepare('UPDATE workspaces SET scan_models_json = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(pick), now, id);
       savedScanModels = pick;
@@ -775,7 +759,6 @@ export async function setWorkspaceScanPick(id, pick) {
   return annotate(entry);
 }
 
-// Why: Another pick may be saved while the scan starts: it must not inherit this consent.
 export async function recordScanConsent(id, { engine, pick } = {}) {
   getDb();
   const bare = (x) => JSON.stringify(scanModelsPick(x && { ...x, allowUnguardedEngine: undefined }));
@@ -812,11 +795,9 @@ export const AUTO_EDGE_ID_RE = /^x_[0-9a-f]{12}$/;
 export const MANUAL_EDGE_ID_RE = /^m_[0-9a-f]{12}$/;
 export const MANUAL_DISPLAY_MAX = 200;
 
-// Why: Pass a function to change a part: a document built before the lock undoes another quick change.
 export async function updateWorkspaceOverrides(id, next) {
   getDb();
   const paths = memberPaths(id);
-  // Why: Not inside tx(): projectKey may start git, and a slow git would hold the lock other processes need.
   let memberKeys = paths.map((p) => projectKey(p));
   const now = new Date().toISOString();
   const { entry, rerendered } = tx(() => {
@@ -875,7 +856,6 @@ export async function addWorkspaceManualEdge(id, input = {}) {
   if (typeof input.display !== 'string') throw err('display is required', 'BAD_REQUEST');
   if (input.detail != null && typeof input.detail !== 'string') throw err('detail must be a string', 'BAD_REQUEST');
   const kind = input.kind;
-  // Why: One line only: a line break would add sections to the description that every agent reads.
   const display = oneLine(input.display);
   const detail = oneLine(input.detail);
   if (!display) throw err('display is required', 'BAD_REQUEST');
@@ -950,7 +930,6 @@ export async function deleteWorkspace(id) {
 
   const warnings = [];
   try {
-    // Why: Before the rm: a saved patch can be all that is left of discarded work.
     for (const r of memberRows) { const at = await keepSavedPatches(r, await runDirForRow(r)); if (at) warnings.push(`the saved patches of run ${r.id} are kept in ${at}`); }
     await rm(workspaceStorePath(id), { recursive: true, force: true });
   } catch (e) {

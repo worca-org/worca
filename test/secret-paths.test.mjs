@@ -34,6 +34,7 @@ test('defaults: .env*, *.pem, *.key, .npmrc, .netrc and id_* at any depth; ordin
 test('matching ignores case: .ENV, Server.PEM and ID_RSA name the same files on macOS and Windows', () => {
   for (const hit of ['config/.ENV', 'certs/Server.PEM', 'ID_RSA', '.NpmRc']) assert.ok(isSecretPath(hit), hit);
   assert.ok(isSecretPath('Infra/Prod.TFVARS', ['infra/*.tfvars']), 'a project pattern too');
+  assert.ok(isSecretPath('prod.tfvars', ['*.TFVARS']) && isSecretPath('config/keys.json', ['Config/Keys.json']), 'a pattern written in capitals too');
   assert.ok(!isSecretPath('src/Env.ts'));
 });
 
@@ -154,6 +155,15 @@ test('a secret committed once and deleted later is named: the bundle carries the
   assert.match(lines[0].text, /^sandbox upload: 1 file that looks like a secret was deleted from the branch but is still in its older commits, which reach the sandbox with the git history: \.env\. Deleting a file in a new commit keeps it in the older ones: rewrite the history/);
   git(repo, 'checkout', '-qb', 'other', 'HEAD~2');
   assert.deepEqual((await overlayFiles({ worktreeDir: repo })).historySecrets, []);
+});
+
+test('a file that a commit renamed to .env is named too when it is deleted later', POSIX, async () => {
+  const repo = secretRepo();
+  writeFileSync(join(repo, 'settings.txt'), 'TOKEN=host-only\nREGION=eu\n');
+  git(repo, 'add', 'settings.txt'); git(repo, 'commit', '-qm', 'settings');
+  git(repo, 'mv', '-f', 'settings.txt', '.env'); git(repo, 'commit', '-qm', 'rename');
+  git(repo, 'rm', '-q', '.env'); git(repo, 'commit', '-qm', 'remove');
+  assert.deepEqual((await overlayFiles({ worktreeDir: repo })).historySecrets, ['.env']);
 });
 
 test('overlay: a secret only staged is not in the bundle (HEAD), so it is masked, never called committed; a staged new file goes', POSIX, async () => {

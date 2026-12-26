@@ -640,7 +640,6 @@ export async function applyExport(opts) {
     }
   }
 
-  // Why: With the blanket choice read first, a file the user chose to keep is overwritten.
   const decisionFor = (t) => t.action === 'conflict'
     ? (resolutions[t.path] || (blanket === 'overwrite' ? 'overwrite' : 'keep'))
     : t.action;
@@ -904,8 +903,6 @@ export async function exportWorkflowPlugin({ workflowId, targetDir, pluginName, 
   for (const t of targets) {
     if (t.action === 'noop') continue;
     await mkdir(dirname(t.path), { recursive: true });
-    // Why: The skill folder can hold a person's own files without a
-    // SKILL.md: a copy without force:false overwrites them.
     if (t.copyFrom) await cp(dirname(t.copyFrom), dirname(t.path), { recursive: true, force: false, errorOnExist: false });
     else await writeFileAtomic(t.path, t.text);
     plan.written.push(t.path);

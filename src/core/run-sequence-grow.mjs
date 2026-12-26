@@ -30,7 +30,6 @@ function depsOf(deps) {
   };
 }
 
-// Why: Without this check a late failure would overwrite a sequence that was grown or canceled meanwhile.
 function settleGrow(id, raw, grow, now) {
   return getDb().prepare('UPDATE run_sequences SET grow = ?, updated_at = ? WHERE id = ? AND canceled_at IS NULL AND grow = ?')
     .run(JSON.stringify(grow), iso(now), id, raw).changes > 0;

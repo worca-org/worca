@@ -179,6 +179,20 @@ test('settleResolutions: markers committed in a terminal are caught, the mark st
   assert.equal(g(w.a, 'rev-parse', 'origin/feat'), pushed, 'nothing was pushed');
 });
 
+test('settleResolutions: markers in a file that the stored list was too short to name are caught too, nothing is pushed', async () => {
+  const w = world();
+  for (const f of ['f.txt', 'g.txt']) { commitOnFeat(w, f, 'feature\n'); teammatePush(w, f, 'upstream\n'); }
+  g(w.a, 'push', '-q', 'origin', 'feat');
+  const pushed = g(w.a, 'rev-parse', 'feat');
+  const { id, key } = await seedRun(w, { published: { remote: 'origin', sha: pushed, at: 'x' },
+    baseResolve: { via: 'terminal', at: 'x', files: ['f.txt'], fileCount: 2 } });
+  mergeBaseOnFeat(w, { resolve: (f) => (f === 'f.txt' ? 'resolved\n' : '<<<<<<< HEAD\nfeature\n=======\nupstream\n>>>>>>> origin/dev\n') });
+  const { members } = await checkRunBase(id);
+  const s = await settleResolutions(id, members);
+  assert.deepEqual([s[key].baseCheck.kind, s[key].baseCheck.files, s[key].push], ['markers', ['g.txt'], null]);
+  assert.equal(g(w.a, 'rev-parse', 'origin/feat'), pushed, 'nothing was pushed');
+});
+
 test('settleResolutions keeps the mark and does not push when marker verification fails', async () => {
   const w = conflictWorld();
   g(w.a, 'push', '-q', 'origin', 'feat');

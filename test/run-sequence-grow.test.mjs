@@ -332,6 +332,20 @@ test('a second grower that read pending before the first wrote done adds nothing
   assert.equal(w.ticks, 0);
 });
 
+test('a growth that fails late leaves a sequence as it is that another process grew or canceled meanwhile', async () => {
+  const grown = JSON.stringify({ ...GROW, state: 'done', plans: 2 });
+  for (const [name, meanwhile, left] of [
+    ['grown', (id) => getDb().prepare('UPDATE run_sequences SET grow = ? WHERE id = ?').run(grown, id), JSON.parse(grown)],
+    ['canceled', (id) => assert.equal(cancelRest(id, { now: T0 }).ok, true), GROW],
+  ]) {
+    const made = makeGrowing();
+    planned(made);
+    const w = fakeDeps(() => { meanwhile(made.id); return { ok: false, error: 'plans.json is gone' }; });
+    assert.deepEqual(await growSequences({ now: T0, deps: w.deps }), { grown: 0, held: 0, failed: 0 }, name);
+    assert.deepEqual([w.reads, growOf(made.id)], [1, left], name);
+  }
+});
+
 test('folders an earlier try left are emptied first', async () => {
   const made = makeGrowing();
   planned(made);

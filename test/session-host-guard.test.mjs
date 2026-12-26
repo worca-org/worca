@@ -52,6 +52,15 @@ test('v2 — the hook command: node, this file and the field as quoted arguments
   assert.equal(run({ tool_name: 'Write' }).stdout, '', 'no field anywhere: allow');
 });
 
+test('the hook command names a Windows path with forward slashes, so no shell has to undo doubled backslashes', () => {
+  const real = process.execPath;
+  process.execPath = 'C:\\Program Files\\nodejs\\node.exe';
+  try {
+    const { command } = sessionHostGuardSettings({ field: 'agent_id' }).hooks.PreToolUse[0].hooks[0];
+    assert.ok(command.startsWith('"C:/Program Files/nodejs/node.exe" "'), command);
+  } finally { process.execPath = real; }
+});
+
 test('v3 — S3 records the context field comma-joined: any listed name present marks a sub-agent\'s call', () => {
   const field = 'agent_id, agent_type';
   assert.equal(guardDecision({ tool_name: 'Write', agent_id: 'a1' }, { field }), 'allow');

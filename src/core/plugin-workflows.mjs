@@ -112,7 +112,6 @@ export function pluginWorkflowPins(name) {
   return pins;
 }
 
-// Why: An interrupted run can resume as well as a paused one, so its template must stay too.
 export async function removePluginWorkflows(name) {
   const origin = `plugin:${name}`;
   getDb();
@@ -142,7 +141,6 @@ function shippedKeys(name, subdir) {
       try {
         const k = JSON.parse(readFileSync(join(dir, f), 'utf8'))?.key;
         if (typeof k === 'string' && k.trim()) keys.add(k.trim());
-      // Why: One damaged sidecar must not end the loop: the keys after it would lose their guard.
       } catch {}
     }
   } catch { return keys; }

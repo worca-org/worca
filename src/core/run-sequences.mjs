@@ -147,7 +147,6 @@ export function onSequenceEvent(fn) {
 
 export function emitSequenceEvent(event) {
   for (const fn of [...sequenceListeners]) {
-    // Why: A throw here would end the scheduler's pass before the other sequences are read.
     try { fn(event); } catch {}
   }
 }

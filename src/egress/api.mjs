@@ -44,7 +44,6 @@ export function createSidecarApi({ secret, dataDir, env, managed, settings, logi
 
   function status() {
     const np = settings.current();
-    // Why: The box asks for this status: the login itself would hand it the NT hash.
     const login = logins.current();
     const c = live();
     const st = proxyState({ env, networkProxy: np, login, live: c ? c.status() : null, enabled: np.enabled !== false, localUrl: null, unusable: refused() });
@@ -89,7 +88,6 @@ export function createSidecarApi({ secret, dataDir, env, managed, settings, logi
         startTripped: !!(up.login && up.login.rejected),
         onTrip: ({ upstream, loginId }) => { if (usedSaved) logins.markRejected(loginId, upstream); },
       });
-      // Why: Until then the running proxy sends the refused login once more: a step to a locked account.
       if (usedSaved) rebuild();
       return [200, { ok: r.ok, upstream: r.upstream.upstream, results: r.results, usedSavedLogin: usedSaved }];
     } finally { testRunning = false; }

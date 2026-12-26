@@ -1,7 +1,8 @@
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -278,6 +279,59 @@ test('USER_SETTINGS has one row per key, and each row reads back what it wrote',
   });
 });
 
+const TWO_MODELS = { models: [{ id: 'first' }, { id: 'second' }] };
+const OTHER_SAVES = {
+  addGlobalModel: [{ id: 'third' }], updateGlobalModel: ['first', { label: 'One' }], removeGlobalModel: ['first'],
+  updateProvider: ['openai', { maxConcurrent: 2 }], updateOpenRouter: [{ maxConcurrent: 2 }], updateSpeech: [{ tts: { speed: 2 } }],
+  updateImages: [{ price: 1 }], updateSound: [{ apiKey: null }], setNetworkProxy: [{ noProxy: 'acme.example' }],
+  setOnboardingPrefs: [{ hidden: true }], setChatHomePinsFor: ['ada', []], setSecretVaultEnabled: [false], writeSettingsKeys: [{ added: 1 }],
+};
+const everySave = () => [
+  ...settings.USER_SETTINGS.map((r) => [r.key, () => r.write(ROWS[r.key].good)]),
+  ...Object.entries(OTHER_SAVES).map(([name, args]) => [name, () => settings[name](...args)]),
+];
+
+test('a save during which one read of the settings file fails loses no other setting', async (t) => {
+  let left = 0;
+  for (const name of ['openSync', 'readFileSync']) {
+    const real = fs[name];
+    t.mock.method(fs, name, (path, ...args) => {
+      if (path === FILE && left > 0 && --left === 0) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+      return real(path, ...args);
+    });
+  }
+  syncBuiltinESMExports();
+  try {
+    await eachRow(everySave(), async (key, save) => {
+      for (let nth = 1, failed = true; failed; nth += 1) {
+        store({ ...FRESH, ...TWO_MODELS, kept: 1 });
+        left = nth;
+        await save().catch((err) => assert.equal(err.code, 'JSON_UNREADABLE'));
+        failed = left === 0;
+        left = 0;
+        assert.equal(stored().kept, 1, `read ${nth} failed`);
+      }
+    });
+  } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+});
+
+test('saves that run at the same time keep the change of each other', async () => {
+  await eachRow(everySave(), async (key, save) => {
+    store({ ...FRESH, ...TWO_MODELS });
+    await save();
+    const alone = stored();
+    store({ ...FRESH, ...TWO_MODELS });
+    const beside = {};
+    const saved = save();
+    for (const n of ['a', 'b', 'c', 'd', 'e', 'f']) {
+      beside[n] = 1;
+      await settings.writeSettingsKeys({ [n]: 1 });
+    }
+    await saved;
+    assert.deepEqual(stored(), { ...alone, ...beside });
+  });
+});
+
 test('the route has one row per setting, in the order they are saved', () => {
   assert.deepEqual(server._testing.ctx.SETTINGS_PATCH_ROWS.map((r) => r.key), settings.USER_SETTINGS.map((r) => r.key));
 });
@@ -316,14 +370,14 @@ test('a setting with a warning says what is used instead of a stored value it ca
   } finally { console.warn = warn; }
 });
 
-test('a test that opens no home of its own reads no model pair and no engine map', async () => {
-  const shapes = settings.USER_SETTINGS.filter((r) => r.kind === 'modelPair' || r.kind === 'engineMap');
-  assert.equal(shapes.length, 7);
+test('a test that opens no home of its own reads no model pair, no engine map and no flag', async () => {
+  const shapes = settings.USER_SETTINGS.filter((r) => r.kind === 'modelPair' || r.kind === 'engineMap' || r.key === 'flags');
+  assert.equal(shapes.length, 8);
   delete process.env.WORCA_TEST_ALLOW_HOME_FALLBACK;
   try {
     assert.equal(settings.homeGuarded(), true);
     await eachRow(shapes.map((r) => [r.key, r]), (key, row) => {
-      store({ [key]: ROWS[key].good });
+      store({ [key]: key === 'flags' ? FRESH.flags : ROWS[key].good });
       assert.deepEqual(row.read(), row.default);
     });
   } finally { process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1'; }

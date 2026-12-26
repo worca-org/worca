@@ -1,6 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { HUNG_STORE, fakeAccounts, fileFakeOsStore, hungBudget, readFakeCalls, writeFakeState } from './helpers/os-store-fake.mjs';
 import { diffTrees, snapshotTree } from './helpers/flag-off.mjs';
@@ -538,4 +538,18 @@ test('D20: a plugin or settings write landing inside the swap keeps the writer\'
   await sw.write;
   assert.deepEqual(sw.adopted, []);
   assert.equal(readSettings().providers.openai.apiKey, 'sk-written-meanwhile');
+});
+
+test('a plugin key saved while the move to the vault writes its own file is kept', (t) => {
+  const c = fresh();
+  const file = secretFiles(c.home, c.worca).plugin;
+  const lits = pluginSecretLiterals(PLUGIN);
+  const real = fs.writeFileSync;
+  t.mock.method(fs, 'writeFileSync', (path, ...rest) => {
+    real(path, ...rest);
+    if (String(path).startsWith(`${file}.`)) real(file, readFileSync(file, 'utf8').replace(lits[0].value, 'saved-meanwhile'));
+  });
+  const r = swapPluginSecretLiterals(PLUGIN, lits.map((l) => ({ ...l, ref: newVaultRef() })));
+  assert.deepEqual(r.adopted, [], 'nothing moved: the next start tries again');
+  assert.deepEqual(pluginSecretLiterals(PLUGIN).map((l) => l.value), ['saved-meanwhile', lits[1].value]);
 });

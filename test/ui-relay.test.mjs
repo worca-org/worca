@@ -76,6 +76,33 @@ test('Worca trusts the relay\'s address as a local caller, in local mode only', 
   } finally { relays.stop(); }
 });
 
+const lookedAgain = async (t) => { t.mock.timers.tick(1000); await new Promise(setImmediate); };
+
+test('a relay that is not up yet is trusted nowhere and stops nothing; a later look finds it', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  let up = false;
+  const lookup = async () => { if (!up) throw new Error('ENOTFOUND ui'); return [{ address: '172.30.0.5' }]; };
+  const relays = watchRelayPeers({ WORCA_UI_RELAY: 'ui' }, { lookup, intervalMs: 1000 });
+  t.after(relays.stop);
+  await assert.doesNotReject(relays.refresh());
+  assert.equal(relays.has('172.30.0.5'), false);
+  up = true;
+  await lookedAgain(t);
+  assert.equal(relays.has('172.30.0.5'), true);
+});
+
+test('a relay that restarts at a new address is trusted there by itself, and no longer at the old one', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  let address = '172.30.0.5';
+  const relays = watchRelayPeers({ WORCA_UI_RELAY: 'ui' }, { lookup: async () => [{ address }], intervalMs: 1000 });
+  t.after(relays.stop);
+  await new Promise(setImmediate);
+  assert.deepEqual([relays.has('172.30.0.5'), relays.has('172.30.0.9')], [true, false]);
+  address = '172.30.0.9';
+  await lookedAgain(t);
+  assert.deepEqual([relays.has('172.30.0.5'), relays.has('172.30.0.9')], [false, true]);
+});
+
 test('the image labels the hardened box; the relay reuses the server peer rule; the server wires the relay in', () => {
   const df = readFileSync(join(ROOT, 'docker', 'Dockerfile'), 'utf8');
   assert.match(df, /dev\.worca\.hardened-box="1"/);

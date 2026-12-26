@@ -66,6 +66,8 @@ async function treeTexts(dir) {
   return out.sort((a, b) => (a[0] < b[0] ? -1 : 1));
 }
 
+const branchTree = (dir, orch) => spawnSync('git', ['-C', dir, 'ls-tree', '-r', '--name-only', orch.getState().branch.feature]).stdout.toString().split(/\r?\n/).filter(Boolean);
+
 function recordingProducer(seen) {
   let wrote = false;
   return async (ctx) => {
@@ -99,7 +101,7 @@ async function runOnce({ seed = true, workflowId = 'wf_quick-fix' } = {}) {
   return { dir, orch, seen, hadStyle };
 }
 
-async function pausedRun({ seed = true, onPause, onStep } = {}) {
+async function pausedRun({ seed = true, onPause, onStep, more = {} } = {}) {
   const dir = gitDir('mem');
   if (seed) await writeMemory(memoryRoot(), GLOBAL_SCOPE, 'testing', 'How the suite runs.\n', { source: 'user', now: NOW, caps: CAPS });
   let orchRef = null; let hangOnce = true;
@@ -119,7 +121,7 @@ async function pausedRun({ seed = true, onPause, onStep } = {}) {
     },
   });
   const orch = createOrchestrator({
-    projectDir: dir, workflowId: 'wf_quick-fix', prompt: 'demo task', claude: { mock: true }, auto: true, runners: mkRunners(),
+    projectDir: dir, workflowId: 'wf_quick-fix', prompt: 'demo task', claude: { mock: true }, auto: true, runners: mkRunners(), ...more,
   });
   orchRef = orch;
   assert.equal((await orch.run()).status, 'paused');
@@ -340,6 +342,57 @@ test('resume: a file written by an interrupted execution is synced BEFORE the re
   assert.equal(await readFile(join(orch.getState().memoryRules, '.gitignore'), 'utf8'), '*\n', 'the remount re-writes the sentinel in the rules copy');
   assert.equal(existsSync(join(orch.getState().memoryRules, 'project', 'interrupted.md')), false, 'nor does the rules copy carry it');
   assert.ok(orch.memoryBlock.startsWith('## Worca memory\n'));
+});
+
+test('a resume that cannot store the notes of the paused step loses none of them and commits none', { timeout: 120000 }, async () => {
+  const { dir, orch, mkRunners, setRef } = await pausedRun({
+    onPause: (ctx) => writeFile(join(ctx.memoryMount, 'project', 'unsaved.md'), 'Written before the pause.\n'),
+    onStep: (ctx) => { if (ctx.node.key === 'implementer') assert.equal(spawnSync('git', ['-C', ctx.projectDir, 'add', '-f', MEMORY_RULES_REL]).status, 0); },
+  });
+  const orch2 = createOrchestrator({ projectDir: dir, claude: { mock: true }, auto: true, runners: mkRunners(), resume: readPipelineForResume(orch.state.id) });
+  setRef(orch2);
+  const sync = orch2._syncMemoryWith.bind(orch2);
+  orch2._syncMemoryWith = async (o) => { if (o.nodeId === 'resume') throw new Error('the store is locked'); return sync(o); };
+  assert.equal((await orch2.resume()).status, 'done');
+  await assertStoredByRun(orch2, projectScope(orch.members[0].projectKey), 'unsaved');
+  const tree = branchTree(dir, orch2);
+  assert.deepEqual(tree.filter((q) => q.startsWith('.claude/')), []);
+  assert.ok(tree.includes('src/feature.mjs'), 'the work of the run was committed');
+});
+
+test('a resume after a mount that failed half-way deletes nothing in the store', { timeout: 120000 }, async () => {
+  const { orch } = await pausedRun();
+  orch._mountFrozenMemory = async ({ mount }) => { await rm(join(mount, 'global', 'testing.md')); throw new Error('the disk is full'); };
+  await orch._mountMemory({ resume: true });
+  assert.equal(orch.memory, null, 'the first resume went on without memory');
+  delete orch._mountFrozenMemory;
+  await orch._mountMemory({ resume: true });
+  assert.ok(orch.memory, 'the second one mounts it again');
+  assert.ok(await readMemory(memoryRoot(), GLOBAL_SCOPE, 'testing'), 'the note the half-made copy lacked is still in the store');
+});
+
+test('memory is never mounted into the project\'s own folder: its .claude/rules/worca stays as it is', { timeout: 120000 }, async () => {
+  const { dir, orch } = await pausedRun();
+  const own = memoryRulesPath(dir);
+  await mkdir(own, { recursive: true });
+  await writeFile(join(own, 'theirs.md'), 'The user\'s own rules.\n');
+  orch.runCwd = orch.projectDir;
+  orch.workDirs.set(orch.members[0].projectKey, orch.projectDir);
+  await orch._mountMemory();
+  assert.deepEqual(await treeTexts(own), [['theirs.md', 'The user\'s own rules.\n']]);
+  assert.equal(orch.memory, null);
+});
+
+test('a test try mounts no memory, not even when it is resumed: its notes must not reach the store', { timeout: 120000 }, async () => {
+  const mounts = [];
+  const note = (ctx) => { mounts.push(ctx.memoryMount ?? null); };
+  const { dir, orch, mkRunners, setRef } = await pausedRun({ onPause: note, onStep: note, more: { workflowTest: true } });
+  const first = mounts.length;
+  const orch2 = createOrchestrator({ projectDir: dir, claude: { mock: true }, auto: true, runners: mkRunners(), resume: readPipelineForResume(orch.state.id) });
+  setRef(orch2);
+  assert.equal((await orch2.resume()).status, 'done');
+  assert.ok(first && mounts.length > first, 'agents ran before and after the resume');
+  assert.deepEqual(mounts.filter(Boolean), []);
 });
 
 test('a run that changed no memory writes no results.json memory key, and every state frame carries memory: null (C7)', { timeout: 120000 }, async () => {
@@ -709,16 +762,17 @@ test('wf_memory_defrag + memoryScope global: one-scope mount, the mock merges, s
   await writeMemory(memoryRoot(), GLOBAL_SCOPE, 'b', 'Rule B.\n', { source: 'user', now: NOW, caps: CAPS });
   await writeMemory(memoryRoot(), projectScope(pk), 'keep', 'Keep me.\n', { source: 'user', now: NOW, caps: CAPS });
   await bumpScopeState(memoryRoot(), GLOBAL_SCOPE, { writesSinceDefrag: 7 });
-  let mounted = null; let mountedRules = null;
+  let mounted = null; let mountedRules = null; let toAdd = null;
   const orch = createOrchestrator({
     projectDir: dir, workflowId: 'wf_memory_defrag', memoryScope: 'global', prompt: 'Defragment global memory.', claude: { mock: true }, auto: true,
-    runners: { producer: async (ctx) => { if (ctx.node.key === 'memoryDefragmenter') { mounted = (await readdir(ctx.memoryMount)).sort(); mountedRules = (await readdir(ctx.memoryRules)).sort(); } return runAgentExecution(ctx); } },
+    runners: { producer: async (ctx) => { if (ctx.node.key === 'memoryDefragmenter') { mounted = (await readdir(ctx.memoryMount)).sort(); mountedRules = (await readdir(ctx.memoryRules)).sort(); toAdd = execFileSync('git', ['-C', ctx.projectDir, 'add', '-A', '--dry-run']).toString(); } return runAgentExecution(ctx); } },
   });
   assert.equal(orch.memoryScope, 'global');
   const res = await orch.run();
   assert.equal(res.status, 'done', JSON.stringify(res));
   const st = orch.getState();
   assert.deepEqual(mounted, ['global'], 'ONE scope dir is mounted in the writable copy — never project/, and no git sentinel (it is outside git)');
+  assert.equal(toAdd, '', 'an agent\'s own `git add -A` takes no note');
   assert.deepEqual(mountedRules, ['.gitignore', 'global'], 'the rules copy mirrors the one scope, plus the sentinel');
   assert.deepEqual((await listMemory(memoryRoot(), GLOBAL_SCOPE)).map((e) => e.name), ['a'], 'b was merged into a and removed');
   const a = await readMemory(memoryRoot(), GLOBAL_SCOPE, 'a');
@@ -835,7 +889,7 @@ test('a defragment run whose write was REJECTED finishes done but does NOT stamp
   assert.equal(/defragmented by this run/.test(detail.auditMarkdown), false, 'and it never claims success');
 });
 
-test('an agent that `git add -f`s the mount never gets it onto the kept branch: the exclusion set is UNSTAGED before the add', { timeout: 120000 }, async () => {
+async function branchAfterForcedAdd(onOrch = () => {}) {
   const dir = gitDir('mem');
   await writeMemory(memoryRoot(), GLOBAL_SCOPE, 'testing', 'How the suite runs.\n', { source: 'user', now: NOW, caps: CAPS });
   let forced = false;
@@ -843,7 +897,7 @@ test('an agent that `git add -f`s the mount never gets it onto the kept branch: 
     projectDir: dir, workflowId: 'wf_default', prompt: 'demo task', claude: { mock: true }, auto: true,
     runners: {
       producer: async (ctx) => {
-        if (!forced && ctx.node.key === 'implementer' && ctx.memoryMount) {
+        if (!forced && ctx.node.key === 'implementer') {
           forced = true;
           assert.equal(spawnSync('git', ['-C', ctx.projectDir, 'add', '-f', MEMORY_RULES_REL]).status, 0);
         }
@@ -851,11 +905,26 @@ test('an agent that `git add -f`s the mount never gets it onto the kept branch: 
       },
     },
   });
+  onOrch(orch);
   const res = await orch.run();
   assert.equal(res.status, 'done', JSON.stringify(res));
   assert.equal(forced, true, 'the mount existed and was force-staged');
-  const tree = spawnSync('git', ['-C', dir, 'ls-tree', '-r', '--name-only', orch.getState().branch.feature]).stdout.toString().split(/\r?\n/).filter(Boolean);
+  return { orch, tree: branchTree(dir, orch) };
+}
+
+test('an agent that `git add -f`s the mount never gets it onto the kept branch: the exclusion set is UNSTAGED before the add', { timeout: 120000 }, async () => {
+  const { tree } = await branchAfterForcedAdd();
   assert.ok(!tree.some((q) => q.startsWith('.claude/rules/worca/')), `the kept branch carries no mount file: ${tree.join(',')}`);
+  assert.ok(tree.includes('src/feature.mjs'), 'and the agent work was still committed');
+});
+
+test('a memory mount that fails half-way leaves no note in the commit, not even one an agent staged', { timeout: 120000 }, async () => {
+  const { orch, tree } = await branchAfterForcedAdd((o) => {
+    const mount = o._mountFrozenMemory.bind(o);
+    o._mountFrozenMemory = async (opts) => { await mount(opts); throw new Error('the disk is full'); };
+  });
+  assert.equal(orch.memory, null, 'the run went on without memory');
+  assert.deepEqual(tree.filter((q) => q.startsWith('.claude/')), []);
   assert.ok(tree.includes('src/feature.mjs'), 'and the agent work was still committed');
 });
 

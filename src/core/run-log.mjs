@@ -9,7 +9,6 @@ export function createRunLogWriter({ flushMs = 1000, maxBuffer = 256, fileName =
   let buf = [];
   let file = null;
   let timer = null;
-  // Why: Two appends at once could land out of order or mixed into each other in the run log.
   let chain = Promise.resolve();
   let closed = false;
   let warned = false;

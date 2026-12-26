@@ -32,6 +32,13 @@ test('a paused saved run refuses the removal with PROJECT_BUSY naming the run; n
   assert.ok(getProjectByName('rm-paused'), 'still registered');
 });
 
+test('a paused run filed under the key the project is stored with holds it, also when its folder has another key today', () => {
+  seedPipelineRow({ id: 'prmkey01', projectKey: 'stored-0000000b', status: 'paused', startedAt: now() });
+  const project = { name: 'moved', key: 'stored-0000000b', path: tmpDir('worca-cc-prm-key-') };
+  assert.equal(projectHolder(project)?.id, 'prmkey01');
+  assert.equal(projectHolder({ ...project, key: 'other-0000000c' }), null);
+});
+
 test('a clean removal cancels the project\'s schedules and scheduled runs; an unknown name removes nothing', async () => {
   const p = await add('rm-sched');
   const request = { projectDir: p.path, prompt: 'x', workflowId: 'wf_default' };

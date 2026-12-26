@@ -12,10 +12,12 @@ import {
 } from '../src/core/plugin-models.mjs';
 import {
   listModels, resolveModelEnv, modelHasBaseUrlRouting, referencedPluginModels,
-  setNodeModel, setStep, modelCostConfig, resolveModelCost,
+  setNodeModel, setStep, modelCostConfig, resolveModelCost, removeGlobalModelAndRefs, resolveRunConfig, writeTeamPolicyPrefs,
+  PREDEFINED_MODELS,
 } from '../src/core/config.mjs';
 import { addGlobalModel, removeGlobalModel } from '../src/core/settings.mjs';
 import { pluginReferences } from '../src/core/plugin-store.mjs';
+import { projectKey } from '../src/core/store.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -207,6 +209,13 @@ test('referencedPluginModels: refs block; global-shadow and other-plugin carve-o
   writePluginsLock({ ...readPluginsLock(), 'zz-other': zz });
 });
 
+test('removing a global model that is only a plugin\'s is refused, and the projects keep their picks of it', async () => {
+  await setNodeModel(proj, 'wf_x', 's1_0', { model: 'ds-fast', effort: 'high' });
+  await assert.rejects(removeGlobalModelAndRefs('ds-fast'), /unknown model id "ds-fast"/);
+  assert.deepEqual((await resolveRunConfig(proj, 'wf_x')).nodes.s1_0, { model: 'ds-fast', effort: 'high' });
+  await setNodeModel(proj, 'wf_x', 's1_0', { model: '', effort: '' });
+});
+
 test('a manifest `cost` reaches the plugin layer and GOVERNS that model\'s spend', () => {
   installFixture('priced-plug', {
     models: [
@@ -240,4 +249,18 @@ test('a user GLOBAL entry shadows the plugin price â€” even when it pins none (Â
   await removeGlobalModel('pp-rated');
   await removeGlobalModel('pp-free');
   assert.deepEqual(modelCostConfig('pp-rated'), { perMtok: { input: 1, output: 3 } }, 'the plugin price returns');
+});
+
+test('the model list says that a model has env and shows no value of it, wherever the model comes from', async () => {
+  const env = { ANTHROPIC_BASE_URL: 'https://env-value.example', ANTHROPIC_AUTH_TOKEN: 'env-value' };
+  const [own, theirs] = PREDEFINED_MODELS.slice(-2).map((m) => m.id);
+  const mine = ['env-mine', own];
+  const plugged = ['env-plugged', theirs];
+  for (const id of mine) await addGlobalModel({ id, label: id, env });
+  installFixture('env-plug', { models: plugged.map((id) => ({ id, label: id, env })) });
+  writeTeamPolicyPrefs(projectKey(proj), { present: true, docKnown: true, slug: 'acme/env', headSha: 'abc1234', delegateTo: null,
+    doc: { schema: 1, fields: {}, workspaceRuns: {}, catalogs: { models: [{ id: 'env-policy', label: 'Policy', env: { ...env, ANTHROPIC_AUTH_TOKEN: '${ENV_VALUE}' } }] } } });
+  const rows = (await listModels(proj)).filter((m) => [...mine, ...plugged, 'env-policy'].includes(m.id));
+  assert.deepEqual([rows.length, rows.every((m) => m.hasEnv)], [5, true]);
+  assert.doesNotMatch(JSON.stringify(rows), /env-value|ENV_VALUE/);
 });

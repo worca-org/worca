@@ -127,7 +127,6 @@ function retryAfterMs(value) {
 }
 
 function drop(r) {
-  // Why: cancel() rejects on a body that already broke, and an unhandled rejection ends the whole server.
   try { r.body?.cancel().catch(() => {}); } catch {}
 }
 

@@ -29,8 +29,6 @@ export async function readMountLinks(root, { home, projectDir }) {
   return out;
 }
 
-// Why: If a checkout layout is missing here, an agent can swap a parent
-// folder for a link, and Worca deletes what it leads to.
 function levelsBelowTrusted(dir) {
   const [d, c, b, a] = resolve(dir).split(sep).slice(-4).reverse();
   if ((a === 'runs' && c === 'repos') || (a === 'ask' && c === 'wt') || (b === '.worca-cc' && c === 'worktrees')) return 3;
@@ -54,8 +52,7 @@ export async function mountFolder(root, rel, { links = null, create = false } = 
   const refuse = () => { throw notReal(join(typeof root === 'string' ? root : root.path, dirname(String(rel)))); };
   if (isAbsolute(String(rel)) || parts.some((p) => !p || p === '.' || p === '..')) refuse();
   parts.pop();
-  // Why: The finally below closes every held folder: a caller's open folder goes in as a second handle.
-  const first = typeof root === 'string' ? await openCheckout(root) : await root.again();
+  const first = typeof root === 'string' ? await openCheckout(root) : await root.openSecondHandle();
   if (!first) return null;
   const held = [first];
   const cur = () => held[held.length - 1];
@@ -73,14 +70,11 @@ export async function mountFolder(root, rel, { links = null, create = false } = 
         const out = await openFolder(own.real, []);
         if (!out) refuse();
         held.push(out);
-        // Why: The folder can be swapped for a link after the stat, so the opened one must have the id too.
         if (out.id !== own.id) refuse();
         left = true;
         continue;
       }
-      // Why: Past the project's own link, a planted relative link could lead a removal to other files behind it.
       if (left) refuse();
-      // Why: An agent can swap a folder for a link after a realpath, so the target is walked folder by folder.
       const todo = [parts[i]];
       for (let hops = 0; todo.length;) {
         const name = todo.shift();

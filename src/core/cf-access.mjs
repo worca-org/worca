@@ -25,7 +25,6 @@ export function createAccessVerifier({ teamDomain, aud, fetchImpl = fetch, now =
     const next = new Map();
     for (const k of Array.isArray(body?.keys) ? body.keys : []) {
       if (typeof k?.kid !== 'string' || k.kty !== 'RSA') continue;
-      // Why: One key that Node cannot read must not keep everyone from signing in.
       try { next.set(k.kid, createPublicKey({ key: k, format: 'jwk' })); } catch {}
     }
     if (!next.size) throw new Error('Access certs: no usable RSA keys');

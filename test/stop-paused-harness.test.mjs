@@ -1,12 +1,12 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync, rmSync, readFileSync, readdirSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { execSync, execFileSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { ENGINES } from './helpers/engines.mjs';
 import { getDb } from '../src/core/db.mjs';
-import { findPipelineRowById, readPipelineForResume, claimForResume } from '../src/core/artifacts.mjs';
+import { findPipelineRowById, readPipelineForResume, claimForResume, PIPELINE_COLUMNS } from '../src/core/artifacts.mjs';
 import { uncommittedCheckoutsOf } from '../src/core/checkout.mjs';
 import { createOrchestratorFor } from '../src/core/engine-select.mjs';
 import { enqueuePipelineCommand, controlCheckIntervalMs } from '../src/core/pipeline-commands.mjs';
@@ -76,7 +76,9 @@ const audit = (id) => getDb().prepare('SELECT text FROM pipeline_events WHERE pi
 test('stopPaused settles a paused run for real: row, totals, steps, branch, worktree, events', async () => {
   const { dir, id, wt, feature, orig } = await pausedRun();
   getDb().prepare('UPDATE pipeline_steps SET cost_usd = 1.25 WHERE rowid = (SELECT MIN(rowid) FROM pipeline_steps WHERE pipeline_id = ?)').run(id);
-  getDb().prepare('UPDATE pipelines SET total_cost_usd = 1.25 WHERE id = ?').run(id);
+  getDb().prepare(`UPDATE pipelines SET total_cost_usd = 1.25, tools = '{"tool":"graphify"}', review_stats = '{"rounds":2}' WHERE id = ?`).run(id);
+  const paused = findPipelineRowById(id);
+  assert.deepEqual([...PIPELINE_COLUMNS.live, ...PIPELINE_COLUMNS.keptWhenNull].filter((c) => paused[c] == null), ['workspace_meta'], 'every other column has a value that a stop could lose');
   const steps = stepCount(id);
   assert.ok(steps > 0, 'the paused run has a step ledger');
   assert.ok(existsSync(wt), 'a pause keeps the worktree');
@@ -89,6 +91,8 @@ test('stopPaused settles a paused run for real: row, totals, steps, branch, work
   assert.equal(row.status, 'stopped');
   assert.equal(row.resume_point, null, 'a stopped run is not resumable');
   assert.equal(row.total_cost_usd, 1.25, 'the saved spend survives the write-back');
+  const settled = findPipelineRowById(id);
+  assert.deepEqual(Object.keys(paused).filter((c) => settled[c] !== paused[c]).sort(), ['branch', 'human_hours', 'resume_point', 'status', 'updated_at'], 'every other column keeps its value');
   assert.equal(stepCount(id), steps, 'the step ledger survives the write-back');
   assert.equal(getDb().prepare('SELECT SUM(cost_usd) s FROM pipeline_steps WHERE pipeline_id = ?').get(id).s, 1.25, 'the step spend survives (I2)');
   const stepStatuses = getDb().prepare('SELECT status FROM pipeline_steps WHERE pipeline_id = ?').all(id).map((s) => s.status);
@@ -344,6 +348,17 @@ test('folder: a strict resume whose copy was deleted ends with copy missing and 
   const res = await r.resume();
   assert.equal(res.status, 'error'); assert.match(res.error, /^copy missing: .*; cannot resume$/);
   assert.deepEqual([existsSync(join(dir, 'src')), existsSync(join(dir, 'wip.txt'))], [false, false]);
+});
+
+test('folder: a strict resume whose copy an agent swapped for a link ends with copy missing, and nothing is written behind the link', async () => {
+  const { dir, id, copy } = await pausedFolderRun();
+  const outside = tmpDir('worca-cc-stop-paused-outside-'); folderDirs.push(outside);
+  rmSync(copy, { recursive: true, force: true });
+  symlinkSync(outside, copy, 'junction');
+  const r = await createOrchestratorFor({ projectDir: dir, auto: true, claude: { mock: true }, resume: readPipelineForResume(id) });
+  const res = await r.resume();
+  assert.equal(res.status, 'error'); assert.match(res.error, /^copy missing: .*; cannot resume$/);
+  assert.deepEqual(readdirSync(outside), []);
 });
 
 test('folder: a node never starts on the real folder when runCwd is unset (the _execCtx guard)', async () => {

@@ -503,6 +503,35 @@ test('engine: propose a fix posts the plan, waits, and a collaborator\'s /worca 
   assert.match(h.gh.posted.at(-1).body, /draft pull request.*pull\/77/);
 });
 
+test('engine: a plan is posted once although the id of its comment cannot be stored', async () => {
+  const h = harness();
+  rule({ action: 'propose', workflowId: null });
+  h.deps.host.comment = async (a) => { h.gh.posted.push(a); return { ok: true, id: h.gh.posted.length }; };
+  await h.engine.handleEvent(issueEvent(REPO, issue(5)));
+  h.finish(1);
+  getDb().exec("CREATE TEMP TRIGGER no_id BEFORE INSERT ON automation_posted_comments BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+  try {
+    await h.engine.tick();
+    await h.engine.tick();
+  } finally { getDb().exec('DROP TRIGGER no_id'); }
+  assert.equal(h.gh.posted.length, 1);
+  assert.equal(listEvents()[0].status, 'awaiting-approval');
+});
+
+test('engine: an outsider\'s pictures stay out of the fix when the trigger label is gone at the approval', async () => {
+  const h = harness();
+  const trusted = [];
+  h.deps.issuePictures = async (a) => { trusted.push(a.issueTrusted); return { files: [], skipped: [] }; };
+  rule({ action: 'propose', workflowId: null });
+  const outsider = (labels) => issue(5, { author_association: 'NONE', user: { login: 'mallory' }, labels });
+  await h.engine.handleEvent(issueEvent(REPO, outsider([{ name: 'worca' }])));
+  h.finish(1);
+  await h.engine.tick();
+  h.gh.issues.set(5, outsider([]));
+  assert.equal((await h.engine.approve(listEvents()[0].id)).ok, true);
+  assert.deepEqual(trusted, [true, false]);
+});
+
 test('engine: approve in Worca refuses an item that is not waiting', async () => {
   const h = harness();
   rule();
@@ -1149,6 +1178,15 @@ test('engine: an issue skipped as missed starts once the trigger label is added;
   h.clock.t += 3 * 60_000 + 1000;
   await h.engine.tick({ force: true });
   assert.equal(h.calls.start.length, 1);
+});
+
+test('engine: an issue skipped as missed starts no run when it is only seen again', async () => {
+  const h = harness();
+  rule();
+  h.clock.t = T0 + MISSED_GRACE_MS + 120_000;
+  for (let look = 0; look < 2; look++) await h.engine.handleEvent(issueEvent(REPO, issue(2)));
+  assert.equal(h.calls.start.length, 0);
+  assert.deepEqual(listEvents().map((e) => [e.status, e.reason]), [['skipped', 'missed']]);
 });
 
 const markerOf = () => { const r = getDb().prepare("SELECT data FROM store_meta WHERE key = 'automations-graduated'").get(); return r ? JSON.parse(r.data) : null; };

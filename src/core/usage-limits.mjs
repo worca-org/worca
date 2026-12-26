@@ -75,7 +75,6 @@ export function breakStaleLock(lock, seen) {
   try { fs.renameSync(lock, aside); } catch { return false; }
   let stale = false;
   try { stale = sameFile(fs.statSync(aside), seen); } catch {}
-  // Why: link, not rename: a rename would replace a lock that another process has just taken.
   if (!stale) { try { fs.linkSync(aside, lock); } catch {} }
   try { fs.unlinkSync(aside); } catch {}
   return stale;
@@ -134,7 +133,6 @@ export function recordUsageReading(engine, { observedAt, windows } = {}, { now =
       writeJsonAtomic(cache.file, { version: 1, harnesses: disk });
       cache.sig = null;
     });
-  // Why: A full or read-only disk must not throw into the run that brought the reading.
   } catch {}
   const view = usageLimits({ now });
   for (const fn of listeners) { try { fn(view); } catch {} }
@@ -205,7 +203,6 @@ export function createUsagePoller({ engine, label, run, record = recordUsageRead
         lastWhy = r.why;
         if (!silent.has(r.why)) log(`[usage] ${label}: no reading (${r.why})`);
       }
-    // Why: Nobody awaits a tick: an error that leaves it is an unhandled rejection and ends the server.
     } catch {}
     finally { inFlight = false; }
   }

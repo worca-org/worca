@@ -13,6 +13,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import {
   buildRunReport, countIssues, workflowShape, cyclesByNode, renderIssueBody,
 } from '../src/core/run-report.mjs';
+import { REPORT_REASON_IDS } from '../src/shared/report-reasons.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 const home = useTempHome(after);
@@ -306,6 +307,18 @@ test('a FAILED run carries its failure evidence — and never the raw pause deta
   assert.doesNotMatch(blob, /ENOENT/, 'pauseDetail is a raw error message — it never ships (D10)');
   assert.doesNotMatch(blob, /\/Users\//, 'nor the absolute path such a message embeds');
   assert.doesNotMatch(blob, /worktree was left in place/, 'nor a warning string');
+});
+
+test('no report carries the key of a step: it can hold a task id made from the user\'s words', async () => {
+  const sliced = await seedPipeline(join(home, 'sliced'), {
+    status: 'error',
+    steps: [{ key: 'x:n_impl:1:acme-invoice-export', nodeId: 'n_impl', phase: 'implementer', cycle: 1, status: 'error', costUsd: 0.4, activeMs: 4000 }],
+  });
+  for (const reason of REPORT_REASON_IDS) {
+    const p = await buildRunReport(sliced.id, { reason });
+    assert.equal(p.steps.length, 1, reason);
+    assert.doesNotMatch(JSON.stringify(p), /acme-invoice-export/, reason);
+  }
 });
 
 test('a legacy row with NULL guardrails_id reports "not recorded", it does not throw', async () => {

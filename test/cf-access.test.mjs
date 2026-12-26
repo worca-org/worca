@@ -59,6 +59,11 @@ test('rejects alg none / HS256, a tampered payload, a foreign key and garbage', 
   }
 });
 
+test('a key among the certs that cannot be read keeps nobody from signing in with another one', async () => {
+  const { verify } = setup({ keys: [{ jwk: { kid: 'kid-broken', kty: 'RSA', alg: 'RS256' } }, keyA] });
+  assert.deepEqual(await verify(signAccessJwt(keyA)), { email: 'me@example.com', sub: 'user-1' });
+});
+
 test('an unknown kid refetches the keys (rotation), at most once per 30 s', async () => {
   const clock = { t: Date.now() };
   const { verify, fetchImpl, ref } = setup({ clock });

@@ -139,7 +139,6 @@ export function workflowLines(rel, text) {
     try {
       const w = JSON.parse(src);
       if (w && typeof w.id === 'string' && (w.nodes || w.steps)) out.push(flat(`${w.id} — ${w.name || w.id} (${rel})`));
-    // Why: One broken JSON file named like a workflow would cost the project its whole house brief.
     } catch {}
     return out;
   }

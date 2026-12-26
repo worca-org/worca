@@ -79,7 +79,6 @@ async function readHandle(fh, notThere) {
     const st = await fh.stat();
     if (!st.isFile() || st.nlink !== 1) throw notThere();
     if (st.size > MAX_BYTES) throw refuse('tooBig');
-    // Why: A file can grow after its stat: without the bound a huge one is read into memory whole.
     const buf = await readAtMost(fh, MAX_BYTES + 1, st.size);
     if (buf.length > MAX_BYTES) throw refuse('tooBig');
     const text = buf.toString('utf8');

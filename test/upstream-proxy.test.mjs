@@ -47,6 +47,10 @@ test('credentials keep one secret per mode and are redacted everywhere they coul
   const basic = resolveUpstream({ env, settings: { auth: 'basic' } });
   assert.equal(basic.credentials.ntHash, null);
   assert.equal(basic.credentials.basicToken, Buffer.from('ACME\\jdoe:Hunter2pw').toString('base64'));
+  for (const { credentials } of [auto, basic]) {
+    assert.equal(credentials.digestUser, null, 'only Digest keeps the password itself');
+    assert.throws(() => credentials.digestHa1('ACME', 'MD5'), /no Digest login/);
+  }
   const secrets = ['Hunter2pw', auto.credentials.ntHash.toString('hex'), basic.credentials.basicToken];
   for (const up of [auto, basic]) {
     for (const s of [JSON.stringify(up), inspect(up, { depth: 5 }), String(up.credentials)]) {
@@ -230,6 +234,74 @@ test('stale generation: a 407 to an older login neither trips the gate nor calls
   const { socket } = await second;
   socket.destroy();
   assert.equal(connector.status().state, 'verified');
+});
+
+test('stale generation: an older login cut off after its Type 3 neither trips the gate nor calls onTrip', async (t) => {
+  const fake = await startFakeUpstream({ domain: 'ACME', user: 'jdoe', holdType3: true });
+  t.after(() => fake.close());
+  const trips = [];
+  const connector = createUpstreamConnector(resolveUpstream({ env: {}, settings: { upstream: fake.url() }, login: savedLogin('a', 'old') }), { onTrip: (x) => trips.push(x) });
+  t.after(() => connector.close());
+  const first = connector.tunnel({ host: 'github.com', port: 443 }).then(() => null, (e) => e);
+  await until(() => fake.stats.type3 === 1);
+  connector.useLogin(new ProxyCredentials(savedLogin('b', 'S3cret!'), 'auto'), { id: 'b' });
+  await fake.close();
+  assert.equal((await first).status, 502);
+  assert.deepEqual([connector.status().state, trips], ['unverified', []]);
+});
+
+for (const [scheme, asked] of [['ntlm', 1], ['digest', 2]]) {
+  test(`a login swapped while the proxy still asks for the old one (${scheme}): the old one is never sent`, async (t) => {
+    const fake = await startFakeUpstream({ scheme, domain: 'ACME', user: 'jdoe', password: 'new', hold407: true });
+    t.after(() => fake.close());
+    const up = resolveUpstream({ env: { HTTPS_PROXY: fake.url('ACME%5Cjdoe:old@') }, settings: {}, anyScheme: true });
+    const connector = createUpstreamConnector(up);
+    t.after(() => connector.close());
+    const first = connector.tunnel({ host: 'github.com', port: 443 }).then(() => null, (e) => e);
+    for (let i = 1; i < asked; i += 1) { await until(() => fake.stats.heads.length === i); fake.release(); }
+    await until(() => fake.stats.heads.length === asked);
+    connector.useLogin(new ProxyCredentials(savedLogin('b', 'new'), 'auto'), { id: 'b' });
+    fake.release();
+    const err = await first;
+    assert.deepEqual([fake.stats.type3, fake.stats.digest, connector.status().state], [0, 0, 'unverified']);
+    assert.match(err.message, /login changed while this request was on its way/);
+  });
+}
+
+test('with a saved login in use, the password of the proxy URL never goes out as Basic; without one it does', async (t) => {
+  const origin = await echoOrigin();
+  const fake = await startFakeUpstream({ scheme: 'basic', domain: 'ACME', user: 'jdoe', password: 'S3cret!', originPort: origin.port });
+  t.after(async () => { await fake.close(); origin.server.close(); });
+  const up = resolveUpstream({ env: { HTTPS_PROXY: fake.url('ACME%5Cjdoe:S3cret!@') }, settings: {}, login: savedLogin('a', 'S3cret!'), anyScheme: true });
+  const connector = createUpstreamConnector(up);
+  t.after(() => connector.close());
+  const target = { host: 'github.com', port: 443 };
+  await assert.rejects(connector.tunnel(target), /offers only Basic/);
+  connector.useLogin(new ProxyCredentials(savedLogin('b', 'S3cret!'), 'auto'), { id: 'b' });
+  await assert.rejects(connector.tunnel(target), /offers only Basic/, 'another saved login');
+  assert.equal(fake.stats.basic, 0);
+  connector.useLogin(null);
+  (await connector.tunnel(target)).socket.destroy();
+  assert.equal(fake.stats.basic, 1);
+});
+
+test('tunnel: what arrives, or fails, before the next reader listens is neither lost nor an uncaught error', async (t) => {
+  let far = null;
+  const origin = net.createServer((c) => { far = c; });
+  await new Promise((r) => origin.listen(0, '127.0.0.1', r));
+  const fake = await startFakeUpstream({ scheme: 'none', originPort: origin.address().port });
+  t.after(async () => { await fake.close(); origin.close(); });
+  const connector = createUpstreamConnector(resolveUpstream({ env: { HTTPS_PROXY: fake.url() }, settings: {} }));
+  t.after(() => connector.close());
+  const { socket } = await connector.tunnel({ host: 'github.com', port: 443 });
+  assert.doesNotThrow(() => socket.emit('error', new Error('reset')));
+  await until(() => far);
+  const before = socket.bytesRead;
+  far.end('hello');
+  await until(() => socket.bytesRead === before + 5);
+  let got = '';
+  for await (const chunk of socket) got += chunk;
+  assert.equal(got, 'hello');
 });
 
 test('useLogin(null) falls back to the URL login', async (t) => {

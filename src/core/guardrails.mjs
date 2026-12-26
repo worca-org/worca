@@ -18,8 +18,6 @@ const deepFreeze = (o) => {
   return Object.freeze(o);
 };
 
-// Why: A protected path with a slash must start at the root, the home or with two stars: else it holds
-// only in the run's folder. A Bash rule needs its `:*` twin to catch arguments.
 const NORMAL_PROTECTED = [
   ...DEFAULT_SECRET_PATHS,
   '*.p12', '*.pfx',
@@ -81,7 +79,6 @@ export const GUARDRAIL_PRESETS = deepFreeze({
       ...SECRET_FILES_PROTECTED,
       '*.tfstate*',
       '*.keystore', '*.jks',
-      // Why: A path with a slash but no any-depth, root or home prefix guards only the run's own folder.
       '**/secrets/**',
       '**/.git/config',
       '~/.git-credentials',

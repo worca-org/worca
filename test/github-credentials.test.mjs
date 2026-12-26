@@ -3,9 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  GITHUB_CREDENTIAL_KEYS, stripGithubCredentials, readGithubCredentials, credentialEnv,
-} from '../src/core/github-credentials.mjs';
+import { stripGithubCredentials, readGithubCredentials, credentialEnv } from '../src/core/github-credentials.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -13,7 +11,8 @@ const POSIX = { skip: process.platform === 'win32' ? 'the helper is a POSIX shel
 
 test('stripGithubCredentials removes every credential variable and nothing else', () => {
   const env = { PATH: '/bin', HOME: '/h', ANTHROPIC_API_KEY: 'a' };
-  for (const k of GITHUB_CREDENTIAL_KEYS) env[k] = 'secret';
+  for (const k of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN', 'WORCA_GH_READ_TOKEN', 'WORCA_GH_WRITE_TOKEN', 'WORCA_GIT_TOKEN',
+    'WORCA_GH_APP_ID', 'WORCA_GH_APP_KEY_FILE', 'WORCA_GH_APP_KEY_B64', 'WORCA_GH_APP_INSTALLATION_ID']) env[k] = 'secret';
   assert.deepEqual(stripGithubCredentials(env), { PATH: '/bin', HOME: '/h', ANTHROPIC_API_KEY: 'a' });
   assert.equal(env.GH_TOKEN, 'secret', 'the input is not mutated');
 });

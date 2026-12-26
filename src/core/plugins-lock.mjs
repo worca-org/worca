@@ -26,7 +26,6 @@ export function readPluginsLock() {
   return readJsonFileSync(pluginsLockFile(), {}, { accept: 'record' });
 }
 
-// Why: Read as empty, a damaged lock would let a purge delete an installed plugin's data.
 export function pluginsLockToChange() {
   return readJsonToChange(pluginsLockFile());
 }

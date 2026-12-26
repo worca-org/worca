@@ -23,10 +23,8 @@ export { SYNC_EXECUTION_ID } from '../shared/graph/constants.mjs';
 const LOCAL_TIMEOUT_MS = 30_000;
 const FF_TIMEOUT_MS = 120_000;
 const LOCAL_REF_RACE = /cannot lock ref|incorrect old value provided|unable to update local ref|Unable to create '[^']*\.lock'/;
-// Why: GIT_SSH_COMMAND in here would beat the person's own core.sshCommand, and their fetches would fail.
 const QUIET_ENV = Object.freeze({ LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '', GIT_PAGER: 'cat', GIT_OPTIONAL_LOCKS: '0' });
 
-// Why: Worca's own clones are blobless: merge, merge-tree and cat-file can start ssh to fetch blobs.
 const NETWORK_CMDS = new Set(['fetch', 'merge', 'merge-tree', 'cat-file']);
 export function hookFreeArgs() {
   let dir = devNull;
@@ -38,7 +36,6 @@ async function defaultRun(args, { cwd, timeoutMs = LOCAL_TIMEOUT_MS, env = null,
   return { timedOut: false, ...await runGit(cwd, args, { timeout: timeoutMs, fullEnv, startSignal, kill: 'term', group: NETWORK_CMDS.has(args[0]) }) };
 }
 let _runner = defaultRun; const _run = (args, o) => (gitAvailable() ? _runner(args, o) : Promise.resolve({ ...gitMissingResult(), timedOut: false }));
-// Why: A Stop may only keep a write from starting: a merge ended half-way leaves the files half updated.
 const runWrite = (args, signal, o) => _run(args, { ...o, startSignal: signal }).then((r) => { if (!r.ok) signal?.throwIfAborted(); return r; });
 const inflight = new Map();
 const failed = new Map();
@@ -342,7 +339,6 @@ export const fastForward = answering(async (dir, { base, remote = 'origin', sign
     const info = await remoteInfo(dir, remote);
     const cred = info.ok && (info.githubRepo || info.azure || info.bitbucket || info.bitbucketServer) ? await readCred(info) : null;
     if (await headRef(dir) !== `refs/heads/${base}`) return { ok: false, kind: 'in-use', paths: [], status: s };
-    // Why: Merge the measured commit: a fetch in another process can move the remote ref in between.
     r = await runWrite(['merge', '--ff-only', '--no-stat', '-q', s.remoteSha], signal, { cwd: dir, timeoutMs: FF_TIMEOUT_MS, env: cred ? cred.env : null });
   } else {
     const [again, headNow] = await Promise.all([checkoutsOf(dir, base), headRef(dir)]);
@@ -384,9 +380,7 @@ export const fastForwardTo = answering(async (dir, { base, to, message = null } 
   let r;
   if (s.checkedOutHere) {
     if (s.dirty) return { ok: false, kind: 'dirty', error: `${base} is checked out in ${dir} with ${s.dirtyCount} uncommitted change(s)` };
-    // Why: HEAD can change while git answers: the merge would then move the branch the person switched to.
     if (await headRef(dir) !== `refs/heads/${base}`) return { ok: false, kind: 'in-use', error: `${dir} switched branches meanwhile` };
-    // Why: With merge.autoStash set, git stashes a late edit and can leave conflict markers in the file.
     r = await _run(['merge', '--ff-only', '--no-overwrite-ignore', '--no-autostash', '--no-stat', '-q', to], { cwd: dir, timeoutMs: FF_TIMEOUT_MS });
   } else {
     const [again, headNow] = await Promise.all([checkoutsOf(dir, base), headRef(dir)]);
@@ -672,7 +666,6 @@ export const writeCombinedBranch = answering(async (dir, { branch, combine, mess
   if (!isSafeBranchName(branch) || !combine || combine.status !== 'clean' || !SHA_RE.test(combine.tree || '')) {
     return { ok: false, kind: 'bad-request', error: 'a clean combine check and a branch name are required' };
   }
-  // Why: git drops a repeated parent, so a retry would not know its own commit again and would refuse.
   const parents = [...new Set(combine.heads)];
   const tip = await shaOf(dir, `refs/heads/${branch}`);
   if (tip) {
@@ -688,7 +681,6 @@ export const writeCombinedBranch = answering(async (dir, { branch, combine, mess
     return { ok: false, kind: identity ? 'identity' : 'failed', error: scrubGitText(c.stderr) || 'git commit-tree failed' };
   }
   const sha = c.stdout.trim();
-  // Why: Without the empty old value, a branch made meanwhile would be overwritten and its commits lost.
   const u = mustAnswer(await _run(['update-ref', '-m', `worca: ${message}`, `refs/heads/${branch}`, sha, ''], { cwd: dir }), dir);
   return u.ok ? { ok: true, sha, via: 'created' }
     : { ok: false, kind: 'exists', error: scrubGitText(u.stderr) || `${branch} was created meanwhile: try again` };

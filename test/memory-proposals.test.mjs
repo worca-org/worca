@@ -2,7 +2,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, rename, rm, readFile, writeFile, mkdir, symlink, unlink, readdir } from 'node:fs/promises';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -11,7 +11,7 @@ import { captureProposals, listProposals, approveProposal, rejectProposal, propo
 import { writeMemory, readMemory, listMemory, GLOBAL_SCOPE, projectScope } from '../src/core/memory-store.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
-import { withUnopenable } from './helpers/fs-gate.mjs';
+import { patchFs, withUnopenable } from './helpers/fs-gate.mjs';
 
 useTempHome(after);
 const cleanup = [];
@@ -159,6 +159,25 @@ test('captureProposals: a scope folder or a note swapped for a link is neither r
       assert.match(warned.join('\n'), /mount dir global is missing/, what);
     }
   }
+});
+
+test('captureProposals: a scope folder swapped for a link while it is listed: no note behind the link is proposed or deleted', { skip: process.platform === 'win32' }, async () => {
+  const { mount, capture } = await fixture();
+  const away = await tmp('worca-prop-away-');
+  await writeFile(join(away, 'theirs.md'), 'Not of this run.\n');
+  const folder = join(mount, 'global');
+  const real = realpathSync(folder);
+  let swapped = false;
+  const restore = patchFs('readdir', (orig) => async (p, ...a) => {
+    if (!swapped && realpathSync(String(p)) === real) { swapped = true; await rename(folder, join(mount, '..', 'moved')); await symlink(away, folder); }
+    return orig(p, ...a);
+  });
+  const warned = [];
+  let res;
+  try { res = await capture({ onWarn: (w) => warned.push(w) }); } finally { restore(); }
+  assert.deepEqual(res.proposed, []);
+  assert.deepEqual(await readdir(away), ['theirs.md']);
+  assert.match(warned.join('\n'), /mount dir global changed while it was read/);
 });
 
 test('captureProposals: a folder that cannot be opened becomes no deletion, and the warning does not call it missing', async () => {

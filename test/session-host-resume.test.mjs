@@ -319,6 +319,18 @@ test('v3 — C9: a held cut the trace already carried is not held again after a 
   assert.equal(p2.records.filter((r) => r.kind === 'cost' && r.carriedBy).length, 0, 'never carried twice');
 });
 
+test('a cut that the trace holds as an estimate is not held again after a crash with an older snapshot', async () => {
+  const { port, host, snaps } = await liveRun(1, () => 'host-error-after-member');
+  assert.ok(snaps[0].openCut, 'the snapshot still holds the cut');
+  host._rotate('cap');
+  await host.trace.flush();
+  assert.equal(readTraceSync(tracePath(port.pipelineDir, SID_V2)).records.filter((r) => r.kind === 'cost' && r.cut).length, 1, 'the trace booked it');
+  const { p2, host: h2 } = second(port, { ...snaps[0], status: 'running' });
+  assert.equal(h2.openCut, null);
+  await h2.run(mockMember('x:n_b:1'), member('n_b'));
+  assert.deepEqual(p2.booked.map((b) => b.carried), [null], 'never paid twice');
+});
+
 test('v3 — C28: a crash right after a rotate (its next epoch lost) restores the NEW epoch: no old host id, cumulative 0, a rotation used', async () => {
   const { port, host, snaps } = await liveRun(1);
   const S = { ...snaps[0], pendingRotate: 'cap', lastContextTokens: 9000, epochDispatches: 1, status: 'running' };
@@ -522,6 +534,18 @@ test('v4 — the crash seam (C9): the snapshot rides with every booking, so a cu
   assert.equal(h2.openCut, null, 'not held again');
   await h2.run(mockMember('x:n_b:1'), member('n_b', 1));
   assert.equal(p2.booked.filter((b) => b.carried).length, 0, 'never carried twice');
+});
+
+test('a turn saves its snapshot before it stamps the row: a row is never kept beside a cut that its turn already paid', async () => {
+  let saved = null;
+  const stamps = [];
+  const port = fakePort({ saveSnapshot: (sid, snap) => { saved = snap; },
+    stampRow: (key, ref) => { if ('costSource' in ref) stamps.push([key, saved?.turns, saved?.openCut?.turnId ?? null]); } });
+  const host = createSessionHosts({ specs: [spec()], decisions: decisions(), port, transport: runMockSession }).hosts.get(SID_V2);
+  mockT.behave = ({ turn }) => (turn === 1 ? 'host-error-after-member' : null);
+  await host.run(mockMember('x:n_a:1'), member('n_a'));
+  await host.run(mockMember('x:n_b:1'), member('n_b'));
+  assert.deepEqual(stamps, [['x:n_a:1', 1, `t:${SID_V2}:1`], ['x:n_b:1', 2, null]]);
 });
 
 test('v4 — the crash seam (C9): a cut booked as an estimate (a rotate) is never booked again after a crash that lost the rotate', async () => {

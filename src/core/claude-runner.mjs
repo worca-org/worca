@@ -20,16 +20,15 @@ export function mockEnabled(opts) {
 }
 
 const RUNNER_OPTIONS = ['engine', 'mock', 'workspaceWriteTargets'];
-const ENGINE_TEST_HOOKS = ['allowCommands', 'chatHome', 'homeDir', 'onUsageLimit', 'platform', 'probe', 'scratchBase', 'unsandboxedCommands', 'usageDir'];
+const ENGINE_DIRECT_ONLY = ['allowCommands', 'chatHome', 'homeDir', 'onUsageLimit', 'platform', 'probe', 'scratchBase', 'unsandboxedCommands', 'usageDir'];
 // Why: runs set cliDefault, but Codex has never got it from here; handing it on changes the model such a run uses.
-const HELD_BACK = new Set([...RUNNER_OPTIONS, ...ENGINE_TEST_HOOKS, 'cliDefault']);
+const HELD_BACK = new Set([...RUNNER_OPTIONS, ...ENGINE_DIRECT_ONLY, 'cliDefault']);
 
 export function engineOptions(o) {
   return Object.fromEntries(Object.entries(o).filter(([name]) => !HELD_BACK.has(name)));
 }
 
 export async function runClaude(o = {}) {
-  // Why: An option not named both here and in the engine.run call below is dropped without an error.
   const {
     engine: engineName,
     workspaceWriteTargets,

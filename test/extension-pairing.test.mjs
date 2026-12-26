@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   extensionOrigin, extensionRouteKind, decideExtensionRequest, createExtensionPairing,
   TOKEN_PREFIX, PAIR_TTL_MS, PAIR_MAX_PENDING,
 } from '../src/core/extension-pairing.mjs';
+import { failRenameSyncOnce } from './helpers/fs-gate.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const CHROME = 'chrome-extension://abcdefghijklmnopabcdefghijklmnop';
@@ -15,6 +16,12 @@ const store = (t = { v: 1_000_000 }) => {
   const file = join(dir, 'extension-pairings.json');
   return { file, t, p: createExtensionPairing({ file: () => file, now: () => t.v }) };
 };
+const pair = (p, origin) => {
+  const { requestId, pollKey } = p.request({ origin, name: 'X', browser: 'chrome' });
+  p.resolve(requestId, 'approve');
+  return p.poll(requestId, { origin, pollKey }).body;
+};
+const cannotSave = () => failRenameSyncOnce((dst) => dst.endsWith('extension-pairings.json'));
 const req = (method, path, headers = {}) => ({ method, path, headers: { host: '127.0.0.1:4317', ...headers } });
 
 test('extensionOrigin accepts only chrome-extension:// and moz-extension:// origins', () => {
@@ -145,6 +152,35 @@ test('deny, expiry, re-pair rotation, revoke', () => {
   assert.equal(p.list().paired.length, 1);
   assert.ok(p.revoke(tok2.id));
   assert.equal(p.verify(CHROME, tok2.token), null);
+});
+
+test('approving a browser keeps the one that a person added to the file by hand meanwhile', () => {
+  const { p, file } = store();
+  const first = pair(p, CHROME);
+  const saved = JSON.parse(readFileSync(file, 'utf8'));
+  const byHand = { ...saved.paired[0], id: 'ext_byhand', origin: 'moz-extension://aaaaaaaa-0000-0000-0000-000000000001' };
+  writeFileSync(file, JSON.stringify({ ...saved, paired: [...saved.paired, byHand] }));
+  const second = pair(p, FIREFOX);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).paired.map((e) => e.id), [first.id, 'ext_byhand', second.id]);
+});
+
+test('a browser that could not be taken out of the file is still listed, so a person sees that it is paired', () => {
+  const { p } = store();
+  const { id } = pair(p, CHROME);
+  const restore = cannotSave();
+  try { assert.throws(() => p.revoke(id), { code: 'ENOSPC' }); } finally { restore(); }
+  assert.deepEqual(p.list().paired.map((e) => e.id), [id]);
+});
+
+test('a paired browser is let in also when the time of its last use cannot be saved', () => {
+  const { p, file, t } = store();
+  const { id, token } = pair(p, CHROME);
+  const restore = cannotSave();
+  try { assert.equal(p.verify(CHROME, token)?.id, id, 'the file cannot be written'); } finally { restore(); }
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).paired[0].lastUsedAt, null, 'precondition: the save failed');
+  t.v += 60 * 60_000;
+  writeFileSync(file, '{"paired":');
+  assert.equal(p.verify(CHROME, token)?.id, id, 'the file cannot be read');
 });
 
 test('caps: one pending per origin (replaced), at most PAIR_MAX_PENDING, rate limit', () => {

@@ -110,7 +110,6 @@ const deny = (e) => e && (e.code === 'EACCES' || e.code === 'EPERM');
 const GONE = new Set(['ENOENT', 'ENOTDIR', 'ELOOP', 'EMLINK']);
 const outsideRoot = (p) => Object.assign(new Error(`refusing to scan a folder outside its root: ${p}`), { code: 'COPY_OUTSIDE' });
 
-// Why: On Linux `at` goes through an open handle: used after onEntry returns it can name another file.
 async function walk(root, ctx, { ceiling = Infinity, onEntry, rootLink = true, rootReal = null } = {}) {
   if (!rootLink && (await lstat(root)).isSymbolicLink()) throw Object.assign(new Error(`refusing to scan a link: ${root}`), { code: 'COPY_IS_LINK' });
   const trusted = rootReal ?? real(root);
@@ -140,32 +139,32 @@ async function walk(root, ctx, { ceiling = Infinity, onEntry, rootLink = true, r
         if (partial) return;
         const rel = relDir ? `${relDir}/${d.name}` : d.name;
         if (excluded(rel, ctx)) continue;
-        const abs = join(absDir, d.name); const at = join(via, d.name);
+        const abs = join(absDir, d.name); const pathWhileOpen = join(via, d.name);
         let st;
-        try { st = await lstat(at); } catch (e) {
+        try { st = await lstat(pathWhileOpen); } catch (e) {
           if (deny(e)) { unreadable.push(rel); continue; }
           if (e && e.code === 'ENOENT') continue;
           throw e;
         }
         if (st.isDirectory()) {
           if (++seen > ceiling) { partial = true; return; }
-          if (onEntry) await onEntry({ rel, abs, at, type: 'dir', st });
-          await visit(abs, rel, at);
+          if (onEntry) await onEntry({ rel, abs, pathWhileOpen, type: 'dir', st });
+          await visit(abs, rel, pathWhileOpen);
         } else if (st.isFile()) {
           if (++seen > ceiling) { partial = true; return; }
           files++; bytes += st.size;
-          if (onEntry) await onEntry({ rel, abs, at, type: 'file', st });
+          if (onEntry) await onEntry({ rel, abs, pathWhileOpen, type: 'file', st });
         } else if (st.isSymbolicLink()) {
           let target = null;
           if (onEntry) {
-            try { target = await readlink(at); } catch (e) {
+            try { target = await readlink(pathWhileOpen); } catch (e) {
               if (e && e.code === 'ENOENT') continue;
               throw e;
             }
           }
           if (++seen > ceiling) { partial = true; return; }
           files++;
-          if (onEntry) await onEntry({ rel, abs, at, type: 'link', st, target });
+          if (onEntry) await onEntry({ rel, abs, pathWhileOpen, type: 'link', st, target });
         }
       }
     } finally { await dh?.close(); }
@@ -205,7 +204,6 @@ export async function checkFolderSize(root, { limits = folderCopyLimits(), name,
 
 const sha1Text = (t) => createHash('sha1').update(String(t)).digest('hex');
 
-// Why: Without O_NONBLOCK a pipe swapped in after the lstat blocks this open for good.
 export async function openRegular(path, st, { root = null } = {}) {
   if (!st?.isFile()) return null;
   let fh;
@@ -242,7 +240,6 @@ async function pumpHandle(fh, out = null) {
   return { hex: h.digest('hex'), size };
 }
 export async function hashHandle(fh) { return pumpHandle(fh); }
-// Why: `wx`, never `w`: a link that an agent plants at `dst` would send the bytes into another file.
 export async function copyHandle(fh, dst, { mode = null, times = null } = {}) {
   const out = await open(dst, 'wx');
   try {
@@ -428,19 +425,17 @@ export async function scanChanges(copyDir, manifest, { realRoot = copyDir, exclu
       if (m.size === e.st.size && Math.trunc(m.mtimeMs) === Math.trunc(e.st.mtimeMs) && modeSame) return;
       let hex = null; let fh = null;
       try {
-        fh = await openRegular(e.at, e.st, { root: copyReal });
+        fh = await openRegular(e.pathWhileOpen, e.st, { root: copyReal });
         if (fh) ({ hex } = await hashHandle(fh));
       } catch {} finally { await fh?.close(); }
       if (hex === m.sha1 && modeSame) return;
     }
     const entry = { path: e.rel, change: m ? 'modified' : 'added', size: e.st.size };
-    if (await sniffBinary(e.at, copyReal)) entry.binary = true;
+    if (await sniffBinary(e.pathWhileOpen, copyReal)) entry.binary = true;
     out.push(entry);
   } });
   for (const [p, m] of Object.entries(mf)) {
     if (seen.has(p) || excluded(p, ctx)) continue;
-    // Why: A folder without read permission may still answer lstat: its files are
-    // unknown, never deleted, or Apply deletes the real ones.
     let refused = w.unreadable.some((u) => p === u || p.startsWith(`${u}/`));
     if (!refused) { try { await lstat(join(copyDir, ...p.split('/'))); } catch (e) { refused = deny(e); } }
     if (refused) { out.push({ path: p, change: 'modified', size: m.size ?? 0, ...(m.link != null ? { link: true } : {}) }); continue; }

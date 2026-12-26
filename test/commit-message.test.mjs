@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
+import { getDb } from '../src/core/db.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { artifactPaths, recordArtifact, writeReview, newestPlanPath } from '../src/core/artifacts.mjs';
 import {
@@ -287,4 +288,11 @@ test('readCommitSummary: the cached overview, then the latest impl review, else 
   assert.equal(await readCommitSummary({ pipelineId: c.id, pipelineDir: c.dir, storeRoot: c.root }), '');
   assert.equal(await readCommitSummary({}), '');
   assert.equal(await readCommitSummary({ pipelineId: 'nope', pipelineDir: '/nonexistent', storeRoot: '/nonexistent' }), '');
+});
+
+test('readCommitSummary: a database that cannot be read leaves the summary out and stops no commit', async () => {
+  const { id, dir, root } = await seededRun('broken database');
+  getDb().exec('ALTER TABLE reviews RENAME TO reviews_away');
+  try { assert.equal(await readCommitSummary({ pipelineId: id, pipelineDir: dir, storeRoot: root }), ''); }
+  finally { getDb().exec('ALTER TABLE reviews_away RENAME TO reviews'); }
 });

@@ -46,7 +46,6 @@ const extOf = (name) => { const b = String(name).split(/[\\/]/).pop() || ''; con
 const sizeOf = async (p) => { try { const s = await stat(p); return s.isFile() ? s.size : null; } catch { return null; } };
 
 const inflight = new Map();
-// Why: soffice is heavy: several at once can use up the memory of a small server.
 let queue = Promise.resolve();
 
 export async function officePdf(buf, name, { bin = sofficeBin(), cacheDir = defaultCacheDir(), timeoutMs = OFFICE_LIMITS.timeoutMs } = {}) {
@@ -80,7 +79,6 @@ async function convert(buf, ext, { bin, out, cacheDir, timeoutMs }) {
   try {
     const src = join(work, `in${ext}`);
     await writeFile(src, buf);
-    // Why: With the default profile, a running desktop LibreOffice blocks the conversion.
     await runSoffice(bin, ['--headless', '--norestore', '--nologo', '--nodefault', '--nolockcheck',
       `-env:UserInstallation=${pathToFileURL(join(work, 'profile')).href}`, '--convert-to', 'pdf', '--outdir', work, src], { cwd: work, timeoutMs });
     const pdf = join(work, 'in.pdf');
@@ -96,7 +94,6 @@ async function convert(buf, ext, { bin, out, cacheDir, timeoutMs }) {
 }
 
 const running = new Set();
-// Why: A detached soffice gets no Ctrl+C from the terminal: a hung one would outlive the server.
 process.on('exit', () => { for (const c of running) killTree(c); });
 
 function runSoffice(bin, args, { cwd, timeoutMs }) {

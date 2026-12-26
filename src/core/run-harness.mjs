@@ -388,7 +388,6 @@ function extractSkillLabels(calls) {
 }
 
 function graphifyCalls(cmd) {
-  // Why: One pattern reads a long command again from every separator: a big script stalls the server.
   const words = [...cmd.trim().matchAll(/(\s*)(\S+)/g)].map((m) => ({ text: m[2], line: m[1].includes('\n') }));
   const ends = new Array(words.length + 1).fill(-1);
   for (let i = words.length - 1; i >= 0; i -= 1) {
@@ -501,8 +500,6 @@ function mcpStatusWarning(name, status, setName) {
   return null;
 }
 
-// Why: A list of what to skip, on purpose: with a list of what to keep, stopping a
-// paused run would silently wipe every column added later.
 const PAUSED_STATE_SKIP = new Set([
   'id', 'status', 'updatedAt', 'resumePoint', 'pauseReason', 'pauseDetail', 'lastAction', 'modelConfirm', 'limitModel', 'limitScope',
   'projectDir', 'projectKey', 'resumable', 'scheduledFor', 'scheduleId', 'active', 'gate', 'changes', 'reviewStop',
@@ -649,8 +646,6 @@ export class RunHarness extends EventEmitter {
     this.mcpConfigPath = null;
     this.mcpServerGrants = [];
     this.mcpConfigServers = [];
-    // Why: Holds secret values: put on the state, the resume point, run.json
-    // or an event, they reach the disk and the browser.
     this.mcpLayer = null;
     this.skillLayer = null;
 
@@ -760,7 +755,6 @@ export class RunHarness extends EventEmitter {
     const savedNight = this.resumeOpts?.resumePoint?.night || null;
     this._night = {
       optIn: savedNight?.optIn === true || this.opts.nightMode === true,
-      // Why: With Away mode on, it could answer a try's question before the example does, and the try fails.
       override: this.opts.workflowTest === true ? 'off' : NIGHT_TOGGLES.includes(savedNight?.override) ? savedNight.override : 'auto',
       q: null, timer: null, openedAt: null, deciding: false,
       since: Number.isFinite(savedNight?.since) ? savedNight.since : null,
@@ -1021,7 +1015,6 @@ export class RunHarness extends EventEmitter {
   }
 
   run() {
-    // Why: A pause sends no final report, so nothing else waits: the CLI could exit in mid-comment.
     return withBillTo(this.opts.startedBy || currentBillTo(), async () => {
       try { return await this._run(); } finally { await this._startedReport; }
     });
@@ -1164,8 +1157,6 @@ export class RunHarness extends EventEmitter {
         }));
         this.state.checkpointRefs = {};
         this.state.branches = {};
-        // Why: Only after the fields above: a refusal here writes the row
-        // from them, and its workspace would be blanked.
         await this._freezeStoredMap();
       }
       if (!this.state.title) this.state.title = basename(this.pipeline.dir);
@@ -1198,7 +1189,6 @@ export class RunHarness extends EventEmitter {
       if (!this.resumeOpts) this._kickoffTitleGeneration();
       this._checkAbort();
       if (this.opts.trySetup && this.workMode === 'git' && !this.isWorkspace) await this._runTrySetup();
-      // Why: The setup command may write hooks: switched off before it, those hooks would run in a Pretend try.
       if (this._testConnectors() === 'pretend' && this.workMode === 'git' && !this.isWorkspace) await this._pluginsOffInCheckout();
 
       const decided = await this._decideTopology();
@@ -1224,7 +1214,6 @@ export class RunHarness extends EventEmitter {
       this._checkAbort();
       await this._mountMemory();
       await this._registerEngineConfig();
-      // Why: After the mounts: their paths stay out of the sandbox's sync, else they come back as the agents' changes.
       await this._startExecEnv();
       this._checkAbort();
       this._setupDone = true;
@@ -1253,7 +1242,6 @@ export class RunHarness extends EventEmitter {
     const who = currentBillTo();
     const starter = this.resumeOpts?.row?.started_by ?? this.opts.startedBy ?? null;
     if (this._night && awayPerPerson() && awayPersonKey(who)) this._night.owner = who;
-    // Why: The run's Claude sessions live in the starter's OS user: under the resumer's user the agents lose them.
     return withBillTo(who && who !== 'local' ? who : (starter || who), () => this._resume(), { owner: starter || who });
   }
 
@@ -1365,7 +1353,6 @@ export class RunHarness extends EventEmitter {
         throw err;
       }
       attached = true;
-      // Why: A run paused before its first freeze has no frozen map: without this, every resume fails.
       await this._freezeStoredMap();
 
       this.registry = loadAgentRegistry(this.agentsDir);
@@ -1396,7 +1383,6 @@ export class RunHarness extends EventEmitter {
       await this._decideTopology({ resume: rp });
       this._checkAbort();
 
-      // Why: The setup below saves the row: still 'idle', a crash in it would leave a run nothing can resume.
       let replayedSkills = null;
       if (rp.setupIncomplete === true) {
         this.state.titleProvisional = rp.titleProvisional === true;
@@ -1421,7 +1407,6 @@ export class RunHarness extends EventEmitter {
         }
       } else {
         await this._resolveSkillsLegacy({ resume: true });
-        // Why: Without this probe a large memory block rides the command line, too long for a spawn on Windows.
         await this._recordCapabilities();
       }
 
@@ -1563,7 +1548,6 @@ export class RunHarness extends EventEmitter {
     if (this.workMode === 'folder' && !this.isWorkspace) {
       const key = this.members[0]?.projectKey;
       let copy = this.state.branch?.copyDir || null;
-      // Why: An agent may have swapped the copy for a link: Worca would mount and scan behind it, outside the run.
       if (copy && !(await folderCopyRoot(copy, { pipelineId: row.id, key }))) {
         gone(`copy missing: ${copy}`, 'nothing to keep');
         copy = null;
@@ -1800,8 +1784,6 @@ export class RunHarness extends EventEmitter {
     for (const e of dir ? this.injectedPaths?.[key] ?? [] : []) {
       if (!e?.path || (only && e.path !== only)) continue;
       const at = gitPathOf(dir, e.path);
-      // Why: What git tracks behind a link is the project's own: noted as a
-      // mount, it would be left out of the commit and removed.
       const theirs = at !== e.path && (this._memberWorkMode(key) === 'git' ? !!at && tracksPath(dir, at, this._tryGitEnv()) : later);
       if (!at || theirs) notes.delete(`${key}\0${e.path}`);
       else notes.set(`${key}\0${e.path}`, { at, id: entryId(join(dir, at)) });
@@ -2306,7 +2288,6 @@ export class RunHarness extends EventEmitter {
     const mounted = Array.isArray(result?.mounted) ? result.mounted : [];
     const skipped = Array.isArray(result?.skipped) ? result.skipped : [];
     if (!mounted.length && !skipped.length) return { none: true, warning: null };
-    // Why: Only Claude Code takes --plugin-dir: on another engine these gates would drop skills that load.
     const blocked = !mounted.length || !this._harnessPlan().engines.includes('claude') ? null
       : this._skillHostFacts().sideloadDisabled ? 'sideload-disabled'
       : (await this._pluginDirSupported()) ? null : 'cli-no-plugin-dir';
@@ -2420,8 +2401,7 @@ export class RunHarness extends EventEmitter {
     this._log('skills', 'warn', line);
     if (this.pipeline?.dir) appendAudit(this.pipeline.dir, "Set skills dropped: this machine's Claude Code refuses --plugin-dir; later agents run without them.");
     this._emit('state', this.getState());
-    // Why: Queued, so that a pause or the teardown waits for this write instead of losing it.
-    this._mcpChain(() => appendRunManifestWarnings(this.runRoot, [line], record ? { skillMount: record } : {}));
+    this._queueManifestWrite(() => appendRunManifestWarnings(this.runRoot, [line], record ? { skillMount: record } : {}));
   }
 
   async _resolveSkillsLegacy({ resume = false } = {}) {
@@ -2864,7 +2844,6 @@ export class RunHarness extends EventEmitter {
     return () => ctrl.abort();
   }
 
-  // Why: Saved at every change: the server resumes a crashed run only if its saved point says it waits.
   _publishNetworkWait(nodeKey, until, delta) {
     this._netWaiters = Math.max(0, this._netWaiters + delta);
     const waiting = this._netWaiters > 0 && !!this._net;
@@ -3118,7 +3097,6 @@ export class RunHarness extends EventEmitter {
     }
   }
 
-  // Why: Never stage here: `git add -N` takes the index lock, so an agent's own git command could fail.
   async liveDiff({ maxUntracked = 50 } = {}) {
     await this._refreshMergeBases();
     const members = [];
@@ -3163,12 +3141,10 @@ export class RunHarness extends EventEmitter {
 
   async _buildResults({ stage = false, syncMemory = true } = {}) {
     if (!this.pipeline) return;
-    // Why: A stop can cut a step's own sync short: without this one, the diff and the notes miss its work.
     if (this.execEnv && !this.execEnv.fatalError()) {
       await this.execEnv.syncBack().catch((err) => this._execLog('error', `final sync failed: ${err?.message || err}`));
     }
     try {
-      // Why: Nothing may escape this try: a stopped run that fails here would never announce that it ended.
       if (this.memory && syncMemory) {
         const before = this.memoryChanges.length;
         await this._syncMemory(null, { nodeId: 'final', executionId: null, label: 'the run end' }).catch(() => {});
@@ -3233,7 +3209,6 @@ export class RunHarness extends EventEmitter {
     return parts;
   }
 
-  // Why: Must never throw: an error here would turn a finished run into a paused or failed one.
   async _reportToSource(event = undefined) {
     if (!this.pipeline) return;
     if (event !== 'started') await this._startedReport;
@@ -3380,7 +3355,6 @@ export class RunHarness extends EventEmitter {
       const timer = timeoutMs > 0
         ? setTimeout(() => {
           try { child.kill('SIGKILL'); } catch {}
-          // Why: A process that git started can hold these pipes open, and worca would not exit until it ends.
           try { child.stdout?.destroy(); child.stderr?.destroy(); } catch {}
           done({ ok: false, code: -1, stdout, stderr: stderr ? `git timed out: ${stderr}` : 'git timed out' });
         }, timeoutMs)
@@ -3428,7 +3402,6 @@ export class RunHarness extends EventEmitter {
     const fromTitle = title && title !== basename(this.pipeline?.dir || '') ? title : '';
     const source = fromTitle || firstLine(promptText) || 'feature';
     const base = slugify(source).slice(0, 40) || 'feature';
-    // Why: Without the run's own id, a second run with the same title would overwrite the first one's plan.
     return (this.workMode === 'none' || this._isTestTry()) && this.pipeline?.id ? `${base.slice(0, 31)}-${this.pipeline.id}` : base;
   }
 
@@ -3682,7 +3655,6 @@ export class RunHarness extends EventEmitter {
     const step = key ? this.state.steps.find((s) => s.key === key) : null;
     const initPaused = this.modelConfirm?.at === 'init' && this.modelConfirm.stepKey === key;
     if (!e.init && !initPaused && typeof e.sessionId === 'string' && step && step.sessionId !== e.sessionId) {
-      // Why: Saved at once: after a crash, the resume finds the session only by the id in the row.
       step.sessionId = e.sessionId;
       this._persist();
     }
@@ -3718,7 +3690,6 @@ export class RunHarness extends EventEmitter {
     }
     const rawCost = this._sessionCostDelta(e, attr?.stepKey);
     const costCfg = attr?.model ? modelCostConfig(attr.model) : null;
-    // Why: _recordBridgeCalls forgets what the calls cost, so the cost is read first.
     const upstreamCost = attr?.executionId ? bridgeCostFor(attr.executionId) : null;
     const cliCost = costCfg ? resolveModelCost(attr.model, rawCost, e.usage, costCfg) : rawCost;
     const cost = upstreamCost
@@ -3750,7 +3721,7 @@ export class RunHarness extends EventEmitter {
       if (untested.length && MCP_NAME_400_RE.test(errText)) {
         this._mcpNameWarned = true;
         const sets = [...new Set(untested.map((c) => c.setName))].join(', ');
-        this._mcpChain(() => this._recordRunWarning(`${MCP_NAME_WARNING}; Test the servers in ${sets} (${untested.map((c) => c.name).join(', ')})`));
+        this._queueManifestWrite(() => this._recordRunWarning(`${MCP_NAME_WARNING}; Test the servers in ${sets} (${untested.map((c) => c.name).join(', ')})`));
       }
     }
   }
@@ -3890,16 +3861,16 @@ export class RunHarness extends EventEmitter {
     }
   }
 
-  _mcpChain(fn) {
-    if (this._mcpClosed) return this._mcpTail || Promise.resolve();
-    this._mcpTail = (this._mcpTail || Promise.resolve()).then(fn).catch(() => {});
-    return this._mcpTail;
+  _queueManifestWrite(fn) {
+    if (this._manifestWritesClosed) return this._manifestWrites || Promise.resolve();
+    this._manifestWrites = (this._manifestWrites || Promise.resolve()).then(fn).catch(() => {});
+    return this._manifestWrites;
   }
 
   _recordMcpInit(servers) {
     const status = new Map(servers.map((s) => [s?.name, s?.status]));
     const copies = this.mcpLayer.copies;
-    this._mcpChain(async () => {
+    this._queueManifestWrite(async () => {
       const m = (await readRunManifest(this.runRoot)) || {};
       const cur = m.mcpStatus || {};
       const next = { ...cur };
@@ -4107,7 +4078,6 @@ export class RunHarness extends EventEmitter {
       this._log('orchestrator', 'warn', `cost for "${key}" has no step row yet; it is in the spend ledger but not in this run's total`);
     }
     this.state.totalCostUsd = sumStepCosts(this.state.steps);
-    // Why: A failed ledger write must not stop the run or skip saving the cost below.
     if (costUsd > 0 && this.pipeline?.id) {
       try { recordCostDelta({ pipelineId: this.pipeline.id, stepKey: step?.key ?? key, amountUsd: costUsd }); }
       catch (err) { this._log('orchestrator', 'warn', `cost ledger write failed: ${err?.message || err}`); }
@@ -4311,18 +4281,13 @@ export class RunHarness extends EventEmitter {
 
   _emit(event, payload) {
     if (event === 'state' && this.telemetry) this.telemetry.stateEmitted(payload);
-    try {
-      this.emit(event, payload);
-    } catch {
-      // Why: A listener that throws would otherwise stop the run.
-    }
+    try { this.emit(event, payload); } catch {}
   }
 
   async _titleGenOpts() {
     const fromEnv = this._helperEngine() === 'claude' && typeof process.env.WORCA_TITLE_MODEL === 'string' ? process.env.WORCA_TITLE_MODEL.trim() : '';
     const pick = await this._jobModel('title', { withRunModel: true, ...(fromEnv ? { explicit: { model: fromEnv } } : {}) });
     return {
-      // Why: With projectDir first, the title agent would start in the person's live checkout.
       cwd: this.runCwd ?? this.projectDir,
       signal: this.abort.signal,
       mock: this.claude.mock,
@@ -4334,7 +4299,6 @@ export class RunHarness extends EventEmitter {
       onCost: (c) => this._bookTitleCost(c),
       onError: ({ model, error }) => this._log('orchestrator', 'warn',
         `title generation failed (${model ? `model ${model}` : 'the CLI default model'}): ${clipMiddle(error?.message || error, 300)}; keeping the provisional title`),
-      // Why: Without the run's env scrub the title agent would be given the secrets it removes.
       envScrub: this.guardrails?.envScrub || undefined,
       envAllowlist: this.guardrails?.envScrub ? this.guardrails.envAllowlist : undefined,
     };
@@ -4375,7 +4339,6 @@ export class RunHarness extends EventEmitter {
         updatePipelineTitle(id, next);
         this._emit('title', { title: next, provisional: !real, pipelineId: id });
       })
-      // Why: An error outside generateTitle, such as in the title options, would end the whole process.
       .catch(() => {});
   }
 
@@ -4454,7 +4417,6 @@ export class RunHarness extends EventEmitter {
         if (stale) this._log('orchestrator', 'info', `control: discarded ${stale} stale command(s) from before this run was (re)started`);
       } catch {}
       this._controlTimer = setInterval(() => {
-        // Why: A throw in this timer, such as a busy database, would end the process and every run in it.
         try { this._checkControlSlot(); } catch {}
       }, controlCheckIntervalMs());
       this._controlTimer.unref?.();
@@ -4512,8 +4474,8 @@ export class RunHarness extends EventEmitter {
   _execEnvMaxWaitReached() { return harnessExec.execEnvMaxWaitReached(this); }
 
   async _completePaused() {
-    this._mcpClosed = true;
-    await this._mcpTail;
+    this._manifestWritesClosed = true;
+    await this._manifestWrites;
     await runTeardown.noteBranchTips(this);
     if (this.state.status === 'stopped') return await this._settleStopped();
     const rp = this.state.resumePoint;
@@ -4547,7 +4509,6 @@ export class RunHarness extends EventEmitter {
       this._pauseToken ||= randomUUID();
     }
     this._setStatus('paused');
-    // Why: Once another harness owns the row, a late stop here must not report that run as stopped.
     const stopped = () => this.state.status === 'stopped' && !this._rowHandedOff();
     await this._parkExecEnv();
     const consequences = pauseConsequences(this.pauseReason);
@@ -4593,7 +4554,6 @@ export class RunHarness extends EventEmitter {
     const source = this.state.resumePoint || this._engineLastPoint() || fallbackPoint || this._enginePrePausePoint();
     this.state.resumePoint = {
       ...source,
-      // Why: A resume never repeats a step saved as error: unscrubbed, the run skips it and ends as done.
       snapshot: scrubErrorRows(source.snapshot ?? null),
       pauseReason: this.pauseReason,
       pauseDetail: this.pauseDetail,

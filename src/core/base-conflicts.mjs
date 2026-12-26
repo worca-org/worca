@@ -96,7 +96,6 @@ export async function settleResolutions(rowId, checked, { by = null, isActive = 
     const mark = m?.br?.baseResolve;
     if (!mark || !SETTLED.has(c.baseCheck?.status)) continue;
     if (mark.via === 'pipeline' && mark.runId && isActive(mark.runId)) continue;
-    // Why: The stored list can be cut: with it, conflict markers in the files left out would be pushed.
     const files = (mark.files || []).length >= (mark.fileCount | 0) ? mark.files : [];
     const v = await leftoverMarkers(m.projectDir, { from: mark.from || c.baseCheck.baseSha, to: c.baseCheck.headSha, files });
     if (!v.ok) {

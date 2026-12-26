@@ -200,3 +200,9 @@ test('20. a stored getter-slot id the catalog lost is stale and the role applies
   writeUser({ titleModel: 'claude-haiku-4-5' });
   assert.equal(R('title', { inCatalog: () => false, roles }).source, 'slot');
 });
+
+test('a Chat pick the catalog lost stays the pick: the chat never runs on the role\'s model unasked', () => {
+  writeUser({ askModels: { claude: { model: 'plugin-gone', effort: 'high' } } });
+  const hit = R('chat', { inCatalog: () => false, roles: { claude: { everyday: SONNET_HIGH } } });
+  assert.deepEqual([hit.model, hit.source, hit.stale], ['plugin-gone', 'slot', null]);
+});

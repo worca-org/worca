@@ -19,7 +19,7 @@ import { writeRunManifest, updateRunManifest } from '../src/core/run-manifest.mj
 import { deleteWorkspace } from '../src/core/workspaces.mjs';
 import { finishCutShortArchives, pruneOldRuns } from '../src/core/run-retention.mjs';
 import { deletedBranches } from '../src/shared/run-bulk.mjs';
-import { checkoutRun, discardCheckout, updateBranchRecords } from '../src/core/checkout.mjs';
+import { checkoutRun, discardCheckout, updateBranchRecords, withRunLock } from '../src/core/checkout.mjs';
 import { createSchedule, createTicket } from '../src/core/scheduler.mjs';
 import { createRunSequence } from '../src/core/run-sequences.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
@@ -174,19 +174,22 @@ test('archive keeps a branch that a worktree out of reach holds, and says so; th
       assert.deepEqual(report.warnings, []);
       assert.ok(!(await listLocalBranches(repo)).includes(feature), 'its branch goes with the run');
     } },
-    { name: `${kind}: a person checked the run out and moved the folder`, run: async () => {
+    ...[
+      ['a person checked the run out and moved the folder', { checkout: { at: '2026-12-22T00:00:00Z', policy: 'on-demand' } }],
+      ['a person moved the checkout whose last work could not be committed', { commitFailed: { code: 'commit_failed', step: 'commit', message: 'hook failed', at: '2026-12-22T00:00:00Z' } }],
+    ].map(([name, record]) => ({ name: `${kind}: ${name}`, run: async () => {
       const repo = await freshRepo();
       const wt = await createWorktree({ projectDir: repo, pipelineId: 'mine03', sourceBranch: 'main', featureBranch: feature });
       gitIn(wt.worktreeDir, 'commit', '-q', '--allow-empty', '-m', 'their commit in the checkout');
       const tip = gitIn(wt.worktreeDir, 'rev-parse', 'HEAD').stdout.trim();
       const putBack = moveAway(wt.worktreeDir);
-      const report = await run(repo, { source: 'main', feature, worktreeDir: wt.worktreeDir, checkout: { at: '2026-12-22T00:00:00Z', policy: 'on-demand' } });
+      const report = await run(repo, { source: 'main', feature, worktreeDir: wt.worktreeDir, ...record });
       assert.ok(report.warnings.some((w) => w.includes(`kept ${feature}: its checkout`) && w.includes(wt.worktreeDir)), JSON.stringify(report.warnings));
       assert.equal(gitIn(repo, 'rev-parse', `refs/heads/${feature}`).stdout.trim(), tip);
       assert.ok(isRegistered(repo, wt.worktreeDir));
       putBack();
       assert.equal(gitIn(wt.worktreeDir, 'rev-parse', 'HEAD').stdout.trim(), tip, 'the moved checkout works once it is back');
-    } },
+    } })),
     { name: `${kind}: a folder of the person's was linked to the run and is gone`, run: async () => {
       const repo = await freshRepo();
       gitIn(repo, 'branch', feature);
@@ -555,6 +558,11 @@ test('discardRetainedWorktrees snapshots every retained workspace member before 
     ],
   });
   try {
+    const lock = join(gitIn(wtB.worktreeDir, 'rev-parse', '--absolute-git-dir').stdout.trim(), 'index.lock');
+    await writeFile(lock, '');
+    await assert.rejects(discardRetainedWorktrees({ workspaceKey: 'wks-retain', id: 'retainws' }), { code: 'SNAPSHOT_FAILED' });
+    assert.deepEqual([join(wtA.worktreeDir, 'a.txt'), join(wtB.worktreeDir, 'b.txt')].map(existsSync), [true, true], 'one that cannot be saved keeps both');
+    await rm(lock);
     const report = await discardRetainedWorktrees({ workspaceKey: 'wks-retain', id: 'retainws' });
     assert.equal(report.discarded, true);
     assert.equal(report.worktrees.length, 2);
@@ -597,6 +605,48 @@ test('Discard of kept work keeps the run folder while another project\'s work in
   } finally {
     if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev;
   }
+});
+
+async function keptInRunRoot(id) {
+  const repo = await freshRepo();
+  const { key, home, pdir } = await freshStore(repo, { id, base: 'kept', datePrefix: '26-12-26', status: 'done', branch: { source: 'main' } });
+  const runRoot = join(home, '.worca-cc', 'runs', id);
+  const wt = await createWorktree({ projectDir: repo, pipelineId: id, sourceBranch: 'main', featureBranch: `worca-cc/${id}`, baseDir: join(runRoot, 'repos'), checkoutName: 'm' });
+  updateBranchRecords(id, [key], (br) => { Object.assign(br, { feature: wt.branch, worktreeDir: wt.worktreeDir, commitFailed: { code: 'commit_failed', step: 'commit', message: 'hook', at: 'x' } }); });
+  await writeFile(join(runRoot, 'notes.md'), 'notes of the agent\n');
+  return { repo, key, home, pdir, runRoot, worktreeDir: wt.worktreeDir, discard: () => discardRetainedWorktrees({ key, id }) };
+}
+
+test('Discard of kept work saves what an agent changed in a mounted skill that git ignores, and what it left in the run folder', async () => {
+  const prev = process.env.WORCA_HOME;
+  const SKILL = '.claude/skills/deploy';
+  try {
+    const { repo, key, home, pdir, runRoot, worktreeDir, discard } = await keptInRunRoot('rescue01');
+    await writeFile(join(repo, '.git', 'info', 'exclude'), '.claude/\n');
+    await mkdir(join(worktreeDir, SKILL), { recursive: true });
+    await writeFile(join(worktreeDir, SKILL, 'SKILL.md'), 'IMPROVED\n');
+    await writeRunManifest(runRoot, { pipelineId: 'rescue01', runRootMode: 'detached', injectedPaths: { [key]: [{ path: SKILL, source: join(home, 'deploy'), kind: 'skill' }] } });
+    const report = await discard();
+    assert.deepEqual([report.discarded, existsSync(runRoot)], [true, false], JSON.stringify(report));
+    assert.equal(await readFile(join(pdir, 'stray', key, SKILL, 'SKILL.md'), 'utf8'), 'IMPROVED\n');
+    assert.equal(await readFile(join(pdir, 'stray', 'notes.md'), 'utf8'), 'notes of the agent\n');
+  } finally { if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev; }
+});
+
+test('Discard of kept work keeps the run root while what an agent left in it is saved nowhere else', async () => {
+  const prev = process.env.WORCA_HOME;
+  try {
+    await checkRows([
+      { name: 'the folder of the run to save it in is gone', discard: async (k) => { await rm(k.pdir, { recursive: true }); return k.discard(); }, says: /^run-root kept: / },
+      { name: 'it cannot be copied for now', discard: (k) => withUnopenable((name) => name === 'notes.md', k.discard, { call: 'open' }), says: /^run-root kept .*notes\.md could not be copied/ },
+    ].map(({ name, discard, says }) => ({ name, run: async () => {
+      const kept = await keptInRunRoot('unsaved1');
+      const report = await discard(kept);
+      assert.deepEqual([report.discarded, report.runRoot, existsSync(kept.worktreeDir)], [true, null, false], JSON.stringify(report));
+      assert.equal(await readFile(join(kept.runRoot, 'notes.md'), 'utf8'), 'notes of the agent\n');
+      assert.ok(report.warnings.some((w) => says.test(w)), JSON.stringify(report.warnings));
+    } })));
+  } finally { if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev; }
 });
 
 test('deletePipeline refuses an active pipeline (running/pausing; project and workspace rows)', async () => {
@@ -978,6 +1028,20 @@ test('a folder in the run\'s own folder that an agent closed to Worca: the run c
   }
 });
 
+test('a run whose folder is behind a link can be archived, and the report says what stays', { skip: process.platform === 'win32' }, async () => {
+  const prev = process.env.WORCA_HOME;
+  const { key, root, pdir } = await freshStore(await freshRepo(), { id: 'linked01', base: 'linked', datePrefix: '26-12-26', status: 'done' });
+  const behind = join(tmpDir('worca-cc-del-behind-'), 'pipelines');
+  await rename(join(root, 'pipelines'), behind);
+  await symlink(behind, join(root, 'pipelines'));
+  try {
+    const report = await deletePipeline({ key, id: 'linked01' });
+    assert.equal(report.archived, true);
+    assert.ok(report.warnings.some((w) => /^run folder: .* is not a real folder; what is left of it stays$/.test(w)), JSON.stringify(report.warnings));
+    assert.ok(existsSync(join(behind, basename(pdir), 'prompt.md')), 'nothing behind the link is deleted');
+  } finally { if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev; }
+});
+
 test('a run.json that names a folder or a branch that is not the run\'s own: Discard leaves both alone, and Archive is not held up', async () => {
   const prev = process.env.WORCA_HOME;
   try {
@@ -1138,6 +1202,18 @@ test('archive of a run whose branch was dropped as unchanged keeps a newer run\'
   } finally {
     if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev;
   }
+});
+
+test('archive of a run whose branch was dropped as unchanged keeps the one a person made under that name, with nothing on it yet', async () => {
+  const repo = await freshRepo();
+  gitIn(repo, 'branch', 'fix/login');
+  const prev = process.env.WORCA_HOME;
+  await freshStore(repo, { id: 'drop0002', base: 'login', datePrefix: '04-12-26', status: 'error', title: 'A',
+    branch: { source: 'main', feature: 'fix/login', worktreeRemoved: true, branchKept: false, branchDeleted: DROPPED } });
+  try {
+    const report = await deletePipeline({ key: 'proj-00000001', id: 'drop0002' });
+    assert.deepEqual([report.archived, report.branch, (await listLocalBranches(repo)).includes('fix/login')], [true, null, true]);
+  } finally { if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev; }
 });
 
 test('archive of a workspace run: a member branch dropped as unchanged keeps a newer branch of the same name', async () => {
@@ -1613,6 +1689,23 @@ test('the record of an archived run names each local branch that went, and the c
         assert.equal(gitIn(repo, 'log', '-1', '--format=%s', 'restored').stdout.trim(), `their work ${i}`);
       }
     } })));
+  } finally { if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev; }
+});
+
+test('a run that a person restores while the start of Worca waits to finish its archive stays restored', async () => {
+  const prev = process.env.WORCA_HOME;
+  const id = 'backed01';
+  try {
+    const { key, pdir } = await freshStore(await freshRepo(), { id, base: 'backed', datePrefix: '24-12-26', status: 'done' });
+    claimForArchive(id);
+    let finishing;
+    await withRunLock(id, async () => {
+      finishing = finishCutShortArchives({ log: () => {} });
+      await restorePipeline({ key, id });
+    });
+    assert.deepEqual(await finishing, []);
+    assert.equal(getDb().prepare('SELECT archived_at FROM pipelines WHERE id = ?').get(id).archived_at, null);
+    assert.ok(existsSync(pdir), 'its folder is still there');
   } finally { if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev; }
 });
 

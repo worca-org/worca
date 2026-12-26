@@ -16,6 +16,13 @@ test('isReservedModelEnvKey: exact keys, WORCA_ prefix, and the allowed rest', (
   assert.equal(isReservedModelEnvKey(''), false);
 });
 
+test('a model entry cannot set what would switch off the guard hooks, change the permission mode or change what the CLI loads', () => {
+  const keys = ['PATH', 'HOME', 'TMPDIR', 'SHELL', 'USER', 'LOGNAME', 'TERM', 'NODE_OPTIONS', 'NODE_EXTRA_CA_CERTS',
+    'CLAUDECODE', 'CLAUDE_CODE_SUBPROCESS_ENV_SCRUB', 'CLAUDE_CODE_SUBAGENT_MODEL', 'CLAUDE_CODE_FORK_SUBAGENT',
+    'CLAUDE_CODE_SIMPLE', 'CLAUDE_CODE_SAFE_MODE', 'WORCA_HOME'];
+  assert.deepEqual(prepareModelEnv(Object.fromEntries(keys.map((k) => [k, '1'])), {}), { env: {}, dropped: keys });
+});
+
 test('modelEnvRef: whole-value form only', () => {
   assert.equal(modelEnvRef('${MY_TOKEN}'), 'MY_TOKEN');
   assert.equal(modelEnvRef('${_x1}'), '_x1');

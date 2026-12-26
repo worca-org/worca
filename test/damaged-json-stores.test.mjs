@@ -24,7 +24,7 @@ import { memoryUsageRoot, recordMemoryUsage } from '../src/core/memory-usage.mjs
 import {
   createProfile, deleteProfile, writePluginConfig, writePluginState, writeTicketUpdates,
 } from '../src/core/plugin-config.mjs';
-import { linkPlugin, setPluginEnabled, uninstallPlugin } from '../src/core/plugin-store.mjs';
+import { linkPlugin, purgePluginData, setPluginEnabled, uninstallPlugin } from '../src/core/plugin-store.mjs';
 import { pluginDataDir, pluginsLockFile, writePluginsLock } from '../src/core/plugins-lock.mjs';
 import {
   awayPeopleFile, getWorcaRoot, readSettings, setAskWeb, setNetworkProxy, setOnboardingPrefs, setPersonNightModeToggle, setTheme, settingsFile,
@@ -71,6 +71,7 @@ const STORES = [
   ['the installed plugins', pluginsLockFile, () => writePluginsLock({ [PLUGIN]: { enabled: true } }), [
     ['turning one off', () => setPluginEnabled(PLUGIN, false)],
     ['removing one', () => uninstallPlugin(PLUGIN)],
+    ['deleting the data of one', () => purgePluginData(PLUGIN)],
     ['linking a folder', () => linkPlugin('other', plugin)],
     ['a write of the whole file', () => writePluginsLock({})],
   ]],

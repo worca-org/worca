@@ -7,7 +7,6 @@ import { worktreeGraphInstruction, detectToolsPerProject, runGraphifyUpdate } fr
 import { mapWithCap } from './fanout.mjs';
 import { errDetail, errStreamAttr } from './run-text.mjs';
 
-// Why: A killed build leaves half a graph in graphify-out/: only this stamp says that it is whole.
 const GRAPH_DONE = join('graphify-out', '.worca-built');
 
 export async function buildWorktreeGraph(host) {
@@ -97,7 +96,6 @@ export function startGraphBuild(host, builds) {
     if (abort.signal.aborted) return;
     const who = key ? ` for ${key}` : '';
     if (res.ok) {
-      // Why: Where the repository tracks graphify-out/ nothing hides the stamp: its branch would commit it.
       if (existsSync(join(dir, 'graphify-out', '.gitignore'))) {
         await inRealFolder(dir, join(dir, dirname(GRAPH_DONE)), (out) => writeFileAtomic(out.at(basename(GRAPH_DONE)), ''), { create: false }).catch(() => {});
       }
@@ -120,6 +118,5 @@ export async function stopGraphBuild(host) {
   if (!b) return;
   host._graphBuild = null;
   b.abort.abort();
-  // Why: Teardown deletes this checkout next: a build that still writes there would make that fail.
   await b.done;
 }

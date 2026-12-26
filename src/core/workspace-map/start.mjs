@@ -13,12 +13,10 @@ import { scanEngineFor, scanModelsForScan } from '../workspace-scan-engine.mjs';
 import { pickEngine, scanRunPrompt, scanRunTitle } from '../workspace-scan-run.mjs';
 import { rootsHash, scanMemberProblems, setWorkspaceScanPick, workspaceSetHash } from '../workspaces.mjs';
 
-// Why: The run uses the member with the lowest key; any other one checks the models of another project.
 export function primaryMemberOf(paths) {
   return [...paths].sort((x, y) => { const a = projectKey(x), b = projectKey(y); return a < b ? -1 : a > b ? 1 : 0; })[0];
 }
 
-// Why: The id keeps the hash of its first project set: a live run would hold back scans of that old set.
 const setHashOf = (id) => workspaceSetHash(id) ?? String(id).slice(-8);
 
 function ownsWorkspaceTarget(r) {

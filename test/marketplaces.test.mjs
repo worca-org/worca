@@ -18,6 +18,7 @@ import { writePluginsLock, pluginsRoot } from '../src/core/plugins-lock.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { GithubError } from '../src/core/git-free/github.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 useTempHome(after);
 const execFileP = promisify(execFile);
@@ -312,6 +313,12 @@ test('seedBuiltinMarketplace: registers once with its branch, no git work, remov
   ]);
 });
 
+test('a key that a newer Worca wrote into marketplaces.json is still there after the next write', () => {
+  writeMarketplaces({ seededBuiltin: false, marketplaces: {}, newer: { kept: true } });
+  assert.equal(seedBuiltinMarketplace({ source: GH }).seeded, true);
+  assert.deepEqual(JSON.parse(readFileSync(marketplacesFile(), 'utf8')).newer, { kept: true });
+});
+
 test('seedBuiltinMarketplace: a local-checkout builtin (older worca) is replaced by the GitHub one; its unused cache goes', async () => {
   const { root } = await makeMarketRepo('old-builtin', ['x1']);
   writeMarketplaces({ seededBuiltin: false, marketplaces: {} });
@@ -454,6 +461,8 @@ test('marketplaceDisplayName: owner/repo on GitHub, the last two path segments o
     ['https://git.acme.dev/a/b?private_token=SECRET#top', 'a/b'],
     ['https://u:tok-secret@git.acme.dev:8443', 'git.acme.dev'],
     ['https://u:tok-secret@git.acme.dev:8443?private_token=SECRET#top', 'git.acme.dev'],
+    ['https://u:tok@with-a-raw-at@git.acme.dev', 'git.acme.dev'],
+    ['https://u:tok#with?marks@git.acme.dev', 'git.acme.dev'],
     ['https://git.acme.dev#top', 'git.acme.dev'],
     ['https://git.acme.dev?private_token=/SECRET', 'git.acme.dev'],
     ['file:///srv/markets/acme', 'acme'],
@@ -538,6 +547,7 @@ test('syncErrorOf: a failed sync as { message, code, at } — an HTTP status, ne
     { name: 'a raw @ in a password keeps no tail', run: () => assert.deepEqual(syncErrorOf(gitErr("fatal: repository 'https://u:p@ss@git.acme.dev/a/b/' not found\n"), AT), want("repository 'https://***@git.acme.dev/a/b/' not found", 'UNREACHABLE')) },
     { name: 'a timeout: no command line, no cache folder', run: () => assert.deepEqual(syncErrorOf(Object.assign(new Error(`Command failed: git clone --quiet --bare https://u:tok@git.acme.dev/a/b ${join(pluginsRoot(), '.cache', 'u-tok-git.acme.dev-a-b-1234abcd.git')}`), { killed: true, signal: 'SIGKILL', code: null, stderr: '' }), AT), want('timed out', 'UNREACHABLE')) },
     { name: "worca's cache folder never shows, with either slash", run: () => assert.deepEqual([join(pluginsRoot(), '.cache', 'u-tok-x-1234abcd.git'), `${pluginsRoot().replace(/\\/g, '/')}/.cache/u-tok-x-1234abcd.git`].map((p) => syncErrorOf(gitErr(`fatal: not a git repository: '${p}'\n`), AT)), [want("not a git repository: '<worca cache>'", 'SYNC_FAILED'), want("not a git repository: '<worca cache>'", 'SYNC_FAILED')]) },
+    { name: "worca's cache folder never shows when it is spelled with \\ and git prints it with /", run: () => withEnv({ WORCA_HOME: join(scratch, 'users\\me') }, () => assert.deepEqual(syncErrorOf(gitErr(`fatal: not a git repository: '${pluginsRoot().replace(/\\/g, '/')}/.cache/u-tok-x-1234abcd.git'\n`), AT), want("not a git repository: '<worca cache>'", 'SYNC_FAILED'))) },
     { name: 'a file-system error names no worca folder', run: () => assert.deepEqual(syncErrorOf(Object.assign(new Error(`EACCES: permission denied, mkdir '${join(pluginsRoot(), '.cache')}'`), { code: 'EACCES' }), AT), want("EACCES: permission denied, mkdir '<worca cache>'", 'SYNC_FAILED')) },
     { name: 'a git daemon refusal', run: () => assert.deepEqual(syncErrorOf(gitErr('fatal: remote error: access denied or repository not exported: /a/b\n'), AT), want('remote error: access denied or repository not exported: /a/b', 'UNREACHABLE')) },
     { name: 'a long message is cut to 300 characters', run: () => { const m = syncErrorOf(gitErr(`fatal: remote error: ${'x'.repeat(5000)}\n`), AT).message; assert.deepEqual([m.length, m.endsWith('…'), m.startsWith('remote error: xxx')], [300, true, true]); } },

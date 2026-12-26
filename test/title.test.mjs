@@ -196,6 +196,13 @@ test('generateTitle on codex: one codex spawn, read-only, codex\'s default model
   assert.ok(args.includes('model_reasoning_effort="low"'), 'the aux effort travels');
 });
 
+test('a title for a locked-down chat reaches its engine with the lockdown of the chat, not only read-only', async () => {
+  let seen = null;
+  const run = async (o) => { seen = o; return { text: 'Add Billing Export' }; };
+  await generateTitle('add a billing export', { engine: 'qwen', askLockdown: true, run });
+  assert.deepEqual([seen.engine, seen.sandbox, seen.askLockdown], ['qwen', 'read-only', true]);
+});
+
 test('a failing codex title keeps the provisional title and says which engine failed', POSIX_SHIM, async () => {
   const dir = tmpDir('worca-title-codex-fail-');
   const codex = fakeCodex(dir, null, { fail: '401 Unauthorized' });

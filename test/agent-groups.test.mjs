@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createGroupTracker, reapAgentGroups, reapAgentGroupsAtBoot, agentGroupsDir, processStartTicks } from '../src/core/agent-groups.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const fresh = () => tmpDir('agent-groups-');
@@ -142,6 +143,12 @@ test('processStartTicks reads a live process\'s start time and null for a dead o
   assert.ok(Number.isSafeInteger(t) && t > 0, `got ${t}`);
   assert.equal(processStartTicks(process.pid), t);
   assert.equal(processStartTicks(DEAD), null);
+});
+
+test('the start time is found after a process name that holds spaces and brackets', () => {
+  const before22 = Array.from({ length: 18 }, (_, i) => i).join(' ');
+  const restore = patchFs('readFileSync', (orig) => (p, ...rest) => (p === '/proc/42/stat' ? `42 ((npm run) x) S ${before22} 7701 0 0\n` : orig(p, ...rest)));
+  try { assert.equal(processStartTicks(42), 7701); } finally { restore(); }
 });
 
 test('reapAgentGroups tolerates a missing folder and a corrupt file', async () => {

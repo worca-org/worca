@@ -65,6 +65,12 @@ test('finding: the plain relay sidecar never contacts the corporate proxy, so no
   }
 });
 
+test('the plain relay sidecar refuses a host outside WORCA_EGRESS_ALLOW when no mode is set', { timeout: 30_000 }, async () => {
+  const side = await startLegacySidecar({ WORCA_EGRESS_ALLOW: '.acme.invalid' });
+  try { assert.match(await connectVia(side.port, 'other.invalid:443'), /^HTTP\/1\.1 403/); }
+  finally { await side.close(); }
+});
+
 test('finding: fetch() (the broker\'s model calls) cannot log in to an NTLM proxy from a proxy URL', { timeout: 30_000 }, async () => {
   const origin = await echoOrigin();
   const fake = await startFakeUpstream({ originPort: origin.port });

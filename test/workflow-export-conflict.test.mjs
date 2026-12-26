@@ -121,6 +121,18 @@ test('an unrecognized per-path resolution is skipped, never overwritten (fail cl
   assert.equal(applied.written.includes(skillPath), false);
 });
 
+test('a file the user chose to keep stays as it is when all other conflicts are overwritten', async () => {
+  const dest = await tmp();
+  const args = { workflowId: 'wf_default', destination: 'project', projectDir: dest, onConflict: 'overwrite' };
+  await applyExport(args);
+  const kept = join(dest, '.claude/skills/default/SKILL.md');
+  const other = join(dest, '.claude/agents/worca-cc-planner.md');
+  for (const path of [kept, other]) await writeFile(path, 'edited by hand', 'utf8');
+  await applyExport({ ...args, resolutions: { [kept]: 'keep' } });
+  assert.equal(await readFile(kept, 'utf8'), 'edited by hand');
+  assert.notEqual(await readFile(other, 'utf8'), 'edited by hand');
+});
+
 test('blanket namespace refuses a slug/skill collision instead of a broken export', async () => {
   const dest = await tmp();
   const wfA = await writeKeyGraph({ name: 'AlphaNS', keys: ['planner', 'implementer', 'reviewer'] });

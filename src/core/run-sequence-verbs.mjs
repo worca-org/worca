@@ -44,7 +44,6 @@ export async function noteSequenceStates({ now = Date.now(), isLive = () => fals
     const stop = stopOf(f.members, { grow: f.grow });
     if (stop) {
       const key = isGrowStop(stop) ? `grow:${stop.reason}:${stop.ticketId}` : `${stop.position}:${stop.ticketId}`;
-      // Why: Claim the stop before tell: two passes at once would post its card twice.
       const claimed = db.prepare('UPDATE run_sequences SET stop_key = ?, updated_at = ? WHERE id = ? AND (stop_key IS NULL OR stop_key <> ?)')
         .run(key, iso(now), id, key).changes;
       if (!claimed) continue;

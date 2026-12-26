@@ -94,8 +94,6 @@ export async function fetchTaskAttachments(src, attachments, opts = {}, d = {}) 
       taken.push(unique);
       stage ??= makeFetchFolder(d.base || fetchBase()).dir;
       const path = join(stage, unique);
-      // Why: The connector can still hold its download open: renamed instead of written
-      // from the checked bytes, the file could change after the check.
       writeFileSync(path, c.body, { flag: 'wx', mode: FILE_MODE });
       try { chmodSync(path, FILE_MODE); } catch {}
       used += c.size;

@@ -1,7 +1,7 @@
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { utimesSync, rmSync, writeFileSync, existsSync, appendFileSync } from 'node:fs';
+import { utimesSync, rmSync, writeFileSync, existsSync, appendFileSync, mkdirSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -9,6 +9,7 @@ import { templateWorld } from './helpers/git-dir.mjs';
 import { git, makeOrigin, cloneAs, branchFiles, rejectAllPushes, installFailingClientHooks, pushRawMarker, useGitSandbox } from './helpers/metrics-git.mjs';
 import { addProject } from '../src/core/projects.mjs';
 import { createWorkspace } from '../src/core/workspaces.mjs';
+import { createWorkspaceWithHomes } from '../src/core/workspace-scan-run.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { readTeamMetricsPrefs, writeTeamMetricsPrefs } from '../src/core/config.mjs';
 import { _testing as gitInfo } from '../src/core/git-info.mjs';
@@ -339,6 +340,19 @@ test('a workspace metrics home that is not a registered project still flushes', 
   assert.deepEqual(routed.results.map((r) => [r.slug, r.result]), [['ws-member', 'routed']], JSON.stringify(routed));
   const sink = await resolveProjectSink(member);
   assert.deepEqual([sink.ok, sink.slug, sink.delegated], [true, 'ws-home', true]);
+});
+
+test('a Folder member with a recording repository around it is not taken as the metrics home of a new workspace', async () => {
+  const { bare } = await recordingProject('around-docs');
+  const around = join(root, 'around');
+  const docs = join(around, 'docs');
+  const beside = join(root, 'beside');
+  mkdirSync(docs, { recursive: true });
+  await addProject({ name: 'docs', path: docs, vcs: 'none' });
+  for (const dir of [around, beside]) git(root, 'init', '-q', dir);
+  git(around, 'remote', 'add', 'origin', bare);
+  const { workspace } = await createWorkspaceWithHomes({ name: 'With docs', projectPaths: [docs, beside] });
+  assert.equal(workspace.metricsProject, null);
 });
 
 test('a branch whose config.json could not be fetched is never routed to (a marker never gets run files)', { skip }, async () => {

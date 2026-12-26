@@ -75,6 +75,10 @@ test('installedVersion: walks up like Node (hoisted global install) and prefers 
       });
       assert.equal(installedVersion('ws', path.join(root, 'app')), '8.18.0');
     } },
+    { name: 'installedVersion reads a package whose exports hide its package.json', run: () => {
+      const root = tree({ 'node_modules/closed/package.json': { version: '1.2.3', exports: { '.': './index.js' } } });
+      assert.equal(installedVersion('closed', root), '1.2.3');
+    } },
   ]);
 });
 

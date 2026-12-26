@@ -255,6 +255,13 @@ test('gitAvailable, gitState, onGitChange, GIT_MISSING, the git-off helper', asy
       off(); _testing.set({ available: false });
       assert.deepEqual(seen, [true, false, true]);
     } },
+    { name: 'a listener that throws does not turn a found git into a missing one, and the next listener is told', run: async () => {
+      _testing.reset();
+      _testing.useProbe(async () => ({ available: true, path: '/g', version: '2.0', reason: 'ok', checkedAt: Date.now() }));
+      const seen = []; const offs = [onGitChange(() => { throw new Error('boom'); }), onGitChange((s) => seen.push(s.available))];
+      try { assert.equal((await gitState({ fresh: true })).available, true); } finally { for (const off of offs) off(); }
+      assert.deepEqual(seen, [true]);
+    } },
     { name: '_testing.set fills a whole state from available', run: () => {
       assert.deepEqual({ ..._testing.set({ available: false }), checkedAt: 0 }, { available: false, path: null, version: null, reason: 'forced-off', checkedAt: 0 });
       assert.equal(_testing.set({ available: true, version: '2.43.0' }).reason, 'forced-on');

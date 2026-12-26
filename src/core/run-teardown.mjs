@@ -88,7 +88,6 @@ export async function teardownMember(host, key, info, branchRecord, { detached, 
   if (!merged && !readOnly && branchRecord && info.branch) noteLeftAt(branchRecord, await tipOf(host, key, info));
   const end = { retained, kept: false, merged, dropped: false, commit };
   if (retained) {
-    // Why: If the checkout is deleted by hand or lost before a discard, this copy is all that is left of the work.
     await host._snapshotRetained(info, label);
     return end;
   }
@@ -133,7 +132,6 @@ export async function stripClaudeMdSections(host, key, wt) {
         const after = stripClaudeMdFence(before, host.pipeline?.id);
         if (after !== before) await writeFileAtomic(at, after, { mode: (await lstat(at)).mode & 0o777 });
       }, { create: false });
-    // Why: A throw here would end the teardown before the agents' work is committed.
     } catch {}
   }
 }
@@ -199,19 +197,17 @@ export async function mergeBack(host, key, info, branchRecord, { retained = fals
     }
     return true;
   } catch (err) {
-    // Why: A throw here would skip saving the run's state and leave the other checkouts behind.
     return notMerged('failed', (err && err.message) || String(err));
   }
 }
 
 export async function closeMcp(host) {
-  host._mcpClosed = true;
-  await host._mcpTail;
+  host._manifestWritesClosed = true;
+  await host._manifestWrites;
   if (host.runRoot) await removeRunMcpConfig(host.runRoot).catch(() => {});
 }
 
 export async function teardownRunRoot(host) {
-  // Why: This config holds secrets: it goes first, as a later step can fail or keep the run root.
   await host._closeMcp();
   if (host.runRootMode !== 'detached') {
     if (host.isWorkspace) await host._teardownWorktreeAll();
@@ -266,7 +262,6 @@ async function teardownDetached(host) {
     let unopened = null; const unsaved = [];
     const own = await host._openCheckout(work).catch((err) => { unopened = err.message; });
     if (own) try {
-      // Why: Rescue before the removal, or an agent's edit to a mounted skill is lost.
       const rescued = await rescueModifiedMounts({
         baseDir: own, entries: host.injectedPaths?.[NO_PROJECT_KEY] ?? [], pipelineDir, scope: NO_PROJECT_KEY, pipelineId: host.pipeline?.id, unsaved,
       });
@@ -287,7 +282,6 @@ async function teardownDetached(host) {
     host.workDirs.delete(NO_PROJECT_KEY);
   }
   if (host.runRoot) {
-    // Why: The scan below skips .claude, so an agent's edit to a skill there would be lost without this.
     const unsaved = [];
     const rootRescued = await rescueModifiedMounts({
       baseDir: host.runRoot, entries: host.injectedPaths?.runRoot ?? [], pipelineDir,
@@ -372,7 +366,6 @@ export async function recordCommitFailure(host, result, { key = null, info, bran
   };
   let target = branchRecord;
   if (!target) {
-    // Why: With no record nothing says that work is kept here, and Archive or the sweep would delete it.
     target = { feature: info?.branch || null, worktreeDir: info?.worktreeDir || null };
     if (host.isWorkspace && key != null) {
       host.state.branches[key] = target;
@@ -415,11 +408,9 @@ export async function keepCheckoutByPolicy(host) {
   const { keepAfterRun } = await import('./checkout.mjs');
   const kept = await keepAfterRun({ pipelineId: host.state.id, log: (m) => host._log('worktree', 'info', m) });
   if (!kept) return;
-  // Why: Without this a later save of the run from memory erases the record of the kept checkout.
   await host._mirrorBranchRecords();
 }
 
-// Why: Without this the next _persist writes the old records back, and a kept checkout is forgotten.
 export async function mirrorBranchRecords(host) {
   const { findPipelineRowById } = await import('./runs/run-rows.mjs');
   const row = findPipelineRowById(host.state.id);
@@ -434,7 +425,6 @@ export async function mirrorBranchRecords(host) {
 }
 
 export async function checkBaseAfterRun(host) {
-  // Why: A try's branch is in Worca's copy of the project: this check would fetch from the network for it.
   if (host._isTestTry()) return;
   if (host.workMode !== 'git') return;
   if (host._isWorkspaceScan() || !host.state.id || !ENDED_SET.has(host.state.status)) return;
@@ -541,7 +531,6 @@ export async function commitWork(host, info, branchRecord = host.state.branch, {
     const out = await unstage(unstagePaths);
     if (!out.ok) return notStaged(out);
   }
-  // Why: Mounts keep git status from reading clean: a commit of nothing would fail and keep the checkout.
   if (excludePathspecs.length || forcePaths.length || unstagePaths.length) {
     const staged = await host._git(['diff', '--cached', '--quiet'], gitOpts);
     if (staged.ok) {

@@ -39,7 +39,6 @@ export function repoSlug(repoUrl) {
   const s = String(repoUrl);
   const readable = s
     .replace(/^[a-z+]+:\/\//i, '').replace(/\.git$/i, '')
-    // Why: Without the lookbehind a long run of dashes takes quadratic time and blocks the server.
     .replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|(?<!-)-+$/g, '')
     .slice(0, 80) || 'repo';
   return `${readable}-${createHash('sha1').update(s).digest('hex').slice(0, 8)}`;
@@ -247,7 +246,6 @@ async function computeManifestDelta(name, cache, entry, pinnedSha, candidateSha,
     const candDir = await exportSkillsAt(cache, candidateSha, entry.subdir, scratch, 'cand', exec);
     lifecycle = await mcpUpdatePreview(name, manifestMcp(pin), manifestMcp(cand), { pinDir, candDir });
   } finally {
-    // Why: fs.rm fails on a path longer than the system allows, which a plugin can ship; rm -rf does not.
     await rm(scratch, { recursive: true, force: true })
       .catch(() => (process.platform === 'win32' ? null : exec('rm', ['-rf', scratch])))
       .catch(() => {});
@@ -351,8 +349,6 @@ export async function exportVersion(name, sha, { exec = defaultExec, repoUrl, su
   const scratch = await mkdtemp(join(tmpdir(), 'worca-cc-export-'));
   const tarFile = join(scratch, 'export.tar');
   try {
-    // Why: Without --, git takes a plugin folder named --output=x, which the
-    // scan accepts, as an option and writes over a file.
     await gitDir(cache, ['-c', 'core.autocrlf=false', 'archive', '--format=tar', '-o', tarFile, ...(sub ? [sha, '--', sub] : [sha])], exec);
     const strip = sub ? ['--strip-components', String(sub.split('/').length)] : [];
     // Why: GNU tar on Windows takes the colon of a C:\ path in -f for a host name and cannot read backslashes in -C.

@@ -194,14 +194,12 @@ export function buildPrBody({ name, subdir, update, oldVersion, newVersion, work
 
 const execFileP = promisify(execFile);
 const GIT_TIMEOUT_MS = 120_000;
-// Why: An inherited GIT_DIR (a git hook, CI) would point this commit and push at another repository.
 const STRIP_ENV = [...GIT_ENV_DROP,
   'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_AUTHOR_DATE', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL', 'GIT_COMMITTER_DATE'];
 
 function defaultGit(cwd, args, { env = null, timeoutMs = GIT_TIMEOUT_MS } = {}) {
   const base = { ...(env || stripHostCredentials(process.env)) };
   for (const k of STRIP_ENV) delete base[k];
-  // Why: With the person's commit signing on, the commit would wait for a passphrase or fail.
   const argv = [...hookFreeArgs(), '-c', 'commit.gpgsign=false', '-c', 'push.gpgSign=false', ...args];
   return new Promise((done) => {
     execFile('git', argv, {
@@ -269,8 +267,6 @@ function liveCredentialValues(...envs) {
 }
 
 async function stagedFiles(d, repo, baseSha, subdir, scrub) {
-  // Why: Without -z git quotes a file name that is not ASCII, the read fails,
-  // and a credential in that file is published unscanned.
   const diff = await d.git(repo, ['diff', '--cached', '-z', '--name-status', '--no-renames', baseSha, '--', subdir]);
   if (!diff.ok) throw err(`git diff failed: ${scrub(diff.stderr)}`, 'GIT_FAILED');
   const parts = diff.stdout.split('\0');
@@ -331,7 +327,6 @@ async function pushOnce(d, repo, push, branch, sha, scrub) {
       if (mine.ok && theirs.ok && mine.stdout.trim() === theirs.stdout.trim()) return { ok: true, pushed: false };
     }
   }
-  // Why: A plain --force would drop what someone else pushed to this branch since the tip was read.
   const r = await d.git(repo, ['push', '--quiet', '--no-verify', `--force-with-lease=refs/heads/${branch}:${tip}`, url, `${sha}:refs/heads/${branch}`], { env: cred.env });
   if (!r.ok) return { ok: false, kind: classifyFetchError(r.stderr), error: scrub(scrubGitTail(r.stderr)) };
   return { ok: true, pushed: true };
@@ -371,8 +366,6 @@ export async function exportWorkflowToMarketplace({ workflowId, marketplaceId, p
     const remote = d.transport(target.cloneUrl);
     const base = target.ref || await remoteDefaultBranch(d, work, remote, read.env, scrub);
     if (!isSafeBranchName(base)) throw err(`unusable base branch name "${base}"`, 'GIT_FAILED');
-    // Why: A committed link spelled "Plugins" passes the check below, and on a disk that ignores
-    // letter case the export would write through it, outside the clone.
     const cl = await d.git(work, ['clone', '--quiet', '--no-tags', '--single-branch', '-c', 'core.symlinks=false', '--branch', base, remote, repo], { env: read.env });
     if (!cl.ok) throw err(`could not clone ${target.slug} (${base}): ${scrub(cl.stderr)}`, 'GIT_FAILED');
     const baseSha = await mustGit(d, repo, ['rev-parse', 'HEAD'], scrub);
@@ -440,8 +433,6 @@ export async function exportWorkflowToMarketplace({ workflowId, marketplaceId, p
       throw err(`the marketplace's .gitignore drops ${ignored.slice(0, 5).join(', ')}${ignored.length > 5 ? ', …' : ''}; the plugin would ship without them`, 'VALIDATION_FAILED');
     }
     const staged = await stagedFiles(d, repo, baseSha, subdir, scrub);
-    // Why: The push token can differ from the read token: read only at push time, it
-    // would miss the scan and could be published in a plugin file.
     const writeEnv = dryRun ? null : await d.gitEnv('write', target.cloneUrl);
     const leaks = findCredentialLeaks(staged.filter((f) => f.text !== undefined), liveCredentialValues(read.env, writeEnv?.env));
     if (leaks.length) {

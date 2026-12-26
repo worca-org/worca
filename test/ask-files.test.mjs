@@ -9,6 +9,8 @@ import {
   ASK_FILE_MIMES, sniffMime, refusePathShape, mimeMatchesAccept, isInside,
   snapshotAskFiles, readAskFileEntry, decodePlainText,
 } from '../src/core/ask-files.mjs';
+import { swappedWhileOpened } from './helpers/folder-flipper.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -285,6 +287,31 @@ test('snapshotAskFiles: a file an agent swaps for a pipe between the check and a
       assert.equal(waited, false, 'no wait');
     });
   }
+});
+
+test('snapshotAskFiles: a stored copy an agent swaps for a link before it is hashed is refused, not read through', { skip: process.platform === 'win32' }, async () => {
+  const root = await tmp(); const outside = await tmp();
+  await writeFile(join(root, 'a.png'), PNG);
+  await writeFile(join(outside, 'secret'), 'not for the agent');
+  const restore = patchFs('rename', (orig) => async (from, to) => {
+    await orig(from, to);
+    if (String(to).endsWith('0.png')) { fs.rmSync(to); fs.symlinkSync(join(outside, 'secret'), to); }
+  });
+  try {
+    await assert.rejects(snapshotAskFiles({ refs: [{ path: 'data.p', rel: 'a.png' }], roots: [root], destDir: join(await tmp(), 'ask-files', 'ask1') }), { code: 'ELOOP' });
+  } finally { restore(); }
+});
+
+test('snapshotAskFiles: a folder an agent swaps for a link after the check leaks no file from behind the link', { skip: process.platform === 'win32' }, async () => {
+  const root = await tmp(); const outside = await tmp(); const dest = join(await tmp(), 'ask-files', 'ask1');
+  await mkdir(join(root, 'pics'));
+  await writeFile(join(root, 'pics', 'a.png'), PNG);
+  await writeFile(join(outside, 'a.png'), Buffer.concat([PNG, Buffer.from('secret')]));
+  const { result, flips } = await swappedWhileOpened({ folder: join(root, 'pics'), target: outside },
+    () => snapshotAskFiles({ refs: [{ path: 'data.p', rel: 'pics/a.png' }], roots: [root], destDir: dest }));
+  assert.ok(flips > 1);
+  assert.deepEqual([result.files, result.errors.map((e) => e.code)], [[], ['file-path']]);
+  assert.equal(fs.existsSync(join(dest, '0.png')), false);
 });
 
 test('readAskFileEntry: the route reader — index only, no path input, unknown => null', async () => {

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { linkPlugin } from '../src/core/plugin-store.mjs';
-import { createProfile, writePluginConfig, readTicketUpdates, writeTicketUpdates } from '../src/core/plugin-config.mjs';
+import { createProfile, deleteProfile, writePluginConfig, readTicketUpdates, writeTicketUpdates } from '../src/core/plugin-config.mjs';
 import { setMockSourceResponses, PluginOpError } from '../src/core/plugin-shim.mjs';
 import { registerTicketUpdatesRoutes } from '../src/core/ticket-updates-routes.mjs';
 import { WebSocket } from 'ws';
@@ -181,6 +181,25 @@ test('projects and statuses: through the saved profile, unfiltered; a missing pr
   setMockSourceResponses({ listStatuses: undefined });
   assert.deepEqual((await call('GET', `${TU}/statuses${Q('acme', '&project=SHOP')}`)).json, { error: 'This plugin cannot update tickets.' });
   setMockSourceResponses(null);
+});
+
+test('a credential that the cut of the logged failure would split is masked before the cut', async (t) => {
+  const logged = [];
+  t.mock.method(console, 'error', (...a) => logged.push(a.join(' ')));
+  setMockSourceResponses({ listProjects: () => { throw new PluginOpError('network', `${'Y'.repeat(180)} ghp_${'FAKE'.repeat(9)}`); } });
+  try { await call('GET', `${TU}/projects${Q('acme')}`); } finally { setMockSourceResponses(null); }
+  assert.equal(logged.length, 1);
+  assert.match(logged[0], /Y ghp_<redacted>$/);
+});
+
+test('PUT: a connection removed while its plugin is asked is refused and gets no rules back', async () => {
+  createProfile('jira-source', 'leaving', 'Leaving');
+  await writePluginConfig('jira-source', SCHEMA, { baseUrl: 'https://acme.atlassian.net', email: 'ann@example.test', token: 'tok-SECRET-1234' }, 'leaving');
+  setMockSourceResponses({ capabilities: async () => { await deleteProfile('jira-source', 'leaving'); return { ticketUpdates: true }; } });
+  let r;
+  try { r = await call('PUT', TU, { ...VALID, profile: 'leaving' }); } finally { setMockSourceResponses(null); }
+  assert.deepEqual([r.status, r.json], [400, { error: 'plugin "jira-source" has no profile "leaving". Create it first' }]);
+  assert.equal(readTicketUpdates('jira-source', 'leaving', 'jira'), null);
 });
 
 test('PUT: §4\'s checks, the record on disk with who and when, then GET answers it; 409 without the capability', async () => {

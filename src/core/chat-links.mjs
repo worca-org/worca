@@ -46,8 +46,6 @@ const isBinary = (buf) => buf.subarray(0, TOOL_FOLDER_LIMITS.sniffBytes).include
 
 export { mapLimit };
 
-// Why: runGitCapture decodes stdout as text, which corrupts a binary file. Without the
-// guarded env, git config that an agent wrote could make git run a program.
 async function readBlobHead(repoDir, sha, max, timeoutMs) {
   const gone = () => new ChatLinkError('NOT_FOUND', 'That file cannot be read from the branch.');
   if (!gitAvailable() || !SHA_RE.test(sha)) throw gone();

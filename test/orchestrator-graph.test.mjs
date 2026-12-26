@@ -7,8 +7,10 @@ import { checkRows } from './helpers/rows.mjs';
 
 useTempHome(after);
 
+import { existsSync } from 'node:fs';
 import { rm, writeFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setImmediate as macrotask } from 'node:timers/promises';
 import { before } from 'node:test';
 import { SEED_TEMPLATES } from '../src/core/graph/seed-templates.mjs';
 import { writeGraphWorkflow } from '../src/core/workflows.mjs';
@@ -16,8 +18,10 @@ import { readPipelineForResume, artifactPaths, readPipelineExtras } from '../src
 import { setPipelineCostLimitUsd, addGlobalModel } from '../src/core/settings.mjs';
 import { BOOKEND_EXECUTION_IDS } from '../src/shared/graph/constants.mjs';
 import { formatGateHeader } from '../src/cli/render.mjs';
+import { runScratchDir } from '../src/core/run-manifest.mjs';
 import { outsOf } from './helpers/orchestrator-runners.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 let sandboxHome;
 const prevEnv = {};
@@ -194,22 +198,25 @@ test('progressFacts records the decomposition size and the latest review pass', 
   }
 });
 
-test('a loop gate asks with the POST /api/answer shape and "another" buys one more cycle', { timeout: 120000 }, async () => {
+const oneRoundOnly = async (tag) => {
   await seedGraphs();
-  const dir = gitDir('gate');
-  const tpl = SEED_TEMPLATES.find((t) => t.id === 'wf_quick-fix');
-  const wires = tpl.wires.map((w) => (w.config?.maxCycles ? { ...w, config: { ...w.config, maxCycles: 1 } } : w));
-  await writeGraphWorkflow({ id: 'wf_gate_probe', name: 'Gate probe', domain: tpl.domain, nodes: tpl.nodes, wires });
-  const orch = createOrchestrator({
-    projectDir: dir, workflowId: 'wf_gate_probe', prompt: 'demo', claude: { mock: true }, auto: false,
-  });
+  return { projectDir: gitDir(tag), workflowId: 'wf_quick-fix', prompt: 'demo', claude: { mock: true }, auto: false, overlay: { wires: { w5: { maxCycles: 1 } } } };
+};
+
+test('a loop gate asks at the limit set for this run, with the POST /api/answer shape, and "another" buys one more cycle', { timeout: 120000 }, async () => {
+  const orch = createOrchestrator(await oneRoundOnly('gate'));
   const gates = [];
+  const mistyped = [];
   orch.on('question', (q) => {
     if (q.kind !== 'gate') return setImmediate(() => orch.answer(q.id, { answers: [] }));
     gates.push(q);
-    setImmediate(() => orch.answer(q.id, { decision: gates.length === 1 ? 'another' : 'continue' }));
+    setImmediate(() => {
+      mistyped.push(orch.answer(q.id, { decision: 'anther' }));
+      orch.answer(q.id, { decision: gates.length === 1 ? 'another' : 'continue' });
+    });
   });
   const res = await orch.run();
+  assert.deepEqual(mistyped, [false], 'a mistyped answer is refused and the question stays open');
   assert.equal(res.status, 'done', res.error);
   assert.equal(orch.getState().endReached, true);
   assert.equal(gates.length, 1, 'the gate fired once; the second cycle was clean');
@@ -222,6 +229,64 @@ test('a loop gate asks with the POST /api/answer shape and "another" buys one mo
   assert.ok(Array.isArray(g.issues) && g.issues.length > 0, 'the gate carries the blocking issues');
   const impl = orch.getState().steps.filter((s) => s.agentKey === 'implementer').map((s) => s.ordinal);
   assert.deepEqual(impl, [1, 2], '"another" bought exactly one more implementer cycle');
+});
+
+test('a pause while a loop gate is open pauses the run, and the resume asks again', { timeout: 120000 }, async () => {
+  const opts = await oneRoundOnly('gate-pause');
+  const first = createOrchestrator(opts);
+  first.on('question', (q) => setImmediate(() => (q.kind === 'gate' ? first.pause() : first.answer(q.id, { answers: [] }))));
+  assert.equal((await first.run()).status, 'paused');
+  const second = createOrchestrator({ ...opts, resume: readPipelineForResume(first.getState().id) });
+  const asked = [];
+  second.on('question', (q) => { asked.push(q.kind); setImmediate(() => second.answer(q.id, { decision: 'continue' })); });
+  const res = await second.resume();
+  assert.equal(res.status, 'done', res.error);
+  assert.deepEqual(asked, ['gate']);
+});
+
+test('a stopped run waits for a step that still works until its engine is surely killed, however long that is set to take', { timeout: 60000 }, async (t) => {
+  const tpl = SEED_TEMPLATES.find((x) => x.id === 'wf_quick-fix');
+  const wires = tpl.wires.map((w) => (w.to.node === 'n_impl' && w.to.port === 'plan' ? { ...w, from: { node: 'n_task', port: 'task' } } : w));
+  await writeGraphWorkflow({ ...tpl, id: 'wf_side_by_side', name: 'Side by side', wires });
+  const working = Promise.withResolvers();
+  const otherEnded = Promise.withResolvers();
+  const turns = async () => { for (let i = 0; i < 20; i++) await macrotask(); };
+  let waits = null;
+  const producer = async (ctx) => {
+    if (ctx.nodeId === 'n_plan') { await working.promise; orch.stop(); throw ctx.signal.reason; }
+    working.resolve();
+    await otherEnded.promise;
+    await turns();
+    t.mock.timers.tick(20000);
+    await turns();
+    waits = orch._scheduler !== null;
+    t.mock.timers.reset();
+    return { outputs: outsOf(ctx), verdict: null, summary: 'late' };
+  };
+  const orch = createOrchestrator({ projectDir: gitDir('stop-grace'), workflowId: 'wf_side_by_side', prompt: 'demo', claude: { mock: true }, auto: true, runners: { producer } });
+  orch.on('exec', (e) => {
+    if (e.nodeId !== 'n_plan' || e.status !== 'error') return;
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+    otherEnded.resolve();
+  });
+  await withEnv({ WORCA_SIGKILL_GRACE_MS: '20000' }, async () => assert.equal((await orch.run()).status, 'stopped'));
+  assert.equal(waits, true);
+});
+
+test('every step finds the temp folder it is told to use, even when the step before it removed it', { timeout: 60000 }, async () => {
+  await seedGraphs();
+  const found = [];
+  const orch = createOrchestrator({
+    projectDir: gitDir('scratch'), workflowId: 'wf_quick-fix', prompt: 'demo', claude: { mock: true }, auto: true,
+    runners: { producer: async (ctx) => {
+      found.push(existsSync(runScratchDir(ctx.runRoot)));
+      await rm(runScratchDir(ctx.runRoot), { recursive: true });
+      return { outputs: outsOf(ctx), verdict: null, summary: 'x' };
+    } },
+  });
+  assert.equal((await orch.run()).status, 'done');
+  assert.ok(found.length > 1);
+  assert.ok(found.every(Boolean), JSON.stringify(found));
 });
 
 test('stop mid-run keeps the partial diff and leaves no resume point', { timeout: 120000 }, async () => {

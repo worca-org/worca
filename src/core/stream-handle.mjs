@@ -13,8 +13,7 @@ export function streamHandle(fh, res, { start = 0, end } = {}) {
   sendStream(fh.createReadStream({ start, end, autoClose: true }), res);
 }
 
-// Why: The file is closed here: a second close in the caller cuts the answer off.
-export async function sendRange(req, res, fh, { size, headers = {} }) {
+export async function sendRange(req, res, handedOverFh, { size, headers = {} }) {
   let streaming = false;
   try {
     res.set('Accept-Ranges', 'bytes');
@@ -35,8 +34,8 @@ export async function sendRange(req, res, fh, { size, headers = {} }) {
     res.set(headers);
     if (req.method === 'HEAD' || size === 0) { res.end(); return; }
     streaming = true;
-    streamHandle(fh, res, { start, end });
+    streamHandle(handedOverFh, res, { start, end });
   } finally {
-    if (!streaming) await fh.close().catch(() => {});
+    if (!streaming) await handedOverFh.close().catch(() => {});
   }
 }

@@ -70,7 +70,7 @@ test('migration: the mailbox table and its pending index exist on a fresh store'
   assert.ok(db.prepare('PRAGMA user_version').get().user_version >= 44);
 });
 
-test('claim is at-most-once and FIFO, carries actor and JSON payload; the losing side of a race gets null', async () => {
+test('claim is at-most-once and FIFO, carries actor and JSON payload; the losing side of a race gets null', async (t) => {
   await checkRows([
     { name: 'claim is at-most-once and FIFO; the losing side of a race gets null', run: async () => {
       insertPipeline({ id: 'ccc10001', title: 'mailbox demo', status: 'running' });
@@ -90,6 +90,17 @@ test('claim is at-most-once and FIFO, carries actor and JSON payload; the losing
       const cmd = claimPipelineCommand('ccc10001');
       assert.deepEqual(cmd.payload, { choice: 'approve' });
       assert.equal(claimPipelineCommand('ccc10001'), null);
+    } },
+    { name: 'a command that another process takes between the look and the claim is left to it', run: async () => {
+      enqueuePipelineCommand('ccc10001', 'stop');
+      let other;
+      const { prepare } = getDb();
+      t.mock.method(getDb(), 'prepare', function (sql) {
+        if (sql.startsWith('UPDATE') && other === undefined) { other = null; other = claimPipelineCommand('ccc10001', { by: 'other' }); }
+        return prepare.call(this, sql);
+      });
+      assert.equal(claimPipelineCommand('ccc10001'), null);
+      assert.deepEqual([other?.action, commandsOf('ccc10001').at(-1).consumed_by], ['stop', 'other']);
     } },
   ]);
 });

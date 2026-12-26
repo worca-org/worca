@@ -42,7 +42,6 @@ export function localSettingsTracked(projectDir) {
     git(projectDir, ['ls-files', '--error-unmatch', '--', LOCAL]);
     return true;
   } catch (err) {
-    // Why: Git gave no answer: say tracked, or Approve could write an approval into a committed file.
     return !(err?.status === 1 || err?.status === 128);
   }
 }
@@ -239,7 +238,6 @@ export async function unapprovedMcpjsonNames(cwd, projectDir = cwd, { homeDir = 
   const { servers } = await readMcpFile(join(cwd, '.mcp.json'));
   if (!servers || !Object.keys(servers).length) return [];
   const verdict = await mcpjsonApproval(projectDir || cwd, homeDir, () => {}, { git });
-  // Why: Disabled servers too: a work tree lacks the settings file that turned them off, and claude -p starts all.
   return Object.keys(servers).filter((n) => verdict(n) !== 'approved').sort();
 }
 

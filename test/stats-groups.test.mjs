@@ -8,6 +8,7 @@ import { getStats } from '../src/core/stats.mjs';
 import { recordCostDelta, recordAskCostDelta, roundUsd } from '../src/core/cost-budget.mjs';
 import { insertRunTags, editRunTags } from '../src/core/run-tags-store.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 useTempHome(after);
 let sandboxHome; const prevEnv = {};
@@ -213,3 +214,33 @@ test('report facts honour a tag filter and drop Ask Worca; no report key without
   assert.equal(s.report.ask, null);
   assert.equal('report' in getStats({ range: 'lastMonth', now: NOW }), false);
 });
+
+test('report facts: money of a deleted run stands on its own and is added to no other run', async () => {
+  const { id: kept } = await seedPipeline('/tmp/p', { status: 'done' });
+  const { id: gone } = await seedPipeline('/tmp/p', { status: 'done' });
+  setRun(kept, iso(5, 4)); setRun(gone, iso(5, 4));
+  recordCostDelta({ pipelineId: kept, amountUsd: 1, tsMs: at(5, 4) });
+  recordCostDelta({ pipelineId: gone, amountUsd: 2, tsMs: at(5, 4) });
+  getDb().prepare('DELETE FROM pipelines WHERE id = ?').run(gone);
+  const s = getStats({ range: 'custom', from: '2026-05-01', to: '2026-05-31', now: NOW, report: true });
+  assert.deepEqual(s.report.runs.map((x) => [x.id === kept, x.usd, x.spend]), [[true, 1, [[3, 1]]], [false, 2, [[3, 2]]]]);
+  assert.equal(s.totals.pipelineSpendUsd, 3);
+});
+
+test('a long custom range that starts and ends inside a month counts no money from outside it', () => {
+  recordCostDelta({ pipelineId: acme, amountUsd: 4, tsMs: at(1, 10) });
+  recordCostDelta({ pipelineId: acme, amountUsd: 0.25, tsMs: at(1, 20) });
+  const s = getStats({ range: 'custom', from: '2026-01-15', to: '2026-04-30', now: NOW });
+  assert.deepEqual(s.series.map((b) => b.spentUsd), [0.25, 0, 0, 0]);
+  const august = getStats({ range: 'custom', from: '2026-05-01', to: '2026-08-04', now: NOW });
+  assert.equal(august.bucket, 'month');
+  assert.equal(august.series.at(-1).spentUsd, 1.25, 'not the money of 5 August');
+});
+
+test('the days before a custom range are as many as in it, also when the clocks change inside it', () => withEnv({ TZ: 'Europe/Berlin' }, () => {
+  recordCostDelta({ pipelineId: acme, amountUsd: 8, tsMs: at(10, 12) });
+  recordCostDelta({ pipelineId: acme, amountUsd: 16, tsMs: at(10, 13) });
+  const s = getStats({ range: 'custom', from: '2026-10-20', to: '2026-10-26', now: new Date(2026, 10, 1) });
+  assert.equal(s.windowEndMs - s.windowStartMs, (7 * 24 + 1) * 3_600_000);
+  assert.equal(s.prev.spentUsd, 16, '13 to 19 October');
+}));

@@ -6,7 +6,7 @@ import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { appendRegularFile, appendRegularFileSync, copyRegularFile, openFolderIn, readAtMost, readRegularBytes, readRegularText, readRegularTextSync, regularFileUnder } from '../src/core/regular-file.mjs';
-import { gitPointerIn } from '../src/core/git-pointer.mjs';
+import { gitPointerIn, worktreeEntryOf } from '../src/core/git-pointer.mjs';
 import { swappedWhileOpened } from './helpers/folder-flipper.mjs';
 import { watchOpens } from './helpers/fs-gate.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -35,6 +35,18 @@ test('a file swapped for a pipe after the check is refused, not waited on', POSI
     syncBuiltinESMExports();
     closeSync(openSync(p, fsc.O_RDWR | fsc.O_NONBLOCK));
   }
+});
+
+test('a file swapped for a link after the check is refused, not followed', POSIX, async () => {
+  const dir = tmpDir('worca-regular-');
+  const [log, secret] = [join(dir, 'log'), join(dir, 'secret')];
+  writeFileSync(log, 'x');
+  writeFileSync(secret, 'SECRET');
+  const { result, flips } = await swappedWhileOpened({ folder: log, target: secret }, async () => [
+    await readRegularText(log).catch((err) => err.code),
+    await Promise.resolve().then(() => readRegularTextSync(log)).catch((err) => err.code),
+  ]);
+  assert.deepEqual([result, flips], [['ELOOP', 'ELOOP'], 2]);
 });
 
 test('a small file takes a small buffer however much may be read, and what it says it holds is no limit', async () => {
@@ -109,7 +121,7 @@ test('a copy whose source cannot be sized once it is open fails, and leaves neit
   } finally { await files.stop(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('a synchronous read never waits on a pipe an agent put in its place', POSIX, () => {
+test('a synchronous read or append never waits on a pipe an agent put in its place', POSIX, () => {
   const dir = tmpDir('worca-regular-pipes-');
   const src = (m) => JSON.stringify(new URL(`../src/core/${m}`, import.meta.url).href);
   const pipe = join(dir, 'pipe');
@@ -124,6 +136,8 @@ test('a synchronous read never waits on a pipe an agent put in its place', POSIX
     const { worktreeIsOwnCheckout } = await import(${src('git-guard.mjs')});
     const { gitMarkerTargetOk } = await import(${src('store.mjs')});
     const { readGitPointer } = await import(${src('git-pointer.mjs')});
+    const { appendRegularFileSync } = await import(${src('regular-file.mjs')});
+    await say('append', () => appendRegularFileSync(pipe, 'x'));
     await say('mcp', () => readMcpServers(pipe, 'x'));
     await say('project file', () => projectFileOwned('cursor', pipe));
     await say('own checkout', () => worktreeIsOwnCheckout(repo, '..'));
@@ -131,7 +145,7 @@ test('a synchronous read never waits on a pipe an agent put in its place', POSIX
     await say('pointer', () => readGitPointer(repo + '/.git'));
     process.exit(0);`;
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', timeout: 30_000, env: { ...process.env, WORCA_HOME: dir, HOME: dir } });
-  assert.deepEqual(r.stdout.trim().split('\n'), ['mcp:"threw"', 'project file:false', 'own checkout:false', 'marker:false', 'pointer:"threw"'], `waited after the last line; ${r.stderr}`);
+  assert.deepEqual(r.stdout.trim().split('\n'), ['append:"threw"', 'mcp:"threw"', 'project file:false', 'own checkout:false', 'marker:false', 'pointer:"threw"'], `waited after the last line; ${r.stderr}`);
 });
 
 test('no plain synchronous read of an MCP config or a .git file is left', async () => {
@@ -153,7 +167,18 @@ test('a .git pointer is read as git reads it, in one pass: `gitdir: ` at the sta
   for (const none of ['', 'gitdir:', 'gitdir: \n', ' gitdir: x', 'gitdir:\tx', 'ref: x\ngitdir: y']) assert.equal(gitPointerIn(none), null, JSON.stringify(none));
   const started = performance.now();
   gitPointerIn(`gitdir: x${' '.repeat(200_000)}y`);
+  gitPointerIn(`gitdir: x${'\n'.repeat(100_000)}y`);
   assert.ok(performance.now() - started < 1000, `${Math.round(performance.now() - started)} ms`);
+});
+
+test('a worktree is known by the link back from its git folder: a `.git` that names the git folder of another one leads nowhere', async () => {
+  const base = realpathSync(tmpDir('worca-regular-'));
+  const entry = join(base, 'entry');
+  for (const name of ['own', 'other', 'entry']) mkdirSync(join(base, name));
+  for (const name of ['own', 'other']) writeFileSync(join(base, name, '.git'), `gitdir: ${entry}\n`);
+  writeFileSync(join(entry, 'gitdir'), `${join(base, 'own', '.git')}\n`);
+  const entryOf = (name) => worktreeEntryOf({ path: join(base, name), at: (file) => join(base, name, file) });
+  assert.deepEqual([await entryOf('own'), await entryOf('other')], [entry, null]);
 });
 
 test('with a root, what counts is where the opened file is: a folder swapped for a link only while it is opened leads nowhere', POSIX, async () => {

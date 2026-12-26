@@ -168,16 +168,26 @@ test('files that stand in work/ after the end of the run: only those the run cou
   assert.deepEqual(back, [work], 'the folder was away when the run ended, and may be back');
 });
 
-test('a skill an agent changed in work/ that cannot be looked at when the run ends stays there, with the rest of work/', { timeout: 180000 }, async () => {
+function changedSkill(o) {
   const source = tmpDir('np-skill-');
   writeFileSync(join(source, 'SKILL.md'), 'v1');
+  const mount = join(worcaHome(), 'runs', o.pipeline.id, 'work', '.claude', 'skills', 'demo');
+  mkdirSync(mount, { recursive: true });
+  writeFileSync(join(mount, 'SKILL.md'), 'v2');
+  o.injectedPaths = { ...o.injectedPaths, [NO_PROJECT_KEY]: [...(o.injectedPaths?.[NO_PROJECT_KEY] ?? []), { path: '.claude/skills/demo', kind: 'skill', source }] };
+}
+
+test('a skill an agent changed in work/ is kept beside the run when the run ends, and never among its files', { timeout: 180000 }, async () => {
+  const { orch, res, pipelineId } = await runNoProject('wf_default', 'Make a hello page', { beforeTeardown: changedSkill });
+  assert.equal(res.status, 'done', res.error);
+  assert.equal(readFileSync(join(orch.pipeline.dir, 'stray', NO_PROJECT_KEY, '.claude', 'skills', 'demo', 'SKILL.md'), 'utf8'), 'v2');
+  assert.equal(existsSync(join(orch.pipeline.dir, 'work', '.claude', 'skills')), false);
+  assert.equal(existsSync(join(worcaHome(), 'runs', pipelineId)), false, 'the run root is gone');
+});
+
+test('a skill an agent changed in work/ that cannot be looked at when the run ends stays there, with the rest of work/', { timeout: 180000 }, async () => {
   const { orch, res, pipelineId } = await runNoProject('wf_default', 'Make a hello page', {
-    beforeTeardown: (o) => {
-      const mount = join(worcaHome(), 'runs', o.pipeline.id, 'work', '.claude', 'skills', 'demo');
-      mkdirSync(mount, { recursive: true });
-      writeFileSync(join(mount, 'SKILL.md'), 'v2');
-      o.injectedPaths = { ...o.injectedPaths, [NO_PROJECT_KEY]: [...(o.injectedPaths?.[NO_PROJECT_KEY] ?? []), { path: '.claude/skills/demo', kind: 'skill', source }] };
-    },
+    beforeTeardown: changedSkill,
     during: (teardown) => withUnopenable((name) => name === 'skills', teardown),
   });
   assert.equal(res.status, 'done', res.error);

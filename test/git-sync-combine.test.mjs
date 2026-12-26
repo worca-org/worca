@@ -101,3 +101,19 @@ test('writeCombinedBranch refuses a branch that exists with other commits, and a
   assert.match(r.error, /already exists with other commits/);
   assert.equal((await writeCombinedBranch(w.a, { branch: 'worca-cc/x', combine: { status: 'conflicts' }, message: 'm' })).kind, 'bad-request');
 });
+
+test('writeCombinedBranch: two members with the same head: a retry still knows its own commit', async () => {
+  const w = groupWorld([['f.txt', 'x\n']]);
+  g(w.a, 'branch', 'b2', 'b1');
+  const combine = await checkCombine(w.a, { branches: ['b1', 'b2'] });
+  const write = () => writeCombinedBranch(w.a, { branch: 'both', combine, message: 'm' });
+  assert.deepEqual([(await write()).via, (await write()).via], ['created', 'reused']);
+});
+
+test('writeCombinedBranch: a branch of that name made meanwhile keeps its commits', async () => {
+  const w = groupWorld([['f.txt', 'x\n'], ['g.txt', 'y\n']]);
+  const combine = await checkCombine(w.a, { branches: ['b1', 'b2'] });
+  _testing.setRunner((args, opts) => { if (args[0] === 'update-ref') g(w.a, 'branch', 'both', 'dev'); return _testing.defaultRun(args, opts); });
+  const r = await writeCombinedBranch(w.a, { branch: 'both', combine, message: 'm' });
+  assert.deepEqual([r.ok, r.kind, g(w.a, 'rev-parse', 'both')], [false, 'exists', g(w.a, 'rev-parse', 'dev')]);
+});

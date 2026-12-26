@@ -41,7 +41,7 @@ test('a name another engine reads is an option callers set, or runClaude holds i
   const claude = namesRead(runClaudeProcess);
   const theirs = [...new Set(OTHER_ENGINES.flatMap(namesRead))].filter((n) => !claude.includes(n)).sort();
   assert.deepEqual(theirs.filter(reaches), ['askLockdown', 'images', 'mcpjsonProjectDir', 'noGit', 'sandbox', 'serverAliasSeed', 'writableDirs'],
-    'an engine reads a new name: add it here when callers set it, or to ENGINE_TEST_HOOKS in claude-runner.mjs when only tests do');
+    'an engine reads a new name: add it here when callers set it, or to ENGINE_DIRECT_ONLY in claude-runner.mjs when only direct calls of an engine do');
   assert.deepEqual(theirs.filter((n) => !reaches(n)),
     ['allowCommands', 'chatHome', 'cliDefault', 'homeDir', 'onUsageLimit', 'platform', 'probe', 'scratchBase', 'unsandboxedCommands', 'usageDir']);
 });

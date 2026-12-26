@@ -110,6 +110,13 @@ test('stop on the ask stops the run before any node ran', async () => {
   assert.equal(started(h.execs).length, 0);
 });
 
+test('an ask that is withdrawn instead of answered starts nothing: only an agreement does', async () => {
+  const h = start([DRAFT], { onAsk: (q, orch) => orch._dismissPendingAsk() });
+  const res = await h.done;
+  assert.deepEqual([res.status, res.detail], ['paused', 'attached requirements were not agreed']);
+  assert.equal(started(h.execs).length, 0);
+});
+
 test('the open ask is stamped on the resume point: it carries the list, agreements included', async () => {
   let point = null;
   const h = start([READY, DRAFT], {

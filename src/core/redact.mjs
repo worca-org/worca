@@ -22,11 +22,9 @@ export function redactDeep(value, depth = 0) {
 
 const PEM_ARMOR_RE = /^-----(BEGIN|END) [A-Z0-9 ]+-----$/;
 
-// Why: Output arrives trimmed, one line at a time and JSON-escaped: a secret is hidden only in the forms listed here.
 const valueForms = (v) => [v, v.trim(), ...v.split(/\r\n|\r|\n/).map((l) => l.trim()).filter((l) => !PEM_ARMOR_RE.test(l))]
   .flatMap((f) => [f, JSON.stringify(f).slice(1, -1)]);
 
-// Why: Longest first: a short secret that is part of a longer one would leave the rest of the longer one readable.
 export function createRedactor(values) {
   const list = [...new Set((Array.isArray(values) ? values : []).filter((v) => typeof v === 'string').flatMap(valueForms)
     .filter((v) => v.length >= 8))].sort((a, b) => b.length - a.length);

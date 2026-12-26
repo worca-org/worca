@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { WebSocket } from 'ws';
 import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { _resetForTests } from '../src/core/db.mjs';
+import { getDb, _resetForTests } from '../src/core/db.mjs';
 import { writeStoreMeta } from '../src/core/artifacts.mjs';
 import { seedPipeline, seedWorkspacePipeline } from './helpers/db-seed.mjs';
 import { checkRows } from './helpers/rows.mjs';
@@ -184,7 +184,8 @@ test('run-level error paths: an unknown run 404s on every verb; a run with no pa
   ]);
 });
 
-test('GET reports the sections the protected-path floor will refuse', async () => {
+test('GET reports the sections the protected-path floor will refuse, also for a run on the permissive guardrails', async () => {
+  getDb().prepare("UPDATE pipelines SET guardrails_id = 'permissive' WHERE id = ?").run(run.id);
   const listed = await j(url());
   assert.equal(listed.status, 200);
   assert.deepEqual(listed.body.protectedPaths, ['.env'],

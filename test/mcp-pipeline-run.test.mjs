@@ -123,6 +123,8 @@ test('deviations: from the run policy\'s Team set, persisted even after an earli
     result: 'API Error: 400 {"message":"tools.3.custom.name: String should have at most 128 characters"}',
   }) });
   box.orch = orch1;
+  const frames = [];
+  for (const event of ['state', 'exec', 'log', 'done']) orch1.on(event, (e) => frames.push(JSON.stringify(e)));
   orch1._resolvePolicy = policy(true);
   assert.equal((await orch1.run()).status, 'paused');
   const m1 = await readRunManifest(orch1.runRoot);
@@ -130,11 +132,13 @@ test('deviations: from the run policy\'s Team set, persisted even after an earli
   assert.ok(m1.warnings.includes(named), 'the 400 names the untested copy and its set');
   assert.ok((await readFile(join(orch1.getState().pipelineDir, 'live-log.ndjson'), 'utf8')).includes(failed), 'the warning reached the run log before it closed');
   orch1._onAgentEvent('planner', { type: 'system', raw: { type: 'system', subtype: 'init', model: 'm', mcp_servers: [{ name: `sentry_${slug}`, status: 'disabled' }] } });
-  await orch1._mcpTail;
+  await orch1._manifestWrites;
   assert.deepEqual((await readRunManifest(orch1.runRoot)).mcpStatus, { [`sentry_${slug}`]: 'failed' }, 'a late init after the pause writes nothing');
   assert.deepEqual(serversOf(run1[0]), [`sentry_${slug}`], 'the opted-out membership does not start');
   assert.deepEqual(readPolicyState(orch1.state.id).deviations, ['mcp-off:github', 'mcp-missing:linear'], 'persisted as a patch');
   const saved = readPipelineForResume(orch1.state.id);
+  assert.ok(orch1.mcpLayer.redact.includes(SENTRY_SECRET), 'the run holds the secret');
+  for (const [where, text] of [['an event', frames.join('\n')], ['the row', JSON.stringify(saved.row)], ['run.json', JSON.stringify(m1)]]) assert.ok(!text.includes(SENTRY_SECRET), `the secret is in ${where}`);
   assert.deepEqual(JSON.parse(saved.row.resume_point).mcpOptOut, [`${set.id}|manual:pg`], 'the opt-out rides the resume point');
 
   const docs = await addManualServer('docs', { type: 'http', url: 'https://docs.example.com/mcp', fields: [], description: 'Docs' });
@@ -359,7 +363,7 @@ test('§10: init statuses become one warning per copy and status, kept in run.js
   orch._onAgentEvent('planner', init([{ name: 'sentry_billing', status: 'failed' }, { name: 'pg_billing', status: 'disabled' }]));
   orch._onAgentEvent('reviewer', init([{ name: 'sentry_billing', status: 'connected' }, { name: 'pg_billing', status: 'disabled' }]));
   orch._onAgentEvent('planner', init([{ name: 'sentry_billing', status: 'failed' }, { name: 'pg_billing', status: 'disabled' }]));
-  await orch._mcpTail;
+  await orch._manifestWrites;
   const m = await readRunManifest(orch.runRoot);
   assert.deepEqual(m.mcpStatus, { sentry_billing: 'failed', pg_billing: 'disabled', jira: 'absent' });
   assert.deepEqual(m.warnings, [
@@ -376,7 +380,7 @@ test('§10: init statuses become one warning per copy and status, kept in run.js
   const bad = { type: 'result', raw: { type: 'result', is_error: true, result: 'API Error: 400 {"message":"tools.12.custom.name: String should have at most 128 characters"}' } };
   orch._onAgentEvent('planner', bad);
   orch._onAgentEvent('reviewer', bad);
-  await orch._mcpTail;
+  await orch._manifestWrites;
   assert.deepEqual((await readRunManifest(orch.runRoot)).warnings.slice(4), [
     'an MCP tool name is too long for this model; Test the servers in Billing, General (pg_billing, jira)',
   ]);
@@ -395,7 +399,7 @@ test('§10: a run.json write still queued on the MCP chain when the run ends lan
   const late = {
     ...base,
     verifier: async (ctx) => {
-      orch._mcpChain(() => drained.then(() => orch._recordRunWarning('late MCP line')));
+      orch._queueManifestWrite(() => drained.then(() => orch._recordRunWarning('late MCP line')));
       return base.verifier(ctx);
     },
   };
@@ -403,8 +407,8 @@ test('§10: a run.json write still queued on the MCP chain when the run ends lan
   const teardown = orch._teardownRunRoot.bind(orch);
   let tearingDown = false;
   orch._teardownRunRoot = (...a) => { tearingDown = true; return teardown(...a); };
-  let tail = orch._mcpTail;
-  Object.defineProperty(orch, '_mcpTail', {
+  let tail = orch._manifestWrites;
+  Object.defineProperty(orch, '_manifestWrites', {
     configurable: true, enumerable: true,
     get: () => { if (tearingDown) release(); return tail; },
     set: (v) => { tail = v; },
@@ -412,6 +416,6 @@ test('§10: a run.json write still queued on the MCP chain when the run ends lan
   assert.equal((await orch.run()).status, 'done');
   assert.ok((await readRunManifest(orch.getState().pipelineDir)).warnings.includes('late MCP line'), 'teardown waited for the chain');
   orch._onAgentEvent('planner', init([{ name: orch.mcpLayer.copies[0].name, status: 'failed' }]));
-  await orch._mcpTail;
+  await orch._manifestWrites;
   assert.equal(existsSync(orch.runRoot), false, 'the removed run root is never recreated');
 });

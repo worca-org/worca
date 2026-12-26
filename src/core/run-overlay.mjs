@@ -91,7 +91,6 @@ export function parseOverlayNodes(raw, { what = 'overlay.nodes', keys = OVERLAY_
     if (!sel || typeof sel !== 'object' || Array.isArray(sel)) { errors.push(OVERLAY_ERRORS.entry(what, id)); continue; }
     const entry = {};
     const ks = Object.keys(sel);
-    // Why: A body can carry millions of keys: one error for each could fill the server's memory.
     if (ks.length > keys.length + (allowRoles ? 1 : 0)) { errors.push(OVERLAY_ERRORS.keys(what, id, keys)); continue; }
     for (const k of ks) {
       const v = sel[k];

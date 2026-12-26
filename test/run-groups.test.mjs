@@ -150,6 +150,14 @@ test('a skipped run sequence member says so (skipped: true); every other member 
   assert.deepEqual(g.members.filter((m) => m.position !== 2).map((m) => 'skipped' in m), [false, false, false]);
 });
 
+test('a deleted run of a run sequence stays in its group, with the status it ended with', async () => {
+  const s = await teamAccounts();
+  getDb().prepare("UPDATE pipelines SET status = 'done', deleted_at = ? WHERE id = ?").run(new Date(NOW).toISOString(), s.run1);
+  const g = seqGroup(s.id);
+  assert.deepEqual([g.members[0].pipelineId, g.members[0].status], [s.run1, 'done']);
+  assert.equal(g.state, 'waiting', 'the next run still has its turn');
+});
+
 test('a run sequence\'s group carries sourceBranch, pr {open, mode} and createdAt (the group page\'s facts footer)', async () => {
   const s = await teamAccounts();
   const g = seqGroup(s.id);

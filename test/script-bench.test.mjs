@@ -238,6 +238,16 @@ test('an unsaved draft runs beside the real file and the draft file is removed â
   assert.deepEqual(draftsLeft(), [], 'the refused draft wrote no file');
 });
 
+test('an unsaved draft can import a helper that lies beside the saved scripts', async () => {
+  mkdirSync(userScriptsDir(), { recursive: true });
+  const helper = join(userScriptsDir(), 'bench-helper.mjs');
+  writeFileSync(helper, 'export const word = "from the helper";\n');
+  const draft = { meta: { metaVersion: 2, displayName: 'D', runtime: 'node', inputs: [], outputs: [] },
+    source: 'import { word } from "./bench-helper.mjs";\nexport default async () => ({ summary: word });\n' };
+  assert.equal((await runBenchOnce({ key: 'importer', draft }, { registry: {}, agentKeys: [] })).summary, 'from the helper');
+  rmSync(helper);
+});
+
 test('caps: 2 across the server, 1 per key', async () => {
   const registry = nodeScript('export default async function () { await new Promise((r) => setTimeout(r, 400)); return { summary: "slow", outputs: { log: { value: "s" } } }; }\n');
   const other = layer('bench2', { displayName: 'Bench 2', runtime: 'node', file: 'bench2.mjs', timeoutMs: 20000,

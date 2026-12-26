@@ -102,7 +102,6 @@ function openOwn(p, flags, uid) {
   } catch (err) { closeSync(fd); throw err; }
 }
 
-// Why: In the shared group, every person's agent could read this token.
 export function claimFileForAgent(file, id, { uid = process.getuid?.() ?? null } = {}) {
   if (!id || !Number.isInteger(id.runGid)) return;
   const fd = openOwn(file, constants.O_RDONLY, uid);
@@ -150,7 +149,6 @@ export function claimExtrasDir(dir, id, { uid = process.getuid?.() ?? null, fdOp
   return failed;
 }
 
-// Why: In the shared group, every other person's agent could open this run folder.
 export function claimForAgent(dir, id, { uid = process.getuid?.() ?? null, mode = 0o2770, sharedFallback = false } = {}) {
   if (!id) return;
   const gid = Number.isInteger(id.runGid) ? id.runGid : sharedFallback && Number.isInteger(id.gid) ? id.gid : null;
@@ -164,8 +162,6 @@ export function claimForAgent(dir, id, { uid = process.getuid?.() ?? null, mode 
   try { fchmodSync(pfd, (fstatSync(pfd).mode & 0o7777) | 0o1000); } finally { closeSync(pfd); }
 }
 
-// Why: Take write off a folder before listing it, and follow no link and wait
-// on no pipe: an agent may still swap what is inside.
 export function readOnlyForAgents(root) {
   const walk = (p) => {
     let fd;

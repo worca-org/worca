@@ -82,6 +82,13 @@ test('catalog: add/update/read an upstream entry; env routing keys are rejected 
   });
 });
 
+test('a model with an upstream takes no ANTHROPIC_API_KEY: the CLI would use it instead of the bridge\'s token', async () => {
+  await withSandbox(async () => {
+    const upstream = { provider: 'openai', api: 'openai-chat', model: 'm' };
+    await assert.rejects(addGlobalModel({ id: 'x', upstream, env: { ANTHROPIC_API_KEY: 'k' } }), /ANTHROPIC_API_KEY.*cannot be set on a model with an upstream/);
+  });
+});
+
 test('reader: a malformed upstream is dropped loudly, a clashing env key is dropped for the bridge', async () => {
   await withSandbox(async () => {
     const { writeFile, mkdir } = await import('node:fs/promises');

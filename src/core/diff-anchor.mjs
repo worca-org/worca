@@ -2,7 +2,6 @@ import { splitPatchSections, patchIndex, sectionKey, parseFileSection, MAX_FILE_
 import { isSecretPath as isProtectedBasename } from './secret-paths.mjs';
 import { GUARDRAIL_PRESETS } from './guardrails.mjs';
 
-// Why: Never the run's own set: a run on the permissive guardrails would then show secret files here.
 export const SECURE_PROTECTED_PATHS = Object.freeze([...GUARDRAIL_PRESETS.secure.protectedPaths]);
 
 export class AnchorError extends Error {
@@ -100,7 +99,6 @@ export function protectedSectionKeys(patchText, protectedPaths = SECURE_PROTECTE
   return out;
 }
 
-// Why: These rows can hold secrets as they stand in the file: the caller has to redact them before a model reads them.
 export function hunkContext(patchText, { project = null, path, side, line } = {}, radius = 3) {
   const text = String(patchText ?? '');
   const members = patchMembers(text);

@@ -66,6 +66,7 @@ test('liveDiff merges tracked edits with unstaged new files and never touches th
   assert.match(out.patch, /b\/src\/deep\.js/);
   assert.doesNotMatch(out.patch, /worca\/m\.md/);
   assert.equal(out.untrackedCapped, false);
+  assert.equal(git(['ls-files']).stdout, '.gitignore\nkeep.txt\n');
   assert.equal(git(['diff', '--cached', '--name-only']).stdout.trim(), '');
 });
 

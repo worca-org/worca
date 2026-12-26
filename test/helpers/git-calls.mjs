@@ -8,7 +8,7 @@ export async function gitCalls(fn, { before = () => {} } = {}) {
   const orig = Object.fromEntries(names.map((n) => [n, cp[n]]));
   for (const n of names) {
     cp[n] = function (cmd, args, ...rest) {
-      if (cmd === 'git') { calls.push(`${n.endsWith('Sync') ? 'sync' : 'async'} ${(args || []).join(' ')}`); before(args || []); }
+      if (cmd === 'git') { calls.push(`${n.endsWith('Sync') ? 'sync' : 'async'} ${(args || []).join(' ')}`); before(args || [], rest[0]); }
       return orig[n].call(this, cmd, args, ...rest);
     };
   }

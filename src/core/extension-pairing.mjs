@@ -100,11 +100,9 @@ export function createExtensionPairing({ file, now = () => Date.now() } = {}) {
   const pending = new Map();
   const rate = new Map();
 
-  // Why: A change starts from the file, not from memory: a person may have corrected it since it was read.
   const stored = () => (readJsonToChange(file(), HOLDS).paired ?? []).filter(validEntry);
   const known = () => { try { return paired ??= stored(); } catch { return []; } };
   function save(entries) {
-    // Why: Written first: after a failed write, a browser removed only in memory is paired again on restart.
     writeJsonAtomic(file(), { version: 1, paired: entries }, { mode: 0o600 });
     paired = entries;
   }
@@ -177,7 +175,6 @@ export function createExtensionPairing({ file, now = () => Date.now() } = {}) {
       createdAt: new Date(now()).toISOString(),
       lastUsedAt: null,
     };
-    // Why: Counts pairings known only from memory too: their open sockets must close when the token is replaced.
     const replaced = [...new Set([...before, ...known()].filter((e) => e.origin === p.origin).map((e) => e.id))];
     save([...before.filter((e) => e.origin !== p.origin), entry]);
     p.state = 'approved';
@@ -190,7 +187,6 @@ export function createExtensionPairing({ file, now = () => Date.now() } = {}) {
   function touch(e) {
     const t = now();
     if (e.lastUsedAt && t - Date.parse(e.lastUsedAt) < TOUCH_EVERY_MS) return;
-    // Why: Without the catch a stamp that cannot be saved fails the request, and from a socket ends Worca.
     e.lastUsedAt = new Date(t).toISOString();
     try {
       const before = stored();

@@ -71,7 +71,6 @@ export async function testModel(id, { signal, bin, run = runClaude, signedOut = 
   let bridgeFailure = null;
   const onBridgeFailure = (e) => { if (e && !e.tag && String(e.catalogId || '').toLowerCase() === want) bridgeFailure = e; };
   bridgeEvents.on('failure', onBridgeFailure);
-  // Why: These CLIs read config from their folder and some keep a shell on: never the server's own folder.
   let scratch = null;
   try {
     if (OWN_SIGNIN_ENGINES.includes(engine) || engine === 'copilot') scratch = mkdtempSync(join(tmpdir(), 'worca-model-test-'));
@@ -85,7 +84,6 @@ export async function testModel(id, { signal, bin, run = runClaude, signedOut = 
       ...(engine === 'copilot' ? {} : { effort: AUX_EFFORT }),
       permissionMode: 'acceptEdits',
       allowedTools: [],
-      // Why: With only allowedTools: [] every tool stays on, so a tested endpoint could edit the server's folder.
       ...(onClaude ? { tools: [], strictMcpConfig: true } : {}),
       signal: ctrl.signal,
       bin,

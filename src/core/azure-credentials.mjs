@@ -1,7 +1,6 @@
 import { stripGithubCredentials, tokenMode } from './github-credentials.mjs';
 import { withGitConfig } from './git-guard.mjs';
 
-// Why: A token variable missing from the two lists here reaches every agent's environment.
 export const AZURE_DEVOPS_CREDENTIAL_KEYS = Object.freeze([
   'WORCA_ADO_TOKEN', 'WORCA_ADO_READ_TOKEN', 'WORCA_ADO_WRITE_TOKEN', 'AZURE_DEVOPS_EXT_PAT', 'WORCA_ADO_GIT_TOKEN',
 ]);

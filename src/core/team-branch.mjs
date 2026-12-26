@@ -39,7 +39,6 @@ export async function metricsGitEnv(cwd) {
 
 const noHooksDir = () => join(worcaHome(), 'metrics', 'no-hooks');
 
-// Why: A signing prompt nobody can answer would hold a team commit until git is killed.
 function hookFreeArgs() {
   let dir;
   try { dir = noHooksDir(); } catch { return ['-c', 'commit.gpgsign=false', '-c', 'push.gpgSign=false']; }
@@ -49,7 +48,6 @@ function hookFreeArgs() {
 function gitBaseEnv(base) {
   const out = { ...base };
   for (const k of STRIP_ENV) delete out[k];
-  // Why: GIT_SSH_COMMAND set here would silently beat the user's core.sshCommand, with its key and agent.
   return { ...out, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_PAGER: 'cat', GIT_ASKPASS: '', SSH_ASKPASS: '' };
 }
 
@@ -60,7 +58,6 @@ async function defaultGit(cwd, args, { timeoutMs = 60_000, env = null } = {}) {
     if (cred.error) console.warn(`[worca] metrics/policy git ${args[0]}: ${cred.error}`);
     base = cred.env;
   } else {
-    // Why: Local git commands get no token: a program that the repository's config starts would inherit it.
     base = stripHostCredentials(process.env);
   }
   let guarded;
@@ -137,7 +134,6 @@ export async function ensureBranchWorktree(dir, projectDir, branch, { onRecreate
     if (!gitAvailable()) return dir;
     const top = await runTeamGit(dir, ['rev-parse', '--show-toplevel'], { timeoutMs: 10_000 });
     let healthy = false;
-    // Why: realpathSync keeps the typed letter case, git gives the disk's: a good checkout would be remade.
     try { healthy = top.ok && realpathSync.native(top.stdout.trim()) === realpathSync.native(dir); } catch { healthy = false; }
     if (healthy) return dir;
     await removeWorktreeDir(dir, projectDir);

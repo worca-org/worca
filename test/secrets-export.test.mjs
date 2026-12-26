@@ -23,7 +23,7 @@ after(() => {
 const { exportSecrets } = await import('../src/core/secrets/export.mjs');
 const { restoreMcpSecretRefs } = await import('../src/core/mcp/store.mjs');
 const { migrateSecretsIfEnabled, startSecretVault } = await import('../src/core/secrets/flag.mjs');
-const { secretVaultSettingOn, setSecretVaultEnabled } = await import('../src/core/settings.mjs');
+const { restoreSettingsSecretRefs, secretVaultSettingOn, setSecretVaultEnabled } = await import('../src/core/settings.mjs');
 const { osItemName } = await import('../src/core/secrets/os-store.mjs');
 const { createVault } = await import('../src/core/secrets/vault.mjs');
 const { newVaultRef } = await import('../src/core/secrets/refs.mjs');
@@ -197,6 +197,16 @@ test('an MCP secret the export could not read keeps its reference and its vault 
   assert.equal(got['mcp.password'].raw, 'read');
   assert.equal(got['mcp.token'].ref, true);
   assert.equal(got['mcp.token'].value, secretSlots().find((s) => s.id === 'mcp.token').value);
+});
+
+test('a key saved while the export runs is not overwritten by the old value; the other keys come back', async () => {
+  const c = await fresh({ migrate: false, seed: false });
+  const providers = { openai: { apiKey: newVaultRef() }, anthropic: { apiKey: 'sk-saved-meanwhile' } };
+  const settings = secretFiles(c.home, c.worca).settings;
+  writeFileSync(settings, JSON.stringify({ providers }), { mode: 0o600 });
+  const swap = (name, ref) => ({ path: ['providers', name, 'apiKey'], ref, value: `sk-old-${name}` });
+  assert.deepEqual(await restoreSettingsSecretRefs([swap('openai', providers.openai.apiKey), swap('anthropic', newVaultRef())]), { restored: 1 });
+  assert.deepEqual(JSON.parse(readFileSync(settings, 'utf8')).providers, { openai: { apiKey: 'sk-old-openai' }, anthropic: providers.anthropic });
 });
 
 test('changed: an entry sealed after the snapshot keeps the vault and the item; every slot reads its original; a rerun completes', async () => {

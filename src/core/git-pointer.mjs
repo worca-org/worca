@@ -3,7 +3,6 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { readRegularText, readRegularTextSync } from './regular-file.mjs';
 
 function withoutLineEnd(text) {
-  // Why: An agent can fill `.git` with line ends: a regex for them would hold the server for minutes.
   let end = text.length;
   while (end && (text[end - 1] === '\n' || text[end - 1] === '\r')) end--;
   return text.slice(0, end);
@@ -26,7 +25,6 @@ export async function worktreeEntryOf(folder) {
     if (!pointer) return null;
     const entry = realFrom(folder.path, pointer);
     const back = withoutLineEnd(await readRegularText(`${entry}/gitdir`, small));
-    // Why: An agent can name another worktree's git folder in `.git`: only the link back proves it is its own.
     return realFrom(entry, back) === realFrom(folder.path, '.git') ? entry : null;
   } catch { return null; }
 }

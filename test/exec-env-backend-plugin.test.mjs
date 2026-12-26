@@ -16,6 +16,7 @@ import { updateProjectExecEnv, setNodeModel } from '../src/core/config.mjs';
 import { markTerminal } from '../src/core/failure-policy.mjs';
 import { setProjectEnvSpec, recordProjectBuild } from '../src/core/exec-env/project-env.mjs';
 import { projectKey } from '../src/core/store.mjs';
+import { MEMORY_RULES_REL } from '../src/core/memory-sync.mjs';
 import { createLoopbackBackend } from './helpers/loopback-backend.mjs';
 import { writeProjectSettings, runExecEnvOpts } from '../src/core/settings-cascade.mjs';
 import { DEFAULT_SECRET_PATHS } from '../src/core/secret-paths.mjs';
@@ -71,8 +72,9 @@ const wsOrch = (execEnv) => createOrchestrator({ prompt: 'x', claude: { mock: tr
 test('a loopback run: one box, code home, outcome and log channel name the backend, nothing left behind', POSIX, async () => {
   const from = lb.events.length;
   const repo = freshRepo();
-  const { r, logs, row } = await runOn(repo);
+  const { r, orch, logs, row } = await runOn(repo);
   assert.equal(r.status, 'done', r.error);
+  assert.ok(orch.execEnv.syncExcludes.includes(MEMORY_RULES_REL), 'the memory mount is no change of an agent');
   const ev = lb.events.slice(from);
   assert.equal(ev.filter((e) => e.type === 'create').length, 1);
   assert.equal(ev.find((e) => e.type === 'create').environment, 'loopback-base');

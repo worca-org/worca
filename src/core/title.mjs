@@ -153,7 +153,6 @@ export async function auxTextCall({ systemPrompt, prompt, model, engine = null }
       prompt,
       model,
       modelEnv: engine ? undefined : resolveModelEnv(model, { tag: opts.bridgeTag || undefined }),
-      // Why: Read-only is not enough for a chat: without askLockdown the engine's own tools can read any file.
       ...(engine ? { engine, sandbox: 'read-only', ...(opts.askLockdown ? { askLockdown: true, envScrub: true } : {}) } : {}),
       effort: opts.effortOverride || (engine && typeof opts.effort === 'string' && opts.effort) || AUX_EFFORT,
       permissionMode: opts.permissionMode || 'acceptEdits',

@@ -224,3 +224,30 @@ test('prose and table labels, .netrc, -p, bare AWS secret keys, labelled hex key
     `the key's integrity: ${HEX64}`, `${HEX64} is the image digest`, `secret ${'a1b2c3d4e5'.repeat(4)} (lower-case hex, a SHA)`,
   ]) assert.deepEqual(scanSecrets(s), [], s);
 });
+
+test('a password that holds a bracket, a comma, & or ; is flagged whole, not read as a call or cut short', () => {
+  for (const [s, rule] of [
+    ['password: yourStrong(!)Password', 'kv-credential'], ['DB_PASSWORD=yourStrong(!)Password', 'env-credential'],
+    ['password: S3cr,etPass99', 'kv-credential'], ['password: S3cr&etPass99', 'kv-credential'], ['password: S3cr;etPass99', 'kv-credential'],
+  ]) assert.deepEqual(scanSecrets(s).map((f) => f.rule), [rule], s);
+});
+
+test('a secret in the fragment of an address is flagged behind a harmless query value', () => {
+  assert.deepEqual(scanSecrets('https://shop.test/cb?token=abc#secret=S3cretPass99xyz').map((f) => f.rule), ['kv-credential']);
+});
+
+test('a word such as commit clears a hex key only when it stands near the key', () => {
+  assert.deepEqual(scanSecrets(`the signing key of the hook ${HEX64} ${'x '.repeat(50)}commit`).map((f) => f.rule), ['hex-key']);
+});
+
+test('an internal host after "from" at the start of a line is flagged; the same line with an import is code', () => {
+  assert.deepEqual(scanSecrets('from logs.prod.internal hourly').map((f) => f.rule), ['internal-host']);
+  assert.deepEqual(scanSecrets('from logs.prod.internal import hourly'), []);
+});
+
+test('a private key encoded as base64 is flagged for every kind of key', () => {
+  for (const kind of ['', 'RSA ', 'EC ', 'OPENSSH ', 'ENCRYPTED ']) {
+    const armor = ['-----BEGIN ', kind, 'PRIVATE', ' KEY-----\nMIIE'].join('');
+    assert.deepEqual(scanSecrets(`key-data: ${Buffer.from(armor).toString('base64')}`).map((f) => f.rule), ['private-key'], kind);
+  }
+});

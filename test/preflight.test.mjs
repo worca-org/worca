@@ -4,7 +4,7 @@ import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { writeFileSync, chmodSync } from 'node:fs';
-import { detectTools, buildInstruction, runGraphifyUpdate, _resetToolProbeCache } from '../src/core/preflight.mjs';
+import { detectTools, buildInstruction, runGraphifyUpdate, probeClaudeCapabilities, _resetToolProbeCache } from '../src/core/preflight.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -339,4 +339,26 @@ test('runGraphifyUpdate spawns nothing when graphify is not found', async () => 
   assert.equal(s.calls.length, 0);
   assert.equal(r.ok, false);
   assert.match(r.stderr, /not found/);
+});
+
+test('a stopped graphify update ends only once its process has gone: until then it can still write in the folder', async () => {
+  const dir = await makeTmpDir();
+  const kills = [];
+  const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), kill: (s) => kills.push(s) });
+  const stop = new AbortController();
+  let ended = false;
+  const update = runGraphifyUpdate({ dir, cwd: dir, signal: stop.signal, probe: { ...npmShimDeps().probe, spawn: () => child } });
+  update.then(() => { ended = true; });
+  stop.abort();
+  await new Promise(setImmediate);
+  assert.deepEqual([kills, ended], [['SIGKILL'], false]);
+  child.emit('close', null);
+  assert.equal((await update).ok, false);
+});
+
+test('a CLI that writes a lot to stderr before it answers still gives its version', POSIX_SHIM, async () => {
+  const bin = join(await makeTmpDir(), 'claude');
+  writeFileSync(bin, '#!/bin/sh\n[ "$1" = "--version" ] || exit 0\nhead -c 300000 /dev/zero >&2\necho "2.1.311 (Claude Code)"\n');
+  chmodSync(bin, 0o755);
+  assert.equal((await probeClaudeCapabilities(bin)).version, '2.1.311');
 });

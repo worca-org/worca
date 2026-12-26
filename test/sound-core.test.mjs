@@ -297,7 +297,7 @@ test('7b the default retry wait ends when the caller aborts (no 2 s wait, no fur
   assert.equal(busy.calls.length, 1);
 });
 
-test('8 a timeout: did not answer in time, 504, after one call (never retried)', async () => {
+test('8 a timeout: did not answer in time, 504, after one call (never retried)', { timeout: 5000 }, async () => {
   const keep = setTimeout(() => {}, 1000);
   try {
     const hang = hangStub();

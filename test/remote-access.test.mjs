@@ -145,12 +145,13 @@ test('routeGateways reads the IPv4 gateways of /proc/net/route; none where it is
   assert.deepEqual(routeGateways(''), []);
 });
 
-test('routeGateways keeps only the default route: a LAN router on a longer route is no Docker gateway (V15)', () => {
+test('routeGateways keeps only the default route: a LAN router on a longer route or the half route of a VPN is no Docker gateway (V15)', () => {
   const table = [
     'Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT',
     'eth0\t00000000\t010013AC\t0003\t0\t0\t0\t00000000\t0\t0\t0',
     'eth1\t0000A8C0\t0101A8C0\t0003\t0\t0\t0\t0000FFFF\t0\t0\t0',
     'eth1\t00000A0A\t0101A8C0\t0003\t0\t0\t0\t0000FFFF\t0\t0\t0',
+    'tun0\t00000000\t0100080A\t0003\t0\t0\t0\t00000080\t0\t0\t0',
   ].join('\n');
   assert.deepEqual(routeGateways(table), ['172.19.0.1']);
   assert.deepEqual(routeGateways(table.replace('0003\t0\t0\t0\t00000000', '0002\t0\t0\t0\t00000000')), []);

@@ -36,7 +36,7 @@ const ALLOWED = {
 const UNGUARDED = {
   'src/core/in-base.mjs': [1, 'for-each-ref / merge-base, with GIT_NO_LAZY_FETCH (a partial clone would run its ssh command to fetch a missing commit): a refusal would read as "not merged"'],
   'src/core/git-lock.mjs': [1, 'symbolic-ref / rev-parse: a refusal would leave a stale lock in place for good'],
-  'src/core/worktree-registry.mjs': [1, 'plainGit(): rev-parse of one full ref name (no object is read, so nothing is fetched), worktree list, and config --remove-section right after the guarded update-ref that deleted the branch'],
+  'src/core/worktree-registry.mjs': [1, 'gitWithoutGuard(): rev-parse of one full ref name (no object is read, so nothing is fetched), worktree list, and config --remove-section right after the guarded update-ref that deleted the branch'],
   'src/core/workspace-import.mjs': [1, 'rev-parse, no optional locks: a refusal would read as "not a git repository"'],
 };
 

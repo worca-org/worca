@@ -11,8 +11,6 @@ export function guardDecision(payload, { field = null } = {}) {
   return DISPATCH_TOOLS.has(payload.tool_name) ? 'allow' : 'deny';
 }
 
-// Why: On Windows JSON doubles each backslash. If the hook shell keeps them doubled,
-// the guard may never start and every tool is let through.
 const q = (s) => JSON.stringify(String(s).replaceAll('\\', '/'));
 
 export function sessionHostGuardSettings({ field = null } = {}) {

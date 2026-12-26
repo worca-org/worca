@@ -100,7 +100,9 @@ test('deleteWorkspace rejects a path-traversal id and deletes NOTHING outside th
   const outsideDir = join(home, '.worca-cc');
   assert.ok(existsSync(outsideDir));
 
-  for (const evil of ['../..', '../../store/some-proj-12345678', '..', 'wks-x/../../..', '/etc']) {
+  const row = getDb().prepare("INSERT INTO workspaces (id, name, created_at, updated_at) VALUES (?, ?, '', '')");
+  for (const evil of ['../..', '../../store/some-proj-12345678', '..', 'wks-x/../../..', '/etc', 'wks-x/../../some-proj-12345678', 'wks-x\\..\\..\\some-proj-12345678', 'wks-x..-12345678']) {
+    row.run(evil, evil);
     await assert.rejects(() => deleteWorkspace(evil),
       (e) => e.code === 'NOT_FOUND', `crafted id ${JSON.stringify(evil)} must be NOT_FOUND`);
   }

@@ -34,7 +34,6 @@ export function createIssuerVerifier({ issuer, jwksUrl, audience, fetchImpl = fe
     for (const k of Array.isArray(body?.keys) ? body.keys : []) {
       if (typeof k?.kid !== 'string' || (k.kty !== 'EC' && k.kty !== 'RSA')) continue;
       if (k.use && k.use !== 'sig') continue;
-      // Why: One malformed key in the issuer's list would refuse every sign-in.
       try { next.set(k.kid, { kty: k.kty, crv: k.crv ?? null, key: createPublicKey({ key: k, format: 'jwk' }) }); } catch {}
     }
     if (!next.size) throw new Error('identity issuer keys: no usable keys');
@@ -49,7 +48,6 @@ export function createIssuerVerifier({ issuer, jwksUrl, audience, fetchImpl = fe
     try {
       await inflight;
     } catch (err) {
-      // Why: Throwing here too would lock everyone out in a short outage of the issuer, with good keys at hand.
       if (!keys.size) throw err;
     }
   }

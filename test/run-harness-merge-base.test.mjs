@@ -593,6 +593,21 @@ test('O: reset onto origin/dev dropping the source\'s own commits (a fresh branc
   assert.deepEqual(totals(resultsOf(res.pipelineDir)), { added: 5, removed: 0 });
 });
 
+function bareHarness(w, { base, start, at = base }) {
+  const h = Object.create(RunHarness.prototype);
+  h.isWorkspace = false;
+  h.workMode = 'git';
+  h.workDirs = new Map([[w.key, w.a]]);
+  h.members = [{ projectKey: w.key, projectDir: w.a }];
+  h.memberByKey = new Map(h.members.map((m) => [m.projectKey, m]));
+  h.projectDir = w.a;
+  h.checkpointRefs = { [w.key]: at };
+  h.pipeline = { id: 'pidrestart1', dir: null };
+  h._log = () => {};
+  h.state = { branch: { worktreeDir: w.a, source: 'dev', diffBase: base, startHead: start }, branches: {} };
+  return h;
+}
+
 test('P: a restarted harness recomputes the same base from the record and moves nothing', { timeout: 60000 }, async () => {
   const w = world();
   git(w.a, ['checkout', '-q', 'feat']);
@@ -601,27 +616,40 @@ test('P: a restarted harness recomputes the same base from the record and moves 
   assert.equal(mergeAndResolve(w.a), 1);
   git(w.a, ['commit', '-q', '--no-edit']);
   const fork = sha(w.a, 'dev');
-  const mk = (refs) => {
-    const h = Object.create(RunHarness.prototype);
-    h.isWorkspace = false;
-    h.workMode = 'git';
-    h.workDirs = new Map([[w.key, w.a]]);
-    h.members = [{ projectKey: w.key, projectDir: w.a }];
-    h.memberByKey = new Map(h.members.map((m) => [m.projectKey, m]));
-    h.projectDir = w.a;
-    h.checkpointRefs = { [w.key]: refs };
-    h.pipeline = { id: 'pidrestart1', dir: null };
-    h._log = () => {};
-    h.state = { branch: { worktreeDir: w.a, source: 'dev', diffBase: fork, startHead: start }, branches: {} };
-    return h;
-  };
-  const h1 = mk(fork);
+  const h1 = bareHarness(w, { base: fork, start });
   assert.deepEqual([...(await h1._refreshMergeBases())], [w.key]);
   const W = h1.checkpointRefs[w.key];
   assert.deepEqual(numstat(w.a, W, 'HEAD').paths, ['own.txt', 'shared.txt'], 'pre-merge work still counts');
-  const h2 = mk(W);
+  const h2 = bareHarness(w, { base: fork, start, at: W });
   assert.deepEqual([...(await h2._refreshMergeBases())], []);
   assert.equal(h2.checkpointRefs[w.key], W);
+});
+
+test('two refreshes at once, with a merge of the base branch between them, end on the base of the newer HEAD', { timeout: 60000 }, async () => {
+  const w = world();
+  git(w.a, ['checkout', '-q', 'feat']);
+  const h = bareHarness(w, { base: sha(w.a, 'dev'), start: sha(w.a, 'feat') });
+  const plan = h._diffBasePlan.bind(h);
+  const planned = Promise.withResolvers(); const applied = Promise.withResolvers();
+  h._diffBasePlan = async (...args) => {
+    delete h._diffBasePlan;
+    const old = await plan(...args);
+    planned.resolve();
+    await applied.promise;
+    return old;
+  };
+  const first = h._refreshMergeBases();
+  await planned.promise;
+  assert.equal(mergeAndResolve(w.a), 1);
+  git(w.a, ['commit', '-q', '--no-edit']);
+  let overtook = false;
+  const now = h._refreshMergeBasesNow.bind(h);
+  h._refreshMergeBasesNow = (todo) => { overtook = true; return now(todo); };
+  const second = h._refreshMergeBases();
+  if (overtook) await second;
+  applied.resolve();
+  await Promise.all([first, second]);
+  assert.deepEqual(numstat(w.a, h.checkpointRefs[w.key], 'HEAD').paths, ['shared.txt'], 'the teammates\' files do not count as the run\'s work');
 });
 
 test('Q: a merge of another branch that already contains newer dev: dev\'s commits do not count, the other branch\'s own work does (as on GitHub)', { timeout: 90000 }, async () => {

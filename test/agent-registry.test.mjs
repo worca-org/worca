@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { loadAgentRegistry, registryToSteps, normalizeMeta, collectDomains, vetIconImage, _iconImageDecodeCount } from '../src/core/agent-registry.mjs';
 import { agentSteps } from '../src/core/config.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 import { imageDataUrl, ICON_IMAGE_MAX_BYTES } from '../src/shared/graph/agent-icon.mjs';
 
 test('loadAgentRegistry returns all shipped agents (10 coding + 8 presentation + 4 workspace + 2 architecture + 8 video + 3 planning)', () => {
@@ -48,6 +49,13 @@ test('the registry keeps writesProject: false from a sidecar; the three planning
   assert.equal('writesProject' in normalizeMeta({ ...raw, writesProject: true }), false);
   const reg = loadAgentRegistry(undefined, { userAgentsDir: null, includePlugins: false });
   assert.deepEqual(Object.values(reg).filter((m) => m.writesProject === false).map((m) => m.key).sort(), ['planSizer', 'planSweep', 'planWriter']);
+});
+
+test('an agent whose key could lead out of a folder is left out: its key becomes part of file names', () => {
+  const dir = tmpDir('agent-keys-');
+  const keys = ['../out', 'a/b', 'a\\b', 'a.b', 'fine-1'];
+  keys.forEach((key, i) => writeFileSync(join(dir, `${i}.meta.json`), JSON.stringify({ key, order: i })));
+  assert.deepEqual(Object.keys(loadAgentRegistry(dir, { userAgentsDir: null, includePlugins: false })), ['fine-1']);
 });
 
 test('collectDomains: ordered unique, general pinned last, shared excluded from headers', () => {

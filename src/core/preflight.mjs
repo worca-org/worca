@@ -46,7 +46,6 @@ function execSafe(cmd, args, { timeout = 4000 } = {}) {
     child.stdout?.on('data', (d) => {
       out += d.toString();
     });
-    // Why: An unread stderr pipe fills up: the child then blocks until the timeout and its answer is lost.
     child.stderr?.on('data', () => {});
     child.on('error', () => done(null));
     child.on('close', (code) => done(code === 0 ? out.trim() : null));
@@ -260,7 +259,6 @@ export function runGraphifyUpdate({ dir, cwd, timeoutMs = 120000, signal, probe 
       kill();
       done({ ok: false, code: -1, timedOut: true, stderr: 'graphify update timed out' });
     }, timeoutMs);
-    // Why: Resolve on 'close', not on the abort: the caller then deletes the folder graphify still writes in.
     const onAbort = () => kill();
     if (signal?.aborted) kill(); else signal?.addEventListener('abort', onAbort, { once: true });
     child.stdout?.on('data', () => {});

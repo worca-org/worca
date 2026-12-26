@@ -47,7 +47,6 @@ export function worktreeAdd(projectDir, dir, commitish, { branch, detach = false
   });
 }
 
-// Why: What stands there now is somebody else's: removing the checkout would delete their work.
 async function undoReplaced(projectDir, dir, gitEnv) {
   const parent = await openCheckoutParent(dir).catch(() => null);
   try {
@@ -58,7 +57,6 @@ async function undoReplaced(projectDir, dir, gitEnv) {
 }
 
 async function git(cwd, args, { signal, timeout = 30_000, env, fullEnv = null, maxBytes = 0, hooks = false } = {}) {
-  // Why: Hooks are programs of the project: they must not see Worca's host credentials.
   const base = !hooks ? fullEnv : fullEnv ? stripHostCredentials(fullEnv) : { ...stripHostCredentials(process.env), ...env };
   const r = await runGit(cwd, args, { signal, timeout, env, fullEnv: base, maxBytes, hooks });
   return r.timedOut ? { ...r, stderr: r.stderr ? `git timed out: ${r.stderr}` : 'git timed out' } : r;
@@ -142,7 +140,6 @@ export async function resolveDefaultBranch(projectDir) {
   return 'main';
 }
 
-// Why: A value that starts with - would be read as a git option, not as a ref.
 export async function isValidSourceRef(projectDir, ref) {
   if (typeof ref !== 'string' || !ref || /^-/.test(ref)) return false;
   const r = mustAnswer(await git(projectDir, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]), projectDir);
@@ -182,7 +179,6 @@ export async function createWorktree({
   if (!pipelineId) throw new Error('pipelineId required');
   gitEnv = copyEnvOr(projectDir, gitEnv);
   if (!sourceBranch) throw new Error('sourceBranch required');
-  // Why: It names a folder that is later removed whole: a .. in it would delete outside the base.
   if (!/^[A-Za-z0-9._-]+$/.test(pipelineId) || pipelineId === '.' || pipelineId === '..') {
     throw new Error(`invalid pipelineId: ${JSON.stringify(pipelineId)}`);
   }
@@ -196,7 +192,6 @@ export async function createWorktree({
     ? resolve(baseDir)
     : join(resolve(projectDir), WORKTREES_DIRNAME);
   await mkdir(base, { recursive: true });
-  // Why: Git lists real paths: below a linked folder a checkout would not be known as its own.
   const baseReal = await realpath(base).catch(() => resolve(base));
   if (checkoutName && (!/^[A-Za-z0-9._-]+$/.test(checkoutName) || checkoutName === '.' || checkoutName === '..')) {
     throw new Error(`invalid checkout name: ${JSON.stringify(checkoutName)}`);
@@ -224,7 +219,6 @@ export async function createWorktree({
     }
     add = { commitish: sourceBranch, branch };
   }
-  // Why: Without a try's own env git would run the hooks of a copy that an agent can write in.
   const r = await worktreeAdd(projectDir, worktreeDir, add.commitish, { branch: add.branch, signal, env: gitEnv });
   if (!r.ok) {
     const err = new Error(`git worktree add failed: ${r.stderr.trim() || `exit ${r.code}`}`);
@@ -234,8 +228,6 @@ export async function createWorktree({
   return { worktreeDir, branch, sourceBranch, reusedExisting };
 }
 
-// Why: An agent can put a link at the checkout or above it: git worktree
-// remove, or rm by path, would then empty what it leads to.
 async function removeCheckoutFolder(worktreeDir) {
   const linked = `${worktreeDir} is reached through a link; what it leads to was left alone`;
   const isLink = (p) => lstat(p).then((st) => st.isSymbolicLink(), () => false);
@@ -253,8 +245,6 @@ async function removeCheckoutFolder(worktreeDir) {
   finally { await parent.close(); }
 }
 
-// Why: Git refuses to delete a branch that another worktree holds: clearing
-// that worktree's entry first would lose its commits.
 export async function removeWorktree({ projectDir, worktreeDir, branch, force = false, gitEnv = null } = {}) {
   const steps = [];
   gitEnv = copyEnvOr(projectDir, gitEnv);
@@ -296,7 +286,6 @@ export async function deleteBranchIfAt({ projectDir, branch, sha, keep = null, g
   if (holder) return { deleted: false, reason: 'checked-out', holder };
   const why = keep && await keep();
   if (why) return { deleted: false, reason: 'needed', why };
-  // Why: With the old commit given, git refuses when somebody commits between the check and the delete.
   const r = await git(projectDir, ['update-ref', '--no-deref', '-d', ref, tipSha], { fullEnv });
   if (!r.ok) return { deleted: false, reason: 'update-ref', stderr: r.stderr.trim() };
   await dropBranchSettings(projectDir, branch, { gitEnv: fullEnv });
@@ -316,7 +305,6 @@ export async function createDetachedWorktree({ projectDir, worktreeDir, ref, sig
   const r = await worktreeAdd(projectDir, worktreeDir, ref, { detach: true, signal });
   if (!r.ok) {
     if (signal?.aborted) {
-      // Why: A folder that was there before can be somebody's worktree with uncommitted work in it.
       if (!existed && !r.replaced) await removeCheckoutFolder(worktreeDir);
       await forgetGoneWorktrees(projectDir, { dir: worktreeDir });
       throw abortError(`git worktree add --detach aborted: ${r.stderr.trim() || `exit ${r.code}`}`);
@@ -327,7 +315,6 @@ export async function createDetachedWorktree({ projectDir, worktreeDir, ref, sig
   return { worktreeDir, commit: head.ok ? head.stdout.trim() : null };
 }
 
-// Why: Also counts what git hides or could not look at: work missed here is deleted with the checkout.
 export async function withUncommittedWork(dirs, { settled = new Set(), untold = null } = {}) {
   const out = [];
   for (const dir of dirs) {
@@ -494,7 +481,6 @@ export async function commitStagedWork(worktreeDir, { message, exclude = [], byp
   const status = await run(['status', '--porcelain', '--untracked-files=normal']);
   if (!status.ok) return { ok: false, step: 'status', message: msgOf(status) };
   if (branch) {
-    // Why: Else the work lands on another branch or on none, and the only worktree with it is deleted.
     const sym = await run(['symbolic-ref', '-q', 'HEAD']);
     const on = sym.ok ? sym.stdout.trim().replace(/^refs\/heads\//, '') : '';
     if (on !== branch) {
@@ -524,7 +510,6 @@ export async function commitStagedWork(worktreeDir, { message, exclude = [], byp
   if (staged.ok) return { ok: true, committed: false, sha: null, hooksBypassed: false, ...unseen };
   const text = typeof message === 'function' ? await message(await readStagedChanges((args) => run(args))) : message;
   const local = ['-c', 'user.email=orchestrator@local', '-c', 'user.name=orchestrator'];
-  // Why: After a sandbox run no hook may start here: it could run the agent's code on this machine.
   let commit = await indexWrite(['commit', '-m', text], { hooks: !hooksOff });
   if (!commit.ok) commit = await run([...local, 'commit', '-m', text], { hooks: !hooksOff });
   let hooksBypassed = false;
@@ -590,7 +575,6 @@ function firstLine(text) {
   return '';
 }
 
-// Why: An interrupted run can resume: its root may hold the only copy of uncommitted work.
 export const RUN_ROOT_KEEP = new Set(['running', 'pausing', 'paused', 'interrupted']);
 export const RUN_ROOT_REMOVE = ENDED_SET;
 
@@ -610,10 +594,7 @@ export async function sweepRunRoots({
     if (!entry.isDirectory()) return;
     if (/\.orphan-/.test(entry.name)) return;
     const dir = join(runsBase, entry.name);
-    // Why: An agent can write run.json: an id or a path from it could name the work of another run.
     const id = basename(dir);
-    // Why: Only a checkout in this folder: a record can name one in another Worca
-    // home (a copied one), and the sweep would delete that.
     const own = (list) => (Array.isArray(list) ? list : []).flatMap((m) => {
       if (typeof m?.worktreeDir !== 'string' || m.workMode === 'folder') return [];
       const [run, repos, name] = resolve(m.worktreeDir).split(sep).slice(-3);
@@ -630,7 +611,6 @@ export async function sweepRunRoots({
     let manifest;
     try { manifest = await readRunManifest(dir, { strict: true }); } catch (err) { return skip('run.json could not be read', err); }
 
-    // Why: A lookup that failed is no missing row: taken for one, the work of paused runs would be deleted.
     let status;
     try {
       if (typeof statusOf !== 'function') throw new Error('statusOf callback is required');
@@ -643,7 +623,6 @@ export async function sweepRunRoots({
       return;
     }
     const left = status === 'archived';
-    // Why: Its MCP config can hold a secret as plain text, so it goes even when the root is kept.
     if (!status || left || RUN_ROOT_REMOVE.has(status)) await removeRunMcpConfig(dir).catch(() => {});
 
     const manifestRetain = manifest?.retain;
@@ -691,7 +670,6 @@ export async function sweepRunRoots({
       try { pipelineDir = pipelineDirOf ? await pipelineDirOf(id) : null; } catch { pipelineDir = null; }
       const unsaved = [];
       const injected = injectedRecordsOf(manifest);
-      // Why: Opened without following a link: an agent can swap the folder for one to a person's files.
       for (const [scope, list] of Object.entries(injected)) {
         const below = scope === 'runRoot' ? []
           : manifest?.workMode === 'none' ? ['work']
@@ -742,7 +720,6 @@ export async function sweepRunRoots({
     members = own(members?.length ? members : manifest?.members);
     const res = await removingWorktreesIn(dir, members.map((m) => m?.projectDir), async () => {
       for (const m of members) {
-        // Why: One that is gone may have been moved by a person: its registration still protects its branch.
         if (!m?.projectDir || (m.checkout !== false && !existsSync(m.worktreeDir))) continue;
         await removeWorktree({ projectDir: m.projectDir, worktreeDir: m.worktreeDir, branch: null, force: true });
       }
@@ -769,13 +746,11 @@ export async function sweepLegacyWorktrees(projectDir, {
     : (level, msg) => { (level === 'warn' ? console.warn : console.log)(`[worca] legacy sweep: ${msg}`); };
   const effective = typeof mode === 'function' ? mode() : mode;
   if (effective !== 'detached') {
-    // Why: In legacy mode this folder holds the checkouts of live and paused runs.
     out.skipped = true;
     return out;
   }
   if (!projectDir) return out;
   const base = join(resolve(projectDir), WORKTREES_DIRNAME);
-  // Why: Compared as on the disk: a path typed in other letter case would lose its checkout.
   const referenced = (dir) => [...(referencedPaths || [])].some((p) => p && basename(p) === basename(dir) && realOnDisk(p) === realOnDisk(dir));
   let entries;
   try { entries = await readdir(base, { withFileTypes: true }); } catch { return out; }

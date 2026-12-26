@@ -62,7 +62,6 @@ export async function workflowParts(graph, { registry, scripts, readText = (p) =
     let body = '';
     try {
       body = n.kind === 'agent' ? withCommentRule(meta && meta.agentPath ? await readText(meta.agentPath) : '', meta) : await scriptSource(n.key);
-    // Why: The registry also lists an agent whose file is gone: a throw here fails Save version.
     } catch { body = ''; }
     const hash = createHash('sha256').update(canon(pick(meta, n.kind === 'agent' ? AGENT_HASH_FIELDS : SCRIPT_HASH_FIELDS))).update('\u0000').update(String(body ?? '')).digest('hex').slice(0, 16);
     seen.set(id, { kind: n.kind, key: n.key, origin: (meta && meta.origin) || null, hash });

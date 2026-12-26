@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile, readFile, rm, symlink, rename } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { sweepRunRoots } from '../src/core/worktree.mjs';
 import { writeRunManifest, readRunManifest, removeInjectedPaths, rescueModifiedMounts } from '../src/core/run-manifest.mjs';
@@ -266,16 +266,14 @@ test('the boot sweep never deletes past work/ on run.json\'s word', async () => 
 });
 
 test('the boot sweep never rescues or removes through a work/ swapped for a link (P3-D19)', async () => {
-  const { home, root } = await noProjectRoot({ injectedPaths: { [NO_PROJECT_KEY]: [{ path: 'p', kind: 'link' }, { path: 'q', kind: 'skill', source: join(tmpdir(), 'worca-np-no-such-source') }] } });
+  const { home, root } = await noProjectRoot({ injectedPaths: { [NO_PROJECT_KEY]: [{ path: '.claude/rules/worca', kind: 'memory' }, { path: '.claude/skills/q', kind: 'skill', source: join(tmpdir(), 'worca-np-no-such-source') }] } });
   const outside = join(home, 'outside');
-  await mkdir(join(outside, 'p'), { recursive: true });
-  await writeFile(join(outside, 'p', 'x'), 'keep');
-  await mkdir(join(outside, 'q'), { recursive: true });
-  await writeFile(join(outside, 'q', 'SKILL.md'), 'not yours');
+  const [rule, skill] = [join(outside, '.claude', 'rules', 'worca', 'x.md'), join(outside, '.claude', 'skills', 'q', 'SKILL.md')];
+  for (const file of [rule, skill]) { await mkdir(dirname(file), { recursive: true }); await writeFile(file, 'not yours'); }
   await rename(join(root, 'work'), join(root, 'work.real'));
   try { await symlink(outside, join(root, 'work'), 'junction'); } catch (e) { if (e.code === 'EPERM') { await rm(home, { recursive: true, force: true }); return; } throw e; }
   await sweepRunRoots(lookups(home, async () => ({ ok: true, files: [] })));
-  assert.equal(await readFile(join(outside, 'p', 'x'), 'utf8'), 'keep', 'nothing removed through the link');
+  assert.deepEqual([rule, skill].filter((file) => !existsSync(file)), [], 'nothing removed through the link');
   assert.equal(existsSync(join(home, 'p', 'stray', NO_PROJECT_KEY)), false, 'nothing rescued through it either');
   await rm(home, { recursive: true, force: true });
 });

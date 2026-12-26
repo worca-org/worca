@@ -300,6 +300,18 @@ test('start-anyway re-arms the members after N, resolves their notices and answe
   assert.equal(notice(n3.id).resolved_at, null);
 });
 
+test('start-anyway leaves a missed member alone that a person gave a new time while N was starting', async () => {
+  const { startChainAnyway } = await import('../src/core/schedule-chains.mjs');
+  const { chainId, t3 } = await stoppedChain('pl-retimed');
+  const at = Date.now() + HOUR;
+  await startChainAnyway(chainId, { by: 'ada', runNow: async () => {
+    S.updateTicket(t3.id, { runAtMs: at }, { by: 'grace' });
+    return { status: 200, body: { status: 'fired' } };
+  } });
+  const now = S.getTicket(t3.id);
+  assert.deepEqual([now.runAt, now.after, now.updatedBy], [iso(at), null, 'grace']);
+});
+
 test('start-anyway: run-now refuses N (its source run never ran) and nothing is written or sent', async () => {
   const now = Date.now();
   const { addNotification } = await import('../src/core/notifications.mjs');

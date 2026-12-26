@@ -12,7 +12,7 @@ import { templateRepo } from './helpers/git-dir.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { actionsPidFile } from '../src/core/actions/registry.mjs';
-import { checkoutRun, fastForwardSource } from '../src/core/checkout.mjs';
+import { checkoutRun, discardCheckout, fastForwardSource } from '../src/core/checkout.mjs';
 
 useTempHome(after, 'worca-cc-ff-source-');
 
@@ -75,6 +75,20 @@ test('the checkout that held the source was deleted by hand: a plain fast-forwar
   await rm(m.worktreeDir, { recursive: true, force: true });
   const r = await fastForwardSource({ projectDir: repo, base: 'feat/deleted', to, message, busy: new Set() });
   assert.deepEqual([r.ok, r.holder, sha(repo, 'feat/deleted')], [true, undefined, to], JSON.stringify(r));
+});
+
+test('a Discard already at work takes the checkout that held the source away first: a plain fast-forward, no holder', async () => {
+  const repo = freshRepo(); git(repo, ['branch', 'feat/let-go']);
+  const { id } = await seedDoneRun(repo, 'feat/let-go');
+  await checkoutRun({ id });
+  const to = nextCommit(repo, 'feat/let-go');
+  let goOn;
+  const seen = new Promise((r) => { goOn = r; });
+  const discarded = discardCheckout({ id, stopServices: () => seen });
+  const r = await fastForwardSource({ projectDir: repo, base: 'feat/let-go', to, message, busy: { has: () => { goOn(); return false; } } });
+  goOn();
+  await discarded;
+  assert.deepEqual([r.ok, r.holder, sha(repo, 'feat/let-go')], [true, undefined, to], JSON.stringify(r));
 });
 
 test('a Worca checkout with a running action or terminal is left alone: in-use, naming its run', async () => {

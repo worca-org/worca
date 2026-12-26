@@ -44,6 +44,14 @@ test('every shipped case runs; the expectation decides pass, and the tally adds 
   assert.deepEqual([r.passed, r.failed, r.unchecked], [1, 1, 1]);
 });
 
+test('a shipped script that has the name of a built-in agent has its cases run', async () => {
+  const dir = pluginWithScript('planner', { body: OK_BODY, cases: [
+    { id: 'good', name: 'good', cwd: { kind: 'scratch' }, inputs: {}, expect: { fired: ['out'] } },
+  ] });
+  const r = await runPluginScriptCases(dir);
+  assert.deepEqual([r.scripts.map((s) => s.key), r.passed], [['planner'], 1]);
+});
+
 test('a script that throws fails every case: an unchecked case (status error, diff names boom) and a checked one (expected clean, got error)', async () => {
   const dir = pluginWithScript('broken', { body: THROW_BODY, cases: [
     { id: 'bare', name: 'bare', cwd: { kind: 'scratch' }, inputs: {} },

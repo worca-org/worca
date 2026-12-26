@@ -48,6 +48,14 @@ test('workflowParts hashes each agent file and script source once; an edit chang
   assert.equal(two[1].hash, one[1].hash);
 });
 
+test('workflowParts: an agent whose file is gone still has a part with a hash', async () => {
+  const dir = tmpDir('wf-parts-gone-'); dirs.push(dir);
+  const registry = { drafter: { key: 'drafter', origin: 'user', agentPath: join(dir, 'gone.md') } };
+  const [agent] = await workflowParts(graph(), { registry, scripts: {}, scriptSource: async () => '' });
+  assert.deepEqual([agent.key, agent.origin], ['drafter', 'user']);
+  assert.match(agent.hash, /^[0-9a-f]{16}$/);
+});
+
 test('C1: the fingerprint sees a loop budget in the stored wire.config; config {} and missing are the same', () => {
   const base = workflowFingerprint(graph(), []);
   const seven = graph(); seven.wires[0].config = { maxCycles: 7 };

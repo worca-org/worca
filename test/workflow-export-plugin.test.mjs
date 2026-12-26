@@ -145,6 +145,18 @@ test('a changed workflow updates the JSON in place, bumps the patch version, and
   assert.ok(kept.updated.length >= 1);
 });
 
+test("a skill folder without a SKILL.md gets one, and the person's own files in it stay as they are", async () => {
+  const source = join(process.env.HOME, '.claude', 'skills', 'shared-skill', 'helper.md');
+  await writeFile(source, 'the helper of the skill', 'utf8');
+  const dir = join(await tmp(), 'half-filled-plugin');
+  const skillDir = join(dir, 'skills', 'shared-skill');
+  await mkdir(skillDir, { recursive: true });
+  await writeFile(join(skillDir, 'helper.md'), 'my own helper', 'utf8');
+  try { await exportWorkflowPlugin({ workflowId, targetDir: dir, repoRoot }); } finally { await rm(source); }
+  assert.equal(await readFile(join(skillDir, 'SKILL.md'), 'utf8'), GLOBAL_SKILL_MD);
+  assert.equal(await readFile(join(skillDir, 'helper.md'), 'utf8'), 'my own helper');
+});
+
 test('manifest identity: an existing name is adopted, an explicit mismatch is CONFLICT, a bad name is BAD_REQUEST', async () => {
   const adopt = await exportWorkflowPlugin({ workflowId, targetDir: pluginDir, repoRoot, dryRun: true });
   assert.equal(adopt.name, 'my-shared-plugin');

@@ -7,14 +7,17 @@ import { join, basename, resolve } from 'node:path';
 
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { projectKey } from '../src/core/store.mjs';
-import { workspaceKey, createWorkspace, readWorkspace } from '../src/core/workspaces.mjs';
-import { WORKSPACE_SCAN_WORKFLOW_ID } from '../src/core/graph/builtin-workflows.mjs';
+import { readPipelineForResume } from '../src/core/artifacts.mjs';
+import { workspaceKey, createWorkspace, readWorkspace, saveWorkspaceScanResult } from '../src/core/workspaces.mjs';
+import { WORKSPACE_SCAN_WORKFLOW_ID, WORKSPACE_RESYNTH_WORKFLOW_ID } from '../src/core/graph/builtin-workflows.mjs';
+import { STORED_MAP_FILE } from '../src/core/workspace-map/join.mjs';
 import { WORKSPACE_SCAN_OUTPUT_FILE } from '../src/core/workspace-scan-run.mjs';
 import { checkSurvey, checkUsage, checkSynthesis } from '../src/shared/workspace-map/schema.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { recordGit } from './helpers/git-record.mjs';
+import { sampleMap } from './helpers/wsmap-stored.mjs';
 
 useTempHome(after);
 
@@ -110,7 +113,6 @@ test('stopped scan: nothing saved, no branch left', async () => {
 
 test('a paused scan keeps its branches; resume() ends done, saves the workspace, deletes the branches', async () => {
   const { createOrchestratorFor } = await import('../src/core/engine-select.mjs');
-  const { readPipelineForResume } = await import('../src/core/artifacts.mjs');
   const a = await freshRepo();
   const b = await freshRepo();
   const opts = scanOpts([a, b], 'Paused WS');
@@ -131,6 +133,31 @@ test('a paused scan keeps its branches; resume() ends done, saves the workspace,
   assert.ok(await readWorkspace(opts.workspace.id), 'the resumed scan saved the workspace');
   assert.deepEqual(branches(a), ['main']);
   assert.deepEqual(branches(b), ['main']);
+});
+
+test('a partial re-scan refused at its start keeps its workspace on its row', async () => {
+  const dirs = [await freshRepo(), await freshRepo()];
+  const orch = createOrchestrator(scanOpts(dirs, 'Refused WS', WORKSPACE_RESYNTH_WORKFLOW_ID));
+  const res = await orch.run();
+  assert.equal(res.status, 'error');
+  assert.match(res.error, /^partial re-scan: /);
+  const { row } = readPipelineForResume(orch.state.id);
+  assert.deepEqual(JSON.parse(row.workspace_meta).projects.map((p) => p.projectDir).sort(), dirs.map((d) => resolve(d)).sort());
+});
+
+test('a partial re-scan that paused before it had its copy of the map gets it when it is resumed', async () => {
+  const dirs = [await freshRepo(), await freshRepo()];
+  const ws = await createWorkspace({ name: 'Early WS', projectPaths: dirs });
+  const opts = scanOpts(dirs, 'Early WS', WORKSPACE_RESYNTH_WORKFLOW_ID);
+  await saveWorkspaceScanResult(ws.id, sampleMap({ keys: opts.workspace.projects.map((p) => p.projectKey), name: 'Early WS' }));
+  const first = createOrchestrator(opts);
+  first._freezeStoredMap = async () => { throw new Error('disk full'); };
+  assert.equal((await first.run()).status, 'paused');
+  const again = createOrchestrator({ workspace: opts.workspace, claude: { mock: true }, auto: true, resume: readPipelineForResume(first.state.id) });
+  let copied = null;
+  again._engineRun = async () => { copied = existsSync(join(again.pipeline.dir, STORED_MAP_FILE)); return 'stopped'; };
+  assert.equal((await again.resume()).status, 'stopped');
+  assert.equal(copied, true, 'the map is there when the first step starts');
 });
 
 test('_commitWork commits nothing on a scan run, and still commits on any other workspace run', async () => {

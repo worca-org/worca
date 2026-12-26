@@ -2,7 +2,6 @@ import { stripGithubCredentials, tokenMode } from './github-credentials.mjs';
 import { stripAzureCredentials } from './azure-credentials.mjs';
 import { withGitConfig } from './git-guard.mjs';
 
-// Why: A token variable missing from this list reaches every agent's environment.
 export const BITBUCKET_CREDENTIAL_KEYS = Object.freeze([
   'WORCA_BB_TOKEN', 'WORCA_BB_READ_TOKEN', 'WORCA_BB_WRITE_TOKEN', 'WORCA_BB_EMAIL', 'WORCA_BB_GIT_TOKEN', 'WORCA_BB_GIT_USER',
 ]);

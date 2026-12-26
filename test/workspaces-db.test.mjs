@@ -9,11 +9,13 @@ import {
   workspaceKey, listWorkspaces, readWorkspace, createWorkspace, saveWorkspaceScanResult, setWorkspaceScanPick, recordScanConsent,
 } from '../src/core/workspaces.mjs';
 import { samePath } from '../src/core/project-kind.mjs';
-import { projectKey } from '../src/core/store.mjs';
+import { projectKey, noProjectWorkDir } from '../src/core/store.mjs';
+import { NO_PROJECT_ERRORS } from '../src/shared/no-project.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { seedWorkspacePipeline } from './helpers/db-seed.mjs';
 import { getDb, _resetForTests } from '../src/core/db.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { gitCalls } from './helpers/git-calls.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 
 const created = [];
@@ -65,6 +67,28 @@ test('createWorkspace persists workspace + member rows; readWorkspace annotates 
     assert.equal(got.projectKeys[i], projectKey(got.projectPaths[i]), 'projectKeys index-aligned with paths');
   }
   assert.deepEqual(got.exists, [true, true]);
+});
+
+test('createWorkspace refuses the work folder of a run and starts no git in it: an agent can write there', async () => {
+  const work = templateRepo('wsdb-repo', { into: noProjectWorkDir('0a1b2c3d') });
+  const other = await freshRepo();
+  const calls = await gitCalls(() => assert.rejects(createWorkspace({ name: 'In a run', projectPaths: [work, other] }), { code: 'BAD_REQUEST', message: NO_PROJECT_ERRORS.register }));
+  assert.deepEqual(calls, []);
+});
+
+function justBeforeTheLock(t, write) {
+  const db = getDb(); const exec = db.exec.bind(db);
+  const hook = t.mock.method(db, 'exec', (sql) => { if (sql === 'BEGIN IMMEDIATE') { hook.mock.restore(); write(); } return exec(sql); });
+}
+
+test('of two that create a workspace at once, the later one is refused when the name or the project set is taken by then', async (t) => {
+  const [a, b, c] = [await freshRepo(), await freshRepo(), await freshRepo()];
+  for (const [theirs, code] of [[{ name: 'Theirs', projectPaths: [b, a] }, 'DUPLICATE_SET'], [{ name: 'OURS', projectPaths: [a, c] }, 'DUPLICATE_NAME']]) {
+    await freshHome();
+    justBeforeTheLock(t, () => createWorkspace(theirs));
+    await assert.rejects(createWorkspace({ name: 'Ours', projectPaths: [a, b] }), { code });
+    assert.deepEqual((await listWorkspaces()).map((w) => w.name), [theirs.name]);
+  }
 });
 
 test('listWorkspaces marks a vanished member exists=false but keeps the workspace', async () => {
@@ -191,6 +215,17 @@ test('saveWorkspaceScanResult lazily stores a scanModels pick when a workspace h
   const plain = await createWorkspace({ name: 'Plain2 WS', projectPaths: [a, c] });
   await saveWorkspaceScanResult(plain.id, { description: '# Workspace: Plain2\n' });
   assert.equal((await readWorkspace(plain.id)).scanModels, null, 'no snapshot, nothing persisted');
+});
+
+test('a scan replaces the pick it passed over with the one it used, but never a pick somebody saved while it ran', async () => {
+  const pick = (scanModel) => ({ scanModel, scanEffort: 'high', agentModel: 'sonnet', agentEffort: 'medium' });
+  const [passedOver, used, meanwhile] = ['claude-gone-1', 'claude-sonnet-5', 'claude-opus-5-5'].map(pick);
+  const ws = await createWorkspace({ name: 'Passed over', projectPaths: [await freshRepo(), await freshRepo()] });
+  for (const [saved, kept] of [[meanwhile, meanwhile], [passedOver, used]]) {
+    await setWorkspaceScanPick(ws.id, saved);
+    await saveWorkspaceScanResult(ws.id, { description: 'x', scanModels: used, replaceScanModels: passedOver });
+    assert.deepEqual((await readWorkspace(ws.id)).scanModels, kept);
+  }
 });
 
 test('setWorkspaceScanPick persists a pick, clears on null, stamps updated_at, refuses an unknown id, and re-reads under the write lock (never clobbers a landed finalize)', async () => {
@@ -393,6 +428,23 @@ test('adding or removing a member asks the disk nothing while it holds the datab
   assert.deepEqual([...(await readWorkspace(ws.id)).projectPaths].sort(), [a, b].sort());
 });
 
+test('a change of a workspace starts no git while it holds the database: a slow git would hold up every other process', async () => {
+  const { updateWorkspaceOverrides } = await import('../src/core/workspaces.mjs');
+  for (const [name, change] of Object.entries({
+    reviews: (id) => updateWorkspaceOverrides(id, { version: 1, edges: {}, manual: [] }),
+    scan: (id) => saveWorkspaceScanResult(id, { description: 'x' }),
+    removal: (id, paths) => removeWorkspaceMember(id, paths[0]),
+  })) {
+    const [id, paths] = [`wks-${name}-00000000`, [await freshRepo(), await freshRepo(), await freshRepo()]];
+    getDb().prepare("INSERT INTO workspaces (id, name, created_at, updated_at) VALUES (?, ?, '', '')").run(id, name);
+    paths.forEach((p, i) => getDb().prepare('INSERT INTO workspace_projects (workspace_id, project_key, ordinal) VALUES (?, ?, ?)').run(id, p, i));
+    const underLock = [];
+    await gitCalls(() => change(id, paths), { before: () => underLock.push(getDb().isTransaction) });
+    assert.ok(underLock.length > 0, `${name}: nothing was known of these folders yet`);
+    assert.equal(underLock.includes(true), false, name);
+  }
+});
+
 test('addWorkspaceMembers refuses an existing member, a non-dir, a non-git dir and an unknown id', async () => {
   const a = await freshRepo();
   const b = await freshRepo();
@@ -530,14 +582,25 @@ test('removeWorkspaceMember leaves a hand-edited description alone (D8), but sti
   assert.equal((await readWorkspaceMap(ws.id)).map.members.some((m) => m.key === key(c)), false);
 });
 
-async function withStoredGraph(label, body) {
+test('a review somebody saves while a scan runs is kept when the scan is saved', async (t) => {
+  const { readWorkspaceMap, addWorkspaceManualEdge } = await import('../src/core/workspaces.mjs');
+  const { ws, a, b, key } = await threeMemberMapped('Reviewed late');
+  const { map, synthesis } = await readWorkspaceMap(ws.id);
+  justBeforeTheLock(t, () => addWorkspaceManualEdge(ws.id, { from: key(b), to: key(a), kind: 'http', display: 'zz-late' }));
+  const saved = await saveWorkspaceScanResult(ws.id, { map, synthesis });
+  assert.ok((await readWorkspaceMap(ws.id)).overrides.manual.some((m) => m.display === 'zz-late'));
+  assert.match(saved.description, /zz-late/);
+});
+
+async function withStoredGraph(label, body, at = null) {
   const { readWorkspaceMap, saveWorkspaceScanResult } = await import('../src/core/workspaces.mjs');
   const { workspaceStorePath } = await import('../src/core/store.mjs');
   const { mkdirSync, writeFileSync } = await import('node:fs');
   const fx = await threeMemberMapped(`Graph ${label}`);
   const { ws, a, c, key } = fx;
-  const file = join(workspaceStorePath(ws.id), 'workspace-graph.json');
-  mkdirSync(workspaceStorePath(ws.id), { recursive: true });
+  const dir = at ?? workspaceStorePath(ws.id);
+  const file = join(dir, 'workspace-graph.json');
+  mkdirSync(dir, { recursive: true });
   writeFileSync(file, body ?? JSON.stringify({ directed: false, multigraph: false, graph: { members: ws.projectKeys },
     nodes: ws.projectKeys.map((k) => ({ id: `${k}::n1`, repo: k, local_id: 'n1' })),
     links: [{ source: `${key(a)}::n1`, target: `${key(c)}::n1`, relation: 'cross_repo_uses' }] }));
@@ -563,6 +626,16 @@ test('removeWorkspaceMember filters the stored merged graph; an unreadable one i
     assert.deepEqual((await readWorkspaceMap(ws.id)).map.graph, { mode: 'none', file: null, nodes: 0, bridges: 0 });
     assert.equal(existsSync(file), false, 'the unreadable graph is deleted');
     assert.doesNotMatch(up.description, /Cross-project graph:/, 'the line is dropped');
+  }
+});
+
+test('removeWorkspaceMember neither rewrites nor deletes a graph file outside the store of the workspace', async () => {
+  const { readFileSync } = await import('node:fs');
+  for (const body of [undefined, '{nope']) {
+    const { ws, c, file } = await withStoredGraph(`elsewhere ${body}`, body, tmpDir('worca-cc-wsdb-elsewhere-'));
+    const before = readFileSync(file, 'utf8');
+    await removeWorkspaceMember(ws.id, c);
+    assert.equal(existsSync(file) && readFileSync(file, 'utf8'), before);
   }
 });
 
@@ -601,15 +674,19 @@ test('removeWorkspaceMember drops a graph a same-set scan saved between the prun
 test('removeWorkspaceMember drops (never adopts) a pruned graph when another member was removed between the prune and the lock', async () => {
   const { readWorkspaceMap, _testing: wsTesting } = await import('../src/core/workspaces.mjs');
   const { existsSync } = await import('node:fs');
-  const { ws, b, c, file } = await withStoredGraph('two removals');
-  await addWorkspaceMembers(ws.id, [await freshRepo()]);
-  wsTesting.beforeRemoveTx = async () => {
-    wsTesting.beforeRemoveTx = null;
-    await removeWorkspaceMember(ws.id, b);
-  };
-  try { await removeWorkspaceMember(ws.id, c); } finally { wsTesting.beforeRemoveTx = null; }
-  assert.deepEqual((await readWorkspaceMap(ws.id)).map.graph, { mode: 'none', file: null, nodes: 0, bridges: 0 }, 'a prune that still names b is not adopted');
-  assert.equal(existsSync(file), false);
+  for (const how of ['the last one removed', 'one swapped for another']) {
+    const { ws, b, c, file } = await withStoredGraph(how);
+    const [d, e] = [await freshRepo(), await freshRepo()];
+    await addWorkspaceMembers(ws.id, [d]);
+    wsTesting.beforeRemoveTx = async () => {
+      wsTesting.beforeRemoveTx = null;
+      if (how === 'the last one removed') await removeWorkspaceMember(ws.id, d);
+      else { await removeWorkspaceMember(ws.id, b); await addWorkspaceMembers(ws.id, [e]); }
+    };
+    try { await removeWorkspaceMember(ws.id, c); } finally { wsTesting.beforeRemoveTx = null; }
+    assert.deepEqual((await readWorkspaceMap(ws.id)).map.graph, { mode: 'none', file: null, nodes: 0, bridges: 0 }, `${how}: a prune for other members is not adopted`);
+    assert.equal(existsSync(file), false, how);
+  }
 });
 
 test('addWorkspaceMembers keeps the stored map as it is (the new member has no edges until a re-scan)', async () => {

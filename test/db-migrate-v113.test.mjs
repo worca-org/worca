@@ -70,6 +70,16 @@ test('a database dev stamped 113 (its v113 was pipelines.started_by_source, with
   } finally { db.close(); }
 });
 
+test('a Build a plan row the user deleted stays deleted when a database of this ladder, stamped 113, goes on', () => {
+  const db = freshMigrated();
+  try {
+    db.prepare('DELETE FROM workflows WHERE id = ?').run(ID);
+    db.exec('ALTER TABLE pipelines DROP COLUMN started_by_source; PRAGMA user_version = 113');
+    migrate(db);
+    assert.equal(rowFor(db), undefined);
+  } finally { db.close(); }
+});
+
 test('INSERT OR IGNORE: an archived row or a user\'s own live row holding the id is never resurrected or rewritten', async () => {
   const holding = (archivedAt) => {
     const db = freshMigrated();

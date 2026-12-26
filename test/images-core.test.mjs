@@ -152,6 +152,14 @@ test('HTTP failures read as the reasons of SPEC §7; a busy service is tried onc
     assert.equal(await reason(broken), 'the image service could not be reached', 'a body that breaks mid-read');
   });
 });
+test('an answer whose body already broke still says why, and leaves no unhandled rejection behind', async () => {
+  await withSandbox(async () => {
+    await updateImages({ service: 'openai', apiKey: 'sk-12345678', price: 0.04 });
+    const broken = new Response(new ReadableStream({ start(c) { c.error(new Error('socket reset')); } }), { status: 401 });
+    await assert.rejects(generatePicture({ prompt: 'p', shape: 'square', fetch: spy(broken) }), { message: 'the image service rejected the key' });
+    await new Promise((res) => { setImmediate(res); });
+  });
+});
 test('only two ways out: an ImagesError with a service reason, or an AbortError when the caller stops', async () => {
   await withSandbox(async () => {
     await updateImages({ service: 'openai', apiKey: 'sk-12345678', price: 0.04 });

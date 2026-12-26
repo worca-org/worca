@@ -49,6 +49,10 @@ test('claude (the default) passes the gate with nothing to say', () => {
   assert.deepEqual(o._engineGate(), []);
 });
 
+test('claude refuses a run model that only another engine runs: left out, every step would run on the CLI\'s default', () => {
+  assert.throws(() => withNodes(orch({ model: 'gpt-5.5' }), {})._engineGate(), /^Error: engine claude: model "gpt-5\.5" runs on codex, not on claude/);
+});
+
 test('codex: every missing capability is one audit line with its fallback', () => {
   const lines = withNodes(orch({ engine: 'codex' }), {})._engineGate();
   const caps = lines.filter((l) => /^engine codex: no \w+: /.test(l));
@@ -650,6 +654,13 @@ test('an opencode run refuses when a spawn names no model, and checks credential
     if (keep.key === undefined) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = keep.key;
     if (keep.optIn !== undefined) process.env.WORCA_OPENCODE_ALLOW_DEFAULT_MODEL = keep.optIn;
   }
+});
+
+test('an opencode run whose models cannot be told counts as one that names none: OpenCode could pick a free model for the person\'s code', async () => {
+  const o = orch({ engine: 'opencode', model: 'anthropic/claude-sonnet-4-5' });
+  assert.equal(await o._opencodeOnDefaultModel(), false);
+  o._engineSpawnModels = async () => { throw new Error('EMFILE: settings.json'); };
+  assert.equal(await o._opencodeOnDefaultModel(), true);
 });
 
 test('engineStartRefusal logs nothing: a preflight warning is left to run()', POSIX, async () => {
@@ -1353,6 +1364,21 @@ test('a resume that switched an Antigravity run to Claude still registers the ea
   writeFileSync(join(wt, '.agents', 'mcp_config.json'), '{"agent":true}\n');
   assert.deepEqual(switched._injectedFor('pk', wt), [], 'the agent\'s file survives teardown');
   assert.deepEqual(await switched._engineConfigState(wt), { owned: [], forced: ['.agents/mcp_config.json'] });
+});
+
+test('the end of a run removes no folder that an agent linked in the place of the rules folder', POSIX, async () => {
+  const { wt, base } = linkedWorktree();
+  const o = harnessOn(wt, { base });
+  o.injectedPaths = { pk: [{ path: '.claude/rules/worca', kind: 'memory', source: null }] };
+  mkdirSync(join(wt, '.claude', 'rules', 'worca'), { recursive: true });
+  o._noteMounts('pk');
+  mkdirSync(join(wt, 'docs', 'worca'), { recursive: true });
+  writeFileSync(join(wt, 'docs', 'worca', 'guide.md'), 'the work of the agent\n');
+  rmSync(join(wt, '.claude', 'rules'), { recursive: true });
+  symlinkSync(join('..', 'docs'), join(wt, '.claude', 'rules'));
+  await teardownCommit(o, wt);
+  assert.equal(readFileSync(join(wt, 'docs', 'worca', 'guide.md'), 'utf8'), 'the work of the agent\n');
+  assert.ok(tree(wt, 'HEAD').includes('docs/worca/guide.md'), 'and it is committed');
 });
 
 test('a project that ignores .claude/ still commits and stages: the memory exclude under it is dropped, not refused by git add', async () => {

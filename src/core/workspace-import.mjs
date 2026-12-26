@@ -93,7 +93,6 @@ export function parsePathList(text, max = Infinity) {
     let p = line.trim();
     if (!p || p.startsWith('#')) continue;
     if (p.length >= 2 && (p[0] === '"' || p[0] === "'") && p[p.length - 1] === p[0]) p = p.slice(1, -1).trim();
-    // Why: One malformed file: URL must not fail the whole pasted list.
     if (/^file:\/\//i.test(p)) { try { p = fileURLToPath(p); } catch {} }
     if (/^(?:\/|~\/)/.test(p)) p = p.replace(/\\(.)/g, '$1');
     if (!p || seen.has(p)) continue;
@@ -108,10 +107,8 @@ const statOrNull = (p) => stat(p).catch(() => null);
 const closed = (p) => readdir(p).then(() => false, denied);
 const realOrSelf = (p) => realpath(p).catch(() => resolve(p));
 
-// Why: Unguarded: other git commands than rev-parse run programs that a repository
-// names. A guard refusal would read as "not a git repository".
-async function git(cwd, args) {
-  const r = await runGit(cwd, args, { timeout: GIT_TIMEOUT_MS, env: { GIT_OPTIONAL_LOCKS: '0' }, kill: 'close', guard: false });
+async function gitRevParse(cwd, ...flags) {
+  const r = await runGit(cwd, ['rev-parse', ...flags], { timeout: GIT_TIMEOUT_MS, env: { GIT_OPTIONAL_LOCKS: '0' }, kill: 'close', guard: false });
   if (r.code >= 0) return r.ok ? r.stdout.trim() : null;
   if (!gitAvailable()) throw new Error(`could not be checked: ${GIT_MISSING.message}`);
   if (await closed(cwd)) throw new Error('cannot be read: permission denied');
@@ -124,12 +121,12 @@ export async function probeContext(projects, outsideProblem = null) {
   const reals = await Promise.all(registered.map((p) => realpath(p.path).catch(() => null)));
   return {
     repo: memo(async (dir) => {
-      const out = await git(dir, ['rev-parse', '--show-toplevel', '--show-superproject-working-tree']);
+      const out = await gitRevParse(dir, '--show-toplevel', '--show-superproject-working-tree');
       if (!out) return null;
       const [top, superproject] = out.split(/\r?\n/);
       return { top: resolve(top), superproject: superproject ? resolve(superproject) : null };
     }),
-    head: memo(async (dir) => (await git(dir, ['rev-parse', '--verify', '-q', 'HEAD'])) !== null),
+    head: memo(async (dir) => (await gitRevParse(dir, '--verify', '-q', 'HEAD')) !== null),
     byKey: new Map(registered.map((p) => [p.key, p])),
     byReal: new Map(registered.map((p, i) => [reals[i], p])),
     probe: { dirs: IMPORT_SCAN_MAX_DIRS, cut: false, outside: outsideProblem },
@@ -233,7 +230,6 @@ async function classify(row, ctx) {
   const real = await realOrSelf(row.path);
   const top = await realOrSelf(repo.top);
   const lifted = real !== top;
-  // Why: projectKey keeps the letter case: stored as typed, one folder could become two projects.
   const caseOnly = real !== row.path && real.toLowerCase() === row.path.toLowerCase();
   const path = lifted ? repo.top : caseOnly ? real : row.path;
   const liftedFrom = lifted ? [row.path] : [];

@@ -78,6 +78,27 @@ test('agyVariantGroups ignores single models and other harnesses', async () => {
   assert.deepEqual(agyVariantGroups(), []);
 });
 
+test('no merge is offered onto a base id that another harness\'s model holds', async () => {
+  writeSettings({});
+  await variant('gemini-4-radon-low', 'Low');
+  await variant('gemini-4-radon-high', 'High');
+  await addGlobalModel({ id: 'gemini-4-radon', label: 'Radon through Codex', engine: 'codex' });
+  assert.deepEqual(agyVariantGroups(), []);
+});
+
+test('a merge that fails at its first removal leaves every pick on a model that is there', async () => {
+  writeSettings({ askModels: { gemini: { model: 'gemini-4-boron-high' } } });
+  await variant('gemini-4-boron-low', 'Low');
+  await variant('gemini-4-boron-high', 'High');
+  const dir = tmpDir('worca-cc-agy-merge-boron-');
+  dirs.push(dir);
+  await addProject({ name: 'boron', path: dir });
+  await setNodeModel(dir, 'wf_b', 'n1', { model: 'gemini-4-boron-low' });
+  await assert.rejects(mergeAgyVariants('gemini-4-boron', { remove: async () => { throw new Error('stopped'); } }), /stopped/);
+  assert.deepEqual(readBack().askModels.gemini, { model: 'gemini-4-boron', effort: 'high' });
+  assert.deepEqual(projectModelPicks().filter((p) => p.workflowId === 'wf_b').map((p) => p.model), ['gemini-4-boron']);
+});
+
 test('mergeAgyVariants refuses an unknown base', async () => {
   await assert.rejects(mergeAgyVariants('nope'), /no Antigravity effort variants of "nope" to merge/);
 });

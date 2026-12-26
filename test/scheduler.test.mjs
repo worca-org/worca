@@ -68,6 +68,22 @@ test('the claim is exclusive: only one process starts a ticket', () => {
   assert.equal(getTicket(t.id).status, 'firing');
 });
 
+test('a ticket canceled after it was read as due does not start', async () => {
+  const [first, second] = ['First', 'Second'].map((title, i) => createTicket({ projectDir: DIR, title, runAtMs: T0 + i, request: REQ, now: T0 - HOUR }));
+  const started = [];
+  const out = await runDueTickets({ now: T0 + MIN, start: async (t) => { started.push(t.id); cancelTicket(second.id); return { ok: true }; } });
+  assert.deepEqual([started, out.fired], [[first.id], [first.id]]);
+  assert.equal(getTicket(second.id).status, 'canceled');
+});
+
+test('a due ticket that another process claimed after it was read is left to that process', async () => {
+  const [first, second] = ['First', 'Second'].map((title, i) => createTicket({ projectDir: DIR, title, runAtMs: T0 + i, request: REQ, now: T0 - HOUR }));
+  const started = [];
+  await runDueTickets({ now: T0 + MIN, start: async (t) => { started.push(t.id); claimTicket(second.id, { pid: 222, host: 'other-host' }); return { ok: true }; } });
+  assert.deepEqual(started, [first.id]);
+  assert.deepEqual([getTicket(second.id).status, getTicket(second.id).ownerPid], ['firing', 222]);
+});
+
 test('missed slots: late inside the grace window starts late, beyond it is missed', async () => {
   const late = createTicket({ projectDir: DIR, title: 'Late', runAtMs: T0, request: REQ, graceMin: 360, now: T0 - HOUR });
   const gone = createTicket({ projectDir: DIR, title: 'Gone', runAtMs: T0 - 8 * HOUR, request: REQ, graceMin: 360, now: T0 - 9 * HOUR });
@@ -356,6 +372,31 @@ test('a ticket owned by a live `--wait` process is left alone; a dead owner hand
   const r = createTicket({ projectDir: DIR, runAtMs: T0 + HOUR, request: REQ, ownerPid: 99, ownerHost: hostname(), now: T0 });
   assert.equal(releaseTicket(r.id), true);
   assert.equal(getTicket(r.id).ownerPid, null);
+});
+
+test('a ticket that waits on another host is left alone while its last touch is fresh, whatever runs here under that process id', async () => {
+  const theirs = createTicket({ projectDir: DIR, runAtMs: T0, request: REQ, ownerPid: 4242, ownerHost: 'other-host', now: T0 });
+  assert.deepEqual((await runDueTickets({ now: T0 + MIN, start: okStart(), pidAlive: () => false })).waiting, [theirs.id]);
+  assert.deepEqual((await runDueTickets({ now: T0 + 3 * MIN, start: okStart(), pidAlive: () => true })).fired, [theirs.id]);
+});
+
+test('recovery leaves a start on another host alone until its last write is old, whatever runs here under that process id', () => {
+  const theirs = createTicket({ projectDir: DIR, runAtMs: T0, request: REQ, now: T0 });
+  assert.equal(claimTicket(theirs.id, { pid: 777, host: 'other-host', now: T0 }), true);
+  assert.equal(recoverScheduler({ now: T0 + 9 * MIN, pidAlive: () => false }), 0);
+  assert.equal(getTicket(theirs.id).status, 'firing');
+  assert.equal(recoverScheduler({ now: T0 + 11 * MIN, pidAlive: () => true }), 1);
+});
+
+test('recovery leaves a start alone whose process belongs to another user', (t) => {
+  const theirs = createTicket({ projectDir: DIR, runAtMs: T0, request: REQ, now: T0 });
+  assert.equal(claimTicket(theirs.id, { pid: 777 }), true);
+  const answer = (code) => () => { throw Object.assign(new Error(code), { code }); };
+  const kill = t.mock.method(process, 'kill', answer('EPERM'));
+  assert.equal(recoverScheduler({ now: T0 + MIN }), 0);
+  assert.equal(getTicket(theirs.id).status, 'firing');
+  kill.mock.mockImplementation(answer('ESRCH'));
+  assert.equal(recoverScheduler({ now: T0 + MIN }), 1);
 });
 
 test('recovery returns a ticket stuck in firing with a dead owner; purge drops old ended rows', () => {
@@ -873,6 +914,15 @@ test('a transient start error on an opened gate retries from the gate time, not 
   assert.equal(r.retryAt, new Date(T0 + MIN + RETRY_BACKOFF_MIN[0] * MIN).toISOString());
   const out2 = await runDueTickets({ now: T0 + 3 * MIN, start: okStart() });
   assert.deepEqual(out2.fired, [t.id]);
+});
+
+test('a ticket after another run whose start keeps failing ends as failed once its grace from the first try is over', async () => {
+  seedPipelineRow({ id: 'g0000006', title: 'R', status: 'done', startedAt: new Date(T0).toISOString() });
+  const t = createTicket({ projectDir: DIR, title: 'T', request: REQ, graceMin: 10, after: { kind: 'pipeline', id: 'g0000006' }, now: T0 });
+  const flaky = async () => ({ ok: false, transient: true, error: 'network unreachable' });
+  for (const at of [0, 2]) assert.deepEqual((await runDueTickets({ now: T0 + at * MIN, start: flaky })).retried, [t.id]);
+  assert.deepEqual((await runDueTickets({ now: T0 + 8 * MIN, start: flaky })).failed, [t.id]);
+  assert.match(getTicket(t.id).failReason, /network/);
 });
 
 const DAY = 24 * HOUR;
@@ -1660,6 +1710,15 @@ test('a series that starts again resolves its missed and failed notices; a one-o
   assert.ok(resolved.readAt);
   assert.ok(listNotifications({ scheduleId: schedule.id }).find((n) => n.id === failed.id).resolvedAt);
   assert.equal(listNotifications().find((n) => n.ticketId === once.id).resolvedAt, null, 'a one-off\'s notice is not the series\'');
+});
+
+test('a listener that throws on a notice does not stop its series: the next occurrence is planned', async () => {
+  const { schedule, ticket } = createSchedule({ title: 'Nightly', projectDir: DIR, request: REQ, rule: nightly, ifMissed: 'skip', now: T0 });
+  const off = NOTIFICATIONS.onNotification(() => { throw new Error('a broken listener'); });
+  let out;
+  try { out = await runDueTickets({ now: Date.parse(ticket.runAt) + HOUR, start: okStart() }); } finally { off(); }
+  assert.deepEqual([out.missed, kinds()], [[ticket.id], ['missed']]);
+  assert.equal(getSchedule(schedule.id).nextRunAt, new Date(Date.parse(ticket.runAt) + 24 * HOUR).toISOString());
 });
 
 test('a series occurrence that finishes resolves the series\' run_error notices', async () => {

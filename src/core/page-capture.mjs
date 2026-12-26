@@ -56,7 +56,6 @@ export async function defaultLaunch({ env = process.env } = {}) {
       ...cdp.chromeProxyArgs(env), ...cdp.CHROME_SAFE_ARGS] });
 }
 
-// Why: req.frame() throws for a popup's first request; uncaught here, that ends the whole server.
 function isTop(page, req) {
   try { return req.isNavigationRequest() && req.frame() === page.mainFrame(); } catch { return false; }
 }
@@ -90,9 +89,7 @@ export function createPageCapture({ launch = defaultLaunch, limits = CAPTURE_LIM
   }
 
   async function once({ url, allow, viewport, shot = false, text = false, selector = null, scale = 1 }) {
-    // Why: A capture queued before close() would otherwise start a new Chrome during shutdown.
     if (closed) throw new CaptureError('Worca is shutting down.', 'CLOSED');
-    // Why: The last capture's idle timer would otherwise close the browser in the middle of this one.
     clearTimer(idle);
     const b = await getBrowser();
     const ctx = await b.newContext({ viewport, deviceScaleFactor: scale, serviceWorkers: 'block', acceptDownloads: false });
@@ -145,7 +142,6 @@ export function createPageCapture({ launch = defaultLaunch, limits = CAPTURE_LIM
         out.png = await page.screenshot({ type: 'png' });
         Object.assign(out, { width: viewport.width, height: viewport.height });
       }
-      // Why: A redirect during the screenshot would otherwise put a refused page into the image.
       await checkHops();
       return out;
     } catch (e) {

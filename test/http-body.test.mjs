@@ -155,3 +155,15 @@ test('readBodyCapped: every body shape, the cap, truncation and a stop', async (
     } },
   ]);
 });
+
+test('a stop does not wait for a generator that is still in its own read', async () => {
+  const why = new Error('stopped');
+  const ctl = new AbortController();
+  let give;
+  const slow = new Promise((res) => { give = res; });
+  async function* body() { yield await slow; }
+  const read = readBodyCapped(body(), 10, { signal: ctl.signal }).catch((e) => e);
+  ctl.abort(why);
+  assert.equal(await Promise.race([read, new Promise((res) => { setImmediate(res, 'still waiting'); })]), why);
+  give('late');
+});

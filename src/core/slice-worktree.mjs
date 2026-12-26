@@ -15,7 +15,6 @@ export async function worktreeTree(git, dir, excludes = []) {
   const tmp = `${realPath}.worca-slice-${randomBytes(6).toString('hex')}`;
   try {
     await copyRegularFile(realPath, tmp, { keepTime: true }).catch((err) => { if (err?.code !== 'ENOENT') throw err; });
-    // Why: Staging in the real index would change the run's own and race a parallel task for its lock.
     const env = { GIT_INDEX_FILE: tmp };
     const add = await git(excludes.length ? ['add', '-A', '--', '.', ...excludes] : ['add', '-A'], { env });
     if (!add.ok) return null;

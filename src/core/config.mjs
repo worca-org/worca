@@ -113,7 +113,6 @@ export function builtinsHidden({ projectDir = null } = {}) {
   return { claude, codex: engines.codex === true, copilot: engines.copilot === true };
 }
 
-// Why: Env values can hold keys and this list goes to the browser: say only that env is set, never its values.
 function composeCatalog(projectCustom = [], { projectDir = null } = {}) {
   const globals = listGlobalModels();
   const globalByIdLc = new Map(globals.map((m) => [m.id.toLowerCase(), m]));
@@ -226,7 +225,6 @@ function composeCatalog(projectCustom = [], { projectDir = null } = {}) {
 export function modelHasBaseUrlRouting(modelId) {
   const id = typeof modelId === 'string' ? modelId.trim() : '';
   if (!id) return false;
-  // Why: The broker signs in for every model, so a signed-out CLI must not stop a run.
   if (typeof process.env.WORCA_BROKER_URL === 'string' && process.env.WORCA_BROKER_URL.trim()) return true;
   const lc = id.toLowerCase();
   const entry = listGlobalModels().find((m) => m.id.toLowerCase() === lc);
@@ -433,8 +431,6 @@ export function resolveModelEnv(modelId, { tag } = {}) {
     }
   }
   if (!rawEnv) return undefined;
-  // Why: Only the user's own entry may read the vault: a plugin or team
-  // policy could else name and take the person's keys.
   const fromUser = !!(entry && rawEnv === entry.env);
   const { env, dropped } = prepareModelEnv(rawEnv, process.env, fromUser ? { resolveRef: resolveModelEnvRef } : {});
   for (const k of dropped) {
@@ -820,7 +816,6 @@ function cleanRolePicks(raw, models) {
 
 function readWorkflowsMap(key) {
   getDb();
-  // Why: On a plain {} a stored id of __proto__ makes every later read of this project throw.
   const workflows = Object.create(null);
   const ensure = (wf) => {
     if (!workflows[wf]) workflows[wf] = { nodes: {}, feedbacks: {}, wires: {} };
@@ -986,15 +981,11 @@ export async function setActiveWorkflow(projectDir, workflowId) {
   });
 }
 
-// Why: Another process may write another key: read extra inside the transaction, or that key's change is lost.
-
 function readExtraKey(key, name) {
   const row = prepare('SELECT extra FROM project_config WHERE project_key = ?').get(key);
   return (row ? parseJson(row.extra, {}) : {})[name];
 }
 
-// Why: Read and write share one transaction: another process may save another
-// key of `extra` in between, and its value would be lost.
 function mutateExtraKey(key, name, mutate) {
   let next;
   tx(() => {
@@ -1271,7 +1262,6 @@ export function referencedPluginModels(pluginName) {
 export async function removeGlobalModelAndRefs(id) {
   const target = (typeof id === 'string' ? id : '').trim();
   settingsToChange();
-  // Why: Stop before the purge: a plugin may ship this id, and the purge would clear its picks in every project.
   if (!listGlobalModels().some((m) => m.id.toLowerCase() === target.toLowerCase())) {
     throw new Error(`unknown model id ${JSON.stringify(target)}`);
   }

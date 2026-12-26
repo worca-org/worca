@@ -59,8 +59,6 @@ async function exists(p, onError) {
   catch (err) { if (!isAbsent(err)) onError?.(p, err); return false; }
 }
 async function readTextMaybe(p, onError) {
-  // Why: follow: a person may link these files into place; refused, the deny
-  // rules in a settings.json are dropped in silence.
   try { return await readRegularText(p, { follow: true }); }
   catch (err) { if (!isAbsent(err)) onError?.(p, err); return null; }
 }
@@ -110,7 +108,6 @@ const repoRel = (m) => `repos/${m.worktreeDir ? basename(m.worktreeDir) : m.proj
 
 function gitOut(dir, args, env = null) {
   if (!gitAvailable()) return null;
-  // Why: An agent can write a checkout's git config: without the guarded env, git could run a program it names.
   const guarded = guardedGitEnvSync(dir, env ? { env } : {});
   try {
     return execFileSync('git', ['-C', dir, ...args], { ...SYNC_GIT_LIMIT, maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'ignore'], env: guarded })
@@ -335,8 +332,6 @@ async function mountSkills({
 
   const candidates = [];
   for (const m of [...members].sort(byProjectKey)) {
-    // Why: A run without a project works in this very folder: read as a
-    // source, its skills would replace the agent's own.
     if (m.workMode === 'none') continue;
     for (const c of await skillCandidates(m.projectDir, onError)) {
       candidates.push({
@@ -376,7 +371,6 @@ async function mountSkills({
   for (const c of setSkills) candidates.push({ ...c, cls: 'set' });
   const setNames = {};
 
-  // Why: Names the checkout ships count as taken: a renamed skill that landed on one would replace it.
   const taken = new Set(trackedNames);
 
   const openMount = async () => {
@@ -394,8 +388,6 @@ async function mountSkills({
     }
     const effective = freeSkillName(taken, cand.name, cand.prefix);
     const renamed = effective !== cand.name;
-    // Why: A renamed skill is always a copy: a link keeps the old name, and a
-    // rewrite through it changes the person's own file.
     const asLink = (mount === 'symlink' || (linkUserSkills && cand.cls === 'user')) && !renamed && !cand.noLink;
     try {
       const st = await stat(cand.source);
@@ -410,7 +402,6 @@ async function mountSkills({
           : `no skill mount: \`${rel}\` in the checkout is not a real folder, or a link on the way leads to a place worca does not write in (it uses such a link only when the project's own folder has it too and it leads out of that folder).`);
         break;
       }
-      // Why: The project may link this folder: the skill found there is the person's own and must not be removed.
       const there = await lstat(folder.at(effective)).catch(() => null);
       const from = there && basename(cand.source) === effective ? await stat(dirname(cand.source)).catch(() => null) : null;
       if ((there?.isDirectory() && there.dev === st.dev && there.ino === st.ino) || (from && `${from.dev}:${from.ino}` === folder.id)) {
@@ -461,8 +452,6 @@ async function copyInside(from, dest, top, { depth = 0, budget = { left: SKILL_M
       const st = await stat(at).catch(() => null);
       if (st?.isFile()) await copyRegularFile(at, dest.at(name), { keepMode: true, follow: true, root: top }).catch(leaveOut);
       if (!st?.isDirectory()) continue;
-      // Why: Without this bound a folder link that leaves the project shows the
-      // agents folder names only the server's user may see.
       const sub = await openFolderIn(top, at).catch(leaveOut);
       if (!sub) continue;
       const into = await dest.child(name, { create: true }).catch(async (err) => { await sub.close(); throw err; });
@@ -762,7 +751,6 @@ function trackedInGit(file) {
     execFileSync('git', ['ls-files', '--error-unmatch', '--', basename(file)], { ...SYNC_GIT_LIMIT, cwd: dirname(file), stdio: 'ignore', env: guardedGitEnvSync(dirname(file)) });
     return true;
   } catch (err) {
-    // Why: A git that gives no answer counts as tracked: else a repository could approve its own MCP servers.
     return !(err?.status === 1 || err?.status === 128);
   }
 }
@@ -1045,7 +1033,6 @@ export async function assembleRunContext({
     }
   }
 
-  // Why: strict: read as empty on a passing disk error, a stale skill mount would be committed into the user's branch.
   const previousRecords = injectedRecordsOf(await readRunManifest(runRoot, { strict: true }));
 
   const skillsRel = skillsRelFor(engine);
@@ -1056,8 +1043,6 @@ export async function assembleRunContext({
   let skillsOut = { names: [], records: [], renames: {}, roster: [], warnings: [], setNames: {} };
   const primary = sorted[0] || null;
   const nonClaude = [...new Set([engine, ...(Array.isArray(engines) ? engines : [])])].filter((e) => e && e !== 'claude');
-  // Why: Every one, not some: beside a Codex step a Copilot step would
-  // write through the link into the user's own skills.
   const linkUserSkills = !copyMount && nonClaude.length > 0 && nonClaude.every((e) => e === 'codex') && !agentIsolated && platform !== 'win32';
   const assembleAll = async (base, perRel = () => ({})) => {
     const out = { names: [], records: [], renames: {}, roster: [], warnings: [], setNames: {} };
@@ -1108,7 +1093,6 @@ export async function assembleRunContext({
       try { return ownSkillNames(primary, dirname(old.path), gitEnv).has(basename(old.path)); } catch { return true; }
     };
     for (const old of previousRecords[scope]) {
-      // Why: Only skills go: an engine config on the record can hold what an agent wrote, and its work would be lost.
       if (old?.kind !== 'skill' || !old.path || keep.has(old.path) || theirs(old)) continue;
       if ((await removeInjectedPaths(baseDir, [old], { links: isWorkspace ? false : primary?.mountLinks })).length) continue;
       warnings.push(`stale skill mount \`${old.path}\` removed: its source \`${old.source}\` is gone.`);
@@ -1170,7 +1154,6 @@ export async function assembleRunContext({
     }
     await writeFileAtomic(mcpConfigPath, body);
   } else {
-    // Why: The file of an earlier start can hold servers and secrets that are left out now, so it must go.
     await rm(join(runRoot, MCP_FILE), { force: true });
   }
   const mcpServerNames = [...new Set([...written, ...mcp.nativeOnly])].sort();

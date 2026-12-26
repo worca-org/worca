@@ -25,7 +25,6 @@ let _stmtCache = new Map();
 
 const BUSY_TIMEOUT_MS = 5000;
 
-// Why: SQLite ignores busy_timeout on the switch to WAL: with no retry, a rival process fails this open.
 const OPEN_RETRY_LIMIT = 100;
 const OPEN_BACKOFF_MS = 15;
 
@@ -44,7 +43,6 @@ export function getDb() {
   const db = _openConfiguredMigrated();
   maybeMigrateFromFs(db);
   reconcileAfterFsImport(db);
-  // Why: Set last: after a failed import the next getDb() would hand out a database without that data.
   _db = db;
   return _db;
 }
@@ -424,7 +422,6 @@ CREATE TABLE IF NOT EXISTS model_cost_flags (
 );
 `;
 
-// Why: A column added only here never reaches a database that already has the table.
 const ASK_DDL = `
 CREATE TABLE IF NOT EXISTS ask_threads (
   id          TEXT PRIMARY KEY,            -- 'ask_' + 8 hex
@@ -614,7 +611,6 @@ ALTER TABLE config_workflow_nodes ADD COLUMN ask_questions INTEGER;
 ${STEP_QUESTIONS_DDL}
 `;
 
-// Why: A column only in its CREATE TABLE or its rung never reaches some databases: list it here too.
 const INCREMENTAL_COLUMNS = {
   designs:                { models_json: 'TEXT', pictures: 'INTEGER NOT NULL DEFAULT 1', sound_json: 'TEXT', origin_thread_id: 'TEXT' },
   req_cost_ledger:        { brief_id: 'INTEGER', attachment_id: 'TEXT', helper_message_id: 'INTEGER',
@@ -1314,7 +1310,6 @@ CREATE INDEX IF NOT EXISTS idx_run_sequence_members_ticket ON run_sequence_membe
 CREATE INDEX IF NOT EXISTS idx_run_sequence_members_pipeline ON run_sequence_members (pipeline_id);
 `;
 
-// Why: Another checkout may stamp a database past a table's rung: unlisted, the table never appears.
 const INCREMENTAL_TABLES = {
   config_workflow_wires: CONFIG_WORKFLOW_WIRES_DDL,
   step_questions:    STEP_QUESTIONS_DDL,
@@ -1578,7 +1573,6 @@ function applySchemaV32(db) {
 
 function applySchemaV33(db) {
   repairSchemaGaps(db, schemaGaps(db));
-  // Why: A throw here rolls back the whole upgrade, and Worca cannot open its database.
   try { backfillHumanHours(db); } catch {}
 }
 
@@ -1792,7 +1786,6 @@ const auditV24 = (msg) => console.warn(`[worca] V24: ${msg}`);
 
 export const V1_RUN_RETIRED = 'paused on the v1 engine before the graph rework, so it is not resumable';
 
-// Why: Two starts can race: if the other just wrote the backup, VACUUM fails, and that is fine.
 function backupBeforeV24(db) {
   const current = db.prepare('PRAGMA user_version').get().user_version;
   if (current <= 0 || current >= 24) return;
@@ -1803,7 +1796,6 @@ function backupBeforeV24(db) {
   try {
     db.exec(`VACUUM INTO '${bak.replace(/'/g, "''")}'`);
   } catch (err) {
-    // Why: Another worca starting now may have just made it: without this check this one refuses to start.
     if (usableBackup(bak)) return;
     throw new Error(`worca cannot take the pre-v24 database backup at ${bak}: `
       + `${err && err.message ? err.message : err}. The v2 upgrade rewrites saved `
@@ -1983,7 +1975,6 @@ export function migrate(db) {
   try {
     const current = db.prepare('PRAGMA user_version').get().user_version;
     if (current >= SCHEMA_VERSION) { db.exec('COMMIT'); reconcileSchema(db); return; }
-    // Why: Read this first: the repair below adds the column, and a workflow the user deleted would come back.
     const devStamped113 = current === 113 && hasColumn(db, 'pipelines', 'started_by_source');
     if (current < 1) db.exec(SCHEMA_V1);
     if (current < 2) db.exec(SCHEMA_V2);

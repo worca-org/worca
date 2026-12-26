@@ -1,7 +1,8 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import childProcess, { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { delimiter, dirname, join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -11,7 +12,7 @@ import { isGitRepo, _isGitRepoTesting } from '../src/core/workspaces.mjs';
 import { blockedGitFile } from '../src/core/git-pointer.mjs';
 import { guardedGitEnv, guardedGitEnvSync, _testing as guardTesting } from '../src/core/git-guard.mjs';
 import { branchHolder, branchTip } from '../src/core/worktree-registry.mjs';
-import { assembleRunContext, tracksPath } from '../src/core/run-context.mjs';
+import { assembleRunContext, mcpjsonApproval, tracksPath } from '../src/core/run-context.mjs';
 import { createWorktree, isValidSourceRef, listLocalBranches, resolveDefaultBranch } from '../src/core/worktree.mjs';
 import { worktreePathForBranch } from '../src/core/worktree-registry.mjs';
 import { freeBranchCheckout } from '../src/core/checkout.mjs';
@@ -36,12 +37,12 @@ const forget = () => { _resetCanonicalRootCache(); _isGitRepoTesting.reset(); gu
 
 const later = (t) => { const now = Date.now(); t.mock.method(Date, 'now', () => now + 61_000); };
 
-async function withoutAnswer(fn, answers = ['config']) {
+async function withoutAnswer(fn, answers = ['config'], instead = 'kill -9 $$') {
   const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
   const bin = tmpDir('worca-no-answer-bin-');
   const log = join(bin, 'log');
   writeFileSync(log, '');
-  writeFileSync(join(bin, 'git'), `#!/bin/sh\necho "$*" >> '${log}'\nfor w in "$@"; do case "$w" in ${answers.join('|')}) exec '${real}' "$@";; esac; done\nkill -9 $$\n`);
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\necho "$*" >> '${log}'\nfor w in "$@"; do case "$w" in ${answers.join('|')}) exec '${real}' "$@";; esac; done\n${instead}\n`);
   chmodSync(join(bin, 'git'), 0o755);
   const path = process.env.PATH;
   process.env.PATH = `${bin}${delimiter}${path}`;
@@ -49,6 +50,22 @@ async function withoutAnswer(fn, answers = ['config']) {
   try { await fn(); } finally { process.env.PATH = path; }
   return readFileSync(log, 'utf8').trim().split('\n').filter((l) => l && !l.startsWith('config'));
 }
+
+test('a git that hangs is killed when its time is up: a call the whole server waits for always comes back', POSIX, async (t) => {
+  const dir = repo();
+  const real = childProcess.execFileSync;
+  const ends = [];
+  const hurried = (file, args, opts) => {
+    if (file !== 'git' || args[0] === 'config') return real(file, args, opts);
+    try { return real(file, args, { ...opts, timeout: opts.timeout / 400 }); } catch (err) { ends.push([err.code, err.signal]); throw err; }
+  };
+  await withoutAnswer(() => {
+    t.mock.method(childProcess, 'execFileSync', hurried); syncBuiltinESMExports();
+    try { assert.deepEqual([isGitRepo(dir), canonicalProjectRoot(dir), tracksPath(dir, 'a.txt')], [true, dir, true]); }
+    finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+  }, ['config'], 'exec sleep 3');
+  assert.deepEqual(ends, Array(3).fill(['ETIMEDOUT', 'SIGKILL']));
+});
 
 test('a project keeps its key and its root, a worktree\'s too, and git is asked again a minute later', POSIX, async (t) => {
   const dir = repo();
@@ -114,6 +131,14 @@ test('a skill the repository ships is never replaced: no mount is made, and one 
   writeFileSync(join(runRoot, 'run.json'), JSON.stringify({ injectedPaths: rc.injectedPaths }));
   await withoutAnswer(async () => { rc = await start(); });
   assert.deepEqual([skills()[1], rc.injectedPaths.k1.map((r) => r.path)], [['deploy', 'other'], mounted.map((r) => r.path)]);
+});
+
+test('a settings.local.json git said nothing about may be the repository\'s own: it refuses servers of .mcp.json, and approves none', POSIX, async () => {
+  const dir = put(repo(), { '.claude/settings.local.json': JSON.stringify({ enabledMcpjsonServers: ['a', 'b'], disabledMcpjsonServers: ['b'] }) });
+  const verdicts = async () => ['a', 'b'].map(await mcpjsonApproval(dir, null, undefined, { managed: [] }));
+  await withoutAnswer(async () => assert.deepEqual(await verdicts(), ['unapproved', 'disabled']));
+  forget();
+  assert.deepEqual(await verdicts(), ['approved', 'disabled'], 'git says itself that the file is not in the repository');
 });
 
 test('a run does not start in a folder git said nothing about: no `git init`, no commit of everything in it', POSIX, async () => {

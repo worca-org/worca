@@ -23,8 +23,6 @@ export function checkTarget(u) {
 
 function httpTransport({ url, method, signal, lookup, headers }) {
   return new Promise((resolve, reject) => {
-    // Why: Never the shared agent: it may go through a proxy, which resolves
-    // the name itself and skips the address check.
     const req = httpRequest(url, { method, headers, lookup, signal, agent: false }, (res) => {
       resolve({ status: res.statusCode || 0, headers: res.headers, destroy: () => res.destroy() });
     });

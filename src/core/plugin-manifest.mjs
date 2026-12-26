@@ -57,7 +57,6 @@ export function builtinScriptMetas(dir = BUILTIN_SCRIPTS_DIR) {
 
 const KNOWN_SOURCE = new Set(['id', 'displayName', 'module', 'configSchema', 'inputs', 'multiProfile', 'timeoutMs']);
 const KNOWN_CHANNEL = new Set(['id', 'displayName', 'platform', 'module', 'ingress', 'capabilities', 'configSchema', 'attachmentHosts']);
-// Why: Letters only in the last part: with digits there, a plugin could send Worca to an IP address.
 const ATTACHMENT_HOST_RE = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const MAX_ATTACHMENT_HOSTS = 8;
 function normAttachmentHosts(v, at, errors) {

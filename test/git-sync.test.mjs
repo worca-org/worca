@@ -13,6 +13,7 @@ import {
 import { checkRows } from './helpers/rows.mjs';
 import { templateWorld } from './helpers/git-dir.mjs';
 import { withEnv } from './helpers/with-env.mjs';
+import { withGitAnswering } from './helpers/git-off.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 import '../src/core/exec-env/registry.mjs';
 
@@ -173,6 +174,32 @@ test('a Stop that comes while a write is on its way to git: nothing moves, and n
   await stopAt('update-ref', (signal) => fastForward(a, { base: 'dev', signal }));
   _testing.setRunner((args, o) => { assert.notEqual(args[0], 'fetch'); return _testing.defaultRun(args, o); });
   await assert.rejects(fetchRemote(a, { signal: AbortSignal.abort() }), { name: 'AbortError' });
+});
+
+test('a Stop while git merges lets it finish: the files are never left half updated', { skip: process.platform === 'win32' }, async () => {
+  const { a, push } = world();
+  await push('g.txt', 'two'); await fetchRemote(a);
+  const at = join(root, `merging-${n}`);
+  const stop = new AbortController();
+  const r = await withGitAnswering(`*' merge '*) : > '${at}'; until [ -e '${at}.go' ]; do sleep 0.01; done;;`, async () => {
+    const merging = fastForward(a, { base: 'dev', signal: stop.signal }).catch((err) => err);
+    await new Promise((res) => { const look = setInterval(() => { if (existsSync(at)) { clearInterval(look); res(); } }, 10); });
+    stop.abort();
+    writeFileSync(`${at}.go`, '');
+    return merging;
+  });
+  assert.deepEqual([r.ok, g(a, 'rev-parse', 'dev'), g(a, 'status', '--porcelain')], [true, g(a, 'rev-parse', 'origin/dev'), '']);
+});
+
+test('a fast-forward goes to the commit that was compared, also when another fetch brings a newer one before the merge', async () => {
+  const { a, push } = world();
+  await push('g.txt', 'two'); await fetchRemote(a);
+  const compared = g(a, 'rev-parse', 'origin/dev');
+  await push('h.txt', 'three');
+  _testing.setRunner((args, opts) => { if (args[0] === 'merge') g(a, 'fetch', '-q', 'origin'); return _testing.defaultRun(args, opts); });
+  const r = await fastForward(a, { base: 'dev' });
+  assert.deepEqual([r.ok, r.to, g(a, 'rev-parse', 'dev')], [true, compared, compared]);
+  assert.notEqual(g(a, 'rev-parse', 'origin/dev'), compared, 'the newer commit was there');
 });
 
 test('runs that wait for one fetch each get its answer, also when the run that started it is stopped meanwhile', async () => {
@@ -420,6 +447,26 @@ test('a timed-out fetch kills its whole process group (no orphaned ssh left wait
     try { process.kill(pid, 0); await new Promise((res) => setTimeout(res, 100)); } catch { alive = false; }
   }
   assert.equal(alive, false, 'the ssh stand-in must not outlive the timeout');
+});
+
+test('a fetch over ssh starts the ssh command of the person\'s own git config', { skip: process.platform === 'win32' }, async () => {
+  const { a } = world();
+  const ran = join(root, `own-ssh-${n}`);
+  await writeFile(`${ran}.sh`, `#!/bin/sh\necho ran > "${ran}"\nexit 1\n`, { mode: 0o755 });
+  const config = `${ran}.gitconfig`;
+  await writeFile(config, `[core]\n\tsshCommand = ${ran}.sh\n`);
+  g(a, 'remote', 'set-url', 'origin', 'ssh://git@example.invalid/x.git');
+  assert.equal((await withEnv({ GIT_CONFIG_GLOBAL: config, GIT_SSH_COMMAND: undefined }, () => fetchRemote(a))).ok, false);
+  assert.equal(existsSync(ran), true);
+});
+
+test('each git command that can fetch missing files over ssh runs in a group of its own, so that a time limit ends the ssh too', { skip: process.platform === 'win32' }, async () => {
+  const { a } = world();
+  const bin = tmpDir('git-sync-group-');
+  await writeFile(join(bin, 'git'), '#!/bin/sh\nkill -0 -$$ 2>/dev/null && echo own || echo shared\n', { mode: 0o755 });
+  const groupOf = async (cmd) => [cmd, (await _testing.defaultRun([cmd], { cwd: a })).stdout.trim()];
+  const seen = await withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => Promise.all(['fetch', 'merge', 'merge-tree', 'cat-file', 'status'].map(groupOf)));
+  assert.deepEqual(seen, [['fetch', 'own'], ['merge', 'own'], ['merge-tree', 'own'], ['cat-file', 'own'], ['status', 'shared']]);
 });
 
 test('a timed-out local call is asked to stop before it is killed, so git can remove its lock files', { skip: process.platform === 'win32' }, async () => {
@@ -845,6 +892,27 @@ test('fastForwardTo: a dirty checkout of the base is refused and left untouched'
   assert.equal(r.ok, false); assert.equal(r.kind, 'dirty');
   assert.equal(g(dir, 'rev-parse', 'dev'), before);
   assert.equal(await readFile(join(dir, 'f.txt'), 'utf8'), 'local edit\n');
+});
+
+test('fastForwardTo: a person who switches branches while git answers keeps that branch where it was', async () => {
+  const { dir, work } = await hidden();
+  const before = g(dir, 'rev-parse', 'dev');
+  const to = await work('a.txt');
+  _testing.setRunner((args, opts) => { if (args[0] === 'rev-list') g(dir, 'checkout', '-q', '-b', 'theirs'); return _testing.defaultRun(args, opts); });
+  const r = await fastForwardTo(dir, { base: 'dev', to });
+  assert.deepEqual([r.ok, r.kind], [false, 'in-use']);
+  assert.deepEqual([g(dir, 'rev-parse', 'theirs'), g(dir, 'rev-parse', 'dev')], [before, before]);
+});
+
+test('fastForwardTo: an edit made just before the merge is left alone, also with merge.autoStash set', async () => {
+  const { dir, work } = await hidden();
+  const before = g(dir, 'rev-parse', 'dev');
+  const to = await work('f.txt');
+  g(dir, 'config', 'merge.autoStash', 'true');
+  _testing.setRunner((args, opts) => { if (args[0] === 'merge') writeFileSync(join(dir, 'f.txt'), 'late edit\n'); return _testing.defaultRun(args, opts); });
+  const r = await fastForwardTo(dir, { base: 'dev', to });
+  assert.deepEqual([r.ok, r.kind, g(dir, 'rev-parse', 'dev')], [false, 'dirty', before]);
+  assert.equal(await readFile(join(dir, 'f.txt'), 'utf8'), 'late edit\n');
 });
 
 test('fastForwardTo: base not checked out anywhere → CAS update-ref; HEAD stays where it was', async () => {

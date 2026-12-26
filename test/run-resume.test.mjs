@@ -60,3 +60,11 @@ test('a project run maps its key back through the registry; an unregistered one 
   }
   assert.deepEqual(await resumeTargetDirs(saved, { cwdFallback: true, cwd: loose }), { projectDir: loose, workspace: undefined });
 });
+
+test('a run resumes in the project that stored its key, also when the path of an older project gives that key now', async () => {
+  const [older, owner] = [tmpDir('worca-cc-resume-older-'), tmpDir('worca-cc-resume-owner-')];
+  const add = getDb().prepare('INSERT INTO projects (key, name, path, created_at) VALUES (?, ?, ?, ?)');
+  add.run('older-00000001', 'Older', older, '2020-01-01T00:00:00.000Z');
+  add.run(projectKey(older), 'Owner', owner, '2020-01-02T00:00:00.000Z');
+  assert.equal(await projectDirForKey(projectKey(older)), owner);
+});

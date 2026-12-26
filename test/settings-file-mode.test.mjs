@@ -71,6 +71,17 @@ test('a leftover settings.json temp copy is tightened too', POSIX, async () => {
   assert.equal(modeOf(join(DIR, 'settings.json.notes.tmp')), 0o644, 'only the 8-hex-digit temp form');
 });
 
+test('a temp copy that a save renames away meanwhile does not leave the other copies open to others', POSIX, async () => {
+  const { tightenSettingsFileMode } = await settings();
+  const copies = [TMP, join(DIR, 'settings.json.5e6f7a8b.tmp')];
+  reset(); seed(0o600);
+  for (const copy of copies) seed(0o644, copy);
+  let gone = null;
+  const stat = (p) => { if (copies.includes(p)) { gone ??= p; if (p === gone) rmSync(p); } return statSync(p); };
+  assert.deepEqual(tightenSettingsFileMode({ stat }), { changed: true });
+  assert.equal(modeOf(copies.find((p) => p !== gone)), 0o600);
+});
+
 test('a 0644 temp copy with no settings.json is tightened, and the answer is still missing', POSIX, async () => {
   reset();
   seed(0o644, TMP);

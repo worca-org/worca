@@ -157,7 +157,6 @@ export async function savedMemberParts(pipelineDir, keys) {
   if (!keys.length) return [];
   const read = async (file) => { try { return await readRegularText(join(pipelineDir, file)); } catch { return ''; } };
   let saved = null;
-  // Why: A missing file reads as '' and does not parse: a throw here loses the results of every project.
   try { saved = JSON.parse(await read(RESULTS_FILE))?.perProject; } catch {}
   const patches = splitMemberPatches(await read(DIFF_PATCH_FILE));
   return keys.filter((k) => saved && Object.hasOwn(saved, k) && saved[k]?.summary)

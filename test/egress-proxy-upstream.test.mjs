@@ -56,13 +56,13 @@ async function closedPort() {
   return port;
 }
 
-async function chain(fake, { creds = 'Domain%5CUser:Password@', settings = {}, policy = OPEN, upstreamUrl } = {}) {
+async function chain(fake, { creds = 'Domain%5CUser:Password@', settings = {}, policy = OPEN, upstreamUrl, hooks = {} } = {}) {
   const logs = [];
   const upstream = resolveUpstream({ env: { HTTPS_PROXY: upstreamUrl || fake.url(creds) }, settings });
-  const connector = createUpstreamConnector(upstream, { log: (l) => logs.push(l) });
+  const connector = createUpstreamConnector(upstream, { log: (l) => logs.push(l), ...hooks });
   const proxy = createProxy({ policy, connector, log: (l) => logs.push(l) });
   await new Promise((r) => proxy.listen(0, '127.0.0.1', r));
-  return { connector, logs, port: proxy.address().port, close: () => { proxy.close(); connector.close(); } };
+  return { connector, proxy, logs, port: proxy.address().port, close: () => { proxy.close(); connector.close(); } };
 }
 
 function connectVia(port, target, { send = 'ping', timeoutMs = 3000 } = {}) {
@@ -483,6 +483,42 @@ test('plain HTTP with a wrong password: 407 needs-login and the gate trips', asy
   } finally { assertNoSecrets([...c.logs, ...seen]); c.close(); await fake.close(); o.server.close(); }
 });
 
+for (const hook of ['log', 'onTrip']) {
+  test(`plain HTTP with a wrong password: a failing ${hook} changes neither this answer nor the next`, async () => {
+    const fake = await startFakeUpstream({ scheme: 'basic', password: 'Different' });
+    const c = await chain(fake, { settings: { auth: 'basic' }, hooks: { [hook]: () => { throw new Error('disk full'); } } });
+    try {
+      for (const path of ['first', 'next']) assert.equal((await httpVia(c.port, `http://example.test/${path}`)).status, 407, path);
+    } finally { assertNoSecrets(c.logs); c.close(); await fake.close(); }
+  });
+}
+
+test('plain HTTP: three requests at once with a wrong password send it once', async () => {
+  const fake = await startFakeUpstream({ scheme: 'basic', password: 'Different' });
+  const c = await chain(fake, { settings: { auth: 'basic' } });
+  try {
+    const all = await Promise.all([1, 2, 3].map((i) => httpVia(c.port, `http://example.test/${i}`)));
+    assert.deepEqual(all.map((r) => r.status), [407, 407, 407]);
+    assert.equal(fake.stats.basic, 1);
+  } finally { assertNoSecrets(c.logs); c.close(); await fake.close(); }
+});
+
+test('plain HTTP: a client that leaves a half-sent upload during the login ends the connection, and the login counts as untried', async () => {
+  const fake = await startFakeUpstream({ scheme: 'digest', hold407: true });
+  const c = await chain(fake, { settings: { auth: 'digest' } });
+  try {
+    const client = rawClient(c.port);
+    client.send(`${headFor('http://example.test/up', 'POST', 1000)}half`);
+    await untilTrue(() => fake.stats.heads.length === 1);
+    client.leave();
+    await untilTrue(() => new Promise((r) => { c.proxy.getConnections((_e, n) => r(n === 0)); }));
+    fake.release();
+    await untilTrue(() => fake.stats.closed === 1);
+    assert.equal(c.connector.status().state, 'unverified');
+    assert.equal(fake.stats.heads.length, 1, 'the upload is not sent');
+  } finally { assertNoSecrets(c.logs); c.close(); await fake.close(); }
+});
+
 test('plain HTTP, upstream closes after the Type 3: 407 needs-login and the gate trips', async () => {
   const o = await echoOrigin();
   const fake = await startFakeUpstream({ scheme: 'ntlm', originPort: o.port, afterType3: 'close' });
@@ -804,6 +840,17 @@ for (const algorithm of ['SHA-256', 'MD5']) {
   });
 }
 
+test('Digest with a proxy that closes after its 407: CONNECT and plain GET log in on a new connection', async () => {
+  const o = await echoOrigin();
+  const fake = await startFakeUpstream({ scheme: 'digest', originPort: o.port, closeOn407: true });
+  const c = await chain(fake, { settings: { auth: 'digest' } });
+  try {
+    assert.match(await connectVia(c.port, 'github.com:443'), /^HTTP\/1\.1 200[^]*echo:ping/);
+    assert.equal((await httpVia(c.port, 'http://example.test/d')).body, 'upstream relayed GET http://example.test/d');
+    assert.deepEqual([fake.stats.digest, fake.stats.sockets], [2, 4]);
+  } finally { assertNoSecrets(c.logs); c.close(); await fake.close(); o.server.close(); }
+});
+
 test('Digest with a wrong password: one Digest header, then 407 needs-login without upstream contact', async () => {
   const o = await echoOrigin();
   const fake = await startFakeUpstream({ scheme: 'digest', originPort: o.port, password: 'Different' });
@@ -934,6 +981,30 @@ test('keep-alive pool: a login swap retires the pooled sockets (no request rides
     assert.equal((await httpVia(c.port, 'http://example.test/2')).status, 200);
     assert.equal(fake.stats.type3, 2);
   } finally { assertNoSecrets(c.logs); c.close(); await fake.close(); o.server.close(); }
+});
+
+test('keep-alive pool: a request whose login is swapped while the proxy checks it never goes out under the old one', async () => {
+  const fake = await startFakeUpstream({ scheme: 'ntlm', holdType3: true });
+  const c = await chain(fake);
+  try {
+    const pending = httpVia(c.port, 'http://example.test/1');
+    await untilTrue(() => fake.stats.type3 === 1);
+    c.connector.useLogin(new ProxyCredentials({ domain: 'Domain', user: 'User', password: 'Password' }, 'auto'), { id: 'L2' });
+    fake.release();
+    const r = await pending;
+    assert.equal(r.status, 502);
+    assert.match(r.body, /login changed while this request was on its way/);
+    assert.deepEqual(fake.stats.heads.filter((h) => h.line.startsWith('GET ')), []);
+  } finally { assertNoSecrets(c.logs); c.close(); await fake.close(); }
+});
+
+test('keep-alive pool: a connection on which the login answer brought stray bytes serves no second request', async () => {
+  const fake = await startFakeUpstream({ scheme: 'ntlm', headBody: true });
+  const c = await chain(fake);
+  try {
+    for (const path of ['1', '2']) assert.equal((await httpVia(c.port, `http://example.test/${path}`)).body, `upstream relayed GET http://example.test/${path}`);
+    assert.deepEqual(fake.stats.heads.filter((h) => h.line.startsWith('GET ')).map((h) => h.socket), [1, 2]);
+  } finally { assertNoSecrets(c.logs); c.close(); await fake.close(); }
 });
 
 test('keep-alive pool: a login swap while a pooled 407 is on its way sends no Type 3 for the old login', async () => {

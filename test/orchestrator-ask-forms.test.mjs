@@ -7,7 +7,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { writeGraphWorkflow } from '../src/core/workflows.mjs';
-import { readStepQuestions } from '../src/core/artifacts.mjs';
+import { readPipelineForResume, readStepQuestions } from '../src/core/artifacts.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { execSync } from 'node:child_process';
@@ -134,6 +134,31 @@ test('a {form,data} ask: gate 2 resolves it, the envelope is kind:form, the agen
   assert.equal(rounds[0].ask.files.length, 1);
   assert.deepEqual(rounds[0].ask.values, { verdict: 'changes' }, 'the persisted ask carries the answer (§9)');
   assert.deepEqual(rounds[0].questions, [], 'the legacy arrays stay empty for a form row (E13)');
+});
+
+test('a key typed into the form of an agent is in no record of the run, not even when it pauses; the agent goes on with a marker',
+  { timeout: 60000 }, async () => {
+  const typed = `typed-${'k'.repeat(20)}`;
+  const form = { ...FORM, answer: { type: 'object', properties: { apiKey: { type: 'string', maxLength: 64 } } },
+    layout: [FORM.layout[0], { widget: 'text', field: 'apiKey', secret: true, envDefault: 'WORCA_DEMO_KEY' }] };
+  let resumed = null;
+  const orch = await orchWithForm(async (ctx) => {
+    if (ctx.formAnswers.length) {
+      resumed = { values: ctx.formAnswers[0].values, held: ctx.runCtx.secretEnv.WORCA_DEMO_KEY };
+      orch.pause();
+      throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+    }
+    ctx.meta.ask = { forms: { 'review-mockups': form } };
+    await writeFile(ctx.questionsFile, JSON.stringify({ form: 'review-mockups', data: { images: [] } }), 'utf8');
+    return { outputs: outsOf(ctx), verdict: null, summary: 'x' };
+  }, { tag: 'af-secret' });
+  orch.on('question', (q) => setImmediate(() => orch.answer(q.id, { values: { apiKey: typed } })));
+  assert.equal((await orch.run()).status, 'paused');
+  assert.deepEqual(resumed, { values: { apiKey: '[typed]' }, held: typed });
+  const { id } = orch.pipeline;
+  const kept = JSON.stringify([readPipelineForResume(id), readStepQuestions(id), auditLines(id)]);
+  assert.ok(kept.includes('[typed]') && kept.includes('"resumePoint":{'));
+  assert.equal(kept.includes(typed), false);
 });
 
 test('gate 2 refusal: the agent is resumed ONCE with the errors and the schema, then the fixed ask gates',

@@ -37,7 +37,6 @@ export async function gitOutput(dir, args, { timeoutMs = 30000, maxBuffer = 256 
   const fullEnv = { ...process.env };
   for (const k of GIT_ENV_DROP) delete fullEnv[k];
   const r = await runGit(dir, args, { timeout: timeoutMs, fullEnv, maxBytes: maxBuffer, kill: 'close' });
-  // Why: A cut listing would read as if every file after the cut were gone.
   return r.ok && !r.truncated ? r.stdout : null;
 }
 

@@ -5,7 +5,7 @@ import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readF
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
-import { withUnopenable } from './helpers/fs-gate.mjs';
+import { patchFs, withUnopenable } from './helpers/fs-gate.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import {
   CLAUDE_MD_FENCE_END, _resetManifestWarnsForTests, appendRunManifestWarnings, claudeMdFenceBegin, copyRunManifestTo, readRunManifest,
@@ -272,6 +272,60 @@ test('a mount rescued twice (a pause, then the end of the run) keeps its links b
   }
 });
 
+function editedSkill(source, files) {
+  const root = tmpDir('worca-run-manifest-');
+  const pipelineDir = tmpDir('worca-run-manifest-pipe-');
+  mkdirSync(join(root, 'skill'));
+  for (const name of files) writeFileSync(join(root, 'skill', name), 'edited by the agent');
+  const unsaved = [];
+  const rescue = () => rescueModifiedMounts({ baseDir: root, pipelineDir, scope: 'runRoot', entries: [{ path: 'skill', source, kind: 'skill' }], unsaved });
+  return { root, rescue, unsaved, kept: () => readdirSync(join(pipelineDir, 'stray', 'runRoot', 'skill')).sort() };
+}
+
+test('a mounted skill whose source is gone or was never recorded is rescued whole', async () => {
+  for (const source of [join(tmpDir('worca-run-manifest-src-'), 'removed'), null]) {
+    const { rescue, kept } = editedSkill(source, ['SKILL.md', 'notes.md']);
+    assert.match((await rescue())[0], /rescued the 2 changed file\(s\)/, String(source));
+    assert.deepEqual(kept(), ['SKILL.md', 'notes.md'], String(source));
+  }
+});
+
+test('a rescue never lists the folder that run.json names as the source: it can be the whole disk', async () => {
+  const source = join(tmpDir('worca-run-manifest-src-'), 'whole-disk');
+  mkdirSync(source);
+  for (const [name, text] of [['same.md', 'edited by the agent'], ['SKILL.md', 'as Worca wrote it']]) writeFileSync(join(source, name), text);
+  const { rescue, kept } = editedSkill(source, ['SKILL.md', 'same.md']);
+  const listed = [];
+  const restore = patchFs('readdir', (orig) => (dir, ...a) => { listed.push(String(dir)); return orig(dir, ...a); });
+  try { await rescue(); } finally { restore(); }
+  assert.deepEqual(kept(), ['SKILL.md'], 'the files of the mount are compared all the same');
+  assert.ok(listed.length > 0);
+  assert.deepEqual(listed.filter((dir) => dir.includes('whole-disk')), []);
+});
+
+test('a file of a mount that cannot be read is named, and the files after it are still rescued', async () => {
+  const { rescue, unsaved, kept } = editedSkill(null, ['a.md', 'b.md', 'c.md']);
+  const [warning] = await withUnopenable((name) => name === 'a.md', rescue, { call: 'open' });
+  assert.match(warning, /not copied: .*: `a\.md`\)/);
+  assert.deepEqual([kept(), unsaved], [['b.md', 'c.md'], [join('skill', 'a.md')]]);
+});
+
+test('a mount, or a folder in it, that cannot be looked through for now counts as not saved, never as unchanged', async () => {
+  for (const [name, call] of [['skill', 'lstat'], ['skill', 'readdir'], ['docs', 'readdir']]) {
+    const { root, rescue, unsaved } = editedSkill(null, []);
+    mkdirSync(join(root, 'skill', 'docs'));
+    writeFileSync(join(root, 'skill', 'docs', 'a.md'), 'edited by the agent');
+    assert.match(String(await withUnopenable((n) => n === name, rescue, { call })), /could not be looked for: EMFILE/, `${call} ${name}`);
+    assert.deepEqual(unsaved, ['skill'], `${call} ${name}`);
+  }
+});
+
+test('a warning is added in one go and never waits for its own turn to end', { timeout: 5000 }, async () => {
+  const root = tmpDir('worca-run-manifest-');
+  assert.equal(await appendRunManifestWarnings(root, ['alone']), true);
+  assert.deepEqual(await readRunManifest(root), { warnings: ['alone'] });
+});
+
 test('warnings added at the same moment, beside other updates of the manifest, are all kept', async () => {
   const root = tmpDir('worca-run-manifest-');
   await writeRunManifest(root, { pipelineId: 'run00008', warnings: ['first'] });
@@ -357,7 +411,7 @@ test('a run warning recorded while an MCP server reports its state loses neither
   const orch = harnessAt(root);
   orch.mcpLayer = { redact: [], copies: [{ name: 'a__b', setName: 'Set' }] };
   orch._recordMcpInit([{ name: 'a__b', status: 'failed' }]);
-  await Promise.all([orch._recordRunWarning('disk is low'), orch._recordRunWarning('disk is low'), orch._recordRunWarning('git is old'), orch._mcpTail]);
+  await Promise.all([orch._recordRunWarning('disk is low'), orch._recordRunWarning('disk is low'), orch._recordRunWarning('git is old'), orch._manifestWrites]);
   const m = await readRunManifest(root);
   assert.deepEqual(m.mcpStatus, { a__b: 'failed' });
   assert.deepEqual(m.warnings.filter((w) => !w.includes('Set')), ['disk is low', 'git is old']);

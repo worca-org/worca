@@ -147,7 +147,6 @@ function rowToTpl(r) {
   };
   if (r.version === 2) {
     let graph = {};
-    // Why: One row with broken JSON would make the whole workflow list throw.
     try { graph = JSON.parse(r.graph || '{}') || {}; } catch { graph = {}; }
     base.nodes = Array.isArray(graph.nodes) ? graph.nodes : [];
     base.wires = Array.isArray(graph.wires) ? graph.wires : [];
@@ -225,7 +224,6 @@ export async function writeGraphWorkflow(tpl, opts = {}) {
 
   getDb();
   const existing = prepare('SELECT created_at, archived_at FROM workflows WHERE id = ?').get(id);
-  // Why: An archived row is not listed: refusing its id would name a workflow the user cannot see.
   if (opts?.rejectCollision && minted && existing && !existing.archived_at) {
     throw Object.assign(
       new Error(`a pipeline with the id "${id}" already exists; choose another name`),
@@ -447,14 +445,12 @@ export async function resolveGraph(projectDir, workflowId, registry, agentsDir =
   };
   const nodeCfg = mergeMaps(runCfg.nodes, over.nodes);
   const wireCfg = mergeMaps(runCfg.wires, over.wires);
-  // Why: A global export has no project folder, and readConfig throws without one.
   const stepsCfg = (!ignore && capabilitiesOf(workflowId).takesRoleSteps && projectDir) ? (await readConfig(projectDir)).steps : {};
   const firstDefined = (...vals) => vals.find((v) => v !== undefined);
   const engine = MODEL_ENGINES.includes(opts.engine) ? opts.engine : 'claude';
   const slotDefaults = ignore ? {} : stepSlotDefaults(engine, { projectDir: projectDir || null, workspace: isWorkspace });
   const owned = (selection) => ownedPair(selection, engine, projectDir, !ignore);
   const runModel = typeof opts.runModel === 'string' && opts.runModel.trim() ? opts.runModel.trim() : null;
-  // Why: projectDir is one member here: its team's roles must not pick models for the whole workspace.
   const { roles: projectRoleSet } = ignore || runModel ? { roles: undefined } : await projectRolesFor(engine, isWorkspace ? null : projectDir);
   const roleFor = async (authored, meta, { floor = true } = {}) => {
     if (runModel) return NO_PICK;
@@ -541,7 +537,6 @@ export async function resolveGraph(projectDir, workflowId, registry, agentsDir =
     }
     const { prompt, tools } = await loadAgentFile(agentsDir, meta.agentFile ?? null, meta.agentPath ?? null);
     const sel = nodeCfg[node.id] || {};
-    // Why: Settings are stored under the authored key: by `key`, a workspace run ignores the person's model.
     const legacy = stepsCfg[authored] || {};
     const cfg = node.config && typeof node.config === 'object' ? node.config : {};
     const rr = roleReviewOf(cfg);

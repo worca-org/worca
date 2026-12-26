@@ -67,7 +67,6 @@ export const TEMPLATE_FOR_ACTION = Object.freeze({ propose: 'rootCause', fix: 'f
 export async function ensureAutomationTemplate(key) {
   const tpl = AUTOMATION_TEMPLATES[key];
   if (!tpl) throw new Error(`unknown automation template "${key}"`);
-  // Why: A person may have edited this workflow: writing it again would undo their changes.
   if (await readWorkflow(tpl.id)) return tpl.id;
   const at = new Date().toISOString();
   const saved = await writeGraphWorkflow({ ...tpl, origin: null, createdAt: at });

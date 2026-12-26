@@ -1,6 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
+import { SELECTOR_MAX } from '../src/shared/element-snippet.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -163,6 +164,9 @@ test('pick: local previews only, a selector Worca made, the element clipped at 2
   assert.deepEqual([captured.selector, captured.scale, captured.viewport], ['main > h1', 2, { width: 640, height: 480 }]);
   assert.equal(Buffer.from(r.png, 'base64').toString(), PNG.toString());
   assert.equal(revoked, r0 + 1, 'the pick\'s token is revoked too');
+  const longest = 'a'.repeat(SELECTOR_MAX);
+  await tools.pick({ url: 'http://localhost:4400/app', selector: longest, viewport: { width: 640, height: 480 } });
+  assert.equal(captured.selector, longest, 'the longest selector the page makes');
   shotOut = { note: null, painted: true, missing: true };
   await refuses(tools.pick({ url: 'http://localhost:4400/app', selector: '#gone' }), 'NOT_FOUND');
 });
@@ -219,6 +223,14 @@ test('open_tab: at most 3 per turn (refusals free); a new turn starts again; end
   tools.endTurn(T);
   assert.equal((await tools.open(CAP, { kind: 'files' }, { turn: T })).ok, true);
   assert.equal(tools.openCounts(), base + 2);
+});
+
+test('open_tab: two calls at the same moment cannot share the last place of a turn', async () => {
+  const L = 'ask_0000adad'; THREADS[L] = { owner: '', projectKey: 'app-7' };
+  const open = () => tools.open(L, { kind: 'browser', url: 'http://localhost:4400/app' }, { turn: 'T9' });
+  for (let i = 0; i < 2; i += 1) await tools.open(L, { kind: 'files' }, { turn: 'T9' });
+  const [first, second] = await Promise.allSettled([open(), open()]);
+  assert.deepEqual([first.status, second.reason?.code], ['fulfilled', 'TOO_MANY']);
 });
 
 test('headerTabs: a mirrored files tab with a target lists its path and line', () => {

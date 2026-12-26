@@ -146,6 +146,23 @@ test('callUi: null with no instance file or a closed port; a live Worca UI gets 
   } finally { await close(); removeUiInstance(); }
 });
 
+test('callUi without an instance file asks no server, not even one on the default port', async (t) => {
+  removeUiInstance();
+  const asked = t.mock.method(http, 'request', () => { throw new Error('no server may be asked'); });
+  assert.equal(await callUi('/api/projects'), null);
+  assert.equal(asked.mock.callCount(), 0);
+});
+
+test('callUi: null when the server on that port is another Worca than the instance file names', async () => {
+  const asked = [];
+  const { port, close } = await serve((req, res) => { asked.push(req.url); json(res, 200, { name: UI_HEALTH_NAME, pid: 4343 }); });
+  try {
+    await writeUiInstance({ pid: 4242, host: '127.0.0.1', port, token: 'x', version: '0', startedAt: 't' });
+    assert.equal(await callUi('/api/projects'), null);
+    assert.deepEqual(asked, ['/api/health']);
+  } finally { await close(); removeUiInstance(); }
+});
+
 test('stopUi: free port -> not-running (idempotent) and clears a stale instance file', async () => {
   const port = await freePort();
   await writeUiInstance({ pid: 1, host: '127.0.0.1', port, token: 'x', version: '0', startedAt: 't' });
@@ -179,6 +196,15 @@ test('stopUi: request path — bearer token from the instance file, server close
     assert.equal(seenAuth, `Bearer ${token}`);
     assert.equal(readUiInstance(), null, 'instance file cleaned up');
   } finally { await close().catch(() => {}); }
+});
+
+test('stopUi: a server that exits without an answer to the shutdown request has stopped', async () => {
+  const { port, srv } = await serve((req, res) => {
+    if (req.url === '/api/health') return json(res, 200, { name: UI_HEALTH_NAME, pid: 4242 });
+    srv.close();
+    req.socket.destroy();
+  });
+  assert.deepEqual(await stopUi({ port, token: newUiToken(), timeoutMs: 5000 }), { status: 'stopped', method: 'request', pid: 4242 });
 });
 
 test('stopUi: signal fallback — stale token refused, SIGTERM on the pid the instance file names', { skip: process.platform === 'win32' && 'signal semantics differ on Windows' }, async () => {

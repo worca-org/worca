@@ -8,9 +8,9 @@ import { checkRows } from './helpers/rows.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 import { credentialEnv, tokenMode, GIT_CREDENTIAL_HELPER } from '../src/core/github-credentials.mjs';
-import { azureEnv, ADO_GIT_CREDENTIAL_HELPER, ADO_HELPER_KEYS } from '../src/core/azure-credentials.mjs';
-import { bitbucketEnv, BB_GIT_CREDENTIAL_HELPER, BB_HELPER_KEY } from '../src/core/bitbucket-credentials.mjs';
-import { bitbucketServerEnv } from '../src/core/bitbucket-server-credentials.mjs';
+import { azureEnv, azureWorkItemsAuthHeader, ADO_GIT_CREDENTIAL_HELPER, ADO_HELPER_KEYS } from '../src/core/azure-credentials.mjs';
+import { bitbucketEnv, readBitbucketCredentials, BB_GIT_CREDENTIAL_HELPER, BB_HELPER_KEY } from '../src/core/bitbucket-credentials.mjs';
+import { bitbucketServerEnv, readBitbucketServerCredentials } from '../src/core/bitbucket-server-credentials.mjs';
 import { withSafeGitConfig } from '../src/core/workflow-tests/try-guard-env.mjs';
 import { _testing as gitInfo } from '../src/core/git-info.mjs';
 
@@ -124,6 +124,19 @@ test('githubOnlyEnv: the closed-gate env keeps the GitHub token and drops the Bo
 
 const EVERY = { PATH: '/bin', GH_TOKEN: 'g', WORCA_ADO_TOKEN: 'a', WORCA_ADO_BOARDS_TOKEN: 'ab', WORCA_BB_TOKEN: 'b', WORCA_BB_SERVER_TOKEN: 's',
   WORCA_JIRA_TOKEN: 'j', E2B_API_KEY: 'e', WORCA_E2B_TEMPLATE: 't' };
+
+test("a variable that Worca looks for a code host's token in never reaches an agent", async () => {
+  await checkRows([
+    ['Azure DevOps', azureWorkItemsAuthHeader, 'WORCA_ADO_TOKEN'],
+    ['Bitbucket', readBitbucketCredentials, 'WORCA_BB_TOKEN'],
+    ['Bitbucket Server', readBitbucketServerCredentials, 'WORCA_BB_SERVER_TOKEN'],
+  ].map(([name, lookUp, known]) => ({ name, run: () => {
+    const asked = {};
+    lookUp(new Proxy({}, { get: (_, variable) => { asked[variable] = 'secret'; } }));
+    assert.equal(asked[known], 'secret', 'the look-up asks this environment');
+    assert.deepEqual(stripHostCredentials({ PATH: '/bin', ...asked }), { PATH: '/bin' });
+  } })));
+});
 
 test('stripAllForgesExcept keeps the keys of one forge and nothing else that is secret', async () => {
   await checkRows([

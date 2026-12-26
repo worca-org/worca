@@ -106,7 +106,6 @@ export async function checkInside(p, roots) {
     if (rp) {
       const rest = abs.slice(probe.length).replace(/^[\\/]+/, '');
       const joined = rest ? resolve(rp, rest) : rp;
-      // Why: A missing path outside must answer outside too, or the answer tells which folders exist there.
       return { inside: insideRoots(joined, roots), real: null };
     }
   }

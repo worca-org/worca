@@ -159,7 +159,6 @@ function sniffText(buf) {
   return 'text/plain';
 }
 
-// Why: An agent can swap the file for a link or a pipe after the check: never follow it, never wait on it.
 const READ_FILE = fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0);
 
 async function sniffFile(abs, size) {
@@ -259,7 +258,6 @@ export async function snapshotAskFiles({ refs, roots, destDir, platform = proces
 
     const stored = `${index}${ASK_FILE_MIMES[mime].ext}`;
     let sha256;
-    // Why: Without `root`, an agent could swap a folder for a link after the check above and leak a file.
     try { await inAskDir(async (dir) => { await copyRegularFile(abs, dir.at(stored), { root: top }); sha256 = await hashFile(dir.at(stored)); }); }
     catch (err) {
       if (err?.code !== 'EOUTSIDE') throw err;

@@ -83,7 +83,6 @@ export async function runGit(cwd, args, {
       }
     });
     child.stderr?.on('data', (b) => { err.push(b); });
-    // Why: In liveGroups until it closes: a server that stops in the second before SIGKILL would leave git.
     child.on('error', (e) => { liveGroups.delete(child.pid); finish(stopped || { ok: false, stdout: text(out), stderr: text(err) || e.message, code: -1 }); });
     // Why: A git that was told to stop can still end with 0: what it had said by then is no whole answer.
     child.on('close', (code) => { liveGroups.delete(child.pid); finish(stopped || wholeAnswer({ ok: code === 0, stdout: text(out), stderr: text(err), code: code ?? -1 })); });

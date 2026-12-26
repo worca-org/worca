@@ -8,6 +8,7 @@ import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { writeGraphWorkflow } from '../src/core/workflows.mjs';
 import { readPipelineForResume } from '../src/core/artifacts.mjs';
 import { getDb } from '../src/core/db.mjs';
+import { runAgentExecution } from '../src/core/graph/executor.mjs';
 import { outsOf } from './helpers/orchestrator-runners.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -237,4 +238,37 @@ test('a paused script next to a paused agent never takes the agent\'s code at th
   const plan = rows.find((r) => r.agent_key === 'planner').human_hours;
   assert.equal(plan, 1.25, 'planner: 0.25 + 500/500, no code of its own');
   assert.equal(runHours(id), Math.round((plan + codeExpect(2, 500)) * 100) / 100);
+});
+
+test('two tasks that end together never both earn the same code: each line counts once', { timeout: 60000 }, async () => {
+  const id = 'wf_test_human_tasks';
+  await writeGraphWorkflow({
+    ...G, id, name: 'human-tasks',
+    nodes: G.nodes.map((n) => (n.id === 'n_plan' ? { ...n, key: 'decomposer' } : n)),
+    wires: [
+      { id: 'w1', from: { node: 'n_task', port: 'task' }, to: { node: 'n_plan', port: 'plan' } },
+      { id: 'w2', from: { node: 'n_task', port: 'task' }, to: { node: 'n_impl', port: 'plan' } },
+      { id: 'w3', from: { node: 'n_plan', port: 'tasks' }, to: { node: 'n_impl', port: 'task' } },
+      { id: 'w4', from: { node: 'n_impl', port: 'done' }, to: { node: 'n_end', port: 'result' } },
+    ],
+  });
+  const together = Promise.withResolvers();
+  let written = 0;
+  const orch = createOrchestrator({
+    projectDir: gitDir('human-6'), workflowId: id, prompt: 'demo', auto: true, claude: { mock: true },
+    runners: {
+      producer: async (ctx) => {
+        if (!ctx.slice) return runAgentExecution(ctx);
+        if (ctx.slice.phase !== 1) return ok(ctx);
+        await writeFile(join(ctx.projectDir, `${ctx.slice.id}.js`), 'line\n'.repeat(100), 'utf8');
+        if ((written += 1) === 2) together.resolve();
+        await together.promise;
+        return ok(ctx);
+      },
+    },
+  });
+  const res = await orch.run();
+  assert.equal(res.status, 'done', res.error);
+  const code = stepRows(orch.pipeline.id).filter((r) => r.exec_kind === 'task').map((r) => JSON.parse(r.human_signals).code).filter(Boolean);
+  assert.deepEqual(code, [codeExpect(2, 200)], 'the first to be measured earns both files, the other nothing');
 });

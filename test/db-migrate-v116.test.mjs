@@ -53,6 +53,18 @@ test('with old work: the backup exists before the first change', () => {
   assert.equal(JSON.parse(db.prepare("SELECT data FROM store_meta WHERE key = 'old-shaper-closed'").get().data).backup, `${file}.pre-v116.bak`);
 });
 
+test('two starts at once: the upgrade goes on with the backup the other start has just written', () => {
+  const file = v115File({ seed: true });
+  const db = new DatabaseSync(file);
+  const exec = db.exec.bind(db);
+  db.exec = (sql) => { if (sql.startsWith('VACUUM INTO')) exec(sql); exec(sql); };
+  try {
+    migrate(db);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
+    assert.ok(existsSync(`${file}.pre-v116.bak`));
+  } finally { db.close(); }
+});
+
 test('the upgrade stops with the sentence of C7 when the backup cannot be written, and the version stays 115', () => {
   const file = v115File({ seed: true });
   const dir = join(file, '..');

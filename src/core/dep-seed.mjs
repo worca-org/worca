@@ -42,7 +42,6 @@ export async function seedNodeModules({ projectDir, worktreeDir }) {
   const dst = join(worktreeDir, 'node_modules');
   const attempt = async (args) => {
     try { await run('cp', args, { timeout: CLONE_TIMEOUT_MS, maxBuffer: 1024 * 1024 }); return null; }
-    // Why: Half a tree would look installed, and the plain copy below would nest inside it.
     catch (err) { await rm(dst, { recursive: true, force: true }).catch(() => {}); return err; }
   };
   let err = await attempt(process.platform === 'darwin' ? ['-c', '-R', src, dst] : ['-R', '--reflink=auto', src, dst]);

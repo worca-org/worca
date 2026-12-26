@@ -27,8 +27,6 @@ import { forgetPrStatus, _testing as prStatusTesting } from './pr-status-cache.m
 export { parseRemoteUrl, remoteRepoSlug, sameRepo } from './forge.mjs';
 export { prHeadRef, normalizeMergeable, prVerdictOf, latestChecks, rollupChecks, prMergeStatus, baseChecks, PR_WATCH_LOG_BYTES, tailBytes } from './pr/github.mjs';
 
-// Why: gh runs git in the checkout, where the repository's own config can start programs: it
-// needs the guard too. No limit by default: a large push takes minutes.
 async function defaultRun(cmd, args, { cwd, timeout = 0, env = null } = {}) {
   if (cmd === 'git') {
     const r = await runGit(cwd, args, { timeout, fullEnv: env });
@@ -239,7 +237,6 @@ export async function untrackedPatch(projectDir, relPath, { env = null } = {}) {
 export async function uncommittedPatch(dir, { base = 'HEAD', outFile, scratchObjects = false } = {}) {
   if (!dir || !outFile) return { ok: false, step: 'path', message: 'dir and outFile are required' };
   const env = { ...process.env };
-  // Why: Started from a git hook, Worca has GIT_DIR set: these calls would then read another repository.
   for (const k of GIT_ENV_DROP) delete env[k];
   let tmp = null;
   try {
@@ -281,7 +278,6 @@ export async function uncommittedPatch(dir, { base = 'HEAD', outFile, scratchObj
     }
     if (!add.ok) return fail('add', add);
     const part = `${outFile}.part`;
-    // Why: A person's textconv driver would put converted text in the patch, and `git apply` would fail on it.
     const diff = await run(['-c', 'core.quotePath=false', 'diff', '--cached', '--binary', '--no-textconv', '--submodule=short',
       ...PINNED_DIFF_SHAPE, `--output=${part}`, base, '--']);
     if (!diff.ok) {
@@ -988,8 +984,6 @@ export async function checkConflictMerge(projectDir, { baseSha, from, to } = {})
 export async function refHoldsCommit(projectDir, { ref, sha } = {}) {
   if (!projectDir || !ref || !sha) return { ok: false, error: 'projectDir, ref and sha are required' };
   const failed = (r) => ({ ok: false, error: (r.stderr || '').trim() || `git exited ${r.code}` });
-  // Why: Without this check a value with a leading dash is an option to git. --end-of-options is no
-  // way out: an older git ends with 1 on it, which reads as "not contained".
   if (!ref.startsWith('refs/') || !/^[0-9a-f]{4,64}$/i.test(sha)) return { ok: false, error: 'not a full ref name and a commit sha' };
   for (const name of [ref, sha]) {
     const r = await _run('git', ['rev-parse', '--verify', '-q', `${name}^{commit}`], { cwd: projectDir });

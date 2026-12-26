@@ -217,6 +217,15 @@ test('discard snapshots dirty work, removes the checkout, clears the marker, kee
   assert.equal(dirname(rep.patches[0]), join(worcaHome(), 'actions', 'patches', id), 'where no Archive of the run removes it');
 });
 
+test('discard: what a service still writes while it stops is in the saved patch', async () => {
+  const repo = await freshRepo(); git(repo, ['branch', 'worca-cc/last-words']);
+  const { id } = await seedDoneRun(repo, 'worca-cc/last-words');
+  const { members: [m] } = await checkoutRun({ id });
+  const { patches } = await discardCheckout({ id, stopServices: () => writeFile(join(m.worktreeDir, 'state.json'), 'saved on the way out\n') });
+  assert.equal(patches.length, 1);
+  assert.match(await readFile(patches[0], 'utf8'), /^\+saved on the way out$/m);
+});
+
 test('discard: a file beside the checkout that cannot be copied out for now keeps the run root, and the next sweep takes both', async () => {
   const repo = await freshRepo(); git(repo, ['branch', 'worca-cc/stray']);
   const { id, dir } = await seedDoneRun(repo, 'worca-cc/stray');
@@ -255,10 +264,26 @@ test('the patches in a run\'s folder that can be all that is left of its work ou
   assert.equal(existsSync(join(worcaHome(), 'actions', 'patches', id)), false, 'work that was committed on the branch since needs no patch');
 });
 
+test('Archive stops while a saved patch of the run cannot be copied out, and the only copy stays', async () => {
+  const { id, key, dir } = await seedDoneRun(await freshRepo(), null);
+  const patch = join(dir, 'retained-work.patch');
+  await writeFile(patch, 'the only copy\n');
+  await assert.rejects(withUnopenable((name) => name === 'retained-work.patch', () => archivePipeline({ key, id }), { call: 'open' }), { code: 'EMFILE' });
+  assert.equal(await readFile(patch, 'utf8'), 'the only copy\n');
+});
+
 test('workspace run: only the selected members are checked out', async () => {
   const { id, members } = await seedWorkspaceDoneRun(2);
   const r = await checkoutRun({ id, members: [members[0].projectKey] });
   assert.deepEqual(r.members.filter((m) => m.state === 'checked-out').map((m) => m.projectKey), [members[0].projectKey]);
+});
+
+test('two projects of a run checked out one after the other: Discard of the second leaves the first one', async () => {
+  const { id, members } = await seedWorkspaceDoneRun(2);
+  const dirs = [];
+  for (const { projectKey: pk } of members) dirs.push((await checkoutRun({ id, members: [pk] })).members[0].worktreeDir);
+  await discardCheckout({ id, members: [members[1].projectKey] });
+  assert.deepEqual(dirs.map((d) => existsSync(join(d, 'README.md'))), [true, false]);
 });
 
 test('a stale worktree registration (folder deleted by hand) does not block a new checkout', async () => {
@@ -455,6 +480,16 @@ test('the daily clean-up leaves a run alone whose work nobody committed, and tak
   assert.equal(existsSync(wt), false);
 });
 
+test('the daily clean-up leaves a run whose branch has commits on no other branch', async () => {
+  const repo = await freshRepo();
+  git(repo, ['switch', '-q', '-c', 'worca-cc/only']); git(repo, ['commit', '-q', '--allow-empty', '-m', 'work']); git(repo, ['switch', '-q', 'main']);
+  const { id } = await seedDoneRun(repo, 'worca-cc/only');
+  getDb().prepare("UPDATE pipelines SET updated_at = '2020-01-01T00:00:00.000Z' WHERE id = ?").run(id);
+  assert.deepEqual((await pruneOldRuns({ days: 30 })).skipped.filter((x) => x.id === id), [{ id, reason: 'branch worca-cc/only has commits on no other branch' }]);
+  git(repo, ['branch', 'keeps-it', 'worca-cc/only']);
+  assert.ok((await pruneOldRuns({ days: 30 })).archived.includes(id));
+});
+
 const MAY_NOT_OPEN = { skip: process.platform === 'win32' || process.getuid?.() === 0 };
 function shutFolder(wt, rel, { mode = 0, name = 'only-copy.txt' } = {}) {
   const shut = join(wt, rel);
@@ -576,6 +611,19 @@ test('Discard of one checkout keeps the run folder while another project\'s work
   assert.deepEqual([existsSync(a.worktreeDir), existsSync(join(b.worktreeDir, 'work.txt')), members.length], [false, true, 2]);
 });
 
+test('Discard of the last checkout keeps the run folder while it holds the copy of a Folder project that run.json names', async () => {
+  const { id, members } = await seedWorkspaceDoneRun(1);
+  await checkoutRun({ id });
+  const root = join(worcaHome(), 'runs', id);
+  const copyDir = join(root, 'repos', 'folder-copy');
+  await mkdir(copyDir); await writeFile(join(copyDir, 'work.txt'), 'x');
+  const { retain } = await readRunManifest(root);
+  await updateRunManifest(root, { retain: { ...retain, members: [...retain.members, { projectKey: 'folder-0000aaaa', copyDir }] } });
+  assert.deepEqual((await discardCheckout({ id })).removed, [members[0].projectKey]);
+  assert.ok(existsSync(join(copyDir, 'work.txt')));
+  assert.deepEqual((await readRunManifest(root)).retain.members.map((x) => x.projectKey), ['folder-0000aaaa']);
+});
+
 test('Discard of one checkout leaves the edits in another one of the run, also when run.json, which names it, cannot be read for now', async () => {
   const { id } = await seedWorkspaceDoneRun(2);
   const [a, b] = (await checkoutRun({ id })).members;
@@ -603,6 +651,17 @@ test('a checkout whose edits cannot all be saved for now stays: Discard says why
     const { patches } = await discardCheckout({ id });
     assert.match(await readFile(patches[0], 'utf8'), /^\+theirs$/m);
   } })));
+});
+
+test('an edit made while Archive lets go of the checkout stops the Archive, which names the patch that holds it', async () => {
+  const repo = await freshRepo(); git(repo, ['branch', 'worca-cc/late-edit']);
+  const { id } = await seedDoneRun(repo, 'worca-cc/late-edit');
+  const { members: [m] } = await checkoutRun({ id });
+  const err = await releaseCheckoutForArchive({ id, stopServices: () => writeFile(join(m.worktreeDir, 'late.txt'), 'just made\n') }).catch((e) => e);
+  assert.equal(err.code, 'RETAINED_WORKTREE');
+  const [patch] = readdirSync(join(worcaHome(), 'actions', 'patches', id)).map((n) => join(worcaHome(), 'actions', 'patches', id, n));
+  assert.ok(err.message.includes(patch), err.message);
+  assert.match(await readFile(patch, 'utf8'), /^\+just made$/m);
 });
 
 test('Discard of a checkout with a folder that git may not open: only a yes to losing it takes it, the cap leaves the checkout whole, and the other edits are saved', MAY_NOT_OPEN, async () => {

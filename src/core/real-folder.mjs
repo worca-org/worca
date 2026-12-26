@@ -64,7 +64,7 @@ class Folder {
     }
     return null;
   }
-  async again() {
+  async openSecondHandle() {
     const fh = this.fh ? await open(this.at(), fsc.O_RDONLY | (fsc.O_DIRECTORY ?? 0)) : null;
     return new Folder(this.base, this.parts, this.id, fh);
   }

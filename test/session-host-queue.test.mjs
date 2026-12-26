@@ -358,3 +358,31 @@ test('a queued member\'s turn spawns in its own async context, not the previous 
   g.ok(1); await p2;
   assert.deepEqual(seen, { a: [101], b: [102] });
 });
+
+test('a listener and a port that throw cost no report, no booking and no waiting member its turn', async () => {
+  const boom = () => { throw new Error('boom'); };
+  const port = fakePort({ onRecord: boom, onQueue: boom, stampRow: boom, saveSnapshot: boom, log: boom });
+  const { g, host } = make({ port });
+  const runs = ['n_a', 'n_b'].map((id) => host.run({ ...memberOpts(), onEvent: boom }, member(id)));
+  for (const [i, run] of runs.entries()) {
+    await tick();
+    g.ok(i);
+    assert.equal((await run).text, 'REPORT');
+  }
+  assert.deepEqual(port.booked.map((b) => b.stepKey), ['x:n_a:1', 'x:n_b:1']);
+});
+
+test('members that run plain after a degrade each spawn in their own async context', async () => {
+  const { watchSpawns, noteSpawned } = await import('../src/core/agent-tree.mjs');
+  let pid = 100;
+  const { g, host } = make({ limits: { degradeAfter: 1 }, plainRun: async () => { noteSpawned(++pid); return { text: 'PLAIN', exitCode: 0 }; } });
+  const seen = { a: [], b: [], c: [] };
+  const run = (who, m) => watchSpawns((p) => seen[who].push(p), () => host.run(memberOpts(), m));
+  const failing = run('a', member('n_a'));
+  const waiters = [run('b', member('n_b')), run('c', member('n_a', 2))];
+  await tick();
+  g.calls[0].resolve({ text: 'no dispatch', exitCode: 0 });
+  await assert.rejects(failing, (e) => e.code === 'SESSION_HOST_NO_DISPATCH');
+  await Promise.all(waiters);
+  assert.deepEqual(seen, { a: [], b: [101], c: [102] });
+});

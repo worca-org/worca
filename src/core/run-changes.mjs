@@ -48,7 +48,6 @@ export async function startFrom(deps, body, originId, extra = {}) {
   const files = got.extrasPaths.length ? { _extrasPaths: got.extrasPaths, _dropOnceCopied: got.drop } : {};
   let r;
   try { r = await deps.startRun(got.body, { ...extra, ...files }); } catch (err) { await got.drop?.(); throw err; }
-  // Why: A started run copies these files later: dropping them here on success would start it without them.
   if (!(r?.status >= 200 && r.status <= 299)) await got.drop?.();
   return r;
 }

@@ -755,6 +755,16 @@ test('a start waits while another process holds the database: it does not give u
   assert.equal(await ended, 0);
 });
 
+test('a start tries again when another program is writing to a database that is not in WAL mode yet', (t) => {
+  mkdirSync(worcaHome(), { recursive: true });
+  const rival = new DatabaseSync(join(worcaHome(), 'worca-cc.db'));
+  rival.exec('CREATE TABLE held (a); BEGIN IMMEDIATE');
+  const pause = t.mock.method(Atomics, 'wait', () => { if (rival.isTransaction) rival.exec('COMMIT'); });
+  assert.equal(getDb().prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
+  assert.ok(pause.mock.callCount() > 0, 'the first try was refused');
+  rival.close();
+});
+
 test('getDb() first-launch is concurrency-safe across N processes (no lock/exists crash)', async () => {
   const dbUrl = new URL('../src/core/db.mjs', import.meta.url).href;
   const N = 12;

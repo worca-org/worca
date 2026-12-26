@@ -38,7 +38,6 @@ export async function readPrStatusFor({ projectDir, head, prUrl = null, known = 
       if (blocked) return { ok: false, reason: 'rate-limited', retryAt: blocked.until };
     }
     const noRemote = !recorded && storeTracking() && !(await pushed());
-    // Why: Taken after the lookup, this would let an answer older than a PR write of Worca be stored as new.
     const startedAt = stamp();
     const got = await lookupPrForBranch({ projectDir, head, prUrl, withVerdict, includeClosed: true });
     if (!got.ok && (recorded || ['rate-limited', 'gh-unavailable'].includes(got.reason) || (await projectHasPrHost(projectDir)))) return got;

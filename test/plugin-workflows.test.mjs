@@ -195,6 +195,23 @@ test('but an ARCHIVED pipeline releases the pin — archive must not strand `wor
   assert.deepEqual(await removePluginWorkflows('demo'), { removed: ['wfp_demo_simple'] });
 });
 
+test('an interrupted run can still resume, so it keeps its plugin template', async () => {
+  await importPluginWorkflows('demo', installFakePlugin('demo', { 'simple.json': TPL }));
+  const proj = tmpDir('worca-cc-pwf-proj6-'); homes.push(proj);
+  const { id } = await seedPipeline(proj, { status: 'interrupted' });
+  getDb().prepare('UPDATE pipelines SET resume_point = ? WHERE id = ?')
+    .run(JSON.stringify({ version: 1, kind: 'boundary', workflowId: 'wfp_demo_simple' }), id);
+  await assert.rejects(() => removePluginWorkflows('demo'), ReferencedError);
+  assert.ok(await readWorkflow('wfp_demo_simple'));
+});
+
+test('a damaged agent file of a plugin does not hide the agents after it from the remove check', async () => {
+  const versionDir = installFakePlugin('demo', {});
+  writeFileSync(join(versionDir, 'agents', 'broken.meta.json'), '{');
+  await writeGraphWorkflow({ id: 'wf_mine', name: 'Mine', domain: 'general', nodes: TPL.nodes, wires: TPL.wires });
+  assert.deepEqual(referencedPluginAgents('demo'), [{ workflowId: 'wf_mine', name: 'Mine', keys: ['demoAgent'] }]);
+});
+
 test('referencedPluginAgents finds this plugin\'s keys inside NON-plugin workflows', async () => {
   installFakePlugin('demo', {});
   const wf = await writeWorkflow({

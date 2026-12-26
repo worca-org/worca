@@ -588,16 +588,18 @@ function withNetEnv(fn) {
 }
 
 test('auto + network down: waits for the endpoint, then retries and finishes — no pause', withNetEnv(async () => {
-  const dir = gitDir(); let calls = 0; let up = false; const probes = []; const byNode = new Map();
+  const dir = gitDir(); let calls = 0; let up = false; const probes = []; const byNode = new Map(); const saved = [];
+  const waits = () => JSON.parse(readPipelineForResume(orch.state.id).row.resume_point).network?.waiting === true;
   const orch = createOrchestrator({ projectDir: dir, prompt: 'demo', auto: true, claude: { mock: true },
     networkClock: fakeNetClock(),
-    networkProbe: async (origin) => { probes.push(origin); const r = up; if (probes.length >= 3) up = true; return r; },
+    networkProbe: async (origin) => { probes.push(origin); saved.push(waits()); const r = up; if (probes.length >= 3) up = true; return r; },
     runners: { producer: async (ctx) => { calls++; byNode.set(ctx.nodeId, (byNode.get(ctx.nodeId) || 0) + 1); if (calls === 1) throw NET_ERR(); return okProducer(ctx); }, verifier: okVerifier } });
   const logs = []; orch.on('log', (l) => logs.push(l.text));
   const res = await orch.run();
   assert.equal(res.status, 'done', res.error);
   assert.equal(Math.max(...byNode.values()), 2, 'one failure, one retry after the network came back');
   assert.ok(probes.every((o) => o === 'https://api.anthropic.com'), 'the default route probes the Anthropic API origin');
+  assert.deepEqual(saved.slice(1), saved.slice(1).map(() => true), 'the saved resume point says it waits, so a crash in the wait resumes');
   assert.ok(logs.some((t) => /waiting for network… api\.anthropic\.com is unreachable/.test(t)));
   assert.ok(logs.some((t) => /network back; retrying/.test(t)));
   assert.equal(orch.getState().networkWait, null, 'the banner is gone');

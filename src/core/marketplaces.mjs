@@ -27,7 +27,6 @@ export function normalizeMarketplaceUrl(input) {
 
 export function marketplaceId(url) { return repoSlug(normalizeMarketplaceUrl(url) ?? String(url)); }
 
-// Why: A password may hold a raw @: only the last one ends the login, or its tail shows in the name.
 export function marketplaceDisplayName(url) {
   const s = typeof url === 'string' ? url.trim() : '';
   if (!s) return '';
@@ -37,7 +36,6 @@ export function marketplaceDisplayName(url) {
   const scp = scheme ? null : /^[A-Za-z0-9._-]+@([A-Za-z0-9._-]+):(?!\/)/.exec(s);
   if (scp || (scheme && scheme[1].toLowerCase() !== 'file')) {
     let rest = s.slice((scheme || scp)[0].length);
-    // Why: Cut at ? or # first, a password holding one would show half of itself as the marketplace name.
     let host = scheme ? scheme[2].replace(/^[\s\S]*@/, '') : scp[1];
     const q = host.search(/[?#]/);
     if (q >= 0) { host = host.slice(0, q); rest = ''; }
@@ -59,7 +57,6 @@ const HOLDS = { holds: (v) => isObj(v.marketplaces ?? {}) };
 export function readMarketplaces({ toChange = false } = {}) {
   const v = toChange ? readJsonToChange(marketplacesFile(), HOLDS) : readJsonFileSync(marketplacesFile(), {}, { accept: 'record' });
   return {
-    // Why: Keys that a newer Worca wrote must stay, or the next add drops them from the file.
     ...v,
     seededBuiltin: v.seededBuiltin === true,
     marketplaces: isObj(v.marketplaces) ? Object.assign(Object.create(null), v.marketplaces) : Object.create(null),
@@ -87,7 +84,6 @@ const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export function safeErrorText(text) {
   let s = redactUserinfo(String(text ?? '').split('\n')[0].trim());
   const root = pluginsRoot();
-  // Why: Git on Windows prints this folder with / too, and a .cache folder name spells the URL's password.
   for (const r of new Set([root, root.replace(/\\/g, '/')])) s = s.replace(new RegExp(`${reEsc(r)}[^\\s'"]*`, 'g'), '<worca cache>');
   return s.length > 300 ? `${s.slice(0, 299)}…` : s;
 }

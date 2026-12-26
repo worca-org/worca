@@ -44,7 +44,6 @@ export function readSettings() {
 }
 
 const HOLDS = { holds: (s) => (!Array.isArray(s.models ?? []) ? 'has "models" that are no list' : isObj(s.providers ?? {}) || 'has "providers" that are no object') };
-// Why: A setter that starts from readSettings() loses every setting when that one read fails.
 export const settingsToChange = () => readJsonToChange(settingsFile(), HOLDS);
 
 export const settingsProblem = () => jsonFileProblem(settingsFile(), HOLDS);
@@ -69,7 +68,6 @@ function expandTilde(p) {
   return p.startsWith('~') ? join(defaultRoot(), p.slice(1)) : p;
 }
 
-// Why: An await between a setter's read and this write lets two saves at the same moment drop each other's change.
 async function persistSettings(settings, { beforeRename, release = true } = {}) {
   refuseRealHomeWrite(settingsFile());
   const before = settingsSecretRefs(settingsToChange());
@@ -84,11 +82,9 @@ async function releaseDroppedSettingsRefs(dropped) {
     const { vaultInUse } = await import('./secrets/flag.mjs');
     if (!vaultInUse()) return;
     const { releaseStoreRefs, LOCKLESS_GRACE_MS } = await import('./secrets/store-vault.mjs');
-    // Why: A tolerant read takes a damaged file for one without references, and keys still in use would be removed.
     const held = () => new Set(settingsSecretRefs(JSON.parse(readFileSync(settingsFile(), 'utf8'))).map((r) => r.ref));
     await releaseStoreRefs('settings', dropped, { stillReferenced: (ref) => held().has(ref), graceMs: LOCKLESS_GRACE_MS,
       scope: () => true });
-  // Why: The write has already landed: an error here would report a saved setting as not saved.
   } catch {}
 }
 
@@ -111,8 +107,6 @@ export function tightenSettingsFileMode({ platform = process.platform, chmod = c
     try { names = readdirSync(dir); } catch (err) { if (err?.code !== 'ENOENT') throw err; }
     for (const name of names) {
       if (!SETTINGS_TMP_RE.test(name)) continue;
-      // Why: A save renames its copy away meanwhile: an error for it would leave the
-      // other copies, which hold keys, readable by others.
       try { tighten(join(dir, name)); } catch (err) { if (err?.code !== 'ENOENT') throw err; }
     }
     if (missing) return { changed: false, reason: 'missing' };
@@ -151,7 +145,6 @@ export async function setWorcaRoot(input) {
   }
 
   const assertKept = await rootGuard(base);
-  // Why: Settings read before the awaits above miss a key vaulted meanwhile: the new root could not open it.
   const settings = settingsToChange();
   assertKept(settings);
   if (base) settings.root = base; else delete settings.root;
@@ -1681,7 +1674,6 @@ export function migrateLegacyKeepAwakeFlag(settings) {
 export async function migrateKeepAwakeFlag() {
   const r = migrateLegacyKeepAwakeFlag(readSettings());
   if (!r.changed) return false;
-  // Why: An error here stops the start of the server in a home that cannot be written.
   try { await persistSettings(r.settings); return true; } catch { return false; }
 }
 
@@ -2019,7 +2011,6 @@ export async function updateGlobalModel(id, input = {}, { dryRun = false } = {})
   return applyGlobalModelUpdate(id, { ...input, env: patch.env, upstream: patch.upstream }, { recheck });
 }
 
-// Why: An await between the read and the write in here would lose a save made in between.
 async function applyGlobalModelUpdate(id, { label, efforts, env, cost, upstream, engine } = {}, { dryRun = false, recheck = NO_RECHECK } = {}) {
   assertTestSettingsAccess();
   const vid = assertModelId(id);
@@ -2238,7 +2229,6 @@ export async function restoreSettingsSecretRefs(swaps, { beforeWrite = () => {} 
   for (const sw of swaps) {
     const parent = valueAt(settings, sw.path.slice(0, -1));
     const key = sw.path[sw.path.length - 1];
-    // Why: A key saved since the export read this file would be overwritten by its old value.
     if (!parent || typeof parent !== 'object' || parent[key] !== sw.ref) continue;
     if (sw.path[0] === 'models' && valueAt(settings, ['models', sw.path[1], 'id']) !== sw.modelId) continue;
     parent[key] = sw.value;
@@ -2274,8 +2264,6 @@ async function sealPatch(patch, describe, opts) {
   return { patch: out, recheck };
 }
 
-// Why: Only the server's own copy may bring a vault reference: taken from a client, it
-// would send another model's key to the address in that patch.
 function modelLeaf(path, stored, copied = {}) {
   const current = valueAt(stored, path);
   if (path[0] === 'env' && path.length === 2) return { field: modelEnvField(path[1]), current, allowRef: !!copied.env?.(path[1]) };
@@ -2725,7 +2713,6 @@ function warnFlagOnce(path, value) {
   console.warn(`[worca] ignoring settings.json ${path} = ${JSON.stringify(value)} (want true or false)`);
 }
 
-// Why: Without this guard a test reads the developer's own flags and passes or fails by them.
 export function storedFlags({ toChange = false } = {}) {
   if (homeGuarded()) return {};
   const v = (toChange ? settingsToChange() : readSettings()).flags;
@@ -3050,7 +3037,6 @@ export function migrateLegacyProxyFlag(settings) {
 export async function migrateCorporateProxyFlag() {
   const r = migrateLegacyProxyFlag(readSettings());
   if (!r.changed) return false;
-  // Why: An error here would stop the start of the server and of every CLI command in a home that cannot be written.
   try { await persistSettings(r.settings); return true; } catch { return false; }
 }
 

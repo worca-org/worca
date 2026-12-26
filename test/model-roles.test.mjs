@@ -329,7 +329,7 @@ test('shareUpstream: a Copilot or OpenRouter entry shares the built-in id; anyth
   assert.equal(shareUpstream('not-in-catalog', catalog), null);
 });
 
-test('AC-5.2: a project policy models.roles reaches step models without writing settings.json', async () => {
+test('AC-5.2: a project policy models.roles reaches step models without writing settings.json, and never a workspace run', async () => {
   const { addProject } = await import('../src/core/projects.mjs');
   const { writeTeamPolicyPrefs, _resetRoleAuthForTests } = await import('../src/core/config.mjs');
   _resetRoleAuthForTests();
@@ -337,17 +337,19 @@ test('AC-5.2: a project policy models.roles reaches step models without writing 
   await addProject({ name: 'roles-team', path: proj });
   writeTeamPolicyPrefs(projectKey(proj), { present: true, hasOrigin: true, docKnown: true, slug: 'acme/gateway', headSha: 'abc1234', delegateTo: null,
     unknownSchema: false, warnings: [], checkedAt: new Date().toISOString(),
-    doc: { schema: 1, fields: { 'models.roles': { kind: 'default', value: { claude: { deep: { model: 'claude-opus-5-5', effort: 'high' } } } } }, workspaceRuns: {}, catalogs: { guardrailSets: [], models: [] } } });
+    doc: { schema: 1, fields: { 'models.roles': { kind: 'default', value: { claude: { deep: { model: 'claude-opus-4-8', effort: 'high' } } } } }, workspaceRuns: {}, catalogs: { guardrailSets: [], models: [] } } });
   const before = existsSync(settingsPath) ? readFileSync(settingsPath, 'utf8') : null;
   const prevMock = process.env.WORCA_MOCK; process.env.WORCA_MOCK = '1';
   try {
     const steps = await resolveStepModels(proj, null, 'claude');
-    assert.equal(steps.planner.model, 'claude-opus-5-5');
+    assert.equal(steps.planner.model, 'claude-opus-4-8');
     assert.equal(steps.planner.effort, 'high');
     _resetRoleAuthForTests();
     const g = await resolveGraph(proj, 'wf_default', REG());
-    assert.equal(nodeOf(g, 'planner').model, 'claude-opus-5-5');
+    assert.equal(nodeOf(g, 'planner').model, 'claude-opus-4-8');
     assert.equal(nodeOf(g, 'planner').effort, 'high');
+    const ws = await resolveGraph(proj, 'wf_default', REG(), undefined, { isWorkspace: true });
+    assert.notEqual(nodeOf(ws, 'planner').model, 'claude-opus-4-8');
   } finally { if (prevMock === undefined) delete process.env.WORCA_MOCK; else process.env.WORCA_MOCK = prevMock; _resetRoleAuthForTests(); rmSync(proj, { recursive: true, force: true }); }
   assert.equal(existsSync(settingsPath) ? readFileSync(settingsPath, 'utf8') : null, before);
 });

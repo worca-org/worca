@@ -4,7 +4,7 @@ import { rm, appendFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   DIRECTIONS_FILE, DIRECTION_MAX_CHARS, appendDirection, appendConsumption, appendDelivery, readDirections, pendingDirections,
-  directionStates, renderDirectionsBlock,
+  deliveryStamp, directionStates, renderDirectionsBlock,
 } from '../src/core/directions.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -105,6 +105,13 @@ test('a delivered but unconsumed direction is still pending', () => withDir(asyn
   const a = await appendDirection(dir, { text: 'x', source: 'ui' });
   await appendDelivery(dir, { id: a.id, deliveredTo: 'x:n_build:2' });
   assert.deepEqual(pendingDirections(await readDirections(dir)).map((d) => d.id), [a.id]);
+}));
+
+test('a delivery that cannot be written down does not fail the step that waits for it', () => withDir(async (dir) => {
+  const deliver = deliveryStamp(join(dir, 'gone'), { pending: [{ id: 'd1' }], executionId: 'x:n_build:1' });
+  await assert.rejects(appendDelivery(join(dir, 'gone'), { id: 'd1', deliveredTo: 'x:n_build:1' }), { code: 'ENOENT' });
+  await deliver();
+  await deliver.settled();
 }));
 
 test('directionStates: sent, delivered, consumed, several deliveries, old consumption, impossible times', () => {

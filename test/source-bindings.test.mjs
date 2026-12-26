@@ -79,6 +79,15 @@ test('a workspace inherits from its members only when they agree', () => {
   );
 });
 
+test('a workspace whose member lost its profile is asked again, even when only one profile is left', () => {
+  setBinding(proj('m-lost'), 'gone');
+  const ws = { scopeType: 'workspace', scopeKey: 'wks-lost', ...SRC, memberKeys: ['m-lost', 'm-never-bound'] };
+  assert.deepEqual(resolveProfile({ ...ws, available: ['work'] }), { profile: null, via: 'none' });
+  clearBindingsForProfile(SRC.plugin, 'gone');
+  assert.deepEqual(resolveProfile({ ...ws, available: ['work'] }), { profile: null, via: 'none' });
+  assert.deepEqual(resolveProfile({ ...ws, memberKeys: ['m-never-bound'], available: ['work'] }), { profile: 'work', via: 'only' });
+});
+
 test('deleting a profile TOMBSTONES the bindings that named it; uninstall drops them', () => {
   setBinding(proj('d-1'), 'doomed');
   setBinding(proj('d-2'), 'survivor');

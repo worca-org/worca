@@ -73,7 +73,6 @@ export function planGoal(markdown) {
   return para ? text(para) : '';
 }
 
-// Why: Walked by index: a regex reads on to the end from every "[" that never closes, and long text stalls the server.
 function plainLinks(s) {
   let out = ''; let pos = 0;
   for (let open = s.indexOf('['); open >= 0; open = s.indexOf('[', open)) {
@@ -223,7 +222,6 @@ export async function readCommitSummary({ pipelineId = null, pipelineDir = null,
       const review = latestWorkReviewSummary(readPipelineExtras(pipelineId).reviews);
       if (review) return cleanSummary(review);
     }
-  // Why: An error here would stop the commit of the work a run did.
   } catch {}
   return '';
 }

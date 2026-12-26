@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { patchFs } from './helpers/fs-gate.mjs';
 import { fileFakeOsStore, writeFakeState } from './helpers/os-store-fake.mjs';
 import { secretFiles, seedLiterals } from './helpers/secret-literals.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -128,6 +129,16 @@ test('a key sealed while the root changes is not written: its folder no longer o
     assert.match(err.message, /root folder changed.*Save it again/);
     return true;
   });
+});
+
+test('a key vaulted while the new root folder is made refuses the change, and stays saved', async () => {
+  const c = fresh();
+  delete process.env.WORCA_HOME;
+  const { values } = await sealSecrets([item(KEY)]);
+  const providers = { openai: { apiKey: values[0] } };
+  const undo = patchFs('mkdir', (real) => async (...args) => { await writeSettingsKeys({ providers }); return real(...args); });
+  try { await assert.rejects(setWorcaRoot(join(c.dir, 'moved')), { code: 'VAULT_ROOT_KEYS' }); } finally { undo(); }
+  assert.deepEqual(stored(c), { providers });
 });
 
 test('a root change is allowed with no reference in settings.json', async () => {

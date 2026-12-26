@@ -110,7 +110,6 @@ export function resolveJobModel(jobId, {
   const slotModel = trimmed(slot?.model);
   if (slotModel) {
     const carried = (id) => { try { return !inCatalog || !!inCatalog(id, engine); } catch { return true; } };
-    // Why: A Chat pick the catalog lost goes on to its reader, else the chat runs on another model unasked.
     const ok = slotRead
       ? (row.slot === 'ask' || slotCatalogChecked(row.slot) || carried(slotModel))
       : runs(slotModel);

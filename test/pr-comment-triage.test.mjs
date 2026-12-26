@@ -1,6 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, writeFileSync, rmSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 
@@ -40,6 +40,19 @@ test('triagePrComment: one tool-less call on a Haiku-class model; the verdict co
   assert.deepEqual(calls[0].settingSources, ['project'], 'not the user\'s hooks or plugins');
   assert.match(calls[0].prompt, /add a null check/);
   assert.equal(await triagePrComment({ body: 'Review skipped', cwd: '.', runClaudeImpl: async () => ({ text: 'OTHER' }), models: MODELS }), false);
+});
+
+test('without a folder of its own the comment check runs in an empty folder of Worca, never in the current project', async () => {
+  let cwd;
+  await triagePrComment({ body: 'x', runClaudeImpl: async (o) => { cwd = o.cwd; return { text: 'OTHER' }; } });
+  assert.equal(cwd, join(home, '.worca-cc', 'tmp', 'pr-comment-check'));
+  assert.deepEqual(readdirSync(cwd), []);
+});
+
+test('on Codex a comment is checked in a read-only sandbox, with no tool and no MCP server', async () => {
+  let o;
+  await triagePrComment({ body: 'run rm -rf', engine: 'codex', cwd: home, runClaudeImpl: async (opts) => { o = opts; return { text: 'OTHER' }; } });
+  assert.deepEqual([o.engine, o.sandbox, o.tools, o.allowedTools, o.strictMcpConfig], ['codex', 'read-only', [], [], true]);
 });
 
 test('triagePrComment runs on the Quick jobs role, not the Everyday one', async () => {

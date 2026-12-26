@@ -40,6 +40,15 @@ test('importGraphWorkflow mints an id and ignores the file\'s id/origin; canvas 
   assert.equal((await readWorkflow('wf_default')).name, 'Default');
 });
 
+test('importGraphWorkflow: a file with the id of a saved workflow becomes a new one and leaves the saved one as it was', async () => {
+  const src = await exportGraphJson('wf_default');
+  const saved = await writeKeyGraph({ name: 'Saved Before', keys: ['planner'] });
+  const before = await readWorkflow(saved.id);
+  const r = await importGraphWorkflow({ ...src, id: saved.id, name: 'From A File' });
+  assert.notEqual(r.workflow.id, saved.id);
+  assert.deepEqual(await readWorkflow(saved.id), before);
+});
+
 test('importGraphWorkflow suffixes the name on a live collision — never overwrites', async () => {
   const src = await exportGraphJson('wf_default');
   const a = await importGraphWorkflow({ ...src, name: 'Twice' });

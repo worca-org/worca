@@ -32,9 +32,7 @@ export function claimPipelineCommand(pipelineId, { now = Date.now(), by } = {}) 
     'SELECT id, action, payload, by, created_at FROM pipeline_commands WHERE pipeline_id = ? AND consumed_at IS NULL ORDER BY id LIMIT 1',
   ).get(pipelineId);
   if (!next) return null;
-  // Why: Another process can claim this row after the SELECT: without the consumed_at check both run the command.
   const changed = getDb().prepare(
-    // Why: Without consumed_at in this WHERE, two processes that read the same row would both run its command.
     'UPDATE pipeline_commands SET consumed_at = ?, consumed_by = ? WHERE id = ? AND pipeline_id = ? AND consumed_at IS NULL',
   ).run(iso(now), claimedBy, next.id, pipelineId).changes;
   if (changed !== 1) return null;

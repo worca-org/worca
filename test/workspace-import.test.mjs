@@ -78,6 +78,10 @@ test('parsePathList: one path per line; blanks and # lines skipped; quotes, file
   assert.deepEqual(parsePathList('/a\n/b\n/a\n/c\n/d', 2), ['/a', '/b', '/c'], 'it stops once it holds more than max');
 });
 
+test('parsePathList: a file URL that cannot be read stays as typed, and the other lines are kept', () => {
+  assert.deepEqual(parsePathList('/a/one\nfile:///a%2Fb\n/a/two'), ['/a/one', 'file:///a%2Fb', '/a/two']);
+});
+
 test('IMPORT_SOURCES: a .code-workspace file, then a repository, then a folder of repositories (a repository is never scanned as a parent)', () => {
   assert.deepEqual(IMPORT_SOURCES.map((s) => s.id), ['code-workspace', 'repo', 'parent-folder']);
 });
@@ -94,6 +98,13 @@ test('importCandidates: a folder inside a repository becomes its top folder, mer
   assert.equal(row.name, 'mono', 'a lifted row is named after the repository, not the subfolder');
   assert.equal(row.key, projectKey(m));
   assert.deepEqual(row.liftedFrom, [join(m, 'packages', 'api'), join(m, 'packages', 'web')]);
+});
+
+test('importCandidates: a repository can join when its git config names a program', async () => {
+  const dir = repo(join(tmp('program'), 'api'));
+  assert.equal(git(dir, 'config', 'remote.origin.uploadpack', '/opt/upload-pack').status, 0);
+  const r = await importCandidates([dir]);
+  assert.deepEqual(r.candidates.map((c) => [c.status, c.problem]), [['new', null]]);
 });
 
 test('importCandidates: a folder of repositories lists the repositories in it (two levels on request), never hidden folders, node_modules or repositories inside a repository', async () => {
@@ -188,6 +199,10 @@ test('importCandidates: a registered project is found whichever side carries ano
       const project = { key: projectKey(stored), name: 'Case Repo', path: stored };
       const r = await importCandidates([a, stored, join(raw, 'caseREPO')], { projects: [project] });
       assert.deepEqual(r.candidates.map(row), [['registered', stored, 'Case Repo', project.key]]);
+    } },
+    { name: 'not registered: a path typed in another case is offered in the spelling of the disk', run: async () => {
+      const r = await importCandidates([join(root, 'caserepo')]);
+      assert.deepEqual(r.candidates.map(row), [['new', a, 'CaseRepo', projectKey(a)]]);
     } },
   ]);
 });

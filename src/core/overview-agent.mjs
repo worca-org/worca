@@ -106,7 +106,6 @@ export async function generateOverview(key, id, { model, signal, force = false, 
     systemPrompt: OVERVIEW_SYSTEM_PROMPT,
     prompt,
     allowedTools: [],
-    // Why: Without an empty tool list the CLI grants its default tools, and text in the diff could use them.
     ...(onClaude ? { tools: [], strictMcpConfig: true } : {}),
     model: runModel,
     effort: pick.effort ?? AUX_EFFORT,

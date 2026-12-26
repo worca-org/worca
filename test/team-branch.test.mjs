@@ -1,12 +1,12 @@
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { git, makeOrigin, cloneAs, installFailingClientHooks, useGitSandbox } from './helpers/metrics-git.mjs';
 import { makeRecord } from './fixtures/team-metrics/records.mjs';
 import { withEnv } from './helpers/with-env.mjs';
-import { respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
+import { respelledTmpDir, RESPELLED, tmpDir } from './helpers/tmp.mjs';
 import { worktreeOutOfReach } from './helpers/own-worktree.mjs';
 import { addProject, worcaHome } from '../src/core/projects.mjs';
 import { createWorkspace } from '../src/core/workspaces.mjs';
@@ -115,6 +115,47 @@ test('team git runs no command the project\'s own config names, and refuses a co
   const refused = await runTeamGit(dir, ['status', '--porcelain']);
   assert.deepEqual([refused.ok, refused.code, refused.stdout], [false, -1, '']);
   assert.match(refused.stderr, /core\.worktree/);
+});
+
+function program(name, body) {
+  const file = join(root, name);
+  writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  return file;
+}
+function plainRepo(name, personsConfig) {
+  const dir = join(root, name);
+  git(root, 'init', '-q', dir);
+  writeFileSync(`${dir}.gitconfig`, `[user]\n\tname = Ann\n\temail = ann@example.com\n${personsConfig}`);
+  return { dir, env: { GIT_CONFIG_GLOBAL: `${dir}.gitconfig`, GIT_SSH_COMMAND: undefined, GIT_SSH: undefined } };
+}
+
+test('a team commit in a project that signs its commits is not signed, so no passphrase prompt can hold it', { skip }, async () => {
+  const mark = join(root, 'gpg-ran');
+  const { dir, env } = plainRepo('signs', `[gpg]\n\tprogram = ${program('gpg.sh', `touch '${mark}'\nexit 1`)}\n`);
+  git(dir, 'config', 'commit.gpgsign', 'true');
+  const r = await withEnv(env, () => runTeamGit(dir, ['commit', '-q', '--allow-empty', '-m', 'team']));
+  assert.deepEqual([r.ok, r.stderr, existsSync(mark)], [true, '', false]);
+});
+
+test('team git over ssh uses the person\'s own core.sshCommand', { skip }, async () => {
+  const mark = join(root, 'ssh-ran');
+  const { dir, env } = plainRepo('own-ssh', `[core]\n\tsshCommand = ${program('ssh.sh', `touch '${mark}'\nexit 1`)}\n`);
+  await withEnv(env, () => runTeamGit(dir, ['fetch', 'ssh://git@127.0.0.1:9/team.git']));
+  assert.equal(existsSync(mark), true);
+});
+
+test('a team fetch has the code host token; a local team command, and what the project makes it start, has none', { skip }, async () => {
+  const seen = join(root, 'fetch-env');
+  const { dir, env } = plainRepo('token-env', `[core]\n\tsshCommand = ${program('env.sh', `env > '${seen}'\nexit 1`)}\n`);
+  const token = ['ghp', 'Ab1'.repeat(12)].join('_');
+  git(dir, 'config', 'alias.environment', '!env');
+  await withEnv({ ...env, GH_TOKEN: token }, async () => {
+    const local = await runTeamGit(dir, ['environment']);
+    assert.match(local.stdout, /^GIT_TERMINAL_PROMPT=0$/m);
+    assert.equal(local.stdout.includes(token), false);
+    await runTeamGit(dir, ['fetch', 'ssh://git@127.0.0.1:9/team.git']);
+    assert.equal(readFileSync(seen, 'utf8').includes(token), true);
+  });
 });
 
 test('ensureBranchWorktree: a second try after a half-made folder, a broken checkout made again, and what the person reads when it fails', async () => {
@@ -398,6 +439,16 @@ test('a broken team checkout, or one whose folder is gone, is made again; the pe
   await ensureBranchWorktree(wt, dir, POLICY_BRANCH);
   assert.equal(git(wt, 'rev-parse', 'HEAD'), git(bare, 'rev-parse', POLICY_BRANCH));
   own.assertKept('a team branch');
+});
+
+test('a team checkout reached by another spelling of its folder is kept, not made again', { skip: skip || RESPELLED.skip }, async () => {
+  const { bare, dir } = await project('respelled');
+  await enableTeamPolicy(cloneAs(root, 'mate', bare, 'respelled'), { mode: 'here' });
+  const { disk, typed } = respelledTmpDir('worca-team-typed-');
+  await ensureBranchWorktree(join(disk, 'team'), dir, POLICY_BRANCH);
+  for (const { how, path } of typed) {
+    await ensureBranchWorktree(join(path, 'team'), dir, POLICY_BRANCH, { onRecreated: () => assert.fail(how) });
+  }
 });
 
 test('samePath: one project, however its folder is spelled', { skip }, async () => {

@@ -1,7 +1,10 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 import { useTempHome } from './helpers/temp-home.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { AFTER_RUN_AT } from '../src/core/scheduler.mjs';
 import {
@@ -171,6 +174,17 @@ test('DB: nextScheduledAt skips the "after another run" placeholder; counts and 
   assert.deepEqual(dbPipelineCounts({ excludeIds: ['p7'] }), { running: 0, waiting: 0, done: 2, failed: 1, stopped: 3 });
   assert.deepEqual(todayCounts(), { done: 2, failed: 1, stopped: 1 });
   assert.equal(dbWritable(db), true);
+});
+
+test('a database that another connection has locked for writing is not writable, and is again after that', () => {
+  const file = join(tmpDir('worca-heartbeat-db-'), 'x.db');
+  const [holder, db] = [new DatabaseSync(file), new DatabaseSync(file)];
+  try {
+    holder.exec('BEGIN IMMEDIATE');
+    assert.equal(dbWritable(db), false);
+    holder.exec('ROLLBACK');
+    assert.equal(dbWritable(db), true);
+  } finally { db.close(); holder.close(); }
 });
 
 test('disk: below 5% free is nearly full; an unreadable dir is not', async () => {

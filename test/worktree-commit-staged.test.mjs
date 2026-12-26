@@ -7,6 +7,8 @@ import { createWorktree, commitStagedWork, snapshotWorktreePatch, withUncommitte
 import { writeProjectFiles } from '../src/core/engines/project-files.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { gitCalls } from './helpers/git-calls.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 const created = [];
 after(() => Promise.all(created.map((d) => rm(d, { recursive: true, force: true }))));
@@ -92,6 +94,18 @@ test('an agent\'s engine config file that only Worca\'s exclude line hides count
   assert.deepEqual((await readFile(out, 'utf8')).match(/^\+\+\+ .+$/gm), ['+++ b/.cursor/mcp.json']);
 });
 
+test('a checkout may hold work while git gives no answer whether it hides an agent\'s file in it', async () => {
+  const { wt } = await worktree();
+  const dir = wt.worktreeDir;
+  await mkdir(join(dir, '.cursor'));
+  await writeFile(join(dir, '.cursor', 'mcp.json'), 'the agent\'s\n');
+  await writeFile(join(created.at(-1), '.git', 'info', 'exclude'), '.cursor/\n');
+  const untold = new Set();
+  let found = null;
+  await gitCalls(async () => { found = await withUncommittedWork([dir], { untold }); }, { before: (args) => { if (args.includes('check-ignore')) throw new Error('git cannot start'); } });
+  assert.deepEqual([found, [...untold]], [[dir], [dir]]);
+});
+
 test('the patch of a checkout with a folder that git may only list: it names the folder, and no file in there reads as deleted', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
   const { wt: { worktreeDir: dir } } = await worktree();
   const shut = join(dir, 'src');
@@ -144,6 +158,14 @@ test('hooksOff (a sandbox run\'s work) commits without running any hook, even on
   await writeFile(join(wt.worktreeDir, 'work.txt'), 'from the sandbox\n');
   const r = await commitStagedWork(wt.worktreeDir, { message: 'm', hooksOff: true });
   assert.equal(r.ok, true, JSON.stringify(r)); assert.equal(r.committed, true);
+  git(repo, ['config', '--unset', 'user.email']);
+  const noOne = join(repo, '.git', 'no-one');
+  await writeFile(noOne, '[user]\n\tuseConfigOnly = true\n');
+  await writeFile(join(wt.worktreeDir, 'more.txt'), 'from the sandbox\n');
+  await withEnv({ GIT_CONFIG_GLOBAL: noOne, GIT_AUTHOR_EMAIL: undefined, GIT_COMMITTER_EMAIL: undefined, EMAIL: undefined }, async () => {
+    assert.equal((await commitStagedWork(wt.worktreeDir, { message: 'm', hooksOff: true })).committed, true);
+  });
+  assert.equal(git(wt.worktreeDir, ['log', '-1', '--format=%ae']).stdout, 'orchestrator@local\n', 'precondition: the second commit command made it');
   assert.equal(spawnSync('test', ['-e', marker]).status, 1, 'the pre-commit hook did not run');
 });
 

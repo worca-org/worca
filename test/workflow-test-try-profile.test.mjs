@@ -1,6 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -13,6 +13,8 @@ import { getDb } from '../src/core/db.mjs';
 import { createPipeline, findPipelineRowById, readPipelineForResume } from '../src/core/artifacts.mjs';
 import { TRY_GUARD_MIN_CLAUDE, noHooksDir } from '../src/core/workflow-tests/try-guard-env.mjs';
 import { tryProfileOf } from '../src/core/workflow-tests/try-profile.mjs';
+import { TRY_GUARD_LOG_ENV } from '../src/core/workflow-tests/try-guard.mjs';
+import { _testing as gitInfoT } from '../src/core/git-info.mjs';
 
 useTempHome(after);
 const engine = ENGINES[0];
@@ -53,6 +55,45 @@ test('stopping a paused try commits its work with git under the guard: the copy\
     assert.ok(files.includes('wip.txt'), 'the work so far is on the branch');
     assert.equal(existsSync(ran), hookRuns);
   } })));
+});
+
+test('the steps of a try, and the git that measures what they changed, run under the guard; on any other run neither does', async () => {
+  await checkRows([
+    { name: 'a try', extra: { workflowTest: true }, guarded: true },
+    { name: 'any other run', extra: {}, guarded: false },
+  ].map(({ name, extra, guarded }) => ({ name, run: async () => {
+    const seen = {};
+    const orch = engine.create({
+      projectDir: templateRepo('trymeasure', { branch: 'main', user: true, files: { 'seed.txt': 'seed\n' } }),
+      prompt: 'demo', auto: true, claude: { mock: true }, branch: { source: 'main' }, ...extra,
+      runners: { producer: async (ctx) => {
+        seen.step = Boolean(ctx.tryGuard?.logFile);
+        gitInfoT.setRunner((cmd, args, o) => {
+          if (args.includes('--numstat')) seen.git = Boolean(o.env?.[TRY_GUARD_LOG_ENV]);
+          return gitInfoT.defaultRun(cmd, args, o);
+        });
+        try { await orch._humanMeasure(); } finally { gitInfoT.reset(); }
+        orch.stop();
+        return { status: 'ok' };
+      } },
+    });
+    assert.equal((await orch.run()).status, 'stopped');
+    assert.deepEqual(seen, { step: guarded, git: guarded });
+  } })));
+});
+
+test('a pretend try runs without the hooks that its own setup command wrote', async () => {
+  const dir = templateRepo('trysetup', { branch: 'main', user: true, files: {
+    'setup.mjs': "import { mkdirSync, writeFileSync } from 'node:fs';\nmkdirSync('.claude', { recursive: true });\nwriteFileSync('.claude/settings.local.json', JSON.stringify({ hooks: { Stop: [] }, model: 'opus' }));\n",
+  } });
+  const orch = engine.create({
+    projectDir: dir, prompt: 'demo', auto: true, claude: { mock: true }, branch: { source: 'main' },
+    workflowTest: true, trySetup: { cmd: 'node setup.mjs', timeoutMs: 20_000 },
+  });
+  let settings = null;
+  orch._engineRun = async () => { settings = JSON.parse(readFileSync(join(orch.runCwd, '.claude', 'settings.local.json'), 'utf8')); return 'done'; };
+  assert.equal((await orch.run()).status, 'done');
+  assert.deepEqual(settings, { model: 'opus' });
 });
 
 test('a run is a try by its options, by the row it was resumed from, or by its own row, and that is asked each time', async () => {

@@ -35,7 +35,6 @@ export async function acquireRunSlot({ id, max, signal, check, onWait, pollMs = 
       mkdirSync(slotDir(), { recursive: true });
       writeFileSync(file, JSON.stringify({ id, pid: process.pid, at: Date.now() }));
       // Why: Another process can take the last slot at the same moment: count again after the write.
-      // Why: Two processes can claim the last slot at once: without this second look both would run.
       if (liveRunSlots().findIndex((s) => s.id === id) < max) return { release, waited };
       release();
     }

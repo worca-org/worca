@@ -55,7 +55,6 @@ export async function finishCutShortArchives({ log = (level, msg) => console[lev
   try { rows = cutShort('ORDER BY archived_at'); } catch { return done; }
   for (const { id } of rows) {
     await withRunLock(id, async () => {
-      // Why: A run restored or deleted since the list was read must not be archived here.
       const [row] = cutShort('AND id = ?', id);
       const back = row && cameBackFor(findPipelineRowById(id));
       if (back) { log('warn', `did not finish the archive of run ${id}: ${back.members.map((m) => m.worktreeDir || m.copyDir).join(', ')} came back since, and may hold work that is nowhere else; ${back.wayOut}`); return; }
@@ -80,7 +79,6 @@ async function whyKept(row) {
   if (dirty) return untold.has(dirty) ? cannotTellText(dirty) : `uncommitted work in ${dirty}`;
   const scope = scopeOf(row);
   const { state } = (await readPipelineByKey(scope.workspaceKey ? `workspaces/${scope.workspaceKey}` : scope.key, row.id)) || {};
-  // Why: Archive deletes the branch: commits that are on no other branch would be lost.
   for (const [dir, feature] of keptBranches(state)) if (await onlyOnThisBranch(dir, feature)) return `branch ${feature} has commits on no other branch`;
   return null;
 }

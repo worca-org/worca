@@ -4,6 +4,8 @@ import { link, mkdir, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 import { createPipeline, recordArtifact } from '../src/core/artifacts.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { PLAN_INDEX_FILE, PLAN_INDEX_MAX_BYTES, readPlanIndex, membersFromIndex, openPlansOf } from '../src/core/plan-index.mjs';
@@ -168,4 +170,33 @@ test('an index the run\'s agent swapped for a link or a hard link is not read', 
   await unlink(join(hard.dir, PLAN_INDEX_FILE));
   await link(secret, join(hard.dir, PLAN_INDEX_FILE));
   assert.deepEqual(await readPlanIndex(hard.id), { ok: false, error: `Run ${hard.id} left no plan index (plans.json).` });
+});
+
+async function whenOpened(run, onOpen) {
+  const restore = patchFs('open', (real) => async (p, ...a) => (String(p) === join(run.dir, PLAN_INDEX_FILE) ? onOpen(() => real(p, ...a)) : real(p, ...a)));
+  try { return await readPlanIndex(run.id); } finally { restore(); }
+}
+
+test('an index that is swapped for a link right before it is opened is not read', async () => {
+  const run = await planningRun();
+  const file = join(run.dir, PLAN_INDEX_FILE);
+  const secret = join(tmpDir('plan-index-swap-'), 'secret.json');
+  await writeFile(secret, JSON.stringify(WF25()));
+  let swapped = 0;
+  const got = await whenOpened(run, async (open) => { swapped += 1; await unlink(file); await symlink(secret, file); return open(); });
+  assert.equal(swapped, 1, 'precondition: it was swapped');
+  assert.deepEqual(got, { ok: false, error: `Run ${run.id} left no plan index (plans.json).` });
+});
+
+test('of an index over the limit no more than the limit and one byte is read', async () => {
+  const run = await planningRun({ index: ' '.repeat(PLAN_INDEX_MAX_BYTES * 3) });
+  let bytes = 0;
+  const got = await whenOpened(run, async (open) => {
+    const fh = await open();
+    const read = fh.read.bind(fh);
+    fh.read = async (...a) => { const r = await read(...a); bytes += r.bytesRead; return r; };
+    return fh;
+  });
+  assert.deepEqual(got, cannot(run.id, 'it is larger than 256 KB'));
+  assert.equal(bytes, PLAN_INDEX_MAX_BYTES + 1);
 });

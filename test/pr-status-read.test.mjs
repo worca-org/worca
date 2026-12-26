@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
 import { readPrStatusFor, lookupHostOf, prUnknownFromStore, onRunEnded } from '../src/core/pr-status-read.mjs';
 import { pushBranch, createPr, lookupPrForBranch, _testing as gitInfo } from '../src/core/git-info.mjs';
-import { _testing as store } from '../src/core/pr-status-cache.mjs';
+import { forgetPrStatus, _testing as store } from '../src/core/pr-status-cache.mjs';
 import { noteLimited, _testing as limits } from '../src/core/host-rate-limit.mjs';
 import * as azurePr from '../src/core/pr/azure.mjs';
 import * as bitbucketPr from '../src/core/pr/bitbucket.mjs';
@@ -51,7 +51,7 @@ function host({ remote = 'git@github.com:o/r.git', upstream = null, pushed = tru
     if (args[0] === 'auth') return logins.includes(args[3]) ? ok('a-token') : { ok: false, stdout: '', stderr: `no oauth token found for ${args[3]}`, code: 1 };
     if (args[0] === 'api' && args[1] === 'rate_limit') return ok({ resources: { graphql: { remaining: 0, reset: (clock + 20 * MIN) / 1000 } } });
     if (h.limited && args[1] !== 'create') return { ok: false, stdout: '', stderr: 'GraphQL: API rate limit exceeded', code: 1 };
-    if (args[1] === 'list') return answer(h.list);
+    if (args[1] === 'list') { await h.onList?.(); return answer(h.list); }
     if (args[1] === 'view') return answer(h.view);
     if (args[1] === 'create') return ok(`${URL_}\n`);
     return ok('');
@@ -326,6 +326,15 @@ test('C1: a lookup in flight while Worca writes does not store its older answer'
   await slow;
   assert.equal((await read()).from, 'host');
   assert.equal(lists(h), 2);
+}));
+
+test('an answer asked for before Worca changed the PR is not stored when it comes in after the change', () => withEnv(NO_REST, async () => {
+  const h = host();
+  h.onList = () => forgetPrStatus({ projectDir: '/r', head: 'feat/a' });
+  await read();
+  h.onList = null;
+  assert.equal((await read()).from, 'host');
+  assert.equal((await read()).from, 'store');
 }));
 
 test('after run end the next read asks and the CLI reads unknown until answered', () => withEnv(NO_REST, async () => {

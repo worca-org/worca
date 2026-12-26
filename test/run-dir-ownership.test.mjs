@@ -1,6 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, fchmodSync, mkdtempSync, mkdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, chownSync, existsSync, fchmodSync, mkdtempSync, mkdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { agentPool, agentIdentityFor, claimRunDir } from '../src/core/agent-pool.mjs';
 import { claimForAgent, claimFileForAgent, claimExtraFile, claimExtrasDir } from '../src/core/agent-user.mjs';
@@ -18,6 +18,8 @@ const ENV = {
   WORCA_AGENT_RUN_GIDS: 'worca-agent-01:1101,worca-agent-02:1102',
 };
 const POSIX = { skip: process.platform === 'win32' ? 'POSIX modes' : false };
+const otherGroup = process.getgroups?.().find((g) => g !== process.getgid() && g !== statSync(dir).gid);
+const OTHER_GROUP = { skip: otherGroup === undefined ? 'this user is in one group only' : false };
 const LINUX = { skip: process.platform !== 'linux' ? '/proc/self/fd (Linux only)' : false };
 
 test('pool: each pool user carries its own run group; the shared user and a pool without groups do not', () => {
@@ -82,6 +84,18 @@ test('V10: claimFileForAgent gives a relayed turn\'s MCP config to the agent use
   assert.throws(() => claimFileForAgent(link, id), /ELOOP|link/);
   assert.equal(statSync(aimed).mode & 0o777, 0o600);
   assert.throws(() => claimFileForAgent(file, id, { uid: process.getuid() + 1 }), /not worca/);
+});
+
+test('a run folder and a chat\'s token file go to the group of the run, never to the one all agents share', OTHER_GROUP, () => {
+  const id = { user: 'worca-agent-01', gid: process.getgid(), runGid: otherGroup };
+  const run = join(mkdtempSync(join(dir, 'runs-')), 'r1');
+  mkdirSync(run);
+  claimForAgent(run, id);
+  const file = join(run, 'mcp-m1.json');
+  writeFileSync(file, '{}');
+  chownSync(file, -1, process.getgid());
+  claimFileForAgent(file, id);
+  assert.deepEqual([statSync(run).gid, statSync(file).gid], [otherGroup, otherGroup]);
 });
 
 test('claimRunDir: the owner of the current run decides the group (real fs, own gid)', POSIX, () => {
@@ -355,6 +369,16 @@ test('G19 call sites: createPipeline and the no-project run root are claimed for
   orch._persist = async () => {};
   await withPool(() => orch._setupNoProjectRoot());
   assert.equal(statSync(orch.runRoot).mode & 0o7777, 0o2770, 'runs/<id> of a no-project run');
+});
+
+test('work/ of a no-project run belongs to the run group, so that the run\'s agent can write in it', OTHER_GROUP, async () => {
+  const { createOrchestrator } = await import('../src/core/orchestrator.mjs');
+  const orch = createOrchestrator({ projectDir: mkdtempSync(join(dir, 'proj-')) });
+  orch.pipeline = { id: 'grouped1', dir: mkdtempSync(join(dir, 'pipe-')) };
+  orch._persist = async () => {};
+  const groups = `worca-agent-01:${otherGroup},worca-agent-02:${otherGroup}`;
+  await withEnv({ ...ENV, WORCA_AGENT_HOME: join(dir, 'agent-home'), WORCA_AGENT_RUN_GIDS: groups }, () => orch._setupNoProjectRoot());
+  assert.equal(statSync(orch.runCwd).gid, otherGroup);
 });
 
 test('1.1 call site: a no-project run whose runs/<id> an agent planted as a link stops, and the link target is untouched', POSIX, async () => {

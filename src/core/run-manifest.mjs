@@ -13,7 +13,6 @@ import { mountFolder } from './mount-folder.mjs';
 import { firstLine } from '../shared/error-text.mjs';
 
 export const RUN_MANIFEST_FILE = 'run.json';
-// Why: An agent can write this file: without a bound one huge run.json fills the server's memory.
 const RUN_MANIFEST_MAX_BYTES = 8 * 1024 * 1024;
 
 export const RETAIN_REASONS = Object.freeze({ COMMIT_FAILED: 'commit_failed', CHECKOUT: 'checkout', FOLDER_APPLY: 'folder-apply', WORK_COPY_FAILED: 'work_copy_failed',
@@ -39,7 +38,6 @@ export async function removeRunScratch(runRoot) {
 }
 
 export const RUN_MCP_FILE = 'mcp.json';
-// Why: This file can hold literal secrets: without this they stay on disk in every run root that is kept.
 export async function removeRunMcpConfig(runRoot) {
   await rm(join(runRoot, RUN_MCP_FILE), { force: true });
 }
@@ -91,10 +89,8 @@ export async function readRunManifest(runRoot, { strict = false } = {}) {
   }
 }
 
-// Why: Every change reads and writes the whole file: without turns, one of two at once is lost.
 const manifestQueue = createKeyedQueue();
 const inTurn = (runRoot, fn) => (runRoot ? manifestQueue.run(resolve(runRoot), fn) : Promise.resolve(false));
-// Why: A file that cannot be read for now is not an empty one: the next write would drop all it says.
 const manifestToChange = (runRoot) => readRunManifest(runRoot, { strict: true }).catch((err) => warnDropped('run.json change', runRoot, err));
 
 export function updateRunManifest(runRoot, patch) {
@@ -104,7 +100,6 @@ export function updateRunManifest(runRoot, patch) {
   });
 }
 
-// Why: Calling updateRunManifest in here would wait for its own turn and hang for good.
 export function appendRunManifestWarnings(runRoot, lines, patch = {}) {
   return inTurn(runRoot, async () => {
     const read = await manifestToChange(runRoot);
@@ -137,7 +132,6 @@ export async function rmGuarded(runRoot, { worcaHome, pipelineId } = {}) {
   }
 }
 
-// Why: A folder that cannot be read must throw: taken as empty, an agent's edits in it would be deleted.
 async function filesUnder(p, skip = RESCUE_SKIP_DIRS) {
   let st;
   try { st = await lstat(p); } catch (err) { if (notThere(err)) return []; throw err; }
@@ -172,13 +166,11 @@ async function stillWorcas(e, mounted, rel) {
 const RESCUE_SKIP_DIRS = new Set(['node_modules', '.git']);
 const RESCUE_MAX_FILE_BYTES = 5 * 1024 * 1024;
 
-// Why: With no source to compare, every file counts as changed: skipped, an agent's edits would be lost.
 async function changedFiles(mounted, source) {
   const out = [];
   for (const rel of await filesUnder(mounted)) {
     const a = rel ? join(mounted, rel) : mounted;
     const b = rel ? join(source, rel) : source;
-    // Why: run.json names the source and an agent can write it: listing it could walk the whole disk.
     const [la, lb] = await Promise.all([a, b].map((p) => readlink(p).catch(() => null)));
     if (la !== null) { if (la !== lb) out.push(rel); continue; }
     const [sa, sb] = await Promise.all([lstat(a).catch(() => null), source ? stat(b).catch(() => null) : null]);
@@ -267,13 +259,11 @@ export async function rescueModifiedMounts({ baseDir, entries, pipelineDir, scop
               await inRealFolder(pipelineDir, dirname(to), async (d) => {
                 if (st.isSymbolicLink()) {
                   const target = await readlink(from);
-                  // Why: An earlier rescue may have left a link here: symlink would fail and the newer one be lost.
                   await rm(d.at(basename(to)), { force: true });
                   await symlink(target, d.at(basename(to)));
                 } else await copyRegularFile(from, d.at(basename(to)), { keepMode: true });
               });
             }, { create: false });
-          // Why: Thrown on, one unreadable file would cost the agent's edits in all the files after it.
           } catch (err) {
             refused ??= whyNot(err, dirname(to));
             skipped.push(rel || basename(e.path));
@@ -306,7 +296,6 @@ export async function scanStrayEntries({ runRoot, pipelineDir, unsaved = [] } = 
     if (!notThere(err)) { unsaved.push(runRoot); warnings.push(`the run root could not be looked through: ${firstLine(err)}`); }
     return warnings;
   }
-  // Why: Only a no-project run's work/ is Worca's own: at any other root it is an agent's file, and would be lost.
   const noProject = entries.some((e) => e.name === 'work') && (await readRunManifest(runRoot))?.workMode === 'none';
   for (const e of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
     if (RUN_ROOT_KNOWN_SET.has(e.name) && (e.name !== 'work' || noProject)) continue;
@@ -356,7 +345,6 @@ export async function removeInjectedPaths(baseDir, entries, { links = null, fail
   if (!baseDir || !Array.isArray(entries)) return refused;
   const parents = new Set();
   for (const e of entries) {
-    // Why: This entry names the project's own CLAUDE.md: without the skip the user's file is deleted.
     if (!e?.path || e.kind === 'claudeMdSection') continue;
     let folder = null;
     try {
@@ -372,9 +360,7 @@ export async function removeInjectedPaths(baseDir, entries, { links = null, fail
   for (const rel of [...parents].sort((a, b) => b.length - a.length)) {
     try {
       const folder = await mountFolder(baseDir, rel, { links });
-      // Why: `rm` would delete the project's own link here when the folder behind it is empty.
       try { if (folder) { await folder.assertSame(); await rmdir(folder.at(basename(rel))); } } finally { await folder?.close(); }
-    // Why: A project often has files of its own here: without the catch, ENOTEMPTY would break the teardown.
     } catch {}
   }
   return refused;

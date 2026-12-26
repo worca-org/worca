@@ -1,6 +1,6 @@
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, rmSync, utimesSync } from 'node:fs';
+import { mkdirSync, writeFileSync, rmSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   parseCodexModelsCache, readCodexModelsCache, codexBuiltinModels, isCodexBuiltinId, codexModelLabel,
@@ -76,6 +76,13 @@ test('parseCodexModelsCache: an empty level list, or one of levels worca does no
     { slug: 'gpt-strings', visibility: 'list', priority: 3, supported_reasoning_levels: ['low', 'persistent', 'high'] },
   ] });
   assert.deepEqual(rows.map((r) => [r.id, [...r.efforts]]), [['gpt-empty', []], ['gpt-none', []], ['gpt-strings', ['low', 'high']]]);
+});
+
+test('a test never reads the Codex files in the home folder of this computer', () => {
+  mkdirSync(join(codexHome, '.codex'));
+  writeFileSync(join(codexHome, '.codex', 'models_cache.json'), JSON.stringify({ models: [{ slug: 'gpt-theirs', visibility: 'list', priority: 1 }] }));
+  assert.equal(readCodexModelsCache({ env: { HOME: codexHome, NODE_TEST_CONTEXT: 'child-v8' } }), null);
+  assert.deepEqual(readCodexModelsCache({ env: { HOME: codexHome } }).map((m) => m.id), ['gpt-theirs'], 'outside a test they are read');
 });
 
 test('codexBuiltinModels reads $CODEX_HOME/models_cache.json live without restart and keeps hidden fallbacks resolvable', async () => {

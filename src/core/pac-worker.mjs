@@ -59,7 +59,6 @@ function evaluate(raw) {
   let req;
   try { req = JSON.parse(raw); } catch { return { error: 'bad input' }; }
   const data = JSON.stringify({ url: String(req.url), host: String(req.host), dns: req.dns || {}, myIp: String(req.myIp || '127.0.0.1') });
-  // Why: Any object of this realm in the context lets a script climb through its constructor to `process`.
   const context = vm.createContext(vm.constants.DONT_CONTEXTIFY, { codeGeneration: { strings: false, wasm: false } });
   try {
     vm.runInContext(`var __in = JSON.parse(${JSON.stringify(data)});${HELPERS}`, context, { timeout: 1000 });
@@ -79,5 +78,4 @@ function evaluate(raw) {
 }
 
 writeOut(evaluate(input));
-// Why: Without the exit, code that the script queued runs next, and an endless loop loses the answer.
 exit(0);

@@ -48,7 +48,6 @@ function writeBucket(file, profile, bucket, opts) {
 
 async function storeVault() {
   const { secretVaultEnabled, vaultInUse } = await import('./secrets/flag.mjs');
-  // Why: A vault turned off can still hold old keys: without it here, a removed key would stay in it for good.
   if (!vaultInUse()) return null;
   const m = await import('./secrets/store-vault.mjs');
   return { ...m, sealing: secretVaultEnabled() };
@@ -109,8 +108,6 @@ export async function deleteProfile(name, id) {
   if (pid === DEFAULT_PROFILE) throw new Error(`profile id "${DEFAULT_PROFILE}" is reserved; its bucket backs every profile-less read`);
   const vault = await storeVault();
   const f = files(name);
-  // Why: Read every file before the first write: one that cannot be read would stop this
-  // half-way and leave the keys of a profile that no list shows any more.
   const roster = listProfiles(name, TO_CHANGE);
   const bags = [[f.config, undefined], [f.secrets, { mode: 0o600 }], [f.state, undefined], [f.ticketUpdates, undefined]]
     .map(([file, opts]) => ({ file, opts, all: readBuckets(file, TO_CHANGE) }));
@@ -177,7 +174,6 @@ export function restorePluginSecretRefs(name, swaps) {
 const STALE = Symbol('stale plugin secrets');
 const rawText = (file) => { try { return readFileSync(file, 'utf8'); } catch { return null; } };
 
-// Why: Check at the rename, not before the write: a save that lands while the temp file is written would be lost.
 function writeUnlessStale(file, all, raw) {
   try {
     writeJsonAtomic(file, { $format: ENVELOPE_FORMAT, profiles: all }, { mode: 0o600, beforeRename: () => { if (rawText(file) !== raw) throw STALE; } });
@@ -197,8 +193,6 @@ export function installedPluginNames() {
   }
 }
 
-// Why: Without strict, a secrets.json that cannot be read counts as naming
-// no key, and the vault may delete a key in use.
 const heldRef = (name, ref) => pluginSecretRefs(name, { strict: true }).some((r) => r.ref === ref);
 
 export function readPluginConfig(name, configSchema = [], profile) {
@@ -238,7 +232,6 @@ export async function writePluginConfig(name, configSchema = [], values = {}, pr
     typed.forEach(([k], i) => sealed.set(k, r.values[i]));
     recheck = r.recheck;
   }
-  // Why: An await between here and the last write would undo what another save writes meanwhile.
   recheck();
   const config = readBucket(f.config, pid, TO_CHANGE);
   const secrets = readBucket(f.secrets, pid, TO_CHANGE);
@@ -247,7 +240,6 @@ export async function writePluginConfig(name, configSchema = [], values = {}, pr
     if (v === undefined || isSetMarker(v)) continue;
     const bucket = secretKeys.has(k) ? secrets : config;
     const other = secretKeys.has(k) ? config : secrets;
-    // Why: A field that turns secret would leave its old value in config.json; the other way, the old secret would win.
     delete other[k];
     if (v === null) delete bucket[k];
     else bucket[k] = sealed.has(k) ? sealed.get(k) : v;

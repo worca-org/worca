@@ -82,7 +82,7 @@ test('a run stopped while paused is checked after its teardown', async () => {
   assert.deepEqual(br.baseCheck.files, ['f.txt']);
 });
 
-test('a workspace scan run is never checked', async () => {
+test('a workspace scan run and a try are never checked: a try\'s branch is in Worca\'s copy of the project', async () => {
   const orch = engine.create({ projectDir: mkdtempSync(join(scratch, 'scan-')), prompt: 'x', claude: { mock: true } });
   const logs = [];
   orch.on('log', (l) => logs.push(String(l.text || '')));
@@ -91,10 +91,13 @@ test('a workspace scan run is never checked', async () => {
   orch.state.id = 'nope';
   orch.state.status = 'done';
   await orch._checkBaseAfterRun();
-  assert.ok(!logs.some((t) => /base check/.test(t)), 'nothing ran');
   orch.isWorkspace = false;
+  orch.opts.workflowTest = true;
   await orch._checkBaseAfterRun();
-  assert.ok(logs.some((t) => /base check skipped/.test(t)), 'the same harness, not a scan, does run the check');
+  assert.ok(!logs.some((t) => /base check/.test(t)), 'nothing ran');
+  orch.opts.workflowTest = false;
+  await orch._checkBaseAfterRun();
+  assert.ok(logs.some((t) => /base check skipped/.test(t)), 'the same harness, neither a scan nor a try, does run the check');
 });
 
 test('a run says on state.branch from the start, before its worktree exists, which run it is a round of or resolves, and which branch it was told to use', () => {

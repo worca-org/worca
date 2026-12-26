@@ -50,7 +50,6 @@ export async function startEgressSidecar({ config, env = process.env, log = (l) 
   if (dataDir) mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const managed = !!config.loginFile;
   const say = (l) => { try { log(l); } catch {} };
-  // Why: A settings file left on the volume would send the operator's login to the proxy it names.
   const settings = createSettingsSource({ dataDir: managed ? null : dataDir, waitMs: pollMs });
   const logins = createLoginSource({ dataDir, env, settings, loginFile: config.loginFile, now, onDrop: (why) => say(`Corporate proxy: ${why}`) });
   let told = null;
@@ -105,7 +104,6 @@ export async function startEgressSidecar({ config, env = process.env, log = (l) 
   const editTimer = managed || dataDir ? setInterval(() => {
     settings.poll();
     tellProblem();
-    // Why: An error thrown in a timer ends the sidecar, and with it every connection out of the box.
     try { if (managed ? managedSettled() : loginUnusable || settingsKey() !== builtFor) rebuild(); } catch {}
   }, pollMs) : null;
   editTimer?.unref();

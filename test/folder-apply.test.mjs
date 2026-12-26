@@ -744,6 +744,14 @@ async function withFspHook(name, hook, fn) {
 }
 const snapDir = (d) => readdirSync(d, { recursive: true }).map(String).sort()
   .map((r) => [r, lstatSync(join(d, r)).isFile() ? readFileSync(join(d, r), 'utf8') : null]);
+test('a file that the person edits while Apply deletes another one stays, and is listed as changed in the folder', async () => {
+  const { dir, id } = await finished();
+  const r = await withFspHook('unlink', async (p) => { if (p.endsWith(join('docs', 'a.md'))) writeFileSync(join(dir, 'old.txt'), 'mine\n'); },
+    () => api('POST', `/api/runs/${id}/apply`));
+  assert.deepEqual(r.body, { applied: 3, skipped: [{ path: 'old.txt', reason: 'changed-in-folder' }] });
+  assert.equal(readFileSync(join(dir, 'old.txt'), 'utf8'), 'mine\n');
+});
+
 test('POSIX: a copy (or repos/) swapped for a link after the run answers 409 COPY_MISSING on apply-plan and Apply: the folder gains no file, the link target is untouched', { skip: process.platform === 'win32' }, async () => {
   const gone = { status: 409, body: { error: "The run's copy is gone.", code: 'COPY_MISSING' } };
   for (const shape of ['copy', 'repos']) {

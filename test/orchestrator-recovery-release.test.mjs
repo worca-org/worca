@@ -6,6 +6,7 @@ import { gitDir } from './helpers/git-dir.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { writeGraphWorkflow } from '../src/core/workflows.mjs';
 import { runAgentExecution } from '../src/core/graph/executor.mjs';
+import { ExecEnvLostError } from '../src/core/exec-env/index.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -112,4 +113,74 @@ test('a slice parked on a recovery prompt is released when a phase-mate fails', 
   const slices = orch.getState().steps.filter((s) => s.kind === 'task');
   assert.deepEqual(slices.map((s) => s.taskId).sort(), ['p1t1', 'p1t2']);
   for (const s of slices) assert.equal(s.status, 'paused', `${s.taskId} closed as paused`);
+});
+
+test('a task that fails for good ends the run as failed, and releases a task that waits on a recovery prompt', { timeout: 60000 }, async () => {
+  await writeGraphWorkflow(RECOVERY_GRAPH);
+  const asked = Promise.withResolvers();
+  const orch = createOrchestrator({
+    projectDir: gitDir('recrel-final'), workflowId: RECOVERY_GRAPH.id, prompt: 'demo', claude: { mock: true }, auto: false,
+    runners: {
+      producer: async (ctx) => {
+        if (!ctx.slice) return runAgentExecution(ctx);
+        if (ctx.slice.id === 'p1t2') throw authError();
+        await asked.promise;
+        throw new ExecEnvLostError('the sandbox is gone');
+      },
+    },
+  });
+  orch.on('question', () => setImmediate(asked.resolve));
+  let left = null;
+  orch.on('exec', (e) => {
+    if (e.executionId === 'x:n_impl:1:p1t1' && e.status === 'error') setImmediate(() => { left = orch.pendingQuestion; });
+  });
+  const res = await orch.run();
+  assert.equal(left, null, 'no prompt is left open');
+  assert.equal(res.status, 'error', JSON.stringify(res));
+  assert.match(res.error, /the sandbox is gone/);
+});
+
+test('a task that fails for good stops the work of the tasks beside it', { timeout: 60000 }, async () => {
+  await writeGraphWorkflow(RECOVERY_GRAPH);
+  const working = Promise.withResolvers();
+  let beside = null;
+  const orch = createOrchestrator({
+    projectDir: gitDir('recrel-stop'), workflowId: RECOVERY_GRAPH.id, prompt: 'demo', claude: { mock: true }, auto: false,
+    runners: {
+      producer: async (ctx) => {
+        if (!ctx.slice) return runAgentExecution(ctx);
+        if (ctx.slice.id === 'p1t1') { await working.promise; throw new ExecEnvLostError('the sandbox is gone'); }
+        beside = ctx.signal;
+        working.resolve();
+        return new Promise((_, reject) => ctx.signal.addEventListener('abort', () => reject(ctx.signal.reason), { once: true }));
+      },
+    },
+  });
+  await orch.run();
+  assert.equal(beside.aborted, true);
+});
+
+test('tasks that end together never stage the checkout at the same time', { timeout: 60000 }, async () => {
+  await writeGraphWorkflow(RECOVERY_GRAPH);
+  const together = Promise.withResolvers();
+  let ended = 0;
+  const orch = createOrchestrator({
+    projectDir: gitDir('recrel-stage'), workflowId: RECOVERY_GRAPH.id, prompt: 'demo', claude: { mock: true }, auto: true,
+    runners: {
+      producer: async (ctx) => {
+        if (!ctx.slice) return runAgentExecution(ctx);
+        if (ctx.slice.phase === 1) { if ((ended += 1) === 2) together.resolve(); await together.promise; }
+        return { status: 'ok', summary: ctx.slice.id };
+      },
+    },
+  });
+  const stage = orch._stageWorkingTree.bind(orch);
+  let staging = 0;
+  let most = 0;
+  orch._stageWorkingTree = async (...a) => {
+    most = Math.max(most, (staging += 1));
+    try { return await stage(...a); } finally { staging -= 1; }
+  };
+  assert.equal((await orch.run()).status, 'done');
+  assert.equal(most, 1);
 });

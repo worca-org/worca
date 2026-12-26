@@ -55,7 +55,6 @@ const NAMED = [
   [/^diff\.external$/, ''],
   [/^filter\..+\.(clean|smudge|process)$/, ''],
   [/^diff\..+\.textconv$/, 'cat'],
-  // Why: An empty diff command makes a diff fail, but without this row the command an agent planted can run as worca.
   [/^diff\..+\.command$/, ''],
   [/^merge\..+\.driver$/, 'git merge-file --marker-size=%L %A %O %B'],
   [/^http\..+\.sslverify$/, 'true'],
@@ -126,8 +125,6 @@ export function guardEntries(list, { env = process.env, hooks = false, isolated 
   return { entries, refused, worktrees, worktreeConfig };
 }
 
-// Why: System config stays trusted: with GIT_CONFIG_NOSYSTEM git can lose git-lfs and the
-// credential helper, so checkouts hold bare LFS pointers and pushes fail.
 export function withGitConfig(env, entries) {
   const out = { ...env };
   const n = Number.parseInt(out.GIT_CONFIG_COUNT, 10);
@@ -176,7 +173,6 @@ const realOr = (p) => { try { return realpathSync.native(p); } catch { return re
 const memoKey = (cwd, env) => [realOr(cwd), ...Object.keys(env).filter((k) => /^GIT_/.test(k)
   || ['HOME', 'XDG_CONFIG_HOME', 'USERPROFILE', 'PREFIX'].includes(k)).sort().map((k) => `${k}=${env[k]}`)].join('\0');
 
-// Why: An agent can put a file's size and mtime back, never its ctime: without ctime a planted command stays unseen.
 function stampOf(p) {
   try {
     const s = statSync(p, { bigint: true });
@@ -188,7 +184,6 @@ function stampOf(p) {
 }
 
 function dependsOn(cwd, env, list) {
-  // Why: With GIT_DIR set git reads another repository than the one watched below, so a planted command goes unseen.
   if (env.GIT_DIR || env.GIT_WORK_TREE || env.GIT_COMMON_DIR) return null;
   const files = new Set();
   let place;
@@ -205,13 +200,11 @@ function dependsOn(cwd, env, list) {
     let from = null;
     if (e.origin?.startsWith('file:')) {
       from = e.origin.slice(5);
-      // Why: join() drops a `link/..` that git follows: the wrong file is watched, and a planted command goes unseen.
       from = isAbsolute(from) ? from : `${top}/${from}`;
       files.add(from);
     } else if (e.origin !== 'command line:') return null;
     if (!/^include(if\..*)?\.path$/i.test(e.key)) continue;
     const v = String(e.value ?? '');
-    // Why: An include that cannot be located (`~user/…`) can gain a planted command unseen, so nothing is reused.
     if (!v || !from || v.startsWith('%') || (v.startsWith('~') && !v.startsWith('~/'))) return null;
     files.add(v.startsWith('~/') ? join(home, v.slice(2)) : isAbsolute(v) ? v : `${dirname(from)}/${v}`);
   }
@@ -297,7 +290,6 @@ export function guardedGitEnvSync(cwd, { env = process.env, hooks = false, timeo
     : { stdout, error: error ? listFailure(error, error?.stderr) : null });
 }
 
-// Why: execFile starts git even when its signal is aborted already, so git could still write after a stop.
 export const abortedGit = () => ({ ok: false, code: -1, stdout: '', stderr: 'The operation was aborted' });
 
 export const _testing = {
@@ -335,14 +327,10 @@ export async function guardedWorktreeAdd(projectDir, dir, commitish, {
     const parent = await openCheckoutParent(dir);
     const folder = parent && await parent.child(basename(dir)).finally(() => parent.close());
     if (!folder) return other;
-    // Why: An agent can swap the folder while the guard lists its config: look again right
-    // before git writes, or git writes into what stands there now.
     const stillThere = async () => { if (!(await folder.same())) throw new Error(replaced); };
     try {
       const entry = await worktreeEntryOf(folder);
       if (!entry || existsSync(join(entry, 'index'))) return other;
-      // Why: Another worktree can take this place at any moment: reset --hard or
-      // checkout -f here would destroy the uncommitted work in it.
       const r = await run(folder.at(), ['read-tree', '-m', '-u', 'HEAD'], { place: { GIT_DIR: entry, GIT_WORK_TREE: '.' }, ready: stillThere });
       return await folder.same() ? r : other;
     } finally { await folder.close(); }

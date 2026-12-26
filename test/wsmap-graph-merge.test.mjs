@@ -105,6 +105,14 @@ test('an unwritable output → mode none with an error, never a throw', async ()
   assert.ok(leaky.error.includes('password=***') && !leaky.error.includes('hunter2x'), `error text is redacted, then clipped (killer: redacted errors): ${leaky.error}`);
 });
 
+test('a token that crosses the end of a clipped error text leaves no part of itself there', async () => {
+  const token = ['ghp', 'Ab1'.repeat(12)].join('_');
+  const loader = async () => { throw new Error(`${'x'.repeat(280)} ${token}`); };
+  const { error } = await mergeWorkspaceGraph(mapOf(), { members, outPath: out('clipped.json'), loader });
+  assert.match(error, /^x{280} /);
+  assert.doesNotMatch(error, /Ab1/);
+});
+
 test('a failure inside the writer\'s own setup leaves no temp file (killer: writer cleanup)', async () => {
   const outPath = out('blocked.json');
   const tmpNames = { nodes: `${outPath}.nodes.tmp`, links: `${outPath}.links.tmp` };

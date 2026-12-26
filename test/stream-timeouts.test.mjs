@@ -66,6 +66,14 @@ test('withStreamTimeouts: first party untouched, explicit values kept, input not
   ]);
 });
 
+test('a gateway that sends nothing for minutes is waited for: half an hour on every limit, the idle cut off', () => {
+  const { API_FORCE_IDLE_TIMEOUT, ANTHROPIC_BASE_URL, ...limits } = withStreamTimeouts({ ANTHROPIC_BASE_URL: 'https://gw.example/v1' });
+  assert.equal(API_FORCE_IDLE_TIMEOUT, '0');
+  for (const k of ['API_TIMEOUT_MS', 'CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS', 'CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS', 'CLAUDE_STREAM_IDLE_TIMEOUT_MS']) {
+    assert.ok(Number(limits[k]) >= 30 * 60_000, `${k}=${limits[k]}`);
+  }
+});
+
 async function fakeBin(dir, envFile) {
   const bin = join(dir, 'fake-claude.sh');
   const lines = STREAM_TIMEOUT_ENV_KEYS.map((k) => `printf '%s=%s\\n' ${k} "\${${k}-unset}" >> ${JSON.stringify(envFile)}`).join('\n');

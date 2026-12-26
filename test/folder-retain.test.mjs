@@ -65,12 +65,24 @@ test('the boot sweep keeps a folder-apply root while its copy exists and reclaim
   assert.deepEqual((await sweepRunRoots({ worcaHome: worcaHome(), ...lookups })).removed, [root]);
 });
 
+const RELEASES = [
+  { name: 'the copy of a project run is released', release: (id, dir) => releaseFolderCopy(id, dir).then((r) => r.removed) },
+  { name: 'the last copy of a workspace run is released', release: (id, dir) => releaseFolderMember({ worcaHome: worcaHome(), pipelineId: id, pipelineDir: dir, memberKey: 'site-00000001' }).then((r) => r.runRootRemoved) },
+];
+
+test('a copy released after its run folder is gone leaves the run.json that was saved for the run as it is', async () => {
+  await checkRows(RELEASES.map(({ name, release }) => ({ name, run: async () => {
+    const { id, dir } = await seedPipeline(tmp('ledger'), { status: 'done' });
+    const saved = JSON.stringify({ pipelineId: id, members: [{ projectKey: 'site-00000001' }], injectedPaths: ['a'] });
+    writeFileSync(join(dir, 'run.json'), saved);
+    await release(id, dir);
+    assert.equal(readFileSync(join(dir, 'run.json'), 'utf8'), saved);
+    assert.equal(existsSync(join(worcaHome(), 'runs', id)), false);
+  } })));
+});
+
 test('a file at the run root that the end of the run could not copy out does not go with the root later: the root stays until it is copied', async () => {
-  const rows = [
-    { name: 'the copy of a project run is released', release: (id, dir) => releaseFolderCopy(id, dir).then((r) => r.removed) },
-    { name: 'the last copy of a workspace run is released', release: (id, dir) => releaseFolderMember({ worcaHome: worcaHome(), pipelineId: id, pipelineDir: dir, memberKey: 'site-00000001' }).then((r) => r.runRootRemoved) },
-  ];
-  await checkRows(rows.map(({ name, release }) => ({ name, run: async () => {
+  await checkRows(RELEASES.map(({ name, release }) => ({ name, run: async () => {
     const { id, dir, key } = await seedPipeline(tmp('stray'), { status: 'done' });
     const { root, copyDir } = folderRoot(id);
     await writeRunManifest(root, { pipelineId: id, members: [{ projectKey: key, copyDir }] });

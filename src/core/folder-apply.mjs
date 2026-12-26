@@ -325,7 +325,6 @@ async function writeOne(t, manifest, p, kind, skipped, unreadable) {
   let cst; let want;
   try { cst = await lstat(src); want = await copyFacts(t, p); } catch (err) { failed(err, true); return; }
   let have;
-  // Why: Look again now: on a disk that folds letter case, the new name was the old file until the delete above.
   try { have = await realFacts(t, p); } catch { changed(); return; }
   if (inPlace(want, have)) return;
   const stillOk = async () => {
@@ -422,7 +421,6 @@ export async function applyFolderChanges(target, { pipelineId, by = null } = {})
     const abs = real(t, p);
     try {
       if (await lstatMaybe(abs)) {
-        // Why: Checked again right before the delete: an edit the person made since the plan would be lost.
         if (!(await matchesManifest(t, manifest, p))) { skipped.push({ path: p, reason: 'changed-in-folder' }); continue; }
         try { await withReadOnlyRetry(() => unlink(abs), abs); } catch (err) { skipped.push({ path: p, reason: 'failed', message: errText(err) }); continue; }
       }
@@ -463,7 +461,6 @@ export async function discardFolderChanges(target, { pipelineId, by = null } = {
 
 export async function releaseFolderCopy(pipelineId, pipelineDir) {
   const runRoot = join(worcaHome(), 'runs', pipelineId);
-  // Why: With run.json gone, both calls below would make a new one and copy it over the run's own ledger.
   if (await readRunManifest(runRoot)) {
     await updateRunManifest(runRoot, { retain: null });
     await copyRunManifestTo(runRoot, pipelineDir);

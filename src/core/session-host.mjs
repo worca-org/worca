@@ -48,7 +48,6 @@ const WATCHDOG_TEXT = {
   SESSION_HOST_STRAY_TOOL: 'the main agent called a tool itself',
 };
 const fin = (v) => typeof v === 'number' && Number.isFinite(v);
-// Why: A listener or port that throws would fail a finished step, lose cost records or block the queue.
 const emitTo = (onEvent, e) => { try { if (typeof onEvent === 'function') onEvent(e); } catch {} };
 const decisionOf = (decisions, sid) => (decisions instanceof Map ? decisions.get(sid) : decisions?.[sid]) || null;
 const ZERO_TOKENS = () => ({ in: 0, out: 0, cr: 0, cw: 0 });
@@ -157,7 +156,6 @@ export class SessionHost {
     this.lastCumulativeUsd = lastEnd ? lastEnd.cumulativeUsd : (sameEpoch && fin(S.lastCumulativeUsd) ? S.lastCumulativeUsd : 0);
     this.lastContextTokens = sameEpoch && fin(S.lastContextTokens) ? S.lastContextTokens : 0;
     this.epochOpeningUsd = this.lastCumulativeUsd;
-    // Why: After a crash the snapshot may hold a cut the trace already booked: held again, it is paid twice.
     const held = S.openCut && typeof S.openCut === 'object' ? (Array.isArray(S.openCut.parts) ? S.openCut.parts : [S.openCut]) : [];
     const open = held.filter((p) => p && typeof p === 'object' && !costed.has(p.turnId));
     if (open.length === held.length) this.openCut = held.length ? structuredClone(S.openCut) : null;
@@ -219,7 +217,6 @@ export class SessionHost {
     try { this.port.stampRow?.(executionId, ref); } catch {}
   }
 
-  // Why: Call this before the row is saved: a crash after a late snapshot books a carried cut twice.
   _saveSnapshot() {
     try { this.port.saveSnapshot?.(this.sid, this.snapshot()); } catch {}
   }
@@ -239,7 +236,6 @@ export class SessionHost {
     if (this.closed) return Promise.reject(this._refusal());
     if (this.mode === 'separate') return this._plain(o, m);
     return new Promise((resolve, reject) => {
-      // Why: Run in the caller's own async context, or the spawn is watched as the previous member's process.
       const entry = { opts: o, member: m, enqueuedAt: Date.now(), resolve, reject, onAbort: null, waited: false, inCaller: AsyncLocalStorage.snapshot() };
       if (o.signal) {
         entry.onAbort = () => {
@@ -555,7 +551,6 @@ export class SessionHost {
     if (booking) this._writeBooking(booking, { turnId, dispatchId, executionId, nodeId });
     if (outcome === 'watchdog') this.consecutiveWatchdog += 1;
     else if (outcome === 'accept' || outcome === 'member-error') this.consecutiveWatchdog = 0;
-    // Why: stampRow persists the run: with the old snapshot, a crash would book a carried cut a second time.
     this._saveSnapshot();
     this._stamp(executionId, { sid: this.sid, hostEpoch: this.hostEpoch, hostSessionId: this.hostSessionId, turnId, dispatchId, attempt,
       memberAgentId: boundId, memberTranscriptId: done?.agentId ?? null, costSource: booking?.costSource ?? null });

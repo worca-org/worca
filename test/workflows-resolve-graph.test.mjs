@@ -118,6 +118,18 @@ test('the legacy per-role layer applies to wf_default only', async () => {
   assert.equal((await resolveGraph(projectDir, id, REG())).nodes.n_plan.model, 'tpl-model', 'saved rows ignore it');
 });
 
+test('the default workflow resolves without a project folder', async () => {
+  const g = await resolveGraph(null, 'wf_default', REG());
+  assert.ok(g.agentKeys.has('planner'));
+});
+
+test('a workspace run of the default workflow keeps the model the person chose for the reviewer', async () => {
+  await setStep(projectDir, 'reviewer', { model: 'claude-opus-4-8' });
+  const g = await resolveGraph(projectDir, 'wf_default', REG(), undefined, { isWorkspace: true });
+  const reviewer = Object.values(g.nodes).find((n) => n.key === 'workspaceReviewer');
+  assert.equal(reviewer.model, 'claude-opus-4-8');
+});
+
 test('workflowNodeDefaults / setWorkflowNodeDefaults on a v2 row rewrite graph.nodes[].config', async () => {
   const { id } = await writeGraphWorkflow({ ...GRAPH(), id: 'wf_def' });
   assert.deepEqual(workflowNodeDefaults(await readWorkflow(id)), { n_plan: { model: 'tpl-model', effort: 'high' } });

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { basename, dirname, join, relative } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -67,6 +67,36 @@ test('mountFolder: a link out of the checkout is followed only while it is the r
   renameSync(join(base, 'shared'), join(base, 'shared-gone'));
   renameSync(join(base, 'victim'), join(base, 'shared'));
   assert.equal(await placeOf(base, co, SKILL, { links }), 'refused', 'another folder moved to the recorded path');
+});
+
+test('mountFolder: below the project\'s own link no other link is followed, not even one to a folder beside it', POSIX, async () => {
+  const { base, co, links } = await sharedClaude();
+  renameSync(join(base, 'shared', 'skills'), join(base, 'shared', 'agents'));
+  symlinkSync('agents', join(base, 'shared', 'skills'));
+  assert.equal(await placeOf(base, co, SKILL, { links }), 'refused');
+});
+
+test('mountFolder: the project\'s own folder that turns into a link right after it was checked is refused', POSIX, async () => {
+  const { base, co, links } = await sharedClaude();
+  let swapped = false;
+  const place = await withFs('node:fs/promises', 'stat', async (real, p, ...a) => {
+    const st = await real(p, ...a);
+    if (!swapped && String(p).endsWith('/.claude')) { swapped = true; renameSync(join(base, 'shared'), join(base, 'moved')); symlinkSync(join(base, 'victim'), join(base, 'shared')); }
+    return st;
+  }, () => placeOf(base, co, SKILL, { links }));
+  assert.deepEqual([swapped, place], [true, 'refused']);
+});
+
+test('mountFolder: the folder a link in the checkout names is refused when it turns into a link after the link was read', POSIX, async () => {
+  const base = tree({ 'co/.agents/skills/x': '', 'co/.claude': { to: '.agents' }, 'victim/skills/x': 'keep' });
+  let swapped = false;
+  const swap = async (real, ...a) => {
+    const to = await real(...a);
+    if (!swapped) { swapped = true; renameSync(join(base, 'co', '.agents'), join(base, 'moved')); symlinkSync(join(base, 'victim'), join(base, 'co', '.agents')); }
+    return to;
+  };
+  const place = await withFs('node:fs/promises', 'readlink', swap, () => withFs('node:fs/promises', 'realpath', swap, () => placeOf(base, join(base, 'co'), SKILL)));
+  assert.deepEqual([swapped, place], [true, 'refused']);
 });
 
 test('readMountLinks: never a link only the checkout has, into the Worca home, or to a folder that holds it', POSIX, async () => {
@@ -142,6 +172,18 @@ test('a mount that cannot go is named with its reason, and the others still go',
   assert.deepEqual([failed, readdirSync(join(co, SKILLS))], [[{ path: `${SKILLS}/a`, reason: 'EACCES' }], ['a']]);
 });
 
+test('the project\'s own `.claude` link stays when the last mount behind it is removed', POSIX, async () => {
+  const co = tree({ '.agents/skills/demo/SKILL.md': 'x', '.claude': { to: '.agents' } });
+  assert.deepEqual(await removeInjectedPaths(co, [{ path: SKILL, kind: 'skill' }]), []);
+  assert.deepEqual([readdirSync(join(co, '.agents')), readlinkSync(join(co, '.claude'))], [[], '.agents']);
+});
+
+test('a CLAUDE.md that holds a section of Worca is the project\'s own file: removing the mounts leaves it', async () => {
+  const co = tree({ 'CLAUDE.md': 'the project\'s own', [`${SKILL}/SKILL.md`]: 'x' });
+  assert.deepEqual(await removeInjectedPaths(co, [{ path: 'CLAUDE.md', kind: 'claudeMdSection' }, { path: SKILL, kind: 'skill' }]), []);
+  assert.deepEqual([readdirSync(co), readFileSync(join(co, 'CLAUDE.md'), 'utf8')], [['CLAUDE.md'], 'the project\'s own']);
+});
+
 test('a checkout, or a folder above it, swapped for a link between two removed mounts: nothing behind it goes', POSIX, async () => {
   const ENTRIES = ['a', 'b', 'c'].map((n) => ({ path: `.claude/skills/${n}`, kind: 'skill' }));
   for (const swap of ['repos/key', 'repos']) {
@@ -180,13 +222,14 @@ test('removeWorktree: a checkout that is a link, or stands behind one, is refuse
   }
 });
 
-test('a chat\'s checkout, a run\'s and a run\'s work/ are never opened or removed past a link in a folder above them', POSIX, async () => {
-  const base = tree({ 'project/f': 'x', 'out/demo/keep.txt': 'keep', 'out/work/keep.txt': 'keep', 'home/ask/t1/f': '', 'home/runs/f': '' });
+test('a chat\'s checkout, a run\'s, a run\'s work/ and one in the project are never opened or removed past a link in a folder above them', POSIX, async () => {
+  const base = tree({ 'project/f': 'x', 'out/demo/keep.txt': 'keep', 'out/work/keep.txt': 'keep', 'out/repos/key/f': '', 'out/worktrees/id/f': '', 'home/ask/t1/f': '', 'home/runs/f': '', 'home/app/f': '' });
   execFileSync('git', ['init', '-q'], { cwd: join(base, 'project') });
   symlinkSync(join(base, 'out'), join(base, 'home', 'ask', 't1', 'wt'));
   symlinkSync(join(base, 'out'), join(base, 'home', 'runs', 'id1'));
+  symlinkSync(join(base, 'out'), join(base, 'home', 'app', '.worca-cc'));
   assert.equal((await removeWorktree({ projectDir: join(base, 'project'), worktreeDir: join(base, 'home', 'ask', 't1', 'wt', 'demo'), branch: null, force: true })).ok, false);
-  for (const at of [['ask', 't1', 'wt', 'demo'], ['runs', 'id1', 'work'], ['runs', 'id1']]) assert.equal(await openCheckout(join(base, 'home', ...at)), null, at.join('/'));
+  for (const at of [['ask', 't1', 'wt', 'demo'], ['runs', 'id1', 'repos', 'key'], ['runs', 'id1', 'work'], ['runs', 'id1'], ['app', '.worca-cc', 'worktrees', 'id']]) assert.equal(await openCheckout(join(base, 'home', ...at)), null, at.join('/'));
   assert.deepEqual(['demo', 'work'].map((d) => readdirSync(join(base, 'out', d))), [['keep.txt'], ['keep.txt']]);
 });
 
@@ -219,17 +262,17 @@ test('removeWorktree: a folder above the checkout that turns into a link after t
   assert.ok(looked, 'the link was turned');
   assert.deepEqual(readdirSync(join(base, 'late', 'key')), ['precious']);
 
-  for (const branch of ['run', null]) {
+  for (const [branch, look] of [['run', 1], [null, 1], ['run', 2], ['run', 3]]) {
     const { base: b, co: at, project: from } = projectWithCheckout({ 'victim/key/precious': 'keep' });
     writeFileSync(join(b, 'victim', 'key', '.git'), readFileSync(join(at, '.git')));
-    let swapped = false;
+    let looks = 0;
     await withFs('node:fs/promises', 'lstat', async (real, p, ...a) => {
       const st = await real(p, ...a);
-      if (!swapped && String(p).endsWith('/key')) { swapped = true; renameSync(join(b, 'runs', 'r1', 'repos'), join(b, 'moved')); symlinkSync(join(b, 'victim'), join(b, 'runs', 'r1', 'repos')); }
+      if (String(p).endsWith('/key') && ++looks === look) { renameSync(join(b, 'runs', 'r1', 'repos'), join(b, 'moved')); symlinkSync(join(b, 'victim'), join(b, 'runs', 'r1', 'repos')); }
       return st;
     }, () => removeWorktree({ projectDir: from, worktreeDir: at, branch, force: true }));
-    assert.ok(swapped);
-    assert.deepEqual(readdirSync(join(b, 'victim', 'key')).sort(), ['.git', 'precious'], `branch ${branch}`);
+    assert.ok(looks >= look);
+    assert.deepEqual(readdirSync(join(b, 'victim', 'key')).sort(), ['.git', 'precious'], `branch ${branch}, look ${look}`);
   }
 });
 

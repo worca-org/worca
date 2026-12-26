@@ -18,7 +18,6 @@ const TEMPLATE = /^(?:<[^>]*>|\$\{?[\w.]+\}?|\*+|\.{3}|…)$/;
 const ELIDED = /^[^\s.…]{0,16}(?:\.{3}|…)$|^\W*redacted\W*$/i;
 const placeholderValue = (v) => UPPER_WORDS.test(v) || SNAKE_WORDS.test(v) || PLACEHOLDER_WORDS.test(v) || TEMPLATE.test(v) || ELIDED.test(v);
 const ENV_REF = /^(?:process\.env|import\.meta\.env|os\.environ|os\.getenv|env)\b/i;
-// Why: A password can hold a bracket: a looser pattern takes it for a call and lets it out to the team.
 const CODE_VALUE = /^[A-Za-z_][\w.]*(?:::[A-Za-z_][\w.]*)*(?:<[\w:, ]{1,64}>)?(?:\((?:["'`\w)$]|$)|\[)/;
 const notACredential = (v) => /^(.)\1*$/.test(v) || /^\d+$/.test(v) || CODE_VALUE.test(v) || ENV_REF.test(v) || placeholderValue(v);
 const looksLikeSecret = (v) => (v.length >= 8 && /\d/.test(v) && /[A-Za-z]/.test(v)) || (v.length >= 20 && /[a-z]/.test(v) && /[A-Z]/.test(v));
@@ -57,11 +56,7 @@ const SEP = '(?:\\*{1,2})?\\s{0,32}(:=|\\?=|[=:])(?:\\*{1,2})?\\s{0,32}';
 const kvAllowed = (m) => {
   const [, name, sep, raw] = m;
   const inQuery = /[?&]/.test(m.input[m.index - 1] || '');
-  // Why: A password can hold a comma, & or ;. Cut there with no next name= after it, the
-  // short rest passes as harmless and the password goes to the team.
   const v = inQuery ? raw.split(/[&#,;]/)[0] : raw.split(/[&,;](?=[\w.-]{1,64}=)/)[0];
-  // Why: Scan on after the first separator, # too in a query: a second
-  // secret behind an allowed value would leave unseen.
   const cut = raw.search(inQuery ? /[&#,;]/ : /[&,;]/);
   if (cut >= 0) m.resume = m.index + m[0].length - raw.length + cut + 1;
   return (name === 'PASS' && sep === ':') || (/signature/i.test(name) && !inQuery)
@@ -82,8 +77,6 @@ const proseAllowed = (m, name, sep, raw) => {
   const v = raw.replace(/[;,.]+$/, '');
   return allowed || (sep !== ':' && sep !== '=' && !PASSWORD_NAME.test(name.replace(/[ _-]?(?:access[ _-]?)?key$/i, '')) && !strongSecret(v));
 };
-// Why: Not the whole line: a long one would block the server for seconds, and
-// a far word such as "commit" would clear a real key.
 const around = (m, n) => m.input.slice(Math.max(0, m.index - n), m.index + m[0].length + n);
 const EMAIL_OK = /^(?:noreply|no-reply|git|this|super)@|@(?:(?:[\w-]+\.)*example\.(?:com|org|net)|users\.noreply\.github\.com|(?:[\w-]+\.)*gserviceaccount\.com|(?:[\w-]+\.)*(?:test|example|invalid|localhost))$/i;
 const LOGIN_BEFORE = /(?::\/\/|(?:^|[\s`(])(?:ssh|scp|sftp|rsync|mosh)\s+(?:(?:-\S*|\S*[./]\S*|\d+)\s+){0,6})$/;
@@ -91,8 +84,6 @@ const HOME_OK = /^(?:Shared|Public|Default|user|username|you|your[\w-]*|me|runne
 const GENERIC_HOST = /^(?:(?:host|gateway|kubernetes)\.docker\.internal|metadata\.google\.internal|(?:host|gateway)\.(?:containers|minikube|lima|testcontainers|k3d)\.internal)$/i;
 const CODE_ROOT = /^(?:this|self|module|exports|window|document|globalThis|global|process|props|state|ctx|req|res)\./;
 const CODE_DECL = /^\s*(?:[-*]\s+)?`?(?:package|import|namespace|using|module)\s+$/;
-// Why: "from" counts as code only with an import after it: a line that starts
-// "from db.prod.internal" is prose with a real host.
 const codeDecl = (m) => CODE_DECL.test(m.input.slice(0, m.index))
   || (/^\s*(?:[-*]\s+)?`?from\s+$/.test(m.input.slice(0, m.index)) && /^\s+import\b/.test(m.input.slice(m.index + m[0].length)));
 const GENERIC_IP = new Set(['169.254.169.254', '169.254.170.2', '172.17.0.1', '10.0.2.2', '10.0.2.3', '10.0.2.15', '10.96.0.1', '10.96.0.10', '192.168.49.2', '100.100.100.100']);
@@ -125,8 +116,6 @@ const RULES = [
     allow: (m) => !/(?<![a-z])(?:key|secret)s?(?![a-z])/i.test(m.input.slice(Math.max(0, m.index - 80), m.index)) || /\bsha(?:-?\d{1,3})?\b|hash|digest|checksum|integrity|fingerprint|commit/i.test(around(m, 80)),
     re: /(?<![A-Za-z0-9])(?:[0-9a-f]{64}|[0-9A-F]{64})(?![A-Za-z0-9])/ },
   { rule: 'api-token', kind: 'secret', label: 'an API token', re: /(?<![A-Za-z0-9])do[opr]_v1_[a-f0-9]{64}(?![A-Za-z0-9])|(?<![A-Za-z0-9])SK[0-9a-f]{32}(?![A-Za-z0-9])/ },
-  // Why: PRIVATE KEY has three base64 spellings, by its offset: with one
-  // alone, many encoded private keys go out unseen.
   { rule: 'private-key', kind: 'secret', label: 'a private key block', re: /-----BEGIN [A-Z0-9 ]{0,64}PRIVATE KEY(?: BLOCK)?-----|LS0tLS1CRUdJTi[A-Za-z0-9+/]{0,40}?(?:UFJJVkFURSBLRV|QUklWQVRFIEtFW|BSSVZBVEUgS0VZ)/ },
   { rule: 'email', kind: 'personal', label: 'an email address',
     allow: (m) => { if (EMAIL_OK.test(m[0]) || m.input[m.index - 1] === '$') return true; const before = m.input.slice(Math.max(0, m.index - 300), m.index); return /:\/\/[^\s/@]*:$/.test(before) || LOGIN_BEFORE.test(before); },

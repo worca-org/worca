@@ -78,12 +78,10 @@ export function nextScheduledAt() {
 
 export function dbWritable(db = getDb()) {
   try {
-    // Why: A plain BEGIN takes no write lock in SQLite, so a read-only database would count as writable.
     db.exec('BEGIN IMMEDIATE');
     db.exec('ROLLBACK');
     return true;
   } catch {
-    // Why: When BEGIN failed, ROLLBACK throws too: uncaught, a broken database would never be reported.
     try { db.exec('ROLLBACK'); } catch {}
     return false;
   }

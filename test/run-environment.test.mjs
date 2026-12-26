@@ -87,6 +87,24 @@ test('run slots: at most max runs hold one, the next waits until a release, a de
   assert.deepEqual(readdirSync(join(worcaHome(), 'run-slots')), []);
 });
 
+test('run slots: when two processes take the last free slot at the same moment, only the older claim gets it', async (t) => {
+  const file = (id) => join(worcaHome(), 'run-slots', `${id}.json`);
+  const claim = (id, at) => writeFileSync(file(id), JSON.stringify({ id, pid: process.pid, at }));
+  let other = null; let waited = 0;
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => { if (other) { claim('other', now + other); other = null; } return now; });
+  const take = (offset) => {
+    other = offset;
+    return acquireRunSlot({ id: 'mine', max: 1, pollMs: 1, onWait: () => { waited += 1; rmSync(file('other')); } });
+  };
+  const younger = await take(-1);
+  assert.deepEqual([younger.waited, waited], [true, 1], 'the older claim of the other process holds the slot until it is released');
+  younger.release();
+  const older = await take(1);
+  assert.deepEqual([older.waited, waited], [false, 1], 'its own claim is the older one');
+  older.release(); rmSync(file('other'));
+});
+
 test('dep seed: refuses without node_modules, with one already there, without a lockfile or with a different one; clones when they match and the checkout ignores node_modules', POSIX, async () => {
   const project = mk('worca-seed-proj-');
   const files = { 'package.json': '{}', 'package-lock.json': '{"v":1}', '.gitignore': 'node_modules/\n' };
@@ -109,6 +127,11 @@ test('dep seed: refuses without node_modules, with one already there, without a 
   process.env.PATH = `${bin}:${path}`;
   try { assert.deepEqual(await seedNodeModules({ projectDir: project, worktreeDir: wt }), { seeded: false, reason: 'cp failed: cp: no space left on device' }); }
   finally { process.env.PATH = path; }
+  writeFileSync(join(bin, 'cp'), '#!/bin/sh\nfor to; do :; done\nmkdir "$to" && exit 1\n');
+  process.env.PATH = `${bin}:${path}`;
+  try { assert.equal((await seedNodeModules({ projectDir: project, worktreeDir: wt })).seeded, false); }
+  finally { process.env.PATH = path; }
+  assert.equal(existsSync(join(wt, 'node_modules')), false, 'a copy that failed half way leaves no node_modules behind');
   const r = await seedNodeModules({ projectDir: project, worktreeDir: wt });
   assert.equal(r.seeded, true, JSON.stringify(r));
   assert.equal(readFileSync(join(wt, 'node_modules', 'left-pad', 'index.js'), 'utf8'), 'module.exports = 1;\n');

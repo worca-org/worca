@@ -31,7 +31,6 @@ export async function releaseFolderMember({ worcaHome, pipelineId, pipelineDir, 
     console.warn(`[worca] folder run ${pipelineId}: left ${copy} in place: it is not the run's own copy folder (a link?)`);
   }
   const man = await readRunManifest(runRoot);
-  // Why: With run.json gone, the calls below would make a new one and copy it over the run's own ledger.
   if (!man) return { removed, runRootRemoved: false };
   const left = (Array.isArray(man.retain?.members) ? man.retain.members : []).filter((m) => m?.projectKey !== memberKey);
   const retain = left.length ? { ...man.retain, members: left } : null;

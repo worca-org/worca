@@ -39,7 +39,6 @@ const STALE_FIRING_MS = 10 * 60_000;
 
 const iso = (ms) => new Date(ms).toISOString();
 
-// Why: EPERM means the process lives under another user; called dead, its run starts twice.
 export function defaultPidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); return true; } catch (e) { return e && e.code === 'EPERM'; }
@@ -312,7 +311,6 @@ export function requestRunNow(id, { now = Date.now(), by = undefined } = {}) {
   return getTicket(id);
 }
 
-// Why: The status is checked in the update: a ticket canceled since it was read must not start.
 export function claimTicket(id, { pid = process.pid, host = hostname(), now = Date.now() } = {}) {
   const changed = getDb().prepare(`UPDATE scheduled_runs SET status = 'firing', owner_pid = ?, owner_host = ?, updated_at = ?
     WHERE id = ? AND status = 'scheduled' AND (owner_pid IS NULL OR (owner_pid = ? AND owner_host = ?))`)
@@ -888,7 +886,6 @@ function setLastResult(scheduleId, result, now, { resetStreak = false } = {}) {
 function ownerAlive(t, { host, pidAlive, now }) {
   if (t.ownerPid == null) return false;
   if (t.ownerHost === host) return pidAlive(t.ownerPid);
-  // Why: Another host's process cannot be probed: only its last touch says that it still waits.
   return now - Date.parse(t.updatedAt) < FOREIGN_OWNER_FRESH_MS;
 }
 
@@ -988,7 +985,6 @@ export async function runDueTickets({
         if ((p.state === 'bad' || p.state === 'gone') && t.after.policy === 'hold') { out.blocked.push(t.id); continue; }
         if (p.state !== 'ok') { missAfter(t, now, p); out.missed.push(t.id); continue; }
       }
-      // Why: Only on the first try: a later one would move the deadline, and a start that fails never ends.
       if (t.attempts === 0) { touchTicket(t.id, 'run_at = ?', [iso(now)], now); t.runAt = iso(now); }
     }
 
@@ -1017,7 +1013,6 @@ export async function runDueTickets({
       continue;
     }
 
-    // Why: Two Worca processes can see the same due ticket: without the claim both start its run.
     if (!claimTicket(t.id, { pid, host, now })) continue;
     const passed = !t.forced && !t.queued && t.attempts === 0 && late > ON_TIME_SLACK_MS ? passedSlots(t, schedule, now) : { count: 0 };
     if (passed.count) {
@@ -1112,7 +1107,6 @@ export function recoverScheduler({ now = Date.now(), host = hostname(), pidAlive
   let n = 0;
   const rows = getDb().prepare("SELECT * FROM scheduled_runs WHERE status = 'firing' AND pipeline_id IS NULL").all();
   for (const r of rows) {
-    // Why: A live owner is still starting this run: sent back now, it would start twice.
     const dead = r.owner_host === host ? !pidAlive(r.owner_pid) : now - Date.parse(r.updated_at) > STALE_FIRING_MS;
     if (!dead) continue;
     n += getDb().prepare("UPDATE scheduled_runs SET status = 'scheduled', owner_pid = NULL, owner_host = NULL, updated_at = ? WHERE id = ? AND status = 'firing'")

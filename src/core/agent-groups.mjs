@@ -16,7 +16,6 @@ export function currentBootId() {
 export function processStartTicks(pid) {
   try {
     const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
-    // Why: The process name can hold spaces and brackets: count the fields only after its last ')'.
     const v = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[22 - 3]);
     return Number.isSafeInteger(v) ? v : null;
   } catch { return null; }

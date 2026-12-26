@@ -1,6 +1,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, chmodSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync, chmodSync } from 'node:fs';
+import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -14,6 +15,7 @@ import { guardEntries, parseConfigList, safeLocalSshCommand, guardedGitEnv, guar
 import { existsSync } from 'node:fs';
 import { tmpDir } from './helpers/tmp.mjs';
 import { patchFs } from './helpers/fs-gate.mjs';
+import { gitCalls } from './helpers/git-calls.mjs';
 
 useTempHome(after);
 const created = [];
@@ -122,6 +124,23 @@ test('diffs (git-info diffPatch / diffNumstat) run no textconv or diff driver', 
   assert.match(await diffPatch(repo, 'HEAD'), /\+changed/);
   await diffNumstat(repo, 'HEAD');
   assert.deepEqual(fired(marks), []);
+});
+
+test('a diff command planted in the repository never runs, also where git then fails for want of one', POSIX, async () => {
+  const { repo } = repoWithOrigin();
+  writeFileSync(join(repo, 'seed.txt'), 'seed\nchanged\n');
+  const marks = plant(repo);
+  spawnSync('git', ['diff'], { cwd: repo, env: await guardedGitEnv(repo) });
+  assert.deepEqual(fired(marks), []);
+});
+
+test('guarded git still reads the config of the machine: git-lfs can be set up there, and a checkout without it holds bare pointers', POSIX, async () => {
+  const { repo } = repoWithOrigin();
+  const machine = join(tmp('worca-cc-g2-machine-'), 'gitconfig');
+  writeFileSync(machine, '[filter "lfs"]\n\tsmudge = git-lfs smudge -- %f\n');
+  const { GIT_CONFIG_NOSYSTEM: _, ...mine } = process.env;
+  const env = await guardedGitEnv(repo, { env: { ...mine, GIT_CONFIG_SYSTEM: machine, GIT_CONFIG_GLOBAL: '/dev/null' } });
+  assert.equal(spawnSync('git', ['config', 'filter.lfs.smudge'], { cwd: repo, env, encoding: 'utf8' }).stdout, 'git-lfs smudge -- %f\n');
 });
 
 test('fetch + fast-forward (git-sync) run no planted smudge filter or hook', POSIX, async () => {
@@ -269,6 +288,40 @@ test('what takes the place of a new worktree while it is made is not removed, an
     try { r = await guardedWorktreeAdd(repo, dir, 'HEAD', { detach: true }); } finally { process.env.PATH = was; restore(); }
     assert.deepEqual([r.ok, r.replaced, existsSync(join(dir, 'work.txt'))], [false, true, true], `${name}: ${r.stderr}`);
   }
+});
+
+test('a stop before a new worktree is made, or while the config is read for it, starts no more git', POSIX, async () => {
+  for (const [when, started] of [['before', []], ['while the config is read', ['config']]]) {
+    const { repo } = repoWithOrigin();
+    guardTesting.clearMemo();
+    const stop = new AbortController();
+    if (when === 'before') stop.abort();
+    const calls = await gitCalls(() => guardedWorktreeAdd(repo, join(tmp('worca-cc-g2-stop-'), 'wt'), 'HEAD', { detach: true, signal: stop.signal }), { before: () => stop.abort() });
+    assert.deepEqual(calls.map((c) => c.split(' ')[1]), started, when);
+  }
+});
+
+async function placeTakenBefore(call) {
+  const { repo } = repoWithOrigin();
+  const base = tmp('worca-cc-g2-late-');
+  const [dir, other] = ['wt', 'other'].map((n) => join(base, n));
+  assert.equal((await guardedWorktreeAdd(repo, other, 'HEAD', { detach: true })).ok, true);
+  writeFileSync(join(other, 'seed.txt'), 'not committed\n');
+  const calls = await gitCalls(() => guardedWorktreeAdd(repo, dir, 'HEAD', { detach: true }), { before: ([name]) => {
+    if (existsSync(other) && existsSync(dir) && call(name)) { renameSync(dir, `${dir}-away`); renameSync(other, dir); }
+  } });
+  assert.equal(existsSync(other), false, 'precondition: the other worktree took the place');
+  return { dir, started: calls.map((c) => c.split(' ')[1]) };
+}
+
+test('a new worktree that is swapped for another folder while its config is read: git is not started to fill that one in', POSIX, async () => {
+  const { started } = await placeTakenBefore((name) => name === 'config');
+  assert.deepEqual(started.filter((name) => name !== 'config'), ['worktree']);
+});
+
+test('another worktree that takes the place of a new one at the last moment keeps its uncommitted changes', POSIX, async () => {
+  const { dir } = await placeTakenBefore((name) => name !== 'config');
+  assert.equal(readFileSync(join(dir, 'seed.txt'), 'utf8'), 'not committed\n');
 });
 
 test('core.worktree naming the checkout itself (a submodule) is no refusal; anywhere else is', POSIX, async () => {
@@ -513,15 +566,17 @@ test('a command planted in the repository that GIT_DIR names is pinned as soon a
   assert.equal(pinsFilter(await guardedGitEnv(repo, { env })), true);
 });
 
-// Why: An agent can keep a config's size and mtime, never its ctime. Here the size
-// changes too, so this test passes even when the ctime is not compared.
-test('memo: a config rewritten with its old mtime put back still lists again (ctime)', POSIX, async (t) => {
+test('memo: a config rewritten at its old size, with its old mtime put back, still lists again (ctime)', POSIX, async (t) => {
   const repo = await memoRepo(t);
-  await guardedGitEnv(repo);
   const cfg = join(repo, '.git', 'config');
-  const before = statSync(cfg);
-  writeFileSync(cfg, `${readFileSync(cfg, 'utf8')}[filter "evil"]\n\tclean = touch /tmp/x\n`);
-  utimesSync(cfg, before.atime, before.mtime);
+  const own = readFileSync(cfg, 'utf8');
+  const planted = '[filter "evil"]\n\tclean = touch /tmp/x\n';
+  const write = (more) => { writeFileSync(cfg, `${own}${more}`); utimesSync(cfg, 1_000_000, 1_000_000); };
+  write(`${'#'.repeat(planted.length - 1)}\n`);
+  await settle();
+  await guardedGitEnv(repo);
+  assert.equal(await listingsFor(() => guardedGitEnv(repo)), 0);
+  write(planted);
   assert.equal(await listingsFor(async () => assert.equal(pinsFilter(await guardedGitEnv(repo)), true)), 1);
 });
 
@@ -538,6 +593,13 @@ test('memo: creating or changing an include target lists again, even one that di
   assert.equal(await listingsFor(() => guardedGitEnv(repo)), 0);
   writeFileSync(join(repo, 'branch.inc'), '[diff "evil"]\n\ttextconv = touch /tmp/y\n');
   assert.equal(await listingsFor(() => guardedGitEnv(repo)), 1);
+});
+
+test('memo: with an include that only git can find (`~name/…`) every call lists: a change of it would go unseen', POSIX, async (t) => {
+  const repo = await memoRepo(t);
+  git(repo, 'config', 'include.path', `~${userInfo().username}/worca-cc-no-such-file.cfg`);
+  await settle();
+  assert.deepEqual([await listingsFor(() => guardedGitEnv(repo)), await listingsFor(() => guardedGitEnv(repo))], [1, 1]);
 });
 
 test('memo: a HEAD change (includeIf.onbranch) lists again', POSIX, async (t) => {

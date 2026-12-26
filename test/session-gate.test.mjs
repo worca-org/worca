@@ -12,6 +12,7 @@ import { addGlobalModel } from '../src/core/settings.mjs';
 import { HOST_TOOLS_MODE, CHILD_INHERITS_PARENT } from '../src/core/engines/session-dispatch.mjs';
 import { HOST_MAIN_THREAD_GUARD, HOST_GUARD_CONTEXT_FIELD, SESSION_SHARED_RUNTIME } from '../src/core/session-host.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 useTempHome(after);
 const home = tmpDir('worca-sess-gate-home-');
@@ -70,6 +71,14 @@ test('M-11 — a real Claude Code CLI without --forward-subagent-text runs separ
   o._claudeCaps = async () => ({ version: '2.1.294', forwardSubagentText: false, mcpConfig: true, pluginDir: true });
   o._sessionVerifiedForTest = { ...SESSION_SUBAGENTS_VERIFIED, claude: true };
   assert.deepEqual(await o._sessionGate(), [`session ${SID}: separate sessions: Claude Code 2.1.294 cannot forward sub-agent text`]);
+});
+
+test('a run that only WORCA_MOCK makes a mock never starts the real Claude Code to probe it', async () => {
+  const o = gateFor({ mock: false });
+  let probes = 0;
+  o._claudeCaps = async () => { probes += 1; return null; };
+  await withEnv({ WORCA_MOCK: '1' }, () => o._sessionGate());
+  assert.deepEqual([probes, o._sessionDecisions.get(SID).mode], [0, 'subagents']);
 });
 
 test('shared opt-in', async () => {

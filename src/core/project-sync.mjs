@@ -43,7 +43,6 @@ export function effectiveSyncSettings(projectKey) {
   return normalizeSyncSettings(own || {}, syncDefaults());
 }
 
-// Why: The name goes into git's argv: one that starts with a dash would be read as an option.
 export function sourcePushRemote(br, projectKey) {
   return isSafeRemoteName(br?.sync?.remote) ? br.sync.remote : (effectiveSyncSettings(projectKey).remote || 'origin');
 }
@@ -55,7 +54,6 @@ export async function sourcePushStatus(repoDir, br, projectKey) {
   if (!tips?.local) return null;
   if (!tips.remote) return { remote, state: 'unpushed' };
   const rel = await tipsRelation(repoDir, tips.local, tips.remote);
-  // Why: null: git could not compare the tips. Shown as pushed, commits that are only here go unnoticed.
   const ahead = rel === 'ahead' || (rel === null && tips.local !== tips.remote);
   return { remote, state: ahead ? 'ahead' : rel === 'diverged' ? 'diverged' : 'pushed' };
 }
@@ -111,7 +109,6 @@ export async function workspaceSyncBlocks(workspaceId, { mode = 'status', bases 
   const act = mode === 'status' ? {} : { maxAgeMs: 0, timeoutMs: RUN_TIMEOUT_MS };
   const blocks = await mapWithCap(members, fanoutCap(), (m) => (ws.exists && ws.exists[m.i] === false
     ? { base: null, remote: null, state: 'unknown', missing: true }
-    // Why: A Folder member can lie inside a repository: a fetch or fast-forward there would move that repository.
     : Array.isArray(ws.vcs) && ws.vcs[m.i] === 'none' ? { base: null, remote: null, state: 'unknown', folder: true }
     : projectSyncBlock({ dir: m.dir, projectKey: m.projectKey, base: bases[m.projectKey] || null, mode, ...act })));
   return members.map((m, i) => ({ projectKey: m.projectKey, ...blocks[i] }));

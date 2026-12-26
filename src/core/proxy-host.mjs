@@ -27,7 +27,6 @@ export function createProxyHost({ egress, apply = () => null, io = {} } = {}) {
   const passed = new Map();
 
   const E = () => egress() || null;
-  // Why: The local proxy overwrites HTTPS_PROXY, so the settings must read it as it was before.
   const sourceEnv = () => upstreamEnv(E() && E().sourceEnv ? E().sourceEnv : envOf());
   const live = () => (E() && E().connector ? E().connector.status() : null);
 

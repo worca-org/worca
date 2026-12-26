@@ -163,7 +163,7 @@ test('a graph file that is a symlink is never followed', async (t) => {
   assert.equal(existsSync(join(workspaceStorePath(ws.id), WORKSPACE_GRAPH_FILE)), false);
 });
 
-test('the graph copy is written aside and renamed; a refused rename falls back to a direct copy; a failed copy leaves no graph', async () => {
+test('the graph copy is written aside and renamed; a refused rename falls back to a direct copy; a failed copy leaves no graph and never empties a folder at its place', async () => {
   const pipelineDir = tmpDir('worca-cc-wsmap-pl-');
   created.push(pipelineDir);
   const body = '{"nodes":[],"links":[]}';
@@ -199,9 +199,11 @@ test('the graph copy is written aside and renamed; a refused rename falls back t
 
   const blocked = await storeDir();
   await mkdir(join(blocked, WORKSPACE_GRAPH_FILE), { recursive: true });
+  await writeFile(join(blocked, WORKSPACE_GRAPH_FILE, 'mine.txt'), 'mine');
   const none = await adoptGraphFile(map, { pipelineDir, storeDir: blocked });
   assert.deepEqual(none.graph, { ...map.graph, file: null });
   assert.deepEqual(temps(blocked), []);
+  assert.equal(await readFile(join(blocked, WORKSPACE_GRAPH_FILE, 'mine.txt'), 'utf8'), 'mine');
 });
 
 test('a graph copy never goes through a link sitting at its temp name', { skip: process.platform === 'win32' ? 'symlinks need privileges on Windows' : false }, async () => {

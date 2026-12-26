@@ -338,6 +338,15 @@ test('sequence, one: each member records waiting; the ended event opens one PR f
   assert.ok(w.changed.includes('pipelines-changed'));
 });
 
+test('a look at the sequences that fails leaves a finished member waiting, not failed', async () => {
+  const w = seqWorld();
+  w.deps.noteSequenceStates = async () => { throw new Error('boom'); };
+  w.fin = createPrAutoFinisher(w.deps);
+  await w.fin.afterSettled(member(1));
+  assert.deepEqual(seqOutcomes(w)[0], ['waiting', false]);
+  assert.equal(w.runs.m1.pa.outcome.reason, PR_SEQUENCE_WAITING);
+});
+
 test('isOpeningSequence is true only while onSequenceEnded works', async () => {
   const w = seqWorld();
   let release;
@@ -590,6 +599,15 @@ test('a growing sequence: its planning run waits like a member; ended, the one P
   assert.deepEqual([c.runs.m1.pa.outcome.reason, c.runs.m2.pa.outcome.reason],
     ['the planning run of a run sequence opens no pull request', 'the run sequence was canceled']);
   assert.equal(c.seqOpened.length, 0);
+});
+
+test('a growing sequence: a planning run whose outcome cannot be saved does not keep the sequence busy', async () => {
+  const w = growWorld();
+  const { setRunPrOutcome } = w.deps;
+  w.deps.setRunPrOutcome = (id, o) => { if (id === 'm1') throw new Error('disk full'); return setRunPrOutcome(id, o); };
+  w.fin = createPrAutoFinisher(w.deps);
+  assert.equal((await w.fin.onSequenceEnded(SEQ)).status, 'opened');
+  assert.equal(w.fin.isOpeningSequence(SEQ), false);
 });
 
 test('a growing sequence: a build run that kept uncommitted work is named by its build number', async () => {

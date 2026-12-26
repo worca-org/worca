@@ -6,7 +6,7 @@ import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
-import { callSidecar, sealEgressSecret, egressSecretChildEnv, _resetSealedEgressSecret } from '../src/core/egress-sidecar-client.mjs';
+import { callSidecar, sealEgressSecret, egressSecretEnvForUiServerOnly, _resetSealedEgressSecret } from '../src/core/egress-sidecar-client.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 import { waitFor } from './helpers/wait.mjs';
 
@@ -21,17 +21,17 @@ function freePort() {
   });
 }
 
-test('egressSecretChildEnv hands back the sealed value, or the file it came from, and nothing when none was sealed', () => {
+test('egressSecretEnvForUiServerOnly hands back the sealed value, or the file it came from, and nothing when none was sealed', () => {
   try {
     _resetSealedEgressSecret();
-    assert.deepEqual(egressSecretChildEnv(), {});
+    assert.deepEqual(egressSecretEnvForUiServerOnly(), {});
     const env = { WORCA_EGRESS_SECRET: SECRET };
     sealEgressSecret({ env });
     assert.deepEqual(env, {}, 'sealed out of the environment');
-    assert.deepEqual(egressSecretChildEnv(), { WORCA_EGRESS_SECRET: SECRET });
+    assert.deepEqual(egressSecretEnvForUiServerOnly(), { WORCA_EGRESS_SECRET: SECRET });
     const fileEnv = { WORCA_EGRESS_SECRET_FILE: '/run/secrets/worca_egress_secret' };
     sealEgressSecret({ env: fileEnv, readFile: () => `${SECRET}\n` });
-    assert.deepEqual(egressSecretChildEnv(), { WORCA_EGRESS_SECRET_FILE: '/run/secrets/worca_egress_secret' }, 'the file, which the server reads and checks');
+    assert.deepEqual(egressSecretEnvForUiServerOnly(), { WORCA_EGRESS_SECRET_FILE: '/run/secrets/worca_egress_secret' }, 'the file, which the server reads and checks');
   } finally { _resetSealedEgressSecret(); }
 });
 

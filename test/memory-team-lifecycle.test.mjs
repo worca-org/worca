@@ -1,12 +1,12 @@
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, chmodSync, unlinkSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, readdirSync, chmodSync, renameSync, unlinkSync, symlinkSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { useGitSandbox, makeOrigin, cloneAs, git, branchFiles, rejectAllPushes } from './helpers/metrics-git.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { gateRead, gateRename, patchFs, afterRenameSyncOnce } from './helpers/fs-gate.mjs';
+import { gateRead, gateRename, patchFs } from './helpers/fs-gate.mjs';
 import { addProject } from '../src/core/projects.mjs';
 import { writeProjectSettings } from '../src/core/settings-cascade.mjs';
 import { memoryRoot, projectScope, writeMemory, readMemory, removeMemory, listMemory, listSnapshots, restoreSnapshot } from '../src/core/memory-store.mjs';
@@ -106,7 +106,7 @@ test('a copy untracked because the team version is over this machine\'s cap: an 
   assert.match(showOnBranch('big-note'), /B's long version/, 'the teammate\'s newer version stays on the team');
 });
 
-test('switched off while a push is under way: the push lands, but its follow does not delete local notes afterwards (D1)', { skip }, async () => {
+test('switched off while a push or a fetch is under way: the push lands, but a teammate\'s deletion it brings does not delete local notes afterwards (D1)', { skip }, async () => {
   await writeA('kept-off', note('Read first', 'Tracked here, removed by B.'));
   assert.equal((await flushTeamMemory(keyA, noSleep)).ok, true);
   assert.equal((await child({ op: 'teamdelete', dir: dirB, note: 'kept-off' })).ok, true);
@@ -123,6 +123,13 @@ test('switched off while a push is under way: the push lands, but its follow doe
   assert.equal(r.ok, true);
   assert.ok(onBranch().includes('during-off'), 'the push under way landed');
   assert.ok(await localA('kept-off'), 'switched off: nothing is followed any more — the local note stays');
+  teamGit.setGit(async (cwd, args, opts) => {
+    const done = await teamGit.defaultGit(cwd, args, opts);
+    if (args[0] === 'fetch') writeProjectSettings({ projectDir: dirA }, { 'memory.team': null });
+    return done;
+  });
+  try { await refreshTeamLayer(keyA, { maxAgeMs: 0 }); } finally { writeProjectSettings({ projectDir: dirA }, { 'memory.team': true }); }
+  assert.ok(await localA('kept-off'), 'switched off during a fetch: the same');
 });
 
 test('the branch rewritten (force-pushed back to an older commit): a tracked copy absent from it is untracked and kept, even when an OLD commit once deleted that name (D3)', { skip }, async () => {
@@ -213,11 +220,81 @@ test('switched off while the host refuses a push: the retry with the other notes
     const r = await flushTeamMemory(keyA, { ...noSleep, hooks: { beforePush: async () => { writeProjectSettings({ projectDir: dirA }, { 'memory.team': null }); } } });
     assert.equal(r.ok, false, JSON.stringify(r));
     assert.ok(!onBranch().includes('clean-off'), 'nothing queued earlier is pushed after the switch-off');
+    assert.deepEqual([...(await _testing.queuedNames(keyA))], [], 'and nothing waits for the next switch-on');
     await teamMemorySettingChanged(keyA, dirA);
   } finally {
     rmSync(hook, { force: true });
     writeProjectSettings({ projectDir: dirA }, { 'memory.team': true });
   }
+});
+
+test('switched off while a refused batch is pushed by halves: the other half never goes out', { skip }, async () => {
+  for (const n of ['half-a', 'half-b']) await writeA(n, note('Read first', `${n} is fine.`));
+  let pushes = 0;
+  teamGit.setGit(async (cwd, args, opts) => (args[0] === 'push' && ++pushes === 1
+    ? { ok: false, code: 1, stdout: '', stderr: 'policy: this push is refused' } : teamGit.defaultGit(cwd, args, opts)));
+  const beforePush = async () => { if (pushes === 1) writeProjectSettings({ projectDir: dirA }, { 'memory.team': null }); };
+  try { await flushTeamMemory(keyA, { ...noSleep, hooks: { beforePush } }); } finally { writeProjectSettings({ projectDir: dirA }, { 'memory.team': true }); }
+  assert.equal(onBranch().filter((n) => n.startsWith('half-')).length, 1, 'only the half that was already on its way');
+});
+
+test('a claim left by a flush that died is pushed by the next flush', { skip }, async () => {
+  await writeA('left-over', note('Read first', 'Claimed, then the process ended.'));
+  const { outbox, inflight } = _testing.paths(keyA);
+  mkdirSync(inflight, { recursive: true });
+  renameSync(join(outbox, 'left-over.json'), join(inflight, 'left-over.json'));
+  assert.equal((await flushTeamMemory(keyA, noSleep)).ok, true);
+  assert.ok(onBranch().includes('left-over'));
+});
+
+test('a note is shared even when an ignore rule on this machine covers it', { skip }, async () => {
+  const exclude = join(dirA, '.git', 'info', 'exclude');
+  mkdirSync(dirname(exclude), { recursive: true });
+  writeFileSync(exclude, '*.md\n');
+  try {
+    await writeA('ignored-here', note('Read first', 'Shared all the same.'));
+    assert.equal((await flushTeamMemory(keyA, noSleep)).ok, true);
+  } finally { rmSync(exclude); }
+  assert.ok(onBranch().includes('ignored-here'));
+});
+
+function pushByHand(change) {
+  const hand = cloneAs(mkdtempSync(join(root, 'hand-')), 'm', bare, 'shop');
+  git(hand, 'checkout', '-q', TEAM_MEMORY_BRANCH);
+  change(join(hand, ...TEAM_NOTES_REL.split('/')));
+  git(hand, 'add', '-A');
+  git(hand, 'commit', '-qm', 'by hand');
+  git(hand, 'push', '-q', 'origin', TEAM_MEMORY_BRANCH);
+}
+
+test('a note committed as a link is replaced by the note shared here: the file it leads to stays as it was', { skip }, async () => {
+  const outside = join(mkdtempSync(join(root, 'outside-')), 'private.txt');
+  writeFileSync(outside, 'mine');
+  pushByHand((notes) => symlinkSync(outside, join(notes, 'linked.md')));
+  await writeA('linked', note('Read first', 'Shared over a link.'));
+  assert.equal((await flushTeamMemory(keyA, noSleep)).ok, true);
+  assert.equal(readFileSync(outside, 'utf8'), 'mine');
+  assert.match(showOnBranch('linked'), /Shared over a link\./);
+});
+
+test('a notes folder committed as a link: the push is refused and nothing is written where the link leads', { skip }, async () => {
+  const head = git(bare, 'rev-parse', TEAM_MEMORY_BRANCH);
+  const outside = mkdtempSync(join(root, 'outside-'));
+  pushByHand((notes) => { rmSync(notes, { recursive: true }); symlinkSync(outside, notes); });
+  await writeA('behind-link', note('Read first', 'Never written outside.'));
+  try {
+    assert.equal((await flushTeamMemory(keyA, noSleep)).code, 'BRANCH_UNSAFE');
+    assert.deepEqual(readdirSync(outside), []);
+  } finally { git(bare, 'update-ref', `refs/heads/${TEAM_MEMORY_BRANCH}`, head); }
+  assert.equal((await flushTeamMemory(keyA, noSleep)).ok, true, 'it waits, and goes once the branch is right again');
+});
+
+test('a note a teammate removes in the commit that adds a similar one is removed here too', { skip }, async () => {
+  await writeA('old-name', note('Read first', 'The same text under two names.'));
+  assert.equal((await flushTeamMemory(keyA, noSleep)).ok, true);
+  pushByHand((notes) => renameSync(join(notes, 'old-name.md'), join(notes, 'new-name.md')));
+  assert.deepEqual((await refreshTeamLayer(keyA, { maxAgeMs: 0 })).removed, ['old-name']);
+  assert.equal(await localA('old-name'), null);
 });
 
 test('an edit undone while it is being pushed: once that push lands the undo is shared after it, never followed back (last write wins)', { skip }, async () => {
@@ -386,6 +463,10 @@ test('a note the host refused is never pushed again as it is: a Save without an 
   try {
     const key = `hvk_${'0123456789abcdef'.repeat(2)}`;
     const text = note('Read before touching the IVR', `The IVR calls the voice provider with ${key}.`);
+    const old = note('Read before touching the IVR', 'Written before the switch.');
+    writeProjectSettings({ projectDir: dirA }, { 'memory.team': null });
+    await writeA('ivr', old);
+    await switchTeamMemoryOn(keyA, dirA, () => writeProjectSettings({ projectDir: dirA }, { 'memory.team': true }));
     await writeA('ivr', text);
     await flushTeamMemory(keyA, noSleep);
     assert.equal((await rowA('ivr')).state, 'blocked');
@@ -394,6 +475,7 @@ test('a note the host refused is never pushed again as it is: a Save without an 
     const q = await writeA('ivr', text);
     const r = await flushTeamMemory(keyA, noSleep);
     assert.deepEqual([q.queued, pushes, r.ok], [[], 0, true]);
+    assert.deepEqual((await writeA('ivr', old)).queued, [], 'its text from before the switch is not uploaded either');
   } finally { rmSync(hook, { force: true }); teamGit.reset(); }
 });
 
@@ -411,7 +493,11 @@ test('a defragment run\'s rewrite that lands while the note is pushed is never s
   assert.match((await localA('merged')).body, /Defragmented merge/, 'local wins');
 });
 
-test('an undo whose queue call is still running when the push lands is shared after it, never followed back', { skip }, async () => {
+async function letAFlushThatDoesNotWaitLookFirst() {
+  for (let i = 0; i < 3; i++) await localA('rev3');
+}
+
+test('an undo whose queue call is still running after the push has landed is shared after it, never followed back', { skip }, async () => {
   const scope = projectScope(keyA);
   await writeA('rev3', note('Read first', 'Version one.'));
   assert.equal((await flushTeamMemory(keyA, noSleep)).ok, true);
@@ -425,7 +511,10 @@ test('an undo whose queue call is still running when the push lands is shared af
     g = gateRead((p) => p.includes(keyA) && p.endsWith(join('inflight', 'rev3.json')));
     q = queueTeamChanges(keyA, ['rev3'], { flush: false });
     await g.atGate;
-    unhook = afterRenameSyncOnce((dst) => dst.endsWith(join(keyA, 'status', 'rev3.json')), () => g.release());
+    unhook = patchFs('rename', (orig) => async (src, dst) => {
+      await orig(src, dst);
+      if (dst.endsWith(join('projects', keyA, 'rev3.md'))) void letAFlushThatDoesNotWaitLookFirst().then(() => g.release());
+    });
   } } });
   await q; g.restore(); unhook();
   assert.equal(r.ok, true, JSON.stringify(r));
@@ -539,6 +628,17 @@ for (const [name, landed] of [['blk-then-del', true], ['blk-then-del-2', false]]
     assert.deepEqual(q.queued, [], 'the content the team had, which the user removed from it: no change');
   });
 }
+
+test('an edit queued while the team delete of its note is pushed, then deleted here: once that delete has landed nothing more is removed from the team', { skip }, async () => {
+  await writeA('new-life', note('Read first', 'Shared once.'));
+  assert.equal((await flushTeamMemory(keyA, noSleep)).ok, true);
+  await deleteTeamNote(keyA, 'new-life', { flush: false });
+  const r = await flushTeamMemory(keyA, { ...noSleep, hooks: { beforePush: async () => { await writeA('new-life', note('Read first', 'An edit, never shared.')); } } });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  await removeMemory(memoryRoot(), projectScope(keyA), 'new-life', { source: 'user' });
+  assert.deepEqual((await queueTeamChanges(keyA, ['new-life'], { flush: false })).queued, []);
+  assert.deepEqual([...(await _testing.queuedNames(keyA))], [], 'a teammate\'s new note of that name stays');
+});
 
 test('a team delete issued while the note\'s edit is pushed survives an edit on top that is undone before the delete lands (D12)', { skip }, async () => {
   const scope = projectScope(keyA);

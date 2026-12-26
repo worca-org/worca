@@ -74,6 +74,16 @@ test('archiving hides a row from readWorkflow and listWorkflows', async () => {
   assert.equal((await readWorkflow('wf_arch')).id, 'wf_arch', 'saving over an archived id un-archives it');
 });
 
+test('one row with broken JSON does not take the other workflows out of the list', async (t) => {
+  const good = await writeGraphWorkflow({ ...GRAPH, id: 'wf_good' });
+  const bad = await writeGraphWorkflow({ ...GRAPH, id: 'wf_bad' });
+  const old = await writeWorkflow({ name: 'Old Broken', steps: [], feedbacks: [] });
+  prepare('UPDATE workflows SET graph = ? WHERE id = ?').run('{"nodes": [', bad.id);
+  prepare('UPDATE workflows SET steps = ? WHERE id = ?').run('[[', old.id);
+  t.after(() => prepare('DELETE FROM workflows WHERE id IN (?, ?)').run(bad.id, old.id));
+  assert.ok((await listWorkflows()).some((w) => w.id === good.id));
+});
+
 test('assertRunnableWorkflow: NOT_FOUND, ARCHIVED (verbatim), and the happy path', async () => {
   const saved = await writeGraphWorkflow({ ...GRAPH, id: 'wf_run' });
   assert.equal((await assertRunnableWorkflow(saved.id)).id, 'wf_run');
@@ -134,6 +144,13 @@ test('rejectCollision refuses a MINTED id that already exists; an in-place save 
   assert.equal(inPlace.nodes.length, 3);
   assert.equal((await writeGraphWorkflow({ ...GRAPH, name: 'Full copy' })).id, 'wf_full-copy');
   assert.equal((await readWorkflow('wf_full-copy')).nodes.length, 2);
+});
+
+test('the name of an archived workflow is free: a new one saved under it is listed', async () => {
+  const { id } = await writeGraphWorkflow({ ...GRAPH, name: 'Used Before' }, { rejectCollision: true });
+  archive(id);
+  assert.equal((await writeGraphWorkflow({ ...GRAPH, name: 'Used Before' }, { rejectCollision: true })).id, id);
+  assert.ok((await listWorkflows()).some((w) => w.id === id));
 });
 
 const PORTED_META = {

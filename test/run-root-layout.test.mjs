@@ -1,7 +1,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile, mkdir, readFile, readdir, realpath } from 'node:fs/promises';
-import { existsSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { execSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -401,6 +401,15 @@ test('sweep: a run.json that names another run\'s checkout, or another run, neve
   assert.deepEqual(asked, ['forge001', 'other001'], 'a run root is its folder\'s run, not the one run.json names');
   assert.deepEqual([res.removed, res.keep], [[mine.runRoot], [other.runRoot]]);
   assert.ok(existsSync(join(other.worktreeDir, '.git')), 'the other run\'s checkout stays');
+});
+
+test('sweep: in a copy of a Worca home it leaves the checkouts of the first home alone', async () => {
+  const [home, copy] = [await tmp('worca-cc-rr-first-'), await tmp('worca-cc-rr-copy-')];
+  const e = await seedRunRoot(home, 'copied01', await freshRepo());
+  cpSync(join(home, 'runs'), join(copy, 'runs'), { recursive: true });
+  const res = await sweepRunRoots({ worcaHome: copy, statusOf: () => 'done', log: () => {} });
+  assert.deepEqual(res.removed, [join(copy, 'runs', 'copied01')]);
+  assert.ok(existsSync(join(e.worktreeDir, 'seed.txt')));
 });
 
 test('sweep: retention — a live manifest retain record or a retainOf answer keeps a terminal root; a stale retain record self-clears', async () => {

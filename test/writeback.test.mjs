@@ -627,9 +627,11 @@ test('e2e run events: a run posts started then completed, once each; the termina
 
 test('e2e run events: a manual pause still settles run() only after a slow started report', async () => {
   const calls = [];
+  let send;
+  const sent = new Promise((r) => { send = r; });
   setMockSourceResponses({
     getTask: GET_TASK('T-21'),
-    reportResult: async (args) => { if (args.status === 'started') await delay(80); calls.push(args); return { ok: true }; },
+    reportResult: async (args) => { if (args.status === 'started') await sent; calls.push(args); return { ok: true }; },
   });
   let orch;
   orch = createOrchestrator({ projectDir: tmpDir('worca-cc-wb-ev-'), auto: true, claude: { mock: true },
@@ -638,8 +640,15 @@ test('e2e run events: a manual pause still settles run() only after a slow start
       producer: async () => { orch.pause(); return { status: 'ok', summary: 'done' }; },
       verifier: async () => ({ status: 'ok', issues: [], review: { issues: [] }, summary: '' }),
     } });
-  const res = await orch.run();
-  assert.equal(res.status, 'paused');
+  let settled = false;
+  const closeLog = orch.logWriter.close.bind(orch.logWriter);
+  const closed = new Promise((r) => { orch.logWriter.close = () => closeLog().finally(r); });
+  const running = orch.run().finally(() => { settled = true; });
+  await closed;
+  await new Promise((r) => setImmediate(r));
+  assert.equal(settled, false, 'the pause is through and run() still waits for the report');
+  send();
+  assert.equal((await running).status, 'paused');
   assert.deepEqual(calls.map((c) => c.status), ['started'], 'run() drained the in-flight started report');
 });
 

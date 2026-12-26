@@ -289,13 +289,16 @@ test('a projects.json that is a link is imported like the file it leads to', { s
   assert.deepEqual(db.prepare('SELECT name FROM projects').all().map((r) => r.name), ['Linked']);
 });
 
-test('no-op when legacy JSON is present but only corrupt (no importable rows)', () => {
+test('a corrupt projects.json imports nothing, and once it is repaired the next open imports it', () => {
   const home = worcaHome();
   mkdirSync(home, { recursive: true });
   writeText(join(home, 'projects.json'), '{ this is not valid json');
   const db = getDb();
   assert.doesNotThrow(() => maybeMigrateFromFs(db));
   assert.equal(tableCounts(db).projects, 0, 'corrupt registry imported nothing');
+  writeJson(join(home, 'projects.json'), [{ name: 'Repaired', path: join(home, 'a-project') }]);
+  maybeMigrateFromFs(db);
+  assert.deepEqual(db.prepare('SELECT name FROM projects').all().map((r) => r.name), ['Repaired']);
 });
 
 function tableCounts(db) {
@@ -506,7 +509,21 @@ test('a DB error mid-import rolls back ALL rows and leaves the legacy JSON untou
   db.close();
 });
 
-test('a failure in the post-import archive pass propagates out of getDb()', () => {
+test('an import whose commit fails leaves the legacy files where they are', () => {
+  const home = worcaHome();
+  mkdirSync(home, { recursive: true });
+  const db = getDb();
+  writeJson(join(home, 'projects.json'), [{ name: 'Kept', path: join(home, 'a-project') }]);
+  const noCommit = {
+    prepare: (sql) => db.prepare(sql),
+    exec: (sql) => { if (sql === 'COMMIT') throw new Error('disk full'); return db.exec(sql); },
+  };
+  assert.throws(() => maybeMigrateFromFs(noCommit), /disk full/);
+  assert.ok(existsSync(join(home, 'projects.json')));
+  assert.deepEqual(readdirSync(home).filter((n) => n.startsWith('backup-')), []);
+});
+
+test('a failure in the post-import archive pass propagates out of getDb(), and the next call does not hand out that database', () => {
   const home = worcaHome();
   mkdirSync(home, { recursive: true });
   buildFixture(home);
@@ -520,6 +537,7 @@ test('a failure in the post-import archive pass propagates out of getDb()', () =
   _resetForTests();
   try {
     assert.throws(() => getDb(), /forced/, 'the archive failure is not swallowed');
+    assert.throws(() => getDb(), /forced/, 'the next call');
   } finally {
     _resetForTests();
     const cleanup = new DatabaseSync(dbPath());
@@ -593,6 +611,19 @@ test('M3: a successful import stamps the _meta completion marker, and re-runs ar
         're-import suppressed by the marker even with zero project rows');
     } },
   ]);
+});
+
+test('a legacy file that comes back after the import brings no deleted project back', () => {
+  const home = worcaHome();
+  mkdirSync(home, { recursive: true });
+  const legacy = () => writeJson(join(home, 'projects.json'), [{ name: 'Deleted', path: join(home, 'a-project') }]);
+  const names = () => getDb().prepare('SELECT name FROM projects').all().map((r) => r.name);
+  legacy();
+  assert.deepEqual(names(), ['Deleted']);
+  getDb().exec('DELETE FROM projects');
+  _resetForTests();
+  legacy();
+  assert.deepEqual(names(), []);
 });
 
 test('M3: a DB with rows but NO marker still imports (handles a pre-marker DB)', () => {

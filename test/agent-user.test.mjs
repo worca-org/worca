@@ -1,13 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { writeFile, chmod, readFile, mkdir, stat } from 'node:fs/promises';
-import { chmodSync, statSync, readdirSync, symlinkSync } from 'node:fs';
+import { chmodSync, mkdirSync, statSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, delimiter } from 'node:path';
 import {
-  agentIdentity, resolveOnPath, agentSpawn, killAgentGroup, killAgentGroupSync, shareWithAgent, assertOwnFolders,
+  agentIdentity, resolveOnPath, agentSpawn, killAgentGroup, killAgentGroupSync, shareWithAgent, assertOwnFolders, readOnlyForAgents,
 } from '../src/core/agent-user.mjs';
 import { runClaude } from '../src/core/claude-runner.mjs';
 import { runOpts } from '../src/core/phases.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const POSIX = { skip: process.platform === 'win32' ? 'sudo and the fake bins are POSIX' : false };
@@ -184,4 +186,30 @@ test('runClaude without asAgent, or with no agent user configured, never calls s
   process.env.PATH = `${dir}${delimiter}${prev}`;
   try { await runClaude({ cwd: dir, bin, prompt: 'p', asAgent: true }); } finally { process.env.PATH = prev; }
   await assert.rejects(readFile(log, 'utf8'), { code: 'ENOENT' });
+});
+
+const modeNow = (p) => statSync(p).mode & 0o7777;
+
+test('readOnlyForAgents: group and others lose write, each folder before its list is read; what a link points at keeps its mode', POSIX, () => {
+  const root = tmpDir('read-only-');
+  const outside = join(tmpDir('read-only-aim-'), 'aimed');
+  mkdirSync(join(root, 'sub'));
+  writeFileSync(join(root, 'sub', 'note.md'), 'x');
+  writeFileSync(outside, 'x');
+  for (const p of [root, join(root, 'sub'), join(root, 'sub', 'note.md'), outside]) chmodSync(p, 0o777);
+  symlinkSync(outside, join(root, 'planted.md'));
+  const listed = [];
+  const restore = patchFs('readdirSync', (orig) => (p, ...rest) => { listed.push(modeNow(p)); return orig(p, ...rest); });
+  try { readOnlyForAgents(root); } finally { restore(); }
+  assert.deepEqual(listed, [0o755, 0o755]);
+  assert.equal(modeNow(join(root, 'sub', 'note.md')), 0o755);
+  assert.equal(modeNow(outside), 0o777);
+});
+
+test('readOnlyForAgents never waits on a pipe an agent left in the folder', POSIX, () => {
+  const root = tmpDir('read-only-pipe-');
+  assert.equal(spawnSync('mkfifo', [join(root, 'pipe.md')]).status, 0);
+  const url = new URL('../src/core/agent-user.mjs', import.meta.url).href;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', `import { readOnlyForAgents } from ${JSON.stringify(url)}; readOnlyForAgents(${JSON.stringify(root)});`], { timeout: 5000 });
+  assert.deepEqual([r.status, r.signal], [0, null]);
 });

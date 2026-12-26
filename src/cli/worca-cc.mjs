@@ -22,7 +22,7 @@ import { effectiveDebugSpawn, migrateCorporateProxyFlag, migrateSecretVaultFlag,
 import { flagArgs } from './args.mjs';
 import { COMMANDS } from './commands.mjs';
 import { argsWith, attachAndDrive, budgetRefusalDetail, drainTeamPushes, flushed } from './shared.mjs';
-import { sealEgressSecret, egressSecretChildEnv } from '../core/egress-sidecar-client.mjs';
+import { sealEgressSecret, egressSecretEnvForUiServerOnly } from '../core/egress-sidecar-client.mjs';
 import {
   DEFAULT_UI_HOST, DEFAULT_UI_PORT, probeUi, stopUi, readUiInstance, uiUrl, waitForUiState,
 } from '../core/ui-instance.mjs';
@@ -154,7 +154,7 @@ async function uiStart(a) {
   out(c('cyan', `Starting Worca UI on ${url}`));
   if (effectiveDebugSpawn().enabled) out(c('gray', `  node ${server}`));
   const env = { ...process.env, PORT: String(port), [SUPERVISOR_ENV]: String(process.pid) };
-  Object.assign(env, egressSecretChildEnv());
+  Object.assign(env, egressSecretEnvForUiServerOnly());
   if (a.mock) env.WORCA_MOCK = '1';
   let child = null;
   const ac = new AbortController();

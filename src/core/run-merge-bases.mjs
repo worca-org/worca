@@ -90,7 +90,6 @@ export async function refreshMergeBases(host) {
     todo.push([key, dir]);
   }
   if (!todo.length) return new Set();
-  // Why: Live-diff polls run beside a step's end: two at once could put an older base back.
   if (!host._mergeBaseQueue) host._mergeBaseQueue = serialQueue();
   return host._mergeBaseQueue(() => host._refreshMergeBasesNow(todo)).catch(() => new Set());
 }

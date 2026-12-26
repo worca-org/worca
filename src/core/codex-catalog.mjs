@@ -82,7 +82,6 @@ export function parseCodexModelsCache(raw) {
 function resolveCodexHome({ codexHome, env = process.env } = {}) {
   if (typeof codexHome === 'string' && codexHome.trim()) return codexHome.trim();
   if (typeof env?.CODEX_HOME === 'string' && env.CODEX_HOME.trim()) return env.CODEX_HOME.trim();
-  // Why: Plain `node --test` keeps the real HOME: no test may read the Codex files of this computer.
   if (env?.NODE_TEST_CONTEXT) return null;
   const home = (typeof env?.HOME === 'string' && env.HOME.trim()) || homedir();
   return home ? join(home, '.codex') : null;

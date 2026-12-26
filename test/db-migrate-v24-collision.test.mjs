@@ -6,7 +6,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { buildCollisionDb } from './helpers/db-collision.mjs';
 import { buildResidueDb } from './helpers/db-residue-v22.mjs';
-import { getDb } from '../src/core/db.mjs';
+import { getDb, migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
+import { usableBackup } from '../src/core/sqlite.mjs';
 import { SEED_TEMPLATES } from '../src/core/graph/seed-templates.mjs';
 
 useTempHome(after);
@@ -38,6 +39,20 @@ test('a truncated .pre-v24.bak is re-taken, not trusted', () => {
     assert.equal(bak.prepare('PRAGMA user_version').get().user_version, 23, 'a real pre-break snapshot');
     assert.ok(bak.prepare("SELECT 1 AS n FROM workflows WHERE id = 'wf_simple-plan'").get(), 'with the v1 rows in it');
   } finally { bak.close(); }
+});
+
+test('two starts at once: the upgrade goes on with the backup the other start has just written', () => {
+  const fx = buildResidueDb();
+  const bak = `${fx.dbFile}.pre-v24.bak`;
+  rmSync(bak, { recursive: true, force: true });
+  const db = new DatabaseSync(fx.dbFile);
+  const exec = db.exec.bind(db);
+  db.exec = (sql) => { if (sql.startsWith('VACUUM INTO')) exec(sql); exec(sql); };
+  try {
+    migrate(db);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
+    assert.ok(usableBackup(bak));
+  } finally { db.close(); }
 });
 
 test('no usable backup, no break: V24 refuses to run and leaves the v23 DB untouched', () => {

@@ -110,6 +110,11 @@ test('gitOutput: stdout on success, null on failure', async () => {
   assert.equal(await gitOutput(plain.members[0].dir, ['rev-parse', 'HEAD']), null);
 });
 
+test('gitOutput: a listing cut at the size limit is null, never a list that ends early', async () => {
+  assert.equal(await gitOutput(web, ['ls-files'], { maxBuffer: 20 }), null);
+  assert.match(await gitOutput(web, ['ls-files'], { maxBuffer: 100_000 }), /src\/api\.ts/);
+});
+
 test('gitOutput / listMemberFiles: a bad dir is null / empty (never the process cwd); GIT_DIR never redirects git', async () => {
   assert.equal(await gitOutput(undefined, ['rev-parse', 'HEAD']), null);
   assert.equal(await gitOutput('', ['rev-parse', 'HEAD']), null);

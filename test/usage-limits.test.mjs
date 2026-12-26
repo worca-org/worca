@@ -10,6 +10,7 @@ import {
 } from '../src/core/usage-limits.mjs';
 import { createClaudeNormalizer } from '../src/core/engines/claude-events.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
+import { afterRenameSyncOnce, failRenameSyncOnce } from './helpers/fs-gate.mjs';
 
 useTempHome(after, 'worca-usage-limits-');
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -184,6 +185,15 @@ test('a held store lock skips the file write but keeps the reading in memory', (
   } finally { fs.rmSync(lock, { force: true }); }
 });
 
+test('a reading still counts, and does not throw, when the disk is full', () => {
+  const restore = failRenameSyncOnce((to) => to === storeFile());
+  try {
+    assert.equal(recordUsageReading('codex', { observedAt: T0, windows: [{ kind: 'session', pct: 41, resetsAt: T0 + H }] }, { now: T0 }), true);
+  } finally { restore(); }
+  assert.equal(fs.existsSync(storeFile()), false);
+  assert.equal(usageLimits({ now: T0 }).harnesses[0].windows[0].pct, 41);
+});
+
 test('a stale store lock is broken, the write lands and the lock is gone', () => {
   const lock = `${storeFile()}.lock`;
   fs.mkdirSync(path.dirname(lock), { recursive: true });
@@ -211,6 +221,17 @@ test('two breakers of one stale lock: only the first wins, the second leaves the
     assert.equal(fs.statSync(lock).ino, fresh.ino);
     assert.deepEqual(fs.readdirSync(path.dirname(lock)).filter((n) => n.startsWith('usage-limits.json.lock')), ['usage-limits.json.lock']);
   } finally { fs.rmSync(lock, { force: true }); }
+});
+
+test('a lock that is put back never replaces one that another process took meanwhile', () => {
+  const lock = `${storeFile()}.lock`;
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  fs.writeFileSync(lock, 'moved aside');
+  const restore = afterRenameSyncOnce((to) => to.startsWith(`${lock}.`), () => fs.writeFileSync(lock, 'taken meanwhile'));
+  try {
+    assert.equal(breakStaleLock(lock, { ino: 0, dev: 0, mtimeMs: 0 }), false);
+    assert.equal(fs.readFileSync(lock, 'utf8'), 'taken meanwhile');
+  } finally { restore(); fs.rmSync(lock, { force: true }); }
 });
 
 test('a holder whose lock was replaced does not unlink the new holder\'s lock', () => {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import {
-  mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, symlinkSync, lstatSync, readFileSync,
+  mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, symlinkSync, lstatSync, readFileSync, readdirSync,
 } from 'node:fs';
 import { delimiter, join, dirname } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -16,6 +16,7 @@ import { ADO_GIT_CREDENTIAL_HELPER } from '../src/core/azure-credentials.mjs';
 import { BB_GIT_CREDENTIAL_HELPER } from '../src/core/bitbucket-credentials.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 import { writePluginsLock, pluginsRoot } from '../src/core/plugins-lock.mjs';
+import { loadBudget } from './helpers/load-budget.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const WIN_SYMLINK = { skip: process.platform === 'win32' ? 'creating symlinks needs a privilege (Developer Mode / admin) on Windows' : false };
@@ -164,6 +165,20 @@ test('fetchCandidate: commit list + diffstat between pinned and new HEAD', async
   assert.match(full.diffFull, /apiKey/);
 });
 
+test('an update preview answers and leaves no folder behind, also when the update holds a path longer than the system allows', { skip: process.platform === 'win32' && 'no such path can be unpacked there' }, async () => {
+  const { root, sha } = await makeRepo('long-path', { 'worca-cc-plugin.json': MANIFEST('long-path-plugin'), 'index.mjs': 'export default () => ({});\n' });
+  writePluginsLock({ 'long-path-plugin': { repo: root, subdir: '', pinnedSha: sha, version: '0.1.0', enabled: true } });
+  const longest = process.platform === 'linux' ? 4096 : 1024;
+  const long = `skills${`/${'d'.repeat(100)}`.repeat(50)}`.slice(0, longest - 30);
+  await git(root, 'update-index', '--add', '--cacheinfo', `100644,${await git(root, 'rev-parse', 'HEAD:index.mjs')},${long}`);
+  await git(root, 'commit', '-qm', 'long');
+  const temp = join(scratch, 'long-path-tmp');
+  mkdirSync(temp);
+  const preview = await withEnv({ TMPDIR: temp }, () => fetchCandidate('long-path-plugin'));
+  assert.deepEqual(preview.commits.map((c) => c.subject), ['long']);
+  assert.deepEqual(readdirSync(temp), []);
+});
+
 test('exportVersion: depth-1 and depth-2 subdirs extract at the version root (strip-components regression lock)', async () => {
   const { root, sha } = await makeRepo('exp-sub', {
     'alpha/worca-cc-plugin.json': MANIFEST('exp-sub-plugin'),
@@ -186,6 +201,18 @@ test('exportVersion: depth-1 and depth-2 subdirs extract at the version root (st
       assert.ok(existsSync(join(versionDir, 'index.mjs')));
     } },
   ]);
+});
+
+test('a plugin folder named like a git option is exported like any other, and git writes no other file', async () => {
+  const { root, sha } = await makeRepo('option-folder', { '--output=x/worca-cc-plugin.json': MANIFEST('option-plugin'), '--output=x/index.mjs': 'export default () => ({});\n' });
+  const ran = join(scratch, 'option-ran');
+  mkdirSync(ran);
+  const exec = (cmd, args, opts) => execFileP(cmd, args, { cwd: ran, ...opts });
+  const [{ subdir }] = (await addPluginRepo(root, { exec })).discovered;
+  assert.equal(subdir, '--output=x');
+  const { versionDir } = await exportVersion('option-plugin', sha, { exec, repoUrl: root, subdir });
+  assert.deepEqual(readdirSync(versionDir).sort(), ['index.mjs', 'worca-cc-plugin.json']);
+  assert.deepEqual(readdirSync(ran), []);
 });
 
 test('exportVersion: escaping symlink deleted with warning; internal symlink kept', WIN_SYMLINK, async () => {
@@ -342,6 +369,12 @@ test('repoSlug is injective across near-miss urls (no id/cache collision)', () =
     ['/tmp/a/b', '/tmp/a-b'], ['https://h/o/r.git.git', 'https://h/o/r'],
     ['https://github.com/foo/bar', 'https://github.com-foo-bar']];
   for (const [a, b] of pairs) assert.notEqual(repoSlug(a), repoSlug(b), `${a} vs ${b}`);
+});
+
+test('an address with a very long run of dashes gets its folder name at once', () => {
+  const started = performance.now();
+  assert.match(repoSlug(`a${'-'.repeat(100_000)}b`), /^a-{79}-[0-9a-f]{8}$/);
+  assert.ok(performance.now() - started < loadBudget(500));
 });
 
 test('addPluginRepo: engines-incompatible manifest plugin -> warning, absent from discovered', async () => {

@@ -87,7 +87,6 @@ async function fetchOne(start, { doFetch, allowHost, limits, room }) {
     const timer = setTimeout(() => ctl.abort(), limits.timeoutMs);
     try {
       let res;
-      // Why: fetch must not follow a redirect itself: it could lead to a private address no check has seen.
       try { res = await doFetch(url, { redirect: 'manual', signal: ctl.signal, headers: { accept: 'image/*' } }); }
       catch { return { ok: false, why: 'it could not be downloaded' }; }
       if (res.status >= 300 && res.status < 400) {

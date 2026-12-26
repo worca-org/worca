@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bucketFiles, selectKeyChecks, splitNitpicks, linkIssues, assembleResults, joinMemberPatches, splitMemberPatches }
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { bucketFiles, selectKeyChecks, splitNitpicks, linkIssues, assembleResults, joinMemberPatches, savedMemberParts, splitMemberPatches }
   from '../src/core/results.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 test('bucketFiles splits new vs changed and sums lines', () => {
   const ns = [
@@ -100,4 +103,15 @@ test('the diff text of several projects comes apart into the same bytes it was j
   assert.equal(joinMemberPatches([...splitMemberPatches(text)].map(([key, patch]) => ({ key, patch }))), text);
   assert.deepEqual([...splitMemberPatches(diff('+one project'))], [], 'the diff of a single project has no such line');
   assert.deepEqual([...splitMemberPatches('')], []);
+});
+
+test('a run folder whose results.json is missing or broken has no saved parts, and asking for them never throws', async () => {
+  const dir = tmpDir('worca-cc-saved-parts-');
+  const parts = () => savedMemberParts(dir, ['api-5678']);
+  assert.deepEqual(await parts(), [], 'missing');
+  writeFileSync(join(dir, 'results.json'), '{"perProject": {');
+  assert.deepEqual(await parts(), [], 'broken');
+  const results = { summary: { filesNew: 1 } };
+  writeFileSync(join(dir, 'results.json'), JSON.stringify({ perProject: { 'api-5678': results } }));
+  assert.deepEqual(await parts(), [{ projectKey: 'api-5678', results: { ...results, carriedOver: true }, patch: null }]);
 });

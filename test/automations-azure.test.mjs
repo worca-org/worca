@@ -135,6 +135,15 @@ test('adapter: comments in markdown, approvals read from the waiting work items,
   assert.equal(looked(), before + 2);
 });
 
+test('adapter: Worca\'s own accounts are not all known when the one of a single token cannot be read', async () => {
+  for (const [offline, known] of [['code-pat', ['boards@acme.com']], ['boards-pat', ['code@acme.com']]]) {
+    azureApi.reset();
+    fakeAzure([[/connectionData/, (c) => (c.auth === basic(offline) ? [500, {}]
+      : [200, { authenticatedUser: { properties: { Account: { $value: c.auth === basic('code-pat') ? 'code@acme.com' : 'boards@acme.com' } } } }])]]);
+    assert.deepEqual(await createAzureAutomationHost({ env: ENV }).ownLogins(REPO), { logins: known, complete: false });
+  }
+});
+
 test('adapter: a PR head is fetched from its source branch; a fork\'s PR is refused', async () => {
   fakeAzure([[/pullrequests\/7$|pullrequests\/7\?/, () => [200, pull(7)]], [/pullrequests\/8/, () => [200, pull(8, { forkSource: { repository: {} } })]]]);
   const seen = [];

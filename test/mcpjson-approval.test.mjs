@@ -82,6 +82,16 @@ test('approve: refuses a tracked settings.local.json, an invalid one, and a name
   await assert.rejects(approveCommittedMcp(p.dir, []), { code: 'UNKNOWN_SERVER' });
 });
 
+test('approve: when git cannot say whether settings.local.json is committed it refuses, and no approval is written', { skip: process.platform === 'win32' }, async () => {
+  const p = await project();
+  const exclude = join(p.dir, '.git', 'info', 'exclude');
+  await rm(exclude, { force: true });
+  await mkdir(join(p.dir, '.git', 'info'), { recursive: true });
+  execFileSync('mkfifo', [exclude]);
+  await assert.rejects(approveCommittedMcp(p.dir, ['a']), { code: 'LOCAL_TRACKED' });
+  assert.deepEqual(await readdir(join(p.dir, '.claude')), []);
+});
+
 test('approve: outside a git repository it still writes the file', async () => {
   const p = await project({ repo: false });
   assert.equal(localSettingsTracked(p.dir), false);

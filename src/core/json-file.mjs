@@ -19,8 +19,6 @@ export function parseJsonOr(text, fallback, { accept = 'any' } = {}) {
   }
 }
 
-// Why: These readers follow links and wait on pipes: in a folder an agent can write
-// in, a planted link or pipe leaks a file or hangs Worca.
 export async function readJsonFile(path, fallback, opts = {}) {
   let text;
   try { text = await readFile(path, 'utf8'); } catch { return fallback; }

@@ -9,6 +9,7 @@ import { delimiter, dirname, join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import * as workspaces from '../src/core/workspaces.mjs';
 import { getDb } from '../src/core/db.mjs';
+import { gitCalls } from './helpers/git-calls.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -101,6 +102,13 @@ test('scanMemberProblems: nothing for repositories with a commit; one line per m
   assert.deepEqual(await scanMemberProblems([ok, sub, fresh, plain, missing]), [
     `${sub} is not its own git repository`, `${fresh} has no commit`, `${plain} is not its own git repository`, `${missing} does not exist`,
   ]);
+});
+
+test('scanMemberProblems starts git only in the background: one that hangs must not freeze the server', async () => {
+  const members = [await repo('ok', { 'a.txt': 'a\n' }), (await monorepo('mono')).sub];
+  const calls = await gitCalls(() => workspaces.scanMemberProblems(members));
+  assert.ok(calls.length > 0);
+  assert.deepEqual(calls.filter((c) => !c.startsWith('async ')), []);
 });
 
 // Why: One hung git must stall only the request that asked, never the whole server.

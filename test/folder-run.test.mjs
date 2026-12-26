@@ -18,7 +18,7 @@ import { _testing as gitInfoT } from '../src/core/git-info.mjs';
 import { _testing as gitSyncT } from '../src/core/git-sync.mjs';
 import { applyFolderChanges, folderMemberTarget } from '../src/core/folder-apply.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
-import { patchFs } from './helpers/fs-gate.mjs';
+import { patchFs, withDiskError } from './helpers/fs-gate.mjs';
 
 useTempHome(after);
 const dirs = [];
@@ -264,6 +264,35 @@ test('a copy that cannot be looked at when the run ends is kept with its changes
   }
 });
 
+test('a copy whose list of files cannot be looked at when the run ends is kept with its changes', async () => {
+  const orch = createOrchestrator({ projectDir: plainFolder(), prompt: 'x', auto: true, claude: { mock: true }, workMode: 'folder' });
+  const teardown = orch._teardownRunRoot.bind(orch);
+  orch._teardownRunRoot = () => withDiskError((p) => basename(p) === 'folder-manifest.json', teardown);
+  assert.equal((await orch.run()).status, 'done');
+  const { copyDir, changes } = branchOf(orch.state.id);
+  assert.deepEqual([changes.state, existsSync(join(copyDir, 'src', 'feature.mjs'))], ['pending', true]);
+});
+
+test('two scans of a copy asked for at once take turns: the older one never writes its list of changes last', async () => {
+  const steps = [];
+  let orch;
+  const producer = async () => {
+    if (steps.length) return { status: 'ok' };
+    const key = orch.members[0].projectKey;
+    const files = orch._folderFilesFor(key);
+    const undo = [
+      patchFs('open', (real) => (p, ...a) => { if (p === files.manifest) steps.push('looks'); return real(p, ...a); }),
+      patchFs('rename', (real) => (from, to) => { if (to === files.changes) steps.push('writes'); return real(from, to); }),
+    ];
+    try { await Promise.all([orch._refreshFolderChanges(key, files), orch._refreshFolderChanges(key, files)]); } finally { undo.reverse().forEach((f) => f()); }
+    return { status: 'ok' };
+  };
+  orch = ENGINES[0].create({ projectDir: plainFolder(), prompt: 'x', auto: true, claude: { mock: true }, workMode: 'folder',
+    runners: { producer, verifier: async () => ({ status: 'ok', issues: [], review: { issues: [] }, summary: '' }) } });
+  assert.equal((await orch.run()).status, 'done');
+  assert.deepEqual(steps, ['looks', 'writes', 'looks', 'writes']);
+});
+
 test('a Cursor run: an agent deleting the folder\'s own .cursor/mcp.json is a change (worca\'s absent config paths hide only what the folder never shipped)', async () => {
   const dir = plainFolder(); mkdirSync(join(dir, '.cursor'));
   writeFileSync(join(dir, '.cursor', 'mcp.json'), '{"mcpServers":{"mine":{"command":"x"}}}\n');
@@ -288,6 +317,15 @@ test('a setup failure before the copy pauses; the resume replays the copy and ne
   const calls = spyGit(r);
   assert.equal((await r.resume()).status, 'done'); assert.deepEqual(calls, []);
   assert.equal(existsSync(join(dir, '.git')), false);
+});
+
+test('a run whose copy is lost stops: no step ever works in the real folder', async () => {
+  const dir = plainFolder(); const at = [];
+  const orch = createOrchestrator({ projectDir: dir, prompt: 'x', auto: true, claude: { mock: true }, workMode: 'folder',
+    runners: { producer: async (ctx) => { at.push(ctx.projectDir); orch.runCwd = null; orch.workDir = dir; return { status: 'ok' }; } } });
+  const res = await orch.run();
+  assert.deepEqual([res.status, res.detail], ['paused', 'a Folder run has no copy to work on']);
+  assert.equal(at.length, 1); assert.notEqual(at[0], dir);
 });
 
 test('S31: a folder\'s own skill stays the folder\'s — never re-mounted over the copy; an edit to it is a change', async () => {

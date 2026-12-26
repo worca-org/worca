@@ -9,7 +9,6 @@ export const BITBUCKET_NEEDS_GIT = 'git is required for Bitbucket repositories h
 const BITBUCKET_REF_RE = /^\s*(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[^@/\s]*@)?(?:[a-z0-9-]+\.)*bitbucket\.org(?::|\/|$)/i;
 export function gitMissingMessage(ref) { return BITBUCKET_REF_RE.test(String(ref ?? '')) ? BITBUCKET_NEEDS_GIT : GIT_MISSING.message; }
 export const GIT_PROBE_TIMEOUT_MS = 5_000;
-// Why: Git hangs on a pipe an agent plants in the checkout, and a synchronous call hangs the server with it.
 export const SYNC_GIT_LIMIT = Object.freeze({ timeout: 10_000, killSignal: 'SIGKILL' });
 export const gitAnswered = (err) => typeof err?.status === 'number' || (typeof err?.code === 'number' && !err.killed && !err.signal);
 const MISSED_FOLDER = /could not open directory '.*': (?!No such file|Not a directory|Too many levels|Permission denied|Operation not permitted|File ?name too long)/;
@@ -63,7 +62,6 @@ const listeners = new Set();
 function commit(next) {
   const prev = state;
   state = Object.freeze({ ...next });
-  // Why: A listener that throws here would turn a found git into a missing one.
   if (state.available !== prev.available) for (const fn of [...listeners]) { try { fn(state); } catch {} }
   return state;
 }

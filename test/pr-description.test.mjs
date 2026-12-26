@@ -165,6 +165,14 @@ test('generatePrDescription: one tool-less aux call over the run artifacts, no c
   });
 });
 
+test('generatePrDescription: a Codex run writes it in a read-only sandbox, with no tool and no MCP server', async () => {
+  await withRun({ title: 't', runEngine: 'codex' }, async ({ id, key }) => {
+    let o;
+    await generatePrDescription(key, id, { runClaudeImpl: async (opts) => { o = opts; return { text: '## Summary\nok' }; } });
+    assert.deepEqual([o.engine, o.sandbox, o.tools, o.allowedTools, o.strictMcpConfig], ['codex', 'read-only', [], [], true]);
+  });
+});
+
 test('generatePrDescription: without an explicit model it resolves the setting, warning on an id Claude cannot run', async () => {
   await withRun({ title: 't' }, async ({ id, key }) => {
     const seen = [];

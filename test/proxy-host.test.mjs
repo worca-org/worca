@@ -6,14 +6,14 @@ import { assertNetworkProxyInput, mergeNetworkProxy } from '../src/core/settings
 const HASH = Buffer.from('8846f7eaee8fb117ad06bdd830b7586c', 'hex');
 const LOGIN = { id: 'lg1', domain: 'ACME', user: 'jdoe', ntHash: HASH, savedAt: '2026-10-20T08:00:00.000Z', rejected: null };
 
-function host({ settings = { upstream: 'http://proxy.acme.test:8080', auth: 'ntlm' }, login = LOGIN, egress = null, check, now } = {}) {
+function host({ settings = { upstream: 'http://proxy.acme.test:8080', auth: 'ntlm' }, login = LOGIN, egress = null, env = {}, check, now } = {}) {
   const calls = { rejected: [], reload: 0, saved: [] };
   let stored = { ...settings };
   const E = egress && { ...egress, reloadLogin: () => { calls.reload += 1; } };
   const h = createProxyHost({
     egress: () => E,
     io: {
-      env: () => ({}),
+      env: () => env,
       settings: () => ({ ...stored }),
       preview: (p) => { assertNetworkProxyInput(p); return mergeNetworkProxy(stored, p); },
       enabled: () => stored.enabled === true,
@@ -52,6 +52,13 @@ test('status: a proxy started for the login in HTTPS_PROXY reports its state, no
   assert.equal(st.upstream, 'proxy.env.test:8080');
   assert.equal(host({ egress: { ...auto, connector: null } }).h.status().state, 'off', 'turned off later: off again');
   assert.equal(host({ egress: running('proxy.acme.test:8080') }).h.status().state, 'off', 'enabled unset and not auto-started: off');
+});
+
+test('while the local proxy stands in HTTPS_PROXY, the corporate proxy is still the one named there before', async () => {
+  const { h } = host({ settings: { enabled: true }, env: { HTTPS_PROXY: 'http://127.0.0.1:41000', WORCA_EGRESS_PROXY_URL: 'http://127.0.0.1:41000' },
+    egress: { ...running('proxy.env.test:8080'), sourceEnv: { HTTPS_PROXY: 'http://proxy.env.test:8080' } } });
+  assert.equal(h.status().upstream, 'proxy.env.test:8080');
+  assert.equal((await h.test()).body.upstream, 'proxy.env.test:8080');
 });
 
 test('chatStatus: enabled follows networkProxy.enabled', async () => {

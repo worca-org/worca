@@ -57,7 +57,6 @@ export async function refreshFinalPrs(row, state) {
   }
 }
 
-// Why: A kept checkout that was moved away must stay known to git, or it is broken once it is back.
 const goneCheckoutOf = (br) => (br?.worktreeDir && !br.checkout && !br.commitFailed ? br.worktreeDir : null);
 const ownBranchOf = (br) => { const name = liveFeature(br); return name && !keepsSource(br, name) && !branchWent(br) ? name : null; };
 const waitsForCopy = (row) => branchRecordsOf(row).filter(([, br]) => br?.unseenAtArchive && br.copyDir && br.changes?.state === 'pending' && outOfSight(row, br)).map(([, br]) => br.copyDir);
@@ -248,7 +247,6 @@ async function reclaimArchived({ row, state, report, targets, tips, runDir, runR
     for (const t of targets) {
       const wt = t.br?.worktreeDir || null;
       const liveWt = wt && existsSync(wt) ? wt : null;
-      // Why: A dropped name may be a newer run's or a person's branch by now: only liveFeature keeps Archive off it.
       const feature = liveFeature(t.br);
       const at = feature && existsSync(t.projectDir) ? tips.get(t.key) ?? await branchTip(t.projectDir, feature) : '';
       const branch = at === '' ? null : ownBranchOf(t.br);
@@ -294,7 +292,6 @@ async function reclaimArchived({ row, state, report, targets, tips, runDir, runR
   if (runDir && waiting.length) report.warnings.push(`kept the list of its changes: ${waiting.join(', ')} cannot be found now; if it comes back, restore the run to apply or discard them`);
   else if (runDir) {
     await removeFolderTree(join(worcaHome(), 'store'), runDir).catch((e) => {
-      // Why: An agent can leave a link here: without ENOTDIR in this check, such a run could never be archived.
       if (e?.code !== 'ENOTDIR' && !e?.closed) throw e;
       report.warnings.push(`run folder: ${e.message}; what is left of it stays`);
     });
@@ -382,7 +379,6 @@ async function releaseRetainedTargets({ row, state, targets, runDir, report, sta
   const runRoot = join(worcaHome(), 'runs', row.id);
   const unsaved = [];
   if (existsSync(runRoot) && runDir) {
-    // Why: Before the checkouts below go: a mounted file that an agent changed and git ignores is saved nowhere else.
     const manifest = await readRunManifest(runRoot, { strict: true }).catch((err) => {
       unsaved.push(RUN_MANIFEST_FILE);
       report.warnings.push(`what an agent changed in the files Worca mounted could not be looked for: ${err.message}`);
@@ -444,7 +440,6 @@ async function releaseRetainedTargets({ row, state, targets, runDir, report, sta
     });
   }
   const pending = !!folderApplyRetainFor(row) || (await uncommittedCheckoutsOf(findPipelineRowById(row.id))).length > 0;
-  // Why: Without runDir, or with something unsaved, the run root holds the only copy of what an agent changed in it.
   if (existsSync(runRoot) && report.remaining === 0 && runDir && !unsaved.length && !pending) {
     const removal = await removingWorktreesIn(runRoot, reclaimTargets(row, state).map((t) => t.projectDir),
       () => rmGuarded(runRoot, { worcaHome: worcaHome(), pipelineId: row.id }));
@@ -490,7 +485,6 @@ export async function discardRetainedWorktrees({ projectDir = null, key = null, 
     throw err('cannot discard retained work: a member repository could not be resolved', 'SNAPSHOT_FAILED');
   }
 
-  // Why: Save all members before any removal: a failed save must leave every checkout in place.
   const patchDir = runDir || await patchDirFor(row.id);
   await mkdir(patchDir, { recursive: true });
   const patches = [];
@@ -557,8 +551,6 @@ export async function applyRetainedWork({ projectDir = null, key = null, workspa
   if (!storeKey) throw err('projectKey, projectDir or workspaceKey is required', 'BAD_REQUEST');
   const found = lookupRow(storeKey, id);
   if (!found) return null;
-  // Why: Without the run lock, a Discard or a Check out at the same time could
-  // remove the worktree while its work is committed.
   const report = await withRunLock(found.id, () => applyRetainedUnderLock({ storeKey, id: found.id, projectDir, by }));
   if (report && report.applied.length) {
     const { afterRunBaseCheck } = await import('./base-conflicts.mjs');
@@ -573,7 +565,6 @@ async function mountsLeftIn(t, mounts) {
     const rel = e.kind === 'claudeMdSection' || e.kind === 'engineConfig' ? null : gitPathOf(t.worktreeDir, e.path);
     if (!rel || !mayBeThere(join(t.worktreeDir, rel))) continue;
     const has = await headHas(t.worktreeDir, rel);
-    // Why: Taken as missing, a file that the branch has is left out, and the commit deletes it from the branch.
     if (has === null) throw new Error(`git cannot tell whether the branch has ${rel}`);
     if (!has) left.push(rel);
   }
@@ -581,7 +572,6 @@ async function mountsLeftIn(t, mounts) {
 }
 
 async function applyRetainedUnderLock({ storeKey, id, projectDir, by }) {
-  // Why: Read again under the lock: a Discard or a resume may have changed the run while this waited for it.
   const row = lookupRow(storeKey, id);
   if (!row) return null;
   if (row.is_test) throw err(TRY_STAYS_IN_COPY_TEXT, 'TEST_TRY');
@@ -624,8 +614,6 @@ async function applyRetainedUnderLock({ storeKey, id, projectDir, by }) {
         continue;
       }
     }
-    // Why: A sandbox run's work comes from an untrusted machine: a repo
-    // hook run by this commit could run its code here.
     const remote = !!execEnvOfRow(row) && execEnvOfRow(row) !== 'local';
     const c = await commitStagedWork(t.worktreeDir, { message, exclude: [...exclude], bypassHooks: modeOf(br) === 'detached', hooksOff: remote, branch: t.branch });
     if (!c.ok) {

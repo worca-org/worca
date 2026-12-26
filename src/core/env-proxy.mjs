@@ -92,7 +92,6 @@ export function proxyNotice(result) {
 
 export const PROXY_URL_NAMES = Object.freeze(['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy']);
 
-// Why: Do not parse here: new URL() finds no login in user:password@host, and a plugin would get it.
 export function proxyUrlHasLogin(env = process.env) {
   return PROXY_URL_NAMES.some((k) => String(env[k] || '').includes('@'));
 }

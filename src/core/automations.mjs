@@ -388,7 +388,6 @@ export function claimEvent(rule, ev, { via, status, reason = null, dueAt = null,
           ev.author || null, ev.headSha || null, rule.action, null, via, status, reason, dueAt, activityAt, at, at);
       return { event: getEvent(id), fresh: true };
     }
-    // Why: On the second look decide() lets a missed item act: only this check keeps it from starting.
     if (cur.status !== 'skipped' || !(RETRYABLE_SKIPS.has(cur.reason) || (labelGo && cur.reason === 'missed'))) return null;
     if (status === 'skipped' && cur.reason === reason) return { event: eventOf(cur), fresh: false, same: true };
     getDb().prepare('UPDATE automation_events SET status = ?, reason = ?, via = ?, title = ?, head_sha = ?, due_at = ?, activity_at = COALESCE(?, activity_at), updated_at = ? WHERE id = ?')
@@ -848,7 +847,6 @@ export function conversationText(comments = [], { ownLogins = [], filter = {}, p
     .slice(-CONVERSATION_LIMITS.comments);
   const parts = [];
   let total = 0;
-  // Why: Newest first: in the other order the size cap would cut the newest comments.
   for (const c of items.reverse()) {
     const body = String(c.body || '');
     const login = String(c.user?.login || 'unknown');
@@ -1017,7 +1015,6 @@ export function createAutomationEngine(deps = {}) {
       if (Array.isArray(r)) return { logins: r.filter(Boolean), complete: r.some(Boolean) };
       if (r && typeof r === 'object') return { logins: (r.logins || []).filter(Boolean), complete: r.complete === true };
     } catch {}
-    // Why: Must say incomplete: else a comment Worca wrote can count as a person's and start round after round.
     return { logins: [], complete: false };
   };
   const ownLogins = async (repo) => (await ownOf(repo)).logins;
@@ -1028,7 +1025,6 @@ export function createAutomationEngine(deps = {}) {
     return { ...h, comment: async (a) => {
       const r = await h.comment(a);
       const id = r?.json?.id ?? r?.id;
-      // Why: The comment is on the host already: a throw here makes the next tick post it a second time.
       if (r?.ok && id != null) { try { recordPostedComment(a.repo, id, { now: now() }); } catch {} }
       return r;
     } };
@@ -1086,7 +1082,6 @@ export function createAutomationEngine(deps = {}) {
       run: `${what}: ${ev.title}`, triage: `Triage ${what}` };
     const wsRun = rule.scope === 'workspace' && ev.kind === 'issue';
     let conversation = '';
-    // Why: GitHub keeps whole seconds: with plain now(), a comment made later in this second counts as seen.
     let seenUpTo = Math.floor(now() / 1000) * 1000 - 1;
     if (rule.options?.comments && ev.kind === 'issue' && H(ev.repo).issueComments) {
       try {
@@ -1104,7 +1099,6 @@ export function createAutomationEngine(deps = {}) {
     if (ev.kind === 'issue' && deps.issuePictures) {
       try {
         pics = await deps.issuePictures({ projectDir: rule.projectDir, repo: ev.repo, number: ev.number, filter: rule.filter || {},
-          // Why: An outsider's pictures must not reach a run: at approval the trigger label can be gone.
           ownLogins: await ownLogins(ev.repo), issueTrusted: !!trustOf(ev, rule.filter || {}) });
       }
       catch (err) { log(`automations: pictures of ${ev.subject}: ${err?.message || err}`); pics = null; }
@@ -1317,7 +1311,6 @@ export function createAutomationEngine(deps = {}) {
       .all(nowIso(now())).map(eventOf);
     for (const event of due) {
       const stored = getRule(event.ruleId);
-      // Why: Without due_at here, a comment that comes in during the read would no longer delay the run.
       const settle = (status, reason) => getDb().prepare(`UPDATE automation_events SET status = ?, reason = ?, updated_at = ?
           WHERE id = ? AND status = 'debouncing' AND due_at = ?`).run(status, reason, nowIso(now()), event.id, event.dueAt).changes === 1;
       if (!stored || !stored.enabled) { settle('skipped', 'rule-off'); changed(); continue; }

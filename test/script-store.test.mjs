@@ -82,6 +82,15 @@ test('keys: shape, the reserved "new", built-ins, plugin keys and the shared age
   await deleteScript('lint');
 });
 
+test('a key that every object has, like constructor, names no script until one is saved under it', async () => {
+  assert.equal(await readScript('constructor'), null);
+  await fails(() => updateScript('constructor', { meta: NODE_META, source: SRC }), 'NOT_FOUND', /script not found: constructor/);
+  await fails(() => deleteScript('constructor'), 'NOT_FOUND');
+  await createScript({ meta: { ...NODE_META, key: 'constructor' }, source: SRC });
+  assert.equal((await readScript('constructor')).source, SRC);
+  await deleteScript('constructor');
+});
+
 test('key refusals in ANY case: reserved route keys and Windows device stems, on create and on duplicate; nothing written', async () => {
   await checkRows([
     { name: 'a reserved key is refused in ANY case: express matches a literal route segment case-blind', run: async () => {
@@ -365,6 +374,28 @@ test('a program that cannot be written leaves the script as it was: a saved scri
   await deleteScript('lint');
 });
 
+test('a save that fails at the metadata keeps the old program: the script still runs what its metadata names', async (t) => {
+  await createScript({ meta: NODE_META, source: SRC, by: 'ui' });
+  const real = fsp.rename;
+  t.after(() => { fsp.rename = real; });
+  fsp.rename = async (from, to) => { if (to.endsWith('.meta.json')) throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }); return real(from, to); };
+  await assert.rejects(updateScript('lint', { meta: SHELL_META({ key: 'lint', command: null }), source: 'echo hi\n', by: 'ui' }), { code: 'ENOSPC' });
+  fsp.rename = real;
+  const kept = await readScript('lint');
+  assert.deepEqual([kept.meta.runtime, kept.meta.file, kept.source], ['node', 'lint.mjs', SRC]);
+  await deleteScript('lint');
+});
+
+test('a save with new cases over a damaged cases file changes nothing: the program stays as it was', async () => {
+  await createScript({ meta: NODE_META, source: SRC, by: 'ui' });
+  const cases = join(userScriptsDir(), 'lint.tests.json');
+  writeFileSync(cases, '{ "cases": [');
+  await fails(() => updateScript('lint', { source: '// v2\n', cases: [{ id: 'c1', name: 'smoke' }], by: 'ui' }), 'JSON_UNREADABLE');
+  assert.equal((await readScript('lint')).source, SRC);
+  assert.equal(readFileSync(cases, 'utf8'), '{ "cases": [');
+  await deleteScript('lint');
+});
+
 test('a program the read had to cut at the cap is never written back (no silent truncation)', async () => {
   await createScript({ meta: NODE_META, source: SRC, by: 'ui' });
   const huge = `${'a'.repeat(MAX_SOURCE_BYTES)}\n// TAIL\n`;
@@ -416,6 +447,26 @@ test('a program that could not be READ is never written back either (an I/O fail
   assert.equal((await readScript('ro')).sourceUnreadable, false);
   await updateScript('ro', { meta: { displayName: 'Renamed' }, by: 'ui' });
   await deleteScript('ro');
+});
+
+test('a .cmd that could not be read refuses the save too, and stays on disk', async () => {
+  await createScript({ meta: SHELL_META({ command: undefined }), source: 'npm test\n', sourceWin32: '@echo off\n', by: 'ui' });
+  const cmd = join(userScriptsDir(), 'tests.cmd');
+  rmSync(cmd);
+  mkdirSync(cmd);
+  await fails(() => updateScript('tests', { meta: { displayName: 'Renamed' }, by: 'ui' }), 'BAD_REQUEST', /could not be read/);
+  assert.equal(existsSync(cmd), true);
+  await deleteScript('tests');
+});
+
+test('deleting a script whose metadata names the scripts folder itself as its file leaves the other scripts', async () => {
+  await createScript({ meta: NODE_META, source: SRC, by: 'ui' });
+  await createScript({ meta: SHELL_META({ command: undefined }), source: 'npm test\n', by: 'ui' });
+  const sidecar = join(userScriptsDir(), 'tests.meta.json');
+  writeFileSync(sidecar, JSON.stringify({ ...JSON.parse(readFileSync(sidecar, 'utf8')), file: { default: 'tests.sh', win32: '.' } }));
+  assert.deepEqual(await deleteScript('tests'), { ok: true });
+  assert.equal((await readScript('lint'))?.source, SRC);
+  await deleteScript('lint');
 });
 
 test('a script whose program is a DIRECTORY is still deletable: the meta never goes alone', async () => {

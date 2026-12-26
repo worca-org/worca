@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
 import { createFrameCheck, checkTarget, FRAME_CHECK_LIMITS } from '../src/core/frame-check.mjs';
 import { makeGuardedLookup } from '../src/core/ask/web-fetch.mjs';
+import { useEnvProxy } from '../src/core/env-proxy.mjs';
 
 function fake(routes) {
   const calls = [];
@@ -138,6 +139,18 @@ test('never through an env proxy: the proxy would resolve the name itself (v3, S
     for (const k of KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
     await new Promise((r) => srv.close(r));
   }
+});
+
+test('an http address is checked past the proxy that Worca itself goes through: the proxy would resolve the name itself', async () => {
+  let connections = 0;
+  const srv = createServer((s) => { connections += 1; s.destroy(); });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const { restore } = useEnvProxy({ env: { http_proxy: `http://127.0.0.1:${srv.address().port}` } });
+  try {
+    const lookup = makeGuardedLookup((h, o, cb) => cb(Object.assign(new Error('no such name'), { code: 'ENOTFOUND' })));
+    assert.deepEqual(await createFrameCheck({ lookup }).check('http://jenkins.corp-internal.example/'), { framable: null, reason: 'network' });
+    assert.equal(connections, 0);
+  } finally { restore(); await new Promise((r) => srv.close(r)); }
 });
 
 test('checkTarget alone', () => {
