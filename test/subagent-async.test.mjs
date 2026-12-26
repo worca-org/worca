@@ -162,7 +162,7 @@ test('a foreground finish fills durationMs/tokens from the frame tool_use_result
   assert.equal(r.costUsd ?? null, null, 'cost stays hook-gated');
 });
 
-test('resolvedModel on the ack fills a null runModel (update delta, still running) and never overwrites a spawn-set one', async () => {
+test('resolvedModel on the ack fills a null runModel (update delta, still running) and replaces a spawn-set alias', async () => {
   await checkRows([
     { name: 'resolvedModel fills a null runModel on the ack (frontmatter-model gap) and emits an update delta', run: () => {
       const orch = fresh();
@@ -175,11 +175,24 @@ test('resolvedModel on the ack fills a null runModel (update delta, still runnin
       assert.ok(evts.some((m) => m.transition === 'update' && m.runModel === 'claude-haiku-4-5-20251001'));
       assert.equal(orch.state.subAgents[0].status, 'running', 'still an ack — not finished');
     } },
-    { name: 'resolvedModel never overwrites a runModel the spawn already set', run: () => {
+    { name: 'resolvedModel replaces the alias the spawn set (the CLI picks the alias\'s version)', run: () => {
+      const orch = fresh();
+      orch._onAgentEvent('planner', spawnEvt('toolu_A', 'sonnet'), ATTR);
+      assert.equal(orch.state.subAgents[0].runModel, 'sonnet');
+      orch._onAgentEvent('planner', ackEvt('toolu_A', { isAsync: true, resolvedModel: 'claude-sonnet-5-6' }));
+      assert.equal(orch.state.subAgents[0].runModel, 'claude-sonnet-5-6');
+    } },
+    { name: 'a foreground finish\'s resolvedModel replaces the spawn-set alias too', run: () => {
       const orch = fresh();
       orch._onAgentEvent('planner', spawnEvt('toolu_A', 'opus'), ATTR);
-      orch._onAgentEvent('planner', ackEvt('toolu_A', { isAsync: true, resolvedModel: 'claude-opus-5-5[1m]' }));
-      assert.equal(orch.state.subAgents[0].runModel, 'opus', 'clean alias kept for the UI pill');
+      orch._onAgentEvent('planner', syncEvt('toolu_A', { agentId: 'a1', agentType: 'Explore', resolvedModel: 'claude-opus-5-5', totalDurationMs: 1, totalTokens: 1 }));
+      assert.equal(orch.state.subAgents[0].runModel, 'claude-opus-5-5');
+    } },
+    { name: 'no resolvedModel keeps the spawn-set alias', run: () => {
+      const orch = fresh();
+      orch._onAgentEvent('planner', spawnEvt('toolu_A', 'opus'), ATTR);
+      orch._onAgentEvent('planner', ackEvt('toolu_A', { isAsync: true }));
+      assert.equal(orch.state.subAgents[0].runModel, 'opus');
     } },
   ]);
 });

@@ -3917,7 +3917,7 @@ export class RunHarness extends EventEmitter {
   _recordSubAgentAck(e) {
     const rec = this.state.subAgents.find((s) => s.id === e.toolUseId);
     if (!rec || rec.status !== 'running') return;
-    if (rec.runModel == null && e.resolvedModel) {
+    if (e.resolvedModel && rec.runModel !== e.resolvedModel) {
       rec.runModel = e.resolvedModel;
       this._upsertSubAgent(rec);
       this._subAgentTransition('update', rec);
@@ -3929,7 +3929,7 @@ export class RunHarness extends EventEmitter {
     if (!rec || rec.status !== 'running') return;
     if (e.durationMs != null) rec.durationMs = e.durationMs;
     if (e.tokens != null) rec.tokens = e.tokens;
-    if (rec.runModel == null && e.resolvedModel) rec.runModel = e.resolvedModel;
+    if (e.resolvedModel) rec.runModel = e.resolvedModel;
     rec.status = e.event === 'error' ? 'error' : 'finished';
     rec.finishedAt = new Date().toISOString();
     this._upsertSubAgent(rec);

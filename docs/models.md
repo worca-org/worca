@@ -315,6 +315,14 @@ An entry that routes to a custom endpoint also gets Claude Code's internal tier 
 wherever its env leaves them unset, so the CLI's own calls (session titles, a Task's
 `model: haiku`) never fall back to the Anthropic API.
 
+Every other Claude Code spawn pins the `opus`, `sonnet` and `haiku` aliases to Worca's
+own defaults for Deep, Everyday and Quick (today Opus 5.5, Sonnet 5.5 and Haiku 5.5), so a
+sub-agent that asks for `model: sonnet` runs the same Sonnet as Worca's steps, whatever
+the installed CLI maps the alias to. A tier key that is already set (in your shell, in
+`~/.claude/settings.json`, or by a model entry) wins, and with Bedrock, Vertex or Foundry
+on nothing is pinned. A sub-agent's model pill shows the full id the CLI reports once
+the sub-agent starts, not the alias it asked for.
+
 **Duplicate and Edit a copy.** **Duplicate** (your own models) opens the form as
 *Add a copy*, with the ID `<id>-copy` (`-copy-2`, `-copy-3` when taken) and, when
 the source has a name of its own, the name `<name> copy`. The copy keeps the harness, the connection, the efforts, the
