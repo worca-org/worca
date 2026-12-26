@@ -375,4 +375,19 @@ describe('facts: a Folder project runs no git', () => {
       assert.ok(!presentFiles(f).has('.cursor/rules/x.mdc'));
     } finally { rmRf(dir); rmRf(outside); }
   });
+
+  it('folder mode lists nothing through a link: not at a rule folder, not inside one, not back to its parent', POSIX, async () => {
+    const dir = tmpDir('readiness-folder-');
+    const outside = tmpDir('readiness-outside-');
+    try {
+      writeFileSync(join(outside, 'x.mdc'), '# x');
+      mkdirSync(join(dir, '.cursor'));
+      symlinkSync(outside, join(dir, '.cursor/rules'));
+      mkdirSync(join(dir, '.claude/rules'), { recursive: true });
+      writeFileSync(join(dir, '.claude/rules/own.md'), '# own');
+      symlinkSync(outside, join(dir, '.claude/rules/away'));
+      symlinkSync('..', join(dir, '.claude/rules/up'));
+      assert.deepEqual([...presentFiles(await collectFacts(dir, { folder: true }))], ['.claude/rules/own.md']);
+    } finally { rmRf(dir); rmRf(outside); }
+  });
 });

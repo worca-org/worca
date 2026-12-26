@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, unlinkSync
 import { join, relative } from 'node:path';
 import { safeInlineScript, bridgeScriptTag, stripBuildDoc, renderPreviewDoc } from '../src/core/design/preview-doc.mjs';
 import { assembleDesign, BRIDGE_MARKER } from '../src/core/design/assemble.mjs';
-import { HTML_MAX_DEPTH } from '../src/core/design/html-scan.mjs';
+import { HTML_MAX_DEPTH, HTML_MAX_SCAN_LENGTH } from '../src/core/design/html-scan.mjs';
 import { validatePlan } from '../src/core/design/plan.mjs';
 import { tmpDesign } from './helpers/design-preview-fixture.mjs';
 
@@ -180,8 +180,9 @@ const STRIP_MORE = [
   ['<a href="VBScript:x">t</a>', '<a>t</a>'], ['<a href="javascript:x" HREF="ok" onclick="y">t</a>', '<a>t</a>'],
   ['<svg><use onclick=y href=x/><text>t</text></use></svg>', '<svg><use href="x/"><text>t</text></use></svg>'],
   ['<div><object data="x"><p>y</div>z', '<div></div>z'], ['<p>a<script>1', '<p>a'],
+  ['<p>a</p ><script>1</script>b', '<p>a</p >b'], ['<form><form class="x"><p>a</p></form>', '<form><form class="x"><p>a</p></form>'],
 ];
-test('stripBuildDoc: the rest of the strip list, duplicates, `x/`, implied and cut-off closes; no nonce keeps no script', () => {
+test('stripBuildDoc: the rest of the strip list, duplicates, `x/`, implied and cut-off closes, a space in an end tag, a form in a form; no nonce keeps no script', () => {
   for (const [i, w] of STRIP_MORE) assert.equal(stripBuildDoc(i, { nonce: NONCE }), w, i);
   assert.equal(stripBuildDoc('<script>1</script>x', {}), 'x');
   assert.equal(stripBuildDoc('<script nonce="">1</script>x', { nonce: '' }), 'x');
@@ -351,6 +352,10 @@ test('stripBuildDoc: the escape pass stays linear on openers nested in one long 
     assert.equal(out, want, big.slice(0, 40));
     assert.ok(user + system < bound, `${big.slice(0, 40)}: ${(user + system) / 1000} ms of CPU`);
   }
+});
+test('stripBuildDoc: a doc far longer than a scanned file may be keeps its end', () => {
+  const doc = `<p>${'x'.repeat(HTML_MAX_SCAN_LENGTH)}</p><footer>end</footer>`;
+  assert.equal(stripBuildDoc(doc, { nonce: NONCE }) === doc, true);
 });
 test('stripBuildDoc: a doc nested deeper than a shell and a section can be is refused, and at once', () => {
   const MAX = 2 * HTML_MAX_DEPTH;

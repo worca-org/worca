@@ -84,6 +84,18 @@ test('extract redacts detector errors and aliases (before lower-casing); an over
   assert.ok(web.unresolved.some((u) => u.reason === 'yaml parse error near password=***'), 'a reason is redacted too');
 });
 
+test('a token that crosses the length limit of a stored text leaves no part of it', async () => {
+  const over = (max) => `${'x '.repeat(max / 2 - 5)}ghp_${'Zq9'.repeat(12)}`;
+  const claims = (rel) => rel === 'package.json';
+  const boom = { id: 'boom', claims, detect() { throw new Error(over(300)); } };
+  const long = { id: 'long', claims, detect: ({ rel: file }) => ({
+    facts: [{ kind: 'other', dir: 'consumes', key: 'k', file, line: 1, match: over(LIMITS.MATCH_MAX), detail: over(LIMITS.DETAIL_MAX), label: over(LIMITS.LABEL_MAX), target: over(200) }],
+    unresolved: [{ kind: 'other', raw: over(200), file, line: 1, reason: over(100) }] }) };
+  const { web } = (await extractWorkspace({ name: 'Shop', members: ws.members, detectors: [boom, long], now: NOW })).members;
+  const [{ match, detail, label, target }] = web.consumes;
+  for (const text of [web.coverage.detectors.boom.error, match, detail, label, target, web.unresolved[0].raw, web.unresolved[0].reason]) assert.ok(text.endsWith('x ghp_***'), text);
+});
+
 test('a static fact that cites a line inside a PEM block keeps no key material (match / detail → ***)', async () => {
   const w = await makeRepos({ app: { 'config/tls.yaml': 'cert: |\n  -----BEGIN PRIVATE KEY-----\n  MIIEvQIBADANBgkqhkiG9w0BAQEF\n  -----END PRIVATE KEY-----\nurl: http://billing:8080\n' } });
   try {
@@ -125,15 +137,18 @@ test('members arrive unsorted, duplicated or half-formed: sorted by key, first w
   assert.equal(doc.members.billing.name, 'Billing');
 });
 
-test('graph probe: fresh when built_at_commit is HEAD, stale otherwise', async () => {
+test('graph probe: fresh when built_at_commit is HEAD, stale otherwise; a cut-off graph.json fails no member', async () => {
   const web = ws.members.find((m) => m.key === 'web').dir;
   const billing = ws.members.find((m) => m.key === 'billing').dir;
+  const rusty = ws.members.find((m) => m.key === 'rusty').dir;
+  await writeFiles(rusty, { 'graphify-out/graph.json': '{"nodes":[{"id"' });
   const webGraph = JSON.stringify({ nodes: [{ id: 'a' }, { id: 'b' }], links: [], built_at_commit: git(web, 'rev-parse', 'HEAD') });
   await writeFiles(web, { 'graphify-out/graph.json': webGraph });
   await writeFiles(billing, { 'graphify-out/graph.json': JSON.stringify({ nodes: [{ id: 'a' }], links: [], built_at_commit: 'deadbeef' }) });
   const doc = await extractWorkspace({ name: 'Shop', members: ws.members, detectors: P1_DETECTORS, now: NOW });
   assert.deepEqual(doc.members.web.graph, { path: join(web, 'graphify-out', 'graph.json'), bytes: Buffer.byteLength(webGraph), nodes: 2, fresh: true });
   assert.equal(doc.members.billing.graph.fresh, false);
+  assert.deepEqual([doc.members.rusty.graph.nodes, doc.members.rusty.graph.fresh], [null, false]);
   assert.equal(doc.members.web.coverage.files, 2, 'graphify-out is never scanned');
 });
 

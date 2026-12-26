@@ -53,7 +53,6 @@ async function ensureMeta(projectDir, _root, { projectKey, plain = false } = {})
   const existing = readStoreMeta(key);
   if (existing) return existing;
   const canonical = plain ? (() => { const d = resolve(projectDir); try { return realpathSync(d); } catch { return d; } })() : canonicalProjectRoot(projectDir);
-  // Why: The first write stays for good: Worca's test copy would be recorded as the project's folder.
   if (!plain && testCopyKeyOf(canonical)) return { key, path: canonical, name: basename(canonical), firstSeenAt: new Date().toISOString() };
   let name = basename(canonical) || 'project';
   try {

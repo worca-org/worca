@@ -71,6 +71,14 @@ test('buildCatalog/shapeWorkflow: contract shape, wf_default first once, names f
   ]);
 });
 
+test('a model catalog that cannot be read leaves the chat its projects, and no models', async () => {
+  const cat = await createCatalog({
+    listProjects: async () => [{ key: 'demo-00000001', name: 'Demo', path: '/p/demo' }], listWorkspaces: async () => [], listWorkflows: async () => [],
+    loadAgentRegistry: () => REGISTRY, listModels: async () => { throw new Error('unreadable'); },
+  }).buildCatalog();
+  assert.deepEqual([cat.projects.map((p) => p.name), cat.models], [['Demo'], []]);
+});
+
 test('bound buildCatalog on a temp home: empty registry lists, wf_default with real agent names', async () => {
   const cat = await buildCatalog();
   assert.deepEqual(cat.projects, []);

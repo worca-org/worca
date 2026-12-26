@@ -32,7 +32,6 @@ export function savedRunNeedsCard(saved, params) {
     .some((p) => p && CONFIRM_PARAM_TYPES.includes(p.type) && given[p.id] !== undefined && given[p.id] !== null);
 }
 
-// Why: A part left out here lets an old save card overwrite what somebody changed in that part on the Scripts page.
 export function savedScriptDigest(saved) {
   if (!saved) return null;
   const { createdBy: _c, updatedBy: _u, ...meta } = obj(saved.meta) || {};

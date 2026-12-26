@@ -201,7 +201,6 @@ export function retestAfterSave(ctx, setId, serverId, patch) {
 }
 
 export async function retestServers(match) {
-  // Why: Callers do not wait for this: without the catch, a failure here would end the whole server.
   try { retestInBackground(membershipKeys(await viewContext(), match)); }
   catch (err) { console.warn(`[worca] mcp: background re-test skipped: ${err.message}`); }
 }

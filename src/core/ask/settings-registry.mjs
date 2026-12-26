@@ -386,7 +386,6 @@ export function createSettingsRegistry(deps = {}) {
     if (sameValue(r.before.unit, r.after.unit)) return { ok: true, unchanged: true, notice: `${r.def.label} is already ${r.before.text}` };
     try { await write(r.def, r.project, r.after.unit); } catch (err) { return { ok: false, error: String((err && err.message) || err) }; }
     let now = r.after;
-    // Why: The write has landed: a throw here would report a failure and lose the Revert.
     try { now = current(r.def, r.project); } catch {}
     return { ok: true, card: receiptCard({
       kind: 'setting', label: r.def.label,

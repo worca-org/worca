@@ -26,7 +26,6 @@ function sweepStages(now = Date.now()) {
   for (const n of names) {
     if (!/^[0-9a-f]{16}(?:\.json|\.git)?$/.test(n)) continue;
     const p = join(stagesDir(), n);
-    // Why: A stage that cannot be removed (a crash left read-only folders) must not fail every later import.
     try { if (now - lstatSync(p).mtimeMs > STAGE_TTL_MS) rmSync(p, { recursive: true, force: true }); } catch {}
   }
 }
@@ -76,7 +75,6 @@ function precheck(src) {
   if (unreadable.length) fail(400, `some files cannot be read: ${unreadable.join('; ')}`, { problems: unreadable });
 }
 
-// Why: A copy that stops half-way can leave read-only folders, and that stage could never be removed.
 function openTree(dir) {
   if (process.platform === 'win32') return;
   let entries;
@@ -169,7 +167,6 @@ function checkGitSource({ url, ref, subdir }) {
 }
 
 const execFileP = promisify(execFile);
-// Why: The process's own env would hand git, and every helper it starts, Worca's other secrets.
 async function git(args, encoding = 'utf8') {
   const { env } = await githubOnlyEnv('read');
   return execFileP('git', args, { encoding, maxBuffer: 16 * 1024 * 1024, timeout: 120_000, killSignal: 'SIGKILL', env: { ...env, GIT_TERMINAL_PROMPT: '0' } });
@@ -178,7 +175,6 @@ async function git(args, encoding = 'utf8') {
 async function gitFetch({ url, ref, subdir, dest, scratch }) {
   await git(['init', '--quiet', '--bare', scratch]);
   await git(['--git-dir', scratch, 'config', 'core.precomposeunicode', 'false']);
-  // Why: A fetched .gitattributes could run a configured filter or grow files past the counted sizes.
   mkdirSync(join(scratch, 'info'), { recursive: true });
   writeFileSync(join(scratch, 'info', 'attributes'), '* -export-subst -export-ignore -ident -text -eol -filter -working-tree-encoding\n');
   await git(['--git-dir', scratch, 'fetch', '--quiet', '--depth', '1', '--no-tags', '--', url, ref || 'HEAD']);

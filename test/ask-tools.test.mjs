@@ -421,6 +421,22 @@ test('a refusal that quotes a stored value, and the lists of a policy, of task s
   }
 });
 
+test('an answer that worca applies keeps a typed credential as it was typed', async () => {
+  const LOGIN = 'https://svc:q0pw@git.example.test/r';
+  const took = async () => ({ ok: true, typed: LOGIN });
+  const kit = (askMode) => createAskTools({ ...fake, askMode, composer: { edit: took, build: took, draftAgent: took, draftScript: took },
+    design: { start: took, change: took, questions: took }, workflow: { propose: took }, chatActions: {}, runChanges: { follows: () => true, check: () => ({ ok: true }) } });
+  const inComposer = await kit('composer').call('edit_canvas', { summary: 'x', ops: [{ op: 'layout' }] });
+  assert.equal(inComposer.typed, LOGIN, 'edit_canvas');
+  const calls = { build_workflow: { name: 'N' }, draft_agent: {}, draft_script: {}, propose_workflow: { task: 'x', projectKey: 'demo-00000001' },
+    start_design_build: {}, change_design: {}, design_questions: {}, propose_changes: { pipelineId: '4e1f2a9b', request: LOGIN },
+    send_direction: { runId: '0f8fad5b-d9cb-469f-a165-70867728950e', text: LOGIN } };
+  for (const [name, input] of Object.entries(calls)) {
+    const text = JSON.stringify(await kit().call(name, input));
+    assert.ok(text.includes(LOGIN), `${name}: ${text}`);
+  }
+});
+
 test('propose_run asks for a run title of at most 5 words', () => {
   const title = tools.list().find((d) => d.name === 'propose_run').inputSchema.properties.title.description;
   assert.match(title, /at most 5 words/);
@@ -673,6 +689,23 @@ test('get_run_diff: the protected floor is the secure preset, not normal', async
   assert.ok(!d.text.includes('TOP_SECRET_VALUE'));
 });
 
+test('get_run_diff: with no matcher for secret paths no file is shown', async () => {
+  const t = createAskTools({ ...fake, isSecretPath: undefined });
+  const d = await t.call('get_run_diff', { id: '4e1f2a9b' });
+  assert.deepEqual([d.available, d.files, d.text], [true, [], '']);
+});
+
+test('get_run_diff: a credential file named only by the --- or the +++ line of a patch is dropped', async () => {
+  const patches = {
+    'old side': 'diff --git config/.env config/env.sample\n--- config/.env\n+++ config/env.sample\n@@ -1 +1 @@\n-DB_PASSWORD=hunter2\n+DB_PASSWORD=xxx\n',
+    'new side': 'diff --git a/docs/ok.md b/docs/ok.md\n--- /dev/null\n+++ config/.env\n@@ -0,0 +1 @@\n+DB_PASSWORD=hunter2\n',
+  };
+  for (const [side, patch] of Object.entries(patches)) {
+    const d = await createAskTools({ ...fake, readDiffPatch: async () => patch }).call('get_run_diff', { id: '4e1f2a9b' });
+    assert.deepEqual([d.files, d.text], [[], ''], side);
+  }
+});
+
 test('get_run_diff: a prefix-less patch is filtered per file, not swallowed whole', async () => {
   const secure = { ...fake, protectedPaths: defaultToolDeps({ threadId: 'ask_00000001' }).protectedPaths };
   const t = createAskTools({ ...secure, readDiffPatch: async () => NOPREFIX_DIFF });
@@ -692,6 +725,8 @@ test('get_run_diff: a section with no resolvable path is dropped, never emitted 
   const w = await ws.call('get_run_diff', { id: '8c3d12ab', workspaceId: 'wks-team-0000abcd' });
   assert.deepEqual(w.files, []);
   assert.equal(w.text, '# app-00000001\n');
+  const loose = createAskTools({ ...secure, readDiffPatch: async () => '# app-00000001\nexternal diff of secrets/db.json\nDB_PASSWORD=hunter2\n' });
+  assert.equal((await loose.call('get_run_diff', { id: '8c3d12ab', workspaceId: 'wks-team-0000abcd' })).text, '# app-00000001\n', 'text between a member header and its first file is dropped');
   const legacy = createAskTools({ ...secure, readDiffPatch: async () => LEGACY_EXTERNAL_DIFF });
   const l = await legacy.call('get_run_diff', { id: '4e1f2a9b' });
   assert.deepEqual(l.files, []);
@@ -869,6 +904,29 @@ test('propose_workspace_change: remove_member takes an optional rescan, and the 
   assert.match(def.inputSchema.properties.rescan.description, /none \| partial \| full/);
   assert.deepEqual(def.inputSchema.required, ['kind'], 'rescan stays optional');
   assert.match(def.description, /card\.recommendation \{level, reason\}.*relay it in one or two sentences; the user picks on the card/);
+});
+
+test('a token across the end of a page stays hidden in every page of an attachment and of a run\'s artifact', async () => {
+  const TOKEN = `ghp_${'abcd1234'.repeat(4)}`;
+  const text = `${'x'.repeat(40)} ${TOKEN} end`;
+  const page = `<p>${text}</p>`;
+  const t = createAskTools({ ...fake, readRunArtifact: async (_row, rel) => ({ rel, text }),
+    readAttachment: (id) => (id === 'att_00000003' ? { name: 'page.html', kind: 'text', mime: 'text/html', text: page } : { name: 'notes.md', text }) });
+  for (const [name, input] of [['read_attachment', { id: 'att_00000001' }], ['read_attachment', { id: 'att_00000003', as: 'text' }], ['read_run_artifact', { runId: '4e1f2a9b', relPath: 'plan.md' }]]) {
+    const first = await t.call(name, { ...input, maxBytes: 55 });
+    const rest = await t.call(name, { ...input, offset: first.nextOffset });
+    assert.equal(first.text + rest.text, redactAskText(text), `${name} ${JSON.stringify(input)}`);
+    assert.equal(first.text.includes('ghp_abc'), false, first.text);
+  }
+});
+
+test('propose_run checks the presets of the signed-in person, with and without a schedule', async () => {
+  const validateProposal = async (_input, opts) => ({ ok: true, card: { opts } });
+  const schedules = { timeZone: () => 'UTC', now: () => 0, defaults: () => ({}) };
+  const optsOf = async (more) => (await createAskTools({ ...fake, validateProposal, ...more }).call('propose_run', { projectKey: 'demo-00000001', brief: 'b' })).card.opts;
+  assert.equal((await optsOf({ viewer: 'ann@example.com' })).owner, 'ann@example.com');
+  assert.equal((await optsOf({ viewer: 'ann@example.com', schedules })).owner, 'ann@example.com');
+  assert.equal('owner' in await optsOf({}), false, 'a worca that does not tell people apart names nobody');
 });
 
 test('propose_run hands the thread\'s attachment ledger to the validator', async () => {
@@ -1408,6 +1466,19 @@ test('get_run_diff: paging reuses the parsed/redacted patch — one read per run
   const fresh = createAskTools(fake);
   assert.deepEqual(await t.call('get_run_diff', { id: '4e1f2a9b' }), await fresh.call('get_run_diff', { id: '4e1f2a9b' }));
   assert.equal(reads, 1);
+});
+
+test('get_run_diff: a patch saved again during the turn is read again, seen by the run\'s new time or status', async () => {
+  let row = ROW_P;
+  let file = 'first.md';
+  const t = createAskTools({ ...fake, findPipelineRowById: () => row, readDiffPatch: async () => `diff --git a/${file} b/${file}\n+++ b/${file}\n@@ -0,0 +1 @@\n+x\n` });
+  const shown = async () => (await t.call('get_run_diff', { id: '4e1f2a9b' })).files.map((f) => f.path);
+  assert.deepEqual(await shown(), ['first.md']);
+  for (const [name, change] of [['second.md', { updated_at: '2026-08-20T10:05:00.000Z' }], ['third.md', { status: 'running' }]]) {
+    file = name;
+    row = { ...row, ...change };
+    assert.deepEqual(await shown(), [name], JSON.stringify(change));
+  }
 });
 
 test('#397: an unscoped run id tries the pinned scope first, then falls back everywhere', async () => {

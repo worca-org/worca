@@ -69,7 +69,6 @@ export function standInFiles(name, { node = process.execPath, script = TRY_GUARD
   return { sh: `#!/bin/sh\nexec "${fwd(node)}" "${fwd(script)}" --stand-in ${name} "$@"\n`, cmd };
 }
 
-// Why: Another try may start a stand-in right now: a plain write would hand it half a script.
 function writeIfChanged(file, text, mode = null) {
   let same = false;
   try { same = readFileSync(file, 'utf8') === text; } catch {}

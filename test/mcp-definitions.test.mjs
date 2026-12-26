@@ -178,6 +178,12 @@ test('url forms: string, one field ref, array; loopback http; secrets in path an
   assert.doesNotMatch(errorsOf(http({ url: ['https://x.dev/mcp?org=', { field: 'a' }, '&token=mcpfield00x'], fields: [F('a', { required: true })] })), /field a is the value/);
 });
 
+test('url parts that make no URL come back as a result, never as a throw', () => {
+  const fields = [F('host', { required: true })];
+  assert.equal(errorsOf(http({ url: ['https://[', { field: 'host' }], fields })), 'url: not a valid URL');
+  assert.equal(errorsOf(http({ url: [{ field: 'host' }, '://['], fields })), '');
+});
+
 test('url checks stay linear in the number of field refs (a manifest, a policy entry, the manual form)', () => {
   const query = ['https://x.dev/mcp?'];
   for (let i = 0; i < 16000; i++) query.push({ field: 'a' }, '&token=mcpfield15999x&');

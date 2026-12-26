@@ -134,7 +134,6 @@ export async function migrateSharedActors(projectDir, { names = [], dryRun = fal
   if (!known.size) return refuse('no-names', 'no known sign-in names; pass --name', { slug });
 
   if (!dryRun) {
-    // Why: flushProject takes this lock too, and it is not re-entrant: inside it the command waits forever.
     const flushed = await flushProject(projectDir);
     if (!flushed.ok || flushed.pending > 0) return refuse('flush-failed', `${flushed.pending || 'some'} run(s) still pending; run \`worca metrics push\` first`, { slug });
     if (hooks.afterFlush) await hooks.afterFlush();

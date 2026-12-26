@@ -199,10 +199,11 @@ test('a booking that fails after a paid call is logged with its amount, then thr
   const orig = console.error; console.error = (...a) => { lines.push(a.join(' ')); };
   try {
     const h = harness({ judge: { book: () => { throw new Error('disk full'); } } });
-    const ex = example([{ text: 'Names a success metric' }]);
+    const ex = example([{ text: 'Names a success metric' }, { text: 'Explains the legal reasons' }]);
     const runner = createTestRunner(h.deps);
     const run = await runner.start({ workflowId: WF, kind: 'once', b: 'draft', exampleIds: [ex.id], tries: 1 });
     await waitDone(runner, run.id);
+    assert.ok(!h.calls.includes('Explains the legal reasons'), 'no other paid call follows one that could not be booked');
     const [t] = store.triesOfRun(run.id);
     assert.ok(t.status === 'passed' || t.status === 'failed', `the try ended ${t.status}`);
     assert.notEqual(store.readTestRun(run.id).status, 'running');
@@ -210,6 +211,13 @@ test('a booking that fails after a paid call is logged with its amount, then thr
     assert.ok(line, `a log line says the spend was not recorded: ${lines.join(' | ')}`);
     for (const part of ['0.1', 'billed', 'claude-haiku-4-5', WF, ex.id, String(run.id)]) assert.ok(line.includes(part), `the line names ${part}: ${line}`);
   } finally { console.error = orig; }
+});
+
+test('a check of the criteria that fails is told in the log, never to its caller, and the next check can start', async (t) => {
+  const log = t.mock.method(console, 'error', () => {});
+  const runner = createTestRunner({ judgeMissing: async () => { throw new Error('disk full'); }, notify() {} });
+  for (const id of [1, 2]) await runner.checkCriteriaLater({ id, workflowId: WF, exampleIds: [] });
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments[0]), [1, 2].map((id) => `[workflow-tests] could not check the criteria of test ${id}: disk full`));
 });
 
 test('the cap of the test holds between the two asks of a judge: an unreadable first reply, a cap reached, no second call', async () => {

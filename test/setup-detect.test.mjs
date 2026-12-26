@@ -183,6 +183,7 @@ for (const [name, over, id, state, line] of [
   ['git not-probed', { git: fast({ available: false, reason: 'not-probed' }) }, 'git', 'warn', "Git hasn't been checked yet."],
   ['no proxy env', { sourceEnv: () => ({}) }, 'proxyEnv', 'no', 'No proxy is set in your environment.'],
   ['scheme-less proxy env', { sourceEnv: () => ({ HTTPS_PROXY: 'jdoe:secret@proxy.acme.example:8080' }) }, 'proxyEnv', 'ok', 'Your environment sends traffic through proxy.acme.example:8080.'],
+  ['the only proxy is Worca\'s own egress sidecar', { processEnv: () => ({ WORCA_EGRESS_API_URL: 'http://egress:8787' }) }, 'proxyEnv', 'no', 'No proxy is set in your environment.'],
   ['direct ok', { direct: fast(true) }, 'direct', 'ok', 'api.anthropic.com answers directly.'],
   ['no engine ready', { engines: fast([{ name: 'claude', label: 'Claude Code', ready: false, reason: null }]) }, 'harnesses', 'no', 'No engine is ready on this machine.'],
   ['no ollama', { ollama: fast(null) }, 'ollama', 'no', 'No Ollama is running on port 11434.'],

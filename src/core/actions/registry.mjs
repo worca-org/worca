@@ -23,7 +23,6 @@ export class ActionRegistry extends EventEmitter {
     this.pidFile = pidFile; this.stateFile = stateFile; this.portRange = portRange; this.platform = platform; this.now = now;
     this._stateTimer = null;
     this.instances = new Map();
-    // Why: One at a time: two starts that probe together could both be given the same free port.
     this._alloc = Promise.resolve();
   }
 
@@ -82,7 +81,6 @@ export class ActionRegistry extends EventEmitter {
         slot.reserved.add(ports[e.name]);
       }
     });
-    // Why: Without this catch one failed allocation makes every later start fail until a restart.
     this._alloc = alloc.catch(() => {});
     await alloc;
 
@@ -157,10 +155,8 @@ export class ActionRegistry extends EventEmitter {
 
   async stop(instanceId) {
     let slot = this.instances.get(instanceId);
-    // Why: Wait for a start still under way: its process would appear after the stop and run on unseen.
     if (slot?.pending) { await slot.pending.catch(() => {}); slot = this.instances.get(instanceId); }
     if (!slot || !ACTIVE.has(slot.snap.status)) return false;
-    // Why: Set before the kill: a task that exits with 0 on the signal would count as passed in its stack.
     slot.snap.status = 'stopped';
     this._sys(instanceId, 'stopping…');
     await stopProcess(slot.child, { platform: this.platform });
@@ -238,7 +234,6 @@ export class ActionRegistry extends EventEmitter {
     try {
       mkdirSync(dirname(this.pidFile), { recursive: true });
       writeFileAtomicSync(this.pidFile, JSON.stringify(rows));
-    // Why: Runs in a child's close handler too: a throw (a full disk) would end the server.
     } catch {}
   }
 }
@@ -261,7 +256,6 @@ export async function reapOrphans({ pidFile, isAlive = defaultAlive, isGroupLead
   let n = 0;
   const keep = [];
   for (const r of rows) {
-    // Why: Another live server may own a row: killing its process would stop a service still in use.
     if (r?.ownerPid && r.ownerPid !== process.pid && !isAlive(r.ownerPid)) {
       if (isAlive(r.pid) && await isGroupLeader(r.pid)) { kill(r.pid); n++; }
     } else keep.push(r);

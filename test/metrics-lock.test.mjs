@@ -1,12 +1,13 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, rmSync, existsSync, utimesSync } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { acquireLock } from '../src/core/metrics/lock.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
-import { watchOpens } from './helpers/fs-gate.mjs';
+import { gateRename, patchFs, watchOpens } from './helpers/fs-gate.mjs';
 
 const CHILD = resolve(dirname(fileURLToPath(import.meta.url)), 'fixtures/team-metrics/lock-child.mjs');
 const dir = tmpDir('worca-lock-');
@@ -61,6 +62,41 @@ test('a lock left by a dead pid is taken over', async () => {
   await release();
 });
 
+test('a lock that stopped beating is taken over although a program with its pid runs: the pid can be another one\'s by now', async () => {
+  const lock = join(dir, 'reused-pid.lock');
+  writeFileSync(lock, JSON.stringify({ pid: process.ppid, token: 'x', at: new Date(Date.now() - 60_000).toISOString() }));
+  await (await acquireLock(lock, { staleMs: 30_000, timeoutMs: 0, pollMs: 1 }))();
+  assert.equal(existsSync(lock), false);
+});
+
+test('an empty or half-written lock belongs to its creator while it is new, and is taken over once it is old', async () => {
+  const lock = join(dir, 'half.lock');
+  const old = new Date(Date.now() - 60_000);
+  for (const text of ['', '{"pid":12']) {
+    writeFileSync(lock, text);
+    await assert.rejects(acquireLock(lock, { staleMs: 30_000, timeoutMs: 0, pollMs: 1 }), { code: 'LOCK_TIMEOUT' });
+    assert.equal(readFileSync(lock, 'utf8'), text);
+    utimesSync(lock, old, old);
+    await (await acquireLock(lock, { staleMs: 30_000, timeoutMs: 0, pollMs: 1 }))();
+  }
+});
+
+test('two waiters that see the same dead lock never both get it: one clears it away, the other waits', async (t) => {
+  const lock = join(dir, 'two-waiters.lock');
+  writeFileSync(lock, JSON.stringify({ pid: 999999, at: new Date().toISOString() }));
+  let clearing, goOn;
+  const atClear = new Promise((r) => { clearing = r; });
+  const gate = new Promise((r) => { goOn = r; });
+  t.after(patchFs('rm', (orig) => async (file, ...rest) => {
+    if (file === lock && clearing) { clearing(); clearing = null; await gate; }
+    return orig(file, ...rest);
+  }));
+  const first = acquireLock(lock, { pollMs: 1 });
+  await atClear;
+  try { await assert.rejects(acquireLock(lock, { timeoutMs: 0, pollMs: 1 }), { code: 'LOCK_TIMEOUT' }); } finally { goOn(); }
+  await (await first)();
+});
+
 test('a live foreign lock times out with LOCK_TIMEOUT', async () => {
   const lock = join(dir, 'busy.lock');
   writeFileSync(lock, JSON.stringify({ pid: process.ppid, token: 'x', at: new Date().toISOString() }));
@@ -95,4 +131,22 @@ test('a heartbeat in flight during release never resurrects the lock', async () 
     await new Promise((r) => setTimeout(r, 5));
     assert.equal(existsSync(lock), false, `lock ${i} came back after release`);
   }
+});
+
+test('a heartbeat slower than the time to the next one is over before release is: the lock stays gone', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const lock = join(dir, 'slow-beat.lock');
+  const write = gateRename((file) => file === lock);
+  t.after(write.restore);
+  const diskTurns = async (n) => { for (let i = 0; i < n; i += 1) await stat(dir); };
+  const release = await acquireLock(lock, { heartbeatMs: 20 });
+  t.mock.timers.tick(20);
+  await write.atGate;
+  t.mock.timers.tick(20);
+  const released = release();
+  await Promise.race([released, diskTurns(200)]);
+  write.release();
+  await released;
+  await diskTurns(50);
+  assert.equal(existsSync(lock), false);
 });

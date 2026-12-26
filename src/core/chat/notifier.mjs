@@ -13,8 +13,6 @@ export function createNotifier({ channelHost, getPrefs, chatContext, logger = ()
     return l;
   };
 
-  // Why: No caller awaits this: an error that gets out is an unhandled rejection, which ends the server.
-  // Why: Nobody awaits deliver: anything it throws is an unhandled rejection and ends the server.
   async function deliver(message, skip = null) {
     let prefs;
     try { prefs = getPrefs(); } catch { prefs = { notify: {}, channels: {} }; }

@@ -17,7 +17,6 @@ const UNRESOLVED_MAX = 200;
 const BRIEF_FACTS_MAX = 20;
 const KEY_MAX = 300;
 const byStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-// Why: Redact before the cut: half a secret matches no rule, so its first part would be stored.
 const msg = (err) => redactSecrets(String((err && err.message) || err || 'unknown error')).slice(0, 300);
 const str = (v, max) => (typeof v === 'string' && v.trim() ? redactSecrets(v.trim()).slice(0, max) : null);
 const relOk = (f) => typeof f === 'string' && f.length > 0 && !f.startsWith('/') && !/^[A-Za-z]:/.test(f)
@@ -202,7 +201,6 @@ async function probeGraph(dir, head) {
       await fh.read(buf, 0, len, bytes - len);
       built = /"built_at_commit"\s*:\s*"([0-9a-fA-F]{7,64})"/.exec(buf.toString('utf8'))?.[1] ?? null;
     }
-  // Why: A broken graph.json must not throw here: the extract of every member would fail with it.
   } catch {} finally { await fh.close(); }
   return { path, bytes, nodes, fresh: !!built && !!head && built === head };
 }

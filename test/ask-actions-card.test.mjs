@@ -90,6 +90,14 @@ test('project card: a first config adds setup + every action with its command; a
   ]);
 });
 
+test('the card shows a command, a Windows command and a setup command of 3,000 characters whole', async () => {
+  const long = (start) => `${start} ${'--flag '.repeat(430)}--end`;
+  const action = { ...TEST, cmd: long('npm test'), cmdWin32: long('npm.cmd test') };
+  const { card } = await validator()({ kind: 'project', projectKey: 'web-0000aaaa', setup: long('npm ci'), actions: [action] });
+  assert.equal(card.changes[0].after, long('npm ci'));
+  assert.deepEqual(card.changes[1].after.split('\n').slice(0, 2), [action.cmd, `Windows: ${action.cmdWin32}`]);
+});
+
 test('redaction: an action sent back redacted but unchanged keeps the stored secret; a changed one is refused', async () => {
   const secret = 'sk-ant-abcdefghijklmnopqrstuvwxyz012345';
   const SEEDED = { ...TEST, env: [{ name: 'ANTHROPIC_API_KEY', type: 'text', value: secret }] };
@@ -254,6 +262,18 @@ test('tools: five Actions tools with the bundle, none without; nothing starts, s
   assert.deepEqual(seen, [{ kind: 'project', actions: [], projectKey: 'web-0000aaaa' }]);
   const bare = createAskTools({ limits: ASK_LIMITS });
   assert.equal(bare.list().some((d) => /actions|checkout|stacks/.test(d.name)), false);
+});
+
+test('every Actions tool that reads hides a token from the model', async () => {
+  const { createAskTools } = await import('./helpers/ask-tools.mjs');
+  const { ASK_LIMITS } = await import('../src/core/ask/limits.mjs');
+  const holds = async () => ({ cmd: `echo ghp_${'a1B2'.repeat(9)}` });
+  const t = createAskTools({ limits: ASK_LIMITS, redact: redactAskText, lookupPipelineRow: (key, id) => ({ id, project_key: key }), findPipelineRowById: () => null,
+    actions: { projectActions: holds, workspaceStacks: holds, runCheckout: holds, runningActions: holds } });
+  for (const [tool, input] of [['get_project_actions', { projectKey: 'web-0000aaaa' }], ['get_workspace_stacks', { workspaceId: WS.id }],
+    ['get_run_checkout', { id: 'p1', projectKey: 'web-0000aaaa' }], ['list_running_actions', {}]]) {
+    assert.deepEqual(await t.call(tool, input), { cmd: 'echo ghp_<redacted>' }, tool);
+  }
 });
 
 test('state file: the log tail is masked before a line is cut, and a private key on several lines is masked on each', () => {
@@ -441,4 +461,17 @@ test('apply: a card made before the actions or the stacks changed is refused, an
   await updateWorkspaceStacks(ws.id, other('Meanwhile'));
   await assert.rejects(applyActionsChange(stacks), { code: 'STALE', message: /^the stacks of .+ changed since/ });
   assert.deepEqual(readWorkspaceStacks(ws.id).map((s) => s.label), ['Dev', 'Meanwhile']);
+});
+
+test('apply: stacks saved while the card reads the members are not overwritten', async () => {
+  const { validateActionsChange, applyActionsChange } = await import('../src/core/ask/actions-deps.mjs');
+  const { writeProjectActions } = await import('../src/core/config.mjs');
+  const { updateWorkspaceStacks, readWorkspaceStacks, workspaceMembers } = await import('../src/core/workspaces.mjs');
+  writeProjectActions(project.key, { actions: [TEST] });
+  const stack = (label) => [{ id: 'ci', label, kind: 'task', steps: [{ member: project.key, action: 'test', env: [] }] }];
+  await updateWorkspaceStacks(ws.id, stack('Before'));
+  const { card } = await validateActionsChange({ kind: 'stacks', workspaceId: ws.id, stacks: stack('Card') });
+  const members = async (id) => { await updateWorkspaceStacks(id, stack('Meanwhile')); return workspaceMembers(id); };
+  await assert.rejects(applyActionsChange(card, { members }), { code: 'STALE' });
+  assert.deepEqual(readWorkspaceStacks(ws.id).map((s) => s.label), ['Meanwhile']);
 });

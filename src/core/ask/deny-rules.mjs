@@ -88,7 +88,6 @@ function foldUnit(c) {
 }
 const foldCase = (s) => { let out = ''; for (let i = 0; i < s.length; i += 1) out += foldUnit(s[i]); return out; };
 
-// Why: Ignore case where the file system does: a case-exact match would let .ENV past the rule for .env.
 export function globMatcher(glob, { caseInsensitive = process.platform === 'darwin' || process.platform === 'win32' } = {}) {
   const fold = caseInsensitive ? foldCase : (s) => s;
   const toks = globTokens(fold(String(glob)));

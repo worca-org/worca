@@ -4,7 +4,6 @@
   var NS = 'worca-design';
   var VERSION = 1;
   var SECTION_ID_RE = /^[a-z][a-z0-9-]{0,31}$/;
-  // Why: A copy of the cap in src/shared: raised there alone, this frame refuses every larger plan.
   var MAX_SECTIONS = 40;
   var ERR_MESSAGE_MAX = 300;
   var NONCE_RE = /^#n=([^&#]{1,256})/;
@@ -204,7 +203,6 @@
   var ANIMATIONS = 'set,animate';
   var HREF_NAME_RE = /(^|:)href$/;
   var URL_ATTRS = ['href', 'xlink:href', 'src', 'action', 'formaction', 'data'];
-  // Why: A browser also drops control characters here, so testing only spaces would let a script URL through.
   var URL_JUNK_RE = /[\x00-\x20]/g;
   var SCRIPT_URL_RE = /^(javascript|vbscript):/i;
   var EST_HEIGHT_MAX = 20000;
@@ -263,7 +261,6 @@
     return NODE_API[name].apply(node, Array.prototype.slice.call(arguments, 2));
   }
 
-  // Why: All that morphdom reads: leave one out and a form control of that name keeps old text on the page.
   var MORPH_MEMBERS = ['nodeName', 'nodeType', 'attributes', 'firstChild', 'nextSibling', 'parentNode', 'actualize', 'isSameNode',
     'getAttribute', 'getAttributeNS', 'hasAttribute', 'hasAttributeNS', 'setAttribute', 'setAttributeNS', 'removeAttribute',
     'removeAttributeNS', 'appendChild', 'insertBefore', 'removeChild', 'replaceChild'];
@@ -360,7 +357,6 @@
     var greeted = false;
     var kind = null;
     var canvas = null;
-    // Why: The deck names its first slide before the parent listens, so the first hello says it again.
     var inView = null;
     var counts = new Map();
 
@@ -727,7 +723,6 @@
           root = next;
         } else {
           try {
-            // Why: morphdom would call document.createElement here, which a section's markup can replace.
             if (!sameTag) {
               var swap = docCall('createElementNS', ns, tag);
               nodeCall('setAttribute', swap, 'data-section', id);

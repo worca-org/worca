@@ -107,6 +107,13 @@ test('an unreadable reply, a thrown call, a budget refusal and a missing feature
   assert.deepEqual(await checkNote(999999, 'a note', deps(fakeRunner([{ conflicts: [] }]))), SKIPPED);
 });
 
+test('a check whose reply cannot be read is charged: the call was paid for', async () => {
+  const f = feature();
+  assert.deepEqual(await checkNote(f.seq, 'a note', deps(fakeRunner(['not json at all'], 0.07))), SKIPPED);
+  assert.deepEqual(ledger(f.seq).map((r) => r.amount_usd), [0.07]);
+  assert.ok(Math.abs(getFeature(f.seq).costUsd - 0.07) < 1e-9);
+});
+
 test('a busy feature is skipped without a call', async () => {
   const f = feature();
   setContext('project', 'shop-1234abcd', { lookAtCode: false });

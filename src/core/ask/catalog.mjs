@@ -127,7 +127,6 @@ export function createCatalog({
     const [projects, workspaces, workflows] = await Promise.all([listProjects(), listWorkspaces(), listWorkflows()]);
     let registry = {};
     try { registry = loadAgentRegistry() || {}; } catch { registry = {}; }
-    // Why: A model catalog that cannot be read must not take down the whole chat prompt.
     let models = [];
     try { models = modelFacts(await listModels(''), { costOf }); } catch { models = []; }
     const builtins = [defaultWorkflow, ...builtinWorkflows];

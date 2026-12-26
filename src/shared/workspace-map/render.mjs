@@ -9,7 +9,6 @@ const SEP = String.fromCharCode(0);
 const TAG_OPEN = /<(?=[A-Za-z!?/])/g;
 const noTag = (s) => s.replace(/(?:https?:\/\/|ftp:\/\/|www\.)\S*/gi, (u) => u.replace(TAG_OPEN, '&lt;'))
   .replace(/(?<!\\)((?:\\\\)*)<(?=[A-Za-z!?/])/g, '$1\\<');
-// Why: Redact first: once a tag is escaped, the redactor no longer sees the secret inside it.
 const oneLine = (s) => (typeof s === 'string' ? noTag(redactSecrets(s.replace(/\s+/g, ' ').trim())) : '');
 const oneLinePath = (s) => (typeof s === 'string' ? redactSecrets(s.replace(/[\r\n\v\f\x85\p{Zl}\p{Zp}]+/gu, ' ').trim()) : '');
 const clip = (s, n) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s);

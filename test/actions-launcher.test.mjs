@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 import {
   shellQuote, quoteLeadingPath, buildLauncherCommand, launcherWarning, installedLaunchers, launchAndWatch,
 } from '../src/core/actions/launcher.mjs';
@@ -190,6 +193,18 @@ test('launchAndWatch runs a real shell line (POSIX): a missing program fails wit
   const r = await launchAndWatch(missing, { spawn, watchMs: 4000 });
   assert.equal(r.ok, false);
   assert.match(r.error, /worca-no-such-editor-xyz/);
+});
+
+test('launchAndWatch: an editor that writes to stderr after the watch window still runs to its end', { skip: process.platform === 'win32' }, async () => {
+  const { spawn } = await import('node:child_process');
+  const go = join(tmpDir('launcher-late-'), 'go');
+  const late = { file: '/bin/sh', args: ['-c', `until [ -e "${go}" ]; do sleep 0.01; done; echo late >&2; exit 7`] };
+  let child;
+  try {
+    assert.deepEqual(await launchAndWatch(late, { spawn: (...a) => { child = spawn(...a); return child; }, watchMs: 10 }), { ok: true });
+  } finally { writeFileSync(go, ''); }
+  child.ref();
+  assert.deepEqual(await once(child, 'exit'), [7, null]);
 });
 
 test('lineForPickedApp: a known app gets its own command; any other app opens the folder the general way', async () => {

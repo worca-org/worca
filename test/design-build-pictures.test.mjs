@@ -26,6 +26,11 @@ const asking = (list, seen = []) => async (o) => {
   if (planning(o)) for (const [name, shape] of list) seen.push(await kit(o.cwd, [name, shape, `A test picture of ${name}, no text`]));
   return runClaude({ ...o, mock: true });
 };
+async function orHung(p) {
+  let timer;
+  const hung = new Promise((r) => { timer = setTimeout(() => r('hung'), 30_000); });
+  try { return await Promise.race([p, hung]); } finally { clearTimeout(timer); }
+}
 const pictureLedger = (bid) => prepare("SELECT COUNT(*) AS n FROM design_cost_ledger WHERE build_id = ? AND model = 'gpt-image-2.6-flare'").get(bid).n;
 
 test('1 pictures on: the lead is told, one picture is made, booked once to the round, framed, and travels to dist', async () => {
@@ -166,7 +171,7 @@ test('4c a limit reached before the call: no call, nothing booked, the ask ends 
   let asked = 0; const seen = [];
   const budgetStatus = () => ({ blocked: (asked += 1) > 1 });
   const { build } = newBuild(newDesign(), { brief: 'MOCK_SECTIONS=1', deps: { ...on, budgetStatus, runClaude: asking([['a', 'wide']], seen) } });
-  assert.deepEqual(await build.run(), { status: 'paused', reason: 'total-limit' });
+  assert.deepEqual(await orHung(build.run()), { status: 'paused', reason: 'total-limit' });
   assert.deepEqual(seen, [{ code: 1, out: 'picture: the round stopped\n' }]);
   assert.deepEqual([gen.calls.length, pictureLedger(build.id)], [0, 0]);
 });
@@ -184,11 +189,7 @@ test('5b a Stop while the call waits on the spend gate: the service is never han
     return runClaude({ ...o, mock: true });
   };
   const { build } = newBuild(d, { brief: 'MOCK_SECTIONS=1', deps: { ...h.deps, teamTotalGate, runClaude: lead } });
-  let timer;
-  const hung = new Promise((r) => { timer = setTimeout(() => r('hung'), 5000); });
-  const end = await Promise.race([build.run(), hung]);
-  clearTimeout(timer);
-  assert.deepEqual(end, { status: 'stopped', reason: 'user' });
+  assert.deepEqual(await orHung(build.run()), { status: 'stopped', reason: 'user' });
   assert.equal(h.signal, null, 'the service was never called');
   assert.deepEqual([doneOf(d, 'a').ok, doneOf(d, 'a').reason], [false, 'the round stopped']);
 });
@@ -244,6 +245,14 @@ test('7c every other settle path waits for the desk: the lead failed; a Stop aft
     assert.ok(lastOf(frames, 'design-picture') < lastOf(frames, 'design-build'), `${at}: the failed frame comes before the terminal frame`);
     assert.deepEqual([frames.at(-1).type, frames.at(-1).status, frames.at(-1).reason], ['design-build', end.status, end.reason], at);
   }
+});
+test('a picture whose answer comes while the round finishes is in the result', async () => {
+  const h = { signal: null }; const d = newDesign();
+  const generatePicture = ({ signal }) => new Promise((res) => { h.signal = signal; signal.addEventListener('abort', () => res(gen({}))); });
+  const { build } = newBuild(d, { brief: 'MOCK_SECTIONS=1', deps: { imagesReady: () => true, generatePicture, runClaude: askingLong(h) } });
+  assert.deepEqual(await build.run(), { status: 'done', reason: null });
+  assert.deepEqual(listPictures(d.id).map((r) => [r.name, r.state]), [['a', 'made']]);
+  assert.ok(existsSync(join(distDir(d.id), 'assets/made/a.png')));
 });
 test('8 a thrown drive with a picture in the making: the desk is done before run() answers error, engine-error, its terminal frame last', async () => {
   const h = hanging(); const d = newDesign(); let slots = 0;

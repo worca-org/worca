@@ -48,6 +48,23 @@ test('markInterruptedSessions marks a dead owner\'s rows and their running block
   assert.equal(store.markInterruptedSessions({ isAlive: () => false }), 0, 'idempotent');
 });
 
+test('a terminal of another Worca that still runs on the same home is not marked interrupted', async () => {
+  store.insertSession(session('t-other'));
+  const { getDb } = await import('../src/core/db.mjs');
+  getDb().prepare('UPDATE terminal_sessions SET owner_pid = 999999 WHERE id = ?').run('t-other');
+  assert.equal(store.markInterruptedSessions({ isAlive: (pid) => pid === 999999 }), 0);
+  assert.equal(store.getSession('t-other').status, 'running');
+  store.endSession('t-other', { status: 'closed' });
+});
+
+test('an audit line that cannot be saved is told in the log and throws nothing', async (t) => {
+  const { getDb } = await import('../src/core/db.mjs');
+  const warn = t.mock.method(console, 'warn', () => {});
+  getDb().exec("CREATE TEMP TRIGGER audit_fault BEFORE INSERT ON terminal_audit BEGIN SELECT RAISE(ABORT, 'disk full (injected)'); END;");
+  try { store.recordAudit({ sessionId: 't-1', action: 'open' }); } finally { getDb().exec('DROP TRIGGER audit_fault'); }
+  assert.match(warn.mock.calls[0].arguments[0], /audit write failed \(open\): disk full/);
+});
+
 test('a running row stamped with this very pid is stale unless it is live here (pid reuse after a container restart)', () => {
   store.insertSession(session('t-3'));
   store.insertSession(session('t-4'));

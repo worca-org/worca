@@ -1,9 +1,12 @@
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
+import { readdirSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { _resetForTests } from '../src/core/db.mjs';
 import { judgeCriterion, modelCall, firstLine } from '../src/core/workflow-tests/judge.mjs';
 import { JUDGE_SYSTEM_PROMPT, judgeSystemPrompt, fenceTag, parseJudgeReply, proofFound, mockJudgement, clipText, judgePrompt, fenced, CHANGES_HEADING } from '../src/core/workflow-tests/judge-prompt.mjs';
+import { worcaHome } from '../src/core/projects.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 let home;
@@ -123,6 +126,15 @@ test('the call: no tools, Worca\'s system prompt replaces Claude Code\'s, no tra
   const g = fake(['{}']);
   await modelCall({ model: 'm', system: 'S', prompt: 'P' }, { ...g.d, userSignIn: () => true });
   assert.equal(g.calls[0].claudeOptions.settingSources, undefined, 'the user settings carry the sign-in: kept, as the interview does');
+});
+
+test('every check runs in a folder of its own that stays empty, so no settings, hooks or CLAUDE.md load into it', async () => {
+  const f = fake(['{}']);
+  const { scratch: _own, ...d } = f.d;
+  for (const prompt of ['one', 'two']) await modelCall({ model: 'm', system: 'S', prompt }, d);
+  const cwd = join(worcaHome(), 'tmp', 'workflow-tests', 'judge');
+  assert.deepEqual(f.calls.flatMap((c) => [c.cwd, c.claudeOptions.cwd]), [cwd, cwd, cwd, cwd]);
+  assert.deepEqual(readdirSync(cwd), []);
 });
 
 test('judgeCriterion: met with proof, booked once', async () => {

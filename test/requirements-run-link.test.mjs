@@ -220,6 +220,10 @@ test('server: runSummary finds a resumed run by its pipeline id; href is the liv
       assert.equal(live.pipelineId, 'fade0001');
       assert.equal(live.href, '#running/resumed-uuid-1');
       assert.equal(live.costUsd, 1.5);
+      const first = { id: 'first-uuid-stopped', orch: {}, kind: 'run', pipelineId: 'fade0001', status: 'stopped' };
+      mod._testing.ctx.runs.set(first.id, first);
+      try { assert.equal(requirementsRunSummary({ runId: first.id, pipelineId: 'fade0001' }).status, 'running', 'the stopped entry the run left behind does not count'); }
+      finally { mod._testing.ctx.runs.delete(first.id); }
     } finally { mod._testing.ctx.runs.delete(entry.id); }
     const settled = requirementsRunSummary({ runId: 'first-uuid-gone', pipelineId: 'fade0001' });
     assert.equal(settled.status, 'paused');

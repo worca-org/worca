@@ -140,6 +140,7 @@ test('a branch git said nothing about is kept, a graph is not built where the re
     assert.deepEqual([r.ok, r.timedOut, /^git gave no answer/.test(r.stderr)], [false, false, true]);
     assert.throws(() => writeProjectFiles('cursor', dir, { '.cursor/cli.json': '{}' }), /git cannot read the repository around/);
   });
+  await withoutAnswer(async () => assert.equal(await onlyOnThisBranch(dir, 'feat'), true, 'nor when git finds the branch and says nothing about who else has its commits'), ['config', 'rev-parse']);
   git(dir, 'update-ref', 'refs/heads/own', git(dir, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'only here'));
   assert.equal(await withDiskError((p) => p === dir, () => onlyOnThisBranch(dir, 'own')), true, 'nor does a disk that errors say that there is no repository');
   await withoutAnswer(() => assert.throws(() => writeProjectFiles('cursor', join(dir, 'pkg'), { '.cursor/cli.json': '{}' }), /git gave no answer in /),

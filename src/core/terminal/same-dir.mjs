@@ -8,7 +8,6 @@ export function sameDir(a, b) {
   try { return realpathSync.native(a) === realpathSync.native(b); } catch { return false; }
 }
 
-// Why: A link inside the root can point out of it; by its text path Ask would run a command outside.
 export function insideDir(dir, root) {
   if (!dir || !root) return false;
   const real = (p) => { try { return realpathSync.native(p); } catch { return resolve(p); } };

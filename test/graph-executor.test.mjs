@@ -316,7 +316,7 @@ test('8d E8: an output the verdict fires that the agent never wrote does not pub
   } finally { _testing.runClaude = null; }
 });
 
-test('8e E6: a retry never reads the previous attempt\'s output or verdict; a bound input is never cleared', async () => {
+test('8e E6: a retry never reads the previous attempt\'s output or verdict; a bound input is never cleared, not even as an output of the same step', async () => {
   const c = ctx8();
   writeFileSync(c.verdict.path, JSON.stringify({ issues: [], summary: 'stale clean' }), 'utf8');
   writeFileSync(c.outputs.review.path, 'stale', 'utf8');
@@ -329,7 +329,7 @@ test('8e E6: a retry never reads the previous attempt\'s output or verdict; a bo
     return { text: 'hit its turn cap' };
   };
   try {
-    await assert.rejects(() => runAgentExecution({ ...c, bindings: { ...c.bindings, inPlace: { type: 'md', path: input } } }),
+    await assert.rejects(() => runAgentExecution({ ...c, bindings: { ...c.bindings, inPlace: { type: 'md', path: input } }, outputs: { ...c.outputs, inPlace: { path: input } } }),
       (e) => e.code === 'VERDICT_MISSING');
     assert.equal(sawVerdict, false, 'the stale verdict was removed before the spawn');
     assert.equal(readFileSync(input, 'utf8'), 'input');
@@ -976,6 +976,17 @@ test('#1450 init guard: a premium [init] model nobody chose stops the spawn with
   assert.equal(seenEvents.find((e) => e.type === 'session')?.modelNote, 'Claude Code picked claude-fable-5-2 (premium).');
 });
 
+test('a step that finishes although its model was refused still stops for the question about that model', async () => {
+  const modelGuard = { requested: undefined, source: null, step: 'Plan', nodeId: 'n_c', stepKey: 'custom', confirmed: [], premium: () => true, routed: () => false };
+  _testing.runClaude = async (opts) => {
+    opts.onEvent({ type: 'session', sessionId: 's-1', model: 'claude-fable-5-2', init: true });
+    return { text: 'done' };
+  };
+  try {
+    await assert.rejects(() => runAgentExecution(ctx8({ claudeOpts: { mock: true, modelGuard } })), { errorClass: 'model_confirm' });
+  } finally { _testing.runClaude = null; }
+});
+
 test('#1450 init guard: a plugin model whose env sets ANTHROPIC_MODEL is compared with that wire id', async () => {
   const cur = pluginCurrentDir('vx-models');
   mkdirSync(cur, { recursive: true });
@@ -1028,6 +1039,18 @@ test('E4: a silent agent whose process tree is still working gets another idle w
   const stopped = await run(silent(0), () => false);
   assert.equal(stopped.err?.code, 'NODE_IDLE_LIMIT');
   assert.equal(stopped.probed[0], 4242);
+});
+
+test('an agent that speaks while Worca looks whether its processes are busy is not stopped as idle', async (t) => {
+  const s = await fakedSpawn(t, { idleLimitMinutes: 5 }, { pid: 4242 });
+  let answer = null;
+  _testing.treeBusy = () => new Promise((resolve) => { answer = resolve; });
+  await s.pass(5 * MIN);
+  s.say();
+  answer(false);
+  await s.pass(1 * MIN);
+  assert.equal(s.stopped(), false);
+  assert.notEqual((await s.finish())?.errorClass, 'time_limit');
 });
 
 test('E4: output during the busy probe wins over its answer; a spawn that ends during it raises no idle limit', async () => {
@@ -1102,6 +1125,19 @@ test('E9/E10: each spawn appends a manifest line (prompt hashes, model, effort, 
     assert.equal(m.outcome, 'ok');
     assert.ok(events.some((e) => e.type === 'scope' && e.paths.length === 1), 'telemetry gets the outside paths');
   } finally { _testing.runClaude = null; }
+});
+
+test('a run log that cannot be written never costs a finished step its result', async () => {
+  const noLog = tmp('worca-exec-nolog-');
+  mkdirSync(join(noLog, 'executions.ndjson'));
+  writeFileSync(join(noLog, 'file'), '');
+  for (const dir of [noLog, join(noLog, 'file', 'run')]) {
+    const c = ctx8();
+    _testing.runClaude = async () => { writeFileSync(c.verdict.path, JSON.stringify({ issues: [], summary: 'ok' })); return { text: 'the answer' }; };
+    try {
+      assert.equal((await runAgentExecution({ ...c, runCtx: { ...c.runCtx, pipelineDir: dir } })).summary, 'the answer');
+    } finally { _testing.runClaude = null; }
+  }
 });
 
 test('E9: the node\'s own port files and Bash words that are not paths are not "outside"; real outside paths still are', async () => {

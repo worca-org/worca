@@ -24,7 +24,6 @@ export async function startBridge(opts = {}) {
   return { port: state.port, secret: state.secret };
 }
 
-// Why: The first caller needs the URL before the server listens: port 0 would give it a dead address.
 export function ensureBridgeSync({ log, fetch: f } = {}) {
   if (!state) state = createState();
   if (log) state.log = log;
@@ -64,7 +63,6 @@ export function ensureBridgeSync({ log, fetch: f } = {}) {
   return { port: state.port, secret: state.secret };
 }
 
-// Why: Not port 0: the URL is handed out before listen() ends, so a run would be sent to port 0.
 function pickPort() { return 20000 + Math.floor(Math.random() * 40000); }
 
 export function bridgeBaseUrl(catalogId, { tag } = {}) {
@@ -110,7 +108,6 @@ function authorized(req) {
   const key = typeof h['x-api-key'] === 'string' ? h['x-api-key'].trim() : '';
   if ((bearer && bearer === state.secret) || (key && key === state.secret)) return { brokerToken: null };
   const tok = bearer || key;
-  // Why: With the broker off, any made-up broker token would pass here and spend the stored provider keys.
   if (brokerEnabled() && BROKER_TOKEN_RE.test(tok)) return { brokerToken: tok };
   return null;
 }

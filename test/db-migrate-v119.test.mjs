@@ -76,6 +76,15 @@ test('a minimal hand-seeded DB without a branch column still migrates', () => {
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
 });
 
+test('old rounds that SQLite cannot hand over are left alone: the upgrade goes on', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec(`CREATE TABLE pipelines (id, title TEXT, branch TEXT, started_at TEXT); PRAGMA user_version = 118;
+    INSERT INTO pipelines VALUES (9007199254740993, 't', '{"resolves":{"runId":"O"}}', '2026-01-01T00:00:00Z')`);
+  assert.throws(() => db.prepare('SELECT id FROM pipelines').all(), { code: 'ERR_OUT_OF_RANGE' });
+  migrate(db);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
+});
+
 test('archived rows are included', () => {
   const db = fresh();
   add(db, 'O', '2026-01-01T00:00:00Z', 'origin', { name: 'x' }, '2026-02-01T00:00:00Z');

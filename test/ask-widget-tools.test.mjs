@@ -12,7 +12,8 @@ import { createAskToolServer, turnOriginOf } from '../src/core/ask/mcp-stdio.mjs
 import { securityToolFamily } from '../src/core/ask/security-tools.mjs';
 import { chatWidgetsToolFamily } from '../src/core/ask/widget-tools.mjs';
 import { RUN_EVENT_NOT_APPLIED } from '../src/core/ask/run-events.mjs';
-import { readWidgetDoc, setWidgetFolded, setWidgetHidden } from '../src/core/chat-widgets/store.mjs';
+import { readWidgetDoc, setWidgetFolded, setWidgetHidden, writeWidgetList } from '../src/core/chat-widgets/store.mjs';
+import { defaultWidgetDeps } from '../src/core/ask/widget-deps.mjs';
 import { getDb } from '../src/core/db.mjs';
 
 useTempHome(after);
@@ -280,6 +281,19 @@ test('an id-only entry for a hidden widget whose Undo ended keeps it hidden in a
   assert.deepEqual(r.hidden, ['todo']);
   assert.deepEqual(readWidgetDoc(t.id).hidden.map((h) => h.id), ['todo']);
   assert.deepEqual(readWidgetDoc(t.id).widgets.map((w) => w.id), ['notes']);
+});
+
+test('a widget sent by id only keeps the change that a run made while the call was checked', async () => {
+  const t = createThread();
+  const { chatWidgets } = defaultWidgetDeps({ threadId: t.id, env: ON });
+  const notes = { id: 'notes', title: 'Notes', rows: [{ label: 'One' }, { label: 'Two' }] };
+  await chatWidgets.set({ widgets: [checklist(), notes] }, { turnOrigin: 'person' });
+  const pending = chatWidgets.set({ widgets: [{ id: 'todo' }, { ...notes, title: 'Notes 2' }] }, { turnOrigin: 'person' });
+  writeWidgetList(t.id, [checklist('done'), notes]);
+  assert.equal((await pending).ok, true);
+  const doc = readWidgetDoc(t.id);
+  assert.equal(doc.widgets.find((w) => w.id === 'todo').rows[1].state, 'done');
+  assert.equal(doc.widgets.find((w) => w.id === 'notes').title, 'Notes 2');
 });
 
 test('get_widgets reads the fold and the hidden ids', async () => {

@@ -76,7 +76,6 @@ async function main() {
       if (writeFrame({ type: 'inbound', msg: full })) return;
       if (withContext && writeFrame({ type: 'inbound', msg: base })) ctx.log('warn', 'emitMessage: chat context over the frame cap dropped');
     },
-    // Why: Named fields only: a platform token the plugin leaves on the event must not reach the host.
     emitInteraction: (evt) => {
       if (!isValidInteraction(evt)) { ctx.log('warn', 'emitInteraction: invalid interaction dropped'); return; }
       writeFrame({ type: 'interaction', evt: {
@@ -296,7 +295,6 @@ async function main() {
         ctx.log('warn', `unexpected host frame "${frame.type}" ignored`);
     }
   }
-  // Why: The host is gone: a worker that lives on competes with the next server's for the same bot.
   await shutdown();
 }
 

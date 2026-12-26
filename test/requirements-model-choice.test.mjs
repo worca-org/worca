@@ -143,6 +143,19 @@ test('setFeatureModel: refused while busy, archived or starting', async () => {
   assert.equal(getFeature(s.seq).model, null);
 });
 
+test('setFeatureModel: refused, and nothing written, when a round starts or the feature is archived while the old model is read', async () => {
+  const choice = { engine: 'codex', model: 'gpt-first', effort: null };
+  const jd = { runClaudeImpl: async () => ({ text: '{"spec":{},"questions":[],"done":true}' }), listModels: async () => [], listProjects: async () => [],
+    openLook: async () => null, onChange: () => {} };
+  for (const [code, meanwhile] of [['CONFLICT', (seq) => updateFeature(seq, { status: 'archived' })], ['BUSY', (seq) => { startOrientation(seq, {}, jd); }]]) {
+    const f = createFeature({ scopeType: 'project', scopeKey: 'k', title: code, description: 'd' });
+    const interviewModel = async () => { meanwhile(f.seq); return { model: 'claude-opus-x', effort: 'medium' }; };
+    await assert.rejects(setFeatureModel(f.seq, choice, {}, deps('claude', { interviewModel })), (e) => e.code === code);
+    await settled(f.seq);
+    assert.deepEqual([getFeature(f.seq).model, listTurns(f.seq).some((t) => t.kind === 'model')], [null, false]);
+  }
+});
+
 test('featureModel: a stored model of an unavailable engine is kept, no notice (D13); available + gone = removed', async () => {
   const f = { model: { engine: 'codex', model: 'gpt-everyday', effort: null } };
   const a = ask();

@@ -221,6 +221,17 @@ test('search: Ready never started is attachable and sorts with the Ready group; 
   assert.deepEqual((await searchFeatures({ ...base, q: 'ready fresh' })).features.map((x) => x.seq), [fresh.seq]);
 });
 
+test('a feature is no longer Ready once its project folder is gone', async () => {
+  const { addProject } = await import('../src/core/projects.mjs');
+  const dir = tmpDir('req-attach-core-gone-');
+  const scopeKey = (await addProject({ name: 'gone-proj', path: dir })).find((p) => p.name === 'gone-proj').key;
+  const f = readyFeature({ title: 'Folder gone', scopeKey });
+  const ready = async () => [(await resolveAttachments([f.seq])).items[0].ready, (await searchFeatures({ scopeType: 'project', scopeKey })).features[0].ready];
+  assert.deepEqual(await ready(), [true, true]);
+  rmSync(dir, { recursive: true, force: true });
+  assert.deepEqual(await ready(), [false, false]);
+});
+
 test('search: a bad scope rejects with BAD_REQUEST', async () => {
   await assert.rejects(() => searchFeatures({ scopeType: 'team', scopeKey: 'x' }), (e) => e.code === 'BAD_REQUEST');
   await assert.rejects(() => searchFeatures({ scopeType: 'project', scopeKey: ' ' }), (e) => e.code === 'BAD_REQUEST');

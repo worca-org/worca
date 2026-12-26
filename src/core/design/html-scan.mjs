@@ -39,7 +39,6 @@ const CONTROL = /[\x0F\x1C]/;
 const END_PROBE = '<!--worca-end-->';
 const RESERVED_TEXT = /data-worca-/gi;
 
-// Why: A regex rescans to the end from each end tag: quadratic time on a file of open end tags.
 function quotedEndTag(text) {
   const tags = /<\/[A-Za-z]/g;
   let gt = -2;

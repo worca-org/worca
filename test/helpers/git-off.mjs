@@ -13,16 +13,18 @@ export function withNoGit(t) {
   if (t && typeof t.after === 'function') t.after(restore);
   return restore;
 }
-export function withGitOutOfHandles(fn) {
+export function withGitAnswering(arms, fn) {
   const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
   const bin = tmpDir('worca-git-handles-');
   writeFileSync(join(bin, 'git'), `#!/bin/sh
-case " $* " in *' status '*|*' add -A '*) echo "warning: could not open directory 'deep/': Too many open files" >&2; exit 0;; esac
+case " $* " in ${arms} esac
 exec '${real}' "$@"
 `);
   chmodSync(join(bin, 'git'), 0o755);
   return withEnv({ PATH: `${bin}${delimiter}${process.env.PATH}` }, fn);
 }
+export const withGitOutOfHandles = (fn) => withGitAnswering(
+  `*' status '*|*' add -A '*) echo "warning: could not open directory 'deep/': Too many open files" >&2; exit 0;;`, fn);
 export function gitArrives({ version = '2.43.0' } = {}) {
   process.env.WORCA_GIT = '1';
   return _testing.set({ available: true, version, path: '/usr/bin/git', reason: 'ok' });

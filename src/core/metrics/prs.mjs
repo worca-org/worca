@@ -90,7 +90,6 @@ export async function readPrEventsFromDir(dir) {
   const out = [];
   for (const p of [join(dir, METRICS_DIR), join(dir, METRICS_DIR, PR_EVENTS_DIR)]) {
     const st = await lstat(p).catch(() => null);
-    // Why: Anyone with push access can commit prs as a link: files outside the checkout would be read.
     if (!st || !st.isDirectory()) return out;
   }
   const root = join(dir, METRICS_DIR, PR_EVENTS_DIR);
@@ -144,7 +143,6 @@ export async function lookupBranchesViaGh(lookups) {
     const r = await _run('gh', ['api', 'graphql', '-f', `query=${buildBranchQuery(batch)}`], { timeout: 30_000 });
     let body = null;
     try { body = JSON.parse(r.stdout || 'null'); } catch { body = null; }
-    // Why: gh exits with an error when one repository fails, yet prints the answers for all the others.
     if (!body || typeof body !== 'object' || !body.data) { error ||= String(r.stderr || 'gh api graphql failed').trim().split('\n')[0]; continue; }
     batch.forEach((l, j) => {
       const repoNode = body.data[`q${j}`];
@@ -193,7 +191,6 @@ export async function lookupBranchesViaAzure(lookups, { coordsFor = azureCoordsF
     let unset = false;
     for (const b of g.branches) {
       const found = listing.prs
-        // Why: A fork can have a branch of the same name; its pull request is not this run's.
         .filter((p) => !p.forkSource && p.sourceRefName === `refs/heads/${b}`)
         .map((p) => fromAzurePr(g.slug, coords, p)).filter(Boolean);
       if (found.length || listing.complete) results.set(`${lower(g.slug)}#${b}`, found);
@@ -260,7 +257,6 @@ async function saveCache(cache) {
   try {
     await mkdir(metricsRoot(), { recursive: true });
     await writeFileAtomic(cachePath(), JSON.stringify(cache));
-  // Why: A full disk here must not fail the whole request: the answers are already in hand.
   } catch {}
 }
 

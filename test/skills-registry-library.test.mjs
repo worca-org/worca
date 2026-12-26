@@ -94,6 +94,27 @@ test('a stage that is a link is no stage: nothing is committed through it, nothi
   assert.deepEqual([readdirSync(mine).sort(), existsSync(skillsDir())], [['SKILL.md', 'precious.txt'], false]);
 });
 
+const LOCKABLE = { skip: !POSIX || process.getuid?.() === 0 };
+
+test('an import that is in the library already succeeds though its stage cannot be removed', LOCKABLE, async () => {
+  const dir = stage({ 'SKILL.md': skillMd('kept'), 'ro/x.md': 'x\n' });
+  chmodSync(join(dir, 'ro'), 0o555);
+  try {
+    const e = await commitImport(dir, 'kept');
+    assert.deepEqual([disk().skills.kept, existsSync(dir)], [e, true]);
+  } finally { chmodSync(join(dir, 'ro'), 0o755); }
+});
+
+test('an update that is saved already succeeds though the old folder cannot be removed', LOCKABLE, async () => {
+  await commitImport(stage({ 'SKILL.md': skillMd('kept'), 'ro/x.md': 'x\n' }), 'kept');
+  chmodSync(join(skillsDir(), 'kept', 'ro'), 0o555);
+  const old = () => readdirSync(skillsDir()).filter((n) => n.startsWith('.outgoing-'));
+  try {
+    const e = await applyUpdate('kept', stage({ 'SKILL.md': skillMd('kept', 'New words.') }, { origin: null, update: 'kept' }));
+    assert.deepEqual([disk().skills.kept, inspectSkillDir(join(skillsDir(), 'kept')).description, old().length], [e, 'New words.', 1]);
+  } finally { for (const n of old()) chmodSync(join(skillsDir(), n, 'ro'), 0o755); }
+});
+
 test('a library.json with schema > 1: nothing is read, nothing is written', async () => {
   mkdirSync(skillsDir(), { recursive: true });
   writeFileSync(libFile(), JSON.stringify({ schema: 2, skills: { alpha: { hash: 'h' } } }));

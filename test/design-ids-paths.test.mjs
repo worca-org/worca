@@ -1,6 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
@@ -9,7 +9,7 @@ import {
   newDesignId, newBuildId, newAgentId, sectionIdProblem, isSectionId,
 } from '../src/core/design/ids.mjs';
 import {
-  designDir, designWorkDir, distDir, versionsDir, versionDir, sectionDir, asksDir, kitDir, attDir, crewFile,
+  designDir, designRoot, designWorkDir, distDir, versionsDir, versionDir, sectionDir, asksDir, kitDir, attDir, crewFile,
   ensureDesignFolders, leadWriteDirs, builderWriteDirs,
 } from '../src/core/design/paths.mjs';
 
@@ -60,4 +60,11 @@ test('ensureDesignFolders: makes the folders, is idempotent, makes no builds fol
   ensureDesignFolders(ID);
   assert.ok(existsSync(join(designWorkDir(ID), 'plan.json')));
   assert.equal(existsSync(join(designDir(ID), 'builds')), false);
+});
+
+test('the folder of all designs stays open to a hosted agent, another user of the machine; a design\'s own folder is closed', { skip: process.platform === 'win32' ? 'POSIX modes' : false }, () => {
+  rmSync(designRoot(), { recursive: true, force: true });
+  const umask = process.umask(0o022);
+  try { ensureDesignFolders(ID); } finally { process.umask(umask); }
+  assert.deepEqual([designRoot(), designDir(ID)].map((p) => statSync(p).mode & 0o777), [0o755, 0o700]);
 });

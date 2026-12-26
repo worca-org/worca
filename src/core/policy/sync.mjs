@@ -63,7 +63,6 @@ export async function discoverPolicy(projectDir, { force = false, now = Date.now
   if (!remotesOk) return prev.checkedAt ? prev : null;
   const write = (patch) => {
     const cur = readTeamPolicyPrefs(key);
-    // Why: An older answer that arrives late would replace a newer one, and runs follow the old policy.
     if (cur?.checkedAt && Date.parse(cur.checkedAt) > now) return cur;
     return writeTeamPolicyPrefs(key, patch);
   };

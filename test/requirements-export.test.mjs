@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { getDb } from '../src/core/db.mjs';
 import { linkPlugin } from '../src/core/plugin-store.mjs';
 import { createProfile, writeTicketUpdates } from '../src/core/plugin-config.mjs';
 import { callSource, setMockSourceResponses, PluginOpError } from '../src/core/plugin-shim.mjs';
@@ -42,8 +43,8 @@ before(async () => {
 const readySpec = () => ({ ...emptySpec(), goal: { text: 'Customers cancel', measure: 'fewer calls' },
   criteria: [{ id: 'R-po-1', text: 'Cancel while unpaid' }, { id: 'R-po-2', text: 'Refund in 3 days' }],
   assumptions: [{ id: 'A-1', text: 'Full refund', status: 'confirmed' }] });
-function readyFeature(title = 'Cancel order') {
-  const f = createFeature({ ...SCOPE, title, description: 'Before it ships' });
+function readyFeature(title = 'Cancel order', scope = SCOPE) {
+  const f = createFeature({ ...scope, title, description: 'Before it ships' });
   appendTurn(f.seq, { kind: 'round', payload: { questions: [], done: true } });
   return updateFeature(f.seq, { status: 'done', criteriaSeq: 2, assumptionSeq: 1, spec: readySpec() });
 }
@@ -312,6 +313,16 @@ test("a ticket URL is a link only when it is http(s): a connector's javascript: 
   reset();
 });
 
+test('create: the pending marker is stored before the tracker is asked, so a crash during the call loses no ticket', async () => {
+  reset();
+  const f = readyFeature();
+  let during = null;
+  setMockSourceResponses({ createTicket: ({ ticket }) => { during = [getExportLink(f.seq)?.pendingMarker, ticket.marker]; return { key: 'SHOP-123' }; } });
+  await exportNow(f.seq);
+  assert.match(during[1], /^rexp_/);
+  assert.equal(during[0], during[1]);
+});
+
 test('a lost answer (D10): the next export finds the ticket by label, marker and footer, links it and updates it; no duplicate', async () => {
   reset();
   const f = readyFeature();
@@ -428,6 +439,29 @@ test("exportView: the tracker's name, hasSetup, the link and its dates, doneStat
   assert.deepEqual([archived.tracker, archived.canExport], [{ name: 'Jira' }, false]);
   const other = await exportView({ ...f, scopeKey: 'no-setup' }, [], d);
   assert.deepEqual([other.hasSetup, other.tracker], [false, { name: 'Jira' }], 'one tracker: its name, before any setup');
+});
+
+test('exportView: the done status of a setup on another connection is not offered for this ticket', async () => {
+  reset();
+  const scope = { scopeType: 'project', scopeKey: 'shop-done' };
+  const setup = { ...scope, plugin: 'jira-source', sourceId: 'jira', trackerProject: 'SHOP', trackerProjectName: 'SHOP', issueType: '10001', issueTypeName: 'Story', doneStatus: 'Done' };
+  upsertExportSetup({ ...setup, profile: 'acme' });
+  const f = readyFeature('Done elsewhere', scope);
+  await exportNow(f.seq);
+  assert.equal((await exportView(f, [], d)).doneStatus, 'Done');
+  upsertExportSetup({ ...setup, profile: 'beta', doneStatus: 'Closed' });
+  assert.equal((await exportView(f, [], d)).doneStatus, null);
+});
+
+test('exportView: a setup that cannot be read leaves the page without its export part, and does not throw', async (t) => {
+  reset();
+  t.mock.method(console, 'error', () => {});
+  const f = readyFeature();
+  getDb().exec('ALTER TABLE req_export_setups RENAME TO req_export_setups_away');
+  try {
+    const v = await exportView(f, listTurns(f.seq), d);
+    assert.deepEqual([v.tracker, v.canExport, v.link, v.history], [null, false, null, []]);
+  } finally { getDb().exec('ALTER TABLE req_export_setups_away RENAME TO req_export_setups'); }
 });
 
 test('saveSetup and exportOptions: the connection must be a listed tracker; a reach failure; the setup holds no config value', async () => {
@@ -578,6 +612,22 @@ test('a link with no spec copy (linked from another site): no comment until one 
   } finally { upsertExportSetup({ ...SCOPE, ...was }); }
 });
 
+const setupIn = (scope, profile, project) => saveSetup(scope, { plugin: 'jira-source', sourceId: 'jira', profile, project, issueType: '10001' }, { by: 'po' }, d);
+
+test('a lost New ticket is looked for where the setup makes tickets, not where the old ticket is', async () => {
+  reset();
+  const scope = { scopeType: 'project', scopeKey: 'shop-moved' };
+  await setupIn(scope, 'acme', 'SHOP');
+  const f = readyFeature('Moved', scope);
+  await exportNow(f.seq);
+  await setupIn(scope, 'beta', 'OPS');
+  setMockSourceResponses({ createTicket: () => { throw new PluginOpError('timeout', 'exceeded'); } });
+  await assert.rejects(exportNow(f.seq, { mode: 'new' }), (e) => e.data.kind === 'timeout');
+  seen.length = 0;
+  await assert.rejects(exportNow(f.seq, { mode: 'new' }), { code: 'BUSY' });
+  assert.deepEqual(seen.filter((c) => c.op === 'findTicket').map((c) => [c.profile, c.args.project]), [['beta', 'OPS']]);
+});
+
 test("the tracker's search lag: a lost create's marker younger than two minutes that finds nothing is kept (BUSY); older, a ticket is made", async () => {
   reset();
   const f = readyFeature();
@@ -614,6 +664,7 @@ test('the search grace follows the failure: after a refused token or the rate li
   }
   for (const [kind, fail] of [['timeout', () => { throw new PluginOpError('timeout', 'exceeded'); }],
     ['network', () => { throw new PluginOpError('network', 'Jira unreachable: socket hang up'); }],
+    ['plugin', () => { throw new PluginOpError('plugin', 'Jira 500 (POST /rest/x)'); }],
     ['protocol', () => ({ url: 'https://mock.test/browse/SHOP-1' })]]) {
     reset();
     const f = readyFeature(`Unknown ${kind}`);

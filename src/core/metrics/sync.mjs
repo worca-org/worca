@@ -1,10 +1,10 @@
 import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, writeFile, rename, rm, copyFile, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, writeFile, rm, copyFile, stat } from 'node:fs/promises';
 import { join, dirname, basename, resolve, sep } from 'node:path';
 import { readGitPointer } from '../git-pointer.mjs';
 import { asGitWrites, realOnDisk } from '../fs-scope.mjs';
-import { randomBytes } from 'node:crypto';
+import { writeFileAtomic } from '../fs-atomic.mjs';
 import { worcaHome, listProjects } from '../projects.mjs';
 import { projectKey, canonicalProjectRoot } from '../store.mjs';
 import { listRemotes, parseRemoteUrl } from '../git-info.mjs';
@@ -99,9 +99,7 @@ export async function projectSlug(projectDir) {
   const r = await listRemotes(projectDir);
   const origin = r.ok ? r.remotes.find((x) => x.name === 'origin') : null;
   const url = origin?.pushUrl || origin?.fetchUrl || null;
-  // Why: A folder name with a space or an accent would make slugDirName throw, and the run's record is lost.
   const fallback = slugSegment(basename(canonicalProjectRoot(projectDir))) || 'project';
-  // Why: origin.slug names two repositories of one host alike, or cannot name a folder: records mix or are lost.
   const slug = (url && metricsSlugFromUrl(url)) || fallback;
   return { slug, hasOrigin: !!origin, originUrl: origin?.fetchUrl ?? null, remotesOk: r.ok };
 }
@@ -123,7 +121,6 @@ export async function gitUserEmail(dir) {
 export async function identityArgs(dir, attribution) {
   if (attribution !== 'none' && await gitUserName(dir)) {
     const email = await runTeamGit(dir, ['config', 'user.email'], { timeoutMs: 10_000 });
-    // Why: git commit can refuse a name without an email, and then no record ever reaches the team.
     if (email.ok && email.stdout.trim()) return [];
   }
   return ['-c', 'user.name=Worca', '-c', 'user.email=worca@local'];
@@ -153,10 +150,8 @@ export async function commitToTeamBranch({ dir, projectDir, branch, apply, verif
     await runTeamGit(dir, ['clean', '-fdq']);
     const stop = await apply(dir);
     if (stop) return { ok: false, code: stop.code || 'COMMIT_FAILED', stderr: stop.stderr || '', attempts: attempt };
-    // Why: A disk that ignores case makes `git status` report changes after the reset: every flush would then fail.
     const staged = await runTeamGit(dir, ['diff', '--cached', '--quiet']);
     if (staged.ok) {
-      // Why: Nothing staged can also mean git left the files out: the caller then deletes its only copy.
       const problem = verify ? await verify(dir) : null;
       if (problem) return { ok: false, code: 'COMMIT_FAILED', stderr: problem, attempts: attempt };
       return { ok: true, attempts: attempt, pushed: false };
@@ -178,7 +173,6 @@ export function parseRemoteConfig(text) {
   try {
     const c = JSON.parse(text);
     if (!c || typeof c !== 'object' || Array.isArray(c)) return null;
-    // Why: Anyone who can push can hand-edit this file: a number here crashes the page that prints it.
     if (c.delegateTo != null && typeof c.delegateTo !== 'string') delete c.delegateTo;
     if (c.attribution != null && typeof c.attribution !== 'string') delete c.attribution;
     return c;
@@ -193,9 +187,7 @@ export async function discoverProject(projectDir, { force = false, now = Date.no
   if (!existsSync(projectDir)) return readTeamMetricsPrefs(key);
   const { slug, hasOrigin, remotesOk, originUrl, needsGit } = await projectSlug(projectDir);
   const originDisplay = originUrl ? String(originUrl).replace(/^[a-z+]+:\/\//i, '').replace(/^[^@/]*@/, '').replace(/:(?!\d)/, '/').replace(/\.git$/, '') : null;
-  // Why: No answer from git is not "no origin": written as that, it turns recording off and runs are lost.
   if (!remotesOk) return prev.checkedAt ? prev : null;
-  // Why: Two discoveries can overlap: an older "no branch" would overwrite the newer answer and stop the recording.
   const write = (patch) => {
     const cur = readTeamMetricsPrefs(key);
     if (cur?.checkedAt && Date.parse(cur.checkedAt) > now) return cur;
@@ -228,8 +220,6 @@ export async function discoverProject(projectDir, { force = false, now = Date.no
     let f = https ? await readBranchFile(slug, sha, `${METRICS_DIR}/config.json`, { timeoutMs: fetchTimeoutMs }) : await fetchMetricsBranch(projectDir, { timeoutMs: fetchTimeoutMs });
     if (f.ok && !https) f = await showTeamFile(projectDir, `${REMOTE_REF}:${METRICS_DIR}/config.json`);
     if (!f.ok) {
-      // Why: Keep the earlier answer: configKnown false would drop every run made offline, and the new
-      // headSha would leave the old config in use although the branch has a new one.
       const next = write({
         enabled: true, hasOrigin: true, remote: 'origin', slug, originDisplay, disabledAt: null,
         configKnown: !!prev.configKnown,
@@ -293,7 +283,6 @@ export async function findLocalRepoBySlug(slug) {
 export async function azureCoordsForSlug(slug) {
   const s = String(slug || '').toLowerCase();
   const local = await findLocalRepoBySlug(s).catch(() => null);
-  // Why: A slug is not the real name (spaces become "-"): Azure DevOps would not find the project by it.
   if (local?.path) {
     const r = await listRemotes(local.path);
     const o = r.ok ? r.remotes.find((x) => x.name === 'origin') : null;
@@ -366,7 +355,6 @@ export async function orphanCommit(projectDir, files, message, attribution) {
       if (!r.ok) throw metricsError('COMMIT_FAILED', gitReasonLine(r.stderr), { stderr: r.stderr });
       return r.stdout.trim();
     };
-    // Why: Without -f a global excludes file can drop config.json, and with it the team's choice to record no names.
     await must(['add', '-A', '-f', '.']);
     const tree = await must(['write-tree']);
     return await must([...(await identityArgs(projectDir, attribution)), 'commit-tree', tree, '-m', message]);
@@ -405,12 +393,9 @@ export async function enableTeamMetrics(projectDir, { mode = 'here', attribution
   if (!hasOrigin) throw metricsError('NO_ORIGIN', 'this project has no origin remote; team metrics push to origin, so there is nowhere to record');
   const delegate = mode === 'delegate' ? await validateDelegateTarget(delegateTo, slug) : null;
   const target = delegate?.slug ?? null;
-  // Why: The team that receives the runs may have chosen to record no
-  // names: any other value here publishes a real name.
   const attr = mode === 'delegate' ? delegate.attribution : normAttribution(attribution);
   const user = (typeof by === 'string' && by.trim() && by !== 'local' ? by.trim() : null) ?? await gitUserName(projectDir);
   const config = mode === 'delegate'
-    // Why: Under the delegate's attribution none, a name here or on the commit would be published to all.
     ? { schema: 1, enabledAt: now.toISOString().replace(/\.\d{3}Z$/, 'Z'), enabledBy: attr === 'none' ? null : user, delegateTo: target }
     : { schema: 1, enabledAt: now.toISOString().replace(/\.\d{3}Z$/, 'Z'), enabledBy: attr === 'none' ? null : user, attribution: attr, notes: '' };
 
@@ -494,7 +479,6 @@ async function rewriteDelegationHttps(slug, config) {
 
 const OUTBOX_FILE_RE = /^(\d{8}T\d{6}Z)-([A-Za-z0-9._-]{1,64})\.jsonl$/;
 
-// Why: A resumed run must overwrite its first record: else the team can go on reading the stopped result.
 export function recordFileName(record) {
   const src = record.startedAt || record.recordedAt;
   const ms = Date.parse(src);
@@ -509,14 +493,11 @@ export function runFilePath(name) {
   return join(METRICS_DIR, 'runs', name.slice(0, 4), name.slice(4, 6), name);
 }
 
-// Why: A flush can run meanwhile: it would push half a record and then delete the whole one.
 export async function writeOutbox(slug, record) {
   const dir = outboxDir(slug);
   await mkdir(dir, { recursive: true });
   const name = recordFileName(record);
-  const tmp = join(dir, `.${name}.${randomBytes(4).toString('hex')}.tmp`);
-  await writeFile(tmp, JSON.stringify(record) + '\n', 'utf8');
-  await rename(tmp, join(dir, name));
+  await writeFileAtomic(join(dir, name), JSON.stringify(record) + '\n');
   return name;
 }
 
@@ -589,8 +570,6 @@ export async function flushSlug(slug, { hooks: testHooks = {}, sleep = (ms) => n
       if (prefs?.config?.delegateTo) {
         return recordFailure(ownerKey, slug, 'SINK_DELEGATES', `${slug} now delegates to ${prefs.config.delegateTo}; a delegation marker never holds run files`, files.length);
       }
-      // Why: An unread config may be a delegation marker: nobody reads run
-      // files pushed there, and the outbox copy is gone.
       if (prefs && prefs.enabled && !prefs.configKnown) {
         return recordFailure(ownerKey, slug, 'FETCH_FAILED', prefs.lastDiscoveryError || `could not read the ${METRICS_BRANCH} config of ${slug}`, files.length);
       }
@@ -612,7 +591,6 @@ export async function flushSlug(slug, { hooks: testHooks = {}, sleep = (ms) => n
           const add = await runTeamGit(wt, ['add', '-A', '-f', `${METRICS_DIR}/runs`]);
           return add.ok ? null : { code: 'COMMIT_FAILED', stderr: add.stderr };
         },
-        // Why: Records git did not stage would count as pushed here and be deleted from the outbox: lost.
         verify: async (wt) => {
           const missing = [];
           for (const name of files) {
@@ -775,7 +753,6 @@ export async function pruneMetricsWorktreesFor(projectPath) {
       const slug = slugFromDirName(name);
       await withSlugLock(slug, async () => {
         await removeWorktreeDir(dir, common.ok ? projectPath : null);
-        // Why: A workspace member that is no project can still push these records: do not drop them then.
         const owner = await findLocalRepoBySlug(slug).catch(() => null);
         if (owner) return;
         for (const file of await listOutbox(slug)) {
@@ -935,7 +912,6 @@ export async function routeWorkspaceMembers(workspaceId) {
 export function startTeamMetricsBackground({ log = (m) => console.warn(m) } = {}) {
   const tick = async (force) => {
     try { await discoverAll({ force }); } catch (err) { log(`[worca-ui] team metrics discovery: ${err?.message || err}`); }
-    // Why: An error that leaves tick() is an unhandled rejection, and that ends the UI server.
     try { await sweepOutboxRetention(); } catch {}
     try { sweepRunLedger(); } catch {}
     try { for (const slug of await listOutboxSlugs()) if ((await listOutbox(slug)).length) scheduleFlush(slug); }

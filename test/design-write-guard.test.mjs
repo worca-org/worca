@@ -101,7 +101,7 @@ test('new files and links: a new file in new folders passes; a link out and a da
 });
 
 const CLI = fileURLToPath(new URL('../src/core/design/write-guard-cli.mjs', import.meta.url));
-const runHook = (args, payload) => spawnSync(process.execPath, [CLI, ...args], { input: typeof payload === 'string' ? payload : JSON.stringify(payload), encoding: 'utf8', timeout: 30_000 });
+const runHook = (args, payload, cli = CLI) => spawnSync(process.execPath, [cli, ...args], { input: typeof payload === 'string' ? payload : JSON.stringify(payload), encoding: 'utf8', timeout: 30_000 });
 
 test('the hook CLI: exit 0 only for an allowed write; 2 with the reason for anything else', () => {
   const d = realpathSync.native(tmpDir('dwg-'));
@@ -111,6 +111,23 @@ test('the hook CLI: exit 0 only for an allowed write; 2 with the reason for anyt
   for (const bad of ['not json', '', 'null', '[]']) assert.equal(runHook([d], bad).status, 2, JSON.stringify(bad));
   assert.equal(runHook([], W(join(d, 'a.html'))).status, 2, 'no dirs, nothing allowed');
   rmSync(d, { recursive: true, force: true });
+});
+
+test('the hook CLI started through a link refuses a write outside its folders too', POSIX, () => {
+  const d = realpathSync.native(tmpDir('dwg-'));
+  const link = join(d, 'guard.mjs');
+  symlinkSync(CLI, link);
+  const no = runHook([d], W(join(tmpdir(), 'elsewhere.html')), link);
+  assert.equal(no.status, 2); assert.match(no.stderr, NO);
+  assert.equal(runHook([d], W(join(d, 'a.html')), link).status, 0);
+});
+
+test('the hook CLI still exits 2 when the reason of its refusal cannot be written', () => {
+  const d = realpathSync.native(tmpDir('dwg-'));
+  const closed = join(d, 'closed.mjs');
+  writeFileSync(closed, "process.stderr.write = () => { throw new Error('closed'); };\n");
+  const r = spawnSync(process.execPath, ['--import', pathToFileURL(closed).href, CLI, d], { input: JSON.stringify(W(join(tmpdir(), 'elsewhere.html'))), encoding: 'utf8', timeout: 30_000 });
+  assert.equal(r.status, 2);
 });
 
 test('the hook CLI: an uncaught error, or a request whose end never runs, still exits 2', () => {

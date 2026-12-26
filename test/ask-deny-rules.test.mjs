@@ -78,6 +78,15 @@ test('globMatcher: case-insensitive matching folds exactly as a regex i flag doe
   }
 });
 
+test('.ENV is denied where the disk ignores case, and is another file where it does not', (t) => {
+  const real = Object.getOwnPropertyDescriptor(process, 'platform');
+  t.after(() => Object.defineProperty(process, 'platform', real));
+  for (const [platform, rule] of [['darwin', 'Read(//**/.env*)'], ['win32', 'Read(//**/.env*)'], ['linux', null]]) {
+    Object.defineProperty(process, 'platform', { ...real, value: platform });
+    assert.equal(askPathDenied('/repo/.ENV', { home: `/home/on-${platform}` }), rule, platform);
+  }
+});
+
 test('globMatcher: a glob the model writes never backtracks — *a*a*… against a long name is instant', () => {
   const name = `/b/${'a'.repeat(60)}`;
   const t0 = Date.now();

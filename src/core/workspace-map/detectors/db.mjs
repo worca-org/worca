@@ -194,7 +194,6 @@ function detect({ rel, text }, ctx) {
     for (const m of code.matchAll(re)) {
       const name = sg && m[sg] ? `${m[sg]}.${m[g]}` : m[g];
       if (label === 'Django db_table') {
-        // Why: Reading from the file start instead lets one crafted models file stall the scan for half a minute.
         const from = Math.max(0, m.index - 600);
         const meta = code.slice(from, m.index).lastIndexOf('class Meta');
         const tail = code.slice(m.index, m.index + 600).search(/\n[ \t]*(?:class|def)\s/);

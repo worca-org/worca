@@ -48,12 +48,10 @@ export const TRY_STAGING_PREFIX = `${STAGING_PREFIX}try-`;
 export const stagingPrefixFor = (opts) => (opts && (opts.tryGuard || opts.pluginsOff === true || carriesFileSettings(opts))
   ? TRY_STAGING_PREFIX : STAGING_PREFIX);
 export const STAGING_MAX_AGE_MS = 24 * 60 * 60 * 1000;
-// Why: One folder it cannot read must not end the sweep: the others may hold a carried sign-in.
 export function sweepStaleStagingDirs({ dir = tmpdir(), maxAgeMs = STAGING_MAX_AGE_MS, now = Date.now() } = {}) {
   const removed = [];
   let names = [];
   try { names = readdirSync(dir).filter((n) => n.startsWith(TRY_STAGING_PREFIX)); } catch { return removed; }
-  // Why: One folder that throws must not end the sweep: the ones after it may hold a carried sign-in.
   for (const name of names) {
     const p = join(dir, name);
     try {
@@ -89,7 +87,6 @@ export function settingsCanary({ pluginsOff, tryGuard, onEvent }) {
     ? join(dirname(tryGuard.logFile), `${SETTINGS_CANARY_PREFIX}${process.pid}-${randomBytes(6).toString('hex')}`) : null;
   let sessionStarted = false;
   let judged = false;
-  // Why: A throw from verdict() or remove() lands in the spawn's close event and ends the server.
   return {
     path,
     tryGuard: path ? { ...tryGuard, canary: path } : tryGuard,
@@ -104,7 +101,6 @@ export function settingsCanary({ pluginsOff, tryGuard, onEvent }) {
       safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `${CARRY_WARNING_PREFIX}${SETTINGS_IGNORED_TEXT}` });
     },
     judgeThen(fn) { return (...a) => { this.verdict(); return fn(...a); }; },
-    // Why: A throw here leaves the spawn unsettled for good, and an agent can put a folder at this path.
     remove() { if (path) { try { rmSync(path, { force: true }); } catch {} } },
   };
 }

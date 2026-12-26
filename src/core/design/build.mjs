@@ -138,7 +138,6 @@ function hasSectionsMarker(shell) {
   return found;
 }
 
-// Why: Scan again after each edit: it moves later offsets, and old ones would cut other markup.
 const okSlots = (shell) => scanShellSlots(shell).filter((s) => s.ok);
 
 function placeSlot(shell, id, anchor, marker) {
@@ -686,7 +685,6 @@ export class DesignBuild extends EventEmitter {
     }
   }
 
-  // Why: Never wait here: a halt calls this from inside a picture call, and the close waits for that call.
   _closeDesk() {
     const d = this._desk;
     if (!d) return;
@@ -877,7 +875,6 @@ export class DesignBuild extends EventEmitter {
     });
     if (r.failed) return r.failed;
     if (!r.check.ok) return this._leadInvalid(r.agent, `round.json is not valid: ${r.check.errors.join('; ')}`);
-    // Why: End the lead only once the round's files are written: a failed write would lose the change.
     const errors = this._applyRound(r.check.round);
     if (errors) return this._leadInvalid(r.agent, `the plan after round.json is not valid: ${errors.join('; ')}`);
     this._endAgent(r.agent, 'done');
@@ -1130,7 +1127,6 @@ export class DesignBuild extends EventEmitter {
     }
     const builder = resolveDesignModel('builder', { engine: this._engine, design: this._design });
     const loops = items.map((item) => this._runSection(item, builder).catch((err) => { this._abortAll(); throw err; }));
-    // Why: Waits for every loop: a process still dying would write into work/ after the round has closed.
     const failure = (await Promise.allSettled(loops)).find((r) => r.status === 'rejected');
     if (failure) throw failure.reason;
   }
@@ -1339,7 +1335,6 @@ export class DesignBuild extends EventEmitter {
       await this._watcher.rescan();
       this._closeWatcher();
     }
-    // Why: Close the picture desk first: a picture that lands after the assembly is missing from the result.
     await this._shutDesk();
     if (this._offHook() && isBoardKind(this._design.kind)) await this._deps.stageKit({ kind: this._design.kind, workDir: this._workDir });
     try {
@@ -1616,7 +1611,6 @@ export class DesignBuild extends EventEmitter {
         if (!stream.sawResult()) this._book(agent, agent.meter.settleCut());
         this._bookUpstream(agent, (agent.meter.snapshot().costUsd ?? 0) - bookedBefore);
       } finally {
-        // Why: A booking above can throw: without this finally its machine slot stays taken and builds wait.
         if (staged) {
           try {
             removeReadBundle({ designId: this.designId, sectionId: agent.sectionId });
@@ -1714,7 +1708,6 @@ export class DesignBuild extends EventEmitter {
     this._bookPicture({ costUsd: usd, model });
   }
 
-  // Why: Forget the tag at every exit and before booking, or the same cost can be counted twice.
   _bookUpstream(agent, bookedHere) {
     const up = bridgeCostFor(agent.id);
     forgetBridgeTag(agent.id);

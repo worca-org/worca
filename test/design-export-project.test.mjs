@@ -345,6 +345,29 @@ test('a file system with no hard links: a copy that fails removes only worca\'s 
   assert.deepEqual(texts(p('rep')), [...NEW_FILES, ['index.html', 'OTHER']]);
   assert.equal(openFds(), fds, 'every new file the copies opened is closed');
 });
+test('a failed copy whose file can be neither emptied nor closed still clears the name, and says where another program\'s file went', POSIX, async () => {
+  const w = world(); const p = (...a) => join(w.projectDir, ...a);
+  const link = () => { throw Object.assign(new Error('x'), { code: 'EPERM' }); };
+  const broken = () => { throw Object.assign(new Error('x'), { code: 'EIO' }); };
+  let dead = null;
+  const failing = (meanwhile) => async (src, fd) => {
+    if (readFileSync(src, 'utf8') !== 'H' || !src.endsWith('.part')) return writeAll(src, fd);
+    writeSync(fd, 'HALF'); meanwhile(); dead = fd;
+    throw Object.assign(new Error('x'), { code: 'ENOSPC' });
+  };
+  const { ftruncateSync: truncateNow, closeSync: closeNow } = fs;
+  fs.ftruncateSync = broken;
+  fs.closeSync = (fd) => { closeNow(fd); if (fd === dead) { dead = null; broken(); } };
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(copyDistToProject({ ...w, subdir: 'own', link, write: failing(() => {}) }), (e) => code('partial')(e) && e.message === 'Copied 1 of 3 files, then: ENOSPC.');
+    const other = () => { unlinkSync(p('other', 'index.html')); writeFileSync(p('other', 'index.html'), 'OTHER'); };
+    await assert.rejects(copyDistToProject({ ...w, subdir: 'other', link, write: failing(other) }), /its file is now other\/\.worca-[0-9a-f]{8}\/index\.html\.$/);
+  } finally {
+    fs.ftruncateSync = truncateNow; fs.closeSync = closeNow; syncBuiltinESMExports();
+  }
+  assert.deepEqual(readdirSync(p('own'), { recursive: true }).sort(), ['assets', 'assets/a.png']);
+});
 test('a file system with no hard links and inode numbers that change on a truncate or a rename: a failed copy alone leaves nothing', POSIX, async () => {
   const w = world(); const p = (...a) => join(w.projectDir, ...a);
   const link = () => { throw Object.assign(new Error('x'), { code: 'EPERM' }); };

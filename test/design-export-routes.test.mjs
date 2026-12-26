@@ -465,7 +465,7 @@ test('mp4, end to end over the real jobs: start, ask until ready, fetch the file
 });
 test('in the real registration: the MP4 routes and the design\'s delete share the jobs; a delete stops the render before the folder goes', async () => {
   const d = await seedFilm(); const { films, calls } = fakeFilms();
-  films.forget = async (id) => { calls.push(['forget', id, existsSync(designWorkDir(id))]); };
+  films.forget = async (id) => { await new Promise((r) => { setImmediate(r); }); calls.push(['forget', id, existsSync(designWorkDir(id))]); };
   const app = express(); app.use(express.json());
   registerDesignRoutes(app, { deps: { designBuilds: { restoring: () => false, starting: () => false }, films } });
   const srv = app.listen(0, '127.0.0.1'); await new Promise((r) => srv.once('listening', r)); servers.push(srv);

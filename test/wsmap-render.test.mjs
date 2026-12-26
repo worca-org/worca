@@ -211,3 +211,11 @@ test('a tag written mid-line in any field is escaped: the page sanitizer never d
   assert.ok(lines.some((l) => l.includes('GET /users/\\<id>')));
   assert.ok(lines.includes('- \\[ ] ship billing first'), 'a task-list box stays text');
 });
+
+test('a password between two tags in a URL never reaches the description', () => {
+  const map = shop();
+  map.edges[0] = { ...map.edges[0], display: 'GET https://x.io/?q=<password>hunter2</password>' };
+  const text = renderWorkspaceDescription({ name: 'Shop', map, budget: 300 });
+  assert.ok(text.includes('GET https://x.io/?q=&lt;password>***&lt;/password>'), text);
+  assert.ok(!text.includes('hunter2'));
+});

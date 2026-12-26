@@ -99,6 +99,17 @@ test('pipeline cap at resume: blocked, then overridden with the reason persisted
   assert.equal(checkTeamPipelineGate(d, { pipelineId: id, spentSoFar: 50 }).blocked, false);
 });
 
+test('a run past a tighter local cap is still held at the team cap', async () => {
+  await setPipelineCostLimitUsd(5);
+  cachePolicy({ 'cost.pipelineLimitUsd': { kind: 'soft', value: 10, onBreach: 'pause' } }, { acks: {} });
+  const { id } = await seedPipeline(proj, { title: 'two caps', status: 'paused' });
+  const caps = await teamCapsForTarget({ projectDir: proj });
+  assert.equal(caps.pipeline.binding, 'local');
+  assert.equal(checkTeamPipelineGate(caps, { pipelineId: id, spentSoFar: 7 }).blocked, false);
+  assert.equal(checkTeamPipelineGate(caps, { pipelineId: id, spentSoFar: 12 }).code, 'team_pipeline');
+  await setPipelineCostLimitUsd('');
+});
+
 test('the reset period: a team default applies when the developer has not stored one', async () => {
   cachePolicy({ 'cost.resetPeriod': { kind: 'default', value: 'weekly' } }, { acks: {} });
   assert.equal((await teamCapsForTarget({ projectDir: proj })).period, 'weekly');

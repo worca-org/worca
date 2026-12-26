@@ -16,7 +16,6 @@ export const SOUND_MANIFEST = 'sound.json';
 
 const SOUND_PARTS = SOUND_DIR.split('/');
 const MAX_SCENE = 600;
-// Why: An agent can swap this file after the lstat: never follow a link, never wait on a pipe.
 const OPEN_MANIFEST = fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0);
 const SOUND_EXTS = Object.freeze(['mp3', 'wav']);
 const CLIP_FILE_RE = /^voice-[a-z][a-z0-9-]{0,31}\.(mp3|wav)$/;
@@ -54,7 +53,6 @@ function readManifestFile(path) {
   try {
     const seen = lstatSync(path);
     if (!seen.isFile() || seen.size > max) return null;
-    // Why: An agent can swap in a link or a pipe after the lstat: a plain open would follow it or hang.
     fd = openSync(path, OPEN_MANIFEST);
   } catch {
     return null;
@@ -121,8 +119,6 @@ function isThere(base, file) {
 
 function look(workDir) {
   try {
-    // Why: An agent can make assets/ or sound/ a link, so each folder is held open, never joined by path.
-    // Why: An agent can make assets/ or sound/ a link: read by path, another design's sound would play.
     return readFolder(workDir, SOUND_PARTS, (base) => {
       const manifest = cleanManifest(readManifestFile(join(base, SOUND_MANIFEST)));
       if (!manifest) return null;
@@ -194,7 +190,6 @@ export function fitDurations(plan, clips) {
   return { plan: { ...plan, sections }, grown, dropped };
 }
 
-// Why: A throw here would skip the manifest write that follows and lose a clip already paid for.
 function removeQuietly(designId, base, file) {
   try {
     removeWorkEntry(designId, base, file, { aside: true });
@@ -310,7 +305,6 @@ export async function makeSound({ designId, workDir, plan, sound, speak, compose
         }
         return;
       }
-      // Why: Paid for: book and save it even when the signal has aborted meanwhile.
       bookQuietly(got, `the voice for ${job.id}`);
       if (!isSound(got)) {
         voiceFail(job.id, REASONS.notSound);
@@ -340,7 +334,6 @@ export async function makeSound({ designId, workDir, plan, sound, speak, compose
       if (held) sem.release();
     }
   };
-  // Why: A stop is thrown only after every call settled: a late clip would be written after the round.
   await Promise.all(todo.map(makeClip));
   if (aborted) throw aborted;
   if (signal?.aborted) throw stopError();
@@ -417,6 +410,5 @@ export async function makeSound({ designId, workDir, plan, sound, speak, compose
 }
 
 export function removeSound(designId) {
-  // Why: An agent can make assets/ a link: removed by path, the files of another folder would be gone.
   inWorkFolder(designId, ['assets'], {}, (assets) => removeWorkEntry(designId, assets, 'sound', { aside: true }));
 }

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { readStoreMeta, writeStoreMeta, deleteStoreMeta } from '../src/core/artifacts.mjs';
 import { ensureArtifactDirs, writeState, appendAudit, createPipeline, updatePipelineTitle } from '../src/core/artifacts.mjs';
-import { recordArtifact, listArtifacts, PIPELINE_COLUMNS } from '../src/core/artifacts.mjs';
+import { recordArtifact, forgetMissingArtifacts, forgetOtherKinds, listArtifacts, PIPELINE_COLUMNS } from '../src/core/artifacts.mjs';
 import { writeReview, readReviewRow, readPipelineExtras, readPipelineByKey, writeClarify, _resetSoftWriteWarnsForTests } from '../src/core/artifacts.mjs';
 import { readRunLogText } from '../src/core/artifacts.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
@@ -215,8 +215,8 @@ test('a later state that holds nothing but the id and the project resets the liv
 });
 
 test('every column of pipelines is in exactly one list: how writeState writes it, or that another writer does', () => {
-  const { creationOnly, live, keptWhenNull, clock } = PIPELINE_COLUMNS;
-  const listed = [...creationOnly, ...live, ...keptWhenNull, ...Object.keys(clock), ...WRITTEN_ELSEWHERE];
+  const { insertOnly, live, keptWhenNull, clock } = PIPELINE_COLUMNS;
+  const listed = [...insertOnly, ...live, ...keptWhenNull, ...Object.keys(clock), ...WRITTEN_ELSEWHERE];
   const inTable = getDb().prepare('PRAGMA table_info(pipelines)').all().map((c) => c.name);
   assert.deepEqual(listed.sort(), inTable.sort());
 });
@@ -463,6 +463,17 @@ test('a failed review, clarify or audit write resolves, warns once with its labe
     console.warn = realWarn;
     _resetSoftWriteWarnsForTests();
   }
+});
+
+test('a busy database never fails the run whose files are being listed', async (t) => {
+  seedPipelineRow({ id: 'busy0001', projectKey: 'proj-00000001', status: 'running' });
+  recordArtifact('busy0001', 'plan', 'plans/a.md');
+  const list = [() => recordArtifact('busy0001', 'plan', 'plans/b.md'), () => forgetMissingArtifacts('busy0001', 'plans', new Set()), () => forgetOtherKinds('busy0001', 'plans/a.md', 'review')];
+  const busy = t.mock.method(getDb(), 'prepare', () => { throw new Error('database is locked'); });
+  for (const write of list) assert.doesNotThrow(write);
+  assert.equal(busy.mock.callCount(), list.length);
+  busy.mock.restore();
+  assert.deepEqual(await listArtifacts('busy0001'), [{ kind: 'plan', relPath: 'plans/a.md' }]);
 });
 
 test('readPipelineExtras returns clarify + ordered reviews, and empty arrays for a bare run', async () => {

@@ -235,7 +235,6 @@ export function baseBindings(code) {
     m.delete(name); c.add(name);
   };
   const drop = (name, local = false) => { map.delete(name); clash.add(name); if (!local) { members.delete(name); membersClash.add(name); } };
-  // Why: Each name built on the last one keeps its whole prefix: with no limit, one file fills a gigabyte.
   const tooLong = (v) => (v.prefix || '').length > 500;
   const params = paramNames(code);
   let dflt = false;
@@ -335,7 +334,6 @@ function urlOfRaw(arg, bindings, lang = null) {
   if (arg.kind === 'literal') {
     const v = arg.value.trim();
     const abs0 = /^(https?):\/\/(\S+)$/.exec(v);
-    // Why: A URL password may hold a raw '/', '?' or '#': cut at the first one, its head is stored as the target host.
     let cut = abs0 ? authorityEnd(abs0[2]) : -1;
     if (cut > 0 && notPort(abs0[2].slice(0, cut).replace(/^.*@/, ''))) {
       const r = abs0[2];

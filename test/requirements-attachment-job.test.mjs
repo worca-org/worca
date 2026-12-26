@@ -349,6 +349,16 @@ test('remove: the row, then the body; a running read is stopped and its result d
   assert.deepEqual(readDirs(), []);
 });
 
+test('a remove that fails keeps the file and its body', async () => {
+  const f = feature();
+  const [a] = job.addAttachments(own(f), [textFile('stays.md', 'stays')], {}, deps(fakeRunner([{ summary: 'Read.' }])));
+  await job.readsSettled(own(f));
+  getDb().exec("CREATE TEMP TRIGGER req_att_stays BEFORE DELETE ON req_attachments BEGIN SELECT RAISE(ABORT, 'attachments down'); END;");
+  try { assert.throws(() => job.removeAttachment(own(f), a.id), /attachments down/); } finally { getDb().exec('DROP TRIGGER IF EXISTS req_att_stays'); }
+  assert.equal(getAttachment(a.id).status, 'done');
+  assert.equal(readFileSync(job.attachmentFile(a), 'utf8'), 'stays');
+});
+
 test('edit: the product owner text, marked edited, a file turn; refused while the file is read; the switch', async () => {
   const f = feature();
   const gate = deferred();
@@ -526,6 +536,18 @@ test('a replace whose row update fails leaves the old body and row as they were;
   assert.deepEqual(readdirSync(job.attachmentsDir()).filter((n) => n.includes('.tmp-')), []);
 });
 
+test('a replaced file is read even when its line in the history cannot be written', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const f = feature();
+  const d = deps(fakeRunner([{ summary: 'Old.' }, { summary: 'New.' }]));
+  const [a] = job.addAttachments(own(f), [textFile('v1.md', 'one')], {}, d);
+  await job.readsSettled(own(f));
+  getDb().exec(`CREATE TEMP TRIGGER req_turn_down BEFORE INSERT ON req_turns WHEN NEW.payload_json LIKE '%"replaced"%' BEGIN SELECT RAISE(ABORT, 'turns down'); END;`);
+  try { job.replaceAttachment(own(f), a.id, textFile('v2.md', 'two'), {}, d); } finally { getDb().exec('DROP TRIGGER IF EXISTS req_turn_down'); }
+  await job.readsSettled(own(f));
+  assert.deepEqual([getAttachment(a.id).name, getAttachment(a.id).status, getAttachment(a.id).summary], ['v2.md', 'done', 'New.']);
+});
+
 test('a new body that cannot be put in place: STORE_FAILED, nothing read, no turn, no temp; read again and ask refused; Replace mends it', async (t) => {
   const log = t.mock.method(console, 'error', () => {});
   const f = feature();
@@ -626,6 +648,24 @@ test("one job per file: replace and read again wait for an ask; a removed file's
   assert.equal(getAttachment(a.id), null);
   assert.equal(getFeature(f.seq).costUsd, 0.2, 'the read and the stopped ask');
   assert.equal(listTurns(f.seq).filter((t) => t.payload.action === 'asked').length, 1);
+});
+
+test('a read that comes while a question about the same file is open waits for its answer', async () => {
+  const f = feature();
+  let blocked = true;
+  const gate = deferred();
+  const r = fakeRunner([{ answer: 'Because.' }, { summary: 'Read.' }], { gate });
+  const d = deps(r, { budget: () => ({ blocked }) });
+  const [a] = job.addAttachments(own(f), [textFile('both.md', 'both')], {}, d);
+  await job.readsSettled(own(f));
+  blocked = false;
+  job.askAttachment(own(f), a.id, 'Why?', {}, d);
+  assert.equal(job.queueUnread(f.seq, d), 1);
+  assert.deepEqual([job.isAsking(a.id), job.isReading(a.id)], [true, true]);
+  gate.resolve();
+  await job.readsSettled(own(f));
+  const now = getAttachment(a.id);
+  assert.deepEqual([now.asks.map((x) => x.answer), now.status, now.summary], [['Because.'], 'done', 'Read.']);
 });
 
 test('mock mode: an ask answers with the [mock] line and spends nothing', async () => {

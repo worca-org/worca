@@ -13,7 +13,7 @@ import { markStarting, unmarkStarting } from '../src/core/requirements/starting.
 import {
   HELPER_SYSTEM_PROMPT, HELPER_TIMEOUT_MS, sendMessage, retryMessage, stopHelper, isAnswering, helperSettled, helperEstimate,
 } from '../src/core/requirements/helper.mjs';
-import { prepare } from '../src/core/db.mjs';
+import { getDb, prepare } from '../src/core/db.mjs';
 
 useTempHome(after, 'worca-req-helper-job-');
 beforeEach(() => {
@@ -135,6 +135,14 @@ test('D5: two unreadable replies give BAD_REPLY with product copy; a runner fail
   await sendMessage(f.seq, { text: 'Again' }, {}, deps(fakeRunner([new Error('spawn failed at /home/someone/secret')])));
   assert.deepEqual(last(f.seq).error, { code: 'FAILED', message: 'Worca could not answer. Try again.' });
   assert.doesNotMatch(JSON.stringify(listHelperMessages(f.seq)), /secret/);
+});
+
+test('a chat call whose reply and failure cannot be written still ends: nobody waits for it, so it never rejects', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const { f } = pendingFeature();
+  getDb().exec("CREATE TEMP TRIGGER helper_down BEFORE INSERT ON req_helper_messages WHEN NEW.role = 'worca' BEGIN SELECT RAISE(ABORT, 'messages down'); END;");
+  try { assert.equal(await sendMessage(f.seq, { text: 'Hi' }, {}, deps(fakeRunner([REPLY]))), undefined); } finally { getDb().exec('DROP TRIGGER IF EXISTS helper_down'); }
+  assert.deepEqual([listHelperMessages(f.seq).map((m) => m.role), isAnswering(f.seq)], [['po'], false]);
 });
 
 test('D13: a spent budget refuses the send (409 BUDGET, code in the data) and writes nothing; it also stops a second attempt', async () => {

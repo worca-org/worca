@@ -19,11 +19,12 @@ const SCHEMA = [{ key: 'notifyChatIds', type: 'text', label: 'Notify', secret: f
 async function fixture({ prefs, skipNotice } = {}) {
   await writePluginConfig('tg-chat', SCHEMA, { notifyChatIds: '100, 200' });
   const sent = [];
+  const entries = [
+    { plugin: 'tg-chat', channelId: 'main', platform: 'telegram', capabilities: { inbound: true, outbound: true }, configSchema: SCHEMA },
+    { plugin: 'inonly', channelId: 'main', platform: 'x', capabilities: { inbound: true, outbound: false }, configSchema: SCHEMA },
+  ];
   const channelHost = {
-    list: () => [
-      { plugin: 'tg-chat', channelId: 'main', platform: 'telegram', capabilities: { inbound: true, outbound: true }, configSchema: SCHEMA },
-      { plugin: 'inonly', channelId: 'main', platform: 'x', capabilities: { inbound: true, outbound: false }, configSchema: SCHEMA },
-    ],
+    list: () => entries,
     sendMessage: async (args) => { sent.push(args); },
   };
   const chatContext = createChatContext(join(worcaHome(), `cc-${Math.random().toString(36).slice(2)}.json`));
@@ -35,7 +36,7 @@ async function fixture({ prefs, skipNotice } = {}) {
   const entry = { title: 'Notify me' };
   notifier.attach(orch, { runId: 'run-abcd9999', entry });
   const settle = () => new Promise((r) => setTimeout(r, 25));
-  return { orch, sent, settle, chatContext, state, notifier, entry };
+  return { orch, sent, settle, chatContext, state, notifier, entry, entries };
 }
 
 test('done, question and error events fan out to outbound notifyChatIds with their own messages', async () => {
@@ -271,6 +272,23 @@ test('a skipNotice that throws still sends, with no unhandled rejection', async 
     await settle();
     assert.deepEqual(sent.map((s) => s.chatId).sort(), ['100', '200']);
     await new Promise((r) => setImmediate(r));
+    assert.deepEqual(rejections, []);
+  } finally { process.off('unhandledRejection', onRejection); }
+});
+
+test('settings, a plugin config or a mute counter that fails keeps no notice from the other chats and leaves no unhandled rejection', async () => {
+  const rejections = [];
+  const onRejection = (e) => rejections.push(e);
+  process.on('unhandledRejection', onRejection);
+  try {
+    const { notifier, sent, chatContext, state, entries } = await fixture();
+    chatContext.set('telegram:100', { mute_until: new Date(Date.now() + 60000).toISOString() });
+    chatContext.incrementMuted = () => { throw new Error('disk full'); };
+    entries.unshift({ plugin: 'broken', channelId: 'main', platform: 'x', capabilities: { outbound: true }, get configSchema() { throw new Error('unreadable'); } });
+    Object.defineProperty(state, 'prefs', { get() { throw new Error('no settings'); } });
+    notifier.notifyAway('back at nine');
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(sent.map((s) => s.chatId), ['200']);
     assert.deepEqual(rejections, []);
   } finally { process.off('unhandledRejection', onRejection); }
 });

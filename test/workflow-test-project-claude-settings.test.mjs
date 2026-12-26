@@ -264,6 +264,11 @@ test('m13: a folder too deep to walk is named as not checked, never passed over 
   const r = await stripProjectClaudeSettings(d);
   assert.equal(r.unparsed.length, 1);
   assert.match(r.unparsed[0], /^\.claude\/skills\/d0\/d1\//);
+  const below = tmp();
+  mkdirSync(join(below, ...deep.slice(2), '.claude', 'skills', 's'), { recursive: true });
+  const nested = await stripProjectClaudeSettings(below);
+  assert.equal(nested.unparsed?.length, 1, 'a folder on the way to a nested .claude');
+  assert.match(nested.unparsed[0], /^d0\/d1\//);
 });
 
 const gitIn = (cwd) => async (args) => {

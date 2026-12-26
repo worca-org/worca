@@ -1,6 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync, rmSync, existsSync, readFileSync, readdirSync, symlinkSync, chmodSync } from 'node:fs';
+import { mkdirSync, writeFileSync, realpathSync, rmSync, existsSync, readFileSync, readdirSync, symlinkSync, chmodSync } from 'node:fs';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -178,6 +178,11 @@ test('the bridge: must carry its marker; dist and standalone refuse it and never
   }
 });
 
+test('the bridge goes into the real head, not into one written in a comment', () => {
+  const html = assembleDesign({ workDir: world({ ...BASE, 'shell.html': SHELL.replace('<head>', '<!-- <head> --><head>') }), plan: PLAN, mode: 'run', bridge: BRIDGE }).html;
+  assert.ok(html.startsWith(`<!doctype html><html><!-- <head> --><head>${BRIDGE}`), html.slice(0, 120));
+});
+
 test('dist: writes index.html and assets only, no dot folders, replaces what was there', () => {
   const work = world({ ...BASE, 'assets/logo.png': 'L', 'sections/hero/assets/a.svg': 'A', '.kit/k.js': 'K', '.asks/a_1.json': '{}', 'assets/.hidden': 'H' });
   const dist = join(dirname(work), 'dist');
@@ -200,6 +205,20 @@ test('confinement: what links out of work never reaches the page or dist', { ski
   assert.equal(readConfined(work, 'sections'), null, 'a folder is not a file');
   const r = assembleDesign({ workDir: work, plan: PLAN, mode: 'dist' });
   assert.deepEqual([r.files, r.sections[2].state, r.html.includes('TOKEN-abc')], [['assets/logo.png', 'index.html'], 'missing', false]);
+});
+
+test('confinement: a file swapped for a link once its path was looked up is not read', { skip: process.platform === 'win32' ? 'POSIX' : false }, () => {
+  const work = world();
+  const file = join(work, 'global.css');
+  const secret = join(dirname(work), 'secret.txt'); writeFileSync(secret, 'TOKEN-abc');
+  const { native } = realpathSync;
+  realpathSync.native = (p, ...rest) => {
+    const real = native(p, ...rest);
+    if (p === file) { rmSync(file); symlinkSync(secret, file); }
+    return real;
+  };
+  try { assert.equal(readConfined(work, 'global.css'), null); } finally { realpathSync.native = native; }
+  assert.equal(readFileSync(file, 'utf8'), 'TOKEN-abc', 'the link was in place');
 });
 
 test('section text survives assembly verbatim', () => {

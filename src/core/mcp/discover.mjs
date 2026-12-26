@@ -67,7 +67,6 @@ function embedsSecret(s) {
   return SECRET_NAME_RE.test(h[1]) || AUTH_RE.test(value) || looksSecret(value);
 }
 
-// Why: The check of the whole argument does not see a URL after NAME=, so its ?token= value would show.
 function pairSecret(s) {
   const m = PAIR_RE.exec(s);
   return !!m && m[2] !== '' && (SECRET_NAME_RE.test(m[1]) || looksSecret(m[2]) || embedsSecret(m[2]));

@@ -16,7 +16,6 @@ function staleRunMs() {
 
 export const HEARTBEAT_INTERVAL_MS = 30 * 1000;
 
-// Why: Below two missed beats a busy but live run counts as dead, and a second process may resume it.
 const DEFAULT_HEARTBEAT_STALE_MS = 90 * 1000;
 function heartbeatStaleMs() {
   const n = Number(process.env.WORCA_HEARTBEAT_STALE_MS);
@@ -26,7 +25,6 @@ function heartbeatStaleMs() {
 function defaultPidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); return true; }
-  // Why: EPERM: the process is there but belongs to another OS user; read as dead, its live run would be ended.
   catch (e) { return !!e && e.code === 'EPERM'; }
 }
 

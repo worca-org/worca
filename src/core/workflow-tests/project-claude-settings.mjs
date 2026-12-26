@@ -183,7 +183,6 @@ const isSkillFile = (n) => /^skill\.md$/i.test(n);
 const FRONTMATTER_TREES = Object.freeze([['skills', isSkillFile], ['agents', (n) => /\.md$/i.test(n)],
   ['commands', (n) => /\.md$/i.test(n)]]);
 const abs = (dir, rel) => join(dir, ...rel.split('/'));
-// Why: A folder too deep to search must be named: passed over in silence, its hooks could run and nobody would know.
 const WALK_DEPTH_MAX = 32;
 const NESTED_SKIP = new Set(['node_modules', '.git']);
 export const WALK_DIRS_MAX = 20000;

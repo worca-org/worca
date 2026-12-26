@@ -228,6 +228,14 @@ test('membershipKeys walks the switched-on user and Team memberships', () => {
     'team-acme-platform-9333|policy:acme/platform/github'], 'a switched-off membership (the Team sentry) is left alone');
 });
 
+test('a Team member whose last save was cut off reads as off, and no background Test starts it', () => {
+  const c = ctx();
+  c.snapshot.teams['acme/platform'].members['policy:acme/platform/github'].pending = true;
+  const github = buildSetView(c, 'team-acme-platform-9333').members.find((m) => m.serverId === 'policy:acme/platform/github');
+  assert.equal(github.enabled, false);
+  assert.deepEqual(membershipKeys(c, (id) => id.startsWith('policy:')), []);
+});
+
 test('Team locks (§11.2): update only, no add or remove by hand, never-consented turns on only from the checklist', () => {
   const c = ctx();
   const T = 'team-acme-platform-9333';

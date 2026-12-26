@@ -8,7 +8,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import {
-  ASK_ID_RE, newAskId, askRoot, attachmentsDir, askOutDir,
+  ASK_ID_RE, newAskId, askRoot, attachmentsDir, askOutDir, askOutRoot,
   createThread, getThread, listThreads, updateThread, setThreadTitle, addThreadTotals, addThreadContexts, deleteThread, sweepEmptyThreads,
   countThreads, listThreadIds, countWorktrees, countAttachments,
   appendMessage, getMessage, listMessages, finishMessage, setMessageBlocks, findCard, updateCardBlock, sweepStreamingMessages,
@@ -114,6 +114,11 @@ test('threads: create/get/update/setThreadTitle; listThreads newest-first with r
       assert.equal(countThreads(), before);
       assert.equal(countWorktrees(), wtBefore, 'the worktree row cascaded with its thread');
       assert.equal(countAttachments(), attBefore);
+    } },
+    { name: 'listThreadIds of one owner leaves out the chats of others and the chats with no owner', run: () => {
+      const [mine, theirs, nobodys] = ['ann', 'bob', null].map((createdBy) => createThread({ createdBy }).id);
+      assert.deepEqual(listThreadIds({ ownedBy: 'ann' }), [mine]);
+      for (const id of [mine, theirs, nobodys]) deleteThread(id);
     } },
   ]);
 });
@@ -581,6 +586,12 @@ test('a link in place of a chat folder: nothing is stored, read or made through 
   assert.deepEqual(readdirSync(elsewhere), [`${kept.id}.txt`]);
   assert.equal(listAttachments(t.id).length, 1, 'no row for a body that was not stored');
   assert.equal(readAttachmentText(t.id, kept.id), null);
+  assert.equal(attachmentPath(t.id, kept.id), null);
+  assert.equal(askOutRoot(t.id).code, 'ROOT_GONE');
+  unlinkSync(attachmentsDir(t.id));
+  mkdirSync(attachmentsDir(t.id));
+  symlinkSync(join(elsewhere, `${kept.id}.txt`), join(attachmentsDir(t.id), `${kept.id}.txt`));
+  assert.equal(attachmentPath(t.id, kept.id), null, 'a link in place of the file itself');
   rmSync(join(askRoot(), t.id), { recursive: true });
   symlinkSync(elsewhere, join(askRoot(), t.id), 'dir');
   assert.throws(() => addAttachment(t.id, m.id, { name: 'b.txt', text: 'secret' }), refused);
@@ -709,13 +720,15 @@ test('an id the store never minted is refused by deleteThread (rm -rf never leav
       const t = createThread();
       const m = appendMessage(t.id, { role: 'user', text: 'hi' });
       const good = addAttachment(t.id, m.id, { name: 'k.md', text: 'keep' });
+      const outside = '../../../server-notes';
+      writeFileSync(join(attachmentsDir(t.id), `${outside}.txt`), 'SECRET');
       db.prepare('INSERT INTO ask_attachments (id, thread_id, message_id, name, bytes, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-        .run('../../../../etc/hosts', t.id, m.id, 'hosts', 0, old);
-      // Why: No file stands at this path, so the read gives null even when the id check is gone.
-      assert.equal(readAttachmentText(t.id, '../../../../etc/hosts'), null, 'a traversal attachment id reads nothing');
+        .run(outside, t.id, m.id, 'notes', 0, old);
+      assert.equal(readAttachmentText(t.id, outside), null, 'an attachment id that leads to a file outside the chat reads nothing');
+      assert.equal(attachmentPath(t.id, outside), null, 'and gives no path');
       assert.deepEqual(readAttachmentText(t.id, good.id), { ...good, text: 'keep' }, 'a real attachment still reads');
 
-      db.prepare('DELETE FROM ask_attachments WHERE id = ?').run('../../../../etc/hosts');
+      db.prepare('DELETE FROM ask_attachments WHERE id = ?').run(outside);
       db.prepare('DELETE FROM ask_threads WHERE id IN (?, ?)').run(...badThreads);
     } },
   ]);

@@ -89,7 +89,6 @@ export async function previewImport(scope, body = {}, d = {}) {
     connection: connectionLabel(conn), linkedTo: linked ? { id: linked.id, title: linked.title } : null };
 }
 
-// Why: A NUL from the tracker would reach the prompt, and no process starts with one in an argument.
 const textFile = (name, body) => {
   const text = String(body).replace(/\u0000/g, '').toWellFormed();
   const data = Buffer.from(text, 'utf8');
@@ -162,7 +161,6 @@ export function createImported(scope, { title, description, model = null } = {},
   };
   const store = (files, opts) => {
     if (!files.length) return;
-    // Why: The feature exists by now: a throw leaves it without an interview, and a retry makes another.
     try { addAttachments(owner, files, { by, ...opts }, d); } catch (err) { lost(files.map((x) => x.name), err); }
   };
   store(plan.generated, { from });

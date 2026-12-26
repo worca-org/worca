@@ -188,18 +188,18 @@ test('credentials inside arguments: a URL login, a --flag=URL value, a header li
 
 test('NAME=value arguments, a URL fragment and a command: secrets masked at read, plain ones kept', async () => {
   const out = await discoverMcpConfigs({ home: '/h', platform: 'linux', env: {}, fs: fakeFs({ '/h/.cursor/mcp.json': JSON.stringify({ mcpServers: {
-    dock: { command: 'docker', args: ['run', '-e', 'API_KEY=plain9', '--env=DB_PASSWORD=pw8', '-e', 'LOG_LEVEL=debug', 'KEY=', 'img'] },
+    dock: { command: 'docker', args: ['run', '-e', 'API_KEY=plain9', '--env=DB_PASSWORD=pw8', '-e', 'LOG_LEVEL=debug', 'HOOK=https://h.test/in?token=url6', 'KEY=', 'img'] },
     frag: { url: 'https://h.test/cb#access_token=fr4&x=1' },
     anchor: { url: 'https://h.test/docs#intro' },
     cmd: { command: 'postgres://u:cmd5@h/d' },
   } }) }) });
   const by = (n) => out.servers.find((x) => x.name === n);
-  assert.deepEqual(by('dock').args, ['run', '-e', { secret: true }, { secret: true }, '-e', 'LOG_LEVEL=debug', 'KEY=', 'img']);
+  assert.deepEqual(by('dock').args, ['run', '-e', { secret: true }, { secret: true }, '-e', 'LOG_LEVEL=debug', { secret: true }, 'KEY=', 'img']);
   assert.deepEqual([by('frag').url, by('frag').urlSecret], ['https://h.test/cb', true]);
   assert.deepEqual([by('anchor').url, by('anchor').urlSecret], ['https://h.test/docs#intro', undefined]);
   assert.deepEqual([by('cmd').command, by('cmd').commandSecret, by('cmd').problems], ['', true, ['its command looks like it holds a secret']]);
   const view = discoveryView(out, []);
-  assert.equal(/plain9|pw8|fr4|cmd5/.test(JSON.stringify(out) + JSON.stringify(view)), false);
+  assert.equal(/plain9|pw8|url6|fr4|cmd5/.test(JSON.stringify(out) + JSON.stringify(view)), false);
   assert.deepEqual(view.servers.map((v) => [v.name, v.hasSecrets, v.importable]),
     [['dock', true, false], ['frag', true, false], ['anchor', false, true], ['cmd', true, false]]);
 });

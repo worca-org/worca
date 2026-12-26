@@ -4,6 +4,7 @@ import { basename } from 'node:path';
 const require = createRequire(import.meta.url);
 const fsp = require('node:fs/promises');
 const fs = require('node:fs');
+const { lstatSync } = fs;
 
 export function patchFs(name, wrap, mod = name.endsWith('Sync') ? fs : fsp) {
   const orig = mod[name];
@@ -45,6 +46,19 @@ export function watchOpens(match, onOpen = () => {}) {
       for (const f of files) if (f.isOpen()) await f.close?.();
     },
   };
+}
+
+export function watchPipeOpens(beforeOpen = () => {}) {
+  const waits = [];
+  const undo = patchFs('openSync', (orig) => (p, flags, ...a) => {
+    beforeOpen(String(p));
+    if (lstatSync(p, { throwIfNoEntry: false })?.isFIFO() && !(flags & fs.constants.O_NONBLOCK)) {
+      waits.push(basename(String(p)));
+      throw new Error(`an open of ${p} would wait for ever`);
+    }
+    return orig(p, flags, ...a);
+  });
+  return { waits, undo };
 }
 
 export async function withUnopenable(match, fn, { call = process.platform === 'linux' ? 'open' : 'lstat' } = {}) {

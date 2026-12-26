@@ -90,7 +90,6 @@ export function readTeamSetupFile({ env = process.env, path = null } = {}) {
   if (at.error) return { found: true, ok: false, path: null, source: at.source, field: 'WORCA_TEAM_SETUP', error: at.error };
   const base = { found: true, path: at.path, source: at.source };
   let fd;
-  // Why: Without O_NONBLOCK a named pipe at this path blocks the open and hangs all of Worca.
   try { fd = openSync(at.path, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0)); } catch (e) {
     if (e?.code === 'ENOENT') return { found: false, path: at.path, source: at.source };
     if (e?.code === 'EISDIR') return { ...base, ok: false, field: null, error: 'The team setup path is not a file.' };

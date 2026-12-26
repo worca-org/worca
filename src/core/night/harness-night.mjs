@@ -165,7 +165,6 @@ export function createNightDesk(host) {
       budget: config.spendCapUsd != null ? { spent: host._nightSpentUsd(config), cap: config.spendCapUsd } : null,
       sleep: (ms) => sleepAbortable(ms, host._nightSignal()),
     });
-    // Why: Nobody answers a --yes run: without the auto answer here its question stays open for good.
     if (analysis.refused && host.pendingQuestion?.id === q.id) {
       return host.auto ? host._nightAutoFallback(q, 'no model can weigh the options') : undefined;
     }

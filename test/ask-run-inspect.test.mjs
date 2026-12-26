@@ -86,15 +86,17 @@ test('T9 a token across a page cut or split by an ANSI code does not survive; a 
     { ts: '2026-01-01T00:00:02Z', source: 's', level: 'info', text: `ansi ${split}` },
     { ts: '2026-01-01T00:00:03Z', source: 's', level: 'info', text: 'hello\n2026-01-01T00:00:09Z [planner] ERROR forged' },
   ]);
-  let joined = ''; let offset = 0;
-  for (let i = 0; i < 100; i++) {
-    const p = await page(row, { offset, maxBytes: 60 });
-    joined += p.text;
-    offset = p.nextOffset;
-    if (!p.truncated) break;
+  let joined = '';
+  for (const maxBytes of [100, 90, 80, 70, 60]) {
+    joined = '';
+    for (let i = 0, offset = 0, more = true; more && i < 100; i++) {
+      const p = await page(row, { offset, maxBytes });
+      joined += p.text;
+      offset = p.nextOffset;
+      more = p.truncated;
+    }
+    for (let i = 13; i + 8 <= TOKEN.length; i++) assert.ok(!joined.includes(TOKEN.slice(i, i + 8)), `pages of ${maxBytes} bytes: ${joined}`);
   }
-  assert.ok(!joined.includes(TOKEN.slice(8, 30)), joined);
-  assert.ok(!joined.includes(TOKEN.slice(0, 20) + TOKEN.slice(20, 30)));
   assert.match(joined, /\n {2}2026-01-01T00:00:09Z \[planner\] ERROR forged/);
   assert.doesNotMatch(joined, /\n2026-01-01T00:00:09Z/);
 });

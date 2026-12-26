@@ -58,7 +58,6 @@ async function projectOutcome(row, dir) {
   const results = dir ? parseJsonOr(await readRegularText(join(dir, RESULTS_FILE)).catch(() => ''), null) : null;
   const wt = typeof br.worktreeDir === 'string' && br.worktreeDir && existsSync(br.worktreeDir) ? br.worktreeDir : null;
   return { key: row.project_key, base: br.baseSha || null, branch: br.feature || null, ...projectChanges(results),
-    // Why: An empty list here would pass every scope check; null says the change list is lost.
     ...(results && typeof results === 'object' ? {} : { touched: null }),
     patchFile: dir && existsSync(join(dir, DIFF_PATCH_FILE)) ? join(dir, DIFF_PATCH_FILE) : null,
     checkoutDir: wt, runRoot: join(worcaHome(), 'runs', row.id) };
@@ -136,7 +135,6 @@ export function runScriptCheck(check, { pipelineId, cwdDir = null, logFile = nul
         dir = scratch;
         if (row) {
           const src = join(await runDirForRow(row), 'work');
-          // Why: A try with no files has no such folder: its checks run in an empty one, not as Worca's fault.
           try { if ((await stat(src)).isDirectory()) await cp(src, scratch, { recursive: true, force: true, filter: copyable }); } catch {}
         }
       }
@@ -165,7 +163,6 @@ export function runScriptCheck(check, { pipelineId, cwdDir = null, logFile = nul
     });
     return Promise.race([work(state, timeoutMs), deadline]).finally(() => clearTimeout(timer));
   };
-  // Why: One at a time: the bench refuses a second run of a script, and the check would end as not run.
   const p = benchTail.then(job, job);
   benchTail = p.catch(() => {});
   return p;

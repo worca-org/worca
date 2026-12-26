@@ -396,6 +396,13 @@ test('m6: a <base> and an svg <script href> load from where they point', async (
   ].map(([inner, want]) => ({ name: inner, run: () => assert.deepEqual(rules(lint(`<section data-section="hero">${inner}</section>`)), want) })));
 });
 
+test('a file of end tags that never close costs linear CPU', () => {
+  const before = process.cpuUsage();
+  assert.equal(scanHtml('</a '.repeat(60_000)).unread, 'unclosed');
+  const spent = process.cpuUsage(before);
+  assert.ok(spent.user + spent.system < 1e6, `took ${Math.round((spent.user + spent.system) / 1000)} ms of CPU`);
+});
+
 test('nesting past HTML_MAX_DEPTH fails the file, and agent-written files cost linear CPU', () => {
   const deep = (n) => '<div>'.repeat(n);
   const section = lint(`<section data-section="hero">${deep(HTML_MAX_DEPTH + 1)}</section>`);
@@ -512,6 +519,13 @@ test('missing-file: a loaded reference to a file that is not in work/, in a sect
   assert.deepEqual(lint(OK_HTML, OK_CSS, { 'shell.html': SHELL.replace('<main>', '<main><img src="assets/project/logo.svg">') }).findings.map((f) => [f.rule, f.section, f.file]), [['missing-file', null, 'shell.html']]);
   assert.deepEqual(rules(lint(OK_HTML, OK_CSS, { 'shell.html': SHELL.replace('</head>', '<link rel="stylesheet" href="tokens.css"></head>'), 'tokens.css': ':root{--a:1}' })), []);
   assert.ok(!rules(lintDesign({ workDir: join(tmpdir(), 'no-such-design-work'), plan: plan() })).includes('missing-file'));
+});
+
+test('a reference longer than any path a system opens is missing, never followed through links', { skip: process.platform === 'win32' && 'links' }, () => {
+  const work = world({ 'shell.html': SHELL, 'sections/hero/index.html': `<section data-section="hero"><img src="a/a/x.png"><img src="${'a/'.repeat(2100)}x.png"></section>`, 'sections/hero/style.css': OK_CSS, 'x.png': 'png' });
+  symlinkSync('.', join(work, 'a'));
+  const { findings } = lintDesign({ workDir: work, plan: plan() });
+  assert.deepEqual(findings.map((f) => [f.rule, f.message.startsWith('"a/a/a/a/')]), [['missing-file', true]]);
 });
 
 test('a document: the Look source line of brand.md, heading ids and order, no global.js, no slots', () => {

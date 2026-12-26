@@ -224,7 +224,6 @@ export async function listEndpointModels(baseUrl, { apiKey = '', fetch: f = glob
   let models = [];
   let props = null;
 
-  // Why: A broker slot's address hides OpenRouter: judged by it, paid models are imported as free.
   if (isOpenRouter(realBaseUrl || base)) {
     const list = await json(f, `${base}/models`, opt);
     if (!list) throw new Error(`no OpenAI-compatible model list at ${base}/models. Is the base URL right?`);

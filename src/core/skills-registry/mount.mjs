@@ -14,8 +14,6 @@ const validSkillName = (n) => typeof n === 'string' && n.length <= SKILL_NAME_MA
 // Why: On Linux a plain chmod drops the setgid bit, and agent users could no longer read the skills.
 const mkdirShared = (p) => { mkdirSync(p, { recursive: true }); chmodSync(p, 0o750 | (statSync(p).mode & 0o2000)); };
 
-// Why: An agent can swap any folder below this one for a link: a removal that
-// starts lower would go through it and delete files elsewhere.
 function folderAbove(base) {
   try { const home = worcaHome(); return join(home, relative(home, base).split(sep)[0]); } catch { return dirname(base); }
 }

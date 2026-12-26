@@ -28,7 +28,6 @@ export async function runShellStep({ command, cwd, env, timeoutMs = SETUP_TIMEOU
   const lines = [];
   let bytes = 0;
   const onLine = (_stream, line) => {
-    // Why: This runs in the child's output event: a throw from the reader would end the server.
     if (tap) { try { tap(line); } catch {} }
     lines.push(line);
     bytes += line.length + 1;

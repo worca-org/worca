@@ -85,6 +85,23 @@ test('createRefResolver: shapes, grouping, caching and failures', async () => {
       const out = { ...(await a), ...(await b) };
       assert.deepEqual(Object.values(out).map((x) => x.ok), [true, true, true, true, true, true]);
     } },
+    { name: 'a freed slot goes to the call that waits: calls that start in that moment stay behind the cap', run: async () => {
+      const releases = [];
+      let running = 0, most = 0;
+      const { resolver } = rig({ github: async () => {
+        most = Math.max(most, ++running);
+        await new Promise((r) => { releases.push(r); });
+        running--;
+        return new Map();
+      } });
+      const ask = (repo) => resolver.resolve([`gh:o/${repo}#1`]);
+      const asked = Array.from({ length: PROVIDER_CAP + 1 }, (_, i) => ask(`early${i}`));
+      releases.shift()();
+      for (let i = 0; i < 20; i++) { asked.push(ask(`late${i}`)); await null; }
+      while (releases.length) { releases.shift()(); await new Promise((r) => { setImmediate(r); }); }
+      await Promise.all(asked);
+      assert.equal(most, PROVIDER_CAP);
+    } },
     { name: 'the deadline answers every still-pending ref { ok:false }; the lookup goes on and fills the cache', run: async () => {
       let release;
       const { resolver, calls } = rig({ github: async (repo, n) => { calls.push(['gh', repo, n]); await new Promise((r) => { release = r; }); return new Map([[7, { kind: 'pr', title: 'Late', state: 'open' }]]); } });
@@ -110,8 +127,15 @@ test('createRefResolver: shapes, grouping, caching and failures', async () => {
     } },
     { name: 'a provider that throws, answers junk or is missing is a miss, never an error', run: async () => {
       const { resolver } = rig({ github: async () => { throw new Error('gh exploded GH_TOKEN=secret'); }, azurePr: async () => ({ kind: 'pr', title: 'x', state: 'weird' }), workItems: null });
-      const out = await resolver.resolve(['gh:o/r#7', 'adopr:acme/Shop#5', 'adowi:acme#1']);
-      assert.deepEqual(out, { 'gh:o/r#7': { ok: false }, 'adopr:acme/Shop#5': { ok: false }, 'adowi:acme#1': { ok: false } });
+      const unhandled = [];
+      const onUnhandled = (e) => { unhandled.push(e.message); };
+      process.on('unhandledRejection', onUnhandled);
+      try {
+        const out = await resolver.resolve(['gh:o/r#7', 'adopr:acme/Shop#5', 'adowi:acme#1']);
+        assert.deepEqual(out, { 'gh:o/r#7': { ok: false }, 'adopr:acme/Shop#5': { ok: false }, 'adowi:acme#1': { ok: false } });
+        await new Promise((r) => { setImmediate(r); });
+      } finally { process.off('unhandledRejection', onUnhandled); }
+      assert.deepEqual(unhandled, [], 'nor a rejection nobody handles, which would end the server');
     } },
     { name: 'worca refs come from the request\'s own lookups, uncached; external:false asks no forge', run: async () => {
       const { resolver, calls } = rig();

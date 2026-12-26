@@ -699,8 +699,9 @@ test('runRootSweepLookups and legacySweepLookups: a real DB failure (worca-cc.db
     await mkdir(join(base, '.worca-cc', 'worca-cc.db'), { recursive: true });
     await checkRows([
       { name: 'runRootSweepLookups: a real DB failure PROPAGATES instead of reading as "no row"', run: async () => {
-        const { statusOf, membersOf } = runRootSweepLookups();
+        const { statusOf, retainOf, membersOf } = runRootSweepLookups();
         assert.throws(() => statusOf('whatever'), /.+/, 'statusOf must THROW, not return null');
+        assert.throws(() => retainOf('whatever'), /.+/, 'retainOf must THROW, not say that nothing is kept');
         await assert.rejects(() => membersOf('whatever'), /.+/, 'membersOf must REJECT, not resolve null');
         const runRoot = join(base, '.worca-cc', 'runs', 'brokendb');
         await mkdir(runRoot, { recursive: true });
@@ -747,6 +748,7 @@ test('both sweep lookups ignore ARCHIVED rows (an archived run may not pin a pat
 
 async function rowedRunRoot(id, repo, { workspace = false, checkout = null } = {}) {
   const key = projectKey(repo);
+  await mkdir(worcaHome(), { recursive: true });
   const e = await seedRunRoot(await realpath(worcaHome()), id, repo);
   const br = { source: 'main', feature: e.branch, worktreeDir: e.worktreeDir, runRootMode: 'detached', ...(checkout ? { checkout } : {}) };
   if (workspace) {
@@ -774,6 +776,16 @@ test('sweep with the real lookups: only the record of a check out keeps the regi
       assert.equal(isRegistered(repo, e.worktreeDir), moved);
     },
   }))));
+});
+
+test('sweep with the real lookups: a run whose record can only be read in part keeps its folder and its checkout', async () => {
+  const e = await rowedRunRoot('partread', await freshRepo());
+  const db = getDb(); const prepare = db.prepare.bind(db);
+  db.prepare = (sql) => { if (/FROM pipeline_steps/.test(sql)) throw new Error('disk I/O error'); return prepare(sql); };
+  let res;
+  try { res = await sweepHome(); } finally { delete db.prepare; }
+  assert.deepEqual([res.removed, res.failed, existsSync(e.worktreeDir)], [[], [e.runRoot], true]);
+  assert.deepEqual((await sweepHome()).removed, [e.runRoot], 'read whole, it goes');
 });
 
 test('sweep: what an archive left of a run folder goes, whatever is missing in it; it is never kept and never renamed', async () => {

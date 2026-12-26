@@ -46,7 +46,6 @@ export function threadFolder(threadId, name) {
 export function askOutRoot(threadId) {
   const dir = askOutDir(threadId);
   let isDir = false;
-  // Why: lstat, not stat: a link the agent put here would open any folder on the disk to the browser.
   try { isDir = lstatSync(dir).isDirectory(); } catch { isDir = false; }
   if (!isDir) return { error: 'This chat has saved no output files yet.', code: 'ROOT_GONE' };
   return { roots: [{ kind: 'dir', dir, root: 'out', member: null, label: 'Chat output' }], root: 'out', label: 'Chat output' };
@@ -451,7 +450,6 @@ export function countThreads({ visibleTo = null, mode = null, query = '', show =
 
 export function listThreadIds({ ownedBy = null } = {}) {
   getDb();
-  // Why: Chats with no owner stay out: on a shared deployment they may belong to another person.
   if (ownedBy) return prepare('SELECT id FROM ask_threads WHERE created_by = ? ORDER BY updated_at, id').all(ownedBy).map((r) => r.id);
   return prepare('SELECT id FROM ask_threads ORDER BY updated_at, id').all().map((r) => r.id);
 }
@@ -835,7 +833,6 @@ export function getAttachment(threadId, id) {
   return r ? rowToAttachment(r) : null;
 }
 
-// Why: A row does not prove its id: one with .. in it would read any file the server can, here and in attachmentPath.
 export function readAttachmentText(threadId, id) {
   const a = getAttachment(threadId, id);
   if (!a || !ASK_ID_RE.test(a.id) || a.kind !== 'text') return null;
@@ -847,8 +844,6 @@ export function readAttachmentText(threadId, id) {
   }
 }
 
-// Why: The chat's agent can put a link in place of this file or a folder above
-// it: following it would hand out Worca's own files.
 export function attachmentPath(threadId, id) {
   const a = getAttachment(threadId, id);
   if (!a || !ASK_ID_RE.test(a.id)) return null;

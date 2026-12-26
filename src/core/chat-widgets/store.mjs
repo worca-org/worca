@@ -147,7 +147,6 @@ export function writeWidgetList(threadId, widgets, { show = [], whole = [], keep
       const matches = (h) => h.id === w.id || (!storedIds.has(w.id) && h.title === w.title);
       if (hidden.some(matches)) {
         if (showSet.has(w.id)) {
-          // Why: No entry means an event wrote it: read as the person's, one press would start its run.
           if (hidden.some((h) => matches(h) && stored.writers[h.id] !== 'person')) reshownFromEvent.add(w.id);
           hidden = hidden.filter((h) => !matches(h));
           kept.push(w);

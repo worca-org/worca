@@ -1,10 +1,11 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, realpathSync, renameSync, writeFileSync, rmSync, symlinkSync, truncateSync } from 'node:fs';
+import { appendFileSync, mkdirSync, realpathSync, renameSync, writeFileSync, rmSync, symlinkSync, truncateSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { assembleDesign, lintDesign, STANDALONE_MAX_FILE_BYTES, STANDALONE_MAX_TOTAL_BYTES } from '../src/core/design/assemble.mjs';
 import { classifyRef, scanCssUrls } from '../src/core/design/html-scan.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
 import { respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 const SHELL = '<!doctype html><html><head><meta charset="utf-8"><!--worca:head--></head><body><main><!--worca:sections--></main><!--worca:foot--></body></html>';
@@ -167,6 +168,18 @@ test('over the size limits: reported, not embedded', () => {
   const huge = join(work, 'assets', 'huge.png');
   writeFileSync(huge, ''); truncateSync(huge, STANDALONE_MAX_FILE_BYTES + 1);
   assert.deepEqual(assembleDesign({ workDir: work, plan: PLAN, mode: 'standalone' }).problems, [{ ref: 'assets/huge.png', why: 'too-large' }]);
+});
+
+test('a file still being written is embedded at the size that was checked against the limits', () => {
+  const work = withRefs('<img src="assets/grows.png">');
+  const file = join(work, 'assets', 'grows.png');
+  writeFileSync(file, 'start');
+  let size = 0;
+  const restore = patchFs('fstatSync', (orig) => (fd, ...rest) => { const st = orig(fd, ...rest); size = st.size; appendFileSync(file, '+more'); return st; });
+  let html;
+  try { ({ html } = assembleDesign({ workDir: work, plan: PLAN, mode: 'standalone' })); } finally { restore(); }
+  const got = Buffer.from(/src="data:image\/png;base64,([^"]*)"/.exec(html)[1], 'base64');
+  assert.deepEqual([got.length, got.toString().startsWith('start')], [size, true]);
 });
 
 test('the total limit counts every embedded copy: a file referenced again and again cannot grow the page past it', () => {

@@ -79,6 +79,6 @@ test('a git run in the copy: the real key, a checkout under its run root, and th
   assert.ok(git(copy, 'rev-parse', '--verify', `refs/heads/${br.feature}`), 'in the copy');
   assert.throws(() => git(real, 'rev-parse', '--verify', '--quiet', `refs/heads/${br.feature}`), 'never in the person\'s repository');
   const meta = artifacts.readStoreMeta(key);
-  assert.ok(!meta || meta.path !== copy, 'the copy is never recorded as the project');
+  assert.ok(!meta || realpathSync(meta.path) !== realpathSync(copy), 'the copy is never recorded as the project');
   assert.equal(repoSnapshot(real), was, 'nothing in the person\'s repository changed');
 });

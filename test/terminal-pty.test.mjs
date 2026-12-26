@@ -1,5 +1,6 @@
 import { test, afterEach, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +8,7 @@ import { loadPty, _resetPtyForTests, spawnTerminal, descendantPids, killDescenda
   parseWinRows, parseWmicRows, shellPidFrom, winShellPidSync, winShellPid, parseMsysPs, msysPsFor, msysCommandPids, killTree, killWinPids,
   killWinCommands, endWinTerminal, winReapable, signalDescendants, isSafeWinBashPath, terminalReapOptions } from '../src/core/terminal/pty.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
 afterEach(() => _resetPtyForTests());
 const scratch = tmpDir('term-pty-');
@@ -110,6 +112,38 @@ test('killDescendants ends a child the shell started, and leaves the shell', { s
   const r = await done;
   assert.match(r.out, /alive/);
   assert.equal(pidAlive(h.pid), false);
+});
+
+test('a Worca that exits without closing its terminals leaves no shell and no command running', { skip: process.platform === 'win32' }, async () => {
+  const host = `import { spawnTerminal } from ${JSON.stringify(new URL('../src/core/terminal/pty.mjs', import.meta.url).href)};
+    const args = ['-c', 'set -m 2>/dev/null; sleep 30 & echo $$ $!; wait; kill -STOP $$'];
+    spawnTerminal({ file: '/bin/sh', args, cwd: '/', env: { PATH: process.env.PATH }, pty: null }).onData((pids) => { console.log(pids); process.exit(0); });`;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', host], { encoding: 'utf8' });
+  const pids = r.stdout.trim().split(' ').map(Number);
+  assert.ok(pids.length === 2 && pids.every((p) => p > 1), r.stdout + r.stderr);
+  try { await waitFor(() => !pids.some(pidAlive)); } finally { for (const p of pids) try { process.kill(p, 'SIGKILL'); } catch {} }
+});
+
+test('a signal, a resize or typed text for a shell that is gone already throws nothing', () => {
+  const gone = spawnSync(process.execPath, ['--version']).pid;
+  const fail = () => { throw new Error('the shell is gone'); };
+  let exit;
+  const pty = { spawn: () => ({ pid: gone, write: fail, resize: fail, kill: fail, onData() {}, onExit: (cb) => { exit = cb; } }) };
+  const h = spawnTerminal({ file: 'sh', cwd: tmpdir(), env: {}, pty });
+  h.signal('SIGTERM');
+  h.resize(80, 24);
+  h.write('ls\r');
+  exit({ exitCode: 0 });
+});
+
+test('pipes: typing into a shell that closed its input does not crash the server', { skip: process.platform === 'win32' }, async () => {
+  const h = spawnTerminal({ file: '/bin/sh', args: ['-c', 'exec <&-; echo closed; exec sleep 30'], cwd: tmpdir(), env: { PATH: process.env.PATH }, pty: null });
+  const done = collect(h);
+  await new Promise((resolve) => { h.onData(resolve); });
+  h.write('ls\n');
+  await new Promise((resolve) => { setImmediate(resolve); });
+  h.signal('SIGKILL');
+  assert.equal((await done).signal, 'SIGKILL');
 });
 
 test('pty: the real thing, when node-pty is installed here', { skip: !loadPty({}).pty }, async () => {
@@ -225,6 +259,7 @@ test('winReapable (boot reap): only the recorded shell, started before the pid f
   assert.equal(winReapable(10, { shell, sinceMs, run: cim(sinceMs + 60000) }), false, 'started after the file was written: a recycled pid');
   assert.equal(winReapable(10, { shell, sinceMs, run: cim(sinceMs - 60000, 'notepad.exe') }), false, 'another program has the pid');
   assert.equal(winReapable(10, { shell, sinceMs, run: () => ({ status: 1, stdout: '' }) }), false, 'CIM failed: unknown, never killed');
+  assert.equal(winReapable(10, { shell, sinceMs, run: () => ({ status: 0, stdout: '10 1 0 bash.exe\r\n' }) }), false, 'listed without a creation time: unknown, never killed');
   assert.equal(winReapable(10, { shell: null, sinceMs, run: () => { throw new Error('never'); } }), false, 'an old row without a shell');
   assert.equal(winReapable('10; x', { shell, sinceMs, run: () => { throw new Error('never'); } }), false);
 });
@@ -252,7 +287,7 @@ const reapHarness = (rows, over = {}) => {
 
 test('terminalReapOptions (win32): ps.exe only from a trusted shell; a tampered pid-file shell still reaps the launcher but runs no ps.exe', () => {
   const { opts, calls } = reapHarness([{ pid: 500, shell: 'D:\\evil\\bin\\bash.exe' }, { pid: 600, shell: 'C:/Program Files/Git/bin/BASH.EXE' }],
-    { exists: (f) => f === 'C:\\Program Files\\Git\\usr\\bin\\ps.exe' });
+    { exists: (f) => ['C:\\Program Files\\Git\\usr\\bin\\ps.exe', 'D:\\evil\\bin\\ps.exe'].includes(f) });
   opts.kill(500);
   assert.ok(!calls.some((c) => c[0].endsWith('ps.exe')), 'no ps.exe ran');
   assert.ok(!calls.some((c) => c.join(' ').includes('D:\\evil')));

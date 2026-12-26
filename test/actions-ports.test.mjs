@@ -40,3 +40,14 @@ test('probePort is false for a port held on ::1 only (Vite/Storybook on macOS)',
   assert.equal(await probePort(v6.address().port), false);
   v6.close();
 });
+
+test('a port is free on a host without IPv6', async (t) => {
+  const real = net.Server.prototype.listen;
+  let code;
+  t.mock.method(net.Server.prototype, 'listen', function (opts, ...rest) {
+    if (opts.host !== '::1') return real.call(this, opts, ...rest);
+    process.nextTick(() => this.emit('error', Object.assign(new Error('no IPv6'), { code })));
+    return this;
+  });
+  for (code of ['EADDRNOTAVAIL', 'EAFNOSUPPORT']) assert.equal(await probePort(0), true, code);
+});

@@ -18,8 +18,6 @@ export function commentToolFamily({ deps, L, SCHEMA, str, AskToolError, resolveR
     const s = String(p);
     const inner = unquoteToken(s);
     const real = inner === null ? s : unquoteDiffPath(inner);
-    // Why: Test the path with and without its a/ or b/: either form alone
-    // misses a protected pattern that holds a slash.
     return isProtectedBasename(real, deps.protectedPaths)
       || isProtectedBasename(real.replace(/^[ab]\//, ''), deps.protectedPaths);
   };
@@ -71,7 +69,6 @@ export function commentToolFamily({ deps, L, SCHEMA, str, AskToolError, resolveR
       }
       const comments = visible.filter((c) => !c.parentId).map((c) => ({
         ...shapeComment(c),
-        // Why: Lines taken from the patch can hold a secret too: redact context and line text, not only the body.
         ...(Array.isArray(c.context) && c.context.length ? { context: redactLines(c.context) } : {}),
         replies: (byParent.get(c.id) || []).map(shapeComment),
       }));

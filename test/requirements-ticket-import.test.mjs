@@ -23,6 +23,11 @@ test('splitCriteria: a heading, a bold line or a line ending in ":" naming the c
   assert.equal(splitCriteria('Note: these are acceptance criteria\n- x').heading, null, 'a line that only mentions them');
 });
 
+test('splitCriteria: a line over 200 characters is never read as a heading: a long run of spaces would take the pattern for ever', () => {
+  const line = (spaces) => `#${' '.repeat(spaces)}Acceptance criteria\n- One`;
+  assert.deepEqual([splitCriteria(line(100)).heading, splitCriteria(line(200)).heading], ['Acceptance criteria', null]);
+});
+
 test('splitCriteria: two sections, the first wins; at most 30 items of at most 500 characters', () => {
   const md = '## Acceptance criteria\n- First\n\n## AC\n- Second';
   assert.deepEqual(splitCriteria(md), { description: '## AC\n- Second', items: ['First'], heading: 'Acceptance criteria' });
@@ -186,6 +191,12 @@ test('processTicket: the title is redacted too and counted', () => {
   const p = processTicket({ ...RAW(), title: `Fix ${TOKEN} leak` }, { tracker: 'Jira' });
   assert.equal(p.title, 'Fix ghp_<redacted> leak');
   assert.equal(p.redacted, 3);
+});
+
+test('processTicket: a secret that crosses the end of a comment or of the title is hidden, not cut in half', () => {
+  const crossing = (max) => `${'y'.repeat(max - 10)} ${TOKEN}`;
+  const p = processTicket({ ...RAW(), title: crossing(LIMITS.title), comments: [{ id: '1', body: crossing(IMPORT_LIMITS.commentChars) }] }, { tracker: 'Jira' });
+  for (const cut of [p.title, p.comments[0].body]) assert.match(cut, / ghp_<red/);
 });
 
 test('a cut never leaves half of an emoji', () => {

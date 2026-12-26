@@ -171,7 +171,6 @@ export async function mcpUpdatePreview(plugin, pin, cand, { pinDir = null, candD
   };
 }
 
-// Why: updatePlugin deletes the version it just put live when this throws, so a failure only warns.
 export async function applyMcpUpdate(plugin, pin, cand, { removedSkills = [] } = {}) {
   const delta = mcpServerDelta(pin, cand);
   try {
@@ -180,7 +179,6 @@ export async function applyMcpUpdate(plugin, pin, cand, { removedSkills = [] } =
   } catch (err) {
     console.warn(`[plugin-store] ${plugin}: MCP registry not updated (${err?.message || err})`);
   }
-  // Why: Apart from the block above: a failed MCP write must not leave the removed skills in the sets.
   if (removedSkills.length) {
     try {
       const held = new Set(skillFootprint(await readMcpStore(), (id) => id.startsWith(`skill:plugin:${plugin}/`)).ids);

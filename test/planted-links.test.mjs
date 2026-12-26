@@ -16,6 +16,7 @@ import { materializeSkillMount } from '../src/core/skills-registry/mount.mjs';
 import { approveCommittedMcp } from '../src/core/mcpjson-approval.mjs';
 import { agentIdentityFor } from '../src/core/agent-pool.mjs';
 import { awayPeopleFile, setPersonNightModeToggle } from '../src/core/settings.mjs';
+import { worcaHome } from '../src/core/projects.mjs';
 
 useTempHome(after);
 const POSIX = { skip: process.platform === 'win32' };
@@ -220,6 +221,17 @@ test('the skill mount refuses a link planted at its folder right after the old o
   assert.deepEqual([planted, readdirSync(away)], [1, []]);
 });
 
+test('the skill mount removes nothing behind a run folder swapped for a link', POSIX, () => {
+  const away = tmpDir('worca-skills-away-');
+  mkdirSync(join(away, 'skills'));
+  writeFileSync(join(away, 'skills', 'mine.txt'), 'mine');
+  const run = join(worcaHome(), 'runs', 'swapped');
+  mkdirSync(dirname(run), { recursive: true });
+  symlinkSync(away, run);
+  assert.throws(() => materializeSkillMount({ base: join(run, 'skills'), result: { plugins: [], mounted: [] } }), { code: 'ENOTDIR' });
+  assert.deepEqual(readdirSync(join(away, 'skills')), ['mine.txt']);
+});
+
 test('an engine\'s config folder swapped for a link is not written or cleared through', POSIX, () => {
   const mine = privateFile();
   const dir = projectRepo();
@@ -285,7 +297,7 @@ const PLAIN_WRITES = {
     'src/core/ask/web-deps.mjs': 1, 'src/core/design/read-bundle.mjs': 1, 'src/core/engines/project-files.mjs': 1, 'src/core/exec-env/box-image.mjs': 1,
     'src/core/git-free/plugin-repo.mjs': 5, 'src/core/git-free/team-branch.mjs': 2,
     'src/core/memory-store.mjs': 2, 'src/core/memory-team.mjs': 1, 'src/core/metrics/ledger.mjs': 1,
-    'src/core/metrics/shared-actors.mjs': 1, 'src/core/metrics/sync.mjs': 6, 'src/core/migrate-fs-to-db.mjs': 1, 'src/core/nogit-stub.mjs': 1,
+    'src/core/metrics/shared-actors.mjs': 1, 'src/core/metrics/sync.mjs': 5, 'src/core/migrate-fs-to-db.mjs': 1, 'src/core/nogit-stub.mjs': 1,
     'src/core/policy/sync.mjs': 3, 'src/core/run-slots.mjs': 1,
     'src/core/skills-registry/library.mjs': 1, 'src/core/speech-assets.mjs': 1, 'src/core/terminal/shell.mjs': 1, 'src/core/workflow-tests/before-run.mjs': 2,
     'src/core/workflow-tests/connectors.mjs': 1, 'src/core/workflow-tests/try-guard-env.mjs': 1,

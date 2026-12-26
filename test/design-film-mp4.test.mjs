@@ -1,12 +1,15 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { PassThrough } from 'node:stream';
+import { pathToFileURL } from 'node:url';
 import { JSDOM, VirtualConsole } from 'jsdom';
 import { useDesignEnv, waitUntil } from './helpers/design-fixture.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
 import { ExportRefusal } from '../src/core/design/export.mjs';
+import { guardCapture } from '../src/core/design/film-capture.mjs';
 import {
   FILM_MP4, createFilmExports, filmCaptureDoc, filmMixArgs, filmWorkers, prepareFilmJob, renderFilmMp4,
 } from '../src/core/design/film-mp4.mjs';
@@ -135,6 +138,25 @@ test('a job folder holds what the render reads: the capture page, the sound\'s f
   assert.notEqual((await prepareFilmJob({ design: d, dir: again })).key, job.key);
 });
 
+test('a sound file swapped for a link after it was listed stops the job: nothing behind the link reaches the job folder', { skip: process.platform === 'win32' ? 'symlinks' : false }, async () => {
+  const d = await seedFilm();
+  const dir = tmpDir('dfilm-job-'); dirs.push(dir);
+  const voice = join(designWorkDir(d.id), 'assets/sound/voice-a.wav');
+  writeFileSync(join(dir, 'secret'), 'SECRET');
+  let swapped = false;
+  const undo = patchFs('lstatSync', (lstat) => (p, ...a) => {
+    const st = lstat(p, ...a);
+    if (!swapped && String(p).endsWith('voice-a.wav')) { swapped = true; rmSync(voice); symlinkSync(join(dir, 'secret'), voice); }
+    return st;
+  });
+  try {
+    await assert.rejects(prepareFilmJob({ design: d, dir }), /voice-a\.wav is no longer there/);
+  } finally {
+    undo();
+  }
+  assert.deepEqual([swapped, readdirSync(join(dir, 'sound'))], [true, []]);
+});
+
 test('a silent film\'s job has no mix and no sound folder', async () => {
   const d = await seedFilm({ sound: false });
   const dir = tmpDir('dfilm-job-'); dirs.push(dir);
@@ -184,6 +206,7 @@ test('the render runs the CLI as a child, reads its frames line by line and answ
   assert.match(args[0], /src[\\/]core[\\/]design[\\/]film-mp4-cli\.mjs$/);
   assert.deepEqual(args.slice(1), [join('/job', 'job.json'), '/bin/chrome', '/bin/ffmpeg']);
   assert.deepEqual(opts.stdio, ['pipe', 'pipe', 'pipe']);
+  assert.equal(opts.detached, process.platform !== 'win32', 'a group of its own, so that a kill takes its browsers and encoders too');
   child.out('{"type":"progress","done":10,"to');
   child.out('tal":300}\n{"type":"progress","done":200,"total":300}\n');
   child.out('{"type":"done","frames":300,"seconds":5,"bytes":1234,"violations":["scene a build failed"]}\n');
@@ -208,6 +231,32 @@ test('the render fails with the child\'s own words, or its last stderr line, and
   const gone = renderFilmMp4({ dir: '/job', chrome: 'c', ffmpeg: 'f', spawnImpl });
   spawned[0].child.emit('error', new Error('spawn ENOENT'));
   await assert.rejects(gone, /spawn ENOENT/);
+});
+
+test('a broken pipe to a child that died first is no crash: the render fails with the child\'s exit', async () => {
+  const { spawnImpl, spawned } = fakeSpawn();
+  const run = renderFilmMp4({ dir: '/job', chrome: 'c', ffmpeg: 'f', spawnImpl });
+  spawned[0].child.exit(3);
+  spawned[0].child.stdin.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
+  await assert.rejects(run, /exit 3/);
+});
+
+test('a browser that closes before it answers the guard, on the page let in or on a request refused, is no unhandled rejection', async () => {
+  const lost = [];
+  const onLost = (e) => lost.push(e.message);
+  process.on('unhandledRejection', onLost);
+  try {
+    let emit;
+    const browser = { sessionId: 's', on: (fn) => { emit = fn; }, page: async (method) => { if (method !== 'Fetch.enable') throw new Error(`closed at ${method}`); } };
+    await guardCapture(browser, '/job/capture.html');
+    const asked = (requestId, resourceType, url) => emit({ method: 'Fetch.requestPaused', sessionId: 's', params: { requestId, resourceType, frameId: 'f', request: { url } } });
+    asked('1', 'Document', pathToFileURL(resolve('/job/capture.html')).href);
+    asked('2', 'Image', 'https://x.invalid/a.png');
+    await new Promise((r) => setImmediate(r));
+  } finally {
+    process.off('unhandledRejection', onLost);
+  }
+  assert.deepEqual(lost, []);
 });
 
 test('a stop closes the child\'s stdin (its own stop), kills its tree if it lingers, and is an AbortError', async () => {

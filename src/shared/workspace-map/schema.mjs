@@ -99,7 +99,6 @@ function membersOf(doc, errors) {
 const result = (errors, value) => ({ ok: errors.length === 0, errors, value });
 
 export function storedCheckError(message) {
-  // Why: Redact before the cut: a secret cut in half no longer looks like one and would be stored.
   return redactSecrets(String(message ?? '').replace(/: unknown (entry|member) [\s\S]*$/, ': unknown $1')).slice(0, 300);
 }
 

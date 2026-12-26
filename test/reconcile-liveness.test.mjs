@@ -2,7 +2,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
-import { reconcileStaleRunning, INTERRUPTED_STATUS } from '../src/core/artifacts.mjs';
+import { reconcileStaleRunning, INTERRUPTED_STATUS, HEARTBEAT_INTERVAL_MS } from '../src/core/artifacts.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
@@ -46,6 +46,13 @@ test('a run whose process belongs to another system user is alive: it is never t
     ownerPid: 12345, ownerHost: HOST, heartbeatAt: FRESH });
   assert.ok(!reconcileStaleRunning({ host: HOST, now: NOW }).ids.includes('live0008'));
   assert.equal(statusOf('live0008'), 'running');
+});
+
+test('a run that missed two heartbeats is only busy: it is never taken over', () => {
+  seedPipelineRow({ id: 'live0009', status: 'running', startedAt: FRESH, updatedAt: FRESH,
+    ownerPid: 12345, ownerHost: HOST, heartbeatAt: iso(NOW - 2 * HEARTBEAT_INTERVAL_MS - 1000) });
+  assert.ok(!reconcileStaleRunning({ host: HOST, now: NOW, pidAlive }).ids.includes('live0009'));
+  assert.equal(statusOf('live0009'), 'running');
 });
 
 test('live pid on THIS host with STALE heartbeat is reaped (Arm 2 — PID reuse scenario)', () => {

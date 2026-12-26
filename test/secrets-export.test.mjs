@@ -21,6 +21,7 @@ after(() => {
 });
 
 const { exportSecrets } = await import('../src/core/secrets/export.mjs');
+const { restoreMcpSecretRefs } = await import('../src/core/mcp/store.mjs');
 const { migrateSecretsIfEnabled, startSecretVault } = await import('../src/core/secrets/flag.mjs');
 const { secretVaultSettingOn, setSecretVaultEnabled } = await import('../src/core/settings.mjs');
 const { osItemName } = await import('../src/core/secrets/os-store.mjs');
@@ -92,7 +93,7 @@ test('leftover entries: a dropped entry and an MCP orphan go with the vault', as
   await assertPlain(c);
 });
 
-test('no-change refusals: cancel, unreadable, server-running, unresolved and a held migrate lock', async () => {
+test('no-change refusals: cancel, unreadable, server-running, unresolved, a held migrate lock and an MCP file of a newer Worca', async () => {
   const cases = {
     cancelled: async () => ({ confirm: async () => false }),
     unreadable: async (c) => {
@@ -123,6 +124,11 @@ test('no-change refusals: cancel, unreadable, server-running, unresolved and a h
       return { lockWaitMs: 100 };
     },
   };
+  cases['mcp of a newer Worca'] = async (c) => {
+    const f = secretFiles(c.home, c.worca).mcp;
+    writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, 'utf8')), schema: 2 }), { mode: 0o600 });
+    return {};
+  };
   for (const name of ['settings', 'mcp', 'plugin', 'proxy']) {
     cases[`${name} not readable`] = async (c) => {
       const f = secretFiles(c.home, c.worca)[name];
@@ -130,7 +136,7 @@ test('no-change refusals: cancel, unreadable, server-running, unresolved and a h
       return {};
     };
   }
-  const want = { 'settings not readable': ['refused', 'file-unreadable'], 'mcp not readable': ['refused', 'file-unreadable'],
+  const want = { 'mcp of a newer Worca': ['refused', 'file-unreadable'], 'settings not readable': ['refused', 'file-unreadable'], 'mcp not readable': ['refused', 'file-unreadable'],
     'plugin not readable': ['refused', 'file-unreadable'], 'proxy not readable': ['refused', 'file-unreadable'], cancelled: ['cancelled', undefined], unreadable: ['refused', 'tampered'], 'server-running': ['refused', 'server-running'],
     unresolved: ['refused', 'unresolved'], 'a reference pasted into another setting': ['refused', 'unresolved'], 'lock-busy': ['refused', 'lock-busy'] };
   for (const [name, arrange] of Object.entries(cases)) {
@@ -182,6 +188,15 @@ test('a file the export has no permission to read is named, and nothing is chang
   try { r = await exportSecrets({ confirm: yes }); } finally { chmodSync(mcp, 0o600); }
   assert.deepEqual([r.outcome, r.reason, r.message], ['refused', 'file-unreadable', 'MCP registry file mcp/secrets.json cannot be read (EACCES)']);
   assert.deepEqual(readFileSync(vaultFile(c)), vault);
+});
+
+test('an MCP secret the export could not read keeps its reference and its vault entry', async () => {
+  const c = await fresh();
+  assert.deepEqual(await restoreMcpSecretRefs(async (items) => items.map((it) => (it.field.endsWith('/token') ? null : 'read'))), { restored: 1, left: 1 });
+  const got = await readSecrets({ ...c, vault: c.vault });
+  assert.equal(got['mcp.password'].raw, 'read');
+  assert.equal(got['mcp.token'].ref, true);
+  assert.equal(got['mcp.token'].value, secretSlots().find((s) => s.id === 'mcp.token').value);
 });
 
 test('changed: an entry sealed after the snapshot keeps the vault and the item; every slot reads its original; a rerun completes', async () => {

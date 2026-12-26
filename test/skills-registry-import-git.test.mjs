@@ -1,10 +1,11 @@
 import { test, after, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, existsSync, readdirSync, symlinkSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdtempSync, readFileSync, existsSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 import { copyFixture, writeSkill, skillMd, POSIX } from './helpers/skills-registry-fixtures.mjs';
 import { stageImport } from '../src/core/skills-registry/import.mjs';
 import { SKILL_LIMITS } from '../src/core/skills-registry/inspect.mjs';
@@ -202,13 +203,14 @@ function rawRepo(name) {
   git(root, 'init', '-q', '--bare', '-b', 'main', bare);
   const entry = ([mode, type, sha, n]) => Buffer.concat([Buffer.from(`${mode} ${type} ${sha}\t`), Buffer.from(n), Buffer.from([0])]);
   const mktree = (rows) => execFileSync('git', ['--git-dir', bare, 'mktree', '-z', '--missing'], { input: Buffer.concat(rows.map(entry)) }).toString().trim();
-  const md = (n) => execFileSync('git', ['--git-dir', bare, 'hash-object', '-w', '--stdin'], { input: skillMd(n) }).toString().trim();
+  const blob = (text) => execFileSync('git', ['--git-dir', bare, 'hash-object', '-w', '--stdin'], { input: text }).toString().trim();
+  const md = (n) => blob(skillMd(n));
   const subs = (names) => names.map((n) => ['160000', 'commit', '1'.repeat(40), n]);
   const publish = (tree) => {
     git(root, '--git-dir', bare, 'update-ref', 'refs/heads/main', git(root, '--git-dir', bare, 'commit-tree', tree, '-m', name));
     return pathToFileURL(bare).href;
   };
-  return { mktree, md, subs, publish };
+  return { mktree, blob, md, subs, publish };
 }
 
 test('a git folder is counted by the bytes of its names: names that are not UTF-8 never read as one folder', async () => {
@@ -284,4 +286,34 @@ test("the repository's .gitattributes cannot change what is extracted: export-su
   const s = await stageImport({ kind: 'git', url: attrs.url, subdir: 'skills/a' });
   assert.deepEqual(s.inspection.problems, []);
   for (const [f, text] of [['pad.txt', pad], ['id.txt', '$Id$\nline\n'], ['hidden.txt', 'here\n']]) assert.equal(readFileSync(join(s.dir, f), 'utf8'), text, f);
+});
+
+test("the repository's .gitattributes runs no configured filter and grows no file past its counted size", async () => {
+  const { mktree, blob, md, publish } = rawRepo('grow');
+  const attrs = { 'filtered.txt': 'filter=x', 'ends.txt': 'text eol=crlf', 'wide.txt': 'working-tree-encoding=UTF-16' };
+  const url = publish(mktree([['100644', 'blob', md('grow'), 'SKILL.md'],
+    ['100644', 'blob', blob(Object.entries(attrs).map(([f, a]) => `${f} ${a}\n`).join('')), '.gitattributes'],
+    ...Object.keys(attrs).map((f) => ['100644', 'blob', blob('plain\n'), f])]));
+  const s = await withEnv({ GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'filter.x.smudge', GIT_CONFIG_VALUE_0: 'sed s/plain/ran/' }, () => stageImport({ kind: 'git', url }));
+  assert.deepEqual(Object.keys(attrs).map((f) => readFileSync(join(s.dir, f), 'latin1')), ['plain\n', 'plain\n', 'plain\n']);
+});
+
+test('the git an import starts sees none of the other hosts\' tokens and never asks at a prompt', { skip: !POSIX && 'the stand-in git is a shell script' }, async () => {
+  const bin = mkdtempSync(join(root, 'bin-'));
+  const seen = join(bin, 'env.txt');
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\nenv > '${seen}'\nexit 128\n`, { mode: 0o755 });
+  await withEnv({ PATH: `${bin}${delimiter}${process.env.PATH}`, GIT_TERMINAL_PROMPT: undefined, WORCA_JIRA_TOKEN: 'a', WORCA_ADO_TOKEN: 'b', WORCA_BB_TOKEN: 'c' },
+    () => rejects(stageImport({ kind: 'git', url: multi.url }), 400, /^git: could not fetch/));
+  const env = readFileSync(seen, 'utf8');
+  assert.match(env, /^GIT_TERMINAL_PROMPT=0$/m);
+  assert.doesNotMatch(env, /^WORCA_(?:JIRA|ADO|BB)_TOKEN=/m);
+});
+
+test('a folder whose name git reads as a pattern is neither offered nor taken: it would extract folders nobody counted', async () => {
+  const { mktree, md, publish } = rawRepo('globs');
+  const skill = mktree([['100644', 'blob', md('x'), 'SKILL.md']]);
+  const patterns = ['a*', 'a?', 'a[b]', 'a\\b'];
+  const url = publish(mktree(['ab', ...patterns].map((n) => ['040000', 'tree', skill, n])));
+  await assert.rejects(stageImport({ kind: 'git', url }), (e) => e.status === 400 && e.candidates.join() === 'ab');
+  for (const subdir of patterns) await rejects(stageImport({ kind: 'git', url, subdir }), 400, /^folder: not a path inside the repository/);
 });

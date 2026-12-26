@@ -4,7 +4,7 @@ import { rm } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { _resetForTests, prepare } from '../src/core/db.mjs';
+import { _resetForTests, getDb, prepare } from '../src/core/db.mjs';
 import * as store from '../src/core/workflow-tests/store.mjs';
 import * as cs from '../src/core/workflow-tests/criteria-store.mjs';
 import { padded, deterministicPlants, FILLER, PLANT_RESULT_MAX, COPY_TIMEOUT_MS } from '../src/core/workflow-tests/planted.mjs';
@@ -114,12 +114,14 @@ test('every paid call of a round books a checker row: each copy call and each ch
   const u = setup({ extra: { modelCall: async ({ system }) => ({ text: copyReply(system, ...COPIES[k++]), costUsd: 0, costKind: 'unknown' }) } });
   const r2 = await startOf(u);
   assert.equal(ledger(r2.id).filter((x) => x.k === 'unknown').length, 3, 'each copy call with an unknown cost books a $0 row');
-  let booked = 0;
-  const lost = setup({ extra: { book: () => { booked += 1; if (booked === 1) throw new Error('ledger down'); } } });
   const warn = console.warn; console.warn = () => {};
   try {
-    const r3 = await startOf(lost);
-    assert.deepEqual([cs.readRound(r3.id).status, lost.calls(), booked], ['failed', 1, 1], 'no call was made after the lost booking');
+    for (const [lostAt, call] of [[1, 'a check'], [2, 'a copy call']]) {
+      let booked = 0;
+      const lost = setup({ extra: { book: () => { booked += 1; if (booked === lostAt) throw new Error('ledger down'); } } });
+      const r3 = await startOf(lost);
+      assert.deepEqual([cs.readRound(r3.id).status, lost.calls(), booked], ['failed', lostAt, lostAt], `no call was made after the lost booking of ${call}`);
+    }
   } finally { console.warn = warn; }
 });
 
@@ -356,6 +358,34 @@ test('no good result: refused with the board sentence; one round at a time per c
   const slow = createChecker({ subjectOf: async () => GOOD, modelCall: () => new Promise(() => {}), judgeCriterion: async () => ({}), mock: () => false, budgetStatus: () => ({ blocked: false }) });
   await slow.start({ workflowId: 'wf', exampleId: s.ex.id, criterionId: s.ex.criteria[0].id });
   await assert.rejects(slow.start({ workflowId: 'wf', exampleId: s.ex.id, criterionId: s.ex.criteria[0].id }), { code: 'BUSY' });
+});
+
+test('two starts for one criterion at the same moment: one round runs, the other start is refused', async () => {
+  let both;
+  let reading = 0;
+  const bothRead = new Promise((r) => { both = r; });
+  const s = setup({ extra: { subjectOf: async () => { reading += 1; if (reading === 2) both(); await bothRead; return GOOD; } } });
+  const starts = await Promise.allSettled([startOf(s), startOf(s)]);
+  assert.deepEqual(starts.map((x) => x.reason?.code ?? x.value.status).sort(), ['BUSY', 'ready']);
+  assert.equal(prepare('SELECT COUNT(*) AS n FROM wf_test_checker_rounds').get().n, 1);
+});
+
+test('a round that fails while the database takes no write leaves no unhandled rejection', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  let changed;
+  const ended = new Promise((r) => { changed = r; });
+  const s = setup({ extra: { inline: false, changed, judgeCriterion: async () => {
+    getDb().exec("CREATE TEMP TRIGGER round_fault BEFORE UPDATE ON wf_test_checker_rounds BEGIN SELECT RAISE(ABORT, 'disk full (injected)'); END;");
+    throw new Error('no reply');
+  } } });
+  const unhandled = t.mock.fn();
+  process.on('unhandledRejection', unhandled);
+  try {
+    const round = await startOf(s);
+    await ended;
+    await new Promise((r) => { setImmediate(r); });
+    assert.deepEqual([cs.readRound(round.id).status, unhandled.mock.callCount()], ['making', 0]);
+  } finally { process.off('unhandledRejection', unhandled); }
 });
 
 test('M18: a round left making by a restart is failed at boot, so the page stops polling', () => {

@@ -112,7 +112,6 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
     w.state = state;
     w.detail = red;
     try { onStatus?.({ plugin: w.entry.plugin, channelId: w.entry.channelId, platform: w.entry.platform, state, detail: red }); }
-    // Why: A throw from the listener would escape an exit event and crash the server.
     catch {}
   };
 
@@ -166,7 +165,6 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
         setStatus(w, frame.state, frame.detail ?? null);
         break;
       case 'inbound':
-        // Why: This channel was approved as outbound-only: a message it sends anyway could run commands.
         if (!w.entry.capabilities.inbound) break;
         try { onInbound?.({ plugin: w.entry.plugin, channelId: w.entry.channelId, platform: w.entry.platform, msg: frame.msg }); }
         catch (err) { log('error', `chat inbound handler failed: ${w.redact(err?.message || err)}`); }
@@ -220,7 +218,6 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
     w.spawnedAt = Date.now();
     w.statusSinceSpawn = false;
 
-    // Why: Without this listener, EPIPE from a dying worker is an uncaught error that ends the server.
     proc.stdin?.on('error', () => {});
     const stderrTail = streamTail(32_000, w.redact);
     proc.stderr?.setEncoding('utf8');
@@ -251,7 +248,6 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
     w.pingTimer.unref?.();
 
     const onExit = (code, signal) => {
-      // Why: Node may send 'exit' after 'error' for one child: a second pass would start a second worker.
       if (w.proc !== proc) return;
       clearInterval(w.pingTimer);
       w.proc = null;
@@ -285,7 +281,6 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
       else { w.spawnErrorDetail = msg; onExit(-1, null); }
     });
 
-    // Why: Secrets go only over stdin: other processes can read a child's arguments and environment.
     try {
       writeFrame(w, {
         type: 'hello',
@@ -626,7 +621,6 @@ export function createChannelHost({ logger, onInbound, onInteraction, onStatus, 
           clearTimeout(timer);
           rejectCheck(new PluginOpError('plugin', `validateConfig child failed: ${err?.message || err}`));
         });
-        // Why: Without a listener, a broken pipe to a dying child would crash the server.
         proc.stdin?.on('error', () => {});
         try {
           proc.stdin?.write(encodeFrame({

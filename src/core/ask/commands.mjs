@@ -59,7 +59,6 @@ export function plainOutput(s) {
   }).join('\n');
 }
 
-// Why: Redact before any cut: a secret that a cut runs through is not recognised, and the chat reads the rest of it.
 function shownOutput(rec, out) {
   const text = plainOutput(out);
   return rec.truncated ? redactCutText(text, { head: true }) : redactAskText(text);
@@ -99,8 +98,6 @@ export function createAskCommands({ terminals, store, resolveTarget, onFinish, o
 
   const threadOfRunBy = (runBy) => (typeof runBy === 'string' && runBy.startsWith('ask:') && runBy !== 'ask:cap' ? runBy.slice(4) : null);
   const runningCount = (threadId) => [...active.values()].filter((a) => a.threadId === threadId).length;
-  // Why: Read the port at each command: it is not known until the server
-  // listens, and commands must not call Worca's own API.
   const portNow = () => (typeof serverPort === 'function' ? serverPort() : serverPort);
   const homeNow = () => (typeof home === 'function' ? home() : home);
   const markSeen = (id) => { seenEnd.add(id); if (seenEnd.size > SEEN_KEEP) seenEnd.delete(seenEnd.values().next().value); };
@@ -131,7 +128,6 @@ export function createAskCommands({ terminals, store, resolveTarget, onFinish, o
       const { sessionId: sid, seq } = rec;
       active.set(id, { threadId, capTimer: setTimer(() => {
         const lb = terminals.liveBlock(sid);
-        // Why: If this command's end was missed, the shell runs a later one: never interrupt that one.
         if (lb && lb.seq === seq) terminals.interrupt(sid, 'ask:cap');
       }, limits.commandMaxMs) });
       onUpdate(threadId, commandView(rec, ''));
@@ -143,7 +139,6 @@ export function createAskCommands({ terminals, store, resolveTarget, onFinish, o
     clearTimer(trailing.get(id)); trailing.delete(id);
     onUpdate(threadId, commandView(rec, store.getBlock(rec.sessionId, rec.seq)?.output ?? ''));
     scheduleIdleClose(rec.sessionId);
-    // Why: A throw here would leave through the shell's data handler and stop the server.
     try { onFinish(threadId, rec); } catch {}
   });
 

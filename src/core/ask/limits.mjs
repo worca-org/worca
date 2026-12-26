@@ -58,7 +58,6 @@ export const ASK_LIMITS = Object.freeze({
   branchListWorkspaceMs: 15_000,
   artifactReadDefaultBytes: 60_000,
   artifactReadMaxBytes: 200_000,
-  // Why: Claude Code moves a far longer tool result into a file the chat may not read.
   runLogDefaultBytes: 20_000,
   runLogMaxBytes: 30_000,
   runLogTailMax: 500,
@@ -89,7 +88,6 @@ export const ASK_LIMITS = Object.freeze({
   commentBodyMaxChars: 4000,
   commandsPerThread: 3,
   commandMaxMs: 30 * 60_000,
-  // Why: fetch gives up after 300 s without an answer, so a longer wait would end in an error.
   commandWaitMaxSec: 240,
   commandWaitDefaultSec: 60,
   commandOutputPageChars: 8000,

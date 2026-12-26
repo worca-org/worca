@@ -13,7 +13,6 @@ export function forkRefusal(baseRepo) {
   return `Bitbucket Server pull requests between repositories (forks) are not supported yet; push to ${baseRepo?.name || 'the base remote'}.`;
 }
 
-// Why: A remote's `slug` is host/owner/repo: read first, it would break every REST path.
 const coordsOf = (p) => ({ host: p?.host, key: p?.key || p?.owner, slug: p?.repo || p?.slug });
 const apiRepo = (c, tail = '') => `https://${c.host}/rest/api/1.0/projects/${enc(c.key)}/repos/${enc(c.slug)}${tail}`;
 

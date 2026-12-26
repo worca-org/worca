@@ -22,7 +22,6 @@ async function setWidgets(threadId, readers, input, { turnOrigin } = {}) {
   const whole = new Set(checked.whole);
   const targetErrors = await checkWidgetTargets(threadId, checked.widgets.filter((w) => whole.has(w.id)), readers, { stored: doc.widgets });
   if (targetErrors.length) return { ok: false, errors: targetErrors };
-  // Why: A run can change a widget after the read above; without `keep` the stale copy overwrites it.
   const keep = checked.widgets.map((w) => w.id).filter((id) => !whole.has(id));
   const r = writeWidgetList(threadId, checked.widgets, { show: checked.show, whole: checked.whole, keep, origin: turnOrigin === 'person' ? 'person' : 'event' });
   return { ok: true, rev: r.doc.rev, changed: r.changed, shown: r.doc.widgets.map((w) => w.id), hidden: r.hidden };

@@ -530,6 +530,28 @@ test('a throw inside a section loop ends the round error, engine-error, and no p
   assert.equal(calls.filter(isSection).length >= 1, true);
 });
 
+test('a round that fails answers only once every process of it has ended', async () => {
+  let n = 0; let ended = false;
+  const dying = (o) => new Promise((_, reject) => {
+    o.signal.addEventListener('abort', async () => {
+      for (let i = 0; i < 10; i += 1) await new Promise((r) => setImmediate(r));
+      ended = true;
+      reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+    }, { once: true });
+  });
+  const { build } = newBuild(newDesign(), { brief: 'MOCK_SECTIONS=2', deps: {
+    maxBuildersFor: () => 2,
+    runClaude: (o) => (isSection(o) ? dying(o) : mockRun(o)),
+    acquireGlobal: async () => {
+      if (++n !== 3) return;
+      await waitUntil(() => build.runningCount > 0);
+      throw new Error('slot table gone');
+    },
+  } });
+  assert.deepEqual(await build.run(), { status: 'error', reason: 'engine-error' });
+  assert.equal(ended, true);
+});
+
 test('recordMockBuild needs no WORCA_MOCK and returns a finished build', async () => {
   const saved = process.env.WORCA_MOCK; delete process.env.WORCA_MOCK;
   try {

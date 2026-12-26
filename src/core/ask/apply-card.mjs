@@ -16,7 +16,6 @@ export async function applyProposedCard({ threadId, block, body }, {
   const applying = body.state === 'applied';
   const refused = applying && gate?.();
   if (refused) return refused;
-  // Why: Await nothing from here to busy.add: two presses at once would both apply the card.
   if (busy.has(block.id)) return refuse(409, 'card is being applied');
 
   let flipped;

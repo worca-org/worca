@@ -31,7 +31,6 @@ export function createRefResolver({ github = null, azurePr = null, workItems = n
   async function capped(fn) {
     if (busy < PROVIDER_CAP) busy++;
     else await new Promise((r) => { queue.push(r); });
-    // Why: The slot is handed on as taken: freeing it first lets a new call in and breaks the cap.
     try { return await fn(); } finally { const next = queue.shift(); if (next) next(); else busy--; }
   }
 
@@ -63,7 +62,6 @@ export function createRefResolver({ github = null, azurePr = null, workItems = n
         return rs.map((x) => item(m instanceof Map ? m.get(x.number) : null, ['workitem']));
       }, r);
     }
-    // Why: Without this catch a provider that throws is an unhandled rejection, and the server exits.
     const tasks = [...groups.values()].map((g) => ({ ...g, promise: capped(() => g.make(g.refs)).catch(() => null)
       .then((out) => (Array.isArray(out) ? out : g.refs.map(() => MISS))) }));
     const out = {};

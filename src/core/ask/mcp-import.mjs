@@ -7,7 +7,6 @@ import { isObj } from '../../shared/is.mjs';
 export const MCP_IMPORT_MAX = 10;
 export const MCP_VIEW_MAX = 100;
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
-// Why: Another program's file could forge a [worca event] tag, and the chat acts on those.
 const clean = (s, n) => plainTags(clip(s, n));
 const idText = (v) => clean(v, 100);
 
@@ -85,7 +84,6 @@ const fromLabel = (raw) => `${DISCOVER_TOOLS[raw.tool] || raw.tool} · ${raw.sou
 const plain = (s) => (isObj(s) ? MASK : clean(scrub(s), DISCOVER_LIMITS.argChars));
 
 export function discoveryView(disc, catalog) {
-  // Why: The secret check can miss one, so harmless-looking values from other tools' files are masked too.
   const values = (m) => Object.fromEntries(Object.entries(m || {}).map(([k, v]) => [clean(scrub(k), 80),
     { value: MASK, secret: !!(v && v.secret), ...(v && v.ref ? { ref: clean(v.ref, 80) } : {}) }]));
   return {

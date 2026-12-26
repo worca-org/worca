@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { mkdirSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { createAskCommands, terminalEventPrompt, plainOutput } from '../src/core/ask/commands.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -125,6 +126,23 @@ test('a shell cd-ed outside the project is left alone: a fresh one opens in the 
     terminals.get(b.sessionId).cwdNow = '/elsewhere';
   }
   assert.ok(!terminals.closed.some((x) => x.id === a.sessionId));
+});
+
+test('a shell that left the project through a link inside it gets no command of the chat', { skip: process.platform === 'win32' }, async () => {
+  const [cwd, elsewhere] = [tmpDir('worca-ask-cmd-in-'), tmpDir('worca-ask-cmd-away-')];
+  mkdirSync(join(cwd, 'sub'));
+  symlinkSync(elsewhere, join(cwd, 'link'));
+  const { svc, terminals } = make({ resolveTarget: async () => ({ ...TARGET, cwd }) });
+  const a = await svc.run('ask_0000aaaa', { command: 'cd sub' });
+  terminals.finish(a.sessionId, 0);
+  const sessionAfter = async (now) => {
+    terminals.get(a.sessionId).cwdNow = now;
+    const b = await svc.run('ask_0000aaaa', { command: 'ls' });
+    terminals.finish(b.sessionId, 0);
+    return b.sessionId;
+  };
+  assert.equal(await sessionAfter(join(cwd, 'sub')), a.sessionId);
+  assert.notEqual(await sessionAfter(join(cwd, 'link')), a.sessionId);
 });
 
 test('a move the pick could not see yet (MOVED): the pick runs again with the new folder; the shell stays open', async () => {
@@ -257,6 +275,26 @@ test('the 30-minute cap stops the command as ask:cap', async () => {
   assert.deepEqual(terminals.stopped, [{ id: a.sessionId, by: 'ask:cap' }]);
 });
 
+test('the cap of a command whose end was missed does not stop the later command in that shell', async () => {
+  const timers = [];
+  const { svc, terminals } = make({ setTimer: (fn, ms) => { timers.push({ fn, ms }); return timers.length; } });
+  const a = await svc.run('ask_0000aaaa', { command: 'npm run dev' });
+  terminals.get(a.sessionId).live = null;
+  const b = await svc.run('ask_0000aaaa', { command: 'npm test' });
+  assert.equal(b.sessionId, a.sessionId);
+  const [first, second] = timers.filter((t) => t.ms === 30 * 60_000);
+  first.fn();
+  assert.deepEqual(terminals.stopped, []);
+  second.fn();
+  assert.equal(terminals.stopped.length, 1);
+});
+
+test('an onFinish that throws does not reach the terminal that reports the end', async () => {
+  const { svc, terminals } = make({ onFinish: () => { throw new Error('the chat is gone'); } });
+  const a = await svc.run('ask_0000aaaa', { command: 'ls' });
+  assert.doesNotThrow(() => terminals.finish(a.sessionId, 0));
+});
+
 test('a command whose start and end arrive in one chunk frees its slot and its cap timer', async () => {
   const timers = []; const cleared = [];
   const { svc, terminals, finished } = make({ setTimer: (fn, ms) => { const t = { fn, ms }; timers.push(t); return t; },
@@ -309,6 +347,8 @@ test('a secret that a page border, the tail or the output cap runs through is re
   live.out = `${TOKEN} ${'y'.repeat(1990)}`;
   assert.doesNotMatch((await svc.wait('ask_0000aaaa', { blockId: a.blockId, timeoutSec: 0, pollMs: 1 })).tail, /9j0|K1l2/);
   assert.equal((await svc.wait('ask_0000aaaa', { blockId: a.blockId, match: TOKEN, timeoutSec: 1, pollMs: 1 })).matched, true, 'match reads what was printed');
+  live.out = `${TOKEN} ${'y'.repeat(ASK_LIMITS.commandCardTailChars - 10)}`;
+  assert.doesNotMatch(svc.view(a.blockId).tail, /9j0|K1l2/, 'the card');
   terminals.finish(a.sessionId, 0, `${TOKEN.slice(12)}\nnext line`);
   terminals.blocks.get(a.blockId).truncated = true;
   assert.equal((await svc.read('ask_0000aaaa', { blockId: a.blockId })).text, 'next line');
@@ -366,6 +406,14 @@ test('home may be a function, read when a command is checked (the server learns 
   assert.equal(ok.ok, true);
   h = '/srv/worca';
   await assert.rejects(svc.run('ask_0000aaaa', { command: 'ls /srv/worca/logs' }), /protected/);
+});
+
+test('serverPort may be a function, read when a command is checked (the server listens late): its own API is refused', async () => {
+  let port = null;
+  const { svc } = make({ serverPort: () => port });
+  assert.equal((await svc.run('ask_0000aaaa', { command: 'curl http://localhost:5123/api/settings' })).ok, true);
+  port = 5123;
+  await assert.rejects(svc.run('ask_0000aaaa', { command: 'curl http://localhost:5123/api/settings' }), /Worca's own API/);
 });
 
 test('stop: Ask never stops the user\'s own command, even in Ask\'s tab', async () => {

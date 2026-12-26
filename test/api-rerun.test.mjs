@@ -327,6 +327,13 @@ test('resolveRerunOf: a rerun of a rerun names its direct source; an archived so
   assert.equal(resolveRerunOf('nope0000').exists, false);
 });
 
+test('resolveRerunOf: a row of an old workspace run (its key saved as workspaces/<id>, its target as project) still links to that workspace', async () => {
+  const { resolveRerunOf } = await import('../src/core/artifacts.mjs');
+  const old = await seed({ title: 'Old' });
+  db.prepare("UPDATE pipelines SET workspace_key = 'workspaces/wks-a', target = 'project' WHERE id = ?").run(old);
+  assert.equal(resolveRerunOf(old).key, 'workspaces/wks-a');
+});
+
 test('workflow tests: a test try is not rerun as a run, on the read routes or at start, and no row is written', async () => {
   const src = await seed();
   db.prepare('UPDATE pipelines SET is_test = 1 WHERE id = ?').run(src);

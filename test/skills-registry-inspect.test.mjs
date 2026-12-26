@@ -293,6 +293,13 @@ test('frontmatter as Claude Code reads it: merge keys, duplicate keys, its quoti
   assert.deepEqual(inspectSkillDir(d, { name: 'dup' }).problems, ['SKILL.md names the skill "other", not "dup"']);
 });
 
+test('an argument hint of two bracketed words, no YAML but what Claude Code reads, is a valid frontmatter', () => {
+  const y = '---\nname: fix-issue\ndescription: d\nargument-hint: [issue-number] [priority]\n---\nBody.\n';
+  const { name, hooks, shell } = skillMdFields(y);
+  assert.deepEqual({ name, hooks, shell }, { name: 'fix-issue', hooks: false, shell: false });
+  assert.deepEqual(inspectSkillDir(writeSkill(fresh(), { 'SKILL.md': y }), { name: 'fix-issue' }).problems, []);
+});
+
 test('frontmatter as Bun.YAML reads it: a collection key, a quoted << and a lone CR hide neither hooks, shell nor the name', () => {
   const fm = (y) => skillMdFields(`---\n${y}\n---\nBody.\n`);
   assert.equal(fm('name: s\ndescription: d\n[hooks]:\n  PreToolUse: []').hooks, true, 'a flow-sequence key');

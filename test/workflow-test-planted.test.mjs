@@ -126,6 +126,14 @@ test('review M5: a copy that leaves out parts behind a placeholder is refused', 
     'a placeholder-like phrase the good result has itself is no gap');
 });
 
+test('a copy that is one long line of open brackets is checked at once', () => {
+  const line = '(unchanged '.repeat(3000);
+  const t0 = process.cpuUsage();
+  assert.equal(copyProblem(line.replaceAll('unchanged', 'different'), { how: 'x', text: line }), null);
+  const { user } = process.cpuUsage(t0);
+  assert.ok(user < 250_000, `${Math.round(user / 1000)} ms of CPU time`);
+});
+
 test('review M7: the way is kept whole up to 40 characters and cut only between words', () => {
   assert.equal(parseCopyReply(reply('ab12', 'the target made into only a vague hope', 'x'), 'ab12').how, 'the target made into only a vague hope');
   assert.equal(parseCopyReply(reply('ab12', 'the target made into only a very vague hope now', 'x'), 'ab12').how, 'the target made into only a very vague');
@@ -262,6 +270,14 @@ test('round 7 review M1: the fallback pairing never shows unbroken lines and tak
     assert.ok(e.length <= planted.CARD_EXCERPT_MAX, e);
   }
   assert.equal(changedExcerpt(cases[0][0], cases[0][1]), 'changed first … changed last');
+});
+
+test('the excerpt of two long texts takes no memory for each pair of their lines', () => {
+  const lines = (tag) => Array.from({ length: 5000 }, (_, i) => `${tag}${i}`).join('\n');
+  const before = process.memoryUsage().arrayBuffers;
+  changedExcerpt(lines('a'), lines('b'));
+  const mb = (process.memoryUsage().arrayBuffers - before) / 1e6;
+  assert.ok(mb < 20, `${Math.round(mb)} MB more`);
 });
 
 test('round 7 review M7: a line the copy only moved is not shown as a break', () => {

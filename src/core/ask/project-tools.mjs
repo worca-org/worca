@@ -34,7 +34,6 @@ export function projectToolFamily({ deps, SCHEMA, str, pinnedScope, withPin, sco
     async propose_project_change(input) {
       if (str(input.kind) === 'sandbox') {
         const key = str(input.projectKey) || ((pinnedScope() || {}).projectKey || '');
-        // Why: Unchecked, a chat could propose sandbox network changes for a project outside its scope.
         const err = key ? await scopeError({ projectKey: key }) : null;
         if (err) return { ok: false, errors: [err] };
         return deps.projectChanges.validateChange({ ...input, projectKey: key });
@@ -43,7 +42,6 @@ export function projectToolFamily({ deps, SCHEMA, str, pinnedScope, withPin, sco
     },
     async propose_workspace_change(input) {
       if (str(input.kind) !== 'create' && str(input.workspaceId)) {
-        // Why: projectKey names a member here: checking it instead lets a change to another workspace through.
         const err = await scopeError({ workspaceId: str(input.workspaceId) });
         if (err) return { ok: false, errors: [err] };
       }

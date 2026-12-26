@@ -29,6 +29,17 @@ test('a paused run with a folder opens it without the warning; one without a fol
   assert.equal(gone.members[0].state, 'unavailable');
 });
 
+test('a paused run of an old Worca that never wrote its folder down is unavailable, and the list still comes', () => {
+  const { members } = terminalTargets(projectRow({ status: 'paused', branch: JSON.stringify({ feature: 'f' }) }));
+  assert.deepEqual(members.map((m) => [m.state, m.cwd]), [['unavailable', null]]);
+});
+
+test('a folder run opens its copy only while changes wait in it or it runs: once applied or discarded, work typed in a leftover copy would be lost', () => {
+  const at = (state, live = false) => terminalTargets(projectRow({ status: 'done',
+    branch: JSON.stringify({ workMode: 'folder', copyDir: dir, realDir: '/p/app', changes: { state } }) }), { isLive: () => live }).members[0].cwd;
+  assert.deepEqual([at('pending'), at('applied'), at('discarded'), at('applied', true)], [dir, '/p/app', '/p/app', dir]);
+});
+
 test('a finished run opens its checkout, or asks for one', () => {
   const kept = projectRow({ status: 'done', branch: JSON.stringify({ feature: 'f', worktreeDir: dir, checkout: { at: 't', by: 'x', policy: 'on-demand' } }) });
   assert.deepEqual(terminalTargets(kept).members.map((m) => [m.state, m.cwd]), [['checkout', dir]]);

@@ -121,6 +121,16 @@ test('edit keeps the stored secret field and diffs rows', async () => {
   assert.ok(r.card.warnings.some((w) => /^secret GITHUB_TOKEN \(stored in General\) will now be given to the command "npx -y @modelcontextprotocol\/server-github --read-only"$/.test(w)), r.card.warnings.join('\n'));
 });
 
+test('an edit that asks for a secret in a place that has one keeps its field, and so the value every set stores for it', async () => {
+  const def = norm({ type: 'stdio', command: 'npx', args: [], env: { API_KEY: { field: 'my_key' } },
+    fields: [{ key: 'my_key', label: 'API_KEY', secret: true, required: true }], description: '' }, 'own');
+  const own = createMcpChangeValidator({ catalog: async () => [{ ...catalog[0], id: 'manual:own', name: 'own', base: 'own', def }], nameTaken: async () => false, engines: () => ({ on: ['Claude'], off: [] }) });
+  const r = await own({ kind: 'edit', name: 'own', type: 'stdio', command: 'uvx', args: [], env: { API_KEY: { secret: true } } });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.card.change.def.env.API_KEY, { field: 'my_key' });
+  assert.deepEqual(r.card.change.def.fields.map((f) => f.key), ['my_key']);
+});
+
 test('edit dropping a secret field warns', async () => {
   const { env: _env, ...rest } = EDIT_GH;
   const r = await validate(rest);

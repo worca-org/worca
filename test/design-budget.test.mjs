@@ -203,6 +203,23 @@ test('a bridged model books what its upstream reported, as runs do', async () =>
   near(h.costUsd, 0.4);
 });
 
+test('what a process\'s upstream reported is forgotten at its exit, also when it is no more than the CLI booked', async () => {
+  const { build } = newBuild(newDesign(), { brief: 'MOCK_SECTIONS=1 MOCK_COST=0.5', deps: { runClaude: bridged } });
+  await build.run();
+  const hero = listAgents(build.id).find((x) => x.sectionId === 'hero');
+  near(hero.costUsd, 0.5);
+  assert.equal(bridgeCostFor(hero.id), null);
+});
+
+test('a booking that fails still frees the machine slot, and its upstream figure is not kept for a second booking', async () => {
+  let taken = 0;
+  const { build } = newBuild(newDesign(), { brief: 'MOCK_SECTIONS=1', deps: { runClaude: bridged, acquireGlobal: async () => { taken += 1; }, releaseGlobal: () => { taken -= 1; } } });
+  prepare("CREATE TEMP TRIGGER design_ledger_full BEFORE INSERT ON design_cost_ledger WHEN NEW.amount_usd = 0.4 BEGIN SELECT RAISE(ABORT, 'the disk is full'); END").run();
+  try { assert.deepEqual(await build.run(), { status: 'error', reason: 'engine-error' }); } finally { prepare('DROP TRIGGER design_ledger_full').run(); }
+  assert.deepEqual([taken, build.runningCount], [0, 0]);
+  assert.equal(bridgeCostFor(listAgents(build.id).find((x) => x.sectionId === 'hero').id), null);
+});
+
 test('the bridged figure is on the agent row at the exit, and stays there while the agent waits', async () => {
   const atExit = [];
   const heroRow = () => listAgents(made.build.id).find((x) => x.sectionId === 'hero');

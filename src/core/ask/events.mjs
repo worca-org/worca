@@ -413,7 +413,6 @@ export function createTurnReducer({
     const resolved = currentCost();
     return resolved === null ? 1 : resolved / raw;
   };
-  // Why: Never add this to finish() or snapshot(): the cost ledger would book a guess as real spend.
   const liveEstimate = () => {
     if (typeof estimateLiveCost !== 'function' || cliCost() !== null) return null;
     try { const v = estimateLiveCost(currentUsage()); return Number.isFinite(v) ? v : null; }
@@ -482,7 +481,6 @@ export function createTurnReducer({
   function mainMessage(id) {
     sawAssistant = true;
     if (!id) return null;
-    // Why: Text can come before its message has an id; without this the answer would be stored twice.
     if (messages.has('__main__') && !messages.has(id)) {
       messages.set(id, messages.get('__main__'));
       messages.delete('__main__');
@@ -522,7 +520,6 @@ export function createTurnReducer({
   }
 
   function onAssistantText(evt, isMain) {
-    // Why: Without this, a helper's whole message is stored as part of the chat's answer.
     if (!isMain) return;
     if (evt.delta) {
       const id = currentMainMsg ?? '__main__';
@@ -554,7 +551,6 @@ export function createTurnReducer({
     if (isMain) sawAssistant = true;
     for (const c of evt.calls) {
       const input = c.input && typeof c.input === 'object' ? c.input : {};
-      // Why: Below the skips, a call with no id would not count as outside text, and a run could start on its words.
       if (typeof onToolSeen === 'function') {
         try { onToolSeen({ name: c.name, input }); } catch { reducerErrors += 1; }
       }

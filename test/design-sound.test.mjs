@@ -1,13 +1,15 @@
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, constants as fsc, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { SoundError, silentWav } from '../src/core/sound.mjs';
 import { estimateWords } from '../src/core/elevenlabs.mjs';
 import { musicPrompt, musicUsd, SOUND_LIMITS, voiceUsd } from '../src/shared/sound-services.mjs';
 import { designDir, designWorkDir } from '../src/core/design/paths.mjs';
 import { fitDurations, makeSound, readSoundManifest, removeSound, sentenceCues, soundTracks } from '../src/core/design/sound.mjs';
 import { newDesign, useDesignEnv } from './helpers/design-fixture.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useDesignEnv(after);
@@ -156,6 +158,38 @@ test('a booking that pauses the round still keeps the clip it paid for', async (
   assert.deepEqual(readSoundManifest(workDir).clips.map((c) => c.id), ['open']);
   assert.equal(existsSync(join(workDir, 'assets/sound/voice-open.wav')), true);
 });
+test('a stop waits for the clip in the making: it is booked, saved and listed before the round ends', async () => {
+  const ctl = new AbortController();
+  let finish;
+  const making = new Promise((r) => { finish = r; });
+  let ended = false;
+  const round = run({ signal: ctl.signal, speak: async ({ signal, ...o }) => {
+    if (o.text === 'Try it today.') { ctl.abort(); throw abortError(); }
+    await making;
+    return speak(o);
+  } }).finally(() => { ended = true; });
+  const stopped = assert.rejects(round, { name: 'AbortError' });
+  await new Promise((r) => { setImmediate(r); });
+  assert.deepEqual([ctl.signal.aborted, ended], [true, false]);
+  finish();
+  await stopped;
+  assert.deepEqual([book.calls.length, soundTracks(workDir, PLAN).clips.map((c) => c.id)], [1, ['open']]);
+});
+test('a clip is listed even when its old file of the other type cannot be removed', async () => {
+  const old = join(workDir, 'assets/sound/voice-open.mp3');
+  mkdirSync(join(workDir, 'assets/sound'), { recursive: true });
+  writeFileSync(old, 'x');
+  const held = (orig) => (p, ...a) => {
+    if (basename(String(p)) === 'voice-open.mp3') throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+    return orig(p, ...a);
+  };
+  const undo = [patchFs('rmSync', held), patchFs('renameSync', held)];
+  try {
+    const [r, lines] = await warned(() => run());
+    assert.deepEqual([r.failed, lines.length], [[], 1], lines.join('\n'));
+  } finally { for (const u of undo) u(); }
+  assert.deepEqual([existsSync(old), readSoundManifest(workDir).clips.map((c) => c.file)], [true, ['voice-open.wav', 'voice-close.wav']]);
+});
 test('changed words that fail leave no old voice; tracks follow the plan\'s words', async () => {
   const first = await run({ sound: ON_CALM });
   reset(); speak.fail = new SoundError('ElevenLabs is busy; try again', 429);
@@ -198,6 +232,42 @@ test('the manifest is read as an agent wrote it', { skip: process.platform === '
   await run({ sound: ON_CALM });
   assert.deepEqual(readdirSync(outside), []);
   assert.equal(lstatSync(join(workDir, 'assets/sound')).isDirectory(), true);
+});
+test('a manifest swapped for a link or a pipe right after it was looked at reads as none, and nothing waits on the pipe', { skip: process.platform === 'win32' }, async () => {
+  await run();
+  const file = join(workDir, 'assets/sound/sound.json');
+  const theirs = join(workDir, 'theirs.json');
+  copyFileSync(file, theirs);
+  for (const swapIn of [() => symlinkSync(theirs, file), () => execFileSync('mkfifo', [file])]) {
+    rmSync(file); copyFileSync(theirs, file);
+    let swapped = false;
+    let waits = 0;
+    const undo = [
+      patchFs('lstatSync', (orig) => (p, ...a) => {
+        const st = orig(p, ...a);
+        if (!swapped && basename(String(p)) === 'sound.json') { swapped = true; rmSync(file); swapIn(); }
+        return st;
+      }),
+      patchFs('openSync', (orig) => (p, flags, ...a) => {
+        if (swapped && lstatSync(p).isFIFO() && !(flags & fsc.O_NONBLOCK)) { waits += 1; throw new Error('waits for ever'); }
+        return orig(p, flags, ...a);
+      }),
+    ];
+    try { assert.equal(readSoundManifest(workDir), null, String(swapIn)); } finally { for (const u of undo) u(); }
+    assert.deepEqual([swapped, waits], [true, 0], String(swapIn));
+  }
+});
+test('a link at assets/ or sound/ leads to no other design: its sound is neither played nor removed', { skip: process.platform === 'win32' }, async () => {
+  await run();
+  for (const level of ['assets', 'assets/sound']) {
+    const mine = newDesign({ kind: 'video' }).id;
+    const at = join(designWorkDir(mine), level);
+    rmSync(at, { recursive: true, force: true });
+    symlinkSync(join(workDir, level), at);
+    assert.equal(readSoundManifest(designWorkDir(mine)), null, level);
+    removeSound(mine);
+    assert.deepEqual(soundTracks(workDir, PLAN).clips.map((c) => c.id), ['open', 'close'], level);
+  }
 });
 test('the manifest bound: a manifest at SOUND_LIMITS.manifestBytes is read, one byte past it is not', async () => {
   await run({ sound: ON_CALM });

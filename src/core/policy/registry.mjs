@@ -398,7 +398,6 @@ function normalizeModels(raw, warnings) {
       if (bad) { warnings.push(`catalogs.models: ${m.id}: ${bad}; entry dropped`); continue; }
       entry.env = env;
     }
-    // Why: The whole team can read the policy branch, so the key may only be a ${VAR} name here, never the key itself.
     if (m.upstream != null) {
       let upstream;
       try {

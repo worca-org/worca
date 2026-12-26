@@ -37,8 +37,6 @@ export async function listModelsForAsk() {
   const models = rows.map((row) => {
     const g = globals.get(row.id.toLowerCase());
     const p = !g ? plugins.get(row.id.toLowerCase()) : null;
-    // Why: Unmasked, an API key stored as plain text would reach the chat model through list_models.
-    // Why: The chat reads this entry, and the later redaction misses a key with no known shape.
     const entry = g ? maskEntry(g) : null;
     const up = (g && g.upstream) || (p && p.upstream) || null;
     return {

@@ -1,12 +1,14 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { git, makeOrigin, cloneAs, branchFiles, useGitSandbox } from './helpers/metrics-git.mjs';
 import { addProject, removeProject } from '../src/core/projects.mjs';
+import { createWorkspace } from '../src/core/workspaces.mjs';
 import {
   enableTeamMetrics, outboxDir, worktreePath, writeOutbox, listOutbox, listOutboxSlugs, sweepOutboxRetention, flushSlug,
+  startTeamMetricsBackground, metricsEvents,
 } from '../src/core/metrics/sync.mjs';
 import { acquireLock } from '../src/core/metrics/lock.mjs';
 import { readRunLedger } from '../src/core/metrics/ledger.mjs';
@@ -130,4 +132,35 @@ test('removeProject keeps the outbox when another local checkout of the same slu
   assert.deepEqual(await listOutbox(slug), []);
   assert.ok(branchFiles(bare).includes('.worca-metrics/runs/2026/09/20260910T100000Z-runQ0001.jsonl'));
   assert.equal(readRunLedger('runQ0001').state, 'recorded');
+});
+
+test('removeProject keeps the outbox when a workspace member that is no project can still push it', { skip }, async () => {
+  const bare = makeOrigin(root, 'orders-api');
+  const project = cloneAs(root, 'machineG', bare, 'orders-api');
+  const member = cloneAs(root, 'machineH', bare, 'orders-api');
+  await addProject({ name: 'orders-api', path: project });
+  await createWorkspace({ name: 'Orders', projectPaths: [member, cloneAs(root, 'machineH', bare, 'orders-web')] });
+  await enableTeamMetrics(project, { mode: 'here' });
+  const file = await writeOutbox('orders-api', makeRecord({ id: 'runM0001' }));
+
+  await removeProject('orders-api');
+
+  assert.equal(existsSync(worktreePath('orders-api')), false);
+  assert.deepEqual(await listOutbox('orders-api'), [file]);
+});
+
+test('one outbox that cannot be locked does not stop the background round: the records of the others are still sent', { skip: skip || (process.getuid?.() === 0 && 'root may write anywhere') }, async () => {
+  const held = join(root, 'held');
+  git(root, 'init', '-q', held);
+  await addProject({ name: 'held', path: held });
+  mkdirSync(outboxDir('held'), { recursive: true });
+  chmodSync(outboxDir('held'), 0o500);
+  await writeOutbox('waiting', makeRecord({ id: 'runB0001' }));
+  const tried = new Promise((r) => metricsEvents.on('changed', (e) => { if (e.slug === 'waiting') r(e.action); }));
+  const stop = startTeamMetricsBackground({ log: () => {} });
+  try { assert.equal(await tried, 'flush-failed', 'tried: no checkout here can push it'); } finally {
+    stop();
+    metricsEvents.removeAllListeners('changed');
+    chmodSync(outboxDir('held'), 0o700);
+  }
 });

@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { rmSync, mkdirSync, writeFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { makeOrigin, cloneAs, useGitSandbox } from './helpers/metrics-git.mjs';
+import { git, makeOrigin, cloneAs, useGitSandbox } from './helpers/metrics-git.mjs';
 import { addProject, listProjects } from '../src/core/projects.mjs';
 import { createWorkspace, updateWorkspace } from '../src/core/workspaces.mjs';
 import {
@@ -45,15 +45,34 @@ test('fetchDecision: implicit ≤ 1/60 s, refresh forces once per 60 s', () => {
   assert.equal(fetchDecision('off', { now: 16_000 }).fetch, true, 'implicit retry after the 15 s failure TTL');
 });
 
-test('a symlinked .worca-metrics/runs root is never followed', { skip }, async () => {
-  const outside = join(root, 'outside', '2026', '09');
-  mkdirSync(outside, { recursive: true });
-  writeFileSync(join(outside, 'leak.jsonl'), `${JSON.stringify(makeRecord({ id: 'leak' }))}\n`);
+function outsideRecords(name) {
+  const outside = join(root, name);
+  mkdirSync(join(outside, 'runs', '2026', '09'), { recursive: true });
+  writeFileSync(join(outside, 'runs', '2026', '09', 'leak.jsonl'), `${JSON.stringify(makeRecord({ id: 'leak' }))}\n`);
+  return outside;
+}
+
+test('a symlinked .worca-metrics or .worca-metrics/runs is never followed', { skip }, async () => {
+  const outside = outsideRecords('outside');
   const wt = join(root, 'wt-link');
   mkdirSync(join(wt, '.worca-metrics'), { recursive: true });
-  symlinkSync(join(root, 'outside'), join(wt, '.worca-metrics', 'runs'));
-  const r = await readRecordsFromDir(wt);
-  assert.deepEqual([r.records.length, r.files], [0, 0]);
+  symlinkSync(join(outside, 'runs'), join(wt, '.worca-metrics', 'runs'));
+  const whole = join(root, 'wt-link-whole');
+  mkdirSync(whole);
+  symlinkSync(outside, join(whole, '.worca-metrics'));
+  const read = [await readRecordsFromDir(wt), await readRecordsFromDir(whole)];
+  assert.deepEqual(read.map((r) => [r.records.length, r.files]), [[0, 0], [0, 0]]);
+});
+
+test('records behind a linked file or a linked folder inside runs/ are not read', { skip }, async () => {
+  const outside = outsideRecords('outside-inner');
+  const wt = join(root, 'wt-inner');
+  const runs = join(wt, '.worca-metrics', 'runs');
+  mkdirSync(runs, { recursive: true });
+  writeFileSync(join(runs, 'own.jsonl'), `${JSON.stringify(makeRecord({ id: 'own' }))}\n`);
+  symlinkSync(join(outside, 'runs', '2026', '09', 'leak.jsonl'), join(runs, 'file.jsonl'));
+  symlinkSync(join(outside, 'runs', '2026'), join(runs, '2026'));
+  assert.deepEqual((await readRecordsFromDir(wt)).records.map((r) => r.id), ['own']);
 });
 
 test('workspace scope groups by name across two homes (split choice tolerated)', { skip }, async () => {
@@ -103,6 +122,24 @@ test('workspace scope matches by workspaceId first: a rename keeps its history, 
   const r = await readScope({ kind: 'workspace', id: ws.id });
   assert.deepEqual(r.records.map((x) => x.id).sort(), ['byId', 'legacy'],
     'the renamed record (id match) and the pre-id record (name match) are in; the same-named other workspace is out');
+});
+
+test('a member that cannot be read does not take the records of the others off the workspace page', { skip }, async () => {
+  const dirs = ['readable', 'gone'].map((name) => join(root, 'half', name));
+  for (const [i, slug] of ['readable', 'gone'].entries()) {
+    mkdirSync(dirs[i], { recursive: true });
+    git(dirs[i], 'init', '-q');
+    await addProject({ name: slug, path: dirs[i] });
+    writeTeamMetricsPrefs(projectKey(dirs[i]), { enabled: true, hasOrigin: true, configKnown: true, slug, checkedAt: new Date().toISOString() });
+  }
+  const ws = await createWorkspace({ name: 'Half', projectPaths: dirs });
+  const runs = join(worktreePath('readable'), '.worca-metrics', 'runs');
+  mkdirSync(runs, { recursive: true });
+  git(worktreePath('readable'), 'init', '-q');
+  writeFileSync(join(runs, 'a.jsonl'), `${JSON.stringify(makeRecord({ id: 'seen', kind: 'workspace', workspaceId: ws.id }))}\n`);
+  const r = await readScope({ kind: 'workspace', id: ws.id });
+  assert.deepEqual(r.records.map((x) => x.id), ['seen']);
+  assert.deepEqual(r.sync.filter((s) => s.error).map((s) => s.slug), ['gone']);
 });
 
 test('refresh=1 is rate limited to one forced fetch per 60 s', { skip }, async () => {

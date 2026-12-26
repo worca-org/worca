@@ -62,7 +62,10 @@ test('deliveries upsert per part; dedup marks first sighting only and prunes old
   assert.equal(C.markSeen({ plugin: 'p', channelId: 'main', eventId: 'e1' }, { now }), true);
   assert.equal(C.markSeen({ plugin: 'p', channelId: 'main', eventId: 'e1' }, { now }), false);
   assert.equal(C.markSeen({ plugin: 'p', channelId: 'main', eventId: 'e1' }, { now: now + C.SEEN_TTL_MS + 1000 }), true, 'pruned then new');
-  assert.equal(C.markSeen({ plugin: 'p', channelId: 'main', eventId: '' }), true, 'no id is never dropped');
+});
+
+test('messages without an id are never taken for repeats of each other', () => {
+  for (const eventId of ['', '', undefined, undefined]) assert.equal(C.markSeen({ plugin: 'p', channelId: 'main', eventId }), true);
 });
 
 test('prune: expired and long-used controls go, live ones stay', () => {

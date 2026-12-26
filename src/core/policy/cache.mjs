@@ -20,7 +20,6 @@ function homeRows() {
   const out = new Map();
   for (const { r, tp, slug } of found) {
     if (out.has(slug)) continue;
-    // Why: An older Worca may have written this copy, so its shape and limits are checked again on each read.
     const norm = tp.unknownSchema || !tp.doc ? null : normalizePolicyDoc(tp.doc);
     const warnings = [...(Array.isArray(tp.warnings) ? tp.warnings : []), ...(norm ? norm.warnings : [])].filter((w) => typeof w === 'string');
     out.set(slug, { slug, sha: tp.headSha ?? null, doc: norm?.doc ?? null, key: r.project_key, warnings });

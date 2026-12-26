@@ -159,6 +159,21 @@ test('a body Worca cannot store (plan review M1): the file fails with Try again,
   assert.equal(getAttachment(r.id).status, 'done');
 });
 
+test('a download that gets no folder fails the file with Try again, never stays downloading', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  setMockSourceResponses(null);
+  const f = feature();
+  const base = fetchJob.fetchBase();
+  mkdirSync(base, { recursive: true });
+  rmSync(base, { recursive: true, force: true });
+  writeFileSync(base, 'a file where the folder should be');
+  const now = await queue(f, row(f)).finally(() => rmSync(base));
+  assert.deepEqual([now.status, now.error.message], ['failed', 'Worca could not get this file from Jira: Worca could not store it.']);
+  job.redownload(own(f), now, {}, d);
+  await job.readsSettled(own(f));
+  assert.equal(getAttachment(now.id).status, 'done');
+});
+
 test('a database error after the store (final review M1): DOWNLOAD "Worca could not store it" with Try again, never a REFUSED; no body left', async () => {
   setMockSourceResponses(null);
   const f = feature();

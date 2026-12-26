@@ -2,7 +2,6 @@ import { deepFreeze } from './builtin-workflows.mjs';
 
 export const ARCHITECTURE_WORKFLOW_ID = 'wf_architecture_c4';
 
-// Why: A changed graph needs its old fingerprint below and a schema bump, or installs keep the old one.
 export const GRAPH_ARCHITECTURE_WORKFLOW = deepFreeze({
   id: ARCHITECTURE_WORKFLOW_ID,
   name: 'Architecture (C4)',

@@ -148,7 +148,6 @@ export async function planSetupApply(body, deps = {}) {
     if (typeof d.checkProxy !== 'function') throw new Error('setup apply: the proxy gate (checkProxy) is required for network.networkProxy');
     networkProxy = await check('network', 'networkProxy', () => nextNetworkProxy(current.networkProxy, network.networkProxy));
     if (!sameValue(networkProxy, current.networkProxy)) {
-      // Why: Without the login, a pass earned with the saved account would let a login nobody tested through.
       const { refused: gate } = await check('network', 'networkProxy', () => d.checkProxy(network.networkProxy, own(network, 'login') ? network.login : undefined));
       if (gate) throw new SetupFieldError('network.networkProxy', gate.body.error, gate.body.code);
     }
@@ -370,7 +369,6 @@ const RUNNERS = {
   },
   'openai-import': async (s, d) => {
     const r = await d.importEndpoint(s.ids, { baseUrl: s.baseUrl });
-    // Why: A base URL can hold user:password, and this line is sent to every open tab.
     return { ok: true, line: importedLine(r, String(r.baseUrl || s.baseUrl).replace(/(\/\/)[^/\s:@]+(?::[^/\s@]*)?@/, '$1')), imported: importedIds(r) };
   },
   'role-test': async (s, d) => {

@@ -1,7 +1,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { framesOf, newBuild, newDesign, useDesignEnv, waitForFrame, waitUntil } from './helpers/design-fixture.mjs';
 import { runClaude } from '../src/core/claude-runner.mjs';
@@ -326,6 +326,17 @@ test('read bundle: copies staged without following links, removed whole', () => 
   removeReadBundle({ designId: d.id, sectionId: 'hero' });
   assert.throws(() => lstatSync(r.dir), { code: 'ENOENT' });
   assert.deepEqual(readdirSync(out), ['keep.txt']);
+});
+
+test('read bundle: a builder that runs as another user can read every copy through its group', POSIX, () => {
+  const d = newDesign();
+  writeFileSync(join(designWorkDir(d.id), 'tokens.css'), ':root{}');
+  writeFileSync(crewFile(d.id), '[]');
+  const umask = process.umask(0o022);
+  try {
+    const { dir, files } = stageReadBundle({ designId: d.id, sectionId: 'hero' });
+    assert.deepEqual(files.map((f) => [f, statSync(join(dir, f)).mode & 0o040]), [['crew.json', 0o040], ['tokens.css', 0o040]]);
+  } finally { process.umask(umask); }
 });
 
 const LOCKED = { skip: process.platform === 'win32' || process.getuid?.() === 0 ? 'POSIX, not root: a read-only folder stands in for EACCES' : false };

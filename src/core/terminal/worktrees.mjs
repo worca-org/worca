@@ -17,9 +17,7 @@ import { guardedGitEnv } from '../git-guard.mjs';
 import { redactHead } from '../ask/redact.mjs';
 
 const codeError = (code, message) => Object.assign(new Error(message), { code });
-// Why: Pass a getter, not a Set: a terminal may open in the folder while the checks before its removal run.
 const busyOf = (busyDirs) => (typeof busyDirs === 'function' ? busyDirs : () => busyDirs || new Set());
-// Why: Opening waits for a removal under way, or git deletes the folder under the shell that just started.
 const removing = new Map();
 
 export function branchCheckoutName(branch) {
@@ -28,7 +26,6 @@ export function branchCheckoutName(branch) {
 }
 
 const execFileP = promisify(execFile);
-// Why: A checkout's git config can name commands, and git would run them: always pass the guarded env.
 const run = async (cmd, args, o = {}) => {
   if (cmd !== 'git') return execFileP(cmd, args, o);
   if (!gitAvailable()) throw gitMissingError();
@@ -77,7 +74,6 @@ async function hasUnreachedCommits(dir) {
   try {
     const { stdout } = await run('git', ['-C', dir, 'rev-list', '-1', 'HEAD', '--not', '--branches', '--remotes', '--tags']);
     return stdout.trim().length > 0;
-  // Why: An error counts as commits to lose: answering false here would delete their only copy.
   } catch { return true; }
 }
 

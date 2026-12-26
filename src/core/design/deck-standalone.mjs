@@ -122,7 +122,6 @@ function unsafeEdits(page) {
     if (!STYLESHEET.test(tag)) continue;
     for (const h of valuesAt(tag, HREF_AT, { offset: t.index })) if (!bundlerRemote(h.value) && !h.value.startsWith('#')) edits.push({ ...h, to: '"#"' });
   }
-  // Why: Overlapping reads here are quadratic: a model's page of `/src=/src=` would freeze the server.
   const values = [...valuesAt(page, ATTR), ...valuesAt(page, ATTR_ALSO, { overlap: false })];
   for (const v of values) if (v.value.includes('\\') && !bundlerRemote(v.value)) edits.push({ ...v, to: '"#"' });
   return edits;
@@ -153,7 +152,6 @@ function bundlerSafe(html) {
 
 const FONT_CSS = 'https://fonts.googleapis.com/css2';
 
-// Why: Read the output once for all refs: one read per ref is quadratic with many preconnect links.
 function lostRemotes(raw, problems, html) {
   const lost = new Set();
   eachStandaloneRef(preconnectLinks(raw).map((m) => raw.slice(m.index, m.end)).join(''), (ref) => lost.add(ref));

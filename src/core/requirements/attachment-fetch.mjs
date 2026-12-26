@@ -92,7 +92,6 @@ export async function runDownload(e) {
   let dir = null;
   let target = null;
   try {
-    // Why: Keep this inside the try: if it throws outside, the file stays `downloading` until a restart.
     const folder = makeFetchFolder();
     dir = folder.dir;
     let r;

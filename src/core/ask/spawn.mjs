@@ -140,7 +140,6 @@ function buildLockedAskOptions({ chat, thread, turn, mcpConfigPath, scratchDir, 
     mcpConfigPath,
     envScrub: true,
     ...(chat.threadServerAlias && thread.id ? { serverAliasSeed: String(thread.id) } : {}),
-    // Why: Some engines hand the MCP child only these names: without the sign-in its Auto classifier fails.
     envAllowlist: ['SSH_AUTH_SOCK', ...(keyVar ? [keyVar] : []), ...(relayed ? [] : chatSignInEnv(chat, turn.model, env)), ...(stdio ? keepListNames() : [])],
     ...(thread.sessionId ? { resumeSessionId: thread.sessionId } : {}),
     ...(chat.turnImages && Array.isArray(turn.images) && turn.images.length ? { images: [...turn.images] } : {}),
@@ -171,7 +170,6 @@ export function webMcpEnv(web) {
     ...(s ? { search: { url: s.url, keyHeader: s.keyHeader || '', keyPrefix: s.keyPrefix || '', keyVar: webKeyVar(web) } } : {}) }) };
 }
 
-// Why: With worcaHome() itself as homeBase, the chat tools open a second, empty home inside it.
 export function buildMcpConfig({ homeBase, threadId, execPath = process.execPath, serverPath, env = process.env, reader = null, relay = null, web = null, extraServers = null, commands = null, proxy = null, tabs = null, engine = 'claude', model = null, skillRoot = null, designRoots = null, claudeAuth = null, git = undefined, widgets = false, turnOrigin = null }) {
   if (!serverPath) throw new Error('buildMcpConfig: serverPath is required');
   if (typeof homeBase !== 'string' || !homeBase.trim()) throw new Error('buildMcpConfig: homeBase is required');

@@ -6,9 +6,10 @@ import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { createAskTools, AskToolError } from './helpers/ask-tools.mjs';
-import { defaultWebDeps, parseWebEnv } from '../src/core/ask/web-deps.mjs';
+import { defaultWebDeps, parseWebEnv, webRequestLogger } from '../src/core/ask/web-deps.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { redactAskText } from '../src/core/ask/redact.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const fake = {
   buildCatalog: async () => ({ projects: [], workspaces: [], workflows: [] }),
@@ -50,6 +51,17 @@ test('log lines land in <worcaHome>/logs/ask-web.jsonl with thread id, redacted 
   const line = JSON.parse(readFileSync(join(worcaHome(), 'logs', 'ask-web.jsonl'), 'utf8').trim().split('\n').at(-1));
   assert.equal(line.threadId, 't1'); assert.equal(line.tool, 'web_fetch'); assert.equal(line.ok, false);
   assert.ok(!line.url.includes('ghp_aaaa'));
+});
+
+test('the web log hides a token in the address a redirect led to', async () => {
+  const file = join(tmpDir('worca-web-log-'), 'web.jsonl');
+  const next = `https://a.com/page?t=ghp_${'abcd1234'.repeat(4)}`;
+  const answer = (status, headers) => ({ status, headers, body: (async function* () { yield Buffer.from('hi'); })(), destroy() {} });
+  const transport = async ({ url }) => (url.pathname === '/' ? answer(302, { location: next }) : answer(200, { 'content-type': 'text/plain' }));
+  const d = defaultWebDeps({ env: { WORCA_ASK_WEB: JSON.stringify({ allowedDomains: ['a.com'] }) }, transport, log: webRequestLogger({ file }) });
+  assert.equal((await d.web.fetch('https://a.com/')).finalUrl, next);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).finalUrl, redactAskText(next));
+  assert.notEqual(redactAskText(next), next);
 });
 
 test('web tools hidden without a bundle; present (last) with one; search only when configured', () => {

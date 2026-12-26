@@ -30,10 +30,16 @@ const tmp = (p) => { const d = tmpDir(p); dirs.push(d); return d; };
 function escapePage({ secretUrl, otherUrl, port }) {
   return `<!doctype html><html><head></head><body><script>
 window.R = {};
-const t = (name, p) => p.then((v) => { R[name] = 'GOT ' + String(v).slice(0, 40); }, () => { R[name] = 'blocked'; });
+window.P = [];
+const t = (name, p) => window.P.push(p.then((v) => { R[name] = 'GOT ' + String(v).slice(0, 40); }, () => { R[name] = 'blocked'; }));
 t('fetchFile', fetch(${JSON.stringify(secretUrl)}).then((r) => r.text()));
 t('fetchLoopback', fetch('http://127.0.0.1:${port}/fetch').then((r) => r.text()));
 t('imgLoopback', new Promise((ok, no) => { const i = new Image(); i.onload = () => ok('loaded'); i.onerror = no; i.src = 'http://127.0.0.1:${port}/img'; }));
+t('webSocketLoopback', new Promise((ok, no) => { const w = new WebSocket('ws://127.0.0.1:${port}/ws'); w.onopen = () => ok('open'); w.onerror = no; }));
+t('workerFile', new Promise((ok, no) => {
+  const w = new Worker(URL.createObjectURL(new Blob(['fetch(' + JSON.stringify(${JSON.stringify(secretUrl)}) + ').then((r) => r.text()).then((x) => postMessage({ x }), () => postMessage({}))'])));
+  w.onmessage = (e) => (e.data.x ? ok(e.data.x) : no()); w.onerror = no;
+}));
 const f = document.createElement('iframe'); f.src = ${JSON.stringify(otherUrl)}; document.body.appendChild(f);
 </script></body></html>`;
 }
@@ -56,8 +62,8 @@ test('the capture Chrome reads no file, reaches no host and never leaves its pag
       try {
         const guard = await guardCapture(b, file);
         await b.goto(`${pathToFileURL(file).href}?export=1`);
-        await b.evaluate('new Promise((r) => setTimeout(r, 900))');
-        assert.deepEqual(await b.evaluate('window.R'), { fetchFile: 'blocked', fetchLoopback: 'blocked', imgLoopback: 'blocked' }, name);
+        await b.evaluate('const rest = (ms) => new Promise((r) => setTimeout(r, ms)); Promise.race([Promise.all(window.P), rest(30_000)]).then(() => rest(300))');
+        assert.deepEqual(await b.evaluate('window.R'), { fetchFile: 'blocked', fetchLoopback: 'blocked', imgLoopback: 'blocked', webSocketLoopback: 'blocked', workerFile: 'blocked' }, name);
         const { frameTree } = await b.page('Page.getFrameTree');
         const frames = [frameTree.frame, ...(frameTree.childFrames ?? []).map((c) => c.frame)].map((fr) => fr.url);
         assert.equal(frames.includes(urls.otherUrl), false, `${name}: ${frames}`);

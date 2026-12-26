@@ -9,8 +9,9 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { linkPlugin } from '../src/core/plugin-store.mjs';
 import { createProfile, writePluginConfig } from '../src/core/plugin-config.mjs';
 import { setMockSourceResponses, PluginOpError } from '../src/core/plugin-shim.mjs';
+import { MOCK_DEFAULTS } from '../src/core/plugin-shim-mock.mjs';
 import { createFeature, getFeature, getExportLink, saveExportLink, listAttachments, listFeatures, listTurns } from '../src/core/requirements/store.mjs';
-import { settled } from '../src/core/requirements/interview.mjs';
+import { settled, holdSlot, MAX_JOBS } from '../src/core/requirements/interview.mjs';
 import { attachmentFile, isDownloading } from '../src/core/requirements/attachment-job.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { registerRequirementsRoutes, REQUIREMENTS_ROUTES } from '../src/core/requirements/routes.mjs';
@@ -148,6 +149,14 @@ test('the ticket cannot be read at Start the interview (D10, D16): gone 404, unr
   assert.deepEqual([t.status, t.json.kind, t.json.error], [502, 'timeout', 'Worca could not reach Jira: it did not answer within a minute.']);
   setMockSourceResponses(null);
   assert.equal(listFeatures({ archived: true }).length, before);
+});
+
+test('Start the interview when the job slots fill up while the ticket is read: 409, and no feature is made', async () => {
+  const before = listFeatures({ archived: true }).length;
+  let releases = [];
+  setMockSourceResponses({ importTicket: (args) => { releases = Array.from({ length: MAX_JOBS }, () => holdSlot()); return MOCK_DEFAULTS.importTicket(args); } });
+  try { assert.equal((await create()).status, 409); } finally { setMockSourceResponses(null); for (const free of releases) free(); }
+  assert.deepEqual([releases.length, listFeatures({ archived: true }).length], [MAX_JOBS, before]);
 });
 
 test('one ticket follows one feature (D12): a ticket another feature follows makes an unlinked feature whose turn names it', async () => {

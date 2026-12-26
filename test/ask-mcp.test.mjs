@@ -108,6 +108,16 @@ test('askMcpPromptInput: target names and routes, project names for keys, skip t
   assert.equal(gone.skipped[0].copy, 'manual:gone', 'a server no longer in the catalog has no copy name: its id stands in');
 });
 
+test('servers.json or the catalog unreadable: the prompt still names every server that started', async () => {
+  const targets = [{ kind: 'project', key: 'billing-00000001', name: 'billing', route: 'pinned', rank: 0 }];
+  const broken = async () => { throw new Error('unreadable'); };
+  for (const deps of [{ ...snapDeps, readMcpStore: broken }, { ...snapDeps, loadCatalog: broken }]) {
+    const out = await askMcpPromptInput({ targets, result: RESULT() }, deps);
+    assert.deepEqual(out.copies.map((c) => c.name), ['jira']);
+    assert.deepEqual(out.skipped.map((s) => s.copy), ['jira_billing']);
+  }
+});
+
 test('askMcpJoinNotice (D17): names the copies a new worktree brings, per project; nothing when no worktree target joined or it brings no copy', async () => {
   const shared = { name: 'linear_platform', projects: ['billing-00000001', 'shop-00000002'] };
   const before = { targets: [{ kind: 'project', key: 'billing-00000001', name: 'billing', route: 'pinned', rank: 0 }], result: { ...RESULT(), copies: [shared, { name: 'sentry_billing', projects: ['billing-00000001'] }] } };

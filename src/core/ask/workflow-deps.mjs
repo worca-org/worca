@@ -30,7 +30,6 @@ export async function projectByKey(key) {
   return p ? { key: p.key, name: p.name || '', path: p.path } : null;
 }
 
-// Why: members[0] must be the primary of a run: code-unit order, while workspaceMembers sorts by locale.
 export async function workspaceTarget(id) {
   if (typeof id !== 'string' || !id) return null;
   const ws = await readWorkspace(id);
@@ -164,7 +163,6 @@ export function defaultWorkflowDeps({ threadId = null, signal = null, classify =
         let costUsd = 0;
         let r;
         if (mode === 'task') {
-          // Why: Never the user's checkout: the engine CLI would run that project's hooks and settings in it.
           const cwd = join(worcaHome(), 'tmp', 'ask');
           await mkdir(cwd, { recursive: true });
           const pick = await modelForJob('classifier', { engine: chatEngine || 'claude',
@@ -189,7 +187,6 @@ export function defaultWorkflowDeps({ threadId = null, signal = null, classify =
                 checkout: look && look.members.includes(m.projectKey) ? `./repos/${m.projectKey}` : null })),
             } } : {}),
           };
-          // Why: From here on a throw loses the spend: the chat books only the costUsd of an answer.
           const spent = (err) => ({
             ok: false, mode, ...target,
             error: flat(err && err.message ? err.message : String(err), 300), costUsd: Math.round((costUsd + (Number(err && err.costUsd) || 0)) * 1e6) / 1e6,

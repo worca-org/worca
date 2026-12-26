@@ -38,6 +38,11 @@ test('the tail keeps the last 40 lines', async () => {
   assert.equal(lines.at(-1), 'line 100');
 });
 
+test('a reader of the output that throws changes nothing about the command', async () => {
+  const r = await runShellStep({ command: node("console.log('3 passed')"), cwd, env: tryShellEnv(), timeoutMs: 30000, onLine: () => { throw new Error('the page is gone'); } });
+  assert.deepEqual([r.ok, r.exitCode, r.tail], [true, 0, '3 passed']);
+});
+
 test('the env knows it is a test and holds no Worca home', () => {
   const env = tryShellEnv();
   assert.equal(env.WORCA_TEST, '1');

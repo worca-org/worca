@@ -230,7 +230,6 @@ async function readResults(pipelineDir) {
   try { return JSON.parse(await readRegularText(join(pipelineDir, RESULTS_FILE))); } catch { return null; }
 }
 
-// Why: filesChanged counts the deleted files already; adding filesDeleted would count them twice.
 const changedFiles = (s) => (s ? (s.filesNew | 0) + (s.filesChanged | 0) : 0);
 
 function withUiPhases(steps, graph) {
@@ -319,7 +318,6 @@ export async function snapshotFromHarness(harness, { status, error = null } = {}
     steps: withUiPhases(st.steps || [], st.stepper?.graph),
     subAgents: st.subAgents || [],
     workflow: {
-      // Why: `||`, not `??`: a run that ended early has an empty id and name here, and they must fall through.
       id: tpl?.id || stepperTpl?.id || harness.workflowId || null,
       name: tpl?.name || stepperTpl?.name || null,
       version: tpl?.version ?? null,

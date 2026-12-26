@@ -111,7 +111,6 @@ const TUNNEL_HEAD_MAX = 16 * 1024;
 export function openTunnel(proxyUrl, host, { signal } = {}) {
   let p;
   try { p = new URL(proxyUrl); } catch { p = null; }
-  // Why: The proxy URL often holds a user name and a password: never put it into an error.
   if (!p || (p.protocol !== 'http:' && p.protocol !== 'https:')) return Promise.reject(new WebAccessError('HTTPS_PROXY / HTTP_PROXY is not a valid proxy URL', { code: 'network' }));
   return new Promise((resolve, reject) => {
     const hostname = p.hostname.replace(/^\[|\]$/g, '');
@@ -149,9 +148,6 @@ export function openTunnel(proxyUrl, host, { signal } = {}) {
 export async function httpsTransport({ url, signal, lookup = guardedLookup, headers, env = process.env, ca, method = 'GET' }) {
   const host = url.hostname;
   const proxy = httpsProxyFor(host, { env });
-  // Why: A reused socket skips the lookup that refuses private addresses, so no agent and no keep-alive here.
-  // Why: The socket must dial what this lookup checked: asked again, DNS can answer
-  // with a private address, and a reused socket skips the check.
   if (!proxy) return get(url, { method, headers, lookup, signal, agent: false, ca });
   const blocked = await refusedByLookup(host, lookup, signal);
   if (blocked) throw blocked;

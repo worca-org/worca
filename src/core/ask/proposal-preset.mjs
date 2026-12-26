@@ -34,7 +34,6 @@ export function presetProposalInput(preset, inp) {
     for (const [id, pick] of Object.entries(s.overlay.nodes)) {
       const n = {};
       for (const k of ['model', 'effort', 'subagentModel']) if (typeof pick?.[k] === 'string' && pick[k]) n[k] = pick[k];
-      // Why: A pick without a model would get the whole proposal refused, so it stays off the card.
       if (n.model) input.nodes[id] = n;
     }
   }

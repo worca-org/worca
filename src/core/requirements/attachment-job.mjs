@@ -124,7 +124,6 @@ async function runDownloadJob(e) {
 const runJob = (e) => (e.kind === 'ask' ? runAsk(e) : e.kind === 'download' ? runDownloadJob(e) : runRead(e));
 function pump() {
   for (;;) {
-    // Why: A second job on a busy file would end its entry in `running`, and a round would not wait for the read.
     const i = queue.findIndex((e) => !running.has(e.id) && runningIn(laneOf(e.kind)) < LANE_LIMIT[laneOf(e.kind)]);
     if (i < 0) return;
     const [e] = queue.splice(i, 1);
@@ -417,7 +416,6 @@ export function removeAttachment(owner, id, { by = null } = {}, deps = {}) {
     deleteAttachmentRow(row.id);
     if (owner.type === 'feature') appendTurn(owner.id, { kind: 'file', payload: { action: 'removed', id: row.id, name: row.name } }, { by });
   });
-  // Why: The body goes after the row commits: a failed delete must not leave a file without its body.
   removeBody(row);
   if (release(ownerKey(owner)) && owner.type === 'feature') maybeFollowUpFiles(owner.id, d);
   notifyOwner(owner, d);
@@ -551,7 +549,6 @@ export function replaceAttachment(owner, id, upload, { keepSummary = false, by =
   if (newFile !== oldFile) { try { rmSync(oldFile, { force: true }); } catch (x) { console.error('requirements: could not remove an old body:', errText(x)); } }
   if (stored) {
     if (owner.type === 'feature') {
-      // Why: If this threw, the new version would stay `reading` with no read queued.
       try { appendTurn(owner.id, { kind: 'file', payload: { action: 'replaced', id: row.id, name: next.name, before: row.name } }, { by }); } catch (x) {
         console.error(`requirements: could not record the replace of file ${row.id}:`, errText(x));
       }

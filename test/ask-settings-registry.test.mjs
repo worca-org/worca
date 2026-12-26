@@ -136,6 +136,13 @@ test('apply: one POST key per change, a receipt with display before/after and th
       assert.deepEqual(r.card.target, { settingId: 'askMaxTurns', scope: 'project', projectKey: PROJECT.key, title: 'shop' });
       assert.equal(r.card.before, '400 (inherited)'); assert.equal(r.card.after, '20');
     } },
+    { name: 'a change that was written but cannot be read back is still a receipt with a Revert', run: async () => {
+      const { reg, s } = setup();
+      let written = false;
+      Object.defineProperty(s, 'theme', { set: () => { written = true; }, get: () => { if (written) throw new Error('unreadable'); } });
+      const r = await reg.apply({ id: 'theme', scope: 'user', value: 'dark' });
+      assert.deepEqual([r.ok, r.card?.after, r.card?.raw, r.card?.revertible], [true, 'Dark', { before: null, after: 'dark' }, true]);
+    } },
     { name: 'the MCP child\'s copy is read-only', run: async () => {
       const { reg } = setup({ writable: false });
       const r = await reg.apply({ id: 'theme', scope: 'user', value: 'dark' });

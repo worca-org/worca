@@ -74,6 +74,13 @@ test('OpenRouter: one /models call (no local-server probes), every field that de
   assert.ok(r.warnings.some((w) => /:free models run on a pool OpenRouter shares/.test(w)), 'the shared-pool 429 is explained up front');
 });
 
+test('OpenRouter listed through a broker slot is still read as OpenRouter: a paid model keeps its price', async () => {
+  const slot = 'http://127.0.0.1:9/p/openrouter/api/v1';
+  const r = await listEndpointModels(slot, { fetch: stub({ '/api/v1/models': OR_MODELS }), realBaseUrl: OR_BASE });
+  const paid = r.models.find((m) => m.id === 'anthropic/claude-sonnet-4.5');
+  assert.deepEqual([r.server, r.baseUrl, paid.free, paid.pricing?.perMtok.input], ['openrouter', slot, false, 3]);
+});
+
 test('OpenRouter: blocked rows, and the catalog entry pins window, output cap, capabilities and the listed price', async () => {
   const r = await listEndpointModels(OR_BASE, { fetch: stub({ '/api/v1/models': OR_MODELS }) });
   const by = Object.fromEntries(r.models.map((m) => [m.id, m]));

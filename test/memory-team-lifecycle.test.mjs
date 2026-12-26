@@ -436,20 +436,30 @@ test('an undo whose queue call is still running when the push lands is shared af
   assert.match((await localA('rev3')).body, /Version one\./, 'and the local copy keeps the undo');
 });
 
-test('Ask forget in relay mode (the server process) takes the store lock: a marker write never brings the note back', { skip }, async () => {
-  await writeA('forgot', note('Read first', 'Remembered, then forgotten during the push.'));
+async function duringMarkerWrite(name, act) {
   let g = null;
   const f = flushTeamMemory(keyA, { ...noSleep, hooks: { beforePush: async ({ attempt }) => {
-    if (attempt === 1) g = gateRename((dst) => dst.endsWith(join('projects', keyA, 'forgot.md')));
+    if (attempt === 1) g = gateRename((dst) => dst.endsWith(join('projects', keyA, `${name}.md`)));
   } } });
   for (let i = 0; !g && i < 2000; i++) await new Promise((res) => setTimeout(res, 5));
   assert.ok(g, 'the push reached its beforePush hook');
   await g.atGate;
-  const fg = defaultMemoryDeps({ threadId: 'ask_relay' }).memory.forget(projectScope(keyA), 'forgot');
+  const acted = act(defaultMemoryDeps({ threadId: 'ask_relay' }).memory);
   await new Promise((res) => setTimeout(res, 20));
   g.release();
-  await f; await fg;
+  await f; await acted;
   g.restore();
+}
+
+test('Ask remember in relay mode (the server process) takes the store lock: a marker write never puts the old text back', { skip }, async () => {
+  await writeA('kept', note('Read first', 'The old text.'));
+  await duringMarkerWrite('kept', (m) => m.remember(projectScope(keyA), { name: 'kept', body: 'The new text.' }));
+  assert.match((await localA('kept')).body, /The new text\./);
+});
+
+test('Ask forget in relay mode (the server process) takes the store lock: a marker write never brings the note back', { skip }, async () => {
+  await writeA('forgot', note('Read first', 'Remembered, then forgotten during the push.'));
+  await duringMarkerWrite('forgot', (m) => m.forget(projectScope(keyA), 'forgot'));
   await queueTeamChanges(keyA, ['forgot'], { flush: false });
   await flushTeamMemory(keyA, noSleep);
   assert.equal(await localA('forgot'), null, 'not recreated');

@@ -1,8 +1,11 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, constants, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { framesOf, newBuild, newDesign, useDesignEnv, waitForFrame, waitUntil } from './helpers/design-fixture.mjs';
+import { patchFs, watchPipeOpens } from './helpers/fs-gate.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 import { runClaude } from '../src/core/claude-runner.mjs';
 import { prepare } from '../src/core/db.mjs';
 import { asksDir, sectionDir } from '../src/core/design/paths.mjs';
@@ -104,6 +107,42 @@ test('readAskFile and removeAskFile: missing, invalid, valid', () => {
   assert.equal(typeof readAskFile(file).invalid, 'string', 'a folder is not a question file');
   removeAskFile(file);
   assert.equal(existsSync(file), false, 'and it is removed');
+});
+
+const LINKS = { skip: process.platform === 'win32' ? 'links and pipes' : false };
+const theirAsks = () => { const dir = tmpDir('dq-theirs-'); writeFileSync(join(dir, 'a_00000001.json'), JSON.stringify({ questions: [Q] })); return dir; };
+test('a question file swapped for a link or a pipe after it was looked at is refused: neither followed nor waited on', LINKS, () => {
+  const file = askFileOf(newDesign().id, 'a_00000001');
+  for (const plant of [() => symlinkSync(join(theirAsks(), 'a_00000001.json'), file), () => assert.equal(spawnSync('mkfifo', [file]).status, 0)]) {
+    rmSync(file, { force: true });
+    writeFileSync(file, JSON.stringify({ questions: [Q] }));
+    let swapped = false;
+    const opens = watchPipeOpens((p) => { if (!swapped && p.endsWith('a_00000001.json')) { swapped = true; rmSync(file); plant(); } });
+    let read;
+    try { read = readAskFile(file); } finally { opens.undo(); }
+    assert.deepEqual([swapped, Object.keys(read), opens.waits], [true, ['invalid'], []]);
+  }
+});
+
+test('a link at a question file is refused too where an open cannot refuse links, as on Windows', LINKS, () => {
+  const file = askFileOf(newDesign().id, 'a_00000001');
+  symlinkSync(join(theirAsks(), 'a_00000001.json'), file);
+  const undo = patchFs('openSync', (open) => (p, flags, ...a) => open(p, flags & ~constants.O_NOFOLLOW, ...a));
+  try { assert.deepEqual(Object.keys(readAskFile(file)), ['invalid']); } finally { undo(); }
+});
+
+test('a question folder swapped for a link after it was looked at reads as no question', LINKS, () => {
+  const file = askFileOf(newDesign().id, 'a_00000001');
+  const asks = join(file, '..');
+  let swapped = false;
+  const undo = patchFs('lstatSync', (lstat) => (p, ...a) => {
+    const st = lstat(p, ...a);
+    if (!swapped && String(p).endsWith('.asks')) { swapped = true; renameSync(asks, `${asks}-real`); symlinkSync(theirAsks(), asks); }
+    return st;
+  });
+  let read;
+  try { read = readAskFile(file); } finally { undo(); }
+  assert.deepEqual([swapped, read?.questions], [true, undefined]);
 });
 
 test('readAskFile never reads through a link at the file name', { skip: process.platform === 'win32' }, () => {

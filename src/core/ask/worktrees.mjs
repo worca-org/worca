@@ -30,13 +30,10 @@ const newWtId = () => `wt_${randomBytes(4).toString('hex')}`;
 const now = () => new Date().toISOString();
 const parse = (v, fallback) => { if (v == null) return fallback; try { return JSON.parse(v); } catch { return fallback; } };
 
-// Why: show_files and git compare real paths: below a linked home (macOS /var) an unresolved one never matches.
 export function worktreesDir(threadId) {
   if (typeof threadId !== 'string' || !ASK_THREAD_RE.test(threadId)) {
     throw new Error('worktreesDir: refusing a thread id the store never minted');
   }
-  // Why: The real path of ask/ only: one of the whole path would follow a link
-  // that the agent put in place of the chat's folder.
   return join(realOnDisk(askRoot()), threadId, 'wt');
 }
 
@@ -178,13 +175,10 @@ export async function openAskWorktree({ threadId, projectKey, ref, runId, signal
   return wt && resolvedFrom ? { ...wt, resolvedFrom, ...(refStale || {}) } : wt;
 }
 
-// Why: A submodule's own `ignore` setting can hide its edits from a plain
-// `git status`: they would be deleted with the checkout.
 const CLEAN_CHECK_ARGS = Object.freeze(['-c', 'core.quotePath=false', 'status', '--porcelain', '--untracked-files=all', '--ignore-submodules=none']);
 const GIT_DIR_ARGS = Object.freeze(['rev-parse', '--absolute-git-dir', '--show-toplevel']);
 const REFLOG_MAX_TIPS = 500;
 
-// Why: Commits and stashes of a nested repository live only in this checkout, even when .gitmodules does not name it.
 export async function gitDirHold(probe) {
   try {
     const r = await probe([...GIT_DIR_ARGS]);
@@ -211,7 +205,6 @@ export async function gitDirHold(probe) {
   } catch { return 'unknown'; }
 }
 
-// Why: Null, not HEAD alone: a commit that is missing from a partial reflog would go with the checkout.
 async function ownCommitTips(probe) {
   const r = await probe(['reflog', 'show', '--format=%H%x09%gs', 'HEAD']);
   if (!r || !r.ok || r.truncated) return null;
@@ -227,8 +220,6 @@ function cwdInside(cwd, dir) {
 
 const terminalOpenIn = (dir) => prepare("SELECT cwd FROM terminal_sessions WHERE status = 'running'").all().some((s) => cwdInside(s.cwd, dir));
 
-// Why: A check that fails must keep the checkout: its work goes with it. Live turns are not
-// visible here: one longer than worktreeCapIdleMs can lose its checkout.
 async function freeIdleAskWorktree(exceptThreadId) {
   const cutoff = new Date(Date.now() - ASK_LIMITS.worktreeCapIdleMs).toISOString();
   const stillIdle = (wt) => !!prepare(`SELECT 1 FROM ask_worktrees w JOIN ask_threads t ON t.id = w.thread_id

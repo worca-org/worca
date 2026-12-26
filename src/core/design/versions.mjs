@@ -23,7 +23,6 @@ async function checkWork(work, { missing = false } = {}) {
     if (missing && err.code === 'ENOENT') return;
     throw err;
   }
-  // Why: readFolder follows a link at work/ itself: its target would be kept as a version of this design.
   if (!st.isDirectory()) throw notAFolder();
 }
 
@@ -139,7 +138,6 @@ const clearWork = (designId, name) => inWorkFolder(designId, [], {}, (w) => remo
 
 export async function restoreVersion({ designId, n } = {}) {
   const design = requireDesign(designId);
-  // Why: Find the version before clearing work/: a pruned one would leave the design empty.
   const { from, plainIn } = versionReader(designId, n);
   const work = designWorkDir(designId);
   await checkWork(work, { missing: true });

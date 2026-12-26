@@ -58,6 +58,7 @@ test('files stay usable by the agent\'s group', { skip: POSIX }, async () => {
   const d = await underShareUmask(async () => {
     const made = designWithUpload();
     assert.deepEqual(await copyThreadAttachments({ threadId: made.t.id, workDir: designWorkDir(made.d.id) }), ['brief.md']);
+    assert.equal((statSync(join(designWorkDir(made.d.id), 'assets', 'att', 'brief.md')).mode & 0o777).toString(8), '660', 'the copy of a private upload');
     assert.equal(await snapshotVersion({ designId: made.d.id }), 1);
     assert.deepEqual(await restoreVersion({ designId: made.d.id, n: 1 }), { version: 2, restoredFrom: 1 });
     return made.d;

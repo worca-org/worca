@@ -20,7 +20,7 @@ function gated(scope, { chat = true } = {}) {
     memory: { projectByKey: async (key) => ({ key, name: key, path: `/p/${key}` }), list: async (s) => { seen.push(['list', s]); return []; },
       read: async () => null, remember: async (s) => { seen.push(['remember', s]); return { created: true, bytes: 1 }; }, forget: async () => true },
     metrics: { validateChange: ok('metrics') }, policy: { validateChange: ok('policy') }, away: { validateChange: ok('away') },
-    actions: { validateChange: ok('actions') }, workspaceChanges: { validateChange: ok('workspace') },
+    actions: { validateChange: ok('actions') }, projectChanges: { validateChange: ok('project') }, workspaceChanges: { validateChange: ok('workspace') },
     chatActions: { settings: { check: async (r) => { seen.push(['setting', r]); return { ok: true, def: { id: r.id, scope: r.scope }, project: r.projectKey ? { key: r.projectKey } : null, value: r.value, before: { text: 'a' }, after: { text: 'b' } }; } } },
   });
   return { tools, seen };
@@ -61,7 +61,9 @@ test('the scope gate: acting tools refuse a project or workspace outside the cha
       assert.deepEqual(await tools.call('propose_away_mode_change', { level: 'project', projectKey: BB, set: { enabled: true } }), { ok: false, errors: [out] });
       assert.deepEqual(await tools.call('propose_actions_change', { kind: 'project', projectKey: BB, actions: [] }), { ok: false, errors: [out] });
       assert.deepEqual(await tools.call('propose_actions_change', { kind: 'stacks', workspaceId: WS, stacks: [] }), { ok: false, errors: [refuse(P(AA), { workspaceId: WS })] });
+      assert.deepEqual(await tools.call('propose_project_change', { kind: 'sandbox', projectKey: BB, backend: 'docker', network: 'open' }), { ok: false, errors: [out] });
       assert.deepEqual(await tools.call('propose_workspace_change', { kind: 'rename', workspaceId: WS, name: 'X' }), { ok: false, errors: [refuse(P(AA), { workspaceId: WS })] });
+      assert.deepEqual(await tools.call('propose_workspace_change', { kind: 'remove_member', workspaceId: WS, projectKey: AA }), { ok: false, errors: [refuse(P(AA), { workspaceId: WS })] }, 'the member is in scope, its workspace is not');
       assert.deepEqual(await tools.call('change_setting', { id: 'theme', scope: 'project', projectKey: BB, value: 'dark' }), { ok: false, error: out });
       await assert.rejects(tools.call('remember', { scope: 'project', projectKey: BB, name: 'n', body: 'b' }), { name: 'AskToolError', message: `remember: ${out}` });
       await assert.rejects(tools.call('forget', { scope: 'project', projectKey: BB, name: 'n' }), { name: 'AskToolError', message: `forget: ${out}` });

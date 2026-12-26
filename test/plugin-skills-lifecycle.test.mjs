@@ -1,6 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, chmodSync, symlinkSync } from 'node:fs';
+import fs, { mkdtempSync, mkdirSync, rmSync, writeFileSync, chmodSync, symlinkSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { put } from './helpers/mcp-store-fixtures.mjs';
@@ -111,6 +111,17 @@ test('preview and apply: the MCP part keeps its shape; dirs add the skill delta 
   assert.deepEqual(s.sets.shop.skills.map((m) => m.skill), [ID('edited'), 'skill:library:gone']);
 });
 
+test('an MCP write that fails neither fails the plugin update nor keeps a removed skill in the sets', async (t) => {
+  seedStore();
+  put('sets', { sets: { general: { name: 'General', members: [{ server: 'plugin:acme/jira', enabled: true, values: {} }], skills: [member(ID('gone'))] } } });
+  t.mock.method(console, 'warn', () => {});
+  t.mock.method(fs, 'renameSync', () => { throw Object.assign(new Error('no space left'), { code: 'ENOSPC' }); }, { times: 1 });
+  await applyMcpUpdate('acme', { jira: JIRA }, {}, { removedSkills: ['gone'] });
+  const { general } = (await readMcpStore()).sets;
+  assert.deepEqual(general.members.map((m) => m.server), ['plugin:acme/jira'], 'the write that failed');
+  assert.equal(general.skills, undefined);
+});
+
 test('removePluginSkills: every skill:plugin:<name>/ membership and Team state — never another plugin\'s or a library skill', async () => {
   seedStore();
   await removePluginSkills('acme');
@@ -126,7 +137,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { readFileSync, readlinkSync, existsSync } from 'node:fs';
-import { writeMcpPlugin } from './helpers/mcp-plugin-fixture.mjs';
+import { JIRA, writeMcpPlugin } from './helpers/mcp-plugin-fixture.mjs';
 import { file } from './helpers/mcp-store-fixtures.mjs';
 import { fetchCandidate } from '../src/core/plugin-repo.mjs';
 import { installPlugin, updatePlugin, uninstallPlugin } from '../src/core/plugin-store.mjs';

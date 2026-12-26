@@ -2,7 +2,7 @@ import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
 import { chmod, rm, writeFile, mkdir } from 'node:fs/promises';
-import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -23,6 +23,8 @@ import { _testing as gitSyncTesting } from '../src/core/git-sync.mjs';
 import { _testing as gitInfo } from '../src/core/git-info.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 import { withDiskError } from './helpers/fs-gate.mjs';
+import { withGitAnswering } from './helpers/git-off.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 useTempHome(after);
 
@@ -78,6 +80,22 @@ test('a link in place of the chat\'s worktrees folder: no checkout is made behin
   await assert.rejects(() => openAskWorktree({ threadId: t.id, projectKey: p.key, ref: 'main' }), { code: 'CHAT_FOLDER' });
   assert.deepEqual(readdirSync(away), []);
   assert.deepEqual(listAskWorktrees(t.id), []);
+});
+
+test('the worktrees folder of a chat: links above it are resolved as git does, a link in place of it is not followed', { skip: process.platform === 'win32' && 'links' }, async () => {
+  const id = 'ask_0000ab01';
+  const root = tmpDir('worca-cc-awt-linked-');
+  for (const name of ['home', 'away']) mkdirSync(join(root, name));
+  symlinkSync(join(root, 'home'), join(root, 'link'), 'dir');
+  await withEnv({ WORCA_HOME: join(root, 'link') }, () => {
+    const ask = join(worcaHome(), 'ask');
+    mkdirSync(join(ask, id), { recursive: true });
+    const own = join(realpathSync(ask), id, 'wt');
+    assert.notEqual(own, join(ask, id, 'wt'));
+    assert.equal(worktreesDir(id), own, 'the home is reached through a link');
+    symlinkSync(join(root, 'away'), own, 'dir');
+    assert.equal(worktreesDir(id), own, 'the agent put a link in place of the folder');
+  });
 });
 
 test('errors: unknown thread, unknown project, bad ref, both-or-neither target, non-repo dir', async () => {
@@ -181,9 +199,9 @@ test('global cap: a checkout is kept when git settings hide its work, its chat w
     prepare('UPDATE ask_worktrees SET updated_at = ? WHERE id = ?').run(ts, wt.worktreeId);
     prepare('UPDATE ask_threads SET updated_at = ? WHERE id = ?').run(ts, wt.threadId);
   };
-  const wts = [await open('with-sub')];
+  const wts = [await open('with-sub'), await open('with-sub')];
   while (wts.length < ASK_LIMITS.worktreesGlobal) wts.push(await open());
-  const [sub, hidden, left, woken, term] = wts;
+  const [sub, linked, hidden, left, woken, term] = wts;
   const refused = async (wt, why, during = () => {}) => {
     idle(wt);
     const p2 = open();
@@ -196,6 +214,11 @@ test('global cap: a checkout is kept when git settings hide its work, its chat w
   g(sub.path, 'submodule', '--quiet', 'update', '--init');
   await writeFile(join(sub.path, 'lib', 'README.md'), 'edited\n');
   await refused(sub, 'an edit inside a submodule');
+
+  g(lib, 'worktree', 'add', '-q', '--detach', join(linked.path, 'lib'));
+  await writeFile(join(linked.path, 'lib', 'README.md'), 'edited\n');
+  assert.equal(await gitDirHold((args) => runGitCapture(linked.path, args)), null, 'only the status check can keep it');
+  await refused(linked, 'an edit inside a submodule folder that is a worktree of another repository');
 
   g(repo, 'config', 'status.showUntrackedFiles', 'no');
   await writeFile(join(hidden.path, 'notes.txt'), 'mine\n');
@@ -303,6 +326,15 @@ test('gitDirHold: a recorded link path that holds a repository of its own (with 
   await removeThreadWorktrees(wt.threadId);
 });
 
+test('gitDirHold: a nested repository that .gitmodules does not name gives submodule', async () => {
+  const { repo, p, g, lib } = await submoduleProject('awt-hold-unnamed');
+  g(repo, 'checkout', '-q', 'with-sub'); g(repo, 'rm', '-q', '.gitmodules'); g(repo, 'commit', '-qm', 'no names'); g(repo, 'checkout', '-q', 'main');
+  const wt = await nestedRepoCheckout(p, g, lib, createThread().id);
+  assert.ok(!existsSync(join(wt.path, '.gitmodules')));
+  assert.equal(await gitDirHold((args) => runGitCapture(wt.path, args)), 'submodule');
+  await removeThreadWorktrees(wt.threadId);
+});
+
 test('gitDirHold: a failed or truncated index read, or a malformed record, gives unknown', async () => {
   const top = await tmpDir('awt-fake-top');
   const gd = await tmpDir('awt-fake-gd');
@@ -310,6 +342,38 @@ test('gitDirHold: a failed or truncated index read, or a malformed record, gives
     const probe = async (args) => (args[0] === 'rev-parse' ? { ok: true, stdout: `${gd}\n${top}\n` } : ls);
     assert.equal(await gitDirHold(probe), 'unknown');
   }
+});
+
+test('global cap: a checkout is kept when git cannot say what work is in it', { skip: process.platform === 'win32' && 'a shell script stands in for git' }, async () => {
+  const repo = await freshRepo();
+  const p = (await addProject({ name: 'awt-silent', path: repo })).find((x) => x.name === 'awt-silent');
+  const open = () => openAskWorktree({ threadId: createThread().id, projectKey: p.key, ref: 'main' });
+  const wt = await open();
+  const recent = createThread();
+  for (let i = 1; i < ASK_LIMITS.worktreesGlobal; i++) {
+    prepare(`INSERT INTO ask_worktrees (id, thread_id, project_key, project_dir, ref, resolved_commit, worktree_dir, created_at, updated_at)
+             VALUES (?, ?, ?, ?, 'main', '', ?, ?, ?)`).run(`wt_${i}`, recent.id, p.key, repo, join(repo, `none-${i}`), recent.createdAt, recent.createdAt);
+  }
+  const ts = new Date(Date.now() - 200 * 60_000).toISOString();
+  prepare('UPDATE ask_worktrees SET updated_at = ? WHERE id = ?').run(ts, wt.worktreeId);
+  prepare('UPDATE ask_threads SET updated_at = ? WHERE id = ?').run(ts, wt.threadId);
+  for (const [why, arms] of [
+    ['git status fails', `*' status '*) exit 1;;`],
+    ['the reflog cannot be read', `*' reflog '*) exit 1;;`],
+    ['the reflog holds more commits than are checked', `*' reflog '*) awk 'BEGIN { for (i = 1; i <= 501; i++) printf "%040d\\tcommit: x\\n", i }'; exit 0;;`],
+    ['git log fails', `*' log '*) exit 1;;`],
+  ]) {
+    await withGitAnswering(arms, () => assert.rejects(open(), /global worktree cap reached/, why));
+    assert.ok(existsSync(wt.path), why);
+  }
+  const next = await open();
+  assert.ok(!existsSync(wt.path), 'freed once git answers');
+  await removeThreadWorktrees(next.threadId);
+  prepare('DELETE FROM ask_worktrees WHERE thread_id = ?').run(recent.id);
+});
+
+test('global cap: a chat turn cannot last long enough for its checkout to count as idle', () => {
+  assert.ok(ASK_LIMITS.worktreeCapIdleMs > ASK_LIMITS.turnTimeoutMs + ASK_LIMITS.jobGraceMs);
 });
 
 test('global cap: a checkout whose recorded link path holds a repository of its own with a stash is kept; a plain clean checkout and an uninitialised submodule are freed', async () => {

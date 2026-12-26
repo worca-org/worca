@@ -170,6 +170,12 @@ test('remove_member clears a home it removes and warns about schedules; rename k
   ]);
 });
 
+test('remove_member takes out a member whose project is no longer registered', async () => {
+  const { v } = validator({ readWorkspace: async () => ({ ...WS, projectPaths: ['/r/api', '/r/gone'], projectKeys: ['ka', 'kgone'] }) });
+  const r = await v({ kind: 'remove_member', workspaceId: WS.id, projectKey: 'kgone' });
+  assert.deepEqual([r.ok, r.card?.removed], [true, { key: 'kgone', name: 'gone', path: '/r/gone' }], JSON.stringify(r.errors));
+});
+
 test('remove_member carries worca\'s re-scan recommendation once (no duplicate effects line), preselects it, takes the user\'s choice', async () => {
   const REC = { level: 'full', reason: 'api had 9 edges with 1 member (web). A full re-scan is recommended so the map and its notes are rebuilt around the members left.', partialAvailable: true, signals: {} };
   const seen = [];

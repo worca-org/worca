@@ -79,7 +79,6 @@ export async function clearAllocated({ outputs = {}, verdict = null, bindings = 
   const inputs = new Set(Object.values(bindings || {}).map((b) => b?.path).filter(Boolean));
   const paths = new Set(Object.values(outputs || {}).map((o) => o?.path).filter(Boolean));
   if (verdict?.path) paths.add(verdict.path);
-  // Why: An output path can also be a bound input; deleting it would destroy what the node must read.
   for (const p of paths) if (!inputs.has(p)) await rm(p, { force: true }).catch(() => {});
 }
 

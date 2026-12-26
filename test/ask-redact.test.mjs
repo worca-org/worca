@@ -67,18 +67,19 @@ test('a Bearer token is known on its own line or first on one below, and the lin
 
 test('text made to stall the patterns is read in one pass: the JWT and private-key shapes never rescan it', () => {
   for (const [name, s] of [['eyJ', '-eyJ'.repeat(25_600)], ['a header, then a long run', `${'-eyJ'.repeat(12_800)}.${'b'.repeat(51_200)}`],
-    ['BEGIN', '-----BEGIN PRIVATE KEY-----\n'.repeat(3_700)], ['one long run', 'a'.repeat(2_000_000)],
+    ['BEGIN', '-----BEGIN PRIVATE KEY-----\n'.repeat(30_000)], ['one long run', 'a'.repeat(2_000_000)],
     ['Bearer, then line breaks', `Bearer${'\n '.repeat(100_000)}`], ['Bearer, then one long key', `Bearer\n${'bearer'.repeat(50_000)}:`],
     ['Bearer, then spaces', `Bearer${' '.repeat(100_000)}\n${' '.repeat(100_000)}`], ['Bearer lines', 'Bearer\nBearer:'.repeat(20_000)],
     ['Bearer, then a few Windows line ends', `Bearer${'\r\n'.repeat(26)}:`], ['Bearer, then many of them', `Bearer${'\r\n '.repeat(60_000)}`], ['and old Mac ones', `Bearer${'\r'.repeat(100_000)}`]]) {
-    const t = performance.now();
+    const t = process.cpuUsage();
     assert.equal(redactAskText(s), s, name);
-    assert.ok(performance.now() - t < 200, `${name}: ${Math.round(performance.now() - t)} ms`);
+    const { user, system } = process.cpuUsage(t);
+    assert.ok(user + system < 200_000, `${name}: ${Math.round((user + system) / 1000)} ms`);
   }
 });
 
 test('a log with thousands of first or last key lines on one line is marked in one pass', () => {
-  const [begin, end] = ['BEGIN', 'END'].map((w) => `-----${w} RSA PRIVATE KEY-----`.repeat(20_000));
+  const [begin, end] = ['BEGIN', 'END'].map((w) => `-----${w} RSA PRIVATE KEY-----`.repeat(120_000));
   for (const [name, lines] of [['last lines', ['x', end, 'y']], ['first lines', ['x', begin, 'y']], ['both', [end + begin]]]) {
     const { user, system } = process.cpuUsage();
     const out = redactAskLines(lines);
@@ -154,6 +155,8 @@ test('a text is masked before it is cut: no part of a login or of a private key 
     assert.doesNotMatch(redactTail(`see ${LOGIN} now`, cut), /w0rd|Pw0/, `the last ${cut}`);
     assert.doesNotMatch(redactHead(KEY.join('\n'), cut), /MIIE|hkiG/);
   }
+  const after = '@git.example.test/x sk-ant-';
+  assert.equal(redactTail(`${LOGIN.split('@')[0]}${after}${'a'.repeat(CUT_AHEAD + 400 - 'SecretPw0rd'.length - after.length)}`, 400), ' sk-ant-<redacted>', 'the long key shrinks, so the place where the text was cut is shown');
   assert.equal(redactHead('a plain text', 7), 'a plain');
   assert.equal(redactTail('a plain text', 4), 'text');
   assert.equal(redactHead(null, 5), '');
@@ -255,6 +258,9 @@ test('text that was cut before it came loses the word at the cut and the rest of
   assert.equal(redactCutText('done, then https://bot:Sup3rSec', { tail: true }), 'done, then ');
   assert.equal(redactCutText('hkiG9w0B\n-----END PRIVATE KEY-----\nnext', { head: true }), '<redacted>\nnext');
   assert.equal(redactCutText('one\n-----BEGIN PRIVATE KEY-----\nMIIEvQ', { tail: true }), 'one\n<redacted>');
+  const long = 'aB3-'.repeat(2_000);
+  assert.equal(redactCutText(`key ${long}`, { tail: true }), 'key ', 'a token of 8,000 characters is one word');
+  assert.equal(redactCutText(`${long} key`, { head: true }), ' key');
   assert.equal(redactCutText('whole text'), 'whole text');
 });
 

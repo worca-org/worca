@@ -70,7 +70,6 @@ export function parseCopyReply(reply, tag = '') {
   return { how, text: s.slice(a + co.length, b).replace(/^\r?\n/, '').replace(/\r?\n$/, '') };
 }
 
-// Why: Without the length limits, one long line of open brackets blocks the server for many seconds.
 const GAP_RE = /[[(<][^\])>\n]{0,80}?\b(?:unchanged|omitted|truncated|as before|as above|same as (?:the )?(?:original|above|before)|rest of the|remaining (?:sections?|parts?|text|content|lines))\b[^\])>\n]{0,80}[\])>]|^[ \t]*(?:\.\.\.|…)[^\n]{0,80}?\b(?:unchanged|omitted|as before)\b/gim;
 const hasGaps = (original, copy) => { const have = normLoose(original); return (copy.match(GAP_RE) || []).some((m) => !have.includes(normLoose(m))); };
 const proofCore = (p) => normLoose(p).replace(/^["']+|["']+$/g, '').replace(/^(?:\.\.\.|…)\s*|\s*(?:\.\.\.|…)$/g, '').trim();
@@ -110,7 +109,6 @@ export function copyProblem(original, copy, earlier = [], { proof = null } = {})
 
 const SEP = ' … ';
 const LINE_MIN = 60;
-// Why: Without this limit, the line table of two long texts takes over a gigabyte of memory.
 const DIFF_MAX_CELLS = 4_000_000;
 const PAIR_MAX = 200;
 const wordsAt = (l) => [...l.matchAll(/\S+/g)].map((m) => ({ w: normLoose(m[0]), at: m.index, end: m.index + m[0].length }));

@@ -85,7 +85,6 @@ async function groupUsable(file, io) {
   const fh = await io.open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     if (!(await fh.stat()).isFile()) throw Object.assign(new Error('an attachment copy is not a regular file'), { code: 'EINVAL' });
-    // Why: copyFile keeps the upload's mode: a private one would be closed to the agent's own system user.
     await fh.chmod(0o660);
   } finally {
     await fh.close();

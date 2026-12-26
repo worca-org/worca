@@ -80,6 +80,22 @@ test('messaging: a kafkajs call name made of `kafka` runs is read in linear time
   ]);
 });
 
+test('api-graphql: a run of `schema @` words, and nested `query(` headers, are read in linear time', () => {
+  linear([
+    ['a run of schema @', 'api-graphql', 'schema.graphql', fill('schema @', 128 * KB), 500],
+    ['nested query( headers', 'api-graphql', 'q.graphql', `${' query('.repeat(16 * KB)}${')'.repeat(16 * KB)}!{`, 500],
+  ]);
+});
+
+test('db: a models file with one `class Meta` before thousands of db_table lines is read in linear time', () => {
+  linear([['db_table lines', 'db', 'app/models.py', `class A:\n class Meta:\n${fill("  db_table='t'\n", 256 * KB)}`, 500]]);
+});
+
+test('pkg-python: a pyproject.toml that repeats one dependency, in another section too, is read in linear time', () => {
+  const same = '  "a",\n'.repeat(20000);
+  linear([['one name 40 000 times', 'pkg-python', 'pyproject.toml', `[tool.x]\nall = [\n${same}]\n[project]\nname = "p"\ndependencies = [\n${same}]\n`, 1000]]);
+});
+
 const micronaut = (client) => {
   const head = client ? '@Client("http://x")\npublic interface A {\n' : '@Controller("/c")\npublic class A {\n';
   const body = head + (client ? '@Get("/a{?x}/b") String f();\n' : '@Get("/a{?x}/b") void f() {}\n').repeat(2000);

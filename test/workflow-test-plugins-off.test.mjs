@@ -403,6 +403,18 @@ test("M2: the boot sweep removes try staging folders older than a day, never a n
   assert.deepEqual(sweepStaleStagingDirs({ dir: join(d, 'missing') }), [], 'never throws');
 });
 
+test('the boot sweep goes on past a try staging folder it cannot read', { skip: (process.platform === 'win32' || process.getuid?.() === 0) && 'needs a folder its owner cannot read' }, (t) => {
+  const d = tmp();
+  const [locked, old] = ['a-locked', 'b-old'].map((n) => join(d, `${TRY_STAGING_PREFIX}${n}`));
+  for (const p of [locked, old]) mkdirSync(p);
+  const past = (Date.now() - 48 * 60 * 60 * 1000) / 1000;
+  for (const p of [locked, old]) utimesSync(p, past, past);
+  chmodSync(locked, 0o000);
+  t.after(() => chmodSync(locked, 0o700));
+  assert.deepEqual(sweepStaleStagingDirs({ dir: d }), [`${TRY_STAGING_PREFIX}b-old`]);
+  assert.equal(existsSync(old), false);
+});
+
 test('M11: the payload of a project-only run\'s Pretend spawn says autoAllowBashIfSandboxed: false', () => {
   const cfg = tmp();
   writeFileSync(join(cfg, 'settings.json'), JSON.stringify({ sandbox: { enabled: true } }));

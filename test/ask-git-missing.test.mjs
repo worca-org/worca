@@ -116,12 +116,15 @@ test('Ask without git: the wiring (tool server, turn, child main)', async () => 
       const restore = withNoGit();
       try { assert.equal(actions.runCheckout(row).checkoutBlocked, 'git is not installed on this machine'); } finally { restore(); }
     } },
-    { name: 'S67: main() resolves the git state before the classic tool server starts', run: async () => {
-      let n = 0; cap.useProbe(async () => { n += 1; return { available: true, path: '/g', version: '2', reason: 'ok', checkedAt: Date.now() }; });
+    { name: 'S67: main() resolves the git state before the classic tool server starts: the first tool list, asked for at once, has the git tools', run: async () => {
+      let n = 0; cap.useProbe(async () => { n += 1; for (let i = 0; i < 50; i++) await new Promise(setImmediate); return { available: true, path: '/g', version: '2', reason: 'ok', checkedAt: Date.now() }; });
       const saved = process.env.WORCA_GIT; delete process.env.WORCA_GIT;
       try {
-        await main({ argv: [], env: {}, stdin: Readable.from([]), stdout: new Writable({ write(_c, _e, cb) { cb(); } }) });
+        let out = '';
+        await main({ argv: [], env: {}, stdin: Readable.from([`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })}\n`]), stdout: new Writable({ write(c, _e, cb) { out += c; cb(); } }) });
         assert.equal(n, 1);
+        const listed = JSON.parse(out).result.tools.map((d) => d.name);
+        for (const name of GIT_ONLY_ASK_TOOLS) assert.ok(listed.includes(name), name);
       } finally { if (saved !== undefined) process.env.WORCA_GIT = saved; cap.reset(); }
     } },
   ]);

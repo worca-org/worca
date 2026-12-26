@@ -183,7 +183,7 @@ export function overrideOnFormPrototype(win, names) {
     const desc = Object.getOwnPropertyDescriptor(win.Element.prototype, name) ?? Object.getOwnPropertyDescriptor(win.Node.prototype, name);
     Object.defineProperty(win.HTMLFormElement.prototype, name, { configurable: true, get() {
       for (const el of win.Element.prototype.getElementsByTagName.call(this, 'input')) if (win.Element.prototype.getAttribute.call(el, 'name') === name) return el;
-      return desc.get ? desc.get.call(this) : desc.value;
+      return desc?.get ? desc.get.call(this) : desc?.value;
     } });
   }
 }

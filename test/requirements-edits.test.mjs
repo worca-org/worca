@@ -335,6 +335,15 @@ test('addToBrief again after a new code look updates the feature\'s own area in 
   assert.equal(getBrief('project', scopeKey).sections.areas.length, 3);
 });
 
+test('addToBrief: an area Worca wrote stays when its name is the feature title', () => {
+  const same = { ...ORDERS, name: 'Gift message on an order' };
+  const { f, scopeKey } = closerLooked({ brief: { areas: [same] } });
+  addToBrief(f.seq);
+  const { areas } = getBrief('project', scopeKey).sections;
+  assert.deepEqual(areas[0], same);
+  assert.deepEqual(areas.slice(1).map((a) => a.added.feature), [f.id]);
+});
+
 test('addToBrief: with 20 areas a re-add of the feature\'s own area succeeds; a new one is refused', () => {
   const { f, scopeKey } = closerLooked({ brief: { areas: Array.from({ length: 19 }, (_, i) => ({ ...ORDERS, name: `Area ${i}` })) } });
   addToBrief(f.seq);

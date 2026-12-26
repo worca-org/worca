@@ -270,8 +270,6 @@ export function migrateMcpSecretLiterals(move, { beforeWrite = () => {} } = {}) 
 
 export function mcpSecretRefs({ strict = false } = {}) {
   const { s } = load(strict);
-  // Why: A newer file reads as empty: without this, the secrets export would find no
-  // reference here and delete the vault that holds the only copy.
   if (strict && s.newer) fail(409, NEEDS_NEWER);
   const out = [];
   for (const [setId, bySet] of Object.entries(s.secrets)) {
@@ -299,8 +297,6 @@ export function restoreMcpSecretRefs(restore, { beforeWrite = () => {} } = {}) {
     let restored = 0;
     found.forEach((f, i) => {
       const v = values?.[i];
-      // Why: No text means the export did not read this secret (sealed since): writing null
-      // would drop its reference, and the vault entry goes with it.
       if (typeof v !== 'string' || !v) return;
       f.rec.value = v;
       restored++;
@@ -506,8 +502,6 @@ export async function putMember(setId, serverId, { enabled, values, secrets } = 
       } else fail(400, `secrets.${k}: expected text, { "$env": "MCP_…" } or null`);
     }
     if (tx.vault && tx.sealing && typed.length) {
-      // Why: Seal while the lock is held: the sweep of another locked write deletes every vault entry
-      // that secrets.json does not name yet, and the new secret would be lost.
       try {
         const sealed = await tx.vault.sealStoreSecrets('mcp', typed.map((k) => ({
           field: mcpSecretField(serverId, k), value: nextSecrets[k].value, current: Object.hasOwn(prev, k) ? prev[k].value : undefined,

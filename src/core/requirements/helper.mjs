@@ -300,8 +300,6 @@ function startCall(seq, po, d, release) {
   entry.promise = (async () => {
     try { await answer(seq, po, d, ctrl.signal); } catch (err) {
       console.error('requirements: a Feature chat call failed:', errText(err));
-      // Why: Without this catch a second failed write is an unhandled rejection, which stops the server.
-      // Why: Nobody awaits this promise: a throw here is an unhandled rejection and ends the whole server.
       try { insertHelperMessage({ featureSeq: seq, role: 'worca', error: { code: 'FAILED', message: COULD_NOT } }); } catch {}
     } finally {
       helperCalls.delete(seq);

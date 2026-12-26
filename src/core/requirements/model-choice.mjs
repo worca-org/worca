@@ -12,7 +12,6 @@ export async function setFeatureModel(seq, choice, { by = null } = {}, d = {}) {
   if (isStarting(seq)) throw new RequirementsError('BUSY', STARTING_MESSAGE);
   const { notice: _n, ...from } = await featureModel(f, x);
   const to = { engine: choice.engine, model: choice.model, effort: choice.effort ?? null };
-  // Why: Checked again: a round may have started, or the feature been archived, during the await above.
   editable(seq);
   const out = tx(() => {
     appendTurn(seq, { kind: 'model', payload: { ...to, from } }, { by });

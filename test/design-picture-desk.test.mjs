@@ -12,6 +12,7 @@ import { designDir, designWorkDir, ensureDesignFolders, madeDir, picturesDir } f
 import { createPictureDesk, PICTURE_FAILED_ROWS, savePicture } from '../src/core/design/pictures.mjs';
 import { addPicture, listPictures } from '../src/core/design/store.mjs';
 import { ImagesError } from '../src/core/images.mjs';
+import { watchPipeOpens } from './helpers/fs-gate.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-design-picture-desk-');
@@ -279,4 +280,28 @@ test('18 each ask is made once: a touched ask, or one written again with the sam
   const t = join(P, '.hero.again.tmp'); writeFileSync(t, readFileSync(f)); renameSync(t, f);
   await sleep(200);
   assert.deepEqual([r.calls.length, r.books.length, r.rows.length, r.kept.length], [1, 1, 1, 1]);
+});
+test('19 an ask swapped for a pipe after it was looked at is dropped, never waited on', { skip: !POSIX }, async () => {
+  const r = rig(); r.desk.start(); const f = join(picturesDir(D), 'hero.ask.json');
+  let swapped = false;
+  const opens = watchPipeOpens((p) => {
+    if (swapped || !p.endsWith('hero.ask.json')) return;
+    swapped = true; rmSync(f); assert.equal(spawnSync('mkfifo', [f]).status, 0);
+  });
+  try { ask('hero'); await until(() => swapped && !lexists(f)); } finally { opens.undo(); }
+  assert.deepEqual([opens.waits, r.calls.length], [[], 0]);
+});
+test('20 a link planted at the name of the answer is replaced, never written through', { skip: !POSIX }, async () => {
+  const r = rig(); r.desk.start(); const done = join(picturesDir(D), 'hero.done.json');
+  const out = join(tmpDir('pic-out-'), 'theirs.json'); writeFileSync(out, 'theirs'); symlinkSync(out, done);
+  const at = ask('hero'); await doneOf('hero', { at });
+  assert.deepEqual([readFileSync(out, 'utf8'), lstatSync(done).isFile()], ['theirs', true]);
+});
+test('21 a picture that comes although the round was stopped is paid: it is booked, saved and answered', async () => {
+  const gates = [];
+  const r = rig({ generate: () => new Promise((res) => { gates.push(() => res(answer())); }) }); r.desk.start();
+  const at = ask('hero'); await until(() => gates.length === 1);
+  const closing = r.desk.close(); gates[0](); await closing;
+  assert.deepEqual([r.books, readdirSync(madeDir(D)), r.rows.map((x) => x.state)], [[{ costUsd: 0.04, model: 'm' }], ['hero.png'], ['made']]);
+  assert.deepEqual(await doneOf('hero'), { v: 1, name: 'hero', at, ok: true, file: 'assets/made/hero.png', w: 384, h: 256 });
 });

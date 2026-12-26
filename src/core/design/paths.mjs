@@ -16,8 +16,7 @@ const RM = Object.freeze(POSIX ? { recursive: true, force: true } : { recursive:
 const SEP_RE = POSIX ? /\// : /[\\/]/;
 // Why: One unreadable or too long entry must not fail every later copy.
 const SKIPPED = new Set(['EACCES', 'EPERM', 'ENAMETOOLONG']);
-// Why: Shared by every copy: an async copy would mix the bytes of two files.
-const COPY_BUF = Buffer.allocUnsafe(1 << 18);
+const SHARED_SYNC_COPY_BUF = Buffer.allocUnsafe(1 << 18);
 const TRIES = 5;
 // Why: Windows refuses a rename over a file another program has open, so each new try waits first.
 const RENAME_HELD = new Set(['EPERM', 'EBUSY', 'EACCES']);
@@ -26,7 +25,6 @@ const RENAME_WAIT_MS = 50;
 // an open descriptor still names the checked folder, a path does not.
 const VIA_FD = process.platform === 'linux';
 const OPEN_DIR = fsc.O_RDONLY | fsc.O_DIRECTORY | (fsc.O_NOFOLLOW ?? 0);
-// Why: Without O_NONBLOCK, opening a FIFO that an agent put there blocks the whole server.
 const OPEN_FILE = fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0);
 const worcaUid = () => process.getuid?.() ?? null;
 
@@ -75,7 +73,6 @@ export function attDir(id) { return join(designWorkDir(id), 'assets', 'att'); }
 export function madeDir(id) { return join(designWorkDir(id), 'assets', 'made'); }
 export function crewFile(id) { return join(designWorkDir(id), '.crew.json'); }
 
-// Why: A long name plus the suffix is over the name limit: the rename, so every restore, would fail.
 export function setAside(dir, name) {
   checkPart(name);
   const from = join(dir, name);
@@ -143,7 +140,6 @@ function realFolder(p, { create, uid = null }) {
 
 export function ensureDesignFolders(id, { uid = worcaUid() } = {}) {
   const dir = designDir(id);
-  // Why: No mode here: 0700 would shut a hosted agent's user out of every design.
   mkdirSync(designRoot(), { recursive: true });
   try {
     mkdirSync(dir, { mode: 0o700 });
@@ -162,8 +158,7 @@ function checkPart(part) {
   }
 }
 
-// Why: fn must not be async: the folders close when it returns, and a reused descriptor names another folder.
-export function inFolder(root, parts, { create = false, uid = worcaUid() } = {}, fn = () => true) {
+export function inFolder(root, parts, { create = false, uid = worcaUid() } = {}, syncFn = () => true) {
   for (const part of parts) checkPart(part);
   const fds = [];
   const hold = (p) => {
@@ -179,17 +174,17 @@ export function inFolder(root, parts, { create = false, uid = worcaUid() } = {},
       if (!realFolder(p, { create, uid })) return null;
       base = hold(p);
     }
-    return fn(base);
+    return syncFn(base);
   } finally {
     for (const fd of fds) closeSync(fd);
   }
 }
 
-export function inWorkFolder(id, parts, opts = {}, fn = () => true) {
-  return inFolder(designWorkDir(id), parts, opts, fn);
+export function inWorkFolder(id, parts, opts = {}, syncFn = () => true) {
+  return inFolder(designWorkDir(id), parts, opts, syncFn);
 }
 
-export function readFolder(root, parts, fn) {
+export function readFolder(root, parts, syncFn) {
   for (const part of parts) checkPart(part);
   const fds = [];
   const hold = (p, flags) => {
@@ -210,7 +205,7 @@ export function readFolder(root, parts, fn) {
       if (notThere(err)) return null;
       throw err;
     }
-    return fn(base);
+    return syncFn(base);
   } finally {
     for (const fd of fds) closeSync(fd);
   }
@@ -221,8 +216,8 @@ function writeCopy(fd, size, dest, mode) {
   const out = openSync(dest, fsc.O_WRONLY | fsc.O_CREAT | fsc.O_EXCL | (fsc.O_NOFOLLOW ?? 0), mode);
   try {
     fchmodSync(out, mode);
-    for (let pos = 0, n; pos < size && (n = readSync(fd, COPY_BUF, 0, Math.min(COPY_BUF.length, size - pos), pos)) > 0; pos += n) {
-      for (let off = 0; off < n;) off += writeSync(out, COPY_BUF, off, n - off);
+    for (let pos = 0, n; pos < size && (n = readSync(fd, SHARED_SYNC_COPY_BUF, 0, Math.min(SHARED_SYNC_COPY_BUF.length, size - pos), pos)) > 0; pos += n) {
+      for (let off = 0; off < n;) off += writeSync(out, SHARED_SYNC_COPY_BUF, off, n - off);
     }
   } finally {
     closeSync(out);

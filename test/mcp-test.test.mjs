@@ -8,7 +8,7 @@ import { readFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { testMembership, retestInBackground, probe, killProbe, materializeForTest, TEST_TIMEOUT_MS } from '../src/core/mcp/test.mjs';
+import { testMembership, retestInBackground, retestServers, probe, killProbe, materializeForTest, TEST_TIMEOUT_MS } from '../src/core/mcp/test.mjs';
 import { createSet, addManualServer, putMember as storePut, readMcpStore, mcpDir } from '../src/core/mcp/store.mjs';
 import { getSetView } from '../src/core/mcp/views.mjs';
 import { withBillTo } from '../src/core/billing.mjs';
@@ -206,6 +206,14 @@ test('a Test clicked after a Save while a probe runs answers with the Save\'s ru
   const [r1, r2] = await Promise.all([t1, t2]);
   assert.ok(r2.at > r1.at, 'it started after the first ended');
   assert.equal((await getSetView(setId)).members.find((x) => x.serverId === 'manual:fx-slow').test.stale, false);
+});
+
+test('a background re-test that cannot start only warns: its caller does not wait for it', async (t) => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  await addManualServer('fx-warn', def('ok'));
+  await putMember(setId, 'manual:fx-warn', { enabled: true });
+  await retestServers(() => { throw new Error('no such plugin'); });
+  assert.deepEqual(warn.mock.calls.map((c) => c.arguments[0]), ['[worca] mcp: background re-test skipped: no such plugin']);
 });
 
 test('agent isolation: the probe runs through agentSpawn (sudo) and the group dies through killAgentGroup', async () => {

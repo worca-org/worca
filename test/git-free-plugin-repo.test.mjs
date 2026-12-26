@@ -9,6 +9,7 @@ import { inventoryFromCache } from '../src/core/plugin-inventory.mjs';
 import { pluginsLockFile, readPluginsLock, writePluginsLock } from '../src/core/plugins-lock.mjs';
 import { _testing as ghTesting } from '../src/core/git-free/github.mjs';
 import { fakeGithub } from './helpers/fake-github.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
 import { withNoGit } from './helpers/git-off.mjs';
 import { tarGz } from './helpers/tar-writer.mjs';
 import { BITBUCKET_NEEDS_GIT } from '../src/core/git-available.mjs';
@@ -207,6 +208,20 @@ test('snapshots: none is removed while the plugins lock cannot be read', async (
   }
   assert.ok(snapshotFolders(repoSnapshotRoot(url)).includes(s1), 'the installed plugin still has its commit');
   writeFileSync(pluginsLockFile(), good);
+});
+
+test('a snapshot folder that another process removes while old ones are cleared does not fail the read', async (t) => {
+  const url = 'https://github.com/acme/vanishing';
+  gh.repo('acme/vanishing', { files: MARKET });
+  withNoGit(t);
+  const gone = join(repoSnapshotRoot(url), 'a'.repeat(40));
+  mkdirSync(gone, { recursive: true });
+  const restore = patchFs('statSync', (orig) => (p, ...rest) => {
+    if (String(p) === gone) rmSync(gone, { recursive: true, force: true });
+    return orig(p, ...rest);
+  });
+  try { assert.equal((await addPluginRepo(url)).discovered.length, 2); } finally { restore(); }
+  assert.equal(existsSync(gone), false, 'it went away between the listing and its stat');
 });
 
 test('a snapshot folder without its meta file (a removal cut short) is rebuilt, never read as complete', async (t) => {

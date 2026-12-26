@@ -11,7 +11,7 @@ import { checkRows } from './helpers/rows.mjs';
 import { PLAN, SHELL, seedDone } from './helpers/design-export-seed.mjs';
 import { designWorkDir, distDir } from '../src/core/design/paths.mjs';
 import { assembleDesign, BRIDGE_MARKER } from '../src/core/design/assemble.mjs';
-import { exportHtml, zipDist, requireExportable, ExportRefusal, encodeProblems, listDistFiles, printDeckPdf } from '../src/core/design/export.mjs';
+import { exportHtml, zipDist, requireExportable, ExportRefusal, encodeProblems, listDistFiles, printDeckPdf, snapshotDist } from '../src/core/design/export.mjs';
 import { createDesign, updateDesign } from '../src/core/design/store.mjs';
 import { thumbStillCss } from '../src/core/design/kinds.mjs';
 import { createThumbs, thumbUrl } from '../src/core/design/thumb.mjs';
@@ -80,6 +80,16 @@ test('zip: waits for the writer and stops on abort', async () => {
 test('zip skips links', { skip: process.platform === 'win32' ? 'POSIX' : false }, async () => {
   const d = seedDone(); symlinkSync('/etc/hosts', join(distDir(d.id), 'assets', 'x.txt'));
   assert.equal('ship-radar/assets/x.txt' in await unzip(d), false);
+});
+test('a round that replaces dist/ right after the export took its copy does not reach the copy', () => {
+  const dist = distDir(seedDone({ 'assets/x.txt': 'old' }).id);
+  const files = listDistFiles(dist);
+  const snap = snapshotDist(dist);
+  try {
+    rmSync(dist, { recursive: true });
+    assert.deepEqual(listDistFiles(snap.dir), files);
+    assert.equal(readFileSync(join(snap.dir, 'assets', 'x.txt'), 'utf8'), 'old');
+  } finally { snap.cleanup?.(); }
 });
 test('requireExportable: only a finished round', () => {
   const d = seedDone();

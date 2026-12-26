@@ -70,7 +70,6 @@ export async function readRunLogPage(row, { match, render, tail = null, offset =
   const tailN = tail ? Math.max(1, Math.trunc(Number(tail))) : 0;
   const { found } = await scanRunLog(dir, (rec) => {
     if (!match(rec)) return;
-    // Why: Redact whole records: redacting the cut page shows both halves of a token at a page border.
     const block = render(rec, redact);
     if (block == null) return;
     matched++;

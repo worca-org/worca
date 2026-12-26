@@ -54,8 +54,6 @@ export function composerToolFamily({ deps, SCHEMA, str, AskToolError, composerMo
   ];
 
   const handlers = {
-    // Why: Never redact the answers of the card tools below: the browser
-    // applies them, so *** would replace the credential.
     async get_canvas() { return redactDeep(await deps.composer.canvas()); },
     async edit_canvas(input) {
       const c = deps.composer;

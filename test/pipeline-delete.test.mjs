@@ -28,6 +28,8 @@ import { gitCalls } from './helpers/git-calls.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { _testing as guardTesting } from '../src/core/git-guard.mjs';
 import { claimForArchive } from '../src/core/runs/run-ownership.mjs';
+import { noteFreedBranch } from '../src/core/runs/freed-branches.mjs';
+import { gitCommonDir } from '../src/core/worktree-registry.mjs';
 import { agentWorktree, isRegistered, moveAway, worktreeOutOfReach } from './helpers/own-worktree.mjs';
 import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 import { withUnopenable } from './helpers/fs-gate.mjs';
@@ -1491,6 +1493,21 @@ test('archive deletes a branch with commits that are on no other branch only whe
       assert.deepEqual([at(`refs/heads/${feature}`), report.warnings.length], [kept ? tip : '', kept ? 1 : 0], JSON.stringify(report.warnings));
       if (kept) assert.match(report.warnings[0], /kept feature\/login: it has commits that are on no other branch, and Worca cannot tell whether a person made some of them; delete it yourself/);
     } }))));
+  } finally { if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev; }
+});
+
+test('archive keeps a branch whose checkout a person deleted or moved away, also when it is where the run left it', async () => {
+  const prev = process.env.WORCA_HOME;
+  const feature = 'feature/moved';
+  try {
+    const repo = await freshRepo();
+    gitIn(repo, 'branch', feature);
+    const tip = gitIn(repo, 'rev-parse', feature).stdout.trim();
+    await freshStore(repo, { id: 'moved001', base: 'moved', datePrefix: '23-12-26', status: 'done', branch: { source: 'main', feature, commit: tip, worktreeRemoved: true, branchKept: true } });
+    noteFreedBranch(await gitCommonDir(repo), feature, '/their/checkout');
+    const report = await deletePipeline({ key: 'proj-00000001', id: 'moved001' });
+    assert.match(report.warnings.join('\n'), /^kept feature\/moved: a checkout that had it was deleted or moved away by hand from \/their\/checkout, /);
+    assert.equal(gitIn(repo, 'rev-parse', `refs/heads/${feature}`).stdout.trim(), tip);
   } finally { if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev; }
 });
 

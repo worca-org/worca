@@ -158,20 +158,16 @@ export function envForShell(envelope, baseEnv = process.env) {
   env.WORCA_PLATFORM = c.platform || process.platform;
   if (c.execEnv) env.WORCA_EXEC_ENV = c.execEnv; else delete env.WORCA_EXEC_ENV;
   env.WORCA_MOCK = c.mock ? '1' : '0';
-  // Why: Without this, a script child reads git as missing, and the workspace map lists ignored files too.
   env.WORCA_GIT = gitAvailable() ? '1' : '0';
-  // Why: Without this ceiling, a script's git walks up and acts on the user's repository around the Worca home.
   if (c.workMode === 'none' && c.cwd) env.GIT_CEILING_DIRECTORIES = [dirname(c.cwd), env.GIT_CEILING_DIRECTORIES].filter(Boolean).join(delimiter);
   if (c.bench) env.WORCA_BENCH = '1'; else delete env.WORCA_BENCH;
   if (c.test && (c.test.connectors === 'pretend' || c.test.connectors === 'real')) {
     env.WORCA_TEST = '1';
     env.WORCA_TEST_CONNECTORS = c.test.connectors;
   } else { delete env.WORCA_TEST; delete env.WORCA_TEST_CONNECTORS; }
-  // Why: A test run with no connector mode needs the guard too, or its script can push and post for real.
   return c.test && c.test.guard ? withTryGuardEnv(env, c.test.guard) : env;
 }
 
-// Why: Without the plugin base variables, a scrubbed script child on Windows has no SYSTEMROOT and cannot start.
 export function scriptBaseEnv(claudeOpts, platform = process.platform) {
   const scrubbed = buildSpawnEnv(claudeOpts?.envScrub, claudeOpts?.envAllowlist);
   return withNoGitPath(withoutProxyLogin(stripHostCredentials(scrubbed ? { ...scrubbedEnv(platform), ...scrubbed } : process.env)), { platform });
@@ -233,7 +229,6 @@ export async function materializeOutputs(ports, outputs, frame, key) {
       else if (typeof given.value === 'string') text = given.value;
       else throw scriptError(`script "${key}": output "${port.id}" value must be a string for an md port`);
       await mkdir(dirname(path), { recursive: true });
-      // Why: A plain write would follow a broken link the agent planted and create a file outside the run folder.
       await writeFileAtomic(path, text);
     }
     const token = { path };
@@ -245,7 +240,6 @@ export async function materializeOutputs(ports, outputs, frame, key) {
   return tokens;
 }
 
-// Why: The shell can exit at once and leave a grandchild on our pipes: no early return for an exited child.
 export function killTree(child, platform = process.platform) {
   if (!child || typeof child.pid !== 'number') return;
   if (platform === 'win32') {
@@ -325,15 +319,12 @@ export function spawnScript({ file, args, cwd, env, stdin = null, timeoutMs, sig
       let start = 0;
       let i;
       while ((i = text.indexOf('\n', start)) >= 0) { line(text.slice(start, i).replace(/\r$/, '')); start = i + 1; }
-      // Why: Cut long lines: scanning a growing buffer without a newline on every chunk freezes the server.
-      // Why: Without this cut, output with no line break grows one string until it blocks or crashes the host.
       while (text.length - start > MAX_LINE) { line(text.slice(start, start + MAX_LINE)); start += MAX_LINE; }
       partial[which] = text.slice(start);
     };
     const flush = () => {
       for (const w of ['out', 'err']) { const rest = partial[w]; partial[w] = ''; line(rest.replace(/\r$/, '')); }
     };
-    // Why: A process that escaped the kill can hold the pipes open: 'close' never fires and the run hangs.
     let grace = null;
     const killAndRelease = () => {
       if (remote) child.kill('SIGKILL'); else killTree(child, platform);
@@ -361,7 +352,6 @@ export function spawnScript({ file, args, cwd, env, stdin = null, timeoutMs, sig
       done(resolve, { exitCode: code, signal: sig, timedOut, aborted, stdout: frameOut, frameOverflow, capture: capture.text(), durationMs: Date.now() - started });
     });
     if (stdin != null && child.stdin) {
-      // Why: A child that dies before it reads makes this write fail: with no listener the whole server crashes.
       child.stdin.on('error', () => {});
       child.stdin.end(stdin);
     }
@@ -470,7 +460,6 @@ export async function runScriptExecution(ctx) {
   await inRealFolder(ctx.pipelineDir, dirname(envelopePath), (dir) => writeFileAtomic(dir.at(basename(envelopePath)), JSON.stringify(envelope, null, 2) + '\n'));
   for (const p of Object.values(outputs)) if (p?.path) await mkdir(dirname(p.path), { recursive: true });
   if (verdict?.path) await mkdir(dirname(verdict.path), { recursive: true });
-  // Why: The envelope is saved to disk, so a typed secret goes only into the child's environment.
   const env = { ...envForShell(envelope, scriptBaseEnv(ctx.claudeOpts, platform)), ...(ctx.runCtx?.secretEnv || {}), WORCA_ENVELOPE: envelopePath };
   const remote = ctx.execEnv?.remote ? ctx.execEnv : null;
   if (remote && script.file) await remote.uploadTrees(scriptUploadRoots(script.file));

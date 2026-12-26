@@ -11,7 +11,6 @@ const byEdge = (a, b) => cmp(a.from, b.from) || cmp(a.to, b.to) || cmp(a.kind, b
 const isEdge = (e) => !!e && typeof e === 'object' && typeof e.from === 'string' && !!e.from
   && typeof e.to === 'string' && !!e.to && KINDS.includes(e.kind);
 const AUTO_EDGE_ID_RE = /^x_[0-9a-f]{12}$/;
-// Why: normKey cannot read a stored norm: take its kind prefix off first, or the label matches no edge.
 function labelNorm(kind, key) {
   const prefixed = kind === 'db' ? /^(db|table):/i.test(key) : key.startsWith(`${kind}:`);
   return (prefixed && kind !== 'db' && normKey(kind, key.slice(kind.length + 1)))
@@ -142,7 +141,6 @@ export function evaluate(map, labels, { overrides = null } = {}) {
     if (prev && prev.explicit) continue;
     pairTruth.set(id, { from: l.from, to: l.to, kind: l.kind, truth: (prev ? prev.truth : false) || l.truth, explicit: false });
   }
-  // Why: An unlabelled predicted edge of the pair may be the true one: false here would lower precision.
   const partlyLabelled = new Set(predicted
     .filter((e) => !(typeof e.norm === 'string' && e.norm && keyTruth.has(keyId(e.from, e.to, e.kind, e.norm))))
     .map((e) => pairId(e.from, e.to, e.kind)));
@@ -209,7 +207,6 @@ export function labelsFromOverrides(map, overrides) {
   return { version: LABELS_VERSION, workspace: (map && map.workspace && map.workspace.name) || null, edges: edges.sort(byEdge) };
 }
 
-// Why: Map and label text comes from repositories and agents: an escape sequence in it would reach the terminal.
 const safe = (v) => String(v ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, '?');
 const pct = (v) => (v === null || v === undefined ? 'n/a' : v.toFixed(3));
 function row(name, t) {

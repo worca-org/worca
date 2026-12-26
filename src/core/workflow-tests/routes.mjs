@@ -56,7 +56,6 @@ export function registerWorkflowTestRoutes(app, { broadcast = () => {}, deps = {
       broadcast(frame.finished ? { ...frame, title: service.finishedText(frame.workflowId, frame.testRunId) } : frame);
     },
   });
-  // Why: No recovery here: this runs at every import of the server and would stop another server's tests.
 
   const route = routeOn(app, gate, handleWith(STATUS));
   const knownWorkflow = (req) => { service.workflowRowOf(wid(req)); };

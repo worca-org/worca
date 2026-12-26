@@ -37,8 +37,6 @@ export function scanXml(text) {
     if (t.startsWith('<!--', i)) { end = t.indexOf('-->', i + 4); if (end === -1) break; i = t.indexOf('<', end + 3); continue; }
     if (t.startsWith('<![CDATA[', i)) { end = t.indexOf(']]>', i + 9); if (end === -1) break; i = t.indexOf('<', end + 3); continue; }
     end = tagEnd(t, i);
-    // Why: An open comment, CDATA or tag must end the scan: going on from the next
-    // '<' re-reads the rest of the file each time and hangs.
     if (end === -1) break;
     const tag = t.slice(i, end + 1);
     const m = NAME_RE.exec(tag);

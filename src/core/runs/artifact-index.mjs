@@ -25,7 +25,6 @@ export function recordArtifact(pipelineId, kind, relPath, attr = {}) {
         + '  cycle    = COALESCE(excluded.cycle,    artifacts.cycle)',
       ).run(pipelineId, kind, relPath, stepKey, nodeId, cycle, createdAt);
     });
-  // Why: A busy database must not fail a run whose file is only being listed.
   } catch {}
 }
 
@@ -199,8 +198,6 @@ export async function openArtifactUnder(base, rel) {
   try {
     const checked = regularFileUnder(base, rel);
     const st = await fh.stat();
-    // Why: An agent can plant a pipe, or swap a file or folder for a link after a check by path: so
-    // open without waiting, then compare the open file with the checked one.
     if (checked && st.isFile() && st.dev === checked.dev && st.ino === checked.ino) return fh;
   } catch {}
   await fh.close().catch(() => {});

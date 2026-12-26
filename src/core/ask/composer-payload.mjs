@@ -1,12 +1,11 @@
 import { normalizeTemplate } from '../../shared/graph/template.mjs';
-import { KINDS, NODE_ID_RE } from '../../shared/graph/constants.mjs';
+import { KINDS, LIMITS, NODE_ID_RE } from '../../shared/graph/constants.mjs';
 import { MARKER_RE } from '../../shared/graph/canvas-summary.mjs';
 import { redactHead, redactProse } from './redact.mjs';
 
 export const COMPOSER_SESSION_RE = /^cs_[a-z0-9]{8}$/;
 export const COMPOSER_DOC_RE = /^d_[a-z0-9]{8}$/;
-// Why: Above the graph's own wire limit validateGraph reports only that, and later wire edits are refused.
-export const COMPOSER_LIMITS = Object.freeze({ nodes: 80, wires: 200, drafts: 8, bytes: 262144, card: 200000 });
+export const COMPOSER_LIMITS = Object.freeze({ nodes: LIMITS.maxNodes, wires: LIMITS.maxWires, drafts: 8, bytes: 262144, card: 200000 });
 const KEY_RE = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 const isObj = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 const arr = (v) => (Array.isArray(v) ? v : []);
@@ -27,7 +26,6 @@ export function validateComposerPayload(raw) {
   const g = raw.graph;
   if (!Array.isArray(g.nodes) || !Array.isArray(g.wires)) return { ok: false, error: 'composer.graph needs nodes and wires' };
   if (g.nodes.length > COMPOSER_LIMITS.nodes || g.wires.length > COMPOSER_LIMITS.wires) return { ok: false, error: 'composer.graph is too large' };
-  // Why: An unknown node kind would crash the graph check later, after the user's message is stored.
   const badNode = g.nodes.findIndex((n) => !isObj(n) || typeof n.id !== 'string' || !NODE_ID_RE.test(n.id) || !KINDS.includes(n.kind)
     || !Number.isFinite(n.x) || !Number.isFinite(n.y) || (n.config !== undefined && !isObj(n.config)));
   if (badNode >= 0) return { ok: false, error: `composer.graph: malformed node at index ${badNode}` };

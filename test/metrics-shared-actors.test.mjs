@@ -157,12 +157,10 @@ test('an outbox file that lands after the flush refuses flush-failed and commits
   await flushSlug(slug);
 });
 
-test('the flush runs outside the slug lock (a pending record is flushed, not a LOCK_TIMEOUT)', { skip }, async () => {
+test('the flush runs outside the slug lock (a pending record is flushed, the command does not wait for itself)', { skip, timeout: 20_000 }, async () => {
   await writeOutbox(slug, makeRecord({ id: 'pen00001', startedAt: at(8), actor: SIGNED }));
-  const t0 = Date.now();
   const r = await migrateSharedActors(dir, { names: [SIGNED] });
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.ok(Date.now() - t0 < 20_000);
   const f = recordFiles().find((x) => x.includes('pen00001'));
   assert.equal(show(f).actor, keyOf(SIGNED), 'the flushed old-format record was rewritten too');
 });

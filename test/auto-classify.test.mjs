@@ -8,6 +8,7 @@ import {
   agentVocabulary, summarizeTools, renderAgentCards, withCardsSignal, TASK_TEXT_CAP, EXTRA_TEXT_CAP,
   REPO_LOOK_TOOLS, REPO_LOOK_MAX_TOOL_CALLS, REPO_LOOK_MAX_TURNS, REPO_LOOK_TIMEOUT_MS, CLASSIFIER_TIMEOUT_MS,
 } from '../src/core/auto/classify.mjs';
+import { classifyError } from '../src/core/recoverable-error.mjs';
 import { normalizeShape, SHAPE_LIMITS } from '../src/shared/graph/assemble.mjs';
 import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { WORKSPACE_GUIDE, RECIPE_SHAPES, givenPlanShape } from '../src/core/auto/recipes.mjs';
@@ -277,7 +278,10 @@ test('a spawn failure is CLASSIFIER_FAILED, a timeout is CLASSIFIER_TIMEOUT, an 
   const boom = fakeRun([new Error('spawn ENOENT')]);
   await assert.rejects(() => classifyTask(base(), { run: boom.run }), (e) => e.code === 'CLASSIFIER_FAILED' && /ENOENT/.test(e.detail));
   const slow = fakeRun([(o) => new Promise((_r, rej) => o.signal.addEventListener('abort', () => { const e = new Error('aborted'); e.name = 'AbortError'; rej(e); }))]);
-  await assert.rejects(() => classifyTask(base({ timeoutMs: 20 }), { run: slow.run }), (e) => e.code === 'CLASSIFIER_TIMEOUT');
+  await assert.rejects(() => classifyTask(base({ timeoutMs: 20 }), { run: slow.run }), (e) => {
+    assert.deepEqual([e.code, classifyError(e)], ['CLASSIFIER_TIMEOUT', null], 'its text says "timed out", but it is no network error');
+    return true;
+  });
   const ctrl = new AbortController();
   const hang = fakeRun([(o) => new Promise((_r, rej) => o.signal.addEventListener('abort', () => { const e = new Error('aborted'); e.name = 'AbortError'; rej(e); }))]);
   const p = classifyTask(base({ signal: ctrl.signal }), { run: hang.run });
@@ -332,6 +336,16 @@ test('a runner that emits the normalized vocabulary is read the same way (turn c
   assert.equal(r.costUsd, 0.02);
   assert.deepEqual(r.usage, { input_tokens: 20, output_tokens: 10 });
   assert.match(r.warnings[0].message, /ran out of turns/);
+});
+
+test('the tokens of a call are counted once: from its result, not from its messages too', async () => {
+  const usage = { input_tokens: 10, output_tokens: 5 };
+  const { run } = fakeRun([(o) => {
+    o.onEvent({ type: 'usage', messageId: 'm1', parentId: null, usage, phase: 'message' });
+    o.onEvent({ type: 'result', text: '', costUsd: 0.01, isError: false, usage });
+    return { text: reply(GOOD), exitCode: 0 };
+  }]);
+  assert.deepEqual((await classifyTask(base(), { run })).usage, usage);
 });
 
 test('on codex the classifier runs on codex: read-only, its repo look through worca\'s file tools, no Claude routing env, Codex models only', async () => {

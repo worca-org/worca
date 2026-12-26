@@ -10,7 +10,6 @@ import { proseHead, redactAskText, redactProse } from '../ask/redact.mjs';
 
 const md = (value) => ({ kind: 'markdown', value });
 
-// Why: Redact before the cut: half a credential matches no pattern and would go to the chat.
 const outside = (value, max = Infinity) => cut(redactAskText(value), max);
 const said = (value, max = Infinity) => cut(redactProse(value), max);
 const cut = (s, max) => (s.length > max ? `${s.slice(0, max)}…` : s);

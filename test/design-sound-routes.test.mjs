@@ -2,7 +2,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import express from 'express';
 import { newDesign, useDesignEnv, waitUntil } from './helpers/design-fixture.mjs';
 import { createThread } from '../src/core/ask/store.mjs';
@@ -13,6 +13,7 @@ import { createDesignBuilds } from '../src/core/design/registry.mjs';
 import { registerDesignRoutes } from '../src/core/design/routes.mjs';
 import { makeSound } from '../src/core/design/sound.mjs';
 import { getDesign, updateDesign } from '../src/core/design/store.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const savedHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
@@ -193,6 +194,23 @@ test('GET sound file: a clip replaced by a link to another file is not served', 
   const r = await call('GET', `/api/design/${linked.id}/sound/files/voice-open.wav`);
   assert.deepEqual(r, { status: 404, json: NO_FILE });
   assert.equal((await raw(`/api/design/${linked.id}/sound/files/voice-close.wav`)).status, 200, 'the other clip still plays');
+});
+
+test('GET sound file: a listed clip swapped for a link before it is opened is not served', async () => {
+  const linked = await soundDesign();
+  const clip = linked.file('voice-open.wav');
+  const other = join(home, 'swapped-in.wav');
+  writeFileSync(other, silentWav(3));
+  let swapped = false;
+  const restore = patchFs('lstatSync', (orig) => (p, ...a) => {
+    const st = orig(p, ...a);
+    if (!swapped && basename(String(p)) === 'voice-open.wav') { swapped = true; unlinkSync(clip); symlinkSync(other, clip); }
+    return st;
+  });
+  try {
+    assert.deepEqual(await call('GET', `/api/design/${linked.id}/sound/files/voice-open.wav`), { status: 404, json: NO_FILE });
+  } finally { restore(); }
+  assert.equal(swapped, true);
 });
 
 test('GET sound file: two ranges are the whole file; a zero-byte listed file is empty, and any range of it is 416', async () => {

@@ -1,5 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -113,6 +114,15 @@ test('bad JSON, oversize files and non-files are refused in plain words', () => 
   write('{nope'); assert.match(readTeamSetupFile({ env: {} }).error, /not valid JSON/);
   write(JSON.stringify({ ...FILE, notes: 'x'.repeat(70_000) })); assert.match(readTeamSetupFile({ env: {} }).error, /larger than 64 KB/);
   assert.match(readTeamSetupFile({ path: home }).error, /not a file/);
+});
+
+test('a named pipe at the team setup path is refused at once, never waited on', { skip: process.platform === 'win32' && 'no named pipes in the file system' }, () => {
+  const pipe = join(home, 'pipe.json');
+  assert.equal(spawnSync('mkfifo', [pipe]).status, 0);
+  const code = `const { readTeamSetupFile } = await import(${JSON.stringify(new URL('../src/core/setup/team-file.mjs', import.meta.url).href)});
+    console.log(readTeamSetupFile({ path: ${JSON.stringify(pipe)} }).error);`;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', timeout: 20_000 });
+  assert.equal(r.stdout.trim(), 'The team setup path is not a file.', r.error?.code || r.stderr);
 });
 
 test('the hash follows only team setup fields, whatever the key order', () => {

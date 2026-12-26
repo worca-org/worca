@@ -138,7 +138,6 @@ function emit(st, out, { rel, lines, line, method, path, target, confidence, nee
 }
 const keyable = (path, target, confidence) => (normPath(path) || '/').split('/').some((s) => s && s !== '{}') || (!!target && confidence === 'exact');
 function dynamic(out, rel, line, raw) {
-  // Why: Redact before any cut: a token or a quoted password cut short is no longer recognised and is stored readable.
   const cut = redactSecrets(String(raw)).slice(0, 200);
   const open = /:\/\/[^\s/'"`]*$/.exec(cut);
   const text = open ? cut.slice(0, open.index + 3) : cut;

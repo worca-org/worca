@@ -39,13 +39,14 @@ export function logTailParam(raw) {
   return n <= LOG_TAIL_MAX ? n : null;
 }
 
+const OPEN_FOLLOWS_LINKS = fsConstants.O_NOFOLLOW === undefined;
+
 export async function readRunLog(key, id, { tail } = {}) {
   const file = await runLogPath(key, id);
   if (!file) return null;
   let fh;
   try {
-    // Why: Windows has no O_NOFOLLOW: without this check a link at the log's name leads to any file.
-    if (fsConstants.O_NOFOLLOW === undefined && !lstatSync(file).isFile()) return null;
+    if (OPEN_FOLLOWS_LINKS && !lstatSync(file).isFile()) return null;
     fh = await openFile(file, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0));
   } catch {
     return null;

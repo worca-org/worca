@@ -343,6 +343,25 @@ test('a credential another script, agent or workflow hides is never saved as its
   await assert.rejects(() => call(t2, 'edit_canvas', put(`${SHOWN} --force`)), /ask the user to edit it on the canvas/);
 });
 
+test('a login the model typed comes back unmasked from every card tool: Apply saves the answer as it is', async () => {
+  const { redactAskText } = await import('../src/core/ask/redact.mjs');
+  const { loadScriptRegistry } = await import('../src/core/script-registry.mjs');
+  const { shell } = loadScriptRegistry({ userScriptsDir: null, includePlugins: false });
+  const PUSH = 'git push https://bot:Sup3rSecretPw@git.example.test/o/r';
+  const placed = { id: 'n_shell001', kind: 'script', key: 'shell', x: 400, y: 200, config: { params: { command: 'x' } } };
+  const thread = { id: 'x', mode: 'composer', composer: { ...CANVAS, graph: { ...CANVAS.graph, nodes: [...CANVAS.graph.nodes, placed] } } };
+  const t = createAskTools({ limits: ASK_LIMITS, redact: redactAskText, ...defaultComposerDeps({ threadId: 'ask_00000001', io: { ...io(thread), listScripts: async () => [shell] } }) });
+  const config = { params: { command: PUSH } };
+  const ports = { inputs: [{ id: 'plan', type: 'md' }], outputs: [{ id: 'log', type: 'md', filename: 'log.md' }] };
+  for (const [name, input] of [
+    ['edit_canvas', { summary: 'Push', ops: [{ op: 'set_node', node: 'n_shell001', config }] }],
+    ['build_workflow', { name: 'Push', nodes: [{ ref: 'task', kind: 'task' }, { ref: 'sh', kind: 'script', key: 'shell', config }, { ref: 'end', kind: 'end' }],
+      wires: [{ from: { node: 'task', port: 'task' }, to: { node: 'sh', port: 'in' } }, { from: { node: 'sh', port: 'log' }, to: { node: 'end', port: 'result' } }] }],
+    ['draft_agent', { displayName: 'Release', description: 'Ships.', ...ports, prompt: `You release the app. Publish it with ${PUSH}.` }],
+    ['draft_script', { displayName: 'Push it', description: 'Pushes.', runtime: 'shell', ...ports, source: `${PUSH}\n` }],
+  ]) assert.ok(JSON.stringify(await call(t, name, input)).includes(PUSH), name);
+});
+
 test('read_attachment works in a composer chat: text pages back, an image or PDF hands Read its path', async () => {
   const atts = {
     att_00000001: { name: 'spec.md', kind: 'text', mime: 'text/markdown', bytes: 13, text: '# Build this\n' },

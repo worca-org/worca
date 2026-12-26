@@ -233,6 +233,24 @@ test('enrichPipelinesPr: a failed lookup never clears a known PR', async () => {
   ]);
 });
 
+test('a merge recorded while GitHub is asked stays, though the answer still says open', async () => {
+  const { enrichPipelinesPr, listPipelines, readPrState, persistPrState } = await import('../src/core/artifacts.mjs');
+  const pr = { url: 'https://gh/x/pull/5', number: 5, state: 'OPEN' };
+  const enriched = async (id) => { const items = []; await enrichPipelinesPr((batch) => { items.push(...batch); }); return items.find((x) => x.id === id).pr; };
+  const listed = async (id) => (await listPipelines(repo, { withPr: true })).find((r) => r.id === id).pr;
+  for (const read of [enriched, listed]) {
+    getDb().exec('DELETE FROM pipelines');
+    const id = await seed();
+    persistPrState(id, pr);
+    gitInfo.setRunner(async (cmd, args) => {
+      if (cmd === 'gh' && args[0] === 'pr') persistPrState(id, { ...pr, state: 'MERGED' });
+      return { ok: true, stdout: cmd !== 'gh' ? 'ref\n' : args[1] === 'list' ? JSON.stringify([pr]) : args[1] === 'view' ? JSON.stringify(pr) : 'gh 2.x', stderr: '', code: 0 };
+    });
+    assert.deepEqual([(await read(id)).state, readPrState(id).state], ['MERGED', 'MERGED']);
+    gitInfo.reset();
+  }
+});
+
 test('withPr: a failed lookup keeps the stored PR, stale', async () => {
   const { listPipelines, readPrState, persistPrState } = await import('../src/core/artifacts.mjs');
   const url = 'https://gh/x/pull/5';

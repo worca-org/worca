@@ -71,6 +71,14 @@ test('create with two files: stored, read before round 1, round 1 names the firs
   assert.ok(f.interview && f.interview.label);
 });
 
+test('a create whose files are refused makes no feature', async () => {
+  const { listFeatures } = await import('../src/core/requirements/store.mjs');
+  const before = listFeatures({ archived: true }).length;
+  const c = await create([up('a.md', 'the same text'), up('b.md', 'the same text')], 'Same file twice');
+  assert.deepEqual([c.status, c.json.error], [400, 'b.md is already attached as a.md.']);
+  assert.equal(listFeatures({ archived: true }).length, before);
+});
+
 test('add, download, edit, switch, remove; the refusals of D7 and D9', async () => {
   const seq = (await create(undefined, 'Refunds')).json.feature.seq;
   await waitFor(async () => (await view(seq)).status === 'your_turn');

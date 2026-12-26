@@ -43,6 +43,12 @@ test('a row written through getDb() gives a fresh build, also when the write lan
   assert.notEqual(next, running, 'a caller after the write never joins the older build');
   assert.equal(titleOf(await next, id), 'during a build');
   await running;
+
+  retitle(id, 'before another build');
+  const older = listAllPipelinesShared();
+  retitle(id, 'during another build');
+  await older;
+  assert.equal(titleOf(await listAllPipelinesShared(), id), 'during another build', 'nor does a caller after the write and after that build get it');
 });
 
 test('a commit from another connection (the CLI, a chat tool) gives a fresh build', async () => {

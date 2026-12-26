@@ -64,6 +64,7 @@ const ROWS = [
   ['suggestion: a run of dots', () => sanitizeSuggestion(`a${run('.', 60_000)}b`), (r) => assert.equal(typeof r, 'string')],
   ['uploaded file: a DOCTYPE that never closes', () => sniffMime(Buffer.from(`<!DOCTYPE ${run('a', 60_000)}`)), (r) => assert.notEqual(r, 'image/svg+xml')],
   ['fingerprint: blank lines in go.mod', () => fingerprintProject(manifest('go.mod', `module x\n${run('\n', 60_000)}x`)), (r) => assert.ok(r)],
+  ['fingerprint: blank lines in a Gemfile', () => fingerprintProject(manifest('Gemfile', `${run('\n', 100_000)}x`)), (r) => assert.ok(r)],
   ['fingerprint: spaces in build.gradle', () => fingerprintProject(manifest('build.gradle', `api${run(' ', 60_000)}x`)), (r) => assert.ok(r)],
   ['Azure work item: "<" that opens no tag', () => htmlText(run('<', 150_000)), (r) => assert.ok(r.startsWith('<'))],
   ['Azure work item: "<" that opens no tag, after a <br>', () => htmlText(`${run('<', 150_000)}<br>`), (r) => assert.ok(r.startsWith('<'))],

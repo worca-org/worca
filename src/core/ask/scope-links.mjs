@@ -7,7 +7,6 @@ const TRAILING = '.,;:!?';
 const isObj = (v) => !!v && typeof v === 'object';
 const nonEmpty = (v) => typeof v === 'string' && v !== '';
 
-// Why: A regex like [.,;]+$ is quadratic here: one long run of commas in a message would stall the server.
 function trimLink(url) {
   let end = url.length;
   while (end > 0 && TRAILING.includes(url[end - 1])) end -= 1;

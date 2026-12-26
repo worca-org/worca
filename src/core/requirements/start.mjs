@@ -193,7 +193,6 @@ export function createRunEventHook({ notify }) {
 
 export function createRunSummary({ liveRunEntry, readPipelineStateById, settled }) {
   return ({ runId, pipelineId }) => {
-    // Why: A resumed run can leave its stopped entry behind, so the pipeline id must be looked up first.
     const live = (pipelineId && liveRunEntry(pipelineId)) || liveRunEntry(runId);
     const id = pipelineId || (live && live.pipelineId) || null;
     let state = null;

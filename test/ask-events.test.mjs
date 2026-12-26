@@ -13,7 +13,7 @@ const mstart = (id, ptu = null) => ev({ type: 'stream_event', event: { type: 'me
 const delta = (text, ptu = null) => ev({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } }, parent_tool_use_id: ptu, session_id: SID });
 const thinking = () => ev({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'hmm' } }, parent_tool_use_id: null, session_id: SID });
 const mdelta = (usage, ptu = null) => ev({ type: 'stream_event', event: { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage }, parent_tool_use_id: ptu, session_id: SID });
-const atext = (id, text, usage = USAGE_START) => ev({ type: 'assistant', message: { id, model: 'claude-haiku-4-5', role: 'assistant', content: [{ type: 'text', text }], usage }, parent_tool_use_id: null, session_id: SID });
+const atext = (id, text, usage = USAGE_START, ptu = null) => ev({ type: 'assistant', message: { id, model: 'claude-haiku-4-5', role: 'assistant', content: [{ type: 'text', text }], usage }, parent_tool_use_id: ptu, session_id: SID });
 const atool = (id, toolId, name, input, ptu = null) => ev({ type: 'assistant', message: { id, model: 'claude-haiku-4-5', role: 'assistant', content: [{ type: 'tool_use', id: toolId, name, input, caller: { type: 'direct' } }], usage: USAGE_START }, parent_tool_use_id: ptu, session_id: SID });
 const uresult = (toolId, content, { isError = false, ptu = null, tur } = {}) => ev({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolId, content, ...(isError ? { is_error: true } : {}) }] }, parent_tool_use_id: ptu, session_id: SID, ...(tur !== undefined ? { tool_use_result: tur } : {}) });
 const RESULT_USAGE = { input_tokens: 12, cache_creation_input_tokens: 6542, cache_read_input_tokens: 9542, output_tokens: 301 };
@@ -114,13 +114,18 @@ test('answer text: main stream only; result.result is the fallback, never a synt
   await checkRows([
     { name: 'text comes from the main stream only; result.result is a fallback when no assistant text arrived', run: async () => {
       const h = harness();
-      h.push(mstart('msg_c', 'toolu_agent'), delta('child text', 'toolu_agent'), atext('msg_1', 'parent'));
+      h.push(mstart('msg_c', 'toolu_agent'), delta('child text', 'toolu_agent'), atext('msg_c', 'child text', USAGE_START, 'toolu_agent'), atext('msg_1', 'parent'));
       h.r.flush();
       assert.ok(!h.frames.some((f) => f.type === 'ask-delta' && f.text.includes('child')));
       assert.equal(h.r.finish().text, 'parent');
       const h2 = harness();
       h2.push(result({ result: 'from result' }));
       assert.equal(h2.r.finish().text, 'from result');
+    } },
+    { name: 'text that comes before its message has an id is in the answer once', run: async () => {
+      const h = harness();
+      h.push(delta('Hel'), delta('lo'), atext('msg_1', 'Hello'));
+      assert.equal(h.r.finish().text, 'Hello');
     } },
     { name: 'a synthetic CLI error message is never answer text; an is_error result never feeds the fallback', run: async () => {
       const apiLine = 'Failed to authenticate. API Error: 403 No access to this model: claude-opus-5-5';
@@ -286,6 +291,14 @@ test('comment writes poke onCommentMutation on success only, once even from a su
 const AGENT_TUR = { status: 'completed', prompt: 'SECRET PROMPT TEXT', agentId: 'a61fb0ef9162947fb', agentType: 'general-purpose',
   content: [{ type: 'text', text: 'count: 1' }], resolvedModel: 'claude-haiku-4-5', totalDurationMs: 3557, totalTokens: 4139, totalToolUseCount: 1,
   usage: { input_tokens: 4016, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 123 } };
+
+test('onToolSeen sees every tool call, one without an id too: a run never starts on outside text that went unseen', () => {
+  const seen = [];
+  const h = harness({ onToolSeen: (c) => seen.push(c) });
+  h.push(atool('msg_1', undefined, 'mcp__github__get_issue', { number: 7 }), atool('msg_1', 'toolu_a', 'Task', { prompt: 'look' }), atool('msg_c', 'toolu_c', 'WebFetch', {}, 'toolu_a'));
+  assert.deepEqual(seen.map((c) => c.name), ['mcp__github__get_issue', 'Task', 'WebFetch']);
+  assert.deepEqual(seen[0].input, { number: 7 });
+});
 
 test('sub-agents: foreground Agent block (log, cost estimate, prompt never stored), two agents (plural label, log cap 50), background launch shape', async () => {
   await checkRows([
@@ -605,6 +618,13 @@ test('estimatedCostUsd: priced live until the result, then retired; a throwing o
       const s = h.r.finish();
       assert.equal(s.costUsd, 0.0234);
       assert.equal('estimatedCostUsd' in s, false, 'never persisted: finish() is what every sink reads');
+    } },
+    { name: 'a turn that ends without a result has no cost: the estimate is never booked as spend', run: () => {
+      const h = harness({ estimateLiveCost: () => 0.5 });
+      h.push(session(), init(), mstart('msg_1'), atext('msg_1', 'x'), mdelta({ output_tokens: 1, input_tokens: 1 }));
+      assert.equal(h.frames.filter((f) => f.type === 'ask-usage')[0].estimatedCostUsd, 0.5);
+      assert.equal(h.r.snapshot().costUsd, null);
+      assert.equal(h.r.finish().costUsd, null);
     } },
     { name: 'estimatedCostUsd: a throwing or non-finite estimator degrades to null and never breaks the stream', run: () => {
       const h = harness({ estimateLiveCost: () => { throw new Error('boom'); } });

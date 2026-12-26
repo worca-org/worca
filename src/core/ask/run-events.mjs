@@ -12,36 +12,48 @@ export const PLAN_WIDGET_SENTENCE = 'A widget can list the plans, each row openi
 export const RUN_EVENT_NOT_APPLIED = 'Not applied: a reply to a run event does not act. Ask again in this chat.';
 export const RUN_EVENT_PARENT_REFUSED = Object.freeze(['change_setting', 'pause_run', 'resume_run', 'send_direction']);
 
-// Why: Nobody asked for this turn: a tool here that acts, writes or calls out would do it without the person.
-export const RUN_EVENT_TOOLS_ALLOWED = Object.freeze([
-  'get_run', 'get_run_diff', 'get_run_progress', 'get_run_logs', 'get_step_transcript', 'get_run_timeline', 'get_run_checkout', 'list_runs', 'list_run_artifacts', 'read_run_artifact',
-  'list_running_actions', 'list_people',
-  'read_attachment', 'list_diff_comments', 'list_worktrees', 'list_blocks', 'read_output', 'read_file', 'grep', 'glob',
-  'list_projects', 'list_workflows', 'get_workflow', 'get_agent', 'list_presets', 'list_scripts', 'get_script', 'list_models',
-  'get_providers', 'get_network_proxy', 'list_mcp_servers', 'get_project_actions', 'get_workspace_stacks', 'get_away_mode',
-  'list_settings', 'list_task_sources', 'list_memory', 'read_memory', 'list_schedules', 'get_schedule',
-  'list_schedule_activity', 'preview_schedule', 'get_design', 'get_canvas',
-  'get_security_posture', 'get_execution_environments', 'get_project_environment', 'get_secrets_status',
-  'propose_run', 'propose_run_sequence', 'propose_workflow', 'propose_scope_switch', 'propose_stop_run',
-  'propose_pull_request', 'propose_changes', 'propose_metrics_change', 'propose_policy_change', 'propose_away_mode_change',
-  'propose_schedule_change', 'propose_model_change', 'propose_network_proxy_change', 'propose_corporate_proxy_on',
-  'propose_clone_project', 'propose_project_change', 'propose_workspace_change', 'propose_actions_change',
-  'propose_mcp_change', 'propose_web_access', 'propose_environment_spec_change', 'propose_environment_build',
-  'show_files', 'set_widgets', 'get_widgets',
-]);
+const ALLOWED_THOUGH_NOBODY_ASKED = {
+  reads: [
+    'get_run', 'get_run_diff', 'get_run_progress', 'get_run_logs', 'get_step_transcript', 'get_run_timeline', 'get_run_checkout', 'list_runs', 'list_run_artifacts', 'read_run_artifact',
+    'list_running_actions', 'list_people',
+    'read_attachment', 'list_diff_comments', 'list_worktrees', 'list_blocks', 'read_output', 'read_file', 'grep', 'glob',
+    'list_projects', 'list_workflows', 'get_workflow', 'get_agent', 'list_presets', 'list_scripts', 'get_script', 'list_models',
+    'get_providers', 'get_network_proxy', 'list_mcp_servers', 'get_project_actions', 'get_workspace_stacks', 'get_away_mode',
+    'list_settings', 'list_task_sources', 'list_memory', 'read_memory', 'list_schedules', 'get_schedule',
+    'list_schedule_activity', 'preview_schedule', 'get_design', 'get_canvas',
+    'get_security_posture', 'get_execution_environments', 'get_project_environment', 'get_secrets_status',
+  ],
+  postsACardForThePerson: [
+    'propose_run', 'propose_run_sequence', 'propose_workflow', 'propose_scope_switch', 'propose_stop_run',
+    'propose_pull_request', 'propose_changes', 'propose_metrics_change', 'propose_policy_change', 'propose_away_mode_change',
+    'propose_schedule_change', 'propose_model_change', 'propose_network_proxy_change', 'propose_corporate_proxy_on',
+    'propose_clone_project', 'propose_project_change', 'propose_workspace_change', 'propose_actions_change',
+    'propose_mcp_change', 'propose_web_access', 'propose_environment_spec_change', 'propose_environment_build',
+  ],
+  showsInThisChat: ['show_files', 'set_widgets', 'get_widgets'],
+};
 
-export const RUN_EVENT_TOOLS_REFUSED = Object.freeze([
-  'change_setting', 'pause_run', 'resume_run', 'send_direction', 'pause_schedule', 'resume_schedule', 'skip_next_run',
-  'mark_schedule_activity_read', 'set_away_now', 'set_run_away_mode', 'push_team_metrics', 'remember', 'forget',
-  'save_script', 'add_diff_comment', 'reply_to_diff_comment', 'resolve_diff_comment', 'delete_diff_comment', 'track_run',
-  'git', 'open_worktree', 'remove_worktree',
-  'run_command', 'wait_for', 'stop_command', 'test_script', 'test_provider', 'test_network_proxy',
-  'start_design', 'start_design_build', 'change_design', 'design_questions', 'edit_canvas', 'build_workflow', 'draft_agent',
-  'draft_script', 'ask_question',
-  'web_fetch', 'web_search', 'open_tab', 'screenshot_tab', 'read_tab', 'list_copilot_models', 'list_endpoint_models',
-  'list_branches', 'find_tasks', 'get_task', 'get_team_metrics', 'list_team_metrics_runs', 'get_team_policy',
-  'discover_mcp_servers',
-]);
+const REFUSED_AS_NOBODY_ASKED = {
+  changesSomething: [
+    'change_setting', 'pause_run', 'resume_run', 'send_direction', 'pause_schedule', 'resume_schedule', 'skip_next_run',
+    'mark_schedule_activity_read', 'set_away_now', 'set_run_away_mode', 'push_team_metrics', 'remember', 'forget',
+    'save_script', 'add_diff_comment', 'reply_to_diff_comment', 'resolve_diff_comment', 'delete_diff_comment', 'track_run',
+    'git', 'open_worktree', 'remove_worktree',
+  ],
+  runsSomething: ['run_command', 'wait_for', 'stop_command', 'test_script', 'test_provider', 'test_network_proxy'],
+  startsWorkOrAsks: [
+    'start_design', 'start_design_build', 'change_design', 'design_questions', 'edit_canvas', 'build_workflow', 'draft_agent',
+    'draft_script', 'ask_question',
+  ],
+  callsOut: [
+    'web_fetch', 'web_search', 'open_tab', 'screenshot_tab', 'read_tab', 'list_copilot_models', 'list_endpoint_models',
+    'list_branches', 'find_tasks', 'get_task', 'get_team_metrics', 'list_team_metrics_runs', 'get_team_policy',
+    'discover_mcp_servers',
+  ],
+};
+
+export const RUN_EVENT_TOOLS_ALLOWED = Object.freeze(Object.values(ALLOWED_THOUGH_NOBODY_ASKED).flat());
+export const RUN_EVENT_TOOLS_REFUSED = Object.freeze(Object.values(REFUSED_AS_NOBODY_ASKED).flat());
 
 const ALLOWED = new Set(RUN_EVENT_TOOLS_ALLOWED);
 

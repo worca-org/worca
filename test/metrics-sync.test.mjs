@@ -11,10 +11,11 @@ import { addProject } from '../src/core/projects.mjs';
 import { createWorkspace } from '../src/core/workspaces.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { readTeamMetricsPrefs, writeTeamMetricsPrefs } from '../src/core/config.mjs';
+import { _testing as gitInfo } from '../src/core/git-info.mjs';
 import {
   enableTeamMetrics, discoverProject, resolveProjectSink, writeOutbox, listOutbox, listOutboxSlugs, flushSlug,
   outboxDir, worktreePath, slugDirName, slugFromDirName, metricsEvents, isNonFastForward, backoffMs, routeWorkspaceMembers,
-  metricsSlugFromUrl, keepProjectRecord, workspaceMetricsStatus, _testing,
+  metricsSlugFromUrl, keepProjectRecord, workspaceMetricsStatus, projectSlug, parseRemoteConfig, orphanCommit, ensureWorktree, commitToTeamBranch, _testing,
 } from '../src/core/metrics/sync.mjs';
 import { metricsGitEnv, _testing as teamGit } from '../src/core/team-branch.mjs';
 import { canonicalMetricsSlug, sameMetricsSlug } from '../src/shared/team-metrics/slug.mjs';
@@ -64,10 +65,49 @@ before(async () => {
   await addProject({ name: 'billing-api', path: billingA });
 });
 
+async function recordingProject(name, config = { schema: 1 }) {
+  const bare = join(root, 'remotes', `${name}.git`);
+  git(root, 'init', '--bare', '-q', bare);
+  pushRawMarker(root, bare, config);
+  const dir = cloneAs(root, 'machineA', bare, name);
+  await addProject({ name, path: dir });
+  return { bare, dir };
+}
+
 test('slug directory encoding round-trips and never nests', () => {
   assert.equal(slugDirName('Acme/My__Repo'), 'acme~my__repo');
   assert.equal(slugFromDirName('acme~my__repo'), 'acme/my__repo');
   assert.throws(() => slugDirName('acme/../x'), { code: 'BAD_REQUEST' });
+});
+
+test('a folder with a space and an accent in its name still gets a slug its records can be stored under', async () => {
+  const dir = join(root, 'My Café');
+  git(root, 'init', '-q', dir);
+  const { slug } = await projectSlug(dir);
+  assert.equal(slug, 'my-caf');
+  assert.equal(slugDirName(slug), 'my-caf');
+});
+
+test('a clone from another host is named by host and whole path: two repositories of one name stay apart', async () => {
+  const dir = join(root, 'nested-group');
+  git(root, 'init', '-q', dir);
+  git(dir, 'remote', 'add', 'origin', 'https://gitlab.com/g1/sub/api.git');
+  assert.equal((await projectSlug(dir)).slug, 'gitlab.com/g1/sub/api');
+});
+
+test('a config edited by hand: a delegateTo or an attribution that is no text is left out', () => {
+  assert.deepEqual(parseRemoteConfig('{"schema":1,"delegateTo":5,"attribution":7}'), { schema: 1 });
+  assert.deepEqual(parseRemoteConfig('{"delegateTo":"acme/api","attribution":"none"}'), { delegateTo: 'acme/api', attribution: 'none' });
+});
+
+test('the first commit of the team branch: made as Worca for a person whose git has a name but no email, and with the config a project ignores', async () => {
+  const dir = join(root, 'half-identity');
+  git(root, 'init', '-q', dir);
+  git(dir, 'config', 'user.name', 'Ann');
+  appendFileSync(join(dir, '.git', 'info', 'exclude'), '\n*.json\n');
+  const sha = await orphanCommit(dir, { 'README.md': 'x', 'config.json': '{}' }, 'metrics: enable', 'git-user');
+  assert.equal(git(dir, 'show', '-s', '--format=%an <%ae>', sha), 'Worca <worca@local>');
+  assert.deepEqual(branchFiles(dir, sha), ['README.md', 'config.json']);
 });
 
 test('enable creates the orphan branch with README + config, a detached metrics worktree, and a cache entry', { skip }, async () => {
@@ -209,6 +249,19 @@ test('delegation marker resolves to the delegate (marker branch holds no run fil
   assert.equal(sink2.ok, true); assert.equal(sink2.slug, 'billing-api'); assert.equal(sink2.delegated, true);
 });
 
+test('a project that sends its runs to a team without names puts no name on its marker: not when it is made, not when it is changed', { skip }, async () => {
+  const { bare: silent } = await recordingProject('silent-one', { schema: 1, attribution: 'none' });
+  await addProject({ name: 'silent-two', path: cloneAs(root, 'machineA', silent, 'silent-two') });
+  const bare = makeOrigin(root, 'sender');
+  const dir = cloneAs(root, 'machineA', bare, 'sender');
+  for (const [delegateTo, change] of [['silent-one', false], ['silent-two', true]]) {
+    await enableTeamMetrics(dir, { mode: 'delegate', delegateTo, change });
+    const marker = JSON.parse(git(bare, 'show', 'worca-metrics:.worca-metrics/config.json'));
+    assert.deepEqual([marker.delegateTo, marker.enabledBy], [delegateTo, null]);
+    assert.equal(git(bare, 'show', '-s', '--format=%an, %cn', 'worca-metrics'), 'Worca, Worca', delegateTo);
+  }
+});
+
 test('rewriteDelegation retries after a concurrent non-fast-forward push on the marker branch', { skip }, async () => {
   const oneBare = makeOrigin(root, 'sink-one');
   const one = cloneAs(root, 'machineA', oneBare, 'sink-one');
@@ -308,6 +361,29 @@ test('a branch whose config.json could not be fetched is never routed to (a mark
   assert.deepEqual([prefs.configKnown, prefs.config.delegateTo], [true, 'billing-api']);
 });
 
+test('the config cannot be read for a moment: the project goes on recording by the one it knows, and the next look takes the new one', { skip }, async () => {
+  const { bare, dir } = await recordingProject('offline-config', { schema: 1, attribution: 'none' });
+  await discoverProject(dir, { force: true });
+  git(bare, 'update-ref', '-d', 'refs/heads/worca-metrics');
+  pushRawMarker(root, bare, { schema: 1, attribution: 'git-user' });
+  teamGit.setGit(async (cwd, args, opts) => (args[0] === 'fetch'
+    ? { ok: false, code: 128, stdout: '', stderr: 'fatal: unable to access origin' } : teamGit.defaultGit(cwd, args, opts)));
+  await discoverProject(dir, { force: true });
+  const sink = await resolveProjectSink(dir, { discover: false });
+  assert.deepEqual([sink.ok, sink.attribution], [true, 'none']);
+  teamGit.reset();
+  assert.equal((await discoverProject(dir, { force: true })).config.attribution, 'git-user');
+});
+
+test('git gives no answer about the remotes: a project that records stays on', async () => {
+  const dir = join(root, 'no-answer');
+  git(root, 'init', '-q', dir);
+  writeTeamMetricsPrefs(projectKey(dir), { enabled: true, hasOrigin: true, configKnown: true, slug: 'no-answer', checkedAt: '2020-01-01T00:00:00Z' });
+  gitInfo.setRunner(async () => ({ ok: false, code: -1, stdout: '', stderr: 'git timed out' }));
+  try { await discoverProject(dir, { force: true }); } finally { gitInfo.reset(); }
+  assert.equal(readTeamMetricsPrefs(projectKey(dir)).enabled, true);
+});
+
 test('two looks at one project overlap: the answer of the look that began first never replaces the newer one', { skip }, async () => {
   const bare = makeOrigin(root, 'overlap');
   const dir = cloneAs(root, 'machineA', bare, 'overlap');
@@ -328,6 +404,44 @@ test('two looks at one project overlap: the answer of the look that began first 
   assert.equal((await first).enabled, true);
   const kept = readTeamMetricsPrefs(projectKey(dir));
   assert.deepEqual([kept.enabled, Date.parse(kept.checkedAt)], [true, now + 1000]);
+});
+
+test('a record git leaves out of the commit is not counted as pushed: it stays in the outbox', { skip }, async () => {
+  await recordingProject('left-out');
+  const name = await writeOutbox('left-out', rec('runL0001'));
+  teamGit.setGit(async (cwd, args, opts) => (args[0] === 'add' ? { ok: true, code: 0, stdout: '', stderr: '' } : teamGit.defaultGit(cwd, args, opts)));
+  assert.equal((await flushSlug('left-out')).code, 'COMMIT_FAILED');
+  assert.deepEqual(await listOutbox('left-out'), [name]);
+});
+
+test('records never go to a branch that only points to another project: with its config unread, and then read, they stay in the outbox', { skip }, async () => {
+  const { bare } = await recordingProject('pointer', { schema: 1, delegateTo: 'billing-api' });
+  const name = await writeOutbox('pointer', rec('runP0001'));
+  teamGit.setGit(async (cwd, args, opts) => (args[0] === 'show' ? { ok: false, code: -1, stdout: '', stderr: 'git timed out' } : teamGit.defaultGit(cwd, args, opts)));
+  assert.equal((await flushSlug('pointer')).code, 'FETCH_FAILED');
+  teamGit.reset();
+  assert.equal((await flushSlug('pointer')).code, 'SINK_DELEGATES');
+  assert.deepEqual(await listOutbox('pointer'), [name]);
+  assert.deepEqual(branchFiles(bare), ['.worca-metrics/config.json']);
+});
+
+test('a run recorded as stopped and, after a resume, as done: the branch holds one file, with the last result', { skip }, async () => {
+  const { bare } = await recordingProject('resumed');
+  for (const [result, recordedAt] of [['stopped', '2026-09-15T15:00:00Z'], ['done', '2026-09-16T09:00:00Z']]) {
+    await writeOutbox('resumed', { ...rec('runS0001'), result, recordedAt });
+    assert.equal((await flushSlug('resumed')).pushed, 1);
+  }
+  const files = branchFiles(bare).filter((f) => f.includes('runS0001'));
+  assert.deepEqual(files.map((f) => JSON.parse(git(bare, 'show', `worca-metrics:${f}`)).result), ['done']);
+});
+
+test('a file that reads as changed in the checkout, as on a disk that ignores case, does not fail a flush with nothing to commit', { skip }, async () => {
+  const { dir } = await recordingProject('case-disk');
+  const res = await commitToTeamBranch({
+    dir: await ensureWorktree('case-disk', dir), projectDir: dir, branch: 'worca-metrics', message: 'metrics: 0 run(s)',
+    apply: async (wt) => appendFileSync(join(wt, '.worca-metrics', 'config.json'), '\n'),
+  });
+  assert.deepEqual(res, { ok: true, attempts: 1, pushed: false });
 });
 
 test('corrupted worktree is removed and recreated on flush', { skip }, async () => {

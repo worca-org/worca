@@ -50,7 +50,6 @@ function currentMarkdown(feature) {
   return lines.join('\n');
 }
 
-// Why: A cache kept between calls would call a feature Ready after its project folder is gone.
 const targetCache = () => {
   const targets = new Map();
   return (f) => {

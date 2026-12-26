@@ -1,6 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { rm, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -119,7 +119,7 @@ test('git diff/show/log: protected sections dropped, redaction fires on KEPT sec
 test('git tool: grep cannot hide the path, context lines stay filtered, combined merge diffs refused', async () => {
   const repo = await freshRepo();
   const g = (args) => spawnSync('git', args, { cwd: repo });
-  await writeFile(join(repo, 'id_rsa'), 'above\nPRIVATE-KEY-MARKER\nbelow\n');
+  await writeFile(join(repo, 'server.pem'), 'above\nPRIVATE-KEY-MARKER\nbelow\n');
   g(['add', '-A']); g(['commit', '-qm', 'key']);
   g(['checkout', '-qb', 'side']);
   await writeFile(join(repo, '.env'), 'DB_PASSWORD=SIDE_SECRET\n');
@@ -142,10 +142,13 @@ test('git tool: grep cannot hide the path, context lines stay filtered, combined
   }
   await assert.rejects(() => git(['grep', '-f/etc/passwd']), /not allowed/);
 
-  const ctx = await git(['grep', '-n', '-C1', 'PRIVATE-KEY-MARKER']);
-  assert.ok(!ctx.text.includes('PRIVATE-KEY-MARKER'), 'protected match line dropped');
-  assert.ok(!ctx.text.includes('above') && !ctx.text.includes('below'), 'protected CONTEXT lines dropped too');
+  for (const around of ['-C1', '-p']) {
+    const ctx = await git(['grep', '-n', around, 'PRIVATE-KEY-MARKER']);
+    assert.ok(!ctx.text.includes('PRIVATE-KEY-MARKER'), 'protected match line dropped');
+    assert.ok(!ctx.text.includes('above') && !ctx.text.includes('below'), 'protected CONTEXT lines dropped too');
+  }
 
+  await assert.rejects(() => git(['show', 'main']), /combined merge diff/, 'git show of a merge asks for a combined diff by itself');
   await assert.rejects(() => git(['log', '-p', '--cc']), /combined merge diff/);
   await assert.rejects(() => git(['log', '-p', '--diff-merges=combined']), /combined merge diff/);
   const okLog = await git(['log', '-p', 'main~2..main~1']);
@@ -163,7 +166,7 @@ test('splitUnifiedDiff: sections carry header:true/false, incl. member headers',
   assert.deepEqual(ws.map((x) => [x.path, x.member, x.header]), [[null, true, false], ['y.md', false, true]]);
 });
 
-test('git tool: output-shape flags, blob shas and colon forms cannot beat the protected-path filter; patch-less show works', async () => {
+test('git tool: output-shape flags, blob shas, a tag on a blob and colon forms cannot beat the protected-path filter; patch-less show works', async () => {
   const repo = await freshRepo();
   const g = (args) => spawnSync('git', args, { cwd: repo });
   g(['checkout', '-qb', 'leak']);
@@ -194,6 +197,8 @@ test('git tool: output-shape flags, blob shas and colon forms cannot beat the pr
   await assert.rejects(() => git(['diff', `${readmeSha}..${envSha}`]), /blob|unknown revision|bad revision/);
   await assert.rejects(() => git(['grep', '-n', 'PASSWORD', envSha]), /blob/);
   await assert.rejects(() => git(['show', envSha]), /blob|displays commits/);
+  g(['tag', '-a', '-m', 'a tag on a file', 'env-tag', envSha]);
+  await assert.rejects(() => git(['show', 'env-tag']), /blob/);
   await assert.rejects(() => git(['show', 'leak^{tree}']), /tree|displays commits/);
   await assert.rejects(() => git(['ls-tree', '-r', '--format=%(objectname)%(path)', 'leak']), /format/);
 
@@ -209,6 +214,32 @@ test('git tool: output-shape flags, blob shas and colon forms cannot beat the pr
   assert.match(ps.text, /ok\.md/);
   assert.ok(!ps.text.includes('.env') && !leaks(ps), 'preamble diffstat filtered');
   assert.ok(!leaks(await git(['diff', 'main', 'leak'])));
+});
+
+test('git tool: colours and quoted paths from a person\'s git config, or a rename, let no line of a secret file through', async () => {
+  const repo = await freshRepo();
+  const g = (args) => spawnSync('git', args, { cwd: repo });
+  await mkdir(join(repo, 'caf\u00e9'));
+  await writeFile(join(repo, 'caf\u00e9', 'server.pem'), 'KEY-BODY 1\n');
+  await writeFile(join(repo, 'old.key'), 'KEY-BODY 2\nKEY-BODY 3\nKEY-BODY 4\n');
+  await writeFile(join(repo, 'ok.md'), 'KEY-BODY in the docs\n');
+  g(['add', '-A']); g(['commit', '-qm', 'keys']);
+  g(['checkout', '-qb', 'next']);
+  await writeFile(join(repo, 'caf\u00e9', 'server.pem'), 'KEY-BODY 5\n');
+  g(['mv', 'old.key', 'plain.txt']);
+  await writeFile(join(repo, 'plain.txt'), 'KEY-BODY 2\nKEY-BODY 3\nKEY-BODY 6\n');
+  await writeFile(join(repo, 'ok.md'), 'KEY-BODY in new docs\n');
+  g(['commit', '-qam', 'next']);
+  g(['checkout', '-q', 'main']);
+  g(['config', 'color.ui', 'always']); g(['config', 'color.diff', 'always']); g(['config', 'core.quotePath', 'true']);
+  const p = (await addProject({ name: 'wtt-config', path: repo })).find((x) => x.name === 'wtt-config');
+  const tools = realTools(createThread().id);
+  const wt = await tools.call('open_worktree', { projectKey: p.key, ref: 'main' });
+  for (const args of [['grep', 'KEY'], ['diff', 'main', 'next']]) {
+    const { text } = await tools.call('git', { worktreeId: wt.worktreeId, args });
+    assert.match(text, /ok\.md/);
+    assert.doesNotMatch(text, /BODY \d/, args[0]);
+  }
 });
 
 test('git capture is capped: past maxBytes the child is killed and the output is marked capped', async () => {

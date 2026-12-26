@@ -1,6 +1,8 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import http from 'node:http';
 import { mkdirSync, writeFileSync, realpathSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -11,7 +13,8 @@ import { addProject } from '../src/core/projects.mjs';
 import { createThread, appendMessage, addAttachment, updateThread, getAttachment, attachmentPath, attachmentSourcePath, askOutDir, attachmentsDir } from '../src/core/ask/store.mjs';
 import { createRpcServer, parseArgv, main } from '../src/core/ask/mcp-stdio.mjs';
 import { scriptBaseEnv } from '../src/core/graph/script-runner.mjs';
-import { Readable, Writable } from 'node:stream';
+import { createScript } from '../src/core/script-store.mjs';
+import { PassThrough, Readable, Writable } from 'node:stream';
 import { AskToolError } from '../src/core/ask/tools.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -232,6 +235,48 @@ test('main() drops every MCPSECRET_* (any case) before the relay branch, so test
     delete process.env.MCPSECRET_AAAA1111;
     delete process.env.mcpsecret_bbbb2222;
   }
+});
+
+const call = (id, method, params) => `${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`;
+const ticks = async (n) => { for (let i = 0; i < n; i++) await new Promise(setImmediate); };
+
+test('a script that test_script runs is stopped when the chat closes the pipe, and main() ends', async (t) => {
+  let ran; const running = new Promise((done) => { ran = done; });
+  const never = http.createServer(() => ran()).listen(0, '127.0.0.1');
+  await once(never, 'listening');
+  t.after(() => { never.closeAllConnections(); never.close(); });
+  await createScript({ meta: { key: 'waitsForever', metaVersion: 2, displayName: 'Waits', description: 'Waits.', runtime: 'node', inputs: [], outputs: [] },
+    source: `export default async function () { await fetch('http://127.0.0.1:${never.address().port}/'); }\n`, by: 'ui' });
+  const stdin = new PassThrough();
+  let out = '';
+  const ended = main({ argv: ['--thread', createThread().id], env: { ...process.env }, stdin, stdout: new Writable({ write(c, _e, cb) { out += c; cb(); } }) });
+  stdin.write(call(1, 'tools/call', { name: 'test_script', arguments: { key: 'waitsForever', timeoutSec: 10 } }));
+  await Promise.race([running, ended]);
+  stdin.end();
+  await ended;
+  assert.equal(JSON.parse(JSON.parse(out).result.content[0].text).result?.status, 'stopped', out);
+});
+
+test('main() ends only after a slow reader has taken the last answer, with and without the relay', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ out: [call(1, 'answer')] }));
+  for (const argv of [[], ['--relay', 'http://relay.test/']]) {
+    let taken = '';
+    await main({ argv, env: { ...process.env }, stdin: Readable.from([call(1, 'ping')]), stdout: new Writable({ write(c, _e, cb) { ticks(50).then(() => { taken += c; cb(); }); } }) });
+    assert.equal(JSON.parse(taken || '{}').id, 1, argv[0] ?? 'no relay');
+  }
+});
+
+test('the relay sends a call only after the one before it was answered', async (t) => {
+  const seen = [];
+  t.mock.method(globalThis, 'fetch', async (_url, { body }) => {
+    const { id } = JSON.parse(JSON.parse(body).line);
+    seen.push(`sent ${id}`);
+    await ticks(id === 1 ? 20 : 1);
+    seen.push(`answered ${id}`);
+    return Response.json({ out: [] });
+  });
+  await main({ argv: ['--relay', 'http://relay.test/'], env: {}, stdin: Readable.from([call(1, 'ping') + call(2, 'ping')]), stdout: new PassThrough() });
+  assert.deepEqual(seen, ['sent 1', 'answered 1', 'sent 2', 'answered 2']);
 });
 
 test('real child: show_files snapshots a $WORCA_ASK_OUT file into this thread\'s attachment store (no message id), and refuses outside paths', async () => {

@@ -52,7 +52,6 @@ function recordRev(root, rev, sha) {
 function prune(root, keep) {
   let list;
   try { list = readdirSync(root, { withFileTypes: true }); } catch { return; }
-  // Why: Another process can remove a folder after this listing: its failed stat must not fail the read.
   const shas = list.filter((e) => e.isDirectory() && SHA_RE.test(e.name))
     .map((e) => { try { return { name: e.name, t: statSync(join(root, e.name)).mtimeMs }; } catch { return null; } }).filter(Boolean)
     .sort((a, b) => b.t - a.t || (a.name === keep ? -1 : 1));
@@ -138,7 +137,6 @@ export async function inventoryHttps(repoUrl, sha, subdir) {
   try {
     const src = nativeJoin(snap, subdir);
     if (existsSync(src)) cpSync(src, tmp, { recursive: true, verbatimSymlinks: true });
-    // Why: The snapshot keeps links that leave the plugin's folder but stay in the repository: drop them here.
     for (const rel of findEscapingSymlinks(tmp)) rmSync(join(tmp, rel), { force: true });
     const inv = buildInstallInventory(tmp);
     if (Array.isArray(inv.setupCommands)) {

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { holdsForeignMark, holdsHidingMark, restoreMarks } from '../src/core/ask/mask-guard.mjs';
 import { maskTagged, redactAskText } from '../src/core/ask/redact.mjs';
 import { MARK_KEY_FILE, redactTagged } from '../src/core/ask/mark-tags.mjs';
+import { askPathDenied } from '../src/core/ask/deny-rules.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const url = (pw) => `  postgres://app:${pw}@db/app`;
@@ -32,7 +33,7 @@ test('each hidden value has a tag of its own, the same one every time, and the t
   assert.match(a, /^ {2}postgres:\/\/\*\*\*#[0-9a-f]{8}@db\/app$/);
 });
 
-test('the tags\' secret: one per install, for its owner only, and an empty or cut file is replaced once for every process', async () => {
+test('the tags\' secret: one per install, for its owner only, in a file the chat may not read, and an empty or cut file is replaced once for every process', async () => {
   const URL_OF = new URL('../src/core/ask/mark-tags.mjs', import.meta.url).href;
   const tagIn = (home, before = '') => new Promise((done, fail) => execFile(process.execPath, ['--input-type=module', '-e',
     `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module'; ${before}; const { markTag } = await import(${JSON.stringify(URL_OF)}); process.stdout.write([markTag('v'), markTag('v')].join(' '));`],
@@ -47,6 +48,7 @@ test('the tags\' secret: one per install, for its owner only, and an empty or cu
     seen.add(one.tags[0]);
     if (process.platform !== 'win32') assert.equal(statSync(join(home, '.worca-cc', MARK_KEY_FILE)).mode & 0o777, 0o600);
     assert.deepEqual(readdirSync(join(home, '.worca-cc')).filter((n) => n.startsWith(MARK_KEY_FILE)), [MARK_KEY_FILE], 'no temp file is left');
+    assert.ok(askPathDenied(join(home, '.worca-cc', MARK_KEY_FILE)), 'the chat may not read it');
   }
   assert.equal(seen.size, 3, 'another install has another secret: a tag tells nobody the value');
   const raced = homeWith(null);
@@ -107,7 +109,8 @@ test('a mark that cannot be filled in is refused with the reason, never stored o
   refused(restoreMarks(redactTagged(GHP).replace('ghp_', 'gho_'), db), 'broken', 'another prefix');
   refused(restoreMarks(redactTagged(GHP).replace('ghp_', ''), db), 'broken', 'no prefix');
   refused(restoreMarks(`${redactTagged(db)}${redactAskText(url('n3w'))}`, db), 'untagged', 'one of two without its tag');
-  refused(restoreMarks(redactTagged(db), db, { tagOf: () => '00000000' }), 'unknown', 'two values with one tag');
+  const oneTag = () => '00000000';
+  refused(restoreMarks(maskTagged(db, oneTag).text, db, { tagOf: oneTag }), 'unknown', 'two values with one tag');
 });
 
 test('a token whose hidden form carries a second mark goes back whole; a second mark that is left alone does not', () => {

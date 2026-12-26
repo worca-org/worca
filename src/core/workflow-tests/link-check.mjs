@@ -28,7 +28,6 @@ function hostCarriesData(hostname) {
   return hostname.toLowerCase().split('.').slice(0, -2).some((l) => looksLikeData(l, LABEL_WORDY_CHARS) || labelLooksEncoded(l));
 }
 
-// Why: Worca opens whatever a result wrote: encoded data in the path would send an example's data to any public host.
 export function linkCarriesData(url) {
   const dec = (x) => { try { return decodeURIComponent(x); } catch { return x; } };
   const q = url.search.replace(/^\?/, '');
@@ -37,7 +36,6 @@ export function linkCarriesData(url) {
 }
 
 export function linkUrlOk(url) {
-  // Why: A link's user and password would be sent to its host in an Authorization header.
   if (url.protocol !== 'https:' || url.username || url.password) return false;
   if (url.port) return false;
   return !isIP(url.hostname.replace(/^\[|\]$/g, ''));

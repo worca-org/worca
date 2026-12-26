@@ -115,7 +115,6 @@ export async function resolveAskSkills({ ctx = {}, threadId = null, off = null }
   }
 }
 
-// Why: An unreadable registry here would fail the whole chat turn over a few missing labels.
 async function storeAndCatalog(d) {
   try {
     const snapshot = await d.readMcpStore();

@@ -103,8 +103,6 @@ function fromPyproject({ rel, text }, ctx) {
     const at = specAt.get(k) || [];
     const ranges = rangesOf(section);
     const pk = `${section.join('.')}\u0000${k}`;
-    // Why: Go on from the last hit: a search from the first line for every
-    // dependency takes over a minute on a crafted pyproject.toml.
     let i = next.get(pk) || 0;
     while (i < at.length && !ranges.some(([lo, hi]) => at[i] >= lo && at[i] <= hi)) i += 1;
     next.set(pk, i + 1);

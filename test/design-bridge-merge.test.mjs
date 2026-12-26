@@ -201,7 +201,7 @@ test('strip: handlers and script URLs are removed, and the rest of the element s
   const b = bootBridge({ html: SLOTS });
   const html = `<section onclick="x()">
     <img id="i" src="a.png" onerror="x()" ONLOAD="x()"><a id="a" class="c" href="javascript:x()">a</a>
-    <a id="t" href=" JaVa&#9;ScRiPt:x()">b</a><a id="v" href="vbscript:x()">c</a><a id="ok" href="#top">d</a>
+    <a id="t" href=" JaVa&#9;ScRiPt:x()">b</a><a id="v" href="vbscript:x()">c</a><a id="n" href="&#1;javascript:x()">n</a><a id="ok" href="#top">d</a>
     <svg><a id="s" xlink:href="javascript:x()"><text>e</text></a></svg>
     <form id="f" action="javascript:x()"><button id="fb" formaction="javascript:x()">f</button></form>
     <details id="d" ontoggle="x()"></details></section>`;
@@ -210,7 +210,7 @@ test('strip: handlers and script URLs are removed, and the rest of the element s
   assert.equal(b.doc.querySelector('[data-section="hero"]').hasAttribute('onclick'), false);
   assert.deepEqual([...$('i').attributes].map((x) => x.name), ['id', 'src']);
   assert.deepEqual([...$('a').attributes].map((x) => x.name), ['id', 'class']);
-  for (const id of ['t', 'v']) assert.equal($(id).hasAttribute('href'), false);
+  for (const id of ['t', 'v', 'n']) assert.equal($(id).hasAttribute('href'), false);
   assert.equal($('ok').getAttribute('href'), '#top');
   assert.equal($('s').hasAttribute('xlink:href'), false);
   assert.equal($('f').hasAttribute('action'), false);
@@ -249,6 +249,7 @@ test('a section whose markup clobbers document methods breaks no later section, 
   assert.equal(b.doc.createElement.localName, 'img', 'named properties override built-ins on Document');
   b.send('section', { id: 'price', rev: 1, html: '<section><p>B</p></section>', final: true });
   b.send('css', { file: 'global', rev: 1, text: 'p{color:red}', final: true });
+  const p = b.win.Document.prototype.querySelector.call(b.doc, '[data-section="price"] p');
   b.send('section', { id: 'price', rev: 2, html: '<div><p>B2</p></div>', final: true });
   b.send('plan', { sections: [{ id: 'hero' }, { id: 'price' }, { id: 'faq' }] });
   b.send('hello', { mode: 'build', kind: 'web' });
@@ -257,6 +258,7 @@ test('a section whose markup clobbers document methods breaks no later section, 
   assert.deepEqual(b.of('applied').map((a) => [a.id, a.rev]), [['hero', 1], ['price', 1], ['price', 2], ['hero', 0], ['price', 0]]);
   const q = (s) => b.win.Document.prototype.querySelector.call(b.doc, s);
   assert.equal(q('[data-section="price"]').outerHTML, '<div data-section="price"><p>B2</p></div>');
+  assert.equal(q('[data-section="price"] p'), p, 'a new root tag still keeps what the section holds');
   assert.equal(q('style[data-worca-css="global"]').parentNode.localName, 'head');
   assert.equal(q('[data-worca-slot="faq"]').previousElementSibling, q('[data-section="price"]'), 'body is the container: after its neighbour');
   const rects = b.of('rects').at(-1);
@@ -647,6 +649,20 @@ test('a form whose controls override its attributes or firstChild is put in whol
   c.send('section', { id: 'hero', rev: 1, final: true, html: '<section><form class="a"><p>1</p></form></section>' });
   c.send('section', { id: 'hero', rev: 2, final: true, html: '<section><form class="b"><input name="attributes"><p>2</p></form></section>' });
   assert.deepEqual([c.win.Document.prototype.querySelector.call(c.doc, 'form').outerHTML, c.of('err')], ['<form class="b"><input name="attributes"><p>2</p></form>', []]);
+});
+test('a control named like any member morphdom reads leaves no old text, in its form or after it', () => {
+  const NAMES = ['nodeName', 'nodeType', 'attributes', 'firstChild', 'nextSibling', 'parentNode', 'actualize', 'isSameNode', 'getAttribute',
+    'getAttributeNS', 'hasAttribute', 'hasAttributeNS', 'setAttribute', 'setAttributeNS', 'removeAttribute', 'removeAttributeNS', 'appendChild',
+    'insertBefore', 'removeChild', 'replaceChild'];
+  const b = bootBridge({ html: SLOT_HERO, before: (win) => overrideOnFormPrototype(win, NAMES) });
+  NAMES.forEach((name, i) => {
+    const control = `<input name="${name}">`;
+    const next = `<form id="f" class="b">${control}2<p id="k">2</p></form><p>2</p></section>`;
+    b.send('section', { id: 'hero', rev: 2 * i + 1, final: true, html: `<section><form id="f" class="a"><p id="k">1</p>${control}</form><p>1</p></section>` });
+    b.send('section', { id: 'hero', rev: 2 * i + 2, final: true, html: `<section>${next}` });
+    assert.equal(b.win.Document.prototype.querySelector.call(b.doc, '[data-section="hero"]').outerHTML, `<section data-section="hero">${next}`, name);
+  });
+  assert.deepEqual(b.of('err'), []);
 });
 test('forms whose controls are named id are merged in place by their real id attribute, never duplicated', () => {
   const b = bootBridge({ html: SLOT_HERO, before: (win) => overrideOnFormPrototype(win, ['id']) });

@@ -25,7 +25,6 @@ export async function getReadiness(p, { refresh = false } = {}) {
   }
 }
 
-// Why: The server awaits none of these functions: a rejection from listProjects would end it.
 export async function reevaluateReadiness(key) {
   if (!key || !readinessEnabled() || !readinessSummary(key)) return;
   try {
@@ -34,7 +33,6 @@ export async function reevaluateReadiness(key) {
   } catch {}
 }
 
-// Why: Nobody awaits this and the server handles no rejection: a throw from here would end the server.
 export async function reevaluateAllReadiness() {
   if (!readinessEnabled()) return;
   try { for (const p of await listProjects()) await reevaluateReadiness(p.key); } catch {}

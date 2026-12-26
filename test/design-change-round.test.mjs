@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { framesOf, newBuild, newDesign, useDesignEnv, waitUntil } from './helpers/design-fixture.mjs';
+import { failRenameSyncOnce } from './helpers/fs-gate.mjs';
 import { runClaude } from '../src/core/claude-runner.mjs';
 import { applyRound, DesignBuild } from '../src/core/design/build.mjs';
 import { countLayers } from '../src/core/design/draft.mjs';
@@ -69,6 +70,15 @@ test('applyRound: order, brief-free touch, remove, and M5 add beside its slot in
   assert.equal(swap.shellHtml, '<main><div data-worca-slot="faq"></div></main>', 'adds before removes: the only slot still anchors the add');
   const band = applyRound({ plan, shellHtml: '<!--worca:sections-->', round: { v: 1, summary: 's', touch: [], add: [{ id: 'faq', job: 'FAQ', brief: 'b', parts: ['html'], estHeight: 1, band: 'Help', after: 'team' }], remove: [] } });
   assert.equal(band.plan.sections.at(-1).band, 'Help', 'band is kept from the add');
+});
+
+test('applyRound: a removed section that stands twice in the shell loses both places and nothing else', () => {
+  const s = (id) => ({ id, job: id, brief: 'b', parts: ['html'], estHeight: 600 });
+  const plan = { v: 1, kind: 'web', title: 'T', canvas: { w: 1440 }, notes: '', sections: [s('hero'), s('team')] };
+  const slot = (id) => `<div data-worca-slot="${id}"></div>`;
+  const shellHtml = `<header>${slot('team')}</header>${slot('hero')}<footer>${slot('team')}<p>end</p></footer><!--worca:sections-->`;
+  const r = applyRound({ plan, shellHtml, round: { v: 1, summary: 's', touch: [], add: [], remove: ['team'] } });
+  assert.equal(r.shellHtml, `<header></header>${slot('hero')}<footer><p>end</p></footer><!--worca:sections-->`);
 });
 
 test('named sections, no lead: one builder, Read then Edit, the rest stay done, a new version', async () => {
@@ -524,6 +534,16 @@ test('a pause during the change stage re-runs it on Continue', async () => {
   assert.match(c.calls[0].prompt, /^Change round: MOCK_ROUND_ADD=faq:hero/);
   assert.deepEqual(planIds(d.id), ['hero', 'faq', 'features']);
   assert.equal(listAgents(build.id).filter((a) => a.role === 'lead').length, 1, 'the lead once (L2.1)');
+});
+
+test('a change whose plan could not be written is not lost: Continue applies it', async () => {
+  const d = await firstBuild('MOCK_SECTIONS=2');
+  const { build } = newBuild(d, { kind: 'change', brief: 'MOCK_ROUND_ADD=faq:hero', sections: [], needsLead: true });
+  const restore = failRenameSyncOnce((to) => to === join(designWorkDir(d.id), 'plan.json'));
+  try { assert.deepEqual(await build.run(), { status: 'error', reason: 'engine-error' }); } finally { restore(); }
+  assert.deepEqual(planIds(d.id), ['hero', 'features']);
+  assert.deepEqual(await again(build.id).b.continue(), { status: 'done', reason: null });
+  assert.deepEqual(planIds(d.id), ['hero', 'faq', 'features']);
 });
 
 test('a lead that wrote integration.json in an unapplied change stage still continues', async () => {

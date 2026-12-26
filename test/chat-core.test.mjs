@@ -254,11 +254,12 @@ test('renderDone/renderError: severity per outcome, truncation, unread direction
         ['recovery', renderQuestion(META, { id: 'r', kind: 'recovery', recovery: { message: `push ${login}` } })],
         ['recovery, cut', renderQuestion(META, { id: 'r', kind: 'recovery', recovery: { message: at(200) } })],
         ['gate issue', renderQuestion(META, { id: 'g', kind: 'gate', issues: [{ summary: `push ${login}` }] })],
+        ['gate issue, cut', renderQuestion(META, { id: 'g', kind: 'gate', issues: [{ summary: at(120) }] })], ['title, cut', renderDone({ ...META, title: at(60) }, { status: 'done' })],
         ['schedule', renderSchedule({ severity: 'problem', title: 'Nightly', message: `push ${login}` })],
         ['schedule, cut', renderSchedule({ severity: 'problem', title: 'Nightly', message: at(300) })],
       ]) {
         const text = m.body[0].value;
-        assert.doesNotMatch(text, /Sup3rSecretPw|A1b2C3/, name);
+        assert.doesNotMatch(text, /Sup3rSecretPw|A1b2C/, name);
         assert.match(text, /https:\/\/\*\*\*@git\.example\.test\/x|ghp_/, name);
       }
     } },

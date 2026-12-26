@@ -136,7 +136,6 @@ export function createScheduler(opts) {
   function freeSlot(pool = 'agent') {
     const p = pools[pool];
     const next = p.queue.shift();
-    // Why: The waiter takes over this slot; lowering the count here would start more agents than the cap.
     if (next) { next(); return; }
     p.active -= 1;
     wake();
@@ -330,7 +329,6 @@ export function createScheduler(opts) {
       freshPorts: (entry.trigger.freshPorts || []).filter((p) => p !== portId),
     };
     delete entry.expandsPort;
-    // Why: settle() frees the slot of a plain execution only; a slot never freed can end the run too early.
     h.composite = false;
     await takeSlot('agent');
     h.args = argsFor(node, entry);
@@ -423,7 +421,6 @@ export function createScheduler(opts) {
       if (res?.sessionId) sub.sessionId = res.sessionId;
       if (sub.status === 'done' && res && 'worktree' in res) sub.worktree = res.worktree;
       emitExec(node, sub, sub.status);
-      // Why: Without this snapshot, a crash during the fan-out makes the resume run finished tasks again.
       if (sub.status === 'done') snap();
       return res;
     } catch (err) {
@@ -601,7 +598,6 @@ export function createScheduler(opts) {
   }
 
   function holdAt(wire, token, verdict, node, executionId) {
-    // Why: Keep the first hold: replacing it would apply the answer to findings the person never saw.
     if (held.has(wire.id)) return;
     const st = wireState.get(wire.id);
     const deliveryNo = st.deliveries + 1;
@@ -694,7 +690,6 @@ export function createScheduler(opts) {
   }
 
   function snapshotObject() {
-    // Why: Several wires can hold at once; a hold left out here is never asked again after a resume.
     const gates = [...held.values()].map((g) => ({
       wireId: g.wireId, nodeId: g.nodeId, executionId: g.executionId,
       token: g.token, issues: g.issues, askId: g.askId,
@@ -741,7 +736,6 @@ export function createScheduler(opts) {
     for (const e of s.execs || []) execs.set(e.executionId, { ...e });
     ended = s.ended ? { ...s.ended, result: { ...s.ended.result } } : null;
     stopped = s.stopped && typeof s.stopped.reason === 'string' ? { ...s.stopped } : null;
-    // Why: A run paused by an older Worca has only `gate`; ignoring it loses the open question on resume.
     const gates = Array.isArray(s.gates) ? s.gates : (s.gate ? [s.gate] : []);
     if (!ended && !stopped) for (const g of gates) held.set(g.wireId, { ...g });
   }
@@ -829,7 +823,6 @@ export function createScheduler(opts) {
     }
     if (!awaitAll) return inputs.some((inp) => isFresh(inp.id));
 
-    // Why: awaitAll must not wait for loop or extra inputs: fix rounds would never run and the run would end.
     if (inputs.some((inp) => isLoopPort(node.id, inp) && isFresh(inp.id))) return true;
     let barrier = false;
     for (const inp of inputs) {
@@ -846,7 +839,6 @@ export function createScheduler(opts) {
     for (;;) {
       let fired = false;
       for (const nodeId of order) {
-        // Why: A flow card can end or stop the run mid-pass; without this, agents still start afterwards.
         if (halted()) return;
         const node = nodeById.get(nodeId);
         if (!node || running.has(nodeId) || !isReady(node)) continue;
@@ -876,7 +868,6 @@ export function createScheduler(opts) {
     return result;
   }
 
-  // Why: Without this wait, running agents still write while the harness commits and removes their checkout.
   async function settleRunning() {
     controller.abort();
     const until = Date.now() + settleGraceMs;

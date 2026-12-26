@@ -31,7 +31,6 @@ export const MAX_BRIEF_JOBS = 2;
 export const BRIEF_MAX_TURNS = 40;
 export const BRIEF_TIMEOUT_MS = 600_000;
 export const STALENESS_TIMEOUT_MS = 10_000;
-// Why: If git timed out before the page gave up, a slow check would read as a missing branch.
 const GIT_TIMEOUT_MS = STALENESS_TIMEOUT_MS + 2_000;
 export const BRIEF_PRESS_PROBE_MS = 30_000;
 export const MEMO_MS = 30_000;
@@ -248,7 +247,6 @@ export async function makeBrief(scopeType, scopeKey, { by = null, choice = null 
     picked = ok.choice;
   }
   const target = await briefTarget(scopeType, scopeKey, d, { probeMs: BRIEF_PRESS_PROBE_MS });
-  // Why: No await from here to the job: two presses would both pass the checks and pay for two looks.
   assertSwitchOn();
   const slow = target.slow || [];
   if (scopeType === 'workspace' && slow.length) throw new RequirementsError('CONFLICT', `Worca could not read ${andList(slow)} in time. Try again.`);

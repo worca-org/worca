@@ -40,8 +40,6 @@ export function readPipelineStateById(id) {
 }
 
 export function runRootSweepLookups() {
-  // Why: A lookup that fails must throw: read as 'no such run' or 'nothing kept',
-  // it lets the sweep delete work that was never saved.
   const anyRow = (id) => getDb().prepare('SELECT * FROM pipelines WHERE id = ?').get(id) || null;
   const rowById = (id) => { const row = anyRow(id); return row?.archived_at ? null : row; };
   return {
@@ -54,7 +52,6 @@ export function runRootSweepLookups() {
     membersOf: async (id) => {
       const row = anyRow(id);
       if (!row) return null;
-      // Why: Do not catch this: read as a run with no members, the sweep would delete checkouts with work in them.
       const state = rowToState(row);
       if (!state) return null;
       if (state.target === 'workspace') {

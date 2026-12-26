@@ -516,6 +516,13 @@ test('an import whose ids were all there says so', async () => {
   assert.equal(out.results[0].line, 'Those models were already imported.');
 });
 
+test('the import line names the endpoint without the login its base URL holds', async () => {
+  seed({});
+  const { deps } = fakeDeps({ importEndpoint: async (ids) => ({ created: ids, updated: [], skipped: [], baseUrl: 'http://ops:pw@127.0.0.1:8080/v1' }) });
+  const { out } = await applyAll({ access: { openai: { baseUrl: 'http://127.0.0.1:8080/v1', importModels: ['qwen3-coder'] } } }, deps);
+  assert.equal(out.results[0].line, 'Imported 1 model from http://127.0.0.1:8080/v1.');
+});
+
 test('a failed proxy swap is retried with fromStep although nothing is written', async () => {
   seed({});
   const body = { network: { networkProxy: { enabled: true, upstream: 'proxy.acme.example:8080', auth: 'ntlm' } }, work: { pipelineCostLimitUsd: 3 } };
@@ -540,6 +547,21 @@ test('an untested proxy upstream is a 400 UNTESTED and writes nothing', async ()
     (e) => e.field === 'network.networkProxy' && e.code === 'UNTESTED');
   assert.deepEqual(writes, []);
   assert.equal(readFileSync(settingsPath(), 'utf8'), before);
+});
+
+test('a new login beside a proxy that only the saved account was tested with is UNTESTED until it passed a test itself', async () => {
+  seed({});
+  const np = { enabled: true, upstream: 'proxy.acme.example:8080', auth: 'ntlm' };
+  const login = { domain: 'ACME', user: 'asmith', password: 'pw' };
+  const host = createProxyHost({ egress: () => null, io: { settings: () => ({}), preview: (p) => ({ ...p }), env: () => ({}), now: () => 0,
+    readLogin: () => ({ id: 'saved', domain: 'ACME', user: 'jdoe', label: 'ACME\\jdoe', ntHash: 'x', rejected: null }),
+    checkUpstream: async () => ({ ok: true, upstream: { upstream: 'proxy.acme.example:8080' }, results: [] }) } });
+  const { deps } = fakeDeps({ checkProxy: (patch, typed) => host.checkSave(patch, { login: typed }) });
+  await host.test(np, { record: true });
+  await planSetupApply({ network: { networkProxy: np } }, deps);
+  await assert.rejects(planSetupApply({ network: { networkProxy: np, login } }, deps), (e) => e.field === 'network.networkProxy' && e.code === 'UNTESTED');
+  await host.test(np, { record: true, login });
+  await planSetupApply({ network: { networkProxy: np, login } }, deps);
 });
 
 test('a missing proxy gate fails closed', async () => {

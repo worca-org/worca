@@ -1,10 +1,10 @@
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { rm, mkdir, writeFile, symlink } from 'node:fs/promises';
+import { rm, mkdir, readdir, writeFile, symlink } from 'node:fs/promises';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { join, dirname } from 'node:path';
-import { _resetForTests } from '../src/core/db.mjs';
+import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { createPipeline, writeState, recordArtifact } from '../src/core/artifacts.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { mainResult, readTryOutcome, readTryPatch, checkTry, runScriptCheck, SCRIPT_CHECK_MARGIN_MS } from '../src/core/workflow-tests/result.mjs';
@@ -56,6 +56,15 @@ test('the outcome: status, cost, the loop deliveries as "sent back", the help an
   assert.deepEqual([none.facts.status, none.facts.failReason, none.files], ['error', 'The try did not start.', []]);
 });
 
+test('a project try that lost its list of changed files says so; it never passes for a try that changed nothing', async () => {
+  const { id, dir } = await seedTry();
+  await writeFile(join(dir, 'results.json'), JSON.stringify({ newFiles: [], changedFiles: [] }));
+  getDb().prepare('UPDATE pipelines SET branch = ? WHERE id = ?').run(JSON.stringify({ baseSha: 'a'.repeat(40) }), id);
+  assert.deepEqual((await readTryOutcome(id)).project.touched, []);
+  await rm(join(dir, 'results.json'));
+  assert.equal((await readTryOutcome(id)).project.touched, null);
+});
+
 test('checkTry: built-in checks on the result, then the script checks; a try that did not finish runs no script', async () => {
   const t = await seedTry({ work: { 'brief.md': BRIEF }, wireDeliveries: { w: 3 } });
   const example = {
@@ -102,6 +111,28 @@ test('a script check runs on a copy of the result folder, waits while the bench 
   assert.equal(gone.worcaProblem, undefined);
   const threw = await runScriptCheck({ kind: 'script', key: 'x' }, { pipelineId: t.id, runBench: async () => { throw new Error('bench exploded'); } });
   assert.equal(threw.worcaProblem, true, 'another bench throw stays a Worca problem');
+});
+
+test('a script check of a try that made no files runs in an empty folder', async () => {
+  const t = await seedTry();
+  let files = null;
+  const r = await runScriptCheck({ kind: 'script', key: 'a' }, { pipelineId: t.id, runBench: async (req) => {
+    files = await readdir(req.cwd.dir);
+    return { status: 'clean', verdict: { issues: [] } };
+  } });
+  assert.deepEqual([r, files], [{ met: true, value: 'Met' }, []]);
+});
+
+test('script checks started together run one after the other', async () => {
+  const log = [];
+  const runBench = async ({ key }) => {
+    log.push(`${key} starts`);
+    await new Promise(setImmediate);
+    log.push(`${key} ends`);
+    return { status: 'clean', verdict: { issues: [] } };
+  };
+  await Promise.all(['a', 'b'].map((key) => runScriptCheck({ kind: 'script', key }, { cwdDir: projectDir, timeoutOf: async () => 1000, runBench })));
+  assert.deepEqual(log, ['a starts', 'a ends', 'b starts', 'b ends']);
 });
 
 test('a stuck script check times out, frees the queue, and still removes its copy once it settles', async () => {

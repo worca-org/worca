@@ -311,7 +311,6 @@ export async function memberChangeEvidence(m, { summary = null, counts = null, l
   }
   if (!live || !m.projectDir || !m.feature || !m.source) return unknown;
   const n = await commitsAhead(m.projectDir, m.source, m.feature);
-  // Why: No answer from git is no proof: read as zero commits, it hides a member that has work.
   if (n == null) return unknown;
   if (n === 0) return { affected: false, files: 0, added: 0, removed: 0, frozen: false };
   const d = await diffShortstat(m.projectDir, m.source, m.feature);
@@ -406,7 +405,6 @@ function stepRowToStep(r) {
   return step;
 }
 
-// Why: Rows of old runs hold workspaces/<id> and target 'project': without this their links lead nowhere.
 export const bareWorkspaceKey = (row) => (row.workspace_key ? String(row.workspace_key).replace(/^workspaces\//, '') : null);
 
 export function planRefState(ref) {

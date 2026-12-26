@@ -25,10 +25,16 @@ test('a link works on 2xx (or 401, 403, 429) after at most 3 redirects; http is 
   assert.ok(s.seen.includes('https://b.example/z'), 'http became https');
   assert.equal(await linkState('https://c.example/', { transport: s.transport }), 'works', 'P4-Q9: the site answered but refuses bots');
   assert.equal(await linkState('https://in.example/', { transport: s.transport }), 'broken', 'resolves to a private address');
-  assert.equal(await linkState('https://user:pw@a.example/x', { transport: s.transport }), 'broken', 'no credentials in a link');
   const loop = site({ 'https://l.example/1': { status: 302, location: '/2' }, 'https://l.example/2': { status: 302, location: '/3' },
     'https://l.example/3': { status: 302, location: '/4' }, 'https://l.example/4': { status: 302, location: '/5' } });
   assert.equal(await linkState('https://l.example/1', { transport: loop.transport }), 'broken');
+});
+
+test('a link with a user name or a password in it is never opened: its host would get them', async () => {
+  const dialled = [];
+  const transport = async ({ url }) => { dialled.push(url.href); return { status: 200, headers: {}, destroy() {} }; };
+  for (const who of ['user:pw', 'user', ':pw']) assert.equal(await linkState(`https://${who}@a.example/x`, { transport }), 'broken', who);
+  assert.deepEqual(dialled, []);
 });
 
 test('C1: IP-address hosts and ports other than 443 are refused on every hop, and never dialled', async () => {
@@ -63,7 +69,7 @@ test('I12: no answer at all is broken when another link answered, and not checke
 test('N9: a link that may carry data is never opened; alone it leaves the check not checked', async () => {
   const s = site({ 'https://a.example/x': { status: 200 } });
   const data = `https://b.example/c?d=${'QUJD'.repeat(30)}`;
-  assert.equal(await linkState(data, { transport: s.transport }), 'skipped');
+  for (const link of [data, `https://b.example/${'QUJD'.repeat(30)}/x`]) assert.equal(await linkState(link, { transport: s.transport }), 'skipped', link);
   assert.deepEqual(s.seen, [], 'never dialled');
   assert.deepEqual(await checkLinks(`See ${data}`, { transport: s.transport }),
     { met: false, notChecked: true, value: 'Not checked: Worca does not open links that may carry data' });

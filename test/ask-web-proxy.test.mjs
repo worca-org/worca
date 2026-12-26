@@ -70,6 +70,29 @@ test('httpsProxyFor: HTTPS_PROXY then HTTP_PROXY; NO_PROXY hosts, domains, ports
   ]);
 });
 
+test('every direct request looks its host up itself, once, and dials that address on a new socket', async (t) => {
+  if (!cert) { t.skip('openssl is not available'); return; }
+  const sockets = new Set();
+  target.on('secureConnection', (s) => sockets.add(s));
+  const url = new URL(`https://${HOST}:${target.address().port}/page`);
+  let lookups = 0;
+  const lookup = (_host, opts, cb) => { lookups += 1; if (opts.all) cb(null, [{ address: '127.0.0.1', family: 4 }]); else cb(null, '127.0.0.1', 4); };
+  for (const n of [1, 2]) {
+    const res = await httpsTransport({ url, lookup, headers: {}, env: {}, ca: cert.cert, signal: AbortSignal.timeout(5000) });
+    let text = '';
+    for await (const chunk of res.body) text += chunk;
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual([text, lookups, sockets.size], ['hello via tunnel /page', n, n]);
+  }
+});
+
+test('a proxy URL that cannot be used is refused without showing its password', async () => {
+  for (const proxy of ['socks5://me:s3cret@proxy.example:1080', 'http://me:s3cret@']) {
+    await assert.rejects(httpsTransport({ url: new URL(`https://${HOST}/`), lookup: noDns, headers: {}, env: { HTTPS_PROXY: proxy } }),
+      (e) => /not a valid proxy URL/.test(e.message) && !e.message.includes('s3cret'), proxy);
+  }
+});
+
 test('web_fetch tunnels through HTTPS_PROXY, stays direct for NO_PROXY, and still refuses private targets', async (t) => {
   if (!cert) { t.skip('openssl is not available'); return; }
   await checkRows([

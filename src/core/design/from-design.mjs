@@ -3,7 +3,6 @@ import { selectThreadDesign } from './chat-thread.mjs';
 import { getDesign } from './store.mjs';
 import { copyLatestVersionInto } from './versions.mjs';
 
-// Why: The copy is synchronous: without these caps a large design freezes the server.
 export const FROM_DESIGN_LIMITS = Object.freeze({ files: 500, bytes: 64 * 1024 * 1024 });
 export const FROM_DIR = '.from';
 

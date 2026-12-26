@@ -118,7 +118,6 @@ function cliRetryText(y) {
     const [, key, value] = m;
     if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) return line;
     if (value.startsWith('[') && value.endsWith(']')) {
-      // Why: This parse throws on a value like [a] [b]: uncaught, a skill Claude Code can read is refused.
       try { if (Array.isArray(parseYaml(value, YAML_OPTIONS))) return line; } catch {}
     }
     return CLI_RETRY_SYNTAX_RE.test(value) ? `${key}: "${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"` : line;

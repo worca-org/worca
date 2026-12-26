@@ -69,7 +69,6 @@ const TERMS_PER_MEMBER_IN_BRIEF = 8;
 const HOST_ADDRESSED = Object.freeze(['http', 'grpc', 'graphql', 'service']);
 const arr = (v) => (Array.isArray(v) ? v : []);
 const isObj = (v) => v !== null && typeof v === 'object';
-// Why: A name with U+2028, U+0085, \v or \f would forge a line in the brief an agent follows.
 export const one = (v) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '').replace(/[\r\n\v\f\x85\p{Zl}\p{Zp}]+/gu, ' ');
 
 export function usageBriefPath(key) {
@@ -120,7 +119,6 @@ function extractMembers(extract) {
 }
 
 const evidenceOf = (f) => ({ file: f.file, line: f.line, match: f.match });
-// Why: Redaction can miss a secret in an unverified match, detail or target: a rejected fact keeps none.
 const rejectedFact = (f) => ({ kind: f.kind, key: (f.kind === 'http' ? cutQuery(redactSecrets(String(f.key ?? ''))) : redactSecrets(String(f.key ?? ''))).slice(0, 200), file: redactSecrets(String(f.file ?? '')).slice(0, 300), line: f.line });
 
 function dedupe(facts, limits) {
@@ -300,7 +298,6 @@ async function scanMember(m, entries, resolved, limits, aliasIndex) {
         perEntry.set(e.id, n + 1);
         let match = lit.raw.slice(0, limits.MATCH_MAX);
         match = cutQuery(match);
-        // Why: A URL cut in the middle is redacted unlike its whole line, so a citation of it fails to verify.
         while (match.length < lit.raw.length && match.length > 1 && redactSecrets(match) !== match) match = match.slice(0, -1);
         list.push({ entry: e.id, file: rel, line: lit.line, match, via });
       }
@@ -322,7 +319,6 @@ export async function buildCatalog({ extract, survey, limits = LIMITS } = {}) {
     if (surveyDoc) {
       for (const e of checked.errors) {
         const m = /^members\.([^.[:]+)/.exec(e);
-        // Why: This is stored: the raw message repeats the agent's text, which may hold a credential.
         out.rejected.push({ member: m ? redactSecrets(m[1]).slice(0, 100) : null, source: 'survey', reason: storedCheckError(e), fact: null });
       }
     }

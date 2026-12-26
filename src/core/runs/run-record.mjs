@@ -48,7 +48,6 @@ export async function writeStepQuestions(pipelineId, stepKey, round, { agentKey,
       }
     });
   } catch (err) {
-    // Why: A throw here would stop the run whose questions this only records, so a failed write is dropped.
     const msg = err && err.message ? err.message : String(err);
     if (!/locked|busy/i.test(msg)) console.warn(`[artifacts] step_questions write dropped: ${msg}`);
   }
@@ -80,7 +79,6 @@ function formAnswerOf(aWrap) {
   return { form: aWrap.form, version: aWrap.version, values: aWrap.values && typeof aWrap.values === 'object' ? aWrap.values : {} };
 }
 
-// Why: Sorted by step_key, the tenth step would come before the second; rowid keeps the order of asking.
 export function readStepQuestions(pipelineId) {
   const rows = getDb().prepare(
     'SELECT step_key, round, node_id, agent_key, questions, answers FROM step_questions WHERE pipeline_id = ? ORDER BY rowid'
@@ -176,7 +174,7 @@ export function appendAuditById(id, markdownLine, { actor = null } = {}) {
 }
 
 export const PIPELINE_COLUMNS = {
-  creationOnly: [
+  insertOnly: [
     'id', 'project_key', 'workspace_key', 'target', 'title', 'prompt', 'started_at', 'source_type', 'source_ref', 'guardrails_id',
     'started_by', 'started_by_source', 'run_setup', 'pr_auto', 'rerun_of', 'plan_ref', 'extras_names', 'is_test',
   ],
@@ -201,9 +199,9 @@ export const PIPELINE_COLUMNS = {
   },
 };
 
-function pipelineUpsertSql({ creationOnly, live, keptWhenNull, clock }) {
+function pipelineUpsertSql({ insertOnly, live, keptWhenNull, clock }) {
   const insert = [
-    ...[...creationOnly, ...live, ...keptWhenNull].map((c) => [c, `@${c}`]),
+    ...[...insertOnly, ...live, ...keptWhenNull].map((c) => [c, `@${c}`]),
     ...Object.entries(clock).map(([c, sql]) => [c, sql.insert]),
   ];
   const update = [
@@ -369,7 +367,6 @@ export function persistMemberPrState(pipelineId, memberKey, pr) {
           pr_state = excluded.pr_state, pr_checked_at = excluded.pr_checked_at
       `).run(pipelineId, memberKey, pr.url, pr.number ?? null, String(pr.state || 'OPEN').toUpperCase(), now);
       const rollup = rollupMemberPrs(readMemberPrStates(pipelineId));
-      // Why: The statistics date a run by updated_at, so a PR that is seen later must not move it.
       if (rollup) {
         getDb().prepare('UPDATE pipelines SET pr_url = ?, pr_number = ?, pr_state = ?, pr_checked_at = ? WHERE id = ?')
           .run(rollup.url, rollup.number, rollup.state, now, pipelineId);

@@ -158,6 +158,18 @@ test('uncommitted changes are kept with the example; a Folder project and a miss
   assert.match(folder.body.error, /is a Folder project\. Worca can test examples on Git projects for now\. Pick a Git project\.$/);
 });
 
+test('switching the uncommitted changes of an example off keeps its branch, whatever branch the folder is on by then', async () => {
+  writeFileSync(join(real, 'CHANGELOG.md'), '# Changelog\n\n## Changed\n');
+  const { example } = (await call('POST', `${WF}/examples`, { name: 'Changes off', request: 'r', project: { key, includeChanges: true } })).body;
+  git(real, 'checkout', '-q', '--', 'CHANGELOG.md');
+  git(real, 'checkout', '-q', '-b', 'elsewhere');
+  try {
+    const off = await call('PUT', `${WF}/examples/${example.id}`, { project: { key, includeChanges: false } });
+    assert.equal(off.status, 200, JSON.stringify(off.body));
+    assert.deepEqual([off.body.example.project.changesSha256, off.body.example.project.startRef], [null, 'main']);
+  } finally { git(real, 'checkout', '-q', 'main'); }
+});
+
 test('Task 10 review: the setup is cleared with "", kept with null or left out; a kept pin saves while its folder is missing', async () => {
   const moved = templateRepo('wftpmove', { branch: 'main', user: true, files: { 'README.md': '# m\n' } });
   const { insertProject } = await import('../src/core/projects.mjs');

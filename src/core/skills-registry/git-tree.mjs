@@ -1,6 +1,5 @@
 import { SKILL_LIMITS, SKILL_LINKS_AND_FOLDERS_MAX } from './inspect.mjs';
 
-// Why: git archive reads a glob character here as a pattern: it would extract folders that the limits never counted.
 export const PATH_SEGMENT_RE = /^(?![-:])[^\x00-\x1f\x7f*?[\]\\]+$/;
 export const isRepoFolder = (p) => p.split('/').every((seg) => PATH_SEGMENT_RE.test(seg) && seg !== '.' && seg !== '..');
 

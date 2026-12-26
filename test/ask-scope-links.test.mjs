@@ -88,6 +88,7 @@ test('messageLinkTargets: http links ignored, trailing punctuation stripped, dup
   assert.equal(got[19].target.repo, 'R19');
   const t0 = process.cpuUsage();
   messageLinkTargets('https://' + 'a'.repeat(200000) + ' ' + 'x '.repeat(100000));
+  messageLinkTargets(`https://a${','.repeat(100000)}b`);
   const used = process.cpuUsage(t0);
   assert.ok((used.user + used.system) / 1000 < 1000, 'scan stays linear');
 });

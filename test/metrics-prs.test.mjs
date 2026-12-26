@@ -2,9 +2,11 @@ import { test, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, writeFileSync, symlinkSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { tmpDir } from './helpers/tmp.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { withEnv } from './helpers/with-env.mjs';
+import { addProject, removeProject } from '../src/core/projects.mjs';
 import { worktreePath, azureCoordsForSlug } from '../src/core/metrics/sync.mjs';
 import {
   resolveRunPrs, listPrEvents, parsePrEvent, readPrEventsFromDir, buildBranchQuery, cacheFresh, cachePath, isGithubSlug, parsePrUrl,
@@ -69,6 +71,20 @@ test('event files: only <number>.json regular files inside prs/, no symlinks', (
   return readPrEventsFromDir(dir).then((evs) => assert.deepEqual(evs.map((e) => e.number), [1]));
 });
 
+test('event files are not read when .worca-metrics or its prs folder is a link: it can lead out of the checkout', { skip: process.platform === 'win32' }, async (t) => {
+  const outside = tmpDir('worca-metrics-prs-outside-');
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  mkdirSync(join(outside, 'prs'));
+  writeFileSync(join(outside, 'prs', '1.json'), JSON.stringify({ v: 1, kind: 'pr', repo: 'a/b', number: 1, head: 'h', state: 'OPEN' }));
+  const whole = worktreePath('acme/linked-whole');
+  mkdirSync(whole, { recursive: true });
+  symlinkSync(outside, join(whole, '.worca-metrics'));
+  const inner = worktreePath('acme/linked-prs');
+  mkdirSync(join(inner, '.worca-metrics'), { recursive: true });
+  symlinkSync(join(outside, 'prs'), join(inner, '.worca-metrics', 'prs'));
+  assert.deepEqual([await readPrEventsFromDir(whole), await readPrEventsFromDir(inner)], [[], []]);
+});
+
 test('GraphQL batch: aliased per branch, strings JSON-escaped', () => {
   const q = buildBranchQuery([{ repo: 'acme/api', branch: 'worca/x-"y"' }, { repo: 'o/r', branch: 'b' }]);
   assert.match(q, /q0: repository\(owner: "acme", name: "api"\) \{ pullRequests\(headRefName: "worca\/x-\\"y\\""/);
@@ -121,6 +137,30 @@ test('gh fills the gaps in batches, answers are cached, and a merged PR is not a
   assert.ok(/headRefName: "b1"/.test(asked));
   const cache = JSON.parse(readFileSync(cachePath(), 'utf8'));
   assert.equal(cache.v, 1);
+});
+
+test('a pr-cache.json that cannot be written does not cost the answer', async (t) => {
+  _testing.setNow(() => NOW);
+  _testing.setRunner(fakeGh({ prsByBranch: { x: [{ number: 5, state: 'OPEN', headRefName: 'x' }] } }));
+  const clear = () => rmSync(cachePath(), { recursive: true, force: true });
+  clear();
+  mkdirSync(cachePath(), { recursive: true });
+  t.after(clear);
+  const { prs } = await resolveRunPrs({ runs: [{ id: 'nc', repos: ['acme/no-cache'], branch: 'x' }], sinks: [] });
+  assert.deepEqual(prs.nc.map((p) => p.number), [5]);
+});
+
+test('gh fails for one repository of a batch: the others keep their answers, only that one stays unknown', async () => {
+  _testing.setNow(() => NOW);
+  const gh = fakeGh({ prsByBranch: { seen: [{ number: 6, state: 'OPEN', headRefName: 'seen' }] } });
+  _testing.setRunner(async (cmd, args) => {
+    const answer = await gh(cmd, args);
+    return args[0] === 'api' ? { ...answer, ok: false, code: 1, stderr: 'gh: Could not resolve to a Repository' } : answer;
+  });
+  const runs = [{ id: 'closed', repos: ['acme/no-entry'], branch: 'no-access' }, { id: 'open', repos: ['acme/half-batch'], branch: 'seen' }];
+  const { prs } = await resolveRunPrs({ runs, sinks: [] });
+  assert.equal(prs.closed, null);
+  assert.deepEqual(prs.open.map((p) => p.number), [6]);
 });
 
 test('degrades: no gh on PATH, gh signed out, non-GitHub repos, unreachable repos', async () => {
@@ -284,6 +324,16 @@ test('Azure DevOps repos: one PR listing per repo, matched to branches, cached; 
   });
 });
 
+test('a pull request from a fork is not the run\'s, even when its branch has the same name', async () => {
+  freshCache();
+  _testing.setNow(() => NOW);
+  const own = { pullRequestId: 21, status: 'active', creationDate: '2026-09-22T10:00:00Z', sourceRefName: 'refs/heads/worca/a', targetRefName: 'refs/heads/main' };
+  const forked = { ...own, pullRequestId: 22, forkSource: { repository: { name: 'api' } } };
+  azurePr._testing.setFetch(async () => ({ status: 200, ok: true, json: async () => ({ value: [forked, own] }) }));
+  const { prs } = await withEnv({ ...NO_ADO, WORCA_ADO_TOKEN: 'pat' }, () => resolveRunPrs({ runs: AZ_RUNS.slice(0, 1), coordsFor: COORDS }));
+  assert.deepEqual(prs.r1.map((p) => p.number), [21]);
+});
+
 test('Azure without a token → status.azure missing; a refused token → unauthenticated; never unsupported, never cached', async () => {
   freshCache();
   _testing.setNow(() => NOW);
@@ -378,6 +428,15 @@ test('parsePrUrl / forgeOfSlug know Azure', () => {
 test('azureCoordsForSlug: without a local repo for the slug, the slug\'s own segments (D15)', async () => {
   assert.deepEqual(await azureCoordsForSlug('dev.azure.com/Acme/Shop/Api'), { org: 'acme', project: 'shop', repo: 'api' });
   assert.equal(await azureCoordsForSlug('acme/api'), null);
+});
+
+test('azureCoordsForSlug: a local repository gives the real names, which the slug has folded', async () => {
+  const dir = tmpDir('worca-ado-names-');
+  execFileSync('git', ['init', '-q', dir]);
+  execFileSync('git', ['remote', 'add', 'origin', 'https://dev.azure.com/Acme/My%20Shop/_git/Web%20API'], { cwd: dir });
+  await addProject({ name: 'web-api', path: dir });
+  assert.deepEqual(await azureCoordsForSlug('dev.azure.com/acme/my-shop/web-api'), { org: 'Acme', project: 'My Shop', repo: 'Web API' });
+  await removeProject('web-api');
 });
 
 test('Bitbucket repos: one query per 10 branches, merge date from the merge commit, cached; status.bitbucket ok', async () => {

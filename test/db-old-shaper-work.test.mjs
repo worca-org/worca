@@ -101,6 +101,13 @@ test('a schema without the tables gives zeros; a feature table without the ship 
   assert.equal(w.total, 2);
 });
 
+test('old work that SQLite cannot hand over counts as none: the upgrade of the database goes on', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec("CREATE TABLE pipelines (id, status TEXT, shape_stats TEXT); INSERT INTO pipelines VALUES (9007199254740993, 'paused', '{}')");
+  assert.throws(() => db.prepare('SELECT id FROM pipelines').all(), { code: 'ERR_OUT_OF_RANGE' });
+  assert.deepEqual(oldShaperWork(db).runs, []);
+});
+
 const homes = [];
 after(() => { _resetForTests(); for (const h of homes) rmSync(h, { recursive: true, force: true }); });
 function freshDb() {
@@ -276,7 +283,8 @@ test('removeClosedFeatureFiles never follows a record that names another folder'
   const db = freshDb();
   seedOldShaperWork(db);
   const rec = closeOldShaperWork(db);
-  const forged = { ...rec, features: [{ id: '../t_shape', was: 'active', files: stagedDir('t_shape') }, { id: 'f_open', was: 'active', files: stagedDir('t_shape') }] };
+  const forged = { ...rec, features: [{ id: '../t_shape', was: 'active', files: stagedDir('t_shape') }, { id: 'f_open', was: 'active', files: stagedDir('t_shape') },
+    { id: 'x/../t_shape', was: 'active', files: stagedDir('t_shape') }] };
   db.prepare("UPDATE store_meta SET data = ? WHERE key = 'old-shaper-closed'").run(JSON.stringify(forged));
   assert.equal(removeClosedFeatureFiles(db), 0);
   assert.ok(existsSync(stagedDir('t_shape')));

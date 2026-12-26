@@ -292,7 +292,6 @@ function escapeHidden(html, keep) {
 }
 
 export function stripBuildDoc(html, { nonce, dropLinks = false } = {}) {
-  // Why: No length cap: a doc with embedded pictures can be very long, and a cut would drop its tail.
   const text = String(html ?? '');
   const keepNonce = typeof nonce === 'string' && nonce !== '' ? nonce : null;
   const cuts = [];
@@ -302,13 +301,11 @@ export function stripBuildDoc(html, { nonce, dropLinks = false } = {}) {
   const parser = new Parser({
     onopentagname(name) {
       if (stack.length >= BUILD_MAX_DEPTH) throw new RangeError(`stripBuildDoc: the build doc nests elements more than ${BUILD_MAX_DEPTH} deep`);
-      // Why: After `</p >` parser.startIndex points at that `>`: a cut from there would eat it.
       const start = text.lastIndexOf('<', parser.endIndex - 1);
       tag = { start, nameEnd: parser.endIndex, attrsEnd: parser.endIndex, attrs: [] };
       stack.push({ name, parserStart: parser.startIndex, drop: DROP_WHOLE.has(name) ? start : -1, keep: -1 });
     },
     onattribute(name, value, quote) {
-      // Why: htmlparser2 skips a form inside a form but still reports its attributes: there is no tag then.
       if (!tag) return;
       tag.attrs.push([name, value, quote]);
       tag.attrsEnd = parser.endIndex;

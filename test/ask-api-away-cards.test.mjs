@@ -5,7 +5,8 @@ import { rm } from 'node:fs/promises';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { checkRows } from './helpers/rows.mjs';
-import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
+import { getDb, _resetForTests as closeDbForTests } from '../src/core/db.mjs';
+import { projectKey as keyOfFolder } from '../src/core/store.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -106,4 +107,19 @@ test('a project-level card writes under the key the reader uses', async () => {
   const a = await get(`/api/away-mode?projectDir=${encodeURIComponent(project.path)}`);
   assert.equal(a.sources.graceMinutes, 'project');
   assert.equal(a.config.graceMinutes, 45);
+});
+
+test('a project whose git root moved has one away layer: its old and its new key both read and write it', async () => {
+  const { applyAwayChange, defaultAwayDeps } = await import('../src/core/ask/away-deps.mjs');
+  const dir = tmpDir('worca-cc-awaymoved-');
+  const keys = ['registered-00000001', keyOfFolder(dir)];
+  getDb().prepare("INSERT INTO projects (key, name, path, created_at) VALUES (?, 'Moved', ?, '2026-10-21T00:00:00.000Z')").run(keys[0], dir);
+  for (const [i, projectKey] of keys.entries()) {
+    const graceMinutes = 41 + i;
+    await applyAwayChange(await realCard({ level: 'project', projectKey, set: { graceMinutes } }));
+    for (const key of keys) {
+      const { config, sources } = await defaultAwayDeps().away.read({ projectKey: key });
+      assert.deepEqual([config.graceMinutes, sources.graceMinutes], [graceMinutes, 'project'], `written by ${projectKey}, read by ${key}`);
+    }
+  }
 });

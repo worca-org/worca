@@ -208,6 +208,17 @@ test('code: implementation review cycle 1 — typed and labelled client instance
   assert.ok(chain(70).ambiguous.has('API'));
 });
 
+test('code: bases that each build on the one before are dropped once the path is over 500 characters', () => {
+  const chain = baseBindings(`const a0 = '/segment';\n${Array.from({ length: 70 }, (_, i) => `const a${i + 1} = a${i} + '/segment';\n`).join('')}`);
+  assert.deepEqual([chain.get('a61').prefix.length, chain.get('a62'), chain.get('a70')], [496, undefined, undefined]);
+  assert.ok(chain.ambiguous.has('a62') && chain.ambiguous.has('a70'));
+});
+
+test('code: a URL password holding a raw `/` never becomes the target host', () => {
+  const { target, path } = urlOf({ kind: 'literal', value: 'http://svc:Zq9/pw@billing:8080/api/x' });
+  assert.deepEqual([target, path], ['billing:8080', '/api/x']);
+});
+
 test('code: implementation review cycle 2 — a base P1 reads as a public host names no target; a qualified switch label is no instance name', () => {
   assert.deepEqual(['config.usersUrl', 'settings.billing_url', 'environment.apiUrl', 'API', 'window.location.origin', 'location.origin', 'config.api', 'config.api_url'].map(hostShapedName),
     [false, false, false, false, true, true, true, false], 'dotted, no upper-case letter, no _, no config-key stem: what the catalog reads as a public dotted host');

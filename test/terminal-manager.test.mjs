@@ -1,14 +1,15 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, rmSync, renameSync, mkdirSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, rmSync, renameSync, mkdirSync, existsSync, writeFileSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { TerminalManager, MAX_SESSIONS, REPLAY_CHARS } from '../src/core/terminal/manager.mjs';
 import { listAudit, getBlock, getSession } from '../src/core/terminal/store.mjs';
 import { pidAlive, winShellPid, parseMsysPs, msysPsFor, msysCommandPids } from '../src/core/terminal/pty.mjs';
 import { shellKind } from '../src/core/terminal/shell.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 useTempHome(after);
 const work = tmpDir('term-mgr-');
@@ -68,6 +69,14 @@ test('close ends the shell and a backgrounded job too; the pid file empties', { 
   assert.equal(getSession(s.id).closedBy, 'ada');
   await waitFor(() => !pidAlive(bg));
   assert.deepEqual(JSON.parse(readFileSync(pidFile, 'utf8')), []);
+});
+
+test('close also ends a job started with nohup, which outlives its shell', { skip: !BASH || process.platform === 'win32' }, async () => {
+  const s = await mgr.open({ cwd: work, scope: 'run', by: 'ada', baseEnv });
+  mgr.write(s.id, 'nohup sleep 30 >/dev/null 2>&1 & echo job=$!\n', 'ada');
+  const job = await waitFor(() => { const m = /job=(\d+)/.exec(mgr.replay(s.id).data); return m && Number(m[1]); });
+  await mgr.close(s.id, 'ada');
+  await waitFor(() => !pidAlive(job), 5000);
 });
 
 test('the folder watch notices a removed and a re-created folder', { skip: !BASH }, async () => {
@@ -416,18 +425,71 @@ test('runCommand: two Enters from a person are two prompt marks; Ask waits for b
   assert.equal(m.get(s.id).currentBlock.runBy, 'ask:x');
 });
 
-test('runCommand under a PTY: Stop on an idle shell is answered by a prompt mark Ask waits for', async () => {
-  const { m, writes, mark } = fakeShell(['A'], 'pty');
+test('runCommand under a PTY: Stop or a typed Ctrl+C on an idle shell is answered by a prompt mark Ask waits for', async () => {
+  for (const stop of [(m, id) => m.interrupt(id, 'ada'), (m, id) => m.write(id, '\x03', 'ada')]) {
+    const { m, writes, mark } = fakeShell(['A'], 'pty');
+    const s = await m.open({ cwd: work, scope: 'project', by: 'ask:x', baseEnv, agent: true });
+    stop(m, s.id);
+    const p = m.runCommand(s.id, 'npm ci', { by: 'ask:x', ackMs: 5000, readyMs: 5000 });
+    assert.deepEqual(writes, ['\x03']);
+    mark('A');
+    await new Promise((r) => setImmediate(r));
+    assert.equal(writes.at(-1), '\x15npm ci\r');
+    mark('C');
+    assert.deepEqual(await p, { seq: 1 });
+    assert.equal(m.get(s.id).currentBlock.runBy, 'ask:x');
+  }
+});
+
+test('runCommand: of two callers that wait for the same first prompt, one types and the other is refused BUSY', async () => {
+  const { m, writes, mark } = fakeShell([]);
   const s = await m.open({ cwd: work, scope: 'project', by: 'ask:x', baseEnv, agent: true });
-  m.interrupt(s.id, 'ada');
-  const p = m.runCommand(s.id, 'npm ci', { by: 'ask:x', ackMs: 5000, readyMs: 5000 });
-  assert.deepEqual(writes, ['\x03']);
+  const [first, second] = ['npm ci', 'npm test'].map((c) => m.runCommand(s.id, c, { by: 'ask:x', ackMs: 5000, readyMs: 5000 }));
+  const refused = assert.rejects(second, { code: 'BUSY' });
   mark('A');
   await new Promise((r) => setImmediate(r));
-  assert.equal(writes.at(-1), '\x15npm ci\r');
+  assert.deepEqual(writes, ['npm ci\n']);
   mark('C');
-  assert.deepEqual(await p, { seq: 1 });
-  assert.equal(m.get(s.id).currentBlock.runBy, 'ask:x');
+  assert.deepEqual(await first, { seq: 1 });
+  await refused;
+});
+
+test('command marks that carry the session id, which every command sees in its env, make no block and no audit row', async () => {
+  const { m, emit } = fakeShell(['A']);
+  const s = await m.open({ cwd: work, scope: 'project', by: 'ada', baseEnv });
+  for (const k of ['C', 'D']) emit(`\x1b]133;${k};${s.id}\x07`);
+  assert.deepEqual([m.get(s.id).commands, getBlock(s.id, 1), listAudit({ sessionId: s.id }).map((a) => a.action)], [0, null, ['open']]);
+});
+
+test('close ends the session although no exit event ever comes (a daemon holds the pipes of the shell open)', async (t) => {
+  const { m } = fakeShell(['A']);
+  const s = await m.open({ cwd: work, scope: 'project', by: 'ada', baseEnv });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let closed = false;
+  const done = m.close(s.id, 'ada').then((v) => { closed = v; });
+  for (let i = 0; i < 20 && !closed; i++) { t.mock.timers.tick(1000); await new Promise((r) => setImmediate(r)); }
+  await done;
+  assert.deepEqual([closed, m.get(s.id).status, m.live().length], [true, 'closed', 0]);
+});
+
+test('a pid file that cannot be written (a full disk) stops neither the opening nor the end of a session', async () => {
+  const { m, exit } = fakeShell(['A']);
+  writeFileSync(join(work, 'no-folder'), '');
+  m.pidFile = join(work, 'no-folder', 'live.json');
+  const s = await m.open({ cwd: work, scope: 'project', by: 'ada', baseEnv });
+  exit();
+  assert.equal(m.get(s.id).status, 'exited');
+});
+
+test('Git Bash on Windows: opening a terminal finds the real shell behind the launcher and keeps its pid on the handle, for the exit of the server', { skip: process.platform === 'win32' && 'the stand-in powershell.exe is a shell script' }, async () => {
+  const bin = join(work, 'win-bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'powershell.exe'), "#!/bin/sh\nprintf '4242 1 100 bash.exe\\n4243 4242 111 bash.exe\\n'\n", { mode: 0o755 });
+  const proc = { pid: 4242, mode: 'pipes', write() {}, resize() {}, signal() {}, onData() {}, onExit() {} };
+  const m = new TerminalManager({ platform: 'win32', ptyInfo: () => ({ pty: null }), shell: () => ({ file: 'C:\\Git\\bin\\bash.exe', kind: 'bash', platform: 'win32' }), spawnImpl: () => proc });
+  await withEnv({ PATH: `${bin}${delimiter}${process.env.PATH}` }, () => m.open({ cwd: work, scope: 'run', by: 'ada', baseEnv }));
+  await waitFor(() => proc.winShellPid, 5000);
+  assert.equal(proc.winShellPid, 4243);
 });
 
 test('runCommand: an Enter bash never answers (a continuation prompt) does not hold Ask past the settle time', async () => {

@@ -99,7 +99,6 @@ export const DETECT_CHECKS = Object.freeze([
       : facts.signedIn ? ['ok', 'GitHub CLI is installed and signed in.', facts]
         : ['warn', 'GitHub CLI is installed but not signed in.', facts];
   } },
-  // Why: Beside the egress sidecar HTTPS_PROXY is the sidecar, and Setup would save it as the company proxy.
   { id: 'proxyEnv', label: 'Proxy in your environment', run: (p) => (sidecarConfigured(p.processEnv ? p.processEnv() : {}) ? {} : p.sourceEnv()), read: (env) => {
     const raw = env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy;
     const host = raw ? proxyHostOf(raw) : null;

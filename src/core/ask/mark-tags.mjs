@@ -4,7 +4,6 @@ import { join } from 'node:path';
 import { worcaHome } from '../projects.mjs';
 import { maskTagged } from './redact.mjs';
 
-// Why: Under another name the chat could read this secret: deny-rules.mjs refuses the file by its name.
 export const MARK_KEY_FILE = 'chat-marks.key';
 const ownKeys = new Map();
 

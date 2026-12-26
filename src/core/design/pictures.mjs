@@ -49,7 +49,6 @@ export const DESK_REASONS = Object.freeze({
 });
 
 const OPEN_KEPT = fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0);
-// Why: An agent can swap its file for a FIFO after the check: a plain open would then block the server.
 const OPEN_ASK = fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0);
 const ASK_FILE_RE = /^(.+)\.ask\.json$/;
 const AT_MAX = 40;
@@ -176,7 +175,6 @@ export function createPictureDesk({
       return null;
     }
   };
-  // Why: Write a temp file and rename it: a direct write goes through a link an agent put at this name.
   const writeDone = (base, body) => {
     placeWorkBytes(designId, base, `${body.name}.done.json`, Buffer.from(JSON.stringify(body)));
   };
@@ -269,7 +267,6 @@ export function createPictureDesk({
         fail(ask, reason, { ms, making: true });
         return;
       }
-      // Why: Once the answer came the call is paid: a stop from here on must not drop it, it has to be booked.
       let size = null;
       try {
         size = Buffer.isBuffer(got?.bytes) && got.bytes.length <= PICTURE_BYTES_MAX ? pictureSize(got.bytes) : null;

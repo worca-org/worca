@@ -76,6 +76,22 @@ test('recover marks live builds and agents interrupted; paused stays; a running 
   assert.equal(recoverDesignBuilds(), 0, 'nothing left to recover');
 });
 
+test('a build whose row cannot be closed after a restart never leaves the later ones marked as running', () => {
+  const [broken, later] = ['2026-01-01T00:00:00.000Z', '2026-01-02T00:00:00.000Z'].map((startedAt) => updateBuild(
+    createBuild({ designId: newDesign().id, kind: 'first', brief: 'x' }, { by: 'local' }).id, { status: 'building', startedAt }));
+  prepare(`CREATE TEMP TRIGGER design_recover_boom BEFORE UPDATE ON design_builds WHEN NEW.id = '${broken.id}' BEGIN SELECT RAISE(ABORT, 'boom'); END`).run();
+  const logged = [];
+  const error = console.error;
+  console.error = (m) => { logged.push(m); };
+  try { recoverDesignBuilds(); } finally {
+    console.error = error;
+    prepare('DROP TRIGGER design_recover_boom').run();
+  }
+  assert.deepEqual([getBuild(broken.id).status, getBuild(later.id).status], ['building', 'interrupted']);
+  assert.deepEqual(logged, [`[design] build ${broken.id} not recovered: boom`]);
+  close(broken.id);
+});
+
 test('Continue after a restart re-spawns only unfinished sections, resuming their sessions', async () => {
   const d = newDesign();
   const first = newBuild(d, { brief: 'MOCK_SECTIONS=2 MOCK_HANG_SECTION=features' });

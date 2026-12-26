@@ -111,7 +111,6 @@ export async function prepareFilmJob({ design, dir }) {
     mkdirSync(join(dir, 'sound'));
     hash.update('\0').update(JSON.stringify(tracks));
     for (const file of files) {
-      // Why: Agents write work/: a plain read would follow a planted link, or hang on a FIFO.
       const fh = await openArtifactUnder(workDir, `${SOUND_DIR}/${file}`);
       if (!fh) throw new Error(`the sound file ${file} is no longer there`);
       let bytes;
@@ -185,14 +184,12 @@ export function renderFilmMp4({
         env: childEnv,
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
-        // Why: Its own process group: without it, a kill leaves the browsers and encoders running.
         detached: process.platform !== 'win32',
       });
     } catch (e) {
       settle(e);
       return;
     }
-    // Why: Without a listener, a broken pipe to a child that died first ends the whole server.
     child.stdin?.on('error', () => {});
     const decoder = new StringDecoder('utf8');
     child.stdout?.on('data', (chunk) => {

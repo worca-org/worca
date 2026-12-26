@@ -178,7 +178,6 @@ export function createScopeWatch(ctx) {
           if (SYSTEM_PREFIXES.some((s) => p.startsWith(s))) continue;
           if (owned.has(p) || roots.some((r) => isWithin(p, r))) continue;
           const had = seen.get(p);
-          // Why: A search must outweigh an earlier listing, or a read of other runs' files goes unreported.
           if (had) had.listing = had.listing && listing;
           else seen.set(p, { path: p, tool: String(c.name || '?'), fragment, listing });
         }
@@ -230,7 +229,6 @@ export async function writeExecManifest(ctx, { opts = {}, prompt, systemPrompt, 
     settings: {
       user: fileSha(join(homedir(), '.claude', 'settings.json')),
       project: settingsFile(cwd, 'settings.json'), local: settingsFile(cwd, 'settings.local.json'),
-      // Why: Hashed, because these settings can hold secrets and this file stays with the run.
       worca: sha(JSON.stringify({ tools: opts.tools ?? opts.allowedTools ?? null, permissionRules: opts.permissionRules ?? null,
         extraSettings: opts.extraSettings ?? null, disallowedTools: opts.disallowedTools ?? null, settingSources: opts.settingSources ?? null })),
     },
@@ -239,8 +237,6 @@ export async function writeExecManifest(ctx, { opts = {}, prompt, systemPrompt, 
     outcome, ...(error ? { error: redactHead(error?.code || error?.message || error, 300) } : {}),
   };
   try {
-    // Why: The agent has already finished here; a log file that cannot be written must not fail its step.
-    // Why: A manifest write that throws here would discard the finished agent's result.
     await mkdir(dir, { recursive: true });
     await appendRegularFile(join(dir, EXEC_MANIFEST_FILE), JSON.stringify(line) + '\n');
   } catch {}

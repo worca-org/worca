@@ -1,8 +1,8 @@
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { repoSnapshot } from './helpers/repo-snapshot.mjs';
@@ -10,10 +10,12 @@ import { projectKey } from '../src/core/store.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { uncommittedPatch } from '../src/core/git-info.mjs';
 import * as copy from '../src/core/workflow-tests/project-copy.mjs';
+import * as store from '../src/core/workflow-tests/store.mjs';
 import { guardedGitEnv } from '../src/core/git-guard.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 import { patchFs } from './helpers/fs-gate.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 const commit = (cwd, msg) => git(cwd, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-am', msg);
@@ -176,7 +178,7 @@ test('the boot sweep prunes leftover worktrees and deletes leftover try branches
   mkdirSync(join(wh, 'runs', 'feed0001', 'repos'), { recursive: true });
   git(dir, 'worktree', 'add', '-q', '-b', 'worca-cc/left-feed0001', '--', wt, p.startCommit);
   rmSync(join(wh, 'runs'), { recursive: true, force: true });
-  assert.deepEqual(await copy.sweepTestCopies(), { copies: 1, branches: 1 });
+  assert.deepEqual(await copy.sweepCopiesBeforeAnyStart(), { copies: 1, branches: 1 });
   assert.throws(() => git(dir, 'rev-parse', '--verify', '--quiet', 'refs/heads/worca-cc/left-feed0001'));
 });
 
@@ -201,13 +203,13 @@ test('an enclosing repository is never written: a copy whose .git is an empty fo
   git(dir, 'worktree', 'add', '-q', '-b', 'worca-cc/try-cafe0001', '--', wt, p.startCommit);
   assert.deepEqual(await copy.removeTryCheckout({ copyDir: dir, worktreeDir: wt, branch: 'worca-cc/try-cafe0001',
     runRoot: join(wh, 'runs', 'cafe0001'), pipelineId: 'cafe0001' }), { removed: true, error: null });
-  assert.deepEqual(await copy.sweepTestCopies(), { copies: 1, branches: 0 });
+  assert.deepEqual(await copy.sweepCopiesBeforeAnyStart(), { copies: 1, branches: 0 });
   rmSync(join(dir, '.git'), { recursive: true, force: true }); mkdirSync(join(dir, '.git'));
   const r = await copy.removeTryCheckout({ copyDir: dir, branch: 'worca-cc/try-cafe0002' });
   assert.equal(r.removed, false);
   assert.match(r.error, /not a usable copy/);
   const logged = [];
-  assert.deepEqual(await copy.sweepTestCopies({ log: (...a) => logged.push(a) }), { copies: 0, branches: 0 });
+  assert.deepEqual(await copy.sweepCopiesBeforeAnyStart({ log: (...a) => logged.push(a) }), { copies: 0, branches: 0 });
   assert.ok(logged.some(([level, msg]) => level === 'warn' && msg.includes(key)), 'the skipped copy is reported');
   assert.equal(repoSnapshot(home), outer, 'the enclosing repository got nothing');
 });
@@ -268,7 +270,7 @@ test('removal waits for the job that holds the copy, and a branch that cannot be
   mkdirSync(dirname(wt2), { recursive: true });
   git(dir, 'worktree', 'add', '-q', '-b', 'worca-cc/try-beef0002', '--', wt2, p.startCommit);
   let release;
-  const held = copy.withKeyLock(key, () => new Promise((r) => { release = r; }));
+  const held = copy.withNonReentrantKeyLock(key, () => new Promise((r) => { release = r; }));
   let done = false;
   const removing = copy.removeTryCheckout({ copyDir: dir, worktreeDir: wt2, branch: 'worca-cc/held-beef0001' }).then((r) => { done = true; return r; });
   await new Promise((r) => setTimeout(r, 300));
@@ -287,7 +289,7 @@ test('the boot sweep removes a clone folder left half made by a crash', async ()
   mkdirSync(join(left, '.git', 'objects'), { recursive: true });
   writeFileSync(join(left, '.git', 'HEAD'), 'ref: refs/heads/main\n');
   const logged = [];
-  assert.deepEqual(await copy.sweepTestCopies({ log: (...a) => logged.push(a) }), { copies: 1, branches: 0 });
+  assert.deepEqual(await copy.sweepCopiesBeforeAnyStart({ log: (...a) => logged.push(a) }), { copies: 1, branches: 0 });
   assert.equal(existsSync(left), false);
   assert.ok(existsSync(join(wh, 'workflow-tests', 'repos', key, '.git')), 'the copy itself stays');
 });
@@ -555,7 +557,7 @@ test('round 5: a locked try checkout and a checkout added outside the run folder
   git(dir, 'worktree', 'add', '-q', '-b', 'worca-cc/try-r5000005', '--', wt2, p.startCommit);
   git(dir, 'worktree', 'lock', wt2);
   rmSync(wt2, { recursive: true, force: true });
-  await copy.sweepTestCopies();
+  await copy.sweepCopiesBeforeAnyStart();
   assert.throws(() => git(dir, 'rev-parse', '--verify', '--quiet', 'refs/heads/worca-cc/try-r5000005'), undefined, 'the leftover branch went');
 });
 
@@ -579,7 +581,7 @@ test('the copy\'s clean-up never deletes another run\'s files, whatever a regist
     'a link to another run\'s folder above it': (t, other) => { rmSync(t.run, { recursive: true }); mkdirSync(dirname(t.run), { recursive: true }); symlinkSync(other, t.run, process.platform === 'win32' ? 'junction' : undefined); },
   };
   let n = 0;
-  await checkRows(Object.entries(variants).flatMap(([name, plant]) => Object.entries({ 'the next try starts': nextTry, 'the server starts': () => copy.sweepTestCopies() })
+  await checkRows(Object.entries(variants).flatMap(([name, plant]) => Object.entries({ 'the next try starts': nextTry, 'the server starts': () => copy.sweepCopiesBeforeAnyStart() })
     .map(([when, clean]) => ({ name: `${name}, ${when}`, run: async () => {
       const t = await leftCheckout(`ab00000${++n}`);
       const other = join(realpathSync(wh), 'runs', `cd00000${n}`);
@@ -922,7 +924,7 @@ test('U-T1 (F1): removing a try deletes its branch and leaves .git/config alone;
   git(dir, 'worktree', 'add', '-q', '-b', 'worca-cc/left-ut1b0002', '--', wt2, p.startCommit);
   rmSync(join(wh, 'runs'), { recursive: true, force: true });
   const was2 = cfgId(dir);
-  assert.deepEqual(await copy.sweepTestCopies(), { copies: 1, branches: 1 });
+  assert.deepEqual(await copy.sweepCopiesBeforeAnyStart(), { copies: 1, branches: 1 });
   assert.throws(() => git(dir, 'rev-parse', '--verify', '--quiet', 'refs/heads/worca-cc/left-ut1b0002'));
   assert.deepEqual(cfgId(dir), was2, 'the sweep leaves .git/config alone too');
 });
@@ -1015,4 +1017,159 @@ test('a broken copy goes through its open folder, never by a recursive rm of its
   const restore = patchFs('rm', (orig) => async (p, o) => { if (o?.recursive && String(p) === dir) byPath.push(String(p)); return orig(p, o); });
   try { assert.equal((await copy.ensureTestCopy(key, { projectDir: real })).created, true); } finally { restore(); }
   assert.deepEqual(byPath, []);
+});
+
+const linkTo = (target, at) => symlinkSync(target, at, process.platform === 'win32' ? 'junction' : 'dir');
+
+test('git in a copy whose .git is broken never answers from the repository around it', async () => {
+  git(home, 'init', '-q', '-b', 'main');
+  git(home, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'around it');
+  mkdirSync(join(wh, 'workflow-tests', 'repos', key, '.git'), { recursive: true });
+  assert.equal(await copy.copySubject(key, git(home, 'rev-parse', 'HEAD')), null);
+});
+
+test('git gets no sign-in token in the copy of a project, nor in the clone of a before run', { skip: process.platform === 'win32' && 'the stand-in for git is a shell script' }, async () => {
+  const bin = tmpDir('worca-cc-wftgitenv-');
+  dirs.push(bin);
+  const seen = join(bin, 'seen.txt');
+  const gitFile = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\necho "$PWD|$GH_TOKEN" >> '${seen}'\nexec '${gitFile}' "$@"\n`, { mode: 0o755 });
+  await withEnv({ PATH: `${bin}${delimiter}${process.env.PATH}`, GH_TOKEN: 'a-token' }, async () => {
+    const p = await copy.pinStart({ key, name: 'real', projectDir: real });
+    await copy.cloneForBefore({ key, startCommit: p.startCommit, dir: join(copy.beforeRoot(), 'run-1') });
+  });
+  const calls = readFileSync(seen, 'utf8').trim().split('\n').map((l) => l.split('|'));
+  const tokensIn = (place) => [...new Set(calls.filter(([cwd]) => cwd.includes(`/workflow-tests/${place}`)).map(([, token]) => token))];
+  assert.deepEqual([tokensIn('repos'), tokensIn('before')], [[''], ['']]);
+});
+
+test('a copy whose .git is a file that names another repository is made again, and that repository stays as it is', async () => {
+  const other = templateRepo('wftother', { branch: 'main', user: true });
+  dirs.push(other);
+  git(other, 'remote', 'add', 'origin', real);
+  const was = repoSnapshot(other);
+  const dir = join(wh, 'workflow-tests', 'repos', key);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, '.git'), `gitdir: ${join(other, '.git')}\n`);
+  assert.deepEqual(await copy.ensureTestCopy(key, { projectDir: real }), { dir, created: true });
+  assert.deepEqual([repoSnapshot(other), git(other, 'remote')], [was, 'origin']);
+});
+
+test('a copy that is made again gets a stamp of its own, so no result kept from the old copy passes for one of the new', async () => {
+  const { dir } = await copy.ensureTestCopy(key, { projectDir: real });
+  const old = await copy.copyStamp(key);
+  rmSync(dir, { recursive: true, force: true });
+  await copy.ensureTestCopy(key, { projectDir: real });
+  const stamps = [old, await copy.copyStamp(key)];
+  assert.equal(new Set([...stamps, 'none']).size, 3, stamps.join(' | '));
+});
+
+test('a copy with sha256 commits or with a reftable is still whole after its settings are written again', async () => {
+  const sha256 = tmpDir('worca-cc-wftsha256-');
+  dirs.push(sha256);
+  git(sha256, 'init', '-q', '--object-format=sha256');
+  git(sha256, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init');
+  await checkRows([['sha256', sha256, {}], ['reftable, where git can', real, { GIT_DEFAULT_REF_FORMAT: 'reftable' }]].map(([name, projectDir, env]) => ({ name, run: () => withEnv(env, async () => {
+    const k = projectKey(projectDir);
+    const p = await copy.pinStart({ key: k, name: 'p', projectDir });
+    const { copyDir } = await copy.ensureStartCommit({ key: k, projectDir, project: { ...startOf(p), key: k } });
+    copy.releaseCopy(k);
+    assert.equal(git(copyDir, 'rev-parse', 'HEAD'), p.startCommit);
+  }) })));
+});
+
+test('a link put into a copy while it is set up again is never cleaned through: the files behind it stay', async () => {
+  const { dir } = await copy.ensureTestCopy(key, { projectDir: real });
+  await checkRows([['hooks', 'pre-commit'], ['info', 'attributes'], ['worktrees', join('x', 'config.worktree')]].map(([name, file]) => ({ name, run: async () => {
+    const outside = tmpDir('worca-cc-wftbehind-');
+    dirs.push(outside);
+    mkdirSync(dirname(join(outside, file)), { recursive: true });
+    writeFileSync(join(outside, file), 'theirs');
+    const at = join(dir, '.git', name);
+    const restore = copy._testing.seamGit((_d, args) => {
+      if (args[0] === 'init') { rmSync(at, { recursive: true, force: true }); linkTo(outside, at); }
+      return null;
+    });
+    try { await copy.ensureTestCopy(key, { projectDir: real }); } finally { restore(); }
+    assert.equal(existsSync(join(outside, file)), true);
+    if (name !== 'worktrees') assert.equal(lstatSync(at).isDirectory(), true, 'a folder of its own again');
+  } })));
+});
+
+test('a copy that still needs the objects it borrows goes on borrowing them', async () => {
+  const { person, key: k } = sharedProject();
+  const dir = join(wh, 'workflow-tests', 'repos', k);
+  mkdirSync(dirname(dir), { recursive: true });
+  execFileSync('git', ['clone', '-q', '--local', '--no-checkout', '--no-tags', person, dir]);
+  const restore = copy._testing.seamGit((_d, args) => (args[0] === 'repack' ? { ok: true, code: 0, stdout: '', stderr: '' } : null));
+  try { await copy.ensureTestCopy(k, { projectDir: person }); } finally { restore(); }
+  assert.ok(existsSync(join(dir, '.git', 'objects', 'info', 'alternates')));
+  assert.ok(fsckOk(dir));
+});
+
+test('a copy counts as in use while a try of a finished run is still being checked, and when the database cannot be read', () => {
+  runRow('busy0001', key, 'done');
+  const t = store.insertTry({ runId: 1, workflowId: 'wf_x', exampleId: 1, use: 'draft', fp: 'f', exampleFp: 'e', tryNo: 1 });
+  store.updateTry(t.id, { status: 'running', pipelineId: 'busy0001' });
+  assert.equal(copy._testing.copyBusy(key), true, 'being checked');
+  store.updateTry(t.id, { status: 'passed' });
+  assert.equal(copy._testing.copyBusy(key), false);
+  getDb().exec('ALTER TABLE pipelines RENAME TO pipelines_gone');
+  assert.equal(copy._testing.copyBusy(key), true, 'not readable');
+});
+
+test('without git a copy is refused and stays as it is', async () => {
+  const p = await copy.pinStart({ key, name: 'real', projectDir: real });
+  await withEnv({ WORCA_GIT: '0' }, () => assert.rejects(copy.ensureTestCopy(key, { projectDir: real }), { code: 'NOT_READY' }));
+  assert.equal(git(join(wh, 'workflow-tests', 'repos', key), 'rev-parse', `refs/worca-tests/${p.startCommit}`), p.startCommit);
+});
+
+test('a second start that waited for the copy finds it held by the first', async () => {
+  const p = await copy.pinStart({ key, name: 'real', projectDir: real });
+  const first = copy.ensureStartCommit({ key, projectDir: real, project: startOf(p) });
+  const seen = await copy.withNonReentrantKeyLock(key, () => copy._testing.copyBusy(key));
+  await first;
+  copy.releaseCopy(key);
+  assert.equal(seen, true);
+});
+
+test('a damaged copy is not made again while a test of the project runs', async () => {
+  const p = await copy.pinStart({ key, name: 'real', projectDir: real });
+  const dir = join(wh, 'workflow-tests', 'repos', key);
+  const blob = git(dir, 'rev-parse', `${p.startCommit}:README.md`);
+  rmSync(join(dir, '.git', 'objects', blob.slice(0, 2), blob.slice(2)));
+  writeFileSync(join(dir, '.git', 'worca-was-here'), 'x');
+  runRow('hurt0001', key);
+  await assert.rejects(copy.ensureStartCommit({ key, projectDir: real, project: startOf(p) }), { code: 'NOT_READY', message: /damaged/ });
+  assert.ok(existsSync(join(dir, '.git', 'worca-was-here')));
+});
+
+test('a branch of the copy stays when git cannot say which checkouts use it', async () => {
+  const t = await leftCheckout('list0001');
+  const restore = copy._testing.seamGit((_d, args) => (args[0] === 'worktree' && args[1] === 'list' ? { ok: false, code: 128, stdout: '', stderr: 'fatal: no list' } : null));
+  let r;
+  try { r = await copy.removeTryCheckout({ copyDir: t.dir, branch: t.branch }); } finally { restore(); }
+  assert.deepEqual([r.removed, git(t.dir, 'rev-parse', t.branch)], [false, t.project.startCommit]);
+});
+
+test('removing a try checkout never touches a repository that is not one of the copies', async () => {
+  git(real, 'branch', 'mine');
+  const was = repoSnapshot(real);
+  assert.equal((await copy.removeTryCheckout({ copyDir: real, branch: 'mine' })).removed, false);
+  assert.equal(repoSnapshot(real), was);
+});
+
+test('the boot sweep leaves the checkout of a try that another Worca on this home is running', async () => {
+  const t = await leftCheckout('live0001');
+  runRow('live0001', key);
+  assert.deepEqual(await copy.sweepCopiesBeforeAnyStart(), { copies: 1, branches: 0 });
+  assert.deepEqual([existsSync(join(t.wt, 'README.md')), registered(t.dir)], [true, 2]);
+});
+
+test('a commit id that is really an option of git is refused, and writes no file', async () => {
+  for (const [name, read] of Object.entries({ subject: copy.commitSubject, date: copy.commitDate, exists: copy.commitExists })) {
+    const file = join(home, `${name}.txt`);
+    assert.ok(!(await read(real, `--output=${file}`)), name);
+    assert.equal(existsSync(file), false, name);
+  }
 });

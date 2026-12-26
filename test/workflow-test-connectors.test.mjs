@@ -1,6 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, symlinkSync } from 'node:fs';
 import { rm, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -54,6 +54,14 @@ test('pretendServers: a stand-in for each server with recorded tools, the rest s
   assert.equal(def.env, undefined);
   assert.doesNotMatch(JSON.stringify(out.servers), /MCPSECRET_/);
   assert.deepEqual(JSON.parse(await readFile(def.args[4], 'utf8')), [{ name: 'post_message' }]);
+});
+
+test('pretendServers writes nothing through a connectors folder that an agent swapped for a link', { skip: process.platform === 'win32' }, async () => {
+  const [pipelineDir, outside] = [await tmp(), await tmp()];
+  symlinkSync(outside, join(pipelineDir, 'connectors'));
+  const store = { tests: { 'set1|manual:slack': { ok: true, tools: ['post_message'] } } };
+  await assert.rejects(pretendServers({ servers: { slack: {} }, copies: [{ name: 'slack', setId: 'set1', serverId: 'manual:slack' }] }, { pipelineDir, store }));
+  assert.deepEqual(readdirSync(outside), []);
 });
 
 test('the dialog notes (board 30): pretend, switched off and why, script steps', () => {

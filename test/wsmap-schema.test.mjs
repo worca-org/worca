@@ -147,3 +147,8 @@ test('checkSynthesis clips after redacting: what it keeps passes its own re-chec
   assert.deepEqual(relone.value, lone.value);
   assert.deepEqual(relone.errors.filter((e) => !lone.errors.includes(e)), []);
 });
+
+test('a check error is stored without any part of a token that crosses its 300-character limit', () => {
+  const before = 'x'.repeat(290);
+  assert.equal(storedCheckError(`${before} ghp_${'aB3'.repeat(12)}`), `${before} ghp_***`);
+});

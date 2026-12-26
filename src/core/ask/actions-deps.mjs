@@ -111,7 +111,6 @@ function runningActions() {
 
 export async function applyActionsChange(card, io = {}) {
   const c = card.change || {};
-  // Why: Await nothing between this check and the write: a change saved meanwhile would be undone.
   const unchanged = (stored, what) => {
     if (c.expect !== undefined && defDigest(stored) !== c.expect) throw Object.assign(new Error(`${what} changed since this card was made; ask the chat again`), { code: 'STALE' });
   };

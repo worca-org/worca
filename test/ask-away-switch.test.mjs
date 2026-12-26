@@ -19,7 +19,7 @@ function setup({ now = T15 } = {}) {
   const sw = createAwaySwitch({ liveRun: (id) => runs.get(id) || null, runs, emitChanged: (e) => emitted.push(e), now: () => now,
     setToggle: async (t, o) => { toggle = t === 'here' ? 'auto' : t; hereSince = t === 'here' ? o.now : null; }, readToggle: () => toggle, readHereSince: () => hereSince,
     userLayer: () => ({ window: '22:00-07:00', timeZone: 'UTC' }), effective: () => resolveNightConfig({}) });
-  return { sw, live, emitted, toggle: () => toggle };
+  return { sw, live, done, emitted, toggle: () => toggle };
 }
 
 test('global switch: sets the toggle, tells every surface; "I\'m back" inside the hours counts as here', async () => {
@@ -63,4 +63,13 @@ test('run: a finished run, a missing run and a bogus request are refused, and no
   assert.equal(bad.ok, false);
   assert.equal(s.toggle(), 'auto');
   assert.deepEqual(s.emitted, []);
+});
+
+test('global: a run that throws on the switch does not keep the next run from hearing of it', async () => {
+  const s = setup();
+  let told = 0;
+  s.live.orch.nightConfigChanged = () => { throw new Error('gone'); };
+  s.done.orch.nightConfigChanged = () => { told += 1; };
+  assert.equal((await s.sw({ kind: 'global', toggle: 'on' })).ok, true);
+  assert.equal(told, 1);
 });

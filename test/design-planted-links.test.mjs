@@ -143,6 +143,24 @@ test('C1: the read bundle never stages or removes through a planted section link
   assert.ok(lstatSync(join(hero, '.ctx')).isDirectory(), 'staged into a real folder');
 });
 
+test('a link planted in the read bundle, or in its place, while worca fills it is never written through', POSIX, () => {
+  const d = newDesign();
+  writeFileSync(join(designWorkDir(d.id), 'tokens.css'), ':root{}');
+  const theirs = join(outside('theirs'), 'theirs');
+  const staged = (onMake) => {
+    const restore = patchSync('mkdirSync', (orig) => (p, ...a) => (basename(String(p)) === '.ctx' ? onMake(p, () => orig(p, ...a)) : orig(p, ...a)));
+    try { return stageReadBundle({ designId: d.id, sectionId: 'hero' }); } finally { restore(); }
+  };
+  assert.throws(() => staged((ctx, make) => { make(); symlinkSync(join(theirs, 'keep.txt'), join(ctx, 'tokens.css')); }), { code: 'EEXIST' });
+  let planted = false;
+  const { dir, files } = staged((ctx, make) => {
+    if (!planted) { planted = true; symlinkSync(theirs, ctx, 'dir'); }
+    return make();
+  });
+  assert.deepEqual([planted, files, isLink(dir)], [true, ['tokens.css'], false]);
+  assert.deepEqual([readdirSync(theirs), readFileSync(join(theirs, 'keep.txt'), 'utf8')], [['keep.txt'], 'keep theirs']);
+});
+
 test('C1: making the design\'s folders replaces a planted sections link, never making anything through it', POSIX, () => {
   const d = newDesign();
   const out = outside();
@@ -678,6 +696,24 @@ test('cycle 4 major 1: a folder worca cannot empty (an agent\'s 0555 folder hold
       if (round === 1) assert.ok(lines.some((l) => /sections/.test(l)), `logged: ${lines.join(' | ')}`);
     }
     assert.equal(getDesign(d.id).status, 'done');
+  } finally {
+    unlockAll(designDir(d.id));
+  }
+});
+
+test('a locked folder with a 250-byte name does not stop a restore: it is set aside under a short name', LOCKED, async () => {
+  const d = await firstBuild();
+  assert.equal(await snapshotVersion({ designId: d.id }), 1);
+  const work = designWorkDir(d.id);
+  const long = join(work, 'x'.repeat(250));
+  mkdirSync(long);
+  writeFileSync(join(long, 'f.txt'), 'x');
+  chmodSync(long, 0o555);
+  try {
+    const [restored] = await warned(() => restoreVersion({ designId: d.id, n: 1 }));
+    assert.deepEqual([restored, existsSync(long)], [{ version: 2, restoredFrom: 1 }, false]);
+    const aside = readdirSync(work).filter((n) => existsSync(join(work, n, 'f.txt')));
+    assert.ok(aside.length === 1 && aside[0].length < 50, aside.join());
   } finally {
     unlockAll(designDir(d.id));
   }

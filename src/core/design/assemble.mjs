@@ -19,7 +19,6 @@ import { escapeHtml } from '../../shared/html.mjs';
 export const BRIDGE_MARKER = 'data-worca-bridge';
 export const STANDALONE_MAX_FILE_BYTES = 25 * 1024 * 1024;
 export const STANDALONE_MAX_TOTAL_BYTES = 100 * 1024 * 1024;
-// Why: Node's realpath rereads the path at each link: a longer reference through links hangs the server.
 const PATH_MAX_BYTES = 4096;
 export const DEFAULT_SHELL = '<!doctype html><html><head><meta charset="utf-8"><!--worca:head--></head><body><!--worca:sections--><!--worca:foot--></body></html>';
 
@@ -46,7 +45,6 @@ function mimeFor(url) {
 const inside = (root, p) => pathInside(root, p, { strict: true, fold: process.platform === 'win32' });
 const realOf = (p) => { try { return realOrNullSync(realpathSync(p)); } catch { return null; } };
 
-// Why: An agent can swap a folder for a link between a path check and the read, so only the opened file is judged.
 export function readConfined(workDir, rel) {
   try {
     const root = realpathSync.native(workDir);
@@ -246,7 +244,6 @@ function splice(text, edits) {
   return out + text.slice(at);
 }
 
-// Why: A text search would also match a <head> inside a comment, and the bridge would never run.
 function insertBridge(html, bridge) {
   let at = -1;
   const parser = new Parser({
@@ -298,7 +295,6 @@ function embedder(workDir) {
     try {
       const st = fstatSync(fd);
       if (st.size > STANDALONE_MAX_FILE_BYTES || total + st.size > STANDALONE_MAX_TOTAL_BYTES) return { why: 'too-large' };
-      // Why: Reading to the end instead would let a file that is still being written pass the size limits.
       const bytes = Buffer.alloc(st.size);
       let got = 0;
       while (got < bytes.length) {
@@ -627,7 +623,6 @@ const FILM_JS = Object.freeze([
 const FILM_CSS = /(^|[;{\s])((?:animation|transition)(?:-[a-z-]+)?|will-change)\s*:/g;
 const FILM_MEDIA = Object.freeze(['video', 'audio']);
 
-// Why: A regex goes quadratic on unclosed comments or quotes: one such script would hang the server.
 function stripComments(text, line) {
   let out = '';
   let from = 0;

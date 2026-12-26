@@ -383,6 +383,32 @@ test('a failed mount never breaks the turn: no skills this turn, a notice, the p
   ]);
 });
 
+test('a turn claims its thread folder before it mounts skills in it; a refused claim mounts nothing', async () => {
+  const order = [];
+  const run = (claimThreadDir) => makeTurn(seed(), { skills: SKILLS() }, {
+    claimThreadDir, removeSkillMount: async () => {},
+    materializeSkillMount: async ({ base }) => { order.push('mount'); return WROTE(base); },
+    runClaudeImpl: async (opts) => { order.push('spawn'); push(opts.onEvent, RESULT()); return { text: '', exitCode: 0 }; },
+  }).run();
+  await run(() => order.push('claim'));
+  assert.deepEqual(order.splice(0), ['claim', 'mount', 'spawn']);
+  assert.equal((await run(() => { throw new Error('the folder belongs to another user'); })).status, 'error');
+  assert.deepEqual(order, []);
+});
+
+test('skills that cannot be removed after a turn leave none of its bridges open', async () => {
+  const closed = [];
+  const bridge = (name) => () => ({ url: 'http://127.0.0.1:1/', token: 't', dispose: () => closed.push(name) });
+  const turn = makeTurn(seed(), { skills: SKILLS() }, {
+    commandBridge: bridge('commands'), proxyBridge: bridge('proxy'), tabsBridge: bridge('tabs'),
+    materializeSkillMount: async ({ base }) => WROTE(base),
+    removeSkillMount: async () => { throw new Error('EBUSY'); },
+    runClaudeImpl: async (opts) => { push(opts.onEvent, RESULT()); return { text: '', exitCode: 0 }; },
+  });
+  assert.equal((await turn.run()).status, 'done');
+  assert.deepEqual(closed.sort(), ['commands', 'proxy', 'tabs']);
+});
+
 test('sideload safety net: a refusal before init runs the same attempt again without the layer — same prompt, same --resume, one notice', async (t) => {
   quiet(t);
   await checkRows([

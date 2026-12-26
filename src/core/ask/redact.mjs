@@ -1,7 +1,6 @@
 import { BEARER_RE, MESSENGER_PASSES, QUERY_TOKEN_RE, TELEGRAM_BOT_RE } from '../chat/redact.mjs';
 import { CREDENTIAL_PASSES, MARK_TAG } from '../../shared/secret-redact.mjs';
 
-// Why: Without the second branch many BEGIN lines and no END are rescanned from each one, and the server hangs.
 export const PEM_KEY_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----)|[\s\S]*)/g;
 
 export const ASK_EXTRA_PATTERNS = Object.freeze([
@@ -143,8 +142,6 @@ const head = (s, max, mask) => {
 export function redactTail(s, max) {
   const raw = s == null ? '' : String(s);
   const near = raw.slice(-(max + CUT_AHEAD));
-  // Why: Marks are shorter than what they hide, so the raw cut can end up in
-  // what is shown: half a login would stand there.
   return redactCutText(near, { head: near.length < raw.length }).slice(-max);
 }
 
@@ -174,7 +171,6 @@ function keyLinesOut(s) {
   let out = '';
   let done = 0;
   const mark = (from, to) => { if (to > done) { out += s.slice(done, Math.max(done, from)) + s.slice(Math.max(done, from), to).replace(/[^\n]+/g, '<redacted>'); done = to; } };
-  // Why: Searching the line end again for each mark takes seconds on one long line with many of them.
   let eol = -1;
   const lineEnd = (at) => { if (eol < at) { eol = s.indexOf('\n', at); if (eol < 0) eol = s.length; } return eol; };
   const edges = [...s.matchAll(KEY_LINE_RE)];
@@ -195,8 +191,7 @@ export function redactAskLines(lines) {
   return shown.length === src.length ? shown : keyless.split('\n').map((l) => redactAskText(l));
 }
 
-// Why: A token can be this long: with a smaller limit the rest of a cut one is shown.
-const CUT_WORD = 8192;
+const LONGEST_TOKEN_CHARS = 8192;
 const CUT_LINE = 1024;
 const ENDS_WORD = /[\s"'`]/;
 
@@ -210,12 +205,12 @@ function cutOut(masked, { head = false, tail = false }) {
   const [first, last] = [keys[0], keys.at(-1)];
   const noTail = (s) => {
     let i = s.length;
-    for (const least = i - CUT_WORD; i > 0 && i > least && !ENDS_WORD.test(s[i - 1]); i--);
+    for (const least = i - LONGEST_TOKEN_CHARS; i > 0 && i > least && !ENDS_WORD.test(s[i - 1]); i--);
     return s.slice(0, i);
   };
   const noHead = (s) => {
     let i = s.indexOf('\n') + 1;
-    if (!i || i > CUT_LINE) for (i = 0; i < s.length && i < CUT_WORD && !ENDS_WORD.test(s[i]); i++);
+    if (!i || i > CUT_LINE) for (i = 0; i < s.length && i < LONGEST_TOKEN_CHARS && !ENDS_WORD.test(s[i]); i++);
     return s.slice(i);
   };
   if (tail && last?.[1] === 'BEGIN') t = `${t.slice(0, last.index)}<redacted>${noTail(t.slice(afterKey(t, last.index)))}`;

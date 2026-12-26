@@ -50,6 +50,12 @@ test('propose_run with presetId returns the preset\'s picks on the card', async 
     setup: { nightMode: true, humanInLoop: false, overlay: QUICK.setup.overlay } });
 });
 
+test('a preset pick that names no model stays off the card, and the card is made', async () => {
+  const preset = { ...QUICK, setup: { ...QUICK.setup, overlay: { nodes: { n_plan: { effort: 'medium', fanOut: false } } } } };
+  const r = await make({ readPreset: async () => preset })({ presetId: QUICK.id, brief: 'x', projectKey: PK }, { owner: null });
+  assert.deepEqual([r.ok, r.errors, r.card?.nodes], [true, undefined, undefined]);
+});
+
 test('a Permissive preset is refused as is; naming stricter guardrails makes it a card', async () => {
   const v = make();
   const r = await v({ presetId: OPEN.id, brief: 'x', projectKey: PK }, { owner: null });

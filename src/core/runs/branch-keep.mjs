@@ -92,14 +92,12 @@ export async function onlyOnThisBranch(repoDir, feature, at = `refs/heads/${feat
     const { stdout } = await run('git', ['for-each-ref', '--contains', at, '--format=%(refname)', 'refs/heads', 'refs/remotes'],
       { cwd: repoDir, env, timeout: 30_000, maxBuffer: 8 * 1024 * 1024 });
     return !stdout.split('\n').some((r) => r && r !== `refs/heads/${feature}`);
-  // Why: When git fails here, answer true: a false deletes the branch, maybe with commits that nothing else holds.
   } catch { return true; }
 }
 
 export async function branchNeeded(row, t, name) {
   if (isPersons(t.br) && !existsSync(t.br.worktreeDir)) return `its checkout was ${holderText(t.br.worktreeDir)}`;
   const common = await gitCommonDir(t.projectDir);
-  // Why: A person may have moved the checkout by hand: what they committed there can be on this branch only.
   const freed = common && freedBranchDir(common, name);
   if (freed) return `a checkout that had it was deleted or moved away by hand from ${freed}, and what was committed there may be nowhere else; delete it yourself when nothing needs it`;
   return neededByRun(row, t, name) || neededByWaitingRun(row, t, name);

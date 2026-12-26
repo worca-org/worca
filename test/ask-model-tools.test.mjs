@@ -9,6 +9,7 @@ import { findLocalCredentials } from '../src/core/broker-guard.mjs';
 import { SECRET_HEADER_RE, isSecretHeaderName } from '../src/shared/secret-names.mjs';
 import { createAskTools } from './helpers/ask-tools.mjs';
 import { ASK_SYSTEM_RULES } from '../src/core/ask/prompt.mjs';
+import { redactAskText } from '../src/core/ask/redact.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { copilotBlockHost } from '../src/shared/ghe-host.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -135,6 +136,13 @@ test('read-only sources and unknown ids are refused with a way forward', async (
   assert.match((await validate({ kind: 'remove_model', id: 'nope' })).errors[0], /unknown model "nope"; list_models/);
   assert.match((await validate({ kind: 'bogus' })).errors[0], /^kind must be one of add_model, edit_model/);
   assert.match((await validate({ kind: 'edit_model' })).errors[0], /needs an id/);
+});
+
+test('edit_model: null takes a stored token out, though the chat can never set one', async () => {
+  const { validate, calls } = fixture({ globals: [{ id: 'gw', env: { ANTHROPIC_BASE_URL: 'https://gw.example.com', ANTHROPIC_AUTH_TOKEN: 'literal-token' } }] });
+  const r = await validate({ kind: 'edit_model', id: 'gw', model: { env: { ANTHROPIC_AUTH_TOKEN: null } } });
+  assert.equal(r.ok, true, JSON.stringify(r.errors));
+  assert.deepEqual(calls.find((c) => c[0] === 'update')[2].env, { ANTHROPIC_AUTH_TOKEN: null });
 });
 
 test('edit_model: upstream merges into the stored block, the stored key is kept and never shown', async () => {
@@ -491,6 +499,20 @@ test('apply path: applyModelChange replays through the setters; dryRun validates
       assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), start, 'nothing was written');
     } },
   ]);
+});
+
+test('list_models never shows the chat a key or token stored as plain text, whatever it looks like', async () => {
+  process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
+  mkdirSync(join(home, '.worca-cc'), { recursive: true });
+  writeFileSync(join(home, '.worca-cc', 'settings.json'), JSON.stringify({ models: [
+    { id: 'gw', env: { ANTHROPIC_BASE_URL: 'https://gw.example.com', ANTHROPIC_AUTH_TOKEN: 'corp token 0001' } },
+    { id: 'oa', upstream: { ...LLAMA, apiKey: 'corp key 0002' } },
+  ] }));
+  const { models } = await createAskTools({ limits: {}, redact: redactAskText, models: defaultModelDeps().models }).call('list_models', {});
+  const entry = (id) => models.find((m) => m.id === id).entry;
+  assert.deepEqual(entry('gw').env, { ANTHROPIC_BASE_URL: 'https://gw.example.com', ANTHROPIC_AUTH_TOKEN: '••••••0001' });
+  assert.equal(entry('oa').upstream.apiKey, '••••••0002');
+  assert.doesNotMatch(JSON.stringify(models), /corp (token|key)/);
 });
 
 test('OpenRouter through the real readers: get_providers never shows the key, the card is a dry run, the apply saves the row', async () => {

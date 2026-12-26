@@ -169,6 +169,7 @@ test('consent inventory parity: a link leaving the plugin folder (still inside t
   const agent = (key) => `${JSON.stringify({ metaVersion: 2, key, agentFile: `${key}.md`, displayName: key, runnerType: 'producer', order: 90,
     inputs: [{ id: 'task', type: 'md' }], outputs: [{ id: 'plan', type: 'md', filename: 'plan.md' }] })}\n`;
   const files = { 'plugins/alpha/worca-cc-plugin.json': MANIFEST('near-alpha'), 'plugins/alpha/index.mjs': INDEX, 'plugins/alpha/agents': { link: '../beta/agents' },
+    'plugins/alpha/scripts/near.meta.json': { link: '../../beta/agents/near.meta.json' },
     'plugins/beta/worca-cc-plugin.json': MANIFEST('near-beta'), 'plugins/beta/index.mjs': INDEX,
     'plugins/beta/agents/near.meta.json': agent('near'), 'plugins/beta/agents/near.md': '---\n---\nn\n' };
   const { bare, sha } = gh.repo('acme/near', { files });
@@ -178,7 +179,7 @@ test('consent inventory parity: a link leaving the plugin folder (still inside t
   await addPluginRepo('https://github.com/acme/near');
   const viaHttps = await inventoryFromCache('https://github.com/acme/near', sha, 'plugins/alpha');
   assert.deepEqual(viaHttps, viaGit);
-  assert.equal(viaHttps.agents.length, 0);
+  assert.deepEqual([viaHttps.agents, viaHttps.scripts], [[], []]);
 });
 
 test('update preview reads the plugin folder of both commits, as git does: an agent moved in is new, a renamed one is not', async (t) => {

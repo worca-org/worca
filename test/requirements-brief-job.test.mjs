@@ -734,6 +734,19 @@ test('two presses at the same moment: one starts, the other is BUSY, one job and
   assert.equal(lk.opened.length, 1);
 });
 
+test('presses at the same moment for different projects start no more briefs than MAX_BRIEF_JOBS', async () => {
+  const dir = tmp('req-brief-same-moment-');
+  mkdirSync(join(dir, '.git'));
+  const lk = looks();
+  const keys = Array.from({ length: MAX_BRIEF_JOBS + 1 }, key);
+  const runner = fakeRunner(keys.map(() => goodReply(lk.lookDir)));
+  const d = deps({ runner, lk, projects: keys.map((k) => project(k, dir)), defaultBranchRef: async () => ({ branch: 'main', ref: 'refs/heads/main' }) });
+  const res = await Promise.allSettled(keys.map((k) => makeBrief('project', k, {}, d)));
+  await Promise.all(res.map((x) => x.value?.job));
+  assert.deepEqual(res.map((x) => x.reason?.code ?? 'started').sort(), ['BUSY', 'started', 'started']);
+  assert.equal(runner.calls.length, MAX_BRIEF_JOBS);
+});
+
 test('a default branch too slow to read is not "no repository": its own refusal, the slow names on the target', async () => {
   const r = repo();
   const k = key();
@@ -777,6 +790,16 @@ test('a default branch too slow to read is not "no repository": its own refusal,
     assert.deepEqual(t.slow, ['Alpha']);
     assert.deepEqual(t.leftOut, []);
   } finally { mock.timers.reset(); }
+});
+
+test('git gets more time than the wait for its answer, so a slow check never reads as a missing branch', async () => {
+  const dir = tmp('req-brief-slow-');
+  mkdirSync(join(dir, '.git'));
+  const k = key();
+  let gitMs = 0;
+  const defaultBranchRef = async (_dir, { timeout }) => { gitMs = timeout; return { branch: 'main', ref: 'refs/heads/main' }; };
+  await briefTarget('project', k, deps({ projects: [project(k, dir)], defaultBranchRef }));
+  assert.ok(gitMs > STALENESS_TIMEOUT_MS, `${gitMs} ms`);
 });
 
 test('the switch turned off while the target is read refuses the press, writing nothing', async () => {

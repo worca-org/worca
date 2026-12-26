@@ -519,7 +519,6 @@ async function spawnAgent(full, { role, prompt, systemPrompt, allowedTools }) {
   const run = full.sessionHost ? (o) => full.sessionHost.run(o, memberInfo(full)) : (_testing.runClaude || runClaude);
   try {
     const { text } = await watchSpawns(limit.watch, () => run(opts));
-    // Why: A runner may finish despite the abort: without this throw the step passes on an unchosen model.
     if (modelGuard?.error) throw modelGuard.error;
     directions.answered();
     return { text, sessionId, scope: scope.result({ sessionId }) };
@@ -592,7 +591,6 @@ function timeLimitGuard({ wallMs, idleMs }, outer, nodeId) {
   let idle = null;
   let stopped = false;
   let pid = null;
-  // Why: Output can arrive during the busy probe: without this count a working agent is stopped as idle.
   let armed = 0;
   let lastOutput = Date.now();
   const probeMs = idleMs == null ? null : Math.min(BUSY_PROBE_MS, Math.max(1000, Math.round(idleMs / 4)));
@@ -711,8 +709,6 @@ export async function runClarifierExecution(ctx) {
           autoValues: gate.autoValues, validate: formAnswerValidator(gate.ask),
         })
         : Promise.resolve({ form: gate.ask.form, version: gate.ask.version, values: gate.autoValues || {} }));
-      // Why: The stored answer, the answers file and the returned value must
-      // carry the marker, or a typed key is saved to disk.
       const rawValues = (answered && typeof answered === 'object' && answered.values) || {};
       const { values, held } = splitSecretAnswers(rawValues, gate.secrets);
       if (ctx.runCtx?.secretEnv && Object.keys(held).length) Object.assign(ctx.runCtx.secretEnv, held);

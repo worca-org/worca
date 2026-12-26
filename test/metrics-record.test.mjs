@@ -1,13 +1,18 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
-  buildRunRecord, cleanText, redactPaths, RECORD_FIELDS, TEXT_MAX,
+  buildRunRecord, cleanText, redactPaths, snapshotFromHarness, RECORD_FIELDS, TEXT_MAX,
 } from '../src/core/metrics/record.mjs';
+import { bucketFiles, RESULTS_FILE } from '../src/core/results.mjs';
 import {
   NOW, projectDone, workspaceTouched, workspaceUntouched, failedBudget, stoppedRun, stoppedAfterBudget, resumedRun, preflightFailed,
 } from './fixtures/team-metrics/snapshots.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { fakeHarness } from './helpers/metrics-git.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -140,4 +145,21 @@ test('workspace target: projects = member set, touched = changed subset (touched
 
 test('non-terminal status is rejected', () => {
   assert.throws(() => buildRunRecord({ ...projectDone, status: 'paused' }), RangeError);
+});
+
+test('a deleted file counts once among the changed files of a run', async () => {
+  const dir = tmpDir('worca-metrics-record-');
+  const { counts } = bucketFiles([{ path: 'new', status: 'A' }, { path: 'edited', status: 'M' }, { path: 'gone', status: 'D' }], new Map());
+  writeFileSync(join(dir, RESULTS_FILE), JSON.stringify({ summary: counts }));
+  const harness = fakeHarness({ projectDir: dir, runId: 'files001' });
+  harness.pipeline.dir = dir;
+  assert.equal((await snapshotFromHarness(harness, { status: 'done' })).git.filesChanged, 3);
+});
+
+test('a run that ended before its workflow was resolved is recorded under the workflow it was started with', async () => {
+  const harness = fakeHarness({ projectDir: tmpDir('worca-metrics-record-'), runId: 'early001' });
+  Object.assign(harness, { resolved: null, workflowId: 'wf_started' });
+  harness.state.stepper.template = { id: '', name: '' };
+  const { workflow } = await snapshotFromHarness(harness, { status: 'failed' });
+  assert.deepEqual([workflow.id, workflow.name], ['wf_started', null]);
 });

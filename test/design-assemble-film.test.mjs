@@ -89,6 +89,16 @@ test('lint: the film rules name what breaks a seek', async () => {
   assert.deepEqual(one.map(({ severity, section, file }) => [severity, section, file]), [['error', 'a', 'sections/a/script.js']]);
   assert.match(one[0].message, /setTimeout.* breaks a seek: the film must be a pure function of time$/);
 });
+test('lint: a scene script of comments or quotes that never close costs CPU linear in its length', () => {
+  for (const open of ['/* '.repeat(100_000), `"${'\\"'.repeat(40_000)}`]) {
+    const workDir = seed({ ...BASE, 'sections/a/script.js': `setTimeout(f,1);${open}` });
+    const cpu = process.cpuUsage();
+    const { findings } = lintDesign({ workDir, plan: FILM });
+    const used = process.cpuUsage(cpu);
+    assert.ok(used.user + used.system < 1e6, `${open.slice(0, 5)}: ${Math.round((used.user + used.system) / 1000)} ms of CPU`);
+    assert.deepEqual(findings.filter((f) => f.rule === 'film-determinism').map((f) => f.message.split(' ')[0]), ['setTimeout()']);
+  }
+});
 test('beyond the plan (p8t1 live proof): will-change breaks a seek too, in a scene and in the lead\'s CSS', async () => {
   const film = (files) => lintDesign({ workDir: seed({ ...BASE, ...files }), plan: FILM }).findings.filter((f) => f.rule === 'film-determinism');
   const css = film({ 'sections/a/style.css': '[data-section="a"] b{will-change:transform,opacity}' });

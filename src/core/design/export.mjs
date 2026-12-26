@@ -96,7 +96,6 @@ export function listDistFiles(dist) {
   return out.sort();
 }
 
-// Why: Synchronous on purpose: an await here lets a new round replace dist/ halfway through the copy.
 export function snapshotDist(dist) {
   const dir = mkdtempSync(join(tmpdir(), 'worca-design-export-'));
   const cleanup = () => rmSync(dir, RM_RETRY);
@@ -269,7 +268,6 @@ const NO_HARD_LINKS = new Set(['EPERM', 'ENOTSUP', 'ENOSYS', 'EISDIR']);
 
 // Why: A name check and then an unlink can lose another program's file that took the name in between.
 function clearOwn(fd, dest, e, shown, inPlace) {
-  // Why: A step that throws here leaves a half-written file, or hides where another program's file went.
   const closed = (r) => { try { closeSync(fd); } catch {} return r; };
   try { ftruncateSync(fd, 0); } catch {}
   let here = false;

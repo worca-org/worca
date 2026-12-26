@@ -37,6 +37,13 @@ test('images ride the options; a relayed turn passes no key variable', () => {
   assert.deepEqual(o.envAllowlist, ['SSH_AUTH_SOCK']);
 });
 
+test('a Codex chat hands on the names of the Codex sign-in that are set, and no other secret; a relayed one none', () => {
+  const env = { OPENAI_API_KEY: 'k', CODEX_HOME: '/c', OPENAI_BASE_URL: '', GITHUB_TOKEN: 'other' };
+  const names = (over) => buildAskSpawnOptions({ ...base({ web: null, env, ...over }), engine: 'codex' }).envAllowlist;
+  assert.deepEqual(names(), ['SSH_AUTH_SOCK', 'CODEX_HOME', 'OPENAI_API_KEY']);
+  assert.deepEqual(names({ relayed: true }), ['SSH_AUTH_SOCK']);
+});
+
 test('a Claude chat is unchanged by the engine argument', () => {
   const strip = ({ signal, onEvent, ...o }) => o;
   assert.deepEqual(strip(buildAskSpawnOptions({ ...base(), engine: 'claude' })), strip(buildAskSpawnOptions(base())));

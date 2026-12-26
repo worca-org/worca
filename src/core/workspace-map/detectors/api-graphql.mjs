@@ -53,7 +53,6 @@ function depth0(body) {
 function schemaBlock(t) {
   let scanned = 0;
   for (const m of t.matchAll(/\bschema\b/g)) {
-    // Why: A crafted file of `schema` words stalls the scan for minutes if a stretch is read again.
     if (m.index < scanned) continue;
     let i = m.index + 6;
     const ws = () => { while (i < t.length && /\s/.test(t[i])) i += 1; };
@@ -134,7 +133,6 @@ export function operationFields(t) {
       const at = m.index + m[0].length;
       if (at < Math.max(lastEnd, scanned)) continue;
       const h = opHeader(t, at);
-      // Why: Without this, a crafted file of nested `query(` headers stalls the scan for minutes.
       scanned = Math.max(scanned, h.end);
       if (h.open === -1) { if (h.end >= t.length) break; continue; }
       open = h.open;
@@ -144,7 +142,6 @@ export function operationFields(t) {
       if (open < Math.max(lastEnd, scanned)) continue;
       let k = m.index - 1;
       while (k >= 0 && /\s/.test(t[k])) k -= 1;
-      // Why: A fragment may open its `{` on a new line: that brace starts no operation.
       if (k >= 0 && t[k] !== '}') continue;
     }
     const kind = m[2] || 'query';

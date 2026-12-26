@@ -192,7 +192,6 @@ class AskTurn extends EventEmitter {
     this.mcp = mcp && Array.isArray(mcp.copies) && mcp.copies.length ? mcp : null;
     this._mcpNoted = new Set();
     this._worktreeMutated = false;
-    // Why: createRedactor masks only this turn's secret values: without redactAskText any other key is saved as it is.
     this._mcpRedact = this.mcp && this.mcp.secretValues.length
       ? ((r) => (s) => r.text(redactAskText(s)))(createRedactor(this.mcp.secretValues))
       : null;
@@ -357,7 +356,6 @@ class AskTurn extends EventEmitter {
   }
 
   _persistBlocks() {
-    // Why: Once the reply has ended, a click may have changed a stored card: a late write would undo it.
     if (this._completed) return;
     try { this.deps.store.setMessageBlocks(this.assistantMessageId, this.reducer.snapshot().blocks); }
     catch {}
@@ -549,7 +547,6 @@ class AskTurn extends EventEmitter {
   }
 
   async _onCardProposal(kind, { name = kind.tools[0], input, text, isError }) {
-    // Why: Only the environment card checks that the named project belongs to this chat.
     if (kind.type === 'project' && input && input.kind === 'sandbox') kind = ENVIRONMENT_KIND;
     if (kind.type !== 'script-approval' && !childAccepted(text, isError)) return;
     if (kind.type === 'web' && !this.web) return;
@@ -751,7 +748,6 @@ class AskTurn extends EventEmitter {
     await Promise.race([this.reducer.settle(), aborted]);
   }
 
-  // Why: Both ids become folder names and the sweep below deletes: an id such as .. would leave the chat's folder.
   async _mountSkills() {
     const d = this.deps;
     try {
@@ -828,7 +824,6 @@ class AskTurn extends EventEmitter {
   }
 
   async _complete({ kind, status, reason = null, message = null, errorClass = undefined, code = undefined, notInstalled = null }) {
-    // Why: An error or an endless wait in here skips the done event: the chat then stays busy until a restart.
     if (this._completed) return { status: this.status };
     this._completed = true;
     const d = this.deps;
@@ -855,10 +850,8 @@ class AskTurn extends EventEmitter {
     this._replyText = typeof summary.text === 'string' ? summary.text : '';
     const finalStatus = kind === 'error' ? 'error' : status;
     const extra = Math.round((Number(this.extraCostUsd) || 0) * 1e6) / 1e6;
-    // Why: With no result frame, null here would lose what the workflow classifier spent.
     const costUsd = summary.costUsd == null ? (extra > 0 ? extra : null) : Math.round((summary.costUsd + extra) * 1e6) / 1e6;
     try {
-      // Why: If a write threw here, no done event would follow and the chat would stay busy until a restart.
       d.store.finishMessage(this.assistantMessageId, {
         text: summary.text, blocks: summary.blocks, status: finalStatus, reason,
         usage: summary.usage, costUsd, durationMs: summary.durationMs,
@@ -1013,8 +1006,6 @@ class AskTurn extends EventEmitter {
       const scratchDir = join(d.worcaHome(), 'tmp', 'ask');
       this.scratchDir = scratchDir;
       await d.fs.mkdir(scratchDir, { recursive: true });
-      // Why: Claim first: another person's agent may have made this folder,
-      // and could read or change what is mounted in it.
       d.claimThreadDir(this.threadId);
       if (!this.lockedDown) this._kickoffTitle();
       try { this.memoryDir = await d.memoryMount({ projectKey: this.memoryProject?.key ?? null, projectName: this.memoryProject?.name ?? null }); }
@@ -1023,7 +1014,6 @@ class AskTurn extends EventEmitter {
         console.warn(`[worca-ask] thread ${this.threadId}: memory mount failed (${err?.message || err}); this turn carries no memory`);
       }
       if (this.skills && !this.abort.signal.aborted) await this._mountSkills();
-      // Why: worcaHome() ends in .worca-cc: as the base, the chat's tools would open a second, empty home.
       const homeBase = process.env.WORCA_HOME?.trim()
         ? pathResolve(process.env.WORCA_HOME)
         : dirname(d.worcaHome());
@@ -1046,7 +1036,6 @@ class AskTurn extends EventEmitter {
       const limitsNow = this.limitsCap ? capTurnLimits(limitsAsked, this.limitsCap, { priced: !this.lockedDown || !!this._ratesFor(this.model) }) : limitsAsked;
       if (this.lockedDown) {
         out = await this._engineGate(limitsNow);
-        // Why: The gate may have refused an engine that is not locked down: it must not run for the title either.
         if (out || !this.chat.titles) this._titleOffline = true;
         if (!out) this._kickoffTitle();
       }
@@ -1056,7 +1045,6 @@ class AskTurn extends EventEmitter {
     } finally {
       if (timer != null) d.clearTimeout(timer);
       if (mcpConfigPath) await d.fs.unlink(mcpConfigPath).catch(() => {});
-      // Why: If this threw, the bridges below would stay open and their tokens valid until a restart.
       if (this._skillBase) { try { await d.removeSkillMount(this._skillBase); } catch {} }
       if (bridges) bridges.disposeAll();
       this.relay = this.commands = this.proxyBridge = this.tabsBridge = null;
@@ -1125,7 +1113,6 @@ class AskTurn extends EventEmitter {
         ...(this.surfaceLocked ? { composer: true } : {}),
         skills: this.skills && this.skillMount ? { pluginDirs: this.skillMount.pluginDirs, names: this.skillNames } : null,
       });
-      // Why: Without this the chat's claude runs as the server's own user and can read every person's files.
       if (this.relay) options.asAgent = true;
       try {
         await d.runClaudeImpl(options);
@@ -1151,7 +1138,6 @@ class AskTurn extends EventEmitter {
           this._limitNotice(s.reason, limitsNow);
           return await this._complete({ kind: 'done', status: 'stopped', reason: s.reason });
         }
-        // Why: Must stay before the dead-session check: that retry sends the refused flag again and fails.
         if (!isRetry && options.pluginDirs && !s.sawInit && SIDELOAD_REFUSED_RE.test([err?.message || '', ...(s.errors || []), ...said].join('\n'))) {
           this.skills = null;
           if (this._promptWithoutSkills !== null) this.systemPrompt = this._promptWithoutSkills;

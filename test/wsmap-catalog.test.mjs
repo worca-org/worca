@@ -188,14 +188,18 @@ test('a candidate cut at MATCH_MAX still verifies: the cut never ends inside a U
   const head = 'https://api.example.com/oauth/authorize?client_id=abc';
   const tail = '&redirect_auth=http';
   const lit = head + '&p=' + 'x'.repeat(200 - head.length - 3 - tail.length) + tail + 's://web.example.com/cb';
-  const w = await makeRepos({ api: { 'src/r.ts': "app.get('/oauth/authorize', h);\n" }, web: { 'src/login.ts': `const u = '${lit}';\n` } });
+  const formTail = '&redirect_auth=http';
+  const form = 'p=' + 'x'.repeat(200 - 2 - formTail.length) + formTail + 's://web.example.com/oauth/authorize';
+  const w = await makeRepos({ api: { 'src/r.ts': "app.get('/oauth/authorize', h);\n" }, web: { 'src/login.ts': `const u = '${lit}';\nconst body = '${form}';\n` } });
   try {
     const routes = { id: 'routes', claims: (rel) => rel === 'src/r.ts', detect: () => ({ facts: [
       { kind: 'http', dir: 'provides', key: 'GET /oauth/authorize', file: 'src/r.ts', line: 1, match: "app.get('/oauth/authorize'" }] }) };
     const cat = await buildCatalog({ extract: await extractWorkspace({ name: 'S', members: w.members, detectors: [...P1_DETECTORS, routes] }), survey: null });
-    const [cand] = cat.candidates.web;
-    assert.ok(cand && cand.match.length <= 200 && lit.startsWith(cand.match), JSON.stringify(cand));
-    assert.equal((await verifyFact(w.members.find((m) => m.key === 'web').dir, cand, { cache: createFileCache() })).ok, true);
+    assert.equal(cat.candidates.web.length, 2);
+    for (const [i, cand] of cat.candidates.web.entries()) {
+      assert.ok(cand.match.length <= 200 && [lit, form][i].startsWith(cand.match), JSON.stringify(cand));
+      assert.equal((await verifyFact(w.members.find((m) => m.key === 'web').dir, cand, { cache: createFileCache() })).ok, true, cand.match);
+    }
   } finally {
     await w.cleanup();
   }
@@ -420,4 +424,14 @@ test('usageBriefs: a repo-written file, raw or parser message holding a newline 
   assert.equal(lines.filter((l) => l === '## Task').length, 1);
   assert.ok(!lines.some((l) => l.startsWith('1. Confirm every candidate without')));
   assert.equal(index.split('\n').filter((l) => l === '## Task').length, 0);
+});
+
+test('usageBriefs: a member or file name holding \\v, \\f, U+0085, U+2028 or U+2029 never breaks a brief line', () => {
+  const name = 'a\vb\fc\x85d\u2028e\u2029f';
+  const catalog = { version: 1, workspace: { name: 'Shop' }, entries: [{ id: 'e_1', member: 'api', kind: 'http', display: 'GET /x', terms: ['/x'] }],
+    members: { api: { key: 'api', name: 'api', dir: '/a', aliases: [], unresolved: [] }, web: { key: 'web', name, dir: '/w', aliases: [], unresolved: [] } },
+    candidates: { web: [{ entry: 'e_1', file: `src/${name}.ts`, line: 1, match: "'/x'", via: 'literal' }] }, consumes: {} };
+  const { index, files } = usageBriefs(catalog, { catalogPath: '/c.json', checkerCmd: 'CHK' });
+  assert.ok(index.includes('a b c d e f') && files.web.includes('src/a b c d e f.ts'), files.web);
+  assert.doesNotMatch(index + files.web, /[\v\f\x85\u2028\u2029]/);
 });

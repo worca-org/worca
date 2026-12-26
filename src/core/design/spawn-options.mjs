@@ -1,5 +1,3 @@
-// Why: Use the imports inside functions only: engines.mjs and build.mjs import this file back.
-
 import { join } from 'node:path';
 import { ASK_DENY_RULES } from '../ask/deny-rules.mjs';
 import { mockEnabled } from '../claude-runner.mjs';
@@ -14,7 +12,6 @@ import { builderWriteDirs, designRoot, designWorkDir, leadWriteDirs, sectionDir 
 import { builderSystemPrompt, leadSystemPrompt } from './prompts.mjs';
 
 export const DESIGN_TOOLS = Object.freeze(['Read', 'Write', 'Edit', 'Bash', 'Glob', 'Grep', 'WebSearch', 'WebFetch']);
-// Why: With no cost limit set only this stops an agent in a loop; normal work must never reach it.
 export const DESIGN_MAX_TURNS = Object.freeze({ 'lead:plan': 150, 'builder:first': 60, 'lead:integrate': 120, 'lead:change': 100, 'builder:change': 50 });
 
 function mockRole(role, stage) {
@@ -101,7 +98,6 @@ export function designRoleRefusalNow({ engine = 'claude', design = null } = {}) 
   return null;
 }
 export async function designRoleRefusal({ engine = 'claude', design = null } = {}) {
-  // Why: Skipped, a signed-out Claude Code counts as unknown and a design starts that nothing can run.
   await warmDesignAuth(engine);
   return designRoleRefusalNow({ engine, design });
 }

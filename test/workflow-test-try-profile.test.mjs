@@ -7,9 +7,11 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { ENGINES } from './helpers/engines.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 import { importClosure } from '../tools/import-graph.mjs';
 import { getDb } from '../src/core/db.mjs';
-import { findPipelineRowById, readPipelineForResume } from '../src/core/artifacts.mjs';
+import { createPipeline, findPipelineRowById, readPipelineForResume } from '../src/core/artifacts.mjs';
+import { TRY_GUARD_MIN_CLAUDE, noHooksDir } from '../src/core/workflow-tests/try-guard-env.mjs';
 import { tryProfileOf } from '../src/core/workflow-tests/try-profile.mjs';
 
 useTempHome(after);
@@ -80,6 +82,38 @@ test('a run that is no try gets nothing from the profile', async () => {
   await p.excludes();
   await p.skillHooksOff({});
   assert.deepEqual(Object.keys(host).sort(), ['_isTestTry', '_testConnectors', 'opts', 'pipeline'], 'and leaves nothing on the harness');
+});
+
+test('a try answers with the structured deny only once its Claude Code is known to read it', async () => {
+  const orch = engine.create({ projectDir: tmpDir('worca-cc-trydeny-'), claude: { bin: '/opt/claude' }, workflowTest: true });
+  orch.pipeline = { dir: tmpDir('worca-cc-trydeny-run-') };
+  orch.runRoot = orch.pipeline.dir;
+  orch._harnessPlan = () => ({ engines: ['claude'], steps: new Map() });
+  const deny = () => tryProfileOf(orch).guard().structuredDeny;
+  const denyOn = async (version) => { orch._claudeCaps = async () => ({ version, mcpConfig: true }); await orch._recordCapabilities(); return deny(); };
+  assert.equal(deny(), undefined, 'not asked yet');
+  assert.equal(await denyOn(TRY_GUARD_MIN_CLAUDE), true);
+  assert.equal(await denyOn('2.0.0'), undefined, 'an older one');
+});
+
+test('in a try, Worca\'s safe git settings beat the ones a caller gives with -c', async () => {
+  const projectDir = templateRepo('trygit', { branch: 'main', user: true, files: { 'seed.txt': 'seed\n' } });
+  const hooksPath = async (extra) => (await engine.create({ projectDir, claude: { mock: true }, ...extra })
+    ._git(['-c', 'core.hooksPath=mine', 'config', '--get', 'core.hooksPath'])).stdout.trim();
+  assert.equal(await hooksPath({}), 'mine', 'any other run');
+  assert.equal(await hooksPath({ workflowTest: true }), noHooksDir().replaceAll('\\', '/'));
+});
+
+test('what the setup of a try made is saved at once, for whoever resumes or stops the try later', async () => {
+  const cwd = tmpDir('worca-cc-trymade-');
+  const { dir } = await createPipeline(cwd, { title: 'setup', isTest: true });
+  const host = (opts, more) => ({ opts, pipeline: { dir }, _isTestTry: () => true, ...more });
+  await tryProfileOf(host({ trySetup: { cmd: 'node -e "0"', timeoutMs: 20_000 } }, {
+    members: [{ projectKey: 'p' }], workDirs: new Map([['p', cwd]]), abort: new AbortController(), _setupStage: () => {}, _untrackedDirs: async () => ['node_modules'],
+  })).setupStage();
+  const later = host({});
+  await tryProfileOf(later).excludes();
+  assert.deepEqual(later._trySetupPaths, ['node_modules']);
 });
 
 test('the profile stands on its own: it does not import the run harness', () => {

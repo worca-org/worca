@@ -113,7 +113,6 @@ function dropStage(dir) {
   rmSync(dir, { recursive: true, force: true });
   rmSync(`${dir}.json`, { force: true });
 }
-// Why: The library holds the skill already: a stage that cannot be removed must not fail the import.
 function dropStageAfter(dir) {
   try { dropStage(dir); } catch {}
 }
@@ -215,7 +214,6 @@ export async function applyUpdate(name, stageDir) {
     };
     tx.library.skills[name] = e;
     tx.write();
-    // Why: The update is saved already: an old folder that cannot be removed now must not fail it.
     try { rmSync(old, { recursive: true, force: true }); } catch {}
     return e;
   });

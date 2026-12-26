@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { stageDesignKit } from '../src/core/design/kit.mjs';
 import { pinsBlock } from '../src/core/design/prompts.mjs';
 import { pinsPromptLines } from '../src/core/design/chat/design-payload.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const ROOT = new URL('../', import.meta.url);
@@ -62,6 +63,20 @@ test('stageDesignKit run twice at once never fails and leaves the kit whole, on 
   } finally {
     rmSync(w, { recursive: true, force: true });
   }
+});
+test('an agent that reads the kit while the next round stages it finds every file there', async () => {
+  const w = tmpDir('dkit-');
+  await stageDesignKit({ kind: 'pitch', workDir: w });
+  const files = readdirSync(join(w, '.kit'));
+  const steps = [];
+  const look = (step) => (...a) => { steps.push(files.filter((n) => !existsSync(join(w, '.kit', n)))); return step(...a); };
+  const undo = ['copyFileSync', 'renameSync'].map((name) => patchFs(name, look));
+  try {
+    await stageDesignKit({ kind: 'pitch', workDir: w });
+  } finally {
+    for (const u of undo) u();
+  }
+  assert.deepEqual([steps.length, steps.flat()], [2 * files.length, []]);
 });
 test('stageDesignKit replaces a .kit that is not a real folder and a link at a kit file, writing nothing through either', { skip: process.platform === 'win32' }, async () => {
   const w = tmpDir('dkit-');

@@ -2,7 +2,7 @@ import { PROJECT_KEY_RE, testCopyKeyOf } from '../store.mjs';
 import { sweepStaleStagingDirs } from './try-spawn.mjs';
 import { CONNECTOR_MODES, recoverInterruptedTestRuns, readTestRun, spentOfRun } from './store.mjs';
 import { createCriteriaJudge } from './criteria-runner.mjs';
-import { sweepTestCopies } from './project-copy.mjs';
+import { sweepCopiesBeforeAnyStart } from './project-copy.mjs';
 import { recoverRounds } from './criteria-store.mjs';
 import { sweepBeforeRuns } from './before-run.mjs';
 import { SETUP_TIMEOUT_MS } from './shell-step.mjs';
@@ -89,7 +89,7 @@ export function recoverTestsAtBoot({ tmpDir } = {}) {
 export async function sweepTestCopiesAtBoot(log) {
   let out = null;
   try {
-    out = await sweepTestCopies({ log });
+    out = await sweepCopiesBeforeAnyStart({ log });
   } catch (err) {
     console.error(`[worca-ui] workflow tests copy sweep failed: ${err && err.message ? err.message : err}`);
   }

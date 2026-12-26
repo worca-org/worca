@@ -136,6 +136,19 @@ test('stages left for a day are swept by the next stageImport; fresh ones stay',
   assert.deepEqual(stages(), [fresh.stage, `${fresh.stage}.json`, 'keep-me', next.stage, `${next.stage}.json`].sort());
 });
 
+test('a day-old stage that cannot be removed does not stop the next import', { skip: !POSIX || process.getuid?.() === 0 }, async () => {
+  const stuck = writeSkill(join(stagesDir(), '0123456789abcdef'), { 'ro/x.md': 'x\n' });
+  const t = (Date.now() - STAGE_TTL_MS - 60_000) / 1000;
+  utimesSync(stuck, t, t);
+  chmodSync(join(stuck, 'ro'), 0o555);
+  try {
+    const next = await stageImport({ kind: 'paste', name: 'next', content: skillMd('next') });
+    assert.deepEqual([next.name, existsSync(stuck)], ['next', true]);
+  } finally {
+    chmodSync(join(stuck, 'ro'), 0o755);
+  }
+});
+
 test('a SKILL.md linked to a FIFO or /dev/zero is staged and listed without being read', { skip: !POSIX }, async () => {
   const fifo = join(src, 'pipe');
   execFileSync('mkfifo', [fifo]);
@@ -198,6 +211,22 @@ test("a copy that fails after the checks is a 400 and leaves nothing behind; a f
     await rejects(stageImport({ kind: 'dir', path: upper }), 400, /^folder: it holds Worca's own import folder$/);
   }
   assert.deepEqual(stages(), []);
+});
+
+test('a copy that stops after a read-only folder was copied leaves no stage', { skip: !POSIX || process.getuid?.() === 0 }, async () => {
+  const from = writeSkill(join(src, 'half'), { 'SKILL.md': skillMd('half'), 'ro/x.md': 'x\n' });
+  chmodSync(join(from, 'ro'), 0o555);
+  const cpSync = fs.cpSync;
+  fs.cpSync = (...args) => { cpSync(...args); throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }); };
+  syncBuiltinESMExports();
+  try {
+    await rejects(stageImport({ kind: 'dir', path: from }), 400, /^folder: could not copy it \(ENOSPC\)$/);
+    assert.deepEqual(stages(), []);
+  } finally {
+    fs.cpSync = cpSync;
+    syncBuiltinESMExports();
+    chmodSync(join(from, 'ro'), 0o755);
+  }
 });
 
 test('a link inside the folder written absolute, or through the folder\'s own name, is staged pointing into the stage', { skip: !POSIX }, async () => {

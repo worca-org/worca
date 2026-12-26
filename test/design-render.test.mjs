@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { EventEmitter, getEventListeners } from 'node:events';
 import { writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -35,6 +36,7 @@ test('staticDoc drops every link: a preconnect or prefetch opens a connection no
   assert.ok(out.includes('<p>Keep</p>'));
   assert.equal(out.includes('rel="preconnect" href="http://127.0.0.1:9/"'), false, 'the tag goes, never left as text');
   assert.ok(staticDoc('<p>a <linked> b</p>').includes('<linked>'), 'only the link element');
+  for (const end of [' ', '/', '\f']) assert.equal(/<link/i.test(staticDoc(`</x <link${end}rel=preconnect href=//y>>`)), false, `an opener the strip pass read as text, ended by ${JSON.stringify(end)}`);
 });
 test('designChrome: none means none', () => assert.equal(designChrome({ WORCA_CHROME: 'none', PATH: '' }), null));
 test('staticDoc with a kit: only the kit runs', () => {
@@ -91,6 +93,16 @@ test('runChrome: judged by the file, killed on timeout and abort, never rejects'
   assert.equal(spawned, 0, 'an aborted request starts no Chrome');
   assert.deepEqual(await runChrome('c', [], { outFile: out, timeoutMs: 50, kill, spawnImpl: child((c) => c.emit('error', new Error('ENOENT'))) }), { ok: false, reason: 'ENOENT' });
   rmSync(dir, { recursive: true, force: true });
+});
+test('runChrome: a Chrome still running when worca exits is killed with it', () => {
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import { EventEmitter } from 'node:events';
+    import { writeSync } from 'node:fs';
+    import { runChrome } from '${new URL('../src/core/design/render.mjs', import.meta.url).href}';
+    runChrome('c', [], { outFile: 'no-such-folder/o.png', timeoutMs: 60000, spawnImpl: () => new EventEmitter(), kill: (c, sig) => writeSync(1, sig) });
+    process.exit(0);
+  `], { encoding: 'utf8' });
+  assert.equal(r.stdout, 'SIGKILL', r.stderr);
 });
 test('runChrome: Chrome resolves no host name, so a page it renders looks up nothing', async () => {
   const dir = tmpDir('drc-dns-'); const out = join(dir, 'o.png'); let argv = null;

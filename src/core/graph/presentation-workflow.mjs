@@ -2,7 +2,6 @@ import { deepFreeze } from './builtin-workflows.mjs';
 
 export const PRESENTATION_WORKFLOW_ID = 'wf_presentation';
 
-// Why: New nodes or wires: append the old fingerprint and bump SCHEMA_VERSION, or old installs break.
 export const GRAPH_PRESENTATION_WORKFLOW = deepFreeze({
   id: PRESENTATION_WORKFLOW_ID,
   name: 'Presentation',

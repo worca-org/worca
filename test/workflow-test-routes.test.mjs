@@ -43,6 +43,14 @@ test('every route is registered, in WORKFLOW_TEST_ROUTES order', () => {
   assert.deepEqual(boot().seen, WORKFLOW_TEST_ROUTES.map((r) => [r.method, r.path]));
 });
 
+test('registering the routes leaves a running test alone: it can be one of another server', () => {
+  const run = store.createTestRun({ workflowId: 'wf_rt', b: 'draft', bFp: 'f', exampleIds: [1], tries: 1 });
+  const t = store.insertTry({ runId: run.id, workflowId: 'wf_rt', exampleId: 1, use: 'draft', fp: 'f', exampleFp: 'e', tryNo: 1 });
+  store.updateTry(t.id, { status: 'running' });
+  boot();
+  assert.deepEqual([store.readTestRun(run.id).status, store.readTry(t.id).status], ['running', 'running']);
+});
+
 test('no frame while the flag is off; with it on, testRunId (never runId) and the toast text when it ends', async () => {
   delete process.env.WORCA_FLAGS;
   const ex = await workflowWithExample();

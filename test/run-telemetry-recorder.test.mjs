@@ -179,6 +179,13 @@ test('shellKind: a fixed label per shell call, never the command; other tools ge
   assert.equal(shellKind('Read', { file_path: '/x' }), null);
 });
 
+test('shellKind: a very long command of node flags takes next to no time', () => {
+  const cpu = process.cpuUsage();
+  assert.equal(shellKind('Bash', { command: `node ${'--node '.repeat(20_000)}` }), 'other');
+  const ms = process.cpuUsage(cpu).user / 1000;
+  assert.ok(ms < 1000, `${ms} ms of CPU`);
+});
+
 test('a shell call records its kind and background flag, never its command text', async () => {
   const { rec, lines, tick } = setup();
   rec.bind('/d');

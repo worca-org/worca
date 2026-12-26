@@ -89,7 +89,6 @@ export function defaultMemoryDeps({ threadId }) {
         const only = await loadedLocalNames(scope);
         return only && !only.has(name) ? null : readForAgents(scope, name);
       },
-      // Why: Without the lock a second turn or team memory's own write could overwrite what this one saves.
       remember: (scope, { name: asked, body: sent, description: sentHook, paths, mode = 'replace' }) => withStoreLock(memoryRoot(), () => whileUnchanged(async () => {
         const stored = await readMemory(memoryRoot(), scope, asked);
         const local = stored && !isHeldSource(stored.meta.source) ? stored : null;

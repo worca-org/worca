@@ -53,6 +53,14 @@ test('a home whose cached policy this Worca cannot read is reported apart, not a
   assert.deepEqual(homesOf('acme/three'), [['ddddddd', projectKey(three)]]);
 });
 
+test('a policy copy saved by an older Worca is checked again: what this one refuses is not followed', async () => {
+  const older = dirOf('older');
+  const doc = DOC(9);
+  doc.fields['ask.webEnabled'] = { kind: 'default', value: true };
+  cacheOf(older, 'acme/older', { headSha: '3333333', checkedAt: '2026-09-04T00:00:00.000Z', doc });
+  assert.deepEqual(cache.cachedPolicyHomes().find((h) => h.slug === 'acme/older').doc.fields, DOC(9).fields);
+});
+
 test('removing a project that is a workspace\'s policy home keeps its cache: the workspace still follows the home', async () => {
   const wa = dirOf('ws-a'); const wb = dirOf('ws-b');
   for (const d of [wa, wb]) execFileSync('git', ['init', '-q', d]);

@@ -1,4 +1,3 @@
-// Why: No table here has a foreign key to workflows: a cascade would delete a person's versions and examples with it.
 export const WORKFLOW_REVISIONS_DDL = `
 CREATE TABLE IF NOT EXISTS workflow_revisions (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,

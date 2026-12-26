@@ -35,7 +35,6 @@ const WORKING = 'Worca is still working on this feature. Try again in a moment.'
 export const ALREADY_EXPORTING = 'Worca is already exporting this feature.';
 const STALE = 'The spec changed since the preview. Look at the preview again.';
 export const PENDING_SEARCH_GRACE_MS = 120_000;
-// Why: Add a kind only if the tracker surely made no ticket: a wrong one here creates a duplicate ticket.
 const CERTAIN_NO_TICKET = new Set(['auth', 'rate-limit', 'unimplemented']);
 const oneLine = (v) => String(v).replace(/\s+/g, ' ').trim();
 const connOf = (x) => ({ plugin: x.plugin, sourceId: x.sourceId, profile: x.profile || null });
@@ -221,7 +220,6 @@ export async function runExport(seq, body = {}, { by = null, target } = {}, d = 
     let found = false;
     const row = getExportLink(f.seq);
     if (row && row.pendingMarker) {
-      // Why: A lost New ticket was made through the setup: searched through the old link, it is made twice.
       const where = row.key && plan.setup ? { conn: connOf(plan.setup), project: plan.setup.trackerProject } : { conn: connOf(row), project: row.trackerProject };
       const hit = await trackerCall(d, plan.name, where.conn, 'findTicket', { project: where.project, label, marker: row.pendingMarker });
       if (hit && typeof hit.key === 'string' && hit.key && hit.marker === row.pendingMarker && Array.isArray(hit.labels) && hit.labels.includes(label)
@@ -251,7 +249,6 @@ export async function runExport(seq, body = {}, { by = null, target } = {}, d = 
     if (mode === 'create' || mode === 'new') {
       const conn = connOf(plan.setup);
       const marker = mintMarker();
-      // Why: Stored before the call: a crash during it would leave a ticket that no later export finds.
       setPendingExport(f.seq, { ...conn, trackerProject: plan.setup.trackerProject, marker }, { by });
       createFailures.delete(f.seq);
       let r;
@@ -324,7 +321,6 @@ function viewTracker(f, setup, trackers) {
   return { name: trackers.length === 1 ? trackers[0].name : null };
 }
 
-// Why: A throw here would take down the whole feature page, not only its export part.
 export async function exportView(f, turns = [], d = {}) {
   try {
     const trackers = await exportTrackers(d);
@@ -337,7 +333,6 @@ export async function exportView(f, turns = [], d = {}) {
       hasSetup: !!setup && trackers.some((t) => t.plugin === setup.plugin && t.sourceId === setup.sourceId),
       link: link ? { key: link.key, url: webUrl(link.url), createdAt: link.createdAt, exportedAt: link.exportedAt, ...linkDates(link), tracker: sourceName(connOf(link)) } : null,
       exporting: isExporting(f.seq),
-      // Why: Without sameConn, Report back would move this ticket to a status of another tracker.
       doneStatus: link && setup && sameConn(setup, link) ? setup.doneStatus || null : null,
       move: link && heardMove(link) ? describeMove(moveFor({ plugin: link.plugin, sourceId: link.sourceId, profile: link.profile || DEFAULT_PROFILE,
         project: link.trackerProject || '', status: 'completed' }), { project: link.trackerProject || '' }) : null,

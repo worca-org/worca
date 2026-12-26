@@ -5,6 +5,7 @@ import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { addGlobalModel } from '../src/core/settings.mjs';
 import { startBridge, stopBridge, bridgeBaseUrl } from '../src/core/bridge/server.mjs';
+import { handleMessages } from '../src/core/bridge/upstream.mjs';
 import { endpointModelsForImport, copilotModelsForImport, testProviderConnection, patchProvider, beginCopilotLogin } from '../src/core/bridge/provider-ops.mjs';
 import { _resetForTests } from '../src/core/db.mjs';
 import { readBrokerConfig } from '../src/broker/config.mjs';
@@ -130,6 +131,18 @@ test('an OpenAI model: bridge → broker → provider, with the key added by the
   await new Promise((res) => setTimeout(res, 20));
   const usage = broker.store.queryUsage({ billTo: 'local' }).find((u) => u.slot === 'openai');
   assert.deepEqual([usage.inputTokens, usage.outputTokens], [7, 3]);
+});
+
+test('an OpenRouter model reached through the broker keeps its routing options and its cost report', async () => {
+  const calls = [];
+  const answer = { choices: [{ message: { role: 'assistant', content: 'hi' }, finish_reason: 'stop' }], usage: { prompt_tokens: 1, completion_tokens: 1 } };
+  await handleMessages({
+    entry: { id: 'or-x', upstream: { provider: 'openai', api: 'openai-chat', model: 'q/q', baseUrl: 'https://openrouter.ai/api/v1', openrouter: { provider: { sort: 'price' } } } },
+    body: { model: 'or-x', max_tokens: 5, messages: [{ role: 'user', content: 'hi' }] }, brokerToken: 'spawn-token',
+    fetch: async (url, init) => { calls.push({ url, body: JSON.parse(init.body) }); return Response.json(answer); },
+  }, { status() {}, write() {}, end() {}, json() {} });
+  assert.equal(calls[0].url, `${process.env.WORCA_BROKER_URL}/p/openrouter/api/v1/chat/completions`);
+  assert.deepEqual([calls[0].body.provider, calls[0].body.usage], [{ sort: 'price' }, { include: true }]);
 });
 
 test('a Copilot model: the broker exchanges the stored GitHub sign-in and pins the host', async () => {

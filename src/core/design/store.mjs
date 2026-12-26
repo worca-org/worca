@@ -52,7 +52,6 @@ const MODEL_ID_MAX = 200;
 function readModels(text) {
   if (typeof text !== 'string' || !text) return {};
   let v;
-  // Why: Without the catch one unreadable row would make every list of designs fail.
   try { v = JSON.parse(text); } catch { return {}; }
   if (!isObj(v)) return {};
   const out = {};

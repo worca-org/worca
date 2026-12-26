@@ -105,11 +105,13 @@ test('list_diff_comments: status filter, path filter, and a comment on a NOW-pro
 });
 
 test('list_diff_comments: body, line_text and context all go through redact()', async () => {
-  const { tools, run } = await realTools();
-  await tools.call('add_diff_comment', { id: run.id, path: 'src/a.js', side: 'new', line: 2,
-    body: 'pasted ghp_abcdefghijklmnopqrstuvwxyz0123456789 by mistake' });
+  const token = ['ghp', 'abcdefghijklmnopqrstuvwxyz0123456789'].join('_');
+  const { tools, run } = await realTools({ readDiffPatch: async () => PATCH.replace(' line3', ` line3 ${token}`) });
+  await tools.call('add_diff_comment', { id: run.id, path: 'src/a.js', side: 'new', line: 4, body: `pasted ${token} by mistake` });
   const out = await tools.call('list_diff_comments', { id: run.id });
-  assert.doesNotMatch(JSON.stringify(out), /ghp_abcdefghijklmnopqrstuvwxyz/);
+  assert.equal(JSON.stringify(out).includes(token), false);
+  const [c] = out.comments;
+  for (const text of [c.body, c.lineText, c.context.at(-1)]) assert.match(text, /ghp_<redacted>/);
 });
 
 test('resolve_diff_comment toggles; delete_diff_comment is permanent; unknown ids are tool errors', async () => {
@@ -155,6 +157,15 @@ test('the read filter unquotes, so a legacy C-quoted path is still refused', asy
   await assert.rejects(() => tools.call('resolve_diff_comment', { commentId: c.id }),
     { message: 'resolve_diff_comment: comment not found' },
     'and it is not echoable by id either');
+});
+
+test('a comment in a protected folder stays hidden, stored with or without the a/ or b/ of a diff', async () => {
+  const { tools, run } = await realTools({ protectedPaths: ['config/prod/**', 'a/keys/**'] });
+  const { comment } = await tools.call('add_diff_comment', { id: run.id, path: 'ok.txt', side: 'new', line: 1, body: 'x' });
+  for (const [path, seen] of [['config/prod/db.txt', 0], ['b/config/prod/db.txt', 0], ['a/keys/db.txt', 0], ['b/ok.txt', 1]]) {
+    getDb().prepare('UPDATE diff_comments SET path = ? WHERE id = ?').run(path, comment.id);
+    assert.equal((await tools.call('list_diff_comments', { id: run.id })).comments.length, seen, path);
+  }
 });
 
 test('delete_diff_comment applies the SAME protected-path guard as resolve, and never touches a user comment', async () => {

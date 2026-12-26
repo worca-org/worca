@@ -461,6 +461,29 @@ test('a cited URL over 200 characters with an e-mail / Azure-style user and a `#
   assert.deepEqual(edge.evidence.from.map((x) => x.file).sort(), ['src/api.js', 'svc/b.py'], 'both calls still join the route');
 });
 
+const rejectedOf = async (members) => (await buildCatalog({
+  extract: { workspace: { name: 'R' }, members: { web: { key: 'web', name: 'web', dir: tmpDir('worca-cc-wsreject-') } } }, survey: { version: 1, members } })).rejected;
+
+test('a rejected survey fact is stored without its match, detail and target: redaction may miss a secret in them', async () => {
+  const fact = { kind: 'service', key: 'billing', file: 'src/a.js', line: 1 };
+  const rejected = await rejectedOf({ web: { status: 'investigated', provides: [], consumes: [{ ...fact, match: 'Zq9match', detail: 'the passphrase is Zq9detail', target: 'Zq9target' }] } });
+  assert.deepEqual(rejected.map((r) => r.fact), [fact]);
+});
+
+test('a survey member named like a credential is rejected with the credential masked', async () => {
+  const rejected = await rejectedOf({ [`ghp_${'Zq9'.repeat(12)}`]: { status: 'investigated' } });
+  assert.deepEqual(rejected, [{ member: 'ghp_***', source: 'survey', reason: 'members.ghp_***: unknown member', fact: null }]);
+});
+
+test('a dynamic URL text is redacted before any cut: a quoted password holding an & or reaching over character 200 leaves no part', () => {
+  const { unresolved } = detectHttp({
+    'web/a.ts': "export const a = () => axios.get(signed({ password: 'ZqAmp&x=2' }));\n",
+    'web/b.ts': `export const b = () => axios.get<${'T'.repeat(100)}>(signed({ note: '${'n'.repeat(40)}', password: 'ZqCut${'Ab1'.repeat(8)}' }));\n`,
+  });
+  assert.equal(unresolved.length, 2);
+  assert.doesNotMatch(JSON.stringify(unresolved), /ZqAmp|ZqCut/);
+});
+
 test('a dynamic URL text is redacted before its 200-character cut: a password straddling the cut leaves no head', () => {
   const pw = 'Zq' + 'Ab1'.repeat(55);
   const { unresolved } = detectHttp({ 'svc/a.py': `import os, requests\ndef f():\n    return requests.get(os.getenv("BILLING_URL", "http://svc:${pw}@billing:8080/api"))\n` });

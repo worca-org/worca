@@ -6,6 +6,7 @@ import { splitLines, clip, clipWhole, lineIndex, locate, evidence, fact, blankCo
 import { scanXml } from '../src/core/workspace-map/detectors/lib/xml.mjs';
 import { loadToml, splitDotted, tomlSections, keyLine as tomlKeyLine } from '../src/core/workspace-map/detectors/lib/toml.mjs';
 import { loadBudget } from './helpers/load-budget.mjs';
+import { loadProofCpuMs } from './helpers/cpu-time.mjs';
 
 test('text: CRLF-safe lines, offsets → lines, locate wraps, evidence falls back to the trimmed line', () => {
   const t = 'a\r\nbb\r\n  ccc  \n';
@@ -143,6 +144,13 @@ test('xml: leaves with element paths, parents and lines; comments/CDATA skipped;
   const ref = elements.find((e) => e.name === 'Ref');
   assert.deepEqual([ref.attrs.Include, ref.line, ref.attrLines.Include], ['Pkg', 5, 6]);
   assert.doesNotThrow(() => scanXml('<a><b>unclosed</a></c>'));
+});
+
+test('xml: a file of comments, CDATA sections or tags that never close is read in linear time', () => {
+  for (const open of ['<!--', '<![CDATA[]', '<a ']) {
+    const ms = loadProofCpuMs(() => scanXml(open.repeat(32 * 1024)));
+    assert.ok(ms < 500, `${open}: ${ms.toFixed(0)} ms CPU`);
+  }
 });
 
 test('toml: dotted/quoted headers, key lines, parse errors are values', () => {

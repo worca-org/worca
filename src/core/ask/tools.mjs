@@ -130,7 +130,6 @@ export function splitUnifiedDiff(text) {
   for (const line of lines) {
     const member = MEMBER_HEADER_RE.exec(line);
     if (member) {
-      // Why: A member header is kept without a path: text placed in its section would skip the secret filter.
       flush();
       projectKey = member[1];
       sections.push({ path: null, oldPath: null, projectKey, member: true, header: false, added: 0, removed: 0, text: `${line}\n` });
@@ -145,8 +144,6 @@ export function splitUnifiedDiff(text) {
     }
     if (!cur) start(null, null, null, false);
     if (!cur.inHunks && line.startsWith('@@')) cur.inHunks = true;
-    // Why: A saved patch may lack the a/ and b/ prefixes: only these label lines then name
-    // both files, and a missed name lets a credential file through.
     if (cur.hasHeader && !cur.inHunks && !cur.fromPlus && line.startsWith('+++ ')) {
       const p = labelPath(line, 'b/');
       if (p && p !== '/dev/null') { cur.path = p; cur.fromPlus = true; }
@@ -235,7 +232,6 @@ const SCHEDULE_FIELDS = { when: SCHEDULE_WHEN, every: SCHEDULE_EVERY, until: SCH
 
 export function createAskTools(deps) {
   const L = deps.limits;
-  // Why: With no matcher every path counts as protected: a bundle that forgot it would show secret files.
   const isProtectedBasename = (p, patterns) => (typeof deps.isSecretPath === 'function'
     ? deps.isSecretPath(p, patterns) : Array.isArray(patterns) && patterns.length > 0);
   const gitOff = () => typeof deps.gitAvailable === 'function' && deps.gitAvailable() === false;
@@ -575,7 +571,6 @@ export function createAskTools(deps) {
     if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, redactDeep(x, redact)]));
     return v;
   };
-  // Why: Never list a tool whose answer is applied: a typed credential would be saved as its mark.
   const REDACTED_ANSWERS = ['propose_run', 'propose_run_sequence', 'preview_schedule', 'propose_schedule_change', 'propose_policy_change', 'propose_metrics_change',
     'propose_away_mode_change', 'propose_model_change', 'propose_clone_project', 'propose_project_change', 'propose_workspace_change', 'propose_actions_change',
     'propose_mcp_change', 'propose_network_proxy_change', 'propose_corporate_proxy_on', 'propose_environment_spec_change', 'propose_environment_build',
@@ -660,7 +655,6 @@ export function createAskTools(deps) {
     const R = deps.redact;
     return { ...out, projects: out.projects.map((p) => {
       const s = m.get(p.key);
-      // Why: Redact before the cut: half a token is no longer recognised and would reach the model.
       return s ? { ...p, sync: { ...s, base: String(R(String(s.base))).slice(0, 255) } } : p;
     }) };
   }
@@ -859,7 +853,6 @@ export function createAskTools(deps) {
       if (row.archived_at) return EMPTY_DIFF();
       const offset = clampInt(input.offset, 0, Number.MAX_SAFE_INTEGER, 0);
       const maxBytes = clampInt(input.maxBytes, 1, L.diffMaxBytes, L.diffDefaultBytes);
-      // Why: A run can write a new patch mid-turn: without this stamp the old cached one is shown.
       const stamp = `${row.id}|${row.updated_at ?? row.updatedAt ?? ''}|${row.mtime ?? ''}|${row.status ?? ''}`;
       const hit = diffPageCache.get(row.id);
       if (hit && hit.stamp === stamp) {
@@ -904,7 +897,6 @@ export function createAskTools(deps) {
       }
       const attachments = typeof deps.listAttachments === 'function' ? (deps.listAttachments() || []) : [];
       const sch = deps.schedules;
-      // Why: Without owner the validator reads everyone's presets, not only this person's.
       const who = viewer() ? { owner: viewer() } : {};
       const r = await deps.validateProposal(inp, sch
         ? { attachments, timeZone: sch.timeZone(), nowMs: sch.now(), scheduleDefaults: sch.defaults(), ...who }
@@ -1018,7 +1010,6 @@ export function createAskTools(deps) {
       if (!hit) throw new AskToolError('read_run_artifact: artifact not found');
       const offset = clampInt(input.offset, 0, Number.MAX_SAFE_INTEGER, 0);
       const maxBytes = clampInt(input.maxBytes, 1, L.artifactReadMaxBytes, L.artifactReadDefaultBytes);
-      // Why: Redact all of it, then cut: a secret split between two pages matches in neither and would be shown.
       const { text, truncated, totalBytes, nextOffset } = sliceBytes(deps.redact(hit.text), offset, maxBytes);
       return { runId: row.id, relPath: hit.rel, text, truncated, totalBytes, nextOffset };
     },

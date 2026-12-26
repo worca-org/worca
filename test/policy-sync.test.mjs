@@ -180,6 +180,14 @@ test('discovery: a policy git was too slow to show is not a missing one: the las
   assert.equal((await discoverPolicy(gw, { force: true })).doc.fields['cost.pipelineLimitUsd'].value, 14);
 });
 
+test('discovery: an answer asked for earlier that arrives late does not replace a newer one', { skip }, async () => {
+  const newer = await discoverPolicy(gw, { force: true });
+  teamGit.setGit(async (cwd, args) => (args[0] === 'ls-remote' ? { ok: true, code: 0, stdout: '', stderr: '' } : teamGit.defaultGit(cwd, args)));
+  const late = await discoverPolicy(gw, { force: true, now: Date.parse(newer.checkedAt) - 1000 });
+  assert.deepEqual(late, newer);
+  assert.deepEqual(readTeamPolicyPrefs(projectKey(gw)), newer);
+});
+
 test('workspace: home pointer, resolve through a following member, autoPolicyHome, route all members', { skip }, async () => {
   const ws = await createWorkspace({ name: 'IoT Platform', projectPaths: [gw, billing, edge] });
   assert.equal(ws.policyProject, null);

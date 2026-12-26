@@ -677,16 +677,13 @@ export function registerRequirementsRoutes(app, { broadcast, server, deps = {} }
         assertCapacity();
         const s = { scopeType: b.scopeType, scopeKey: b.scopeKey };
         const plan = await prepareImport(s, b.fromTicket, { diskFiles: uploads }, d);
-        // Why: Slots can fill while the tracker answers; a feature created past the limit stays stuck at "looking".
         assertCapacity();
         const made = createImported(s, { title: b.title, description: b.description, model }, plan, { by: by(req) }, d);
         startOrientation(made.seq, { by: by(req) }, d);
         onChange(made.seq);
         return res.status(201).json({ ...(await featureView(made.seq, d)), filesNotStored: made.filesNotStored, notOnTicket: made.notOnTicket });
       }
-      // Why: Both checks come before the create: a refusal after it leaves a feature stuck at "looking".
       const files = checkNewFiles('feature', [], uploads);
-      // Why: Check before the create: a refusal after it leaves a feature stuck at looking.
       assertCapacity();
       const f = createFeature({ scopeType: b.scopeType, scopeKey: b.scopeKey, title: b.title, description: b.description, model }, { by: by(req) });
       let filesNotStored = [];

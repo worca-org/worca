@@ -5,8 +5,6 @@ const READ_SUBCOMMANDS = new Set([
 const LIST_ONLY = new Set(['branch', 'tag']);
 const NAV = new Set(['checkout', 'switch']);
 
-// Why: git grep --open-files-in-pager runs any command, --contents and -f read
-// any file on the disk, --color hides .env from the filter.
 const BLOCKED_ANYWHERE = new Set([
   '-c', '--config-env', '--exec-path', '--git-dir', '--work-tree', '-C',
   '--ext-diff', '--textconv', '--output', '-o', '--upload-pack', '--receive-pack',
@@ -29,8 +27,6 @@ const SHAPE_BLOCKED = {
 };
 const LIST_FORMAT_FLAGS = new Set(['--format', '--pretty']);
 const LIST_FORMAT_SUBS = new Set(['ls-tree', 'ls-files']);
-// Why: A letter that takes no value on one allowed subcommand would hide a file or a
-// command from the scan there: `grep -Gf<path>`, `grep -GO<command>`.
 const PATCH_VALUE_SHORTS = new Set(['S', 'G', 'L']);
 
 const BRANCH_TAG_MUTATING = new Set([
@@ -113,7 +109,6 @@ export function validateGitArgs(rawArgs) {
   const args = rawArgs.map((a) => a.trim()).filter((a) => a.length);
   if (!args.length) return { ok: false, error: 'args must be a non-empty array of strings' };
   const sub = args[0];
-  // Why: In git grep -G and -L are switches: one shared set of letters would let `-LO<cmd>` run a command.
   const valueShorts = sub === 'grep' ? GREP_VALUE_SHORTS : (READ_SUBCOMMANDS.has(sub) ? PATCH_VALUE_SHORTS : new Set());
   for (const a of args) {
     if (/^-[A-Za-z]/.test(a)) {

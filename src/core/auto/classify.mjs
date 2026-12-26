@@ -31,7 +31,6 @@ export class ClassifierError extends Error {
     this.issues = issues;
     this.costUsd = Number.isFinite(Number(costUsd)) ? Number(costUsd) : 0;
     this.usage = usage;
-    // Why: Null, not unset: else a timeout reads as a network error and the run ends on the default workflow.
     this.errorClass = errorClass;
   }
 }
@@ -292,7 +291,6 @@ export async function classifyTask(input, deps = {}) {
         signal: ctrl.signal, bin, mock, envScrub: askLockdown && !onClaude ? true : envScrub, envAllowlist,
         spawnKind: 'aux',
         onEvent: normalizingOnEvent((e) => {
-          // Why: Other events repeat parts of this usage: booking them too would count the tokens twice.
           if (e.type !== 'result') return;
           if (e.subtype === 'error_max_turns' || e.terminalReason === 'max_turns') turnCap = true;
           const u = e.usage && typeof e.usage === 'object' ? e.usage : null;

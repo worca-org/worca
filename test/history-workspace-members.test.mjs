@@ -90,6 +90,12 @@ test('members: results carried over from a lost checkout are no proof of a chang
   } finally { await writeFile(file, saved); }
 });
 
+test('members: with no answer from git a member is unknown, never unchanged', async () => {
+  gitInfo.setRunner(() => Promise.resolve({ ok: false, stdout: '', stderr: 'fatal: bad revision', code: 128 }));
+  const facts = await memberChangeFacts({ target: 'workspace', workspace_meta: null }, [{ ...M[2], br: BR['doc-00000003'] }], null);
+  assert.equal(facts.get('doc-00000003').affected, null);
+});
+
 test('lite rows carry no members (no git)', async () => {
   stub();
   const row = (await listAllPipelines({ lite: true })).find((p) => p.id === runId);

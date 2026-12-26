@@ -1,11 +1,11 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, realpathSync, symlinkSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
-import { createScopeWatch } from '../src/core/graph/exec-manifest.mjs';
+import { createScopeWatch, writeExecManifest } from '../src/core/graph/exec-manifest.mjs';
 
 const home = useTempHome(after, 'worca-exec-manifest-');
 const base = tmpDir('worca-exec-manifest-scope-');
@@ -39,6 +39,24 @@ test('the runs folder follows WORCA_HOME, whatever the run root is', () => {
   const p = join(home, '.worca-cc', 'runs', 'other', 'f.txt');
   const r = classify(p);
   assert.equal(r.notable?.cross, true);
+});
+
+test('a search over the folder of all runs is on record as another run\'s, also when the step had only listed that folder before', () => {
+  const runs = join(base, 'home', 'runs');
+  const w = createScopeWatch({ ...ctx, projectDir: join(runs, 'abc12345', 'repos', 'proj-1'), runRoot: join(runs, 'abc12345') });
+  w.observe({ type: 'tool', calls: [{ name: 'LS', input: { path: runs } }] });
+  assert.deepEqual(w.result({ sessionId: SID }).notable, [], 'a listing alone is no notice');
+  w.observe({ type: 'tool', calls: [{ name: 'Grep', input: { pattern: 'x', path: runs } }] });
+  assert.deepEqual(w.result({ sessionId: SID }).notable.map((x) => [x.path, x.cross]), [[runs, true]]);
+});
+
+test('the run log never shows a value of the settings a step ran with: they can hold a key', async () => {
+  const pipelineDir = tmpDir('worca-exec-manifest-log-');
+  const value = ['not', 'for', 'the', 'log'].join('-');
+  await writeExecManifest({ pipelineDir }, { opts: { extraSettings: { env: { TOKEN: value } } } });
+  const text = readFileSync(join(pipelineDir, 'executions.ndjson'), 'utf8');
+  assert.match(JSON.parse(text).settings.worca, /^[0-9a-f]{64}$/);
+  assert.ok(!text.includes(value));
 });
 
 test('a Worca home typed in another spelling: the run\'s own files are not outside, and another run\'s stay cross', RESPELLED, async () => {

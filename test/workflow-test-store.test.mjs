@@ -166,3 +166,15 @@ test('U-T9 (F16): a note-only, name-only or tries-only edit each keep the finger
   assert.equal(noted.note, 'Kept with the example');
   assert.equal(store.readExample(WF, ex.id).note, 'Kept with the example');
 });
+
+test('the examples of a deleted workflow and their files are there again when it is saved under the same id', async () => {
+  const { writeGraphWorkflow, deleteWorkflow } = await import('../src/core/workflows.mjs');
+  const save = () => writeGraphWorkflow({ id: WF, name: 'Brief', domain: 'product', wires: [], nodes: [{ id: 'n_task', kind: 'task', x: 0, y: 0, config: {} }] });
+  await save();
+  const ex = store.createExample(WF, input());
+  store.putExampleFile(WF, ex.id, { name: 'brief.md', data: Buffer.from('# Brief') });
+  assert.equal(await deleteWorkflow(WF), true);
+  await save();
+  assert.deepEqual(store.listExamples(WF).map((e) => e.name), ['Bulk invoice export']);
+  assert.deepEqual(store.readExampleFiles(ex.id).map((f) => f.name), ['brief.md']);
+});

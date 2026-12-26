@@ -18,7 +18,6 @@ export function shellArgv(command, platform = process.platform, env = process.en
 }
 
 const live = new Map();
-// Why: An exiting server runs no async stop: without this its services live on and hold their ports.
 process.on('exit', () => { for (const [child, platform] of live) killTree(child, platform); });
 
 export function spawnActionProcess({ command, cwd, env, platform = process.platform, onLine = () => {}, spawnImpl = spawn }) {
@@ -32,7 +31,6 @@ export function spawnActionProcess({ command, cwd, env, platform = process.platf
   });
   live.set(child, platform);
   const pump = (stream, name) => {
-    // Why: Out of file handles, spawn gives no streams: a throw here would end the server.
     if (!stream) return;
     let buf = '';
     stream.setEncoding('utf8');
@@ -52,13 +50,11 @@ export function spawnActionProcess({ command, cwd, env, platform = process.platf
 
 export async function stopProcess(child, { graceMs = 3000, platform = process.platform } = {}) {
   if (!child?.pid) return;
-  // Why: Kill the group even when the leader has exited: a grandchild may live on and keep the port.
   if (child.exitCode !== null || child.signalCode !== null) { killTree(child, platform); return; }
   const closed = new Promise((r) => child.once('close', r));
   if (platform !== 'win32') { try { process.kill(-child.pid, 'SIGTERM'); } catch { try { child.kill('SIGTERM'); } catch {} } }
   const timer = new Promise((r) => setTimeout(r, platform === 'win32' ? 0 : graceMs).unref());
   await Promise.race([closed, timer]);
-  // Why: Also after a clean end: a grandchild that ignores SIGTERM outlives its parent.
   killTree(child, platform);
   await Promise.race([closed, new Promise((r) => setTimeout(r, 2000).unref())]);
   child.stdout?.destroy(); child.stderr?.destroy();

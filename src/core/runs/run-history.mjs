@@ -199,7 +199,6 @@ async function listPipelinesNow(projectDir, opts, workspaceKey) {
   const out = [];
   for (const row of rows) {
     row.dir = dirById.get(row.id) || join(pipelinesDir, row.id);
-    // Why: The workspace's members can change after the run: with today's first one the branch reads as gone.
     const ownPrimary = workspaceKey ? j(row.workspace_meta, null)?.projects?.[0]?.projectDir : null;
     out.push(await rowToHistoryEntry(row, ownPrimary || projectDir, opts));
   }
@@ -224,7 +223,6 @@ function dbStamp(db) {
 }
 export function listAllPipelinesShared() {
   const db = getDb();
-  // Why: Read before the build: read after it, a write during the build is missed and History shows old rows.
   const stamp = dbStamp(db);
   const s = sharedList;
   if (s && s.db === db && s.stamp === stamp && (s.endedAt == null || Date.now() - s.endedAt < SHARED_LIST_MS)) return s.promise;
@@ -315,7 +313,6 @@ export function countPipelines({ archived = false } = {}) {
 
 const OMIT = Symbol('omit');
 
-// Why: A lookup that began before the merge can answer OPEN late: it must not undo the recorded MERGED.
 function keepMerged(found, stored) {
   return found?.state === 'OPEN' && stored?.state === 'MERGED' && stored.url === found.url ? { ...found, state: 'MERGED' } : found;
 }

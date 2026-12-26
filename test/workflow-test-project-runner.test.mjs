@@ -101,6 +101,13 @@ test('a project try runs in the copy, records what it changed, and is cleaned up
   assert.deepEqual(h.cleaned, [t.pipelineId], 'removed after its checks');
 });
 
+test('a try that cannot be cleaned up keeps its result, and the test goes on', async () => {
+  const runner = createTestRunner({ ...harness().deps, cleanupTry: async () => { throw new Error('EBUSY: the folder is in use'); } });
+  const run = await runner.start({ workflowId: WF, kind: 'once', b: 'draft', exampleIds: [example().id], tries: 2 });
+  await runner.idle(run.id);
+  assert.deepEqual([store.readTestRun(run.id).status, store.triesOfRun(run.id).map((t) => t.status)], ['done', ['passed', 'passed']]);
+});
+
 test('a setup that fails stops the test; the try is not a failed try (D55)', async () => {
   const ex = example();
   const h = harness({ setup: { cmd: 'npm ci', ok: false, exitCode: 1, timedOut: false, ms: 900, tail: 'npm error code EUSAGE' } });

@@ -8,7 +8,7 @@ import { createAskTools } from './helpers/ask-tools.mjs';
 import { securityToolFamily } from '../src/core/ask/security-tools.mjs';
 import {
   securityLineFacts, postureForChat, postureProxyOf, liveExecEnvView, execEnvsForChat, securityBridge, defaultSecurityDeps,
-  execEnvPreflightErrors, OPERATOR_ONLY_TEXT, PROXY_MANAGED_TEXT, SECURITY_DOCS,
+  execEnvPreflightErrors, projectEnvForChat, defaultExecEnvReady, OPERATOR_ONLY_TEXT, PROXY_MANAGED_TEXT, SECURITY_DOCS,
 } from '../src/core/ask/security-deps.mjs';
 import { createEnvProposalValidators, applyEnvironmentChange, envEventPrompt, envNoticeText, validateEnvProposal, ENV_PROPOSAL_TOOLS } from '../src/core/ask/env-proposal.mjs';
 import { createProjectChangeValidator, HARDENED_ADD_TEXT } from '../src/core/ask/project-proposal.mjs';
@@ -20,6 +20,10 @@ import { checkAskCommand, namesSystemSecretPath } from '../src/core/ask/command-
 import { credentialReason } from '../src/core/ask/show-files.mjs';
 import { MCP_FORWARD_ENV } from '../src/core/ask/spawn.mjs';
 import { buildEnvironmentCard } from '../ui/public/chat/environment-card.mjs';
+import { setProjectEnvSpec, recordProjectBuild } from '../src/core/exec-env/project-env.mjs';
+import { startEnvironmentBuild, markServerProcess } from '../src/core/exec-env/build.mjs';
+import { _registerExecBackendForTests } from '../src/core/exec-env/registry.mjs';
+import { createLoopbackBackend } from './helpers/loopback-backend.mjs';
 
 useTempHome(after);
 
@@ -94,6 +98,21 @@ test('get_execution_environments: ready or why not, slots, wait limits, the defa
   assert.match(r.limits, /single git projects only/);
   assert.match(r.limits, /Bedrock, Vertex and Foundry/);
   assert.doesNotMatch(JSON.stringify(r), SECRETISH);
+});
+
+test('get_project_environment: a failed build and a build of another server show no line of the build log and no server label', async () => {
+  const unregister = _registerExecBackendForTests(createLoopbackBackend({ failBuild: true }).backend);
+  markServerProcess(true);
+  try {
+    const key = 'proj-0000beef';
+    const { hash } = setProjectEnvSpec(key, {});
+    recordProjectBuild(key, 'loopback', { name: 'old', specHash: hash, baseVersion: 'loopback-base@1', server: { id: 'a', label: 'loopback a' } });
+    await startEnvironmentBuild({ projectKey: key, backend: 'loopback' }).done;
+    const env = projectEnvForChat(key, { env: { LOOPBACK_SERVER: 'b' } });
+    const { build, buildJob } = env.backends.find((b) => b.name === 'loopback');
+    assert.deepEqual([build.builtOnAnotherServer, buildJob.state, buildJob.error], [true, 'error', 'loopback build failed']);
+    assert.doesNotMatch(JSON.stringify(env), /loopback: building|loopback [ab]\b/);
+  } finally { markServerProcess(false); unregister(); }
 });
 
 test('get_run: a live sandbox run carries its state (slot wait, image build, answer-by, held files); a local run keeps its shape', async () => {
@@ -183,6 +202,15 @@ test('propose_run: the sandbox preflight runs when the card is built, and its re
   assert.equal(securityBridge({ env: { WORCA_ASK_PROXY: JSON.stringify({ url: 'http://evil.test/x' }), ASK_PROXY_TOKEN: 't' } }), null, 'loopback only');
 });
 
+test('propose_run: the chat asks the server whether a sandbox run can start; with no answer it refuses nothing', async () => {
+  const env = { WORCA_ASK_PROXY: JSON.stringify({ url: 'http://127.0.0.1:1/api/ask/proxy' }), ASK_PROXY_TOKEN: 't' };
+  const ctx = { name: 'e2b', engine: 'claude', isWorkspace: false, workMode: 'git', mock: false };
+  assert.notDeepEqual(execEnvPreflightErrors({ ...ctx, env }), [], 'the chat has no E2B key of its own');
+  const ready = (fetchImpl) => defaultExecEnvReady({ env, fetchImpl })(ctx);
+  assert.deepEqual(await ready(async () => ({ ok: true, json: async () => ({ result: ['E2B is full.'] }) })), ['E2B is full.']);
+  assert.deepEqual(await ready(async () => { throw new Error('no server'); }), []);
+});
+
 test('propose_run: the execEnv field names every registered backend', () => {
   const tool = createAskTools({ limits: ASK_LIMITS, redact: (s) => s, models: {}, execEnvNames: ['local', 'e2b', 'docker'] }).list().find((t) => t.name === 'propose_run');
   assert.match(tool.inputSchema.properties.execEnv.description, /^local \| e2b \| docker — /);
@@ -262,6 +290,9 @@ test('Apply: spec, clear, build and config go through the routes\' own code; bui
     const { card } = await v.validateSpecChange({ projectKey: 'api-0000abcd', ...input });
     await assert.rejects(applyEnvironmentChange(card, newer), { code: 'STALE', message: 'the environment spec of api changed since this card was made; ask the chat again' });
   }
+  let hash = 'sha256:x';
+  const savedMeanwhile = { ...v, specHash: () => hash, validateSpecChange: async (i) => { const r = await v.validateSpecChange(i); hash = 'sha256:y'; return r; } };
+  await assert.rejects(applyEnvironmentChange(spec, { ...io, validators: savedMeanwhile }), { code: 'STALE' }, 'a spec saved while Apply checks the card');
   assert.equal(done.length, n, 'nothing written');
   await applyEnvironmentChange({ kind: 'spec', projectKey: 'api-0000abcd', change: { clear: true } }, io);
   assert.deepEqual(done.at(-1), ['clear', 'api-0000abcd']);

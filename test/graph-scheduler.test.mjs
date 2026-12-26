@@ -44,6 +44,11 @@ const AGENTS = {
     outputs: [{ id: 'plan', type: 'md', when: 'clean' }, { id: 'revise', type: 'md', when: 'blocking' }],
     verdict: { filename: 'refine-cycle{cycle}.json' },
   },
+  briefed: {
+    inputs: [{ id: 'plan', type: 'md', required: true }, { id: 'brief', type: 'md', required: false, extra: true },
+      { id: 'fix', type: 'md', required: false, loop: true }],
+    outputs: [{ id: 'done', type: 'void', when: 'always' }],
+  },
   splitter: {
     inputs: [{ id: 'plan', type: 'md', required: true }],
     outputs: [{ id: 'tasks', type: 'json', when: 'always' }],
@@ -290,6 +295,32 @@ test('5b awaitAll: a lone fresh NON-loop input does not re-fire — the barrier 
   assert.equal(h.scheduler.getState().endReached, true);
 });
 
+test('an awaitAll step never waits for a review or an extra input: it runs again for a review alone, and for its own input alone', async () => {
+  const template = TPL(
+    [N('n_task', 'task'), N('n_a', 'agent', 'maker'), N('n_b', 'agent', 'maker'), N('n_or', 'or', null, { arity: 2 }),
+      N('n_work', 'agent', 'briefed', { awaitAll: true }), N('n_check', 'agent', 'checker')],
+    [W('w1', 'n_task.task', 'n_a.task'), W('w2', 'n_task.task', 'n_b.task'), W('w3', 'n_a.out', 'n_or.in1'), W('w4', 'n_b.out', 'n_or.in2'),
+      W('w5', 'n_or.out', 'n_work.plan'), W('w6', 'n_a.out', 'n_work.brief'), W('w7', 'n_a.out', 'n_check.plan'),
+      W('w8', 'n_work.done', 'n_check.done'), W('w9', 'n_check.review', 'n_work.fix', { maxCycles: 3 })],
+  );
+  const late = deferred();
+  const h = harness({
+    template,
+    script: {
+      n_a: () => md('/p/a.md'),
+      n_b: () => late.promise,
+      n_check: byOrdinal({ verdict: BLOCKING(), outputs: { review: { path: '/p/r.md' } } }, { verdict: CLEAN }),
+    },
+  });
+  const run = h.scheduler.run();
+  await tick(); await tick();
+  const fresh = () => h.callsFor('n_work').map((c) => c.trigger.freshPorts);
+  assert.deepEqual(fresh(), [['plan', 'brief'], ['fix']]);
+  late.resolve(md('/p/b.md'));
+  assert.equal(await run, 'done');
+  assert.deepEqual(fresh(), [['plan', 'brief'], ['fix'], ['plan']]);
+});
+
 test('6 OR collapses two same-drain arrivals into ONE emission of the freshest', async () => {
   const h = harness({ template: FLOW_TPL, script: { n_a: () => md('/p/a.md'), n_b: () => md('/p/b.md') } });
   assert.equal(await h.scheduler.run(), 'done');
@@ -353,6 +384,18 @@ test('9 End drain: in-flight work publishes and latches, but routes nowhere', as
   assert.equal(h.last().tokens['n_late.plan'], undefined, 'not even delivered: a drained token reaches no input');
   assert.ok(h.last().outputs['n_slow.out'], 'but it IS latched on the output side');
   assert.equal(h.scheduler.getState().endReached, true);
+});
+
+test('once End is reached, a step that got its input at the same moment does not start any more', async () => {
+  const template = TPL(
+    [N('n_task', 'task'), N('n_fast', 'agent', 'maker'), N('n_also', 'agent', 'maker'), N('n_late', 'agent', 'worker'), N('n_end', 'end')],
+    [W('w1', 'n_task.task', 'n_fast.task'), W('w2', 'n_task.task', 'n_also.task'),
+      W('w3', 'n_fast.out', 'n_end.result'), W('w4', 'n_also.out', 'n_late.plan')],
+  );
+  const h = harness({ template, script: { n_fast: () => md('/p/fast.md'), n_also: () => md('/p/also.md') } });
+  assert.equal(await h.scheduler.run(), 'done');
+  assert.equal(h.last().tokens['n_late.plan'].path, '/p/also.md', 'it had all it needs to start');
+  assert.deepEqual(h.callsFor('n_late'), []);
 });
 
 test('10 quiescence without an End token resolves done with the warning', async () => {
@@ -681,25 +724,52 @@ test('21b a gate answered AFTER the run resolved is ignored — the resumed sche
   assert.equal(h.last().tokens['n_end.result'], undefined, 'and no forced token was routed by a dead run');
 });
 
-test('22 two loop wires into one OR gate independently in the same drain; a forced token keeps its flag through the valve', { timeout: 5000 }, async () => {
-  const tpl = TPL(
+const TWO_GATES = {
+  template: TPL(
     [N('n_task', 'task'), N('n_work', 'agent', 'worker'), N('n_c1', 'agent', 'checker'),
       N('n_c2', 'agent', 'checker'), N('n_or', 'or', null, { arity: 2 }), N('n_end', 'end')],
     [W('w1', 'n_task.task', 'n_work.plan'), W('w2', 'n_task.task', 'n_c1.plan'), W('w3', 'n_task.task', 'n_c2.plan'),
       W('w4', 'n_work.done', 'n_c1.done'), W('w5', 'n_work.done', 'n_c2.done'),
       W('w6', 'n_c1.review', 'n_or.in1', { maxCycles: 1 }), W('w7', 'n_c2.review', 'n_or.in2', { maxCycles: 1 }),
       W('w8', 'n_or.out', 'n_work.fix'), W('w9', 'n_c1.pass', 'n_end.result')],
-  );
-  const h = harness({
-    template: tpl,
-    script: {
-      n_c1: byOrdinal({ verdict: BLOCKING('a'), outputs: { review: { path: '/p/a.md' } } }, { verdict: CLEAN }),
-      n_c2: byOrdinal({ verdict: BLOCKING('b'), outputs: { review: { path: '/p/b.md' } } }, { verdict: CLEAN }),
-    },
-  });
+  ),
+  script: {
+    n_c1: byOrdinal({ verdict: BLOCKING('a'), outputs: { review: { path: '/p/a.md' } } }, { verdict: CLEAN }),
+    n_c2: byOrdinal({ verdict: BLOCKING('b'), outputs: { review: { path: '/p/b.md' } } }, { verdict: CLEAN }),
+  },
+};
+
+test('22 two loop wires into one OR gate independently in the same drain; a forced token keeps its flag through the valve', { timeout: 5000 }, async () => {
+  const h = harness(TWO_GATES);
   assert.equal(await h.scheduler.run(), 'done');
   assert.deepEqual(h.asks.map((a) => a.id).sort(), ['gate-w6-1', 'gate-w7-1']);
   assert.deepEqual(h.scheduler.getState().wireDeliveries, { w6: 0, w7: 0 });
+});
+
+test('while a gate waits for its answer, a newer blocking review does not take its place: the answer goes to the findings the person saw', { timeout: 5000 }, async () => {
+  const template = TPL(
+    [N('n_task', 'task'), N('n_a', 'agent', 'maker'), N('n_b', 'agent', 'maker'), N('n_or', 'or', null, { arity: 2 }),
+      N('n_work', 'agent', 'worker'), N('n_check', 'agent', 'checker'), N('n_end', 'end')],
+    [W('w1', 'n_task.task', 'n_a.task'), W('w2', 'n_task.task', 'n_b.task'), W('w3', 'n_a.out', 'n_or.in1'), W('w4', 'n_b.out', 'n_or.in2'),
+      W('w5', 'n_or.out', 'n_check.plan'), W('w6', 'n_task.task', 'n_work.plan'), W('w7', 'n_work.done', 'n_check.done'),
+      W('w8', 'n_check.review', 'n_work.fix', { maxCycles: 1 }), W('w9', 'n_check.pass', 'n_end.result')],
+  );
+  const late = deferred(); const answer = deferred(); const seen = [];
+  const review = (n) => ({ verdict: BLOCKING(`finding ${n}`), outputs: { review: { path: `/p/r${n}.md` } } });
+  const h = harness({
+    template,
+    script: { n_a: () => md('/p/a.md'), n_b: () => late.promise, n_check: byOrdinal(review(1), review(2), { verdict: CLEAN }) },
+    onAsk: (a) => { seen.push(a.issues[0].title); return answer.promise; },
+  });
+  const run = h.scheduler.run();
+  await tick(); await tick();
+  late.resolve(md('/p/b.md'));
+  await tick(); await tick();
+  assert.equal(h.callsFor('n_check').length, 2, 'the second review came while the gate waits');
+  answer.resolve('another');
+  assert.equal(await run, 'done');
+  assert.deepEqual(seen, ['finding 1']);
+  assert.equal(h.callsFor('n_work').at(-1).bindings.fix.path, '/p/r1.md');
 });
 
 test('22b a forced token crossing an OR valve keeps forced + meta', { timeout: 5000 }, async () => {
@@ -818,6 +888,23 @@ test('24 sibling failure aborts phase-mates, never launches a queued slice, and 
   assert.match(err.error, /composite execution failed in phase 1: task "Two": slice exploded/);
 });
 
+test('a fan-out never runs more slices at once than the cap, not in a later phase either', async () => {
+  const phase = (ordinal) => ({ ordinal, tasks: ['a', 'b', 'c'].map((t) => ({ id: `p${ordinal}${t}`, title: t, path: `/p/${ordinal}${t}.md` })) });
+  const h = harness({
+    template: FANOUT,
+    maxParallel: 2,
+    script: {
+      n_make: () => md('/p/plan.md'),
+      n_split: manifest,
+      n_work: compositeWorker({ phases: [phase(1), phase(2)], onSlice: () => tick().then(() => ({})) }),
+      n_check: () => ({ verdict: CLEAN }),
+    },
+  });
+  assert.equal(await h.scheduler.run(), 'done');
+  assert.equal(h.callsFor('n_work').filter((c) => c.slice).length, 6);
+  assert.equal(h.maxInFlight(), 2);
+});
+
 test('25 an empty decomposition downgrades to ONE ordinary execution with the port unbound', async () => {
   const h = harness({
     template: FANOUT,
@@ -835,6 +922,17 @@ test('25 an empty decomposition downgrades to ONE ordinary execution with the po
   assert.equal(c[1].bindings.task, undefined, 'the expands binding is stripped');
   assert.deepEqual(c[1].trigger.freshPorts, ['plan'], 'and so is its freshness (no slice directive)');
   assert.deepEqual(c[1].trigger.wireIds, ['w3'], 'the manifest wire leaves the trigger with its port');
+});
+
+test('an empty decomposition gives its agent slot back: with a cap of one, the checker still runs and End is reached', async () => {
+  const h = harness({
+    template: FANOUT,
+    maxParallel: 1,
+    script: { n_make: () => md('/p/plan.md'), n_split: manifest, n_work: compositeWorker({ phases: [] }), n_check: () => ({ verdict: CLEAN }) },
+  });
+  assert.equal(await h.scheduler.run(), 'done');
+  assert.equal(h.callsFor('n_check').length, 1);
+  assert.equal(h.scheduler.getState().endReached, true);
 });
 
 test('26 A3: a fresh loop token beats the expands port — the fix re-fire is one normal execution', async () => {
@@ -1009,6 +1107,31 @@ test('30 a restored hold re-raises its gate ask', { timeout: 5000 }, async () =>
   assert.equal(second.scheduler.getState().endReached, true);
 });
 
+async function pausedAtTwoGates() {
+  const first = harness({ ...TWO_GATES, onAsk: () => new Promise(() => {}) });
+  const run = first.scheduler.run();
+  await tick(); await tick();
+  first.scheduler.pause();
+  assert.equal(await run, 'paused');
+  return first.last();
+}
+const askedAfterResume = async (snap) => {
+  const second = harness(TWO_GATES);
+  second.scheduler.reattach(snap);
+  assert.equal(await second.scheduler.run(), 'done');
+  return second.asks.map((a) => a.id).sort();
+};
+
+test('a run paused while two gates wait asks both again after the resume', { timeout: 5000 }, async () => {
+  assert.deepEqual(await askedAfterResume(await pausedAtTwoGates()), ['gate-w6-1', 'gate-w7-1']);
+});
+
+test('a run an older Worca paused, with a single gate on record, asks that gate again after the resume', { timeout: 5000 }, async () => {
+  const old = { ...await pausedAtTwoGates() };
+  delete old.gates;
+  assert.deepEqual(await askedAfterResume(old), ['gate-w6-1']);
+});
+
 test('31 pause mid-composite: the shell stays non-terminal, publishes nothing, and the resume re-runs the fan-out', { timeout: 5000 }, async () => {
   const hold = deferred();
   const first = harness({
@@ -1075,6 +1198,25 @@ const resumeSlices = async (snap, phases, sliceWorkKept) => {
   assert.equal(await second.scheduler.run(), 'done');
   return { second, ids: second.callsFor('n_work').filter((c) => c.slice).map((c) => c.slice.id) };
 };
+
+test('a finished slice is on record while its phase-mate still runs, so a crash does not make a resume run it again', async () => {
+  const hold = deferred();
+  const h = harness({
+    template: FANOUT,
+    script: {
+      n_make: () => md('/p/plan.md'),
+      n_split: manifest,
+      n_work: compositeWorker({ onSlice: (a) => (a.slice.id === 'p1t1' ? hold.promise : {}) }),
+      n_check: () => ({ verdict: CLEAN }),
+    },
+  });
+  const run = h.scheduler.run();
+  await tick(); await tick();
+  const status = (id) => h.last().execs.find((e) => e.executionId === `x:n_work:1:${id}`)?.status;
+  assert.deepEqual([status('p1t1'), status('p1t2')], ['start', 'done']);
+  hold.resolve({});
+  assert.equal(await run, 'done');
+});
 
 test('31b resume skips a slice that finished before the pause, and re-runs the paused one', { timeout: 5000 }, async () => {
   const snap = await pausedWithOneSliceDone(withDigests());
@@ -1504,6 +1646,20 @@ test('31b a stop withdraws a gate another branch holds and does not wait for an 
   hold.resolve(STOPPING());
   assert.equal(await run, 'stopped');
   assert.equal(h.scheduler.getState().gate, null);
+});
+
+test('a run that a reviewer stops ends only after a step that still works has settled', { timeout: 5000 }, async () => {
+  const template = TPL(
+    [N('n_task', 'task'), N('n_chk', 'agent', 'checker'), N('n_busy', 'agent', 'maker'), N('n_end', 'end')],
+    [W('w1', 'n_task.task', 'n_chk.plan'), W('w2', 'n_task.task', 'n_busy.task'), W('w3', 'n_chk.pass', 'n_end.result')],
+  );
+  let settled = false;
+  const untilAborted = (a) => new Promise((resolve) => {
+    a.signal.addEventListener('abort', () => tick().then(() => { settled = true; resolve({}); }), { once: true });
+  });
+  const h = harness({ template, script: { n_chk: () => STOPPING(), n_busy: untilAborted } });
+  assert.equal(await h.scheduler.run(), 'stopped');
+  assert.equal(settled, true);
 });
 
 test('31c a snapshot taken after the stop reattaches into a run that resolves "stopped" and runs nothing', async () => {

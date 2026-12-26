@@ -12,7 +12,6 @@ export function parsePortRange(s = {}, { strict = false } = {}) {
   return { low, high };
 }
 
-// Why: Read as taken, a host without IPv6 (many containers) would have no free port at all.
 const NO_SUCH_ADDRESS = new Set(['EADDRNOTAVAIL', 'EAFNOSUPPORT']);
 
 function bindOnce(port, host) {

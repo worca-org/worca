@@ -230,6 +230,9 @@ test('bridge: bad bearer → 401 envelope; unknown id → 404; unknown route →
   const r = await fetch(`${bridgeBaseUrl('gw-gpt')}/v1/messages`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer nope' }, body: '{}' });
   assert.equal(r.status, 401);
   assert.equal((await r.json()).error.type, 'authentication_error');
+  const token = ['wbt', 'A'.repeat(43)].join('_');
+  const b = await callMessages('gw-gpt', { messages: [{ role: 'user', content: 'x' }] }, { headers: { authorization: `Bearer ${token}` } });
+  assert.equal(b.status, 401, 'a broker token opens nothing while there is no broker');
   const u = await callMessages('does-not-exist', { messages: [] });
   assert.equal(u.status, 404);
   const x = await fetch(`${bridgeBaseUrl('gw-gpt')}/v1/other`, { method: 'POST', headers: headersFor(), body: '{}' });
@@ -343,6 +346,13 @@ test('bridge: the per-provider concurrency cap queues the third request instead 
   chatMode = 'text';
   assert.deepEqual(rs.map((r) => r.status), [200, 200, 200]);
   assert.ok(Date.now() - t0 >= 550, 'third request waited for a slot');
+});
+
+test('a bridge URL made before the server listens names a real port, not 0', async () => {
+  await stopBridge();
+  const url = bridgeBaseUrl('gw-gpt');
+  await startBridge({ log: () => {} });
+  assert.notEqual(new URL(url).port, '0');
 });
 
 test('catalog: removing the entry stops the bridge from serving it', async () => {

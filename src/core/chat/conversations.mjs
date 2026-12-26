@@ -176,7 +176,6 @@ export function pruneChatRows({ now = Date.now() } = {}) {
 }
 
 export function markSeen({ plugin, channelId, eventId }, { now = Date.now() } = {}) {
-  // Why: Messages without an id would all count as repeats of the first one and be lost.
   if (typeof eventId !== 'string' || !eventId) return true;
   pruneChatRows({ now });
   return prepare('INSERT OR IGNORE INTO chat_inbound_seen (plugin, channel_id, event_id, seen_at) VALUES (?, ?, ?, ?)')

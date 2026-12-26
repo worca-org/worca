@@ -51,7 +51,6 @@ export function createCriteriaJudge(deps = {}) {
         try {
           return d.book({ workflowId: example.workflowId, exampleId: example.id, testRunId, purpose: 'try', model, amountUsd: usd, costKind });
         } catch (e) {
-          // Why: Rethrown: swallowed here, the test would go on paying with this spend missing from its cap.
           console.error(`[workflow-tests] spend not recorded: USD ${usd} (${costKind}), model ${model}, workflow ${example.workflowId}, example ${example.id}, test run ${testRunId}: ${e && e.message ? e.message : e}`);
           throw e;
         }

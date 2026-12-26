@@ -166,7 +166,6 @@ export async function execEnvsForChat({ env = process.env, mock = mockEnabled(),
     docs: ['docs/local-sandbox.md', 'docs/e2b.md', 'docs/choose-a-setup.md'] };
 }
 
-// Why: A build log can quote anything and a server label can hold part of an API key: return neither.
 export function projectEnvForChat(projectKey, { env = process.env } = {}) {
   const v = projectExecEnvView(projectKey, { jobFor: (b) => publicBuildJob(latestBuildJob(projectKey, b)), env });
   return {
@@ -211,7 +210,6 @@ export function securityBridge({ env = process.env, fetchImpl = globalThis.fetch
   return bridge ? bridge.call : null;
 }
 
-// Why: The chat child has no backend key in its env: checking there would refuse sandbox runs that can start.
 export function defaultExecEnvReady({ env = process.env, fetchImpl = globalThis.fetch } = {}) {
   return async (ctx) => {
     const bridge = securityBridge({ env, fetchImpl });

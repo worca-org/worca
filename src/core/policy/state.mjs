@@ -26,7 +26,6 @@ export function writePolicyState(pipelineId, patch = {}) {
   if (!pipelineId) return {};
   const cur = readPolicyState(pipelineId);
   const next = { ...cur, ...patch };
-  // Why: Replaced, not merged, the lists forget that a person let the run pass its cap: it stops again.
   for (const k of ['overrides', 'exceeded', 'deviations']) {
     if (patch[k] !== undefined || cur[k] !== undefined) next[k] = uniq([...(cur[k] || []), ...(patch[k] || [])]);
   }

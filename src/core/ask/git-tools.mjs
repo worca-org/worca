@@ -3,8 +3,6 @@ export function gitToolFamily({ deps, L, SCHEMA, str, clampInt, sliceBytes, AskT
 
   const PATCH_CAPABLE = new Set(['diff', 'show', 'log']);
   const LIST_SUBS = new Set(['grep', 'ls-files', 'ls-tree']);
-  // Why: A person's git config can colour or quote the paths, and the secret-file
-  // filter then misses them: keep these and --no-color below.
   const GIT_HARDEN = ['-c', 'core.quotePath=false', '-c', 'diff.external=', '-c', 'color.ui=never', '-c', 'diff.submodule=short'];
   const protectedInArgs = (args) => {
     let afterSep = false;
@@ -35,15 +33,12 @@ export function gitToolFamily({ deps, L, SCHEMA, str, clampInt, sliceBytes, AskT
       for (const part of a.split(/\.\.\.?/)) if (part && !part.includes(':')) positionals.push(part);
     }
     for (const p of positionals) {
-      // Why: ^{} follows an annotated tag: without it `git show` of a tag on a blob prints a protected file.
       const r = await deps.worktrees.runGit(wtPath, ['cat-file', '-t', `${p}^{}`]);
       const type = r.ok ? r.stdout.trim() : '';
       if (type === 'blob') throw new AskToolError(`git: ${JSON.stringify(p)} is a raw blob — this tool serves diffs and history, not file contents; inspect the file through a commit`);
       if (type === 'tree' && args[0] === 'show') throw new AskToolError(`git: ${JSON.stringify(p)} is a tree — git show displays commits; use ls-tree for a listing`);
     }
   };
-  // Why: git grep -C writes `server.pem-3-<line>`: without the cuts at - and =
-  // the lines around a match in a key file come through.
   const protectedLineFilter = (text) => text.split('\n')
     .filter((line) => !line || !line.split(/[-\s:=\u0000]+/).some((tok) => isProtectedBasename(tok, deps.protectedPaths)))
     .join('\n');
@@ -120,8 +115,6 @@ export function gitToolFamily({ deps, L, SCHEMA, str, clampInt, sliceBytes, AskT
       const emptyOk = r.code === 1 && !((r.stderr || '').trim()) && (v.args[0] === 'grep' || v.args[0] === 'diff');
       if (!r.ok && !emptyOk) throw new AskToolError(`git: ${deps.redact((r.stderr || '').trim() || `exited ${r.code}`)}`);
       let body = r.stdout;
-      // Why: git show of a merge prints a combined diff with no flag asked, and
-      // the filter cannot read one: .env would come through.
       if (/(^|\n)diff --(cc|combined) /.test(body)) {
         throw new AskToolError('git: combined merge diffs cannot be filtered here — inspect a single parent (e.g. `diff <merge>^1 <merge>`)');
       }
@@ -129,7 +122,6 @@ export function gitToolFamily({ deps, L, SCHEMA, str, clampInt, sliceBytes, AskT
       if (hasPatch) {
         const protectedSide = (p) => !!p && isProtectedBasename(p, deps.protectedPaths);
         body = splitUnifiedDiff(body)
-          // Why: A rename patch still holds the old file's lines, so a protected old path must drop it too.
           .filter((s) => s.member || !s.header || (!!s.path && !protectedSide(s.path) && !protectedSide(s.oldPath)))
           .map((s) => (s.member || s.header ? s.text : protectedLineFilter(s.text))).join('');
       } else if (LIST_SUBS.has(v.args[0]) || PATCH_CAPABLE.has(v.args[0])) {

@@ -1,6 +1,6 @@
 import { test, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { rmSync, writeFileSync, readFileSync, existsSync, readdirSync, symlinkSync } from 'node:fs';
+import { copyFileSync, rmSync, writeFileSync, readFileSync, existsSync, readdirSync, symlinkSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -13,6 +13,7 @@ import { E2bExecEnv } from '../src/core/exec-env/e2b-env.mjs';
 import { fixture as e2bFixture, makeEnvOpts as e2bEnvOpts } from './helpers/e2b-fixture.mjs';
 import { classifyError } from '../src/core/recoverable-error.mjs';
 import { stripHostCredentials } from '../src/core/host-credentials.mjs';
+import { waitFor } from './helpers/wait.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 import { AWAIT_PORT, PARAMS_PORT } from '../src/shared/graph/constants.mjs';
 import { probePython, resetPythonProbe } from '../src/core/graph/python-probe.mjs';
@@ -27,6 +28,9 @@ const scratch = [];
 const tmp = (p) => { const d = tmpDir(p); scratch.push(d); return d; };
 after(() => { for (const d of scratch) rmSync(d, { recursive: true, force: true }); });
 const NODE = JSON.stringify(process.execPath);
+const CHILD = fileURLToPath(new URL('../src/core/graph/script-child.mjs', import.meta.url));
+const NO_PORTS = { inputs: [], outputs: [] };
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 const PORTS = {
   inputs: [{ id: 'done', type: 'void', required: false }, { id: 'planMd', type: 'md', required: true }, AWAIT_PORT],
@@ -190,6 +194,15 @@ test('materializeOutputs: an existing file stands, `value` is written for md (st
   const c3 = ctxFor({ meta: nodeMeta() });
   await assert.rejects(materializeOutputs(c3.ports, c3.outputs, { ok: true, outputs: { log: { value: 12 }, report: { value: {} } } }, 'runTests'),
     /output "log" value must be a string for an md port/);
+});
+
+test('an output path that is a broken link becomes the output file: nothing is created where the link points', { skip: process.platform === 'win32' ? 'symlinks need privileges on Windows' : false }, async () => {
+  const ctx = ctxFor({ meta: nodeMeta() });
+  const target = join(tmp('worca-sr-away-'), 'planted.md');
+  symlinkSync(target, ctx.outputs.log.path);
+  await materializeOutputs({ outputs: [PORTS.outputs[0]] }, ctx.outputs, { ok: true, outputs: { log: { value: '# log\n' } } }, 'runTests');
+  assert.equal(existsSync(target), false);
+  assert.equal(readFileSync(ctx.outputs.log.path, 'utf8'), '# log\n');
 });
 
 test('node runtime, clean: the frame`s outputs/verdict/summary/logs land; events stream; result event is $0', async () => {
@@ -407,6 +420,54 @@ test('v4 T1: one child cannot flood the host — a newline-free blob is cut into
   assert.deepEqual([MAX_LINE, STREAM_MAX, FRAME_MAX], [65536, 4194304, 8388608]);
 });
 
+test('output with no line break reaches the run log in pieces of at most 64 KiB, while the script still runs', async () => {
+  const ac = new AbortController();
+  const sizes = [];
+  const run = await spawnScript({ file: process.execPath, args: ['-e', `process.stdout.write('x'.repeat(${3 * MAX_LINE})); setInterval(() => {}, 1000);`],
+    cwd: tmp('worca-sr-cwd-'), env: process.env, timeoutMs: 10000, signal: ac.signal, stdoutMode: 'capture', onLine: (l) => { sizes.push(l.length); ac.abort(); } });
+  assert.equal(run.timedOut, false, 'the first piece came before the script ended');
+  assert.equal(sizes[0], MAX_LINE);
+  assert.ok(sizes.every((n) => n <= MAX_LINE), `${sizes}`);
+});
+
+test('a script that ends without reading its input does not take the host down', async () => {
+  const run = await spawnScript({ file: process.execPath, args: ['-e', 'process.exit(3)'], cwd: tmp('worca-sr-cwd-'), env: process.env,
+    stdin: 'x'.repeat(4 * 1024 * 1024), timeoutMs: 20000, stdoutMode: 'capture', onLine: () => {} });
+  assert.equal(run.exitCode, 3);
+});
+
+describe('processes a script leaves behind', { skip: process.platform === 'win32' ? 'process groups are POSIX' : false }, () => {
+  test('a stop also ends what the shell put in the background before it went away', async () => {
+    const ac = new AbortController();
+    let left = 0;
+    const onLine = async (l) => {
+      const [shell, job] = l.split(' ').map(Number);
+      left = job;
+      await waitFor(() => !alive(shell));
+      ac.abort();
+    };
+    try {
+      await spawnScript({ file: '/bin/sh', args: ['-c', 'sleep 30 & echo $$ $!'], cwd: tmp('worca-sr-cwd-'), env: process.env,
+        timeoutMs: 20000, signal: ac.signal, stdoutMode: 'capture', onLine });
+      await waitFor(() => !alive(left));
+    } finally { if (left && alive(left)) process.kill(left, 'SIGKILL'); }
+  });
+
+  test('a stopped script ends although a process that got away still holds its output open', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const ac = new AbortController();
+    let away = 0;
+    const program = `const p = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 8000)'],
+      { detached: true, stdio: ['ignore', 'inherit', 'inherit'] }); console.log(p.pid); setInterval(() => {}, 1000);`;
+    try {
+      const run = await spawnScript({ file: process.execPath, args: ['-e', program], cwd: tmp('worca-sr-cwd-'), env: process.env, timeoutMs: 60000,
+        signal: ac.signal, stdoutMode: 'capture', onLine: (l) => { away = Number(l); ac.abort(); t.mock.timers.tick(5000); } });
+      assert.equal(run.aborted, true);
+      assert.ok(alive(away), 'the run ended first');
+    } finally { if (away && alive(away)) process.kill(away, 'SIGKILL'); }
+  });
+});
+
 test('v4 T3: a timeout past the timer range is clamped to 24 h, not fired after one millisecond', async () => {
   const ports = { ...PORTS, outputs: PORTS.outputs.filter((o) => o.id !== 'report') };
   const r = await runScriptExecution(ctxFor({ meta: shellMeta(), params: { command: `${NODE} -e "setTimeout(()=>console.log('SLOW OK'),300)"` }, ports, timeoutMs: 3000000000 }));
@@ -523,6 +584,37 @@ test('a local script never gets an E2B credential, scrub on or off: only the wor
   });
 });
 
+test('a scrubbed script on Windows keeps the variables a program needs to start there', () => {
+  const needed = { SYSTEMROOT: 'C:\\Windows', COMSPEC: 'C:\\Windows\\System32\\cmd.exe', PATHEXT: '.COM;.EXE' };
+  return withEnv(needed, () => {
+    const env = scriptBaseEnv({ envScrub: true }, 'win32');
+    assert.deepEqual(Object.fromEntries(Object.keys(needed).map((k) => [k, env[k]])), needed);
+  });
+});
+
+test('a typed secret reaches the script in its environment and is not in the envelope saved to disk', async () => {
+  const file = writeProgram(tmp('worca-sr-prog-'), 'export default async () => ({ summary: `${process.env.DEPLOY_KEY.length} characters` });\n');
+  const ctx = ctxFor({ meta: nodeMeta(), file, ports: NO_PORTS });
+  ctx.runCtx.secretEnv = { DEPLOY_KEY: 'typed-by-a-person' };
+  const res = await runScriptExecution(ctx);
+  assert.equal(res.summary, '17 characters');
+  assert.equal(readFileSync(res.envelopePath, 'utf8').includes('typed-by-a-person'), false);
+});
+
+test('the script child runs from a copy of its one file: it loads nothing else of Worca', () => {
+  const dir = tmp('worca-sr-alone-');
+  copyFileSync(CHILD, join(dir, 'child.mjs'));
+  const file = writeProgram(dir, "export default async () => ({ summary: 'alone' });\n");
+  const r = spawnSync(process.execPath, [join(dir, 'child.mjs'), file], { input: '{}', encoding: 'utf8' });
+  assert.equal(parseFrame(r.stdout).frame?.summary, 'alone', r.stderr);
+});
+
+test('a program that mutes stdout still returns its result', async () => {
+  const file = writeProgram(tmp('worca-sr-prog-'), "process.stdout.write = () => true;\nexport default async () => ({ summary: 'muted' });\n");
+  const res = await runScriptExecution(ctxFor({ meta: nodeMeta(), file, ports: NO_PORTS, timeoutMs: 10000 }));
+  assert.equal(res.summary, 'muted');
+});
+
 test('a link planted at scripts/ stops the step: its envelope is never written behind it', { skip: process.platform === 'win32' ? 'symlinks need privileges on Windows' : false }, async () => {
   const away = tmp('worca-sr-away-');
   const ctx = ctxFor({ meta: nodeMeta(), file: writeProgram(tmp('worca-sr-prog-'), 'export default async () => ({ verdict: "clean" });') });
@@ -582,17 +674,13 @@ test('…and the flush is BOUNDED: a program that mutes or corks stderr still re
   }
 });
 
-test('…and the bound never outlives the FRAME: a 250 KiB frame survives a host stalled past it', { timeout: 60000 }, async () => {
-  // Why: log() lines go to stderr, not into the frame: this frame is small, so a cut one is not noticed.
-  const ports = { ...PORTS, outputs: PORTS.outputs.filter((o) => o.id !== 'report') };
-  const prog = writeProgram(tmp('worca-sr-prog-'), `export default async function ({ outputs, log }) {
-  const fs = await import('node:fs'); fs.writeFileSync(outputs.log.path, 'x');
+test('…and the bound never outlives the FRAME: a 1 MiB frame survives a host stalled past it', { timeout: 60000 }, async () => {
+  const prog = writeProgram(tmp('worca-sr-prog-'), `export default async function () {
   console.log('stall the host here');
-  for (let i = 0; i < 2000; i += 1) log('info', 'entry ' + i + ' ' + 'x'.repeat(100));
-  return { summary: 'big frame' };
+  return { summary: 'big frame', outputs: { unread: { value: 'x'.repeat(1024 * 1024) } } };
 }\n`);
   let stalled = false;
-  const ctx = ctxFor({ meta: nodeMeta(), file: prog, ports, timeoutMs: 20000 });
+  const ctx = ctxFor({ meta: nodeMeta(), file: prog, ports: NO_PORTS, timeoutMs: 20000 });
   ctx.onEvent = (e) => {
     if (e.type !== 'text' || stalled) return;
     stalled = true;
@@ -821,7 +909,6 @@ test('wired params: nothing bound still enforces a required param V22 deferred t
 });
 
 describe('e2b', { skip: process.platform === 'win32' ? 'e2b mode is POSIX-only' : false }, () => {
-  const CHILD = fileURLToPath(new URL('../src/core/graph/script-child.mjs', import.meta.url));
   const PY_HARNESS = fileURLToPath(new URL('../src/core/graph/worca_script.py', import.meta.url));
   async function e2b(sdkOpts = {}) {
     const f = e2bFixture(tmp);

@@ -89,8 +89,6 @@ function askFolder(dir) {
   }
 }
 
-// Why: An agent can plant a link or a FIFO here, also after the lstat, and Windows has no
-// O_NOFOLLOW: a link leaks another file, a FIFO blocks the server for ever.
 function readRegular(path) {
   if (!lstatSync(path).isFile()) throw new Error('not a regular file');
   const fd = openSync(path, fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0));
@@ -110,7 +108,6 @@ export function readAskFile(path) {
     const folder = readFolder(work, parts.slice(0, -1), (base) => askFolder(join(base, '.asks')));
     if (folder === null || folder === 'none') return null;
     if (folder === 'other') return { invalid: 'the question folder is not a folder' };
-    // Why: An agent can swap .asks for a link after the check above, so read through folders held open.
     // Why: An agent can swap a folder for a link after the check above: by
     // path, this would read another design's questions.
     text = readFolder(work, parts, (asks) => readRegular(join(asks, file)));

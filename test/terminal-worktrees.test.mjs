@@ -9,6 +9,7 @@ import { listBranchWorktrees, insertBranchWorktree, deleteBranchWorktree } from 
 import { checkoutRun } from '../src/core/checkout.mjs';
 import { archivePipeline } from '../src/core/pipeline-delete.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
+import { templateRepo } from './helpers/git-dir.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 import { isRegistered, moveAway, worktreeOutOfReach } from './helpers/own-worktree.mjs';
 
@@ -183,6 +184,43 @@ test('a folder that became busy while the release checked it is kept (busyDirs r
   busyNow = true;
   assert.deepEqual(await released, { removed: false, reason: 'in-use' });
   assert.ok(existsSync(z.dir));
+});
+
+test('the cap and the sweep keep a folder in which a terminal opened while they checked it', async () => {
+  git(repo, 'branch', 'feat/late');
+  const other = await openBranchWorktree({ projectKey: PK, projectDir: repo, branch: 'feat/x' });
+  const { dir } = await openBranchWorktree({ projectKey: PK, projectDir: repo, branch: 'feat/late' });
+  const others = listBranchWorktrees().map((w) => w.dir).filter((d) => d !== dir);
+  assert.ok(others.includes(other.dir));
+  for (const clean of [(o) => enforceBranchWorktreeCap({ max: 1, ...o }), (o) => sweepBranchWorktrees({ keep: 'never', maxCheckouts: 0, ...o })]) {
+    const busy = new Set(others);
+    await clean({ busyDirs: () => new Set(busy), projectDirOf: async () => { busy.add(dir); return repo; } });
+    assert.deepEqual([busy.has(dir), existsSync(dir)], [true, true]);
+  }
+});
+
+test('a branch opened while git removes its folder gets a new folder, not the one that goes', async () => {
+  git(repo, 'branch', 'feat/again');
+  const open = () => openBranchWorktree({ projectKey: PK, projectDir: repo, branch: 'feat/again' });
+  const { dir } = await open();
+  let opening;
+  assert.deepEqual(await removeBranchWorktree(dir, { projectDirOf, isBusy: () => { opening = open(); return false; } }), { removed: true });
+  const again = await opening;
+  assert.deepEqual([again.dir, again.reused, existsSync(dir)], [dir, false, true]);
+});
+
+test('the look for commits that a removal would lose runs no command that the checkout\'s git config names', { skip: process.platform === 'win32' }, async () => {
+  const own = realpathSync(templateRepo('term-planted', { branch: 'main', user: true }));
+  const { dir } = await openBranchWorktree({ projectKey: 'planted-0000aaaa', projectDir: own, branch: 'main' });
+  const ran = join(own, 'ran');
+  writeFileSync(join(own, '.git', 'refs', 'heads', 'missing'), `${'1'.repeat(40)}\n`);
+  for (const [k, v] of [['extensions.partialClone', 'origin'], ['remote.origin.promisor', 'true'], ['protocol.ext.allow', 'always'], ['remote.origin.url', `ext::touch ${ran}`]]) git(own, 'config', k, v);
+  git(dir, 'rev-list', '-1', '--branches');
+  assert.ok(existsSync(ran), 'git alone runs the command');
+  rmSync(ran);
+  assert.deepEqual(await releaseBranchWorktree(dir, { keep: 'never', projectDirOf: async () => own }), { removed: false, reason: 'unpushed-commits' });
+  assert.equal(existsSync(ran), false);
+  deleteBranchWorktree(dir);
 });
 
 test('the project\'s own folder is never removed, even if a row ever named it: release, cap, sweep and force all refuse', async () => {

@@ -121,6 +121,21 @@ test('pr client: createPr creates, reuses, refuses forks, surfaces a 404; Bearer
   assert.deepEqual(post.body.toRef, { id: 'refs/heads/main', repository: { slug: 'api', project: { key: 'PROJ' } } });
 });
 
+test('pr client: a remote as git lists it (slug host/owner/repo) is asked by its project key and repository', async () => {
+  const gi = await import('../src/core/git-info.mjs');
+  gi._testing.setRunner(async () => ({ ok: true, code: 0, stdout: 'origin\thttps://bbs.example.com/scm/PROJ/api.git (push)\n', stderr: '' }));
+  const { remotes: [origin] } = await withEnv(HOSTS, () => gi.listRemotes('/p')).finally(() => gi._testing.reset());
+  assert.equal(origin.slug, 'bbs.example.com/PROJ/api');
+  const f = fakeFetch([
+    { match: /pull-requests\?/, reply: res(200, { values: [], isLastPage: true }) },
+    { match: /pull-requests$/, method: 'POST', reply: res(201, prJson()) },
+  ]);
+  serverPr._testing.setFetch(f);
+  await serverPr.findPrForBranch({ head: 'feat/x', baseRepo: origin, env: ENV });
+  assert.deepEqual(await serverPr.createPr({ base: 'main', head: 'feat/x', title: 'T', baseRepo: origin, env: ENV }), { ok: true, url: PR_URL, number: 7, existed: false });
+  assert.deepEqual([...new Set(f.calls.map((c) => c.url.split('?')[0]))], [API('/pull-requests')]);
+});
+
 test('pr client: an already-open pair is reused, a fork/bad-remote is refused', async () => {
   const f = fakeFetch([{ match: /pull-requests\?state=OPEN/, reply: res(200, { values: [prJson()], isLastPage: true }) }]);
   serverPr._testing.setFetch(f);

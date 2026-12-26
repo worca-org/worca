@@ -162,13 +162,13 @@ test('propose_metrics_change: validates only, the pinned scope fills the matchin
 
 const TAGGED = [
   { ...makeRecord({ id: 'tagd0001', startedAt: '2026-09-10T10:00:00Z', usd: 2 }), tags: ['client:acme'] },
-  { ...makeRecord({ id: 'tagd0002', startedAt: '2026-09-11T10:00:00Z', usd: 1 }), tags: ['client:acme', 'spike'] },
+  { ...makeRecord({ id: 'tagd0002', startedAt: '2026-09-11T10:00:00Z', usd: 1 }), tags: ['client:acme', 'spike', `key:ghp_${'a1'.repeat(18)}`] },
   { ...makeRecord({ id: 'tagd0003', startedAt: '2026-09-12T10:00:00Z', usd: 3 }), tags: ['client:globex'] },
 ];
 const taggedTools = createAskTools({ ...base, metrics: { ...fakeMetrics,
   async read(_scope, opts) { return { read: READ, agg: aggregate(TAGGED, { ...opts, now: NOW }) }; } } });
 
-test('get_team_metrics / list_team_metrics_runs: tag:client group-by and filter.tags', async () => {
+test('get_team_metrics / list_team_metrics_runs: tag:client group-by and filter.tags; a secret in a tag is redacted', async () => {
   const out = await taggedTools.call('get_team_metrics', { projectKey: 'gw-00000001', groupBy: 'tag:client', filter: { tags: ['client:acme'] } });
   assert.equal(out.groupBy, 'tag:client');
   assert.deepEqual(out.filter.tags, ['client:acme']);
@@ -178,4 +178,5 @@ test('get_team_metrics / list_team_metrics_runs: tag:client group-by and filter.
   const runs = await taggedTools.call('list_team_metrics_runs', { projectKey: 'gw-00000001', filter: { tags: ['client:acme'] } });
   assert.equal(runs.rows.length, 2);
   assert.ok(runs.rows.every((r) => Array.isArray(r.tags) && r.tags.includes('client:acme')));
+  assert.deepEqual(runs.rows.find((r) => r.id === 'tagd0002').tags, ['client:acme', 'spike', 'key:ghp_<redacted>']);
 });

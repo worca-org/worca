@@ -57,6 +57,14 @@ test('updateDesign patches only its fields; an unknown id is NOT_FOUND', () => {
   assert.throws(() => requireDesign('d_000000000000'), bad('NOT_FOUND'));
 });
 
+test('a design whose model picks cannot be read is listed with none, and the others with theirs', () => {
+  const models = { lead: { model: 'claude-opus-4-8' } };
+  const [broken, fine] = [createDesign({ kind: 'web', models }), createDesign({ kind: 'web', models })];
+  prepare('UPDATE designs SET models_json = ? WHERE id = ?').run('{"lead":', broken.id);
+  const picks = new Map(listDesigns().map((d) => [d.id, d.models]));
+  assert.deepEqual([picks.get(broken.id), picks.get(fine.id)], [{}, models]);
+});
+
 test('a design has no sound until one is set; the store keeps only the checked shape', () => {
   const d = createDesign({ title: 'Film', kind: 'video' });
   assert.equal(d.sound, null);

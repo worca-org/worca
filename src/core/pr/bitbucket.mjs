@@ -380,7 +380,6 @@ export async function failedBuildLog({ prUrl, databaseId, env = process.env } = 
     const parts = [];
     for (const s of steps.filter((x) => ['FAILED', 'ERROR'].includes(x?.state?.result?.name) && typeof x.uuid === 'string')) {
       const { text } = await bbFetch('read', `${repoApi(p)}/pipelines/${enc(pipe.uuid)}/steps/${enc(s.uuid)}/log`, { env, text: true, foreignRedirect: true });
-      // Why: A plain slice can cut off a private key's BEGIN line; the caller's redaction then misses the key.
       parts.push([`## ${s.name || 'Step'}`, redactLastLines(text.split(/\r?\n/), LOG_LINES).join('\n')].filter(Boolean).join('\n'));
     }
     return { ok: true, text: parts.join('\n\n') };

@@ -7,6 +7,7 @@ import { _resetForTests } from '../src/core/db.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { repoSnapshot } from './helpers/repo-snapshot.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 let home, real, key, pin, copyDir, mod, pc, shell, result;
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
@@ -214,6 +215,27 @@ test('shared: when every caller stops, the run stops; a caller that comes after 
   assert.equal(await mod.readBefore(s), null, 'a stopped run is not kept');
   const again = await mod.beforeRun(s);
   assert.deepEqual([again.ran, again.ok, again.cached], [true, true, false]);
+});
+
+test('shared: a caller that comes right after the last one stopped gets a run of its own, not the stopped one', async () => {
+  const g = gatedRun();
+  const ac = new AbortController();
+  const s = spec({ timeoutMin: 6 });
+  const stopped = mod.beforeRun(s, { signal: ac.signal, run: g.run });
+  await until(() => g.signal);
+  ac.abort();
+  const next = mod.beforeRun(s);
+  g.release();
+  const [a, b] = await Promise.all([within(stopped), within(next)]);
+  assert.deepEqual([a.reason, b.ran, b.ok, b.cached], ['stopped', true, true, false]);
+  await until(() => runFolders().length === 0);
+});
+
+test('the setup command gets the tokens of private packages, the checked command gets none', async () => {
+  const seen = [];
+  const run = async (o) => { seen.push([o.command, o.env.NPM_TOKEN, o.env.GH_TOKEN]); return { ok: true, exitCode: 0, timedOut: false, ms: 1, tail: '' }; };
+  await withEnv({ NPM_TOKEN: 'npm', GH_TOKEN: 'gh' }, () => mod.beforeRun(spec({ setupCmd: 'npm ci', timeoutMin: 7 }), { run }));
+  assert.deepEqual(seen, [['npm ci', 'npm', undefined], ['node check.js', undefined, undefined]]);
 });
 
 test('never rejects: a before folder that cannot be made is an error result', async () => {

@@ -8,7 +8,6 @@ import { previewCsp, safeInlineScript, stripBuildDoc } from './preview-doc.mjs';
 const NONCE_RE = /^[A-Za-z0-9+/_-]+={0,2}$/;
 const LEADING_DOCTYPE = /^[\t\n\f\r ]*<!doctype[^>]*>/i;
 
-// Why: A browser also opens a link tag at a slash or a form feed; one left in lets the page call out.
 const LINK_OPEN = /<(?=link(?:[\t\n\f\r />]|$))/gi;
 const NO_DNS = '--host-resolver-rules=MAP * ~NOTFOUND';
 
@@ -49,7 +48,6 @@ export function captureDoc(html, { script }) {
 }
 
 const liveChildren = new Map();
-// Why: Without this a Chrome still running outlives worca: on macOS it may never exit by itself.
 process.on('exit', () => {
   for (const [child, kill] of liveChildren) { try { kill(child, 'SIGKILL'); } catch {} }
 });

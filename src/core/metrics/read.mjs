@@ -46,7 +46,6 @@ export function parseScopeParam(s) {
 
 export async function readRecordsFromDir(dir) {
   const out = { records: [], files: 0, malformed: 0, unknownV: 0 };
-  // Why: Anyone who can push may commit a link at either folder; the walk would then read all of $HOME or /.
   for (const p of [join(dir, METRICS_DIR), join(dir, METRICS_DIR, 'runs')]) {
     const st = await lstat(p).catch(() => null);
     if (!st || !st.isDirectory()) return out;
@@ -59,7 +58,6 @@ export async function readRecordsFromDir(dir) {
   for (const d of ents) {
     if (!d.name.endsWith('.jsonl')) continue;
     out.files += 1;
-    // Why: The walk enters a linked folder inside runs/, so what it finds there can lie outside the branch.
     const p = join(d.parentPath ?? d.path, d.name);
     const st = d.isFile() ? await lstat(p).catch(() => null) : null;
     const real = st ? await realpath(p).catch(() => null) : null;
@@ -222,7 +220,6 @@ export async function readScope(scope, { refresh = false, defer = false } = {}) 
   for (const [i, src] of sources.entries()) {
     const { r, err } = settled[i];
     if (err) {
-      // Why: One member that cannot be read must not fail the page of the whole workspace.
       if (sources.length === 1) throw err;
       fetchError ||= `${src.slug}: ${err?.stderr || err?.message || err}`;
       sync.push({ ...syncFor(src.slug, readTeamMetricsPrefs(projectKey(src.projectDir)), (await listOutbox(src.slug)).length), fetchedAt: null, error: String(err?.message || err) });

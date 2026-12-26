@@ -1,6 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, existsSync, writeFileSync, mkdirSync, symlinkSync, rmSync, lstatSync, readdirSync, chmodSync } from 'node:fs';
+import { readFileSync, existsSync, writeFileSync, mkdirSync, symlinkSync, rmSync, lstatSync, readdirSync, chmodSync, truncateSync } from 'node:fs';
 import { copyFile, lstat, mkdir, open, readdir, rm } from 'node:fs/promises';
 import { join, dirname, basename } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -710,6 +710,14 @@ test('one build per chat: an open build on the other design is a notice, nothing
   assert.deepEqual([calls.length, rows.length, staged], [0, 0, 0]);
 });
 
+test('a build another design of the chat opened while the start was being checked is a notice, and nothing starts', async () => {
+  const { d, t } = madeTwo();
+  const { a, calls } = rig({ brokerRefusal: async () => { createBuild({ designId: d.id, kind: 'first', brief: 'b' }); return null; } });
+  assert.deepEqual(await a.apply({ kind: 'design-start', brief: 'x' }, { threadId: t.id, by: 'local' }),
+    { ok: false, notice: 'Another design in this chat is building: wait for it, or press Resume or Stop.' });
+  assert.equal(calls.length, 0);
+});
+
 test('two starts for two designs of one chat in the same tick: the second is a notice', async () => {
   const { d, e, t } = madeTwo();
   let release;
@@ -761,6 +769,16 @@ test('a change of design A carries no pins stored for design B, and carries A\'s
   const own = rig();
   assert.equal((await own.a.apply({ kind: 'design-change', instruction: 'x', sections: [], needsLead: true, designId: d.id }, { threadId: t.id, by: 'local' })).ok, true);
   assert.deepEqual(own.calls[0].pins, [pin]);
+});
+
+test('a sound choice that cannot be saved leaves no hold: the chat\'s next start gets its card, not the notice', async () => {
+  const { d, e, t } = madeTwo('video');
+  let gone = false;
+  const s = soundRig({ state: () => ({ available: true, get configured() { gone ||= deleteDesign(d.id); return true; } }) });
+  await assert.rejects(s.a.apply({ kind: 'design-start', brief: 'x', designId: d.id }, { threadId: t.id, by: 'local' }));
+  assert.equal(gone, true, 'the design went away while its card was made');
+  const r = await s.a.apply({ kind: 'design-start', brief: 'y', designId: e.id }, { threadId: t.id, by: 'local' });
+  assert.deepEqual([r.ok, r.block?.card.type], [true, 'design-sound'], r.notice);
 });
 
 test('a sound card answered after a switch starts the design it asked about', async () => {
@@ -884,6 +902,21 @@ test('fromDesignId: a source moved to another chat after the check, or the desig
   const self = await quiet(() => copyFromDesign({ threadId: t.id, sourceId: e.id, targetId: e.id }));
   assert.equal(self.value, null, 'never the design itself');
   assert.equal(existsSync(join(designWorkDir(e.id), '.from')), false);
+});
+
+test('fromDesignId: of a very large source at most 500 files and 64 MiB are copied, and the rest is counted as left out', async () => {
+  const { src, e, t } = await madeFrom();
+  const from = versionDir(src.id, 1);
+  const film = join(from, 'assets', 'film.mp4');
+  writeFileSync(film, '');
+  truncateSync(film, 64 * 1024 * 1024 + 1);
+  mkdirSync(join(from, 'frames'));
+  for (let i = 0; i < 500; i += 1) writeFileSync(join(from, 'frames', `${i}.txt`), 'x');
+  const { copyFromDesign } = await import('../src/core/design/from-design.mjs');
+  const { value } = await quiet(() => copyFromDesign({ threadId: t.id, sourceId: src.id, targetId: e.id }));
+  const files = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((x) => x.isFile()).map((x) => x.name);
+  const copied = files(join(designWorkDir(e.id), '.from'));
+  assert.deepEqual([copied.length, copied.includes('film.mp4'), value.skipped], [500, false, files(from).length - 500]);
 });
 
 test('fromDesignId: a copy error is its own notice; an uploads error keeps its old words', async () => {

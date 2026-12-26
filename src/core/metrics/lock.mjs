@@ -18,15 +18,12 @@ async function inspect(file, staleMs) {
   try {
     const { pid, at } = JSON.parse(raw);
     if (Number.isInteger(pid) && pid !== process.pid && !pidAlive(pid)) return { stale: true, raw };
-    // Why: The pid of a dead holder can belong to another program by now, so the age counts as well.
     return { stale: Date.now() - Date.parse(at) > staleMs, raw };
   } catch {
-    // Why: Empty or half a line: its creator may still be writing it, so only its age makes it stale.
     try { return { stale: Date.now() - (await stat(file)).mtimeMs > staleMs, raw }; } catch { return { stale: false, raw } }
   }
 }
 
-// Why: Two waiters see one dead lock: without `.break` the slower one deletes the new lock of the other.
 async function breakStale(file, observed, mode) {
   const brk = `${file}.break`;
   let fh;
@@ -62,7 +59,6 @@ export async function acquireLock(file, { staleMs = LOCK_STALE_MS, heartbeatMs =
       };
       let released = false;
       let beating = null;
-      // Why: A beat that outlives release brings the lock back for minutes; release can wait for only one.
       const beat = setInterval(() => {
         if (released || beating) return;
         beating = ours()

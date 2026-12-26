@@ -460,6 +460,15 @@ test('a save card replaces the script it was made for: one changed since is left
   assert.equal('expect' in scriptApprovalCard('save_script', input, {}).card.save, false, 'an unreadable script pins nothing');
 });
 
+test('a save card notices a change in any part of the script it replaces, the Windows variant and the cases too', () => {
+  const saved = { meta: META, source: SRC, sourceWin32: 'exit 0', cases: [], userCases: [] };
+  const expected = (part) => scriptApprovalCard('save_script', { key: 'mark', meta: META, source: SRC }, { saved: { ...saved, ...part } }).card.save.expect;
+  const theirs = [{ id: 'c1', name: 'theirs' }];
+  for (const part of [{ meta: { ...META, description: 'Theirs.' } }, { source: '// theirs' }, { sourceWin32: 'exit 1' }, { cases: theirs }, { userCases: theirs }]) {
+    assert.notEqual(expected(part), expected({}), Object.keys(part)[0]);
+  }
+});
+
 test('a real turn\'s save card carries the script it replaces: one changed before Apply is left as it is', async () => {
   await scriptStore.createScript({ meta: { key: 'turnMe', ...META }, source: SRC, by: 'ui' });
   const thread = store.createThread();

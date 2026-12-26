@@ -181,7 +181,6 @@ async function readCapped(path, cap, root) {
   }
 }
 
-// Why: readdir recursive follows links, out of the folder and round in loops, so this walks by hand.
 async function walkRuleDirs(dir) {
   const out = [];
   let seen = 0;
@@ -198,7 +197,6 @@ async function walkRuleDirs(dir) {
     }
   };
   for (const d of RULE_DIRS) {
-    // Why: Look at both: a link at the parent or the rule folder itself would list files outside the project.
     try {
       if ((await lstat(join(dir, d.split('/')[0]))).isSymbolicLink() || (await lstat(join(dir, d))).isSymbolicLink()) continue;
     } catch { continue; }

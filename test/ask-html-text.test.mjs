@@ -11,6 +11,13 @@ test('hostile nesting/flooding is bounded by the time budget', async () => {
   }
 });
 
+test('one long run of spaces does not hold up the server', async () => {
+  const t0 = performance.now();
+  const r = await htmlToText(`<pre>a${' '.repeat(150_000)}b</pre>`, null, { maxChars: 1_000_000 });
+  assert.ok(performance.now() - t0 < 3000, 'must not stall');
+  assert.equal(r.text.length, 150_010);
+});
+
 test('svg <title> never leaks into the page title; truncated is reliable', async () => {
   assert.equal((await htmlToText('<title>T</title><body><svg><title>icon</title></svg><p>x</p></body>')).title, 'T');
   assert.equal((await htmlToText(`<pre>a${' '.repeat(200)}\n</pre>`, null, { maxChars: 100 })).truncated, true);

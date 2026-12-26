@@ -18,8 +18,6 @@ const PROTECTED = [
 ];
 const HOME_ONLY = ['.claude', '.docker', '.kube', '.npmrc'].map(reEsc).join('|');
 
-// Why: Windows ignores case and also splits folders with a backslash: a
-// pattern without both lets a secret path through.
 const PROTECTED_WIN = [
   /\.worca-cc\b/i, /\bworca(?:-cc)?\.db/i, /\bsecrets\.json\b/i, /(?:^|[\s/\\'"=<>])\.env[\w.-]*/i,
   /(?:^|[\s/\\'"=<>~])\.ssh\b/i, /(?:^|[\s/\\'"=<>~])\.aws\b/i, /(?:^|[\s/\\'"=<>~])\.gnupg\b/i,
@@ -103,7 +101,6 @@ function unitAt(g, i, c) {
   }
   return [1, g[i] === c];
 }
-// Why: No RegExp here: a word with twenty stars would block the server in backtracking.
 function segMatches(g, name) {
   if (!GLOB_CHARS.test(g)) return g === name;
   if (name[0] === '.' && g[0] !== '.') return false;
@@ -204,7 +201,6 @@ export function systemSecretRefusal(command, { cwd = '/', home = null, worcaHome
   const inside = (abs) => { const a = segsOf(abs); return locations.some((l) => l.length <= a.length && l.every((w, i) => segOk(a[i], w))); };
   const hasName = (w) => w.split('/').some((g) => g && !isLoneStar(g) && names.some((n) => segOk(g, n)));
 
-  // Why: Judge readers after the whole line: in a loop, a later cd moves the folder an earlier grep reads.
   const readers = [];
   const allWords = [];
   for (const text of [lifted.text, ...lifted.inner]) {
@@ -247,7 +243,6 @@ export function systemSecretRefusal(command, { cwd = '/', home = null, worcaHome
       if (walker) readers.push({ words: rest, dirUnknownAt: dirUnknown });
       for (let k = 0; k < words.length; k += 1) {
         const raw = words[k];
-        // Why: In f() { read X; } the word is not the command, so any place in the line counts.
         if ((UNSURE_WORDS.has(raw) && (raw !== '.' || k === i)) || (raw === '-v' && cmd === 'printf')) unsure = true;
         if (CD_WORDS.has(raw)) {
           let j = k + 1;
@@ -315,7 +310,6 @@ function namesHomeOnly(text, { cwd, userHome, win = false }) {
   const homeSrc = home ? (win && DRIVE_PATH.test(userHome) ? winPathSource(home) : reEsc(home)) : null;
   const roots = ['~', '\\$HOME', '\\$\\{HOME\\}', ...(homeSrc ? [homeSrc] : [])].join('|');
   if (new RegExp(`(?:${roots})${S}+(?:${HOME_ONLY})(?![\\w-])`, flags).test(text)) return true;
-  // Why: A chat opened in the home folder reaches .claude by its bare name, so cwd counts like a cd.
   const atHome = !!home && !!cwd && (win ? sameWinPath(cwd, home) : cwd.replace(/\/+$/, '') === home);
   const cdHome = new RegExp(`(?:^|[;&|(]\\s*)cd(?:\\s+["']?(?:${roots})${S}*["']?)?\\s*(?:$|[;&|)])`, flags).test(text);
   return (atHome || cdHome) && new RegExp(`(?:^|[\\s${win ? '\\\\' : ''}/'"=<>])(?:${HOME_ONLY})(?![\\w-])`, flags).test(text);
@@ -350,7 +344,6 @@ function relativize(text, cwd, win = false) {
   if (win) {
     if (!DRIVE_PATH.test(cwd)) return text;
     const dir = cwd.replace(/[\\/]+$/, '');
-    // Why: With a drive root as the folder, every path on that drive would pass as inside it, protected ones too.
     if (!/^[A-Za-z]:[\\/]+[^\\/]/.test(dir)) return text;
     return text.replace(new RegExp(`(?<![\\w.:\\\\/-])${winPathSource(dir)}(?=[\\\\/]|$|[\\s'";&|)<>])`, 'gi'), '.');
   }
@@ -359,7 +352,6 @@ function relativize(text, cwd, win = false) {
 }
 
 const POSIX_PATHS = { win: false, isAbsolute, relative, resolve, norm: (p) => p, unknown: () => false };
-// Why: A rooted path without a drive is Git Bash's own root, so it is never inside the chat's folder.
 const WIN_PATHS = {
   win: true, isAbsolute: (p) => win32.isAbsolute(p), relative: (a, b) => win32.relative(a, b), resolve: (a, b) => win32.resolve(a, b),
   norm: fromMsys, unknown: (p) => DRIVELESS.test(p),

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { materializeCopy } from '../src/core/mcp/registry.mjs';
 import { secretEnvName } from '../src/core/mcp/identity.mjs';
 import { testFingerprint } from '../src/core/mcp/store.mjs';
+import { newVaultRef } from '../src/core/secrets/refs.mjs';
 
 const CTX = { env: { MCP_ORG_TOKEN: 'org-token-from-env', MCP_EMPTY: '', MCP_BAD_URL: 'a/b?c' }, platform: 'linux',
   execPath: '/usr/bin/node', worcaRoot: '/opt/worca' };
@@ -106,6 +107,7 @@ test('skip reasons 6–10, each with the case that proves it', () => {
     ['required non-secret unset', MISSING, { secrets: { tok: sec('s3cret-token-1') } }, 'missing:a'],
     ['required secret unset', MISSING, { values: { a: 'x' } }, 'missing:tok'],
     ['optional $env secret, variable unset', { type: 'stdio', command: 'srv', env: { T: { field: 'tok' } }, fields: [field('tok', { secret: true })] }, { secrets: { tok: sec({ $env: 'MCP_UNSET' }) } }, 'missing:tok'],
+    ['optional secret the vault cannot give', { type: 'stdio', command: 'srv', env: { T: { field: 'tok' } }, fields: [field('tok', { secret: true })] }, { secrets: { tok: sec(newVaultRef()) } }, 'missing:tok'],
     ['prefix + value', JOINED({ field: 'v', prefix: 'x$' }), { values: { v: '{HOME}' } }, 'unsafe-text'],
     ['value + suffix', JOINED({ field: 'v', suffix: '{HOME}' }), { values: { v: 'abc$' } }, 'unsafe-text'],
     ['default + suffix', JOINED({ field: 'v', suffix: '{WORCA_HOME}' }, { default: 'v$' }), {}, 'unsafe-text'],

@@ -8,7 +8,6 @@ export const internalHost = (host) => typeof host === 'string' && !!host && (!ho
 
 const DB_SCHEMES = /^(postgres|postgresql|mysql|mariadb|mongodb|mongodb\+srv|mssql|sqlserver|cockroachdb|clickhouse)$/i;
 const SERVICE_SCHEMES = /^(amqp|amqps|nats|kafka|redis|rediss|tcp|ws|wss|grpc|grpcs|lb)$/i;
-// Why: Keep the scheme length bounded: without a limit a 1 MB value such as a.a.a.a hangs the scan for minutes.
 const URL_RE = /\b((?:jdbc:)?[a-z][a-z0-9+.-]{1,20}):\/\/((?:\$\(\w{1,100}\)|[^\s"'<>`,;|)]){1,2048})/gi;
 const CUT_IN_USERINFO_RE = /[,;')|"<>`](?:[^\s"<>`@:]|:(?!\/\/)){0,2048}@/y;
 const CRED_PARAM_RE = /^[\w.-]{0,40}(?:pass(?:word)?|passwd|pwd|secret|token)[\w.-]{0,40}=/i;
@@ -24,10 +23,7 @@ const PORT_TEMPLATE_RE = /:(?:\d*|\$\{[^{}]{0,200}\}|\$\(\w{1,100}\)|\{\{?[\w.-]
 const BROKER_KEY_RE = /(?:^|[-_.])(?:bootstrap[-_.]?servers|brokers|broker[-_.]list)(?:\.\d+)?$/i;
 const brokerKey = (k) => BROKER_KEY_RE.test(k) && /kafka|bootstrap|binder|broker[-_.]list|msk|redpanda/i.test(k);
 const NOT_HOST_RE = /^(?:true|false|yes|no|on|off|none|null|nil|default|always|never|enabled?|disabled?|auto|any|all)$/i;
-// Why: On a public host the text after /hooks/ or /webhooks/ is the token: kept as a route key, it lands in the map.
 const SECRET_PATH_RE = /\/(?:hooks?|webhooks?|webhookb2)\/[^/?#]|\/with\/key\//i;
-// Why: A looser word rule takes a token of letters and many digits for a
-// slug, and the token lands in the map as a route key.
 const SLUG_PIECE_RE = /^(?:[a-z]{2,}\d{0,4}|[A-Z][a-z]+\d{0,4}|\d{1,8}|v\d+)$/;
 const tokenSegment = (path) => path.split('/').some((s) => s.length >= 16 && /^[\w=+-]+$/.test(s) && /\d/.test(s) && /[A-Za-z]/.test(s)
   && !s.split(/[-_]/).every((p) => SLUG_PIECE_RE.test(p)));
@@ -71,8 +67,6 @@ export function classifyValue(value, keyName = '') {
     const scheme = m[1].toLowerCase();
     const rest = trimUnbalanced(m[2]);
     const { host, path } = splitAuthority(rest);
-    // Why: A value cut before its '@' shows the password as host, port or path:
-    // no shell may be made from it, redaction misses it.
     const end = authorityEnd(rest);
     const auth = end === -1 ? rest : rest.slice(0, end);
     const at = auth.lastIndexOf('@');

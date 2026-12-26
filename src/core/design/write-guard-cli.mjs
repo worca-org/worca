@@ -1,11 +1,9 @@
-// Why: No is-main check in this file: started through a link it would skip the guard and allow every write.
 import { evaluateWrite } from './write-guard.mjs';
 
 process.exitCode = 2;
 const UNREADABLE = 'design write guard: the request could not be read, so it is refused.';
 const refuse = (reason) => {
   process.exitCode = 2;
-  // Why: A throw here would end the hook with another exit code, and Claude Code then runs the tool.
   try { process.stderr.write(`${reason}\n`); } catch {}
 };
 process.on('uncaughtException', () => { refuse(UNREADABLE); process.exit(2); });

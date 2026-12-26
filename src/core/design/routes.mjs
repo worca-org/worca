@@ -207,7 +207,6 @@ export function registerDesignRoutes(app, { broadcast, deps } = {}) {
     if (refusal) throw new DesignRefusal(409, refusal, 'credential-missing');
   };
 
-  // Why: Never take threadId from the body: it would put the design in another person's chat.
   async function create(body, by, { threadId: askingThread = null } = {}) {
     if (body.engine !== undefined && typeof body.engine !== 'string') throw new DesignRefusal(400, 'engine must be text');
     if (body.allowUnguarded !== undefined && typeof body.allowUnguarded !== 'boolean') {
@@ -310,7 +309,6 @@ export function registerDesignRoutes(app, { broadcast, deps } = {}) {
       const workDir = designWorkDir(design.id);
       const file = listedSoundFile(soundTracks(workDir, planOf(design)), req.params.name);
       const type = file ? SOUND_TYPES[file.slice(file.lastIndexOf('.') + 1)] : undefined;
-      // Why: An agent can swap the file for a link after the check above: open it without following links.
       const fh = type ? await openArtifactUnder(workDir, `${SOUND_DIR}/${file}`) : null;
       if (!fh) throw new DesignRefusal(404, NO_SOUND_FILE);
       await sendSoundFile(req, res, fh, type);
@@ -362,10 +360,8 @@ export function registerDesignRoutes(app, { broadcast, deps } = {}) {
     [`DELETE ${ONE}`]: async (req, res) => {
       const design = designFor(req, res);
       if (!design) return;
-      // Why: A restore or hand-off running now would make work/ again after the delete, with no row.
       if (designBuilds.restoring(design.id)) throw new DesignRefusal(409, RESTORE_RUNNING);
       if (designBuilds.starting(design.id)) throw new DesignRefusal(409, ROUND_STARTING);
-      // Why: Wait for it: a render still writing in the design's folder would leave files after the delete.
       await films.forget(design.id);
       deleteDesign(design.id);
       await d.dropGrants?.(design.id);
@@ -436,7 +432,6 @@ export function registerDesignRoutes(app, { broadcast, deps } = {}) {
       if (!d.versions) throw new DesignRefusal(404, VERSION_GONE);
       let r;
       try {
-        // Why: No await since the live() check: a build started in between would have its files replaced.
         r = await designBuilds.whileRestoring(design.id, () => d.versions.restore(design.id, Number(n)));
       } catch (err) {
         if (err instanceof DesignRefusal) throw err;
@@ -459,7 +454,6 @@ export function registerDesignRoutes(app, { broadcast, deps } = {}) {
   for (const { method, path } of DESIGN_ROUTES) {
     app[method.toLowerCase()](path, gate, handle(handlers[`${method} ${path}`]));
   }
-  // Why: A restore rewrites work/ while the design stays done: an export now could ship a mixed page.
   const held = (id) => {
     if (designBuilds.restoring?.(id)) return RESTORE_RUNNING;
     return designBuilds.starting?.(id) ? ROUND_STARTING : null;

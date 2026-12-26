@@ -9,7 +9,8 @@ import { WebSocket } from 'ws';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { insertSession, startBlock, listBranchWorktrees } from '../src/core/terminal/store.mjs';
-import { branchCheckoutName } from '../src/core/terminal/worktrees.mjs';
+import { branchCheckoutName, openBranchWorktree } from '../src/core/terminal/worktrees.mjs';
+import { setActionsSettings } from '../src/core/settings.mjs';
 import { branchWorktreeRoot } from '../src/core/terminal/paths.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
@@ -19,7 +20,7 @@ const ENV_KEYS = ['WORCA_HOME', 'HOME', 'USERPROFILE', 'WORCA_TERMINAL_PTY', 'SH
 const prev = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 const created = [];
 const BASH = spawnSync('/bin/sh', ['-c', 'command -v bash'], { encoding: 'utf8' }).status === 0;
-let homeDir, repo, key, srv, port, base, wsBase, wt;
+let homeDir, repo, key, ctx, srv, port, base, wsBase, wt;
 
 function freshRepo(prefix) {
   const dir = realpathSync(templateRepo('apiterm', { branch: 'main', user: true, prefix }));
@@ -82,6 +83,7 @@ before(async () => {
   seedPipelineRow({ id: 'run-done', projectKey: key, status: 'done', branch: { feature: 'worca/g' } });
   const mod = await import('../ui/server.mjs');
   srv = mod.server;
+  ctx = mod._testing.ctx;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   port = srv.address().port;
   base = `http://127.0.0.1:${port}`;
@@ -284,6 +286,22 @@ test('a branch terminal that cannot start leaves no new folder behind', { skip: 
     assert.equal(spawnSync('git', ['worktree', 'list'], { cwd: repo, encoding: 'utf8' }).stdout.includes(branchCheckoutName('feat/leak')), false);
   } finally {
     for (const id of opened) await closeSession(id);
+  }
+});
+
+test('a branch terminal opened at the folder limit keeps an old folder in which another terminal opens meanwhile', { skip: !BASH }, async (t) => {
+  for (const b of ['feat/old', 'feat/new']) spawnSync('git', ['branch', b], { cwd: repo });
+  const { dir } = await openBranchWorktree({ projectKey: key, projectDir: repo, branch: 'feat/old' });
+  await setActionsSettings({ maxCheckouts: 1 });
+  const busyDirs = ctx.terminals.busyDirs.bind(ctx.terminals);
+  let asked = 0;
+  t.mock.method(ctx.terminals, 'busyDirs', () => { asked += 1; return new Set([...busyDirs(), ...(asked > 1 ? [dir] : [])]); });
+  const r = await post(`/api/projects/${key}/terminal`, { branch: 'feat/new' });
+  const { session } = await r.json();
+  try { assert.deepEqual([r.status, asked > 1, existsSync(dir)], [201, true, true]); } finally {
+    await setActionsSettings({ maxCheckouts: null });
+    await closeSession(session.id);
+    await waitFor(() => !listBranchWorktrees(key).some((w) => w.branch === 'feat/new'));
   }
 });
 

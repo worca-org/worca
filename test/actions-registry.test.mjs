@@ -2,7 +2,9 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import net from 'node:net';
 import { ActionRegistry, reapOrphans, busyRunIdsFromPidFile } from '../src/core/actions/registry.mjs';
+import { runStack } from '../src/core/actions/stack.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const dir = tmpDir('act-reg-');
@@ -19,6 +21,9 @@ const spec = (over) => ({ runId: 'ab12cd34', member: 'web-5e6f7a8b', worktreeDir
   action: { id: 'run', label: 'Run', kind: 'service', cmd: `${node} "${server}"`, cwd: '.',
     env: [{ name: 'PORT', type: 'port', value: 'auto' }], openUrl: 'http://localhost:{PORT}',
     ready: { kind: 'port', port: 'PORT', timeoutMs: 10000 } }, ...over });
+const DEAF = { ...spec().action, cmd: `${node} "${deaf}"`, ready: { kind: 'immediate' } };
+const task = (cmd) => ({ id: 'test', label: 'Test', kind: 'task', cmd, cwd: '.', env: [], openUrl: null, ready: { kind: 'immediate' } });
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 test('service gets an auto port, becomes ready, exposes its url, stops', async () => {
   const snap = await reg.start(spec());
@@ -86,6 +91,49 @@ test('concurrent starts neither crash nor share a port; a duplicate start is ide
   await reg.stopAll();
 });
 
+test('two starts at once get two ports even when every port looks free to both', async (t) => {
+  t.mock.method(net.Server.prototype, 'listen', function (_opts, listening) { process.nextTick(listening); return this; });
+  const started = await Promise.all(['a-11111111', 'b-22222222'].map((member) => reg.start(spec({ member, action: DEAF }))));
+  assert.deepEqual(started.map((s) => s.ports.PORT), [4460, 4461]);
+  await reg.stopAll();
+});
+
+test('a start that found no free port does not make the next start fail', async () => {
+  let range = { low: 4460, high: 4459 };
+  const own = new ActionRegistry({ portRange: () => range });
+  await assert.rejects(own.start(spec({ action: DEAF })), { code: 'PORTS_EXHAUSTED' });
+  range = { low: 4460, high: 4499 };
+  assert.equal((await own.start(spec({ action: DEAF }))).status, 'ready');
+  await own.stopAll();
+});
+
+test('a stop during a start leaves no process behind', async (t) => {
+  const starting = reg.start(spec({ member: 's-77777777', action: DEAF }));
+  assert.equal(await reg.stop('act:ab12cd34:s-77777777:run'), true);
+  const { pid } = await starting;
+  t.after(() => { if (alive(pid)) process.kill(-pid, 'SIGKILL'); });
+  assert.equal(alive(pid), false);
+});
+
+test('a stopped task never counts as passed, even when its process exits 0: its stack does not go on',
+  { skip: process.platform === 'win32' ? 'a stop signal is POSIX' : false }, async () => {
+    const cmds = { 'a-11111111': "trap 'exit 0' TERM; echo up; while :; do sleep 0.01; done", 'b-22222222': 'exit 0' };
+    const up = new Promise((resolve) => { reg.on('line', ({ text }) => { if (text === 'up') resolve(); }); });
+    const ran = runStack({ runId: 'ab12cd34', aliases: {}, registry: reg,
+      stack: { id: 'ci', kind: 'task', steps: Object.keys(cmds).map((member) => ({ member, action: 'test', env: [] })) },
+      resolveStep: ({ member }) => ({ worktreeDir: dir, branch: 'x', action: task(cmds[member]) }) });
+    await up;
+    await reg.stop('act:ab12cd34:a-11111111:test');
+    assert.equal((await ran).status, 'failed');
+    assert.equal(reg.get('act:ab12cd34:b-22222222:test'), null);
+  });
+
+test('an action runs to its end when its pid file cannot be written', async () => {
+  const own = new ActionRegistry({ pidFile: join(server, 'live.json') });
+  const { instanceId } = await own.start(spec({ action: task('exit 0') }));
+  assert.equal((await own.waitFor(instanceId, (s) => s.status === 'exited')).exitCode, 0);
+});
+
 test('an escaping cwd is refused before anything is reserved', async () => {
   await assert.rejects(reg.start(spec({ member: 'c-33333333', action: { ...spec().action, cwd: '../x' } })), /inside the worktree/);
   assert.equal(reg.get('act:ab12cd34:c-33333333:run'), null);
@@ -106,4 +154,13 @@ test('reapOrphans kills entries whose owner is dead and clears the file', async 
   assert.equal(n, 1);
   assert.deepEqual(killed, [111]);
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).map((e) => e.pid), [222]);
+});
+
+test('reapOrphans leaves the services of another running server alone', async () => {
+  const file = join(dir, 'other-server.json');
+  const rows = [{ pid: 333, ownerPid: 444, instanceId: 'act:x:y:z' }];
+  writeFileSync(file, JSON.stringify(rows));
+  const kill = () => assert.fail('killed a service in use');
+  assert.equal(await reapOrphans({ pidFile: file, isAlive: () => true, isGroupLeader: async () => true, kill }), 0);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), rows);
 });

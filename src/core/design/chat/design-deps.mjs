@@ -156,7 +156,6 @@ export async function designPromptBlock(thread, io = DEFAULT_IO) {
   const others = io.designsForThread(thread.id).filter((d) => d.id !== id).map((d) => ({ ...d, build: openBuild(io.latestBuild(d.id)) }));
   const pins = thread.composer?.designId === id ? (thread.composer.pins || []) : [];
   const latest = io.latestBuild(design.id);
-  // Why: Redact before the block cuts a value: a secret cut in half is no longer recognised and would reach the model.
   return renderDesignBlock(deepStrings({ design, plan: io.readPlan(design), build: openBuild(latest), unfinishedBuild: unfinishedBuild(latest),
     pins, picturesReady: ready, others }, redactAskText));
 }

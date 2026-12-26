@@ -1,6 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { bootDesignChat } from './helpers/design-chat-boot.mjs';
@@ -78,6 +78,27 @@ test('a pruned or unknown version is a 404; a symlink is not copied', async () =
   await snapshotVersion({ designId: d.id });
   assert.equal(existsSync(join(designDir(d.id), 'versions/1/link.json')), false);
 });
+
+const filesOf = (dir) => readdirSync(dir, { recursive: true }).sort();
+test('a restore of a version that is no longer kept leaves the design as it was', async () => {
+  const { d, w } = seed();
+  const before = filesOf(w);
+  await assert.rejects(() => restoreVersion({ designId: d.id, n: 9 }), (e) => e.status === 404);
+  assert.deepEqual(filesOf(w), before);
+});
+test('a link in place of a design\'s work folder is refused: a snapshot keeps nothing from behind it, a restore changes nothing there',
+  { skip: process.platform === 'win32' ? 'a folder link needs a privilege on Windows' : false }, async () => {
+    const { d, w } = seed();
+    await snapshotVersion({ designId: d.id });
+    const behind = join(tmpDir('worca-work-link-'), 'work');
+    renameSync(w, behind);
+    symlinkSync(behind, w, 'dir');
+    const before = filesOf(behind);
+    await assert.rejects(() => snapshotVersion({ designId: d.id }), { code: 'ENOTDIR' });
+    await assert.rejects(() => restoreVersion({ designId: d.id, n: 1 }), { code: 'ENOTDIR' });
+    assert.deepEqual(listVersions(d.id).map((x) => x.n), [1]);
+    assert.deepEqual(filesOf(behind), before);
+  });
 
 async function builtOnce() {
   const r = await call('POST', '/api/design', { kind: 'web', title: 'V' });

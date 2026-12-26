@@ -169,6 +169,22 @@ test('pages built to make the bundler\'s matchers backtrack bundle in well under
   assert.ok((used.user + used.system) / 1000 < 1000, `${(used.user + used.system) / 1000} ms of CPU`);
   assert.ok(seen.page.endsWith(tail) && seen.page.includes('url(    ') && seen.page.includes('url(url(url('), 'nothing to make safe, so the page went as written');
 });
+test('a page of references with no space between them bundles in well under a second of CPU', async () => {
+  const work = await deckWorld({ 'shell.html': `${SHELL}${'/src='.repeat(40000)}` });
+  const cpu = process.cpuUsage();
+  await assembleDeckStandalone({ workDir: work, plan: DECK, tmpRoot: awkward(), spawnImpl: passes() });
+  const used = process.cpuUsage(cpu);
+  assert.ok((used.user + used.system) / 1000 < 1000, `${(used.user + used.system) / 1000} ms of CPU`);
+});
+test('thousands of preconnect links leave a big page, and its problems, in well under a second of CPU', async () => {
+  const links = Array.from({ length: 3000 }, (_, i) => `<link rel="preconnect" href="https://x.dev/${i}">`).join('');
+  const work = await deckWorld({ 'sections/s1/index.html': `<section data-section="s1" data-label="One">${links}${'<i>x</i>'.repeat(10000)}</section>` });
+  const cpu = process.cpuUsage();
+  const r = await assembleDeckStandalone({ workDir: work, plan: DECK, tmpRoot: awkward(), spawnImpl: passes() });
+  const used = process.cpuUsage(cpu);
+  assert.ok((used.user + used.system) / 1000 < 1000, `${(used.user + used.system) / 1000} ms of CPU`);
+  assert.deepEqual([r.problems, r.html.includes('preconnect')], [[], false]);
+});
 test('the linear scans find exactly what the bundler\'s regexes match', () => {
   const { cssUrls, styleBlocks, linkTags, preconnectLinks, htmlComments } = deckStandalone._testing;
   let seed = 7;

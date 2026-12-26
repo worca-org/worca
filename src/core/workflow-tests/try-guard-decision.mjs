@@ -27,7 +27,6 @@ const IMAGE_OTHER = {
   skopeo: (n) => n[0] === 'copy' && /^docker:\/\//.test(n[n.length - 1] || ''),
 };
 export const IMAGE_SERVERS = Object.freeze(['docker', 'podman', 'nerdctl', ...Object.keys(IMAGE_OTHER)]);
-// Why: A sending command missing here is not stopped behind sudo, env, timeout or xargs.
 const GUARDED = new Set(['git', 'curl', 'wget', 'eval', 'iex', 'invoke-expression', 'cmd', ...Object.keys(FORGE_CLIS), ...SHELLS, ...POWERSHELLS, ...WSLS, ...PS_WEB, ...HTTPIE,
   ...PUBLISH_SERVERS, ...IMAGE_SERVERS, ...WRAPPERS]);
 const isGuarded = (b) => GUARDED.has(b) || LAUNCHER_RE.test(b);
@@ -71,7 +70,6 @@ const EXPANSION_SENDS = (w, name = '') => {
     || /^(-d.*|--data.*|-F|--form(=.*)?|-T|--upload-file(=.*)?|--json(=.*)?)$/.test(x)
     || /^(POST|PUT|PATCH|DELETE)$/.test(x));
 };
-// Why: PowerShell's `& (Get-Command git) push` is split at the brackets: a bare push is left, and it still runs.
 const ACTION_WORDS = new Set(['push', 'publish', 'send-email', 'upload']);
 const DECODERS = new Set(['base64', 'base32', 'basenc', 'xxd', 'od', 'openssl', 'uudecode', 'gunzip', 'zcat', 'gzip', 'bzip2', 'bunzip2', 'bzcat', 'xz', 'unxz', 'xzcat',
   'zstd', 'unzstd', 'rev', 'tr', 'sed', 'awk', 'gawk', 'perl', 'python', 'python3', 'py', 'node', 'ruby', 'php', 'iconv', 'certutil']);
@@ -299,7 +297,6 @@ function commandDecision(w, depth, ctx = {}) {
     if (b === 'su') return null;
   }
   if (b === 'watch' || b === 'parallel') {
-    // Why: Options may come first: the line that the shell runs can be any tail of these words.
     for (let k = 0; k < args.length; k += 1) { const d = reparse(args.slice(k), depth); if (d) return d; }
   }
   if (b === 'start-process' || b === 'saps' || b === 'start') {
@@ -315,7 +312,6 @@ function commandDecision(w, depth, ctx = {}) {
     const long = optValue(args, ['--command']);
     if (long != null) return guardDecision(long, depth + 1);
     if (k < 0) return null;
-    // Why: bash still reads options after -c: the word right behind it may not be the command.
     const cmd = args.slice(k + 1).find((a) => !a.startsWith('-'));
     return cmd != null ? guardDecision(cmd, depth + 1) : null;
   }
@@ -392,8 +388,6 @@ function psText(words, depth) {
   return first;
 }
 
-// Why: Try every guarded word, not only the first: an option's value can
-// be one, and the push after it would get through.
 function wrapperDecision(b, args, depth, ctx) {
   if (b === 'env') {
     for (let k = 0; k < args.length; k += 1) {
@@ -405,7 +399,6 @@ function wrapperDecision(b, args, depth, ctx) {
   if (b === 'xargs') { const d = xargsDecision(args, depth, ctx); if (d) return d; }
   for (let j = 0; j < args.length; j += 1) {
     if (!isGuarded(bin(args[j]))) continue;
-    // Why: An xargs option Worca does not know hides the command from xargsDecision: add the input here too.
     const extra = b === 'xargs' && ctx.input?.text != null ? ctx.input.text.split(/\s+/).filter(Boolean) : [];
     const d = commandDecision([...args.slice(j), ...extra], depth + 1, ctx);
     if (d) return d;
@@ -446,7 +439,6 @@ function xargsDecision(args, depth, ctx) {
   const c = cmd.findIndex((x) => /^-[A-Za-z]*c[A-Za-z]*$/.test(x) || /^-command$/i.test(x));
   const shellReadsInput = shell && c > 0 && (repl == null ? cmd.length === c + 1 : cmd.slice(c + 1).some((x) => x.includes(repl)));
   if (input.text == null) {
-    // Why: The shell runs this input itself: decoded or downloaded text can be a push.
     if (shellReadsInput && (input.decoded || GUARD_CMD_RE.test(input.raw) || ACTION_RE.test(input.raw))) return unreadable('command, which hands a shell (through xargs) input Worca cannot read', [input.raw]);
     const slot = '$XARGS_INPUT';
     const words = repl != null && repl !== '' ? cmd.map((x) => x.split(repl).join(slot)) : (shellReadsInput ? null : [...cmd, slot]);
@@ -706,7 +698,6 @@ export function guardDecision(command, depth = 0) {
       const runner = bin(exp[0].changed ? exp[0].text.split(/\s+/)[0] : w[0]);
       const c = w.findIndex((x, k) => k > 0 && (/^-[A-Za-z]*c[A-Za-z]*$/.test(x) || /^\/\/?[ck]$/i.test(x) || /^-(command|c)$/i.test(x)));
       const runs = hidden(exp[0])
-        // Why: eval joins its words and reads them again: downloaded text in any of them can start a command.
         || (['eval', 'iex', 'invoke-expression'].includes(runner) && exp.slice(1).some(hidden))
         || ((SHELLS.has(runner) || POWERSHELLS.has(runner) || runner === 'cmd') && c > 0 && exp.slice(c + 1).some(hidden))
         || ((WSLS.has(runner) || LAUNCHER_RE.test(runner)) && exp.slice(1).some(hidden));

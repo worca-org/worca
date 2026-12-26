@@ -65,6 +65,9 @@ test('runCardResults: counts, checks and the top files by churn (ties by path, n
         { path: 'srv.mjs', additions: 8, deletions: 2, status: 'M', projectKey: 'api-00000001' },
         { path: 'app.js', additions: 1, deletions: 0, status: 'A', projectKey: 'web-00000002' }]);
     } },
+    { name: 'a deleted file is one of the changed files, not one more', run: async () => {
+      assert.equal(runCardResults({ summary: { filesNew: 1, filesChanged: 2, filesDeleted: 1 } }).filesChanged, 3);
+    } },
     { name: 'no summary → null', run: async () => {
       assert.equal(runCardResults(null), null);
       assert.equal(runCardResults({}), null);

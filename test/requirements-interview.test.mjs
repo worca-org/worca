@@ -1659,3 +1659,56 @@ test('A3 D11: a held helper slot counts toward MAX_JOBS; its release wakes a cre
   for (const free of releases.slice(1)) free();
   assert.doesNotThrow(() => assertCapacity());
 });
+
+function heldLooks() {
+  let open;
+  const gate = new Promise((res) => { open = res; });
+  const r = fileRunner();
+  const seen = { looks: 0 };
+  const d = deps({ runClaudeImpl: async (o) => { await gate; return r.runClaudeImpl(o); } }, { openLook: async () => { seen.looks += 1; await gate; return null; } });
+  const start = (i) => {
+    const f = newFeature();
+    addAttachments({ type: 'feature', id: f.seq }, [upload(`look${i}.md`, `look${i}`)], {}, d);
+    return startOrientation(f.seq, {}, d);
+  };
+  return { seen, open, start };
+}
+const ticks = async (n = 20) => { for (let i = 0; i < n; i += 1) await new Promise((res) => setImmediate(res)); };
+
+test('one freed slot starts one of the creates that wait for it, not all of them', async () => {
+  const { seen, open, start } = heldLooks();
+  const releases = Array.from({ length: MAX_JOBS - 1 }, () => holdSlot());
+  const jobs = [start(1), start(2)];
+  const last = holdSlot();
+  await ticks();
+  assert.equal(seen.looks, 0, 'both wait: every slot is taken');
+  last();
+  await ticks();
+  assert.equal(seen.looks, 1);
+  for (const free of releases) free();
+  open();
+  await Promise.all(jobs);
+});
+
+test('a create whose files are still being read takes a slot while it looks at the code', async () => {
+  const { seen, open, start } = heldLooks();
+  const jobs = Array.from({ length: MAX_JOBS }, (_, i) => start(i));
+  await ticks();
+  assert.equal(seen.looks, MAX_JOBS);
+  assert.throws(() => assertCapacity(), (e) => e.code === 'BUSY');
+  open();
+  await Promise.all(jobs);
+});
+
+test('answers sent while every slot is taken are refused and not kept: no round would read them', async () => {
+  setContext('project', 'shop-1234abcd', { lookAtCode: false });
+  const f = newFeature();
+  const r = fakeRunner([ROUND1]);
+  await startOrientation(f.seq, {}, deps(r));
+  const round = listTurns(f.seq).find((t) => t.kind === 'round');
+  const releases = Array.from({ length: MAX_JOBS }, () => holdSlot());
+  try {
+    assert.throws(() => submitAnswers(f.seq, { roundTurnId: round.id, useRecommended: true }, {}, deps(r)), (e) => e.code === 'BUSY');
+  } finally { for (const free of releases) free(); }
+  assert.deepEqual([listTurns(f.seq).at(-1).kind, getFeature(f.seq).status], ['round', 'your_turn']);
+});

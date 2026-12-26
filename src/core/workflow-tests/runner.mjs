@@ -69,12 +69,10 @@ const validCap = (v) => Number.isFinite(v) && v > 0 && v <= 10000;
 
 export function createTestRunner(deps) {
   const live = new Map();
-  // Why: start() waits before its run row exists: without this set, two starts at once would both run.
   const starting = new Set();
   const pollMs = deps.pollMs ?? COST_POLL_MS;
   const beforeKey = (exampleId, checkId) => `${exampleId}|${checkId}`;
   const notify = (run, extra = {}) => {
-    // Why: A frame that cannot be sent must not stop the test that is running.
     try { if (deps.notify) deps.notify({ type: 'workflow-tests-changed', workflowId: run.workflowId, testRunId: run.id, ...extra }); } catch {}
   };
 
@@ -178,7 +176,6 @@ export function createTestRunner(deps) {
       const fps = {};
       for (const [side, use] of sides) fps[side] = await deps.fingerprintOf(workflowId, use);
       const mock = !!(deps.mockMode && deps.mockMode());
-      // Why: If only some tries were written, the workflow would stay busy with a test that nothing runs.
       const run = tx(() => {
         const row = store.createTestRun({ workflowId, kind, a, b, aFp: fps.a ?? null, bFp: fps.b, exampleIds: ids, tries,
           quick: quickCheck ? { status: 'waiting' } : null, capUsd, connectors, by });
@@ -230,7 +227,6 @@ export function createTestRunner(deps) {
           live.delete(runId);
         }
         let run = null;
-        // Why: Nothing catches st.done: a throw in this finally would end the server.
         try { run = store.readTestRun(runId); } catch {}
         if (run) notify(run, { finished: true, status: run.status });
       });
@@ -274,7 +270,6 @@ export function createTestRunner(deps) {
         if (!st.stopping && run.capUsd !== null && costOf(runId) > run.capUsd) requestStop(st, 'cap');
       }
     } catch (e) {
-      // Why: Without this stop the running tries go on and nothing watches the cost limit.
       requestStop(st, 'error', errText(e));
     } finally {
       await Promise.allSettled([...inflight]);
@@ -353,7 +348,6 @@ export function createTestRunner(deps) {
     l = deps.liveRun(rec.runKey);
     const pipelineId = out.body.pipelineId || (l && l.pipelineId) || null;
     if (!(l && String(l.status) === 'paused')) return { refused: false, pipelineId, pause: null, liveState: null };
-    // Why: Read before the stop: afterwards the live run no longer has the setup stage it paused in.
     const liveState = { setupStage: (l.orch && l.orch.state && l.orch.state.setupStage) || null };
     await Promise.resolve().then(() => deps.stopRun(rec.runKey)).catch(() => {});
     const pause = { ...pauseVerdict(l.pauseReason ?? null, l.pauseDetail ?? null), raw: l.pauseDetail ?? null };
@@ -500,7 +494,6 @@ export function createTestRunner(deps) {
       ...(outcome.setup ? { setup: outcome.setup } : {}) };
   }
 
-  // Why: A clean-up that fails must not stop the test: the start-up sweep removes what is left.
   async function cleanUp(rec) {
     try {
       if (rec.runKey) { const l = deps.liveRun(rec.runKey); if (l && l.launch) await Promise.resolve(l.launch).catch(() => {}); }

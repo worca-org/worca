@@ -4,6 +4,7 @@ import { loadToml } from '../src/core/workspace-map/detectors/lib/toml.mjs';
 import { loadYaml, nodeAt, keyLine, walkScalars } from '../src/core/workspace-map/detectors/lib/yaml.mjs';
 import { classifyValue, isPlaceholder, splitAuthority, shellTarget, unresolvedValue } from '../src/core/workspace-map/detectors/lib/urls.mjs';
 import { loadBudget } from './helpers/load-budget.mjs';
+import { loadProofCpuMs } from './helpers/cpu-time.mjs';
 
 test('yaml: multi-doc, merge keys, key/value lines, JSON with trailing commas, errors never throw', () => {
   const y = loadYaml('base: &b\n  A: 1\nsvc:\n  <<: *b\n  B: 2\n---\nk: v\n');
@@ -91,12 +92,12 @@ test('urls: classifyValue table', () => {
   for (const hook of ['https://hooks.slack.com/services/T0AAAAAAA/B0BBBBBBB/abcdefghijklmnopqrstuvwx', 'https://acme.webhook.office.com/webhookb2/a@b/IncomingWebhook/c0ffee/d',
     'https://discord.com/api/webhooks/123456789012345678/AbCdEfGhIjKlMnOpQrStUvWx', 'https://api.telegram.org/bot123456:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw/sendMessage',
     'https://hooks.zapier.com/hooks/catch/123456/Zq9zap1er/', 'https://maker.ifttt.com/trigger/door/with/key/Zq9ifttt', 'https://chat.acme.io/hooks/Zq9mattermost',
-    'https://open.feishu.cn/open-apis/bot/v2/hook/Zq9feishu', 'https://hook.eu1.make.com/Zq9make']) {
+    'https://open.feishu.cn/open-apis/bot/v2/hook/Zq9feishu', 'https://hook.eu1.make.com/Zq9make', 'https://chat.example.com/webhooks/Zq9short']) {
     const shells = classifyValue(hook, 'HOOK_URL');
     assert.deepEqual(shells.map((x) => x.kind), ['service'], `no http shell keyed by a webhook's secret path: ${hook}`);
     assert.equal(shells[0].needle, hook.slice(0, hook.indexOf('/', 8)), `the service fact cites the URL up to its path: ${hook}`);
   }
-  for (const v of ['postgres://app:ab/Zq9c1,x@db/shop', 'http://svc:ab/Zq9c2;x@billing-api:8080/v1/items', "postgres://app:ab/Zq9c3'x@db/shop", 'https://svc:ab/Zq9c4|x@billing-api/v1/items']) {
+  for (const v of ['postgres://app:ab/Zq9c1,x@db/shop', 'http://svc:ab/Zq9c2;x@billing-api:8080/v1/items', "postgres://app:ab/Zq9c3'x@db/shop", 'https://svc:ab/Zq9c4|x@billing-api/v1/items', 'postgres://app:Zq9c5/a b@db/shop']) {
     assert.deepEqual(classifyValue(v, 'BILLING_URL'), [], `a userinfo cut before its '@' gives no shell: ${v}`);
   }
   assert.deepEqual(k('http://${BILLING_HOST:-billing}:8080/v1/x', 'X_URL'), ['http|/v1/x||exact'], 'a templated host is no userinfo');
@@ -108,7 +109,8 @@ test('urls: classifyValue table', () => {
   assert.equal(classifyValue('postgresql://app:Zq9sl/ash@db:5432/orders')[0].needle, 'db:5432/orders', "a userinfo holding '/' (P1 redaction stops at '/') is cited from its host on");
   assert.equal(classifyValue('postgresql://app:Zq9s3cret@db:5432/orders')[0].needle, 'postgresql://app:Zq9s3cret@db:5432/orders', 'a plain userinfo stays cited whole (P1 redacts it)');
   for (const hook of ['https://http-intake.logs.datadoghq.com/v1/input/0123456789abcdef0123456789abcdef', 'https://events.pagerduty.com/integration/0123456789abcdef0123456789abcdef/enqueue',
-    'https://api.netlify.com/build_hooks/5f0a1b2c3d4e5f6071829304', 'https://hc-ping.com/0b1c2d3e-1111-2222-3333-444455556666']) {
+    'https://api.netlify.com/build_hooks/5f0a1b2c3d4e5f6071829304', 'https://hc-ping.com/0b1c2d3e-1111-2222-3333-444455556666',
+    'https://api.example.com/v1/abcdefghijklm12345', 'https://api.example.com/v1/Abcdefghijklm12345']) {
     const shells = classifyValue(hook, 'HOOK_URL');
     assert.deepEqual(shells.map((x) => x.kind), ['service'], `a key-shaped path segment on a public host is a credential: ${hook}`);
     assert.equal(shells[0].needle, hook.slice(0, hook.indexOf('/', 8)), hook);
@@ -169,6 +171,18 @@ test('urls: an unresolved value never quotes a userinfo (a backtick, a quote or 
   assert.deepEqual(k('jdbc:sqlserver://db:1433;databaseName=shop;user=sa;password=P@ssw0rd'), ['db|db:shop|db:1433']);
   assert.deepEqual(k('postgres://app:8080/Zq9k4?a=b,x@db/shop'), [], 'a non-credential parameter still counts as a cut');
   assert.deepEqual(k('sqlserver://app:8080/Zq9k4;x@db/shop'), [], 'go-mssqldb URLs carry a userinfo');
+});
+
+test('urls: a long value of word and dot pairs is read in linear time', () => {
+  const ms = loadProofCpuMs(() => assert.deepEqual(classifyValue('a.'.repeat(64 * 1024)), []));
+  assert.ok(ms < 500, `${ms.toFixed(0)} ms CPU`);
+});
+
+test('yaml: walkScalars leaves a long list at its first item over the key limit, however often the list is aliased', () => {
+  const list = (item, n) => `[${Array(n).fill(item).join(', ')}]`;
+  const y = loadYaml(`${'k'.repeat(506)}: [&l ${list('v', 15000)}, &m ${list('*l', 100)}, ${Array(98).fill('*m').join(', ')}]\n`);
+  const ms = loadProofCpuMs(() => walkScalars(y, y.docs[0].doc, y.docs[0].root, () => {}));
+  assert.ok(ms < 300, `${ms.toFixed(0)} ms CPU`);
 });
 
 test('yaml: walkScalars skips a flattened key over 512 chars with its subtree, and one budget stops at 4 MiB of keys and values (aliases re-visit a scalar)', () => {

@@ -60,9 +60,7 @@ const activeJobs = () => jobs.size - waitingReads.size + heldSlots;
 let slotWaiters = [];
 function slotFreed() { const w = slotWaiters; slotWaiters = []; for (const r of w) r(); }
 async function takeSlot(seq) {
-  // Why: Without this the slot is taken before startJob marks the job waiting, so its look never counts.
   await null;
-  // Why: slotFreed wakes every waiter at once: check again in a loop, or more than MAX_JOBS jobs run.
   while (activeJobs() >= MAX_JOBS) await new Promise((r) => { slotWaiters.push(r); });
   waitingReads.delete(seq);
 }
@@ -410,7 +408,6 @@ function guard(seq) {
   const f = requireFeature(seq);
   if (f.status === 'archived') throw new RequirementsError('CONFLICT', 'this feature is archived; restore it first');
   if (isBusy(seq)) throw new RequirementsError('BUSY', 'Worca is still working on this feature. Try again in a moment.');
-  // Why: Before the caller writes its turn: refused later, the answers stand and no round reads them.
   assertCapacity();
   return f;
 }

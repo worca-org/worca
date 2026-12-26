@@ -12,7 +12,7 @@ import { createAskTurn, humanErrorText } from '../src/core/ask/turn.mjs';
 import { normalizingOnEvent } from '../src/core/engines/claude-events.mjs';
 import {
   createThread, appendMessage, getMessage, getThread,
-  updateThread, setThreadTitle, deleteThread, addAttachment, addThreadTotals,
+  updateThread, setThreadTitle, deleteThread, addAttachment, addThreadTotals, updateCardBlock,
 } from '../src/core/ask/store.mjs';
 import { proposalFor } from './helpers/auto-proposal-fixture.mjs';
 import { scopeRefusalText } from '../src/core/ask/scope.mjs';
@@ -341,6 +341,23 @@ test('R-G: mcp config written (resolved home, argv twins), deleted in finally ev
   assert.equal(args[args.indexOf('--home') + 1], base);
   assert.equal(args[args.indexOf('--thread') + 1], s.thread.id);
   assert.ok(!existsSync(sawPath), 'unlinked in finally');
+});
+
+test('without WORCA_HOME the chat\'s tools get the folder that holds .worca-cc as their home, not .worca-cc itself', async () => {
+  const home = process.env.WORCA_HOME;
+  let env = null;
+  const { turn } = makeTurn(seed(), {}, {
+    worcaHome: () => join(home, '.worca-cc'),
+    memoryMount: async () => { delete process.env.WORCA_HOME; return null; },
+    commandBridge: () => { process.env.WORCA_HOME = home; return null; },
+    runClaudeImpl: async (opts) => {
+      env = JSON.parse(readFileSync(opts.mcpConfigPath, 'utf8')).mcpServers.worca.env;
+      push(opts.onEvent, RESULT());
+      return { text: '', exitCode: 0 };
+    },
+  });
+  try { await turn.run(); } finally { process.env.WORCA_HOME = home; }
+  assert.equal(env.WORCA_HOME, home);
 });
 
 test('R-A: a valid proposal persists a card mid-turn before ask-done; an invalid one is a "Proposal rejected" notice', async () => {
@@ -818,6 +835,29 @@ test('R-A settle race: a hook still pending when the user stops does not hang th
   assert.ok(!getMessage(s.asst.id).blocks?.some((b) => b.kind === 'notice' && b.text === 'Proposal rejected: late'));
 });
 
+test('a card the person applied after Stop stays applied when a slower card check ends later', async () => {
+  const s = seed();
+  const cards = () => getMessage(s.asst.id).blocks.filter((b) => b.kind === 'card');
+  const answer = { ok: true, card: { type: 'metrics' } };
+  let release;
+  const slow = new Promise((r) => { release = r; });
+  const { turn } = makeTurn(s, {}, {
+    validateMetricsChange: (input) => (input.projectKey === 'slow' ? slow : answer),
+    runClaudeImpl: async (opts) => {
+      for (const [i, projectKey] of ['quick', 'slow'].entries()) awayCall(opts.onEvent, i + 1, 'mcp__worca__propose_metrics_change', { kind: 'enable', projectKey }, '{"ok":true}');
+      await drain();
+      turn.stop();
+      throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+    },
+  });
+  assert.equal((await turn.run()).status, 'stopped');
+  assert.deepEqual(cards().map((c) => c.state), ['proposed']);
+  updateCardBlock(s.thread.id, cards()[0].id, { state: 'applied' });
+  release(answer);
+  await drain();
+  assert.deepEqual(cards().map((c) => c.state), ['applied']);
+});
+
 test('R-C terminations: user stop (stopped/user, null cost, partial text), the 30-min timer (timedOut before abort) and exit-1 limits classified from resultSubtype', async () => {
   await checkRows([
     { name: 'R-C user stop: ask-done stopped/user, costUsd null without a result, partial text kept', run: async () => {
@@ -1234,6 +1274,18 @@ test('contract: run() never rejects (terminal error with no listener resolves); 
       assert.deepEqual(events2, [['error', { message: 'claude exited with code 1: boom' }]]);
     } },
   ]);
+});
+
+test('a write that fails at the end of a reply, or a frame that cannot be sent, still ends the reply with one done event', async () => {
+  const broken = () => { throw new Error('database is locked'); };
+  const cases = { message: { store: { finishMessage: broken } }, totals: { store: { addThreadTotals: broken } }, ledger: { recordAskCost: broken }, frames: { onFrame: broken } };
+  for (const [what, deps] of Object.entries(cases)) {
+    const ends = [];
+    const { turn } = makeTurn(seed(), {}, { ...deps, runClaudeImpl: async (opts) => { say(opts.onEvent, 'msg_1', 'answer'); push(opts.onEvent, RESULT()); return { text: 'answer', exitCode: 0 }; } });
+    turn.on('done', (e) => ends.push(e.status));
+    assert.equal((await turn.run()).status, 'done', what);
+    assert.deepEqual(ends, ['done'], what);
+  }
 });
 
 test('thread deleted mid-turn: run() still resolves done and the ledger row is still written', async () => {
@@ -1766,6 +1818,23 @@ test('workflow card: building at START, proposed at RESULT (cost booked); a tool
   ]);
 });
 
+test('a reply stopped before its result still books what the workflow classifier spent', async () => {
+  const s = seed();
+  const booked = [];
+  const { turn, frames } = makeTurn(s, {}, {
+    recordAskCost: (row) => booked.push(row.amountUsd),
+    runClaudeImpl: async (opts) => {
+      wfStart(opts.onEvent, 'toolu_wf', { task: 'x', projectKey: 'p' });
+      wfResult(opts.onEvent, 'toolu_wf', JSON.stringify({ ok: false, error: 'no shape', costUsd: 0.03 }));
+      await drain();
+      turn.stop();
+      throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+    },
+  });
+  assert.equal((await turn.run()).status, 'stopped');
+  assert.deepEqual([getMessage(s.asst.id).costUsd, frames.at(-1).costUsd, booked], [0.03, 0.03, [0.03]]);
+});
+
 test('mock ask: the word "workflow" fabricates a propose_workflow pair from mockShapeFor; a "[worca event] … saved … thenRun=true" prompt proposes a run with that workflowId', async () => {
   const prevMock = process.env.WORCA_MOCK; process.env.WORCA_MOCK = '1';
   try {
@@ -1943,6 +2012,21 @@ test('relay: the turn hands its web access to the relay, marks the spawn relayed
       assert.match(claimed[0], /mcp-.*\.json$/);
     } },
   ]);
+});
+
+test('every spawn of a relayed turn runs as the agent user, the retry after a lost session too', async () => {
+  const asAgent = [];
+  const { turn } = makeTurn(seed(), { resumeSessionId: 'dead-sid' }, {
+    agentRelay: () => ({ url: 'http://127.0.0.1:1/api/ask/relay', token: 't', dispose: () => {} }),
+    runClaudeImpl: async (opts) => {
+      asAgent.push(opts.asAgent);
+      if (asAgent.length === 1) throw new Error('claude exited with code 1: No conversation found with session ID: dead-sid');
+      push(opts.onEvent, RESULT());
+      return { text: '', exitCode: 0 };
+    },
+  });
+  await turn.run();
+  assert.deepEqual(asAgent, [true, true]);
 });
 
 test('1.3: a pre-made relay MCP config (a file or a link) is never written into, and the turn never spawns', { skip: process.platform === 'win32' ? 'POSIX links' : false }, async () => {
@@ -2220,6 +2304,19 @@ test('MCP §5.5.3: the persisted answer is redacted whole with the turn\'s regis
   const text = getMessage(s.asst.id).text;
   assert.ok(!text.includes('plainvalue9f3k2x7q'), 'the runner redacts per event; the persisted text is redacted whole here');
   assert.match(text, /\[redacted\]/);
+});
+
+test('a chat with MCP secrets hides a key that is not one of them from the saved answer too', async () => {
+  const s = seed();
+  const key = `ghp_${'abcd1234'.repeat(4)}`;
+  await makeTurn(s, { mcp: MCP() }, {
+    runClaudeImpl: async (opts) => {
+      say(opts.onEvent, 'msg_1', `we found ${key} in the reply`);
+      push(opts.onEvent, RESULT());
+      return { text: '', exitCode: 0 };
+    },
+  }).turn.run();
+  assert.equal(getMessage(s.asst.id).text, 'we found ghp_<redacted> in the reply');
 });
 
 test('agent mode: the bridge URL rides the mcp json, the token only spawnEnv; disposed when the turn ends', async () => {

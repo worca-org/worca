@@ -151,6 +151,13 @@ test('propose (task mode): a classifier failure resolves {ok:false} WITH the spe
   assert.match(seen[1].feedback[0], /could not be assembled: .*unknown agent "no-such-agent"/);
   assert.equal(twice.ok, false); assert.match(twice.error, /^invalid workflow shape: unknown agent "no-such-agent"/); assert.equal(twice.costUsd, 0.04);
   await assert.rejects(() => bad.workflow.propose({ mode: 'shape', shape: { name: 'x', stages: [{ agent: 'no-such-agent' }] }, projectKey: p.key }), /invalid workflow shape/);
+  let calls = 0;
+  const retryTimesOut = defaultWorkflowDeps({ classify: async () => {
+    if (calls++) throw new ClassifierError('CLASSIFIER_TIMEOUT', 'no reply after 90s', [], { costUsd: 0.03 });
+    return { shape: { name: 'x', stages: [{ agent: 'no-such-agent' }] }, warnings: [], costUsd: 0.02 };
+  } });
+  const both = await retryTimesOut.workflow.propose({ mode: 'task', task: WEB_TASK, projectKey: p.key });
+  assert.deepEqual([both.ok, both.costUsd], [false, 0.05], 'a retry that fails still answers with the cost of both calls');
   const ctrl = new AbortController();
   const rec = defaultWorkflowDeps({ signal: ctrl.signal, classify: async (input) => { seen.push(input); return { shape: mockShapeFor(PLAIN_TASK), warnings: [], costUsd: 0 }; } });
   await rec.workflow.propose({ mode: 'task', task: PLAIN_TASK, projectKey: p.key });
@@ -234,6 +241,25 @@ test('workspace target: propose resolves the workspace, revalidate builds a work
       assert.equal(none.workspace, null); assert.equal(none.proposal.target, 'project');
     } },
   ]);
+});
+
+test('the first member of a workspace target is the same in every language: a Danish system does not sort "aa" last', async (t) => {
+  const { createWorkspace } = await import('../src/core/workspaces.mjs');
+  const { workspaceTarget } = await import('../src/core/ask/workflow-deps.mjs');
+  const ws = await createWorkspace({ name: 'Order', projectPaths: [gitDir('b-service'), gitDir('aa-service')] });
+  const danish = new Intl.Collator('da');
+  t.mock.method(String.prototype, 'localeCompare', function (other) { return danish.compare(String(this), other); });
+  const { members } = await workspaceTarget(ws.id);
+  assert.deepEqual(members.map((m) => /-(aa|b)-service-/.exec(m.projectKey)[1]), ['aa', 'b']);
+});
+
+test('without a repository look the classifier runs in Worca\'s scratch folder, never in the project', async () => {
+  const seen = [];
+  const deps = defaultWorkflowDeps({ env: { WORCA_ASK_ENGINE: 'codex' },
+    classify: async (input) => { seen.push(input); return { shape: mockShapeFor(PLAIN_TASK), warnings: [], costUsd: 0 }; } });
+  const p = await project('wfscratch');
+  await deps.workflow.propose({ mode: 'task', task: PLAIN_TASK, projectKey: p.key });
+  assert.deepEqual([seen[0].engine, seen[0].repoLook, seen[0].cwd], ['codex', false, join(worcaHome(), 'tmp', 'ask')]);
 });
 
 test('event prompt + notice text are single-line and cleaned', () => {

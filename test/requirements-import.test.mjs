@@ -8,7 +8,7 @@ import { callSource, setMockSourceResponses, PluginOpError } from '../src/core/p
 import { createFeature, saveExportLink, listFeatures } from '../src/core/requirements/store.mjs';
 import { LIMITS } from '../src/core/requirements/spec.mjs';
 import { saveSetup, _resetExportCaches } from '../src/core/requirements/export.mjs';
-import { IMPORT_TIMEOUT_MS, importView, importOptions, searchTickets, previewImport, prepareImport } from '../src/core/requirements/import.mjs';
+import { IMPORT_TIMEOUT_MS, importView, importOptions, searchTickets, previewImport, prepareImport, createImported } from '../src/core/requirements/import.mjs';
 
 useTempHome(after, 'worca-req-import-');
 const prevMock = process.env.WORCA_MOCK;
@@ -161,6 +161,26 @@ test('final review M4: at Start a criterion is redacted before it is clipped, so
     assert.equal(/Q/.test(c.text), false, `no part of the secret: ${c.text.slice(LIMITS.item - 20)}`);
   }
   assert.ok(plan.criteria[0].text.startsWith('a'.repeat(LIMITS.item - 15)));
+});
+
+test('prepareImport: a NUL in a ticket comment does not reach the comments file', async () => {
+  reset();
+  const callWithNul = async (o) => {
+    const r = await callSource(o);
+    return o.op === 'importTicket' ? { ...r, comments: r.comments.map((c) => ({ ...c, body: 'before\u0000after' })) } : r;
+  };
+  const plan = await prepareImport(SCOPE, { ...ACME, key: 'SHOP-124', comments: ['10231'] }, {}, { callSource: callWithNul });
+  assert.match(plan.generated[0].text, /beforeafter/);
+  assert.equal(plan.generated[0].data.includes(0), false);
+});
+
+test('createImported: a comments file that cannot be stored is named, and the feature is made all the same', async (t) => {
+  reset();
+  t.mock.method(console, 'error', () => {});
+  const plan = await prepareImport(SCOPE, { ...ACME, key: 'SHOP-124', comments: ['10231'] }, {}, d);
+  const out = createImported(SCOPE, { title: 'Full disk', description: 'd' }, plan, {}, { ...d, writeBody: () => { throw new Error('ENOSPC: disk full'); } });
+  assert.deepEqual(out.filesNotStored, ['SHOP-124 comments.md']);
+  assert.deepEqual(listFeatures({}).filter((f) => f.title === 'Full disk').map((f) => f.seq), [out.seq]);
 });
 
 const optionCalls = () => seen.filter((c) => c.op === 'importOptions').length;

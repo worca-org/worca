@@ -183,6 +183,14 @@ test('designPromptBlock redacts the stored text it shows: titles, a section, a p
   assert.equal(block.includes('q0pw'), false, block);
   assert.match(block, /^design: d_0123456789ab "Site for https:\/\/\*\*\*@git/m);
 });
+test('designPromptBlock shows no part of a secret that the cut of a title or a pin goes through', async () => {
+  const token = ['ghp', 'A1b2C3d4E5'.repeat(4)].join('_');
+  const across = (max) => `${'x'.repeat(max - 13)} ${token}`;
+  const thread = { id: 'ask_00000001', mode: null, composer: { designId: D.id, pins: [{ id: 'hero', path: across(512), tag: 'h1', text: across(200), html: across(2048) }] } };
+  const block = await designPromptBlock(thread, io({ getDesign: () => ({ ...D, title: across(120) }), readPlan: () => PLAN }));
+  assert.equal(block.match(/x ghp_/g).length, 4, 'the title, the path, the text and the html reach their cut');
+  assert.doesNotMatch(block, /A1b2/);
+});
 test('designPromptBlock lists the other designs of a two-design chat and only them', async () => {
   const thread = { id: 'ask_00000001', mode: null, composer: null };
   const block = await designPromptBlock(thread, io({ ...TWO, latestBuild: (id) => (id === D2.id ? { id: 'b_2', round: 2, status: 'paused' } : null) }));

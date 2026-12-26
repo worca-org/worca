@@ -11,16 +11,18 @@ import {
   leadPlanPrompt, leadSystemPrompt, leadTarget, noMoreQuestionsPrompt, pinsBlock, planFixPrompt, reworkPrompt, roundFixPrompt,
 } from '../src/core/design/prompts.mjs';
 import {
-  DESIGN_MAX_TURNS, DESIGN_TOOLS, designDenyRules, designSpawnOptions, resolveDesignModel,
+  DESIGN_MAX_TURNS, DESIGN_TOOLS, designDenyRules, designRoleRefusal, designSpawnOptions, resolveDesignModel,
 } from '../src/core/design/spawn-options.mjs';
 import { ASK_DENY_RULES } from '../src/core/ask/deny-rules.mjs';
 import { readGuardrailSet } from '../src/core/guardrail-store.mjs';
 import { guardrailsToPermissionRules } from '../src/core/guardrails.mjs';
 import { GUARDRAILS_DEFAULT_META_KEY, prepare } from '../src/core/db.mjs';
-import { resolveModelEnv } from '../src/core/config.mjs';
+import { _resetRoleAuthForTests, resolveModelEnv } from '../src/core/config.mjs';
+import { CLAUDE_AUTH_ENV_FLAGS, CLAUDE_AUTH_ENV_KEYS, clearClaudeAuthCache, probeClaudeAuth } from '../src/core/preflight.mjs';
 import { addGlobalModel, updateProvider } from '../src/core/settings.mjs';
 import { stopBridge } from '../src/core/bridge/server.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 useTempHome(after);
 const D = 'd_0123456789ab'; const W = () => designWorkDir(D);
@@ -74,6 +76,16 @@ test('every agent may read the project; only the lead may write all of work/', (
 });
 test('maxTurns follows C-3', () => {
   assert.deepEqual(DESIGN_MAX_TURNS, { 'lead:plan': 150, 'builder:first': 60, 'lead:integrate': 120, 'lead:change': 100, 'builder:change': 50 });
+});
+test('with no sign-in known yet, a design asks for it first: signed out and with no role set, it is refused', async () => {
+  _resetRoleAuthForTests();
+  clearClaudeAuthCache();
+  await probeClaudeAuth({ env: {}, run: async () => ({ code: 1, out: '{"loggedIn": false}' }) });
+  try {
+    await withEnv(Object.fromEntries(['WORCA_MOCK', 'WORCA_BROKER_URL', ...CLAUDE_AUTH_ENV_KEYS, ...CLAUDE_AUTH_ENV_FLAGS].map((k) => [k, undefined])), async () => {
+      assert.equal((await designRoleRefusal())?.code, 'model-role-unset');
+    });
+  } finally { _resetRoleAuthForTests(); clearClaudeAuthCache(); }
 });
 test('an engine Design refuses is refused at the spawn too', () => {
   assert.throws(() => designSpawnOptions({ ...base, engine: 'goose', role: 'lead', stage: 'plan' }), /engine goose/);

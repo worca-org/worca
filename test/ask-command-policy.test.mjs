@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkAskCommand, askCommandEnv } from '../src/core/ask/command-policy.mjs';
+import { ASK_DENY_RULES } from '../src/core/ask/deny-rules.mjs';
 
 const ctx = { cwd: '/w/proj', home: '/Users/me/.worca-cc', userHome: '/Users/me', hostPid: 4242, serverPort: 4317 };
 
@@ -33,6 +34,16 @@ test('worca and credential paths', () => {
     'cat .env.local', 'ls ~/.claude', 'cat /proc/1/environ', 'cat /Users/me/.worca-cc/logs/x', 'cat ~/.config/gh/hosts.yml',
     'cat ~/.claude.json', 'cat $HOME/.npmrc', 'ls /Users/me/.docker', 'cd ~ && cat .claude/settings.json', 'cd && ls .kube'])
     assert.match(checkAskCommand(c, ctx), /protected/, c);
+});
+
+const WORCA_HOME_ONLY = '//**/chat-marks.key';
+const UNREADABLE = ASK_DENY_RULES.filter((r) => r.startsWith('Read(')).map((r) => r.slice('Read('.length, -1))
+  .filter((p) => p !== WORCA_HOME_ONLY).map((p) => p.replace(/\*\*$/, 'x').replace(/\*$/, '.key'));
+
+test('a path that the file tools may not read is refused in a command too', () => {
+  for (const p of UNREADABLE.map((x) => x.replace('//**/', '/srv/data/').replace(/^\/\//, '/')))
+    assert.match(checkAskCommand(`cat ${p}`, { ...ctx, home: null }) ?? '', /protected/, p);
+  assert.match(checkAskCommand('cat ~/.worca-cc/chat-marks.key', ctx), /protected/);
 });
 
 test('quoted paths are still paths', () => {
@@ -133,7 +144,7 @@ test('Windows: the session folder in every form (C:\\, C:/, /c/, any case, quote
 test('Windows: rm -r outside the folder, in any form, is refused (unknown = outside)', () => {
   for (const c of ['rm -rf C:/Users/me/other', 'rm -rf /c/Users/me', 'rm -rf /c/Users/me/proj2', 'rm -rf ..\\other', 'rm -rf /tmp/x',
     'rm -rf /Users/me/proj/dist', 'cd /tmp && rm -rf x', 'cd /c/Users && rm -rf me/proj-old', 'rm -rf D:\\data', 'rm -rf D:/c/Users/me/proj',
-    'C:\\Git\\usr\\bin\\rm.exe -rf C:\\x', 'rm -rf /', 'rm -rf "C:\\Users\\me\\other"', 'bash -c "rm -rf \\"C:\\Users\\me\\other\\""'])
+    'cd /users/me/proj && rm -rf dist', 'C:\\Git\\usr\\bin\\rm.exe -rf C:\\x', 'rm -rf /', 'rm -rf "C:\\Users\\me\\other"', 'bash -c "rm -rf \\"C:\\Users\\me\\other\\""'])
     assert.match(checkAskCommand(c, W), /rm -r outside/, c);
 });
 
@@ -145,6 +156,24 @@ test('Windows: protected paths with backslashes, MSYS form and any case', () => 
   const custom = { ...W, home: 'D:\\wh' };
   for (const c of ['cat /d/wh/settings.json', 'cat D:/WH/x', 'cat d:\\wh\\x']) assert.match(checkAskCommand(c, custom), /protected/, c);
   assert.equal(checkAskCommand('cat .claude\\rules\\x.md', W), null, 'a project\'s own .claude is an ordinary folder');
+});
+
+test('Windows: every protected path is refused in capitals and behind a backslash', () => {
+  for (const p of UNREADABLE.filter((x) => /^(?:\/\/\*\*|~)\//.test(x))) {
+    const path = p.replace('//**/', 'D:/data/').replace('~', W.userHome).replaceAll('/', '\\').toUpperCase();
+    assert.match(checkAskCommand(`type ${path}`, W) ?? '', /protected/, path);
+  }
+});
+
+test('a chat opened in the home folder may not read .claude by its bare name', () => {
+  for (const cwd of [ctx.userHome, `${ctx.userHome}/`])
+    assert.match(checkAskCommand('cat .claude/.credentials.json', { ...ctx, cwd }) ?? '', /protected/, cwd);
+  assert.match(checkAskCommand('type .claude\\.credentials.json', { ...W, cwd: 'c:/users/ME' }) ?? '', /protected/);
+});
+
+test('Windows: a chat opened on a drive root may not read the protected paths of that drive', () => {
+  for (const cwd of ['C:\\', 'C:/'])
+    assert.match(checkAskCommand('type C:\\Users\\me\\.claude\\.credentials.json', { ...W, cwd }) ?? '', /protected/, cwd);
 });
 
 test('Windows: a run folder under the worca home passes; its sibling does not', () => {

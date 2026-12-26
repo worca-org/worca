@@ -202,6 +202,16 @@ test('create: a valid scopeType with a missing or bad scopeKey says scopeKey is 
   assert.equal(bad.json.error, 'scopeType must be "project" or "workspace"');
 });
 
+test('a create while every job slot is taken answers 409 and makes no feature: one would stay at "looking" for good', async () => {
+  const { holdSlot, MAX_JOBS } = await import('../src/core/requirements/interview.mjs');
+  const { listFeatures } = await import('../src/core/requirements/store.mjs');
+  const before = listFeatures({ archived: true }).length;
+  const releases = Array.from({ length: MAX_JOBS }, () => holdSlot());
+  try {
+    assert.equal((await call('POST', '/api/requirements', { scopeType: 'project', scopeKey: projKey, title: 'No room', description: 'd' })).status, 409);
+  } finally { for (const free of releases) free(); }
+  assert.equal(listFeatures({ archived: true }).length, before);
+});
 
 test('bulk confirm and follow-up routes', async () => {
   const c = await call('POST', '/api/requirements', { scopeType: 'project', scopeKey: projKey, title: 'Bulk', description: 'd' });

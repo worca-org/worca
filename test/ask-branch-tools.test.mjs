@@ -86,6 +86,13 @@ test('list_branches: names and subjects are redacted BEFORE the cut (tokens stra
   assert.ok(out.branches[1].subject.length <= 200);
 });
 
+test('list_projects: a token across the cut of a long base branch name is hidden whole', async () => {
+  const tools = createAskTools(baseDeps({ branches: { status: async () => new Map([['web-00000001', { base: `${'b'.repeat(244)}/${TOKEN}`, ahead: 0, behind: 0, dirty: false }]]) } }));
+  const { base } = (await tools.call('list_projects', {})).projects[0].sync;
+  assert.equal(base.length, 255);
+  assert.ok(!base.includes(SECRET), base);
+});
+
 test('list_branches workspace fan-out: members[], a failed member becomes {projectKey,error}', async () => {
   await checkRows([
     { name: 'list_branches: a failed member / project becomes {projectKey, error}', run: async () => {

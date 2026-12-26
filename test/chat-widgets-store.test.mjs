@@ -649,6 +649,10 @@ test('writers: a widget stored before the entries (none) reads as an event\'s, a
   const copy = { id: 'copy', title: 'Copy', rows: [{ label: 'x' }, { label: 'y' }], buttons: [EVIL] };
   assert.equal(turnWrite({ widgets: [{ id: 'notes' }, copy] }, 'person').doc.writers.copy, 'event');
   thread = createThread({ title: 'chat' }).id;
+  prepare('UPDATE ask_threads SET widgets = ? WHERE id = ?').run(JSON.stringify({ v: 1, rev: 3, widgets: canon(A), folded: [],
+    hidden: [{ id: 'plans', title: 'Plans', was: null }], holds: {} }), thread);
+  assert.equal(turnWrite({ widgets: [EP, { id: 'notes' }], show: ['plans'] }, 'person').doc.writers.plans, 'event', 'hidden, with no copy left, then shown again');
+  thread = createThread({ title: 'chat' }).id;
   turnWrite({ widgets: [EP] }, 'person');
   assert.equal(turnWrite({ widgets: [{ ...EP, id: 'plans-two' }] }, 'person').doc.writers['plans-two'], 'person');
 });

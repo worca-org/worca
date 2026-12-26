@@ -21,7 +21,6 @@ export function terminalTargets(row, { isLive = () => false, exists = existsSync
     const base = { projectKey: m.projectKey, projectName: m.projectName || m.projectKey, branch: m.br?.feature || null };
     if (folder || m.br?.workMode === 'folder') {
       const copy = m.br?.copyDir || null;
-      // Why: A leftover copy can outlive Apply or Discard, and work typed in it would be lost.
       const useCopy = !!copy && exists(copy) && (m.br?.changes?.state === 'pending' || live);
       return { ...base, state: 'worktree', cwd: useCopy ? copy : (m.br?.realDir || m.projectDir) };
     }
@@ -37,7 +36,6 @@ export function terminalTargets(row, { isLive = () => false, exists = existsSync
         : { ...base, state: 'needs-checkout', cwd: null };
     }
     let dir = null;
-    // Why: Throws for an old run without a project folder; unguarded, the whole terminal list fails.
     try { dir = checkoutPathFor(row, m); } catch { dir = null; }
     if (!dir || !exists(dir)) return { ...base, state: 'unavailable', cwd: null, reason: 'This run has no folder yet.' };
     return { ...base, state: 'worktree', cwd: dir, ...(live ? { warning: LIVE_WARNING } : {}) };

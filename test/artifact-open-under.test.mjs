@@ -6,6 +6,7 @@ import { mkdirSync, writeFileSync, symlinkSync, rmSync, realpathSync } from 'nod
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { openArtifactUnder } from '../src/core/artifacts.mjs';
+import { swappedWhileOpened } from './helpers/folder-flipper.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const POSIX = { skip: process.platform === 'win32' ? 'symlinks and FIFOs' : false };
@@ -31,4 +32,12 @@ test('a link as the file, or as a folder on the way, never opens', POSIX, async 
 test('a FIFO is refused at once, never a request held open', POSIX, async () => {
   execFileSync('mkfifo', [join(base, 'work', 'pipe.md')]);
   assert.equal(await read('work/pipe.md'), null);
+});
+
+test('a folder that is a link only while its file is opened: the file behind the link is refused', POSIX, async () => {
+  const folder = join(base, 'swapped'); const target = join(root, 'behind-the-link');
+  for (const dir of [folder, target]) mkdirSync(dir);
+  writeFileSync(join(folder, 'plan.md'), 'mine'); writeFileSync(join(target, 'plan.md'), 'outside');
+  assert.deepEqual(await swappedWhileOpened({ folder, target }, () => read('swapped/plan.md')), { result: null, flips: 1 });
+  assert.equal(await read('swapped/plan.md'), 'mine');
 });

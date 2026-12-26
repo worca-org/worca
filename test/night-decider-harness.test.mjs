@@ -541,6 +541,23 @@ test('a project\'s team Deep role reaches the decider', async () => {
   }
 });
 
+test('signed out + empty Deep under --yes: no model can weigh the options, so the run gets the --yes answer, marked for a check', async () => {
+  const { _setRoleAuthForTests, _resetRoleAuthForTests } = await import('../src/core/config.mjs');
+  await setNightMode({ enabled: true, strategy: 'analysis', graceMinutes: 1 });
+  _setRoleAuthForTests('signed-out');
+  try {
+    const clock = fakeClock();
+    const { run, seen } = recordingRun();
+    const orch = createOrchestrator({ projectDir: '/tmp/night-refused-yes', nightClock: clock, nightRunClaude: run, auto: true });
+    const answer = orch._ask({ id: 'r5', kind: 'clarify', questions: QA });
+    await settle(clock, () => !orch.pendingQuestion);
+    assert.equal(orch.pendingQuestion, null, 'nobody is there to answer it');
+    assert.deepEqual(await answer, { answers: [{ id: 'a', choice: 'x' }] });
+    assert.equal(seen.length, 0, 'no review spawned');
+    assert.deepEqual([orch.nightDecision('r5').strategy, orch.nightDecision('r5').flagged], ['auto', true]);
+  } finally { _resetRoleAuthForTests(); }
+});
+
 test('signed out + empty Deep: no decision, one warn line, the question stays', async () => {
   const { _setRoleAuthForTests, _resetRoleAuthForTests } = await import('../src/core/config.mjs');
   await setNightMode({ enabled: true, strategy: 'analysis', graceMinutes: 1 });

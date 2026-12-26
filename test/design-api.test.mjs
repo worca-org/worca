@@ -137,6 +137,14 @@ test('create, read, list, patch', async () => {
   assert.equal(none.json.title, 'New');
 });
 
+test('a new design gets a chat of its own, whatever chat the request names', async () => {
+  const theirs = createThread({ title: 'Theirs' });
+  const r = await call('POST', '/api/design', { kind: 'web', threadId: theirs.id });
+  assert.equal(r.status, 201);
+  assert.notEqual(r.json.threadId, theirs.id);
+  assert.equal(getDesign(r.json.design.id).threadId, r.json.threadId);
+});
+
 test('a project key must name a project, on POST and PATCH; a refused POST makes no folder', async () => {
   const c = await call('POST', '/api/design', { kind: 'web', projectKey: projKey });
   assert.equal(c.status, 201);
@@ -482,6 +490,20 @@ test('restore: 400 on a bad n, 409 while a build runs or is paused, delegates to
   assert.deepEqual(restored, [[d.id, 3]]);
   await call('POST', `/api/design/${d.id}/builds/${pb}/stop`, {});
   assert.equal((await v('POST', `/api/design/${d.id}/versions/3/restore`, {})).status, 200);
+});
+
+test('a restore holds the design in the same step as its check for a build: one that starts right after finds it held', async () => {
+  let held = false;
+  let building = null;
+  const v = await mkApp({
+    designBuilds: {
+      live: () => { queueMicrotask(() => { building = !held; }); return []; },
+      whileRestoring: async (id, fn) => { held = true; return fn(); },
+    },
+    versions: { restore: async () => {} },
+  });
+  assert.equal((await v('POST', `/api/design/${newDesign().id}/versions/1/restore`, {})).status, 200);
+  assert.equal(building, false);
 });
 
 test('P5: a restore holds the design: a second restore, a Continue and a Delete answer 409 while it runs; a failed restore is a 500 with no path', async () => {

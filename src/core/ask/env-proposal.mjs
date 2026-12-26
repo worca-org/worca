@@ -127,7 +127,6 @@ export async function applyEnvironmentChange(card, io = {}) {
   const invalid = (r) => Object.assign(new Error((r && r.errors ? r.errors : ['invalid proposal']).join('; ')), { code: 'INVALID' });
   const ch = (card && card.change) || {};
   if (card.kind === 'spec') {
-    // Why: Call this right before the write with no await between: a spec saved meanwhile would be overwritten.
     const unchanged = () => {
       if (ch.expect !== undefined && v.specHash(card.projectKey) !== ch.expect) throw Object.assign(new Error(`the environment spec of ${card.projectName || card.projectKey} changed since this card was made; ask the chat again`), { code: 'STALE' });
     };

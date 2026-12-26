@@ -1,5 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -41,7 +42,7 @@ const WORKER = [
   "      if (chatId === 'PLUGINERR') { const e = new Error('send failed'); e.kind = 'plugin'; throw e; }",
   "      if (chatId === 'CRASH') { process.exit(3); }",
   "      if (chatId === 'STATE') { await ctx.state.set('cursor', 41 + 1); return { ok: true }; }",
-  "      if (chatId === 'EMIT') { ctx.emitMessage({ chatId: '77', userId: 'u9', text: '/status', meta: { platform: ctx.platform } }); return { ok: true }; }",
+  "      if (chatId === 'EMIT') { ctx.emitMessage({ chatId: '77', userId: 'u9', text: '/status', meta: { platform: ctx.platform }, raw: { token: 'platform' } }); return { ok: true }; }",
   "      if (chatId === 'DEGRADE') { ctx.setStatus('degraded', 'partial outage'); return { ok: true }; }",
   "      if (chatId === 'HUGE') { process.stdout.write(JSON.stringify({ type: 'log', level: 'info', msg: 'x'.repeat(2 * 1024 * 1024) }) + String.fromCharCode(10)); return { ok: true }; }",
   "      if (chatId === 'BIGSTATE') { await ctx.state.set('big', 'x'.repeat(2 * 1024 * 1024)); return { ok: true }; }",
@@ -162,7 +163,7 @@ test('full worker lifecycle: hello -> ready -> send RPC -> errors -> state -> in
   const inbound = await waitFor(() => seen.inbound[0], { label: 'inbound message' });
   assert.equal(inbound.plugin, NAME);
   assert.equal(inbound.channelId, 'main');
-  assert.deepEqual(inbound.msg, { chatId: '77', userId: 'u9', text: '/status', meta: { platform: 'testchat' } });
+  assert.deepEqual(inbound.msg, { chatId: '77', userId: 'u9', text: '/status', meta: { platform: 'testchat' } }, 'what else the plugin left on the message stays in the worker');
 
   await host.sendMessage({ plugin: NAME, channelId: 'main', chatId: 'DEGRADE', message: { title: null, body: [], severity: 'info' } });
   await waitFor(() => host.status()[0].state === 'degraded', { label: 'degraded status' });
@@ -411,7 +412,7 @@ test('WORCA_MOCK=1: no spawn, instant connected, hooks drive both directions', a
 });
 
 import { PassThrough } from 'node:stream';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 
 function makeFakeProc({ backpressure = false, spawnFailed = false } = {}) {
   const p = new EventEmitter();
@@ -434,7 +435,7 @@ function makeFakeProc({ backpressure = false, spawnFailed = false } = {}) {
   return p;
 }
 
-async function makeFakeHost({ backoffMs = [10, 10, 10, 10], healthyAfterMs, procOpts } = {}) {
+async function makeFakeHost({ backoffMs = [10, 10, 10, 10], healthyAfterMs, procOpts, ...listeners } = {}) {
   await installFixture();
   const spawned = [];
   const logs = [];
@@ -442,7 +443,8 @@ async function makeFakeHost({ backoffMs = [10, 10, 10, 10], healthyAfterMs, proc
     logger: (level, msg) => logs.push({ level, msg }),
     _backoffMs: backoffMs,
     ...(healthyAfterMs ? { _healthyAfterMs: healthyAfterMs } : {}),
-    _spawn: () => { const p = makeFakeProc(procOpts); spawned.push(p); return p; },
+    ...listeners,
+    _spawn: (...args) => { const p = Object.assign(makeFakeProc(procOpts), { spawnArgs: args }); spawned.push(p); return p; },
   });
   return { host, spawned, logs };
 }
@@ -537,6 +539,83 @@ test('a spawn "error" event never throws out of the host and schedules recovery'
   assert.ok(spawned.length >= 2, 'error event routed into the restart path');
   assert.notEqual(host.status()[0].state, 'connected');
   endWorkers(spawned);
+  await host.stop();
+});
+
+test('a worker that fails to start and then reports its exit too is started again once, not twice', async (t) => {
+  const { host, spawned } = await makeFakeHost({ procOpts: { spawnFailed: true } });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  host.start();
+  spawned[0].emit('error', Object.assign(new Error('spawn EMFILE'), { code: 'EMFILE' }));
+  spawned[0].emit('exit', -1, null);
+  t.mock.timers.tick(10);
+  assert.equal(spawned.length, 2);
+  endWorkers(spawned);
+  await host.stop();
+});
+
+test('a status listener that throws does not keep a dead worker from being started again', async (t) => {
+  const { host, spawned } = await makeFakeHost({ onStatus: () => { throw new Error('listener'); } });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  host.start();
+  spawned[0].emit('exit', 1, null);
+  t.mock.timers.tick(10);
+  assert.equal(spawned.length, 2);
+  endWorkers(spawned);
+  await host.stop();
+});
+
+test('a broken pipe to a dying worker or --check child does not throw', async () => {
+  const { host, spawned } = await makeFakeHost();
+  const broken = Object.assign(new Error('write EPIPE'), { code: 'EPIPE' });
+  host.start();
+  assert.doesNotThrow(() => spawned[0].stdin.emit('error', broken), 'the worker');
+  const check = host.checkChannel(NAME, 'main');
+  assert.doesNotThrow(() => spawned[1].stdin.emit('error', broken), 'the --check child');
+  spawned[1].emit('exit', 1, null);
+  await assert.rejects(check, /no result frame/);
+  endWorkers(spawned);
+  await host.stop();
+});
+
+test('a secret setting reaches a worker and --check over stdin only, never in arguments or environment', async () => {
+  const { host, spawned } = await makeFakeHost();
+  host.start();
+  const check = host.checkChannel(NAME, 'main').catch(() => null);
+  assert.equal(spawned.length, 2);
+  for (const p of spawned) {
+    assert.doesNotMatch(JSON.stringify(p.spawnArgs), /sekret/);
+    assert.match(p.stdin.written.join(''), /sekret/);
+  }
+  endWorkers(spawned);
+  await check;
+  await host.stop();
+});
+
+test('a channel approved as outbound-only: a message its worker sends anyway is dropped', async () => {
+  const inbound = [];
+  const { host, spawned } = await makeFakeHost({ onInbound: (ev) => inbound.push(ev.msg.text) });
+  const at = join(pluginCurrentDir(NAME), 'worca-cc-plugin.json');
+  const manifest = JSON.parse(readFileSync(at, 'utf8'));
+  manifest.chatChannels[0].capabilities = { inbound: false, outbound: true };
+  writeFileSync(at, JSON.stringify(manifest));
+  host.start();
+  host.injectInboundMessage(NAME, 'main', { chatId: '1', userId: 'u', text: '/stop', meta: {} });
+  assert.deepEqual(inbound, []);
+  endWorkers(spawned);
+  await host.stop();
+});
+
+test('a worker whose host is gone ends, though its plugin still holds a timer', { timeout: 10_000 }, async (t) => {
+  await installFixture({ worker: 'export const createChannelWorker = () => ({ start() { setInterval(() => {}, 60_000); } });' });
+  let child = null;
+  t.after(() => child?.kill('SIGKILL'));
+  const host = createChannelHost({ logger: () => {}, _backoffMs: [60_000], _spawn: (...args) => (child = spawn(...args)) });
+  host.start();
+  await waitFor(() => host.status()[0]?.state === 'connected', { label: 'worker connected' });
+  const exited = once(child, 'exit');
+  child.stdin.end();
+  assert.deepEqual(await exited, [0, null]);
   await host.stop();
 });
 
@@ -647,7 +726,7 @@ const INTERACTIVE_WORKER = [
   "    async start() { return { identity: 'fixture-bot' }; },",
   '    async stop() {},',
   '    async send(chatId, message, options) {',
-  "      if (chatId === 'CLICK') { ctx.emitInteraction({ id: 'i1', chatId: 'T1', userId: 'U1', ref: 'AbCdEfGhIjKlMnOpQrStUvWx', kind: 'select', values: ['a'], meta: { platform: 'testchat' } }); return { ok: true }; }",
+  "      if (chatId === 'CLICK') { ctx.emitInteraction({ id: 'i1', chatId: 'T1', userId: 'U1', ref: 'AbCdEfGhIjKlMnOpQrStUvWx', kind: 'select', values: ['a'], meta: { platform: 'testchat' }, raw: { token: 'platform' } }); return { ok: true }; }",
   "      return { ok: true, messageIds: ['M1'], echo: { options, controls: message.controls || null } };",
   '    },',
   "    async replyInteraction(id, text) { if (id !== 'i1') { const e = new Error('interaction expired'); e.kind = 'plugin'; throw e; } seen.push(text); return { ok: true }; },",
@@ -675,7 +754,8 @@ test('interactive channel: options + controls reach the worker, detail comes bac
   await host.sendMessage({ plugin: NAME, channelId: 'main', chatId: 'CLICK', message: { title: null, body: [], severity: 'info' } });
   const ev = await waitFor(() => seenI[0], { label: 'interaction' });
   assert.deepEqual(ev, { plugin: NAME, channelId: 'main', platform: 'testchat',
-    evt: { id: 'i1', chatId: 'T1', userId: 'U1', ref: 'AbCdEfGhIjKlMnOpQrStUvWx', kind: 'select', values: ['a'], meta: { platform: 'testchat' } } });
+    evt: { id: 'i1', chatId: 'T1', userId: 'U1', ref: 'AbCdEfGhIjKlMnOpQrStUvWx', kind: 'select', values: ['a'], meta: { platform: 'testchat' } } },
+  'what else the plugin left on the interaction stays in the worker');
   assert.deepEqual(await host.replyInteraction({ plugin: NAME, channelId: 'main', interactionId: 'i1', text: 'Done' }), { ok: true });
   await assert.rejects(host.replyInteraction({ plugin: NAME, channelId: 'main', interactionId: 'nope', text: 'x' }), /interaction expired/);
   await host.stop();

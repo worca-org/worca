@@ -1,7 +1,5 @@
-// Why: Import nothing from Worca here: WORCA_HOME is stripped, so a store would open the wrong home.
 import { pathToFileURL } from 'node:url';
 
-// Why: Bind before the program loads: if it mutes stdout, a later write never calls back and this hangs.
 const outWrite = process.stdout.write.bind(process.stdout);
 const errWrite = process.stderr.write.bind(process.stderr);
 const logs = [];
@@ -48,6 +46,5 @@ main()
     }
     let exited = false;
     const bye = () => { if (!exited) { exited = true; process.exit(0); } };
-    // Why: Arm the timer after the frame is out: beside the write it exits mid-frame when the host is slow.
     outWrite(text, () => { setTimeout(bye, 1000); errWrite('', bye); });
   });

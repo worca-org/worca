@@ -517,6 +517,24 @@ test('two "Finish the rest" at once: one runs, the other is BUSY', async () => {
   assert.equal(h.started.length, 1);
 });
 
+test('two starts of one workflow at once: one runs, the other is BUSY', async () => {
+  const h = harness();
+  const runner = createTestRunner(h.deps);
+  const ex = example({ tries: 1 });
+  const start = () => runner.start({ workflowId: WF, kind: 'once', b: 'draft', exampleIds: [ex.id], tries: 1 });
+  const both = await Promise.allSettled([start(), start()]);
+  assert.deepEqual(both.map((x) => x.reason?.code ?? x.status), ['fulfilled', 'BUSY']);
+  await runner.idle(both[0].value.id);
+  assert.equal(h.started.length, 1);
+});
+
+test('a change frame that cannot be sent does not stop the test', async () => {
+  const runner = createTestRunner({ ...harness().deps, notify: () => { throw new Error('the page is gone'); } });
+  const run = await runner.start({ workflowId: WF, kind: 'once', b: 'draft', exampleIds: [example().id], tries: 2 });
+  await runner.idle(run.id);
+  assert.deepEqual([store.readTestRun(run.id).status, statuses(run.id)], ['done', ['b1:passed', 'b2:passed']]);
+});
+
 async function pauseOne(h, runner, ex, reason, detail = null) {
   const n = h.started.length;
   const r = await runner.start({ workflowId: WF, kind: 'once', b: 'draft', exampleIds: [ex.id], tries: 1 });
@@ -632,10 +650,11 @@ test('a test stopped while the quick check starts stops the quick check run too 
   assert.deepEqual([st.stopReason, st.quick], ['person', { status: 'waiting' }]);
 });
 
-const CLOSE_TRIGGER = 'wft_test_close_fails';
-const failCloses = (when) => getDb().exec(`CREATE TEMP TRIGGER ${CLOSE_TRIGGER} BEFORE UPDATE OF status ON wf_test_runs
+const WRITE_TRIGGER = 'wft_test_write_fails';
+const failWrites = (write, when) => getDb().exec(`CREATE TEMP TRIGGER ${WRITE_TRIGGER} BEFORE ${write}
   WHEN ${when} BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`);
-const closesWork = () => getDb().exec(`DROP TRIGGER IF EXISTS ${CLOSE_TRIGGER}`);
+const writesWork = () => getDb().exec(`DROP TRIGGER IF EXISTS ${WRITE_TRIGGER}`);
+const failCloses = (when) => failWrites('UPDATE OF status ON wf_test_runs', when);
 const quietly = async (fn) => { const e = console.error; console.error = () => {}; try { return await fn(); } finally { console.error = e; } };
 
 test('a close that fails is recorded as an error stop, so the workflow is not left BUSY (M4)', async () => {
@@ -653,7 +672,7 @@ test('a close that fails is recorded as an error stop, so the workflow is not le
     assert.deepEqual([st.status, st.stopReason, st.stopDetail], ['stopped', 'error', 'Worca could not save how this test ended']);
     assert.ok(st.finishedAt);
     assert.equal(store.runningTestRun(WF), null, 'the workflow is free');
-  } finally { closesWork(); }
+  } finally { writesWork(); }
   const next = await runner.start({ workflowId: WF, a: 1, b: 'draft', exampleIds: [ex.id], tries: 1 });
   await runner.idle(next.id);
   assert.equal(store.readTestRun(next.id).status, 'done');
@@ -674,7 +693,7 @@ test('a test left running with nothing driving it: Stop testing ends it at once 
     });
     assert.equal(store.readTestRun(run.id).status, 'running', 'the store could not be written');
     await assert.rejects(runner.start({ workflowId: WF, a: 1, b: 'draft', exampleIds: [ex.id], tries: 1 }), (e) => e.code === 'BUSY');
-  } finally { closesWork(); }
+  } finally { writesWork(); }
   frames.length = 0;
   const stopped = await runner.stop(run.id);
   assert.deepEqual([stopped.status, stopped.stopReason, stopped.stopDetail], ['stopped', 'error', 'Worca could not save how this test ended']);
@@ -683,6 +702,43 @@ test('a test left running with nothing driving it: Stop testing ends it at once 
   const next = await runner.start({ workflowId: WF, a: 1, b: 'draft', exampleIds: [ex.id], tries: 1 });
   await runner.idle(next.id);
   assert.equal(store.readTestRun(next.id).status, 'done');
+});
+
+test('a start that fails while it writes its tries leaves no test behind, and the workflow is free', async () => {
+  const runner = createTestRunner(harness().deps);
+  const ex = example();
+  const start = () => runner.start({ workflowId: WF, kind: 'once', b: 'draft', exampleIds: [ex.id], tries: 3 });
+  failWrites('INSERT ON wf_test_tries', 'NEW.try_no = 2');
+  await assert.rejects(start(), /disk I\/O error/);
+  assert.equal(store.runningTestRun(WF), null);
+  writesWork();
+  const run = await start();
+  await runner.idle(run.id);
+  assert.deepEqual(statuses(run.id), ['b1:passed', 'b2:passed', 'b3:passed']);
+});
+
+test('a test whose row cannot be read at its end still ends quietly', async () => {
+  const rename = (from, to) => getDb().exec(`ALTER TABLE ${from} RENAME TO ${to}`);
+  const runner = createTestRunner({ ...harness().deps, leaveUnchecked: () => rename('wf_test_runs', 'wf_test_runs_gone') });
+  const run = await runner.start({ workflowId: WF, kind: 'once', b: 'draft', exampleIds: [example().id], tries: 1 });
+  await assert.doesNotReject(quietly(() => runner.idle(run.id)));
+  assert.throws(() => store.readTestRun(run.id), /no such table/);
+  rename('wf_test_runs_gone', 'wf_test_runs');
+});
+
+test('an error between two tries stops the tries that still run', async () => {
+  const h = harness({ plan: () => ({ status: 'done', cost: 0.1, hold: true }) });
+  const runner = createTestRunner(h.deps);
+  const run = await runner.start({ workflowId: WF, kind: 'once', b: 'draft', exampleIds: [example().id], tries: MAX_PARALLEL + 1 });
+  await until(() => h.started.length === MAX_PARALLEL);
+  const [first, ...others] = h.started.map((s) => s.runKey);
+  failWrites('UPDATE OF status ON wf_test_tries', "NEW.status = 'running'");
+  h.entries.get(first).end('done');
+  await until(() => h.stopped.length > 0, 1000);
+  await runner.idle(run.id);
+  assert.deepEqual(h.stopped, others);
+  const st = store.readTestRun(run.id);
+  assert.deepEqual([st.status, st.stopReason, st.stopDetail], ['stopped', 'error', 'disk I/O error']);
 });
 
 test('a start that answers without its pipeline id: the try row gets the id from liveRun after the settle (3a Task 8)', async () => {
@@ -762,6 +818,20 @@ test('U-T2 (a): an error pause in the run\'s setup is not judged, is set aside a
     assert.equal(w.lines().length, 1, 'one server log line');
     assert.match(w.lines()[0], /\(copy\): git config could not be read$/);
     assert.equal(w.all.length, 1, 'no other warnings');
+  } finally { w.restore(); }
+});
+
+test('a try whose copy could not be made is set aside even when stopping it leaves nothing of its live run', async () => {
+  const w = stubWarn();
+  try {
+    for (const k of Object.keys(fps)) delete fps[k];
+    const h = harness({ plan: (_b, _u, n) => ({ status: 'done', cost: 0.2, hold: n === 1 }) });
+    const stopRun = async (k) => { Object.assign(h.entries.get(k), { orch: { state: { totalCostUsd: 0.2 } } }); };
+    const runner = createTestRunner({ ...h.deps, stopRun });
+    const run = await runner.start({ workflowId: WF, kind: 'once', b: 'draft', exampleIds: [example().id], tries: 1 });
+    await pauseInSetup(h, 1);
+    await runner.idle(run.id);
+    assert.deepEqual([statuses(run.id), progressOf(WF, run.id).madeAgain], [['b1:passed'], 1]);
   } finally { w.restore(); }
 });
 
