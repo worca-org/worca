@@ -1,7 +1,7 @@
 ---
 name: worca-run-suite-known-reds
 description: Before blaming a red test in a worca run, installing a worktree, picking tests, running a mutation sweep, changing dependencies or fixing a slow regex
-updated: 2026-12-26T09:52:28.873Z
+updated: 2026-12-26T10:09:54.220Z
 author: Denislav Prinov
 ---
 
@@ -18,6 +18,7 @@ author: Denislav Prinov
 
 ## `npm run test:related` and file lists in a run
 `tools/test.mjs` refuses `--related` with a file list and reads the whole uncommitted diff; a run commits nothing, so one edit to `artifacts.mjs`, `json-atomic.mjs` or `model-env.mjs` picks ~1,700 of 2,870 test files. Name the files and use `node tools/test.mjs <files>`; "plus the importing tests" is the same trap for hubs (420 files for `ui/server.mjs`).
+- **Where the runner knows `--minutes` (2026-12-26), `--related` takes the closest files first and stops at an estimated 3 minutes:** green there is not "every related test passed". Read its `left to CI:` line, and name a covering file yourself when it is listed there. A changed `package.json` or runner file prints "run the whole suite once" and starts nothing by itself.
 - **An empty file list started the FULL suite** (an unmatched glob in zsh empties it) until the runner learned `--full` (2026-12-26): where `tools/test.mjs` has that flag, a call that names nothing ends with exit 2, and inside a run a tier, a shard or `npm test` also needs `--reason "<which>"`. A pipe into `grep ℹ` hides that refusal: read the exit status. Build the list in a node script that exits when empty.
 - **`git grep -E` on macOS never matches `\b`:** `git grep -nE "npm test\b"` prints nothing over 7 real hits, so a "who else calls this" search reads as clean. Use `-w`, `-P` or plain text.
 - Count calls with a scan that matches the parentheses, not a one-line grep (64 counted vs 82 real `appendAudit(...).catch(() => {})`).
