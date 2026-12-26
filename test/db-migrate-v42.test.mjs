@@ -1,13 +1,3 @@
-// v42: re-kind the deck subresources already indexed on finished runs.
-//
-// Until v41 the deck ports swept `deck/*` under one `deck` kind, so a finished
-// presentation run indexed its kit scripts, fonts and instrumented proof copy
-// beside the two files a human actually opens — 8 rows where 3 were meaningful,
-// on top of one row per screenshot. The sidecars now split deliverables from
-// subresources; this backfills the runs that already exist, applying the SAME
-// rule the ports do. The rows are not dropped: the raw-bytes route resolves
-// `rel` only among indexed rows, so deleting them would 404 deck.html's own
-// <script src> and @font-face and break the stored deck's preview.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -52,13 +42,11 @@ test('the ladder re-kinds deck subresources, leaves deliverables alone, and re-r
         for (const rel of ['deck/deck-stage.js', 'deck/deck-enhance.js', 'deck/proof.html', 'deck/poppins-latin-400-normal.woff2']) {
           assert.equal(kindOf(db, rel), 'deck-asset', rel);
         }
-        // Untouched: other kinds, and anything outside deck/.
         assert.equal(kindOf(db, 'shots/s01.png'), 'deck-shot');
         assert.equal(kindOf(db, 'deck-manifest.md'), 'deck-manifest');
         assert.equal(db.prepare('SELECT count(*) n FROM artifacts').get().n, KINDS.length, 'no row is dropped');
       } },
       { name: 're-running the step is idempotent, even against an existing deck-asset row', run: () => {
-        // The row above is deck-asset now; a stale 'deck' twin of it collides on re-kind.
         db.prepare("INSERT INTO artifacts (pipeline_id, kind, rel_path) VALUES ('p1', 'deck', 'deck/deck-stage.js')").run();
         db.exec('PRAGMA user_version = 41');
         migrate(db);
@@ -72,21 +60,6 @@ test('the ladder re-kinds deck subresources, leaves deliverables alone, and re-r
   } finally { db.close(); }
 });
 
-// A real pre-attribution install sits at user_version 29 with a three-column
-// `artifacts` table; step_key/node_id/cycle/created_at are declared only in
-// INCREMENTAL_COLUMNS and materialise through repairSchemaGaps, whose last
-// ladder call lives in applySchemaV29. Upgrading 29 -> 32 skips V29 (current is
-// not < 29), runs V41/V42, stamps 32, and never reaches reconcileSchema (that
-// is the current >= SCHEMA_VERSION fast path) — so the columns never arrive.
-//
-// The blast radius is the whole first session after upgrade, because the handle
-// is a process singleton: recordArtifact's INSERT names all seven columns and
-// throws into its own best-effort catch, so NOTHING is indexed — no viewer rows,
-// no exact unlink on delete, and deck.html's <script src> 404s on the raw route
-// because `rel` only resolves among indexed rows.
-//
-// Every other migration test stamps a version onto an ALREADY-migrated DB, so
-// the table is already wide and none of them can catch this. This one reshapes.
 function v29Install() {
   const db = new DatabaseSync(':memory:');
   migrate(db);
@@ -126,25 +99,16 @@ test('a v29 install with the narrow artifacts table gains the attribution column
         db.prepare(`INSERT INTO artifacts (pipeline_id, kind, rel_path, step_key, node_id, cycle, created_at)
                     VALUES ('p9', 'deck-shot', 'shots/s01.png', 'x:n_audit:1', 'n_audit', 1, 't')`).run();
         const row = db.prepare("SELECT step_key, node_id, cycle FROM artifacts WHERE pipeline_id = 'p9'").get();
-        // Spread: node:sqlite hands back null-prototype rows, which strict deepEqual rejects.
         assert.deepEqual({ ...row }, { step_key: 'x:n_audit:1', node_id: 'n_audit', cycle: 1 });
       } },
     ]);
   } finally { db.close(); }
 });
 
-// applySchemaV32 repairs incremental gaps because nothing between V29 and V42
-// does — but V41 runs FIRST and returns early when any of `workflows`' declared
-// columns is absent. On a divergently-stamped DB missing one, the presentation
-// seed is skipped, V42 then adds the column, the version is stamped, and the
-// ladder never re-enters `current < 31`: wf_presentation is never seeded on that
-// install. The repair has to happen before the step that depends on it.
 test('a DB missing a workflows column still gets wf_presentation seeded', () => {
   const db = new DatabaseSync(':memory:');
   migrate(db);
   db.prepare('DELETE FROM workflows WHERE id = ?').run('wf_presentation');
-  // Reshape `workflows` without `archived_at` (an INCREMENTAL_COLUMNS entry), the
-  // way a checkout with a divergent ladder leaves it.
   db.exec(`
     PRAGMA foreign_keys=OFF;
     CREATE TABLE workflows_narrow AS

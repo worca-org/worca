@@ -1,7 +1,3 @@
-// test/api-run-defaults.test.mjs — GET /api/run-defaults (ui/routes/new-run/run-defaults.mjs): the `chatSourceBranch`
-// field the chat run card reads its source-branch gate from. The existing keys (engine, steps, tags, projectKey, pr)
-// stay pinned by test/api-run-engine-default.test.mjs, test/api-run-tags.test.mjs and test/api-run-pr-auto.test.mjs.
-// Every case only sends GETs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -50,7 +46,6 @@ after(async () => {
   for (const d of [sandboxHome, dirA, dirB, folderDir, plainDir]) if (d) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
-/** What an older Worca left in settings.json (sandbox HOME): never read. */
 function staleUserValue(mode) {
   mkdirSync(join(sandboxHome, '.worca-cc'), { recursive: true });
   writeFileSync(join(sandboxHome, '.worca-cc', 'settings.json'), JSON.stringify(mode ? { chat: { sourceBranch: mode } } : {}));

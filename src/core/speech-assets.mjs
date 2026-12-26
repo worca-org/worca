@@ -1,15 +1,3 @@
-// src/core/speech-assets.mjs
-// Ask Worca's in-browser voice engines (docs/speech.md): the files the browser
-// needs — the transformers.js bundle, its onnxruntime-web wasm runtime, misaki's
-// English pronunciation dictionaries, and the Whisper / Kokoro model weights — are fetched ONCE by the
-// server, on first use, and cached under ~/.worca-cc/speech-cache. The browser
-// only ever loads them from worca itself (no CDN in the page).
-//
-// Not npm dependencies on purpose: @huggingface/transformers pulls
-// onnxruntime-node and sharp (native, hundreds of MB) into every install for a
-// browser-only feature. Instead every file is pinned: the runtime by exact npm
-// version + SHA-256, the models by Hugging Face commit. Nothing outside these
-// allow-lists is ever fetched.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -19,14 +7,8 @@ import { worcaHome } from './projects.mjs';
 
 const NPM = 'https://cdn.jsdelivr.net/npm';
 const TRANSFORMERS = `${NPM}/@huggingface/transformers@3.8.1/dist`;
-// misaki (Kokoro's own G2P, Apache-2.0): its English pronunciation dictionaries.
 const MISAKI = 'https://cdn.jsdelivr.net/gh/hexgrad/misaki@fba1236595f2d2bf21d414ba6e57d25256afada3/misaki/data';
 
-/**
- * The browser runtime: published name → pinned source. transformers.js embeds onnxruntime-web
- * 1.22.0-dev.20250409 and fetches its wasm. Deliberately NOT kokoro-js: its bundle carries
- * eSpeak NG (GPL-3.0); Kokoro runs on transformers.js with src/shared/speech-g2p.mjs instead.
- */
 export const SPEECH_LIBS = Object.freeze({
   'transformers.min.js': { url: `${TRANSFORMERS}/transformers.min.js`, sha256: 'aa5002b70e789798da263f5f99c62bd3e8fcd0c119258a493c40c180648365fa', type: 'text/javascript' },
   'us_gold.json': { url: `${MISAKI}/us_gold.json`, sha256: 'dc414872a49a28ae6c141463d502fd945f3b2fde040484fdc47d00cc4612686f', type: 'application/json' },
@@ -37,16 +19,14 @@ export const SPEECH_LIBS = Object.freeze({
   'ort-wasm-simd-threaded.jsep.wasm': { url: `${TRANSFORMERS}/ort-wasm-simd-threaded.jsep.wasm`, sha256: 'c46655e8a94afc45338d4cb2b840475f88e5012d524509916e505079c00bfa39', type: 'application/wasm' },
 });
 
-/** Hugging Face repos the engines may read, each pinned to a commit (any revision the browser asks for maps to it). */
 export const SPEECH_MODELS = Object.freeze({
   'onnx-community/whisper-base': '1846881b6b3a3024392c1eea3ad983695bc23925',
   'onnx-community/Kokoro-82M-v1.0-ONNX': '1939ad2a8e416c0acfeecc08a694d14ef25f2231',
 });
-/** Which repo each built-in engine loads (ui/public/speech-worker.mjs). */
 export const SPEECH_ENGINE_MODELS = Object.freeze({ stt: 'onnx-community/whisper-base', tts: 'onnx-community/Kokoro-82M-v1.0-ONNX' });
 
 const MAX_BYTES = 400 * 1024 * 1024;
-const FILE_RE = /^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*$/;   // no '..', no leading dot, no empty segment
+const FILE_RE = /^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*$/;
 const TIMEOUT_MS = 10 * 60_000;
 
 export class SpeechAssetError extends Error {
@@ -55,14 +35,6 @@ export class SpeechAssetError extends Error {
 
 const TYPES = { '.json': 'application/json', '.onnx': 'application/octet-stream', '.bin': 'application/octet-stream', '.txt': 'text/plain' };
 
-/**
- * createSpeechAssets({ dir, fetch, libs?, models? }) → { lib(name), model(repo, file), downloaded(), size(), clear() }.
- * Both resolve to { file, type } on disk, downloading once (concurrent callers share
- * the download). model() hands the caller that STARTS a download { type, length, body }
- * instead — the bytes as they land on disk — so the browser sees real progress on a
- * slow first download. lib() never streams: its bytes are only served once their
- * SHA-256 is verified.
- */
 export function createSpeechAssets({ dir, fetch: f = globalThis.fetch, libs = SPEECH_LIBS, models = SPEECH_MODELS }) {
   const inflight = new Map();
 
@@ -131,14 +103,13 @@ export function createSpeechAssets({ dir, fetch: f = globalThis.fetch, libs = SP
       let started = false;
       const tap = {
         head: (length) => { started = true; resolve({ type, length, body }); },
-        data: (chunk) => { if (!body.destroyed) body.write(chunk); },   // a gone browser never stops the download
+        data: (chunk) => { if (!body.destroyed) body.write(chunk); },
       };
       once(dest, () => fetchTo(`https://huggingface.co/${repo}/resolve/${rev}/${file}`, dest, null, tap))
         .then(() => body.end(), (err) => { if (started) body.destroy(err); else reject(err); });
     });
   }
 
-  /** { stt, tts }: is each engine's model already on disk? (Any finished .onnx: the variant depends on the browser.) */
   function downloaded() {
     const has = (repo) => {
       try { return fs.readdirSync(path.join(dir, 'hf', repo, models[repo], 'onnx')).some((n) => n.endsWith('.onnx')); } catch { return false; }
@@ -146,7 +117,6 @@ export function createSpeechAssets({ dir, fetch: f = globalThis.fetch, libs = SP
     return { stt: has(SPEECH_ENGINE_MODELS.stt), tts: has(SPEECH_ENGINE_MODELS.tts) };
   }
 
-  /** Bytes on disk (finished files and partial downloads alike). */
   function size() {
     let bytes = 0;
     const walk = (d) => {
@@ -155,14 +125,13 @@ export function createSpeechAssets({ dir, fetch: f = globalThis.fetch, libs = SP
       for (const e of entries) {
         const p = path.join(d, e.name);
         if (e.isDirectory()) walk(p);
-        else if (e.isFile()) { try { bytes += fs.statSync(p).size; } catch { /* raced a rename */ } }
+        else if (e.isFile()) { try { bytes += fs.statSync(p).size; } catch {} }
       }
     };
     walk(dir);
     return bytes;
   }
 
-  /** Remove every downloaded file (the next mic use downloads again). Refused mid-download. */
   function clear() {
     if (inflight.size) throw new SpeechAssetError('a speech model is downloading; try again when it finishes', 409);
     const bytes = size();
@@ -174,7 +143,6 @@ export function createSpeechAssets({ dir, fetch: f = globalThis.fetch, libs = SP
 }
 
 let store = null;
-/** The one store the server and the Speech row (Models › Providers) share: ~/.worca-cc/speech-cache. */
 export function speechAssetStore() {
   return (store ||= createSpeechAssets({ dir: path.join(worcaHome(), 'speech-cache') }));
 }

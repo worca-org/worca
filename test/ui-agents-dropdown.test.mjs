@@ -1,9 +1,3 @@
-// test/ui-agents-dropdown.test.mjs — the "Sub-agents" dropdown is renamed to
-// "Agents" and now lists EVERY main agent that ran (incl. graphify/skill-only and
-// zero-sub agents), each with its header pills and a muted "No sub-agents spawned"
-// placeholder when it spawned none. Boots app.js under JSDOM and drives the
-// test-only internals on window.__np. boot() copied from the former ui-subagent-views
-// suite (its tests now live in ui-subagent-state.test.mjs).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -12,7 +6,6 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -42,8 +35,6 @@ async function boot() {
   return { window, selectProject, recv };
 }
 
-// Manifest used by the unit + integration tests. clarify/plan/review are kind:'agents';
-// preflight/done are bookends that MUST be excluded from the dropdown.
 const STEPPER = { version: 1, steps: [
   { kind: 'preflight', nodes: [{ id: 'preflight', label: 'Preflight' }] },
   { kind: 'agents', nodes: [{ id: 'clarify', uiPhase: 'clarify', label: 'Clarify' }] },
@@ -61,11 +52,11 @@ test('subsGroupsForRender: agent steps in order (∪ sub groups), [] when no sub
         { id: 'a1', nodeId: 'plan', cycle: 0, label: 'research', status: 'finished' },
       ];
       const steps = [
-        { key: 'preflight', nodeId: 'preflight', cycle: 0, status: 'done' }, // excluded (not kind:'agents')
-        { key: 'clarify', nodeId: 'clarify', cycle: 0, status: 'done' },     // ran, NO subs
-        { key: 'plan', nodeId: 'plan', cycle: 0, status: 'done' },           // ran, HAS subs
-        { key: 'review#1', nodeId: 'review', cycle: 1, status: 'start' },    // ran, NO subs
-        { key: 'done', nodeId: 'done', cycle: 0, status: 'done' },           // excluded
+        { key: 'preflight', nodeId: 'preflight', cycle: 0, status: 'done' },
+        { key: 'clarify', nodeId: 'clarify', cycle: 0, status: 'done' },
+        { key: 'plan', nodeId: 'plan', cycle: 0, status: 'done' },
+        { key: 'review#1', nodeId: 'review', cycle: 1, status: 'start' },
+        { key: 'done', nodeId: 'done', cycle: 0, status: 'done' },
       ];
       const groups = subsGroupsForRender(subAgents, steps, STEPPER);
       assert.deepEqual(Object.keys(groups), ['clarify|0', 'plan|0', 'review|1'], 'agent steps only, in step order');
@@ -89,10 +80,10 @@ test('stepStatusByKey maps agent step status -> group status (skips non-agents)'
   const { window } = await boot();
   const { stepStatusByKey } = window.__np;
   const map = stepStatusByKey([
-    { key: 'preflight', nodeId: 'preflight', cycle: 0, status: 'start' }, // excluded
+    { key: 'preflight', nodeId: 'preflight', cycle: 0, status: 'start' },
     { key: 'clarify', nodeId: 'clarify', cycle: 0, status: 'done' },
     { key: 'review#1', nodeId: 'review', cycle: 1, status: 'start' },
-    { key: 'plan', nodeId: 'plan', cycle: 0, status: 'error' },           // halt -> 'stop'
+    { key: 'plan', nodeId: 'plan', cycle: 0, status: 'error' },
   ], STEPPER);
   assert.deepEqual(map, { 'clarify|0': 'done', 'review|1': 'run', 'plan|0': 'stop' });
 });
@@ -100,12 +91,10 @@ test('stepStatusByKey maps agent step status -> group status (skips non-agents)'
 test('cycleAwareLabel adds "· cycle N" across rendered group keys (even sub-less cycles)', async () => {
   const { window } = await boot();
   const { cycleAwareLabel } = window.__np;
-  // review ran cycles 1 and 2; only cycle 2 spawned a sub. Suffix must still appear for both.
   const subAgents = [{ id: 'r2', nodeId: 'review', cycle: 2, status: 'finished' }];
   const keys = ['review|1', 'review|2'];
   const label = cycleAwareLabel(STEPPER, subAgents, keys);
   assert.equal(label('review|1'), 'Review · cycle 1');
   assert.equal(label('review|2'), 'Review · cycle 2');
-  // Legacy 2-arg call (no keys) keeps sub-derived behavior: single sub cycle -> no suffix.
   assert.equal(cycleAwareLabel(STEPPER, subAgents)('review|2'), 'Review');
 });

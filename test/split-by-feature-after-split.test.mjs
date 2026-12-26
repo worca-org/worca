@@ -1,19 +1,15 @@
-// test/split-by-feature-after-split.test.mjs — the post-split guards (#919): a movable route left in the residual
-// ui/server.mjs, a route above its static mount that is not central, and a monolith kept next to ui/public/parts.json
-// all fail, naming the catch-up command.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { residualRouteProblems, topZoneRouteProblems, keptMonolithProblems, catchUpCommand, express4SyntaxProblems } from '../tools/split-by-feature/after-split.mjs';
+import { residualRouteProblems, topZoneRouteProblems, keptMonolithProblems, catchUpCommand, express4SyntaxProblems, functionRouteProblems, serverExportProblems } from '../tools/split-by-feature/after-split.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const CMD = 'npm run split:catch-up -- feat/old';
 const MAP = { features: [{ name: 'settings', routes: ['/api/settings'] }, { name: 'runs', routes: ['/api/runs'] }] };
-// A residual ui/server.mjs in miniature: the parts-aware static mount opens the old move region, the SPA fallback closes it.
 const server = (region, above = '') => "import express from 'express';\nconst app = express();\nlet hits = 0;\n" + above
   + 'app.use(function servePublic(req, res, next) { next(); });\n' + region
-  + 'for (const mod of []) mod.register(app);\n// SPA fallback: x\napp.use((q, s, n) => n());\n';
+  + "for (const mod of []) mod.register(app);\napp.use((req, res, next) => {\n  if (req.path.startsWith('/api/') || req.path.startsWith('/ws')) return next();\n  res.end();\n});\n";
 const tmp = (t) => { const d = tmpDir('sbf-kept-'); t.after(() => rmSync(d, { recursive: true, force: true })); return d; };
 
 test('a movable route left in the residual ui/server.mjs names its feature folder and the catch-up command', () => {
@@ -55,14 +51,37 @@ test('an unmapped route in the region keeps the coverage message', () => {
 });
 
 test('a residual server without the servePublic mount is a problem, not a crash', () => {
-  const src = "const app = {};\napp.get('/api/settings/x', () => {});\n// SPA fallback: x\napp.use(() => {});\n";
+  const src = "const app = {};\napp.get('/api/settings/x', () => {});\napp.use((req, res, next) => {\n  if (req.path.startsWith('/api/') || req.path.startsWith('/ws')) return next();\n  res.end();\n});\n";
   assert.deepEqual(residualRouteProblems(src, MAP, new Set(), CMD), ['split: ui/server.mjs anchors not found (static mount / SPA fallback) (ui/server.mjs:1)']);
+});
+
+test('a route a function of ui/server.mjs registers fails: the two route checks read top-level statements only', () => {
+  const src = server("function registerTeam() {\n  app.post('/api/settings/team', (q, r) => r.json({}));\n}\nconst later = () => { app.get(PATHS.x, (q, r) => r.json({})); };\n");
+  assert.deepEqual(residualRouteProblems(src, MAP, new Set(), CMD), []);
+  assert.deepEqual(functionRouteProblems(src, MAP, CMD), [
+    'route POST /api/settings/team (ui/server.mjs:6) is registered inside a function, where no other check sees it: it belongs in ui/routes/settings/ — run npm run split:catch-up -- feat/old',
+    'route GET PATHS.x (ui/server.mjs:8) is registered inside a function, where no other check sees it: it belongs in ui/routes/<feature>/ — run npm run split:catch-up -- feat/old',
+  ]);
+});
+
+test('a route at the top level, in a loop there, a method of another object or a setting read is no route in a function', () => {
+  const src = server("app.get('/api/settings/x', (q, r) => r.json(cache.get('/api/settings/y')));\nfor (const f of FILES) app.get(f.path, send(f));\nconst proxied = () => app.get('trust proxy');\n");
+  assert.deepEqual(functionRouteProblems(src, MAP, CMD), []);
+});
+
+test('an export of ui/server.mjs besides app, server and _testing fails, however it is written', () => {
+  const src = "import { helper } from './x.mjs';\nconst app = {}, server = {}, runs = new Map();\nexport { app, server, helper as renamed, runs };\n"
+    + "export const _testing = {};\nexport const [first, { second }] = [1, { second: 2 }];\nexport function third() {}\nexport class Fourth {}\n"
+    + "export { fifth } from './y.mjs';\nexport * from './z.mjs';\nexport default app;\n";
+  const say = (name, line) => `ui/server.mjs exports ${name} (ui/server.mjs:${line}), but it exports only app, server, _testing: put it on the context (ui/server/context.mjs) and read it there, or move it to the module that uses it`;
+  assert.deepEqual(serverExportProblems(src), [say('renamed', 3), say('runs', 3), say('first', 5), say('second', 5), say('third', 6), say('Fourth', 7), say('fifth', 8), say('*', 9), say('default', 10)]);
+  assert.deepEqual(serverExportProblems('const app = {}, server = {};\nexport { app, server };\nexport const _testing = {};\n'), []);
 });
 
 test('a kept ui/public/style.css next to parts.json is not served and names the catch-up command', (t) => {
   const d = tmp(t);
   writeFileSync(join(d, 'style.css'), ':root{}\n');
-  assert.deepEqual(keptMonolithProblems(d, CMD), []);                              // no parts.json: an unsplit tree
+  assert.deepEqual(keptMonolithProblems(d, CMD), []);
   writeFileSync(join(d, 'parts.json'), '{}');
   assert.deepEqual(keptMonolithProblems(d, CMD), ['ui/public/style.css next to ui/public/parts.json is not served: the app builds '
     + "/style.css from the parts listed in parts.json, so this file's changes are lost — run npm run split:catch-up -- feat/old"]);
@@ -92,4 +111,8 @@ test('on Express 5, a route in Express 4 path syntax fails with its Express 5 sp
     'route POST /api/pair/:id/:verdict(approve|deny) (ui/routes/runs/raw.mjs:4) uses Express 4 path syntax: :verdict(…) has an inline regex, which Express 5 dropped: register :verdict and check it in the handler (next() when it does not match) — dev is on Express 5',
     'route GET /api/x/${…}/(y) (ui/routes/runs/raw.mjs:5) uses Express 4 path syntax: "(" is reserved in Express 5 paths: escape it (\\() or use a RegExp route — dev is on Express 5',
   ]);
+  rmSync(join(d, 'ui/routes'), { recursive: true });
+  mkdirSync(join(d, 'ui/server'));
+  writeFileSync(join(d, 'ui/server/pages.mjs'), "app.get('/pages/*', h);\n");
+  assert.deepEqual(express4SyntaxProblems(d).map((p) => p.slice(0, 41)), ['route GET /pages/* (ui/server/pages.mjs:1)'.slice(0, 41)], 'the server\'s own modules are read too');
 });

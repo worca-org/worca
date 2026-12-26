@@ -8,9 +8,7 @@ import { isValidMessage } from '../src/core/chat/channel-protocol.mjs';
 const issued = [];
 const issue = (action, cardId, state) => { issued.push({ action, cardId, state }); return `ref_${action}_${issued.length}`.padEnd(24, 'x'); };
 const links = { thread: 'https://w.example/#chat/ask_0123abcd', run: (id) => `https://w.example/#running/${id}` };
-// Card literals with the key set validateProposal returns (src/core/ask/proposal.mjs:304-315 targets, :565-590 card).
 const TARGET_NULLS = { projectKey: null, projectName: null, projectDir: null, workspaceId: null, workspaceName: null, members: null };
-// Unset fields are null, as validateProposal returns them; a real sameAsSource card still carries its derived featureBranch.
 const RUN = { target: 'project', ...TARGET_NULLS, projectKey: 'demo-12345678', projectName: 'Demo', projectDir: '/p/demo',
   workflowId: 'wf_default', workflowName: 'Default', guardrailsId: 'normal', memoryScope: null, brief: 'Fix the login bug',
   title: 'Login fix', sourceBranch: 'dev', featureBranch: 'fix/login', sourceBranchByKey: null, note: null, attachments: [] };
@@ -31,7 +29,6 @@ test('matrix: plain run proposals of every target get Start; excluded fields fal
   for (const c of [RUN, NONE, SAME, WS]) assert.equal(isNativeRunCard(c), true, c.target);
   assert.equal(isNativeRunCard({ ...RUN, projectKey: null }), false, 'project target without its key');
   for (const k of ['preset', 'schedule']) assert.equal(isNativeRunCard({ ...RUN, [k]: {} }), false, k);
-  // Plan 08 (D14): an old Shaper proposal (`shape` or `nudge`) is one closed line in chat too, nothing to press.
   for (const old of [{ shape: { perspectives: ['product'] } }, { nudge: { size: 'large' } }]) {
     for (const state of ['proposed', 'failed', 'dismissed']) {
       const post = renderCardPost({ id: 'card_00000001', kind: 'card', state, card: { ...RUN, ...old } }, { issue, links });
@@ -44,7 +41,6 @@ test('matrix: plain run proposals of every target get Start; excluded fields fal
   assert.deepEqual(changes.controls.map((c) => c.label), ['Open in worca']);
   const started = renderCardPost({ id: 'card_00000001', kind: 'card', state: 'started', runId: 'abcdef0123', card: { ...RUN, shape: {} } }, { issue, links });
   assert.match(started.text, /Run started · abcdef01/, 'a started old proposal is still its run');
-  // A nudge card scheduled before the upgrade holds a plain pending run (review cycle 2, M1): its state, not closed.
   const scheduled = renderCardPost({ id: 'card_00000001', kind: 'card', state: 'scheduled', runId: 'sch_0e0e0e0e', card: { ...RUN, nudge: { size: 'large' } } }, { issue, links });
   assert.doesNotMatch(scheduled.text, /earlier version/);
   assert.match(scheduled.text, /_scheduled_/);
@@ -73,11 +69,9 @@ test('runBodyFromCard mirrors collectCardBody for an untouched card: project, No
   { prompt: 'Fix the login bug', workflowId: 'wf_default', title: 'Login fix', mock: false,
     askThreadId: 'ask_0123abcd', askCardId: 'card_00000001', engine: 'codex', overlay: { nodes: { n_plan: { model: 'opus', effort: 'high' } } },
     featureBranch: 'fix/login', featureBranchSuggested: true, projectDir: '/p/demo', sourceBranch: 'dev' });
-  // review M1: a No-project card (target 'none', ids null) sends noProject and nothing about branches or targets.
   assert.deepEqual(runBodyFromCard(NONE, { ...opts, projectDirOf: () => null }),
     { prompt: 'Try a scratch idea', workflowId: 'wf_default', title: 'Scratch', mock: false,
       askThreadId: 'ask_0123abcd', askCardId: 'card_00000001', noProject: true });
-  // review M1: the source-branch card keeps sameAsSource and sends no featureBranch.
   const same = runBodyFromCard({ ...SAME, featureBranch: 'ignored/when-same' }, opts);
   assert.equal(same.sameAsSource, true);
   assert.equal('featureBranch' in same, false);
@@ -126,7 +120,6 @@ test('question + scope cards become selects / modal buttons; answered cards carr
   assert.equal(t.controls[0].modal.fields[0].id, 'text');
   const s = renderCardPost({ id: 'card_00000006', kind: 'card', state: 'proposed', card: { type: 'scope-switch', candidates: [{ projectKey: 'demo-12345678', name: 'Demo' }], reason: 'login screen' } }, { issue, links });
   assert.deepEqual(s.controls[0].options.map((o) => o.value), ['demo-12345678', 'none']);
-  // A candidate whose key is over the 100-character option-value limit would make the whole message invalid: it is left out.
   const long = renderCardPost({ id: 'card_00000008', kind: 'card', state: 'proposed', card: { type: 'scope-switch', candidates: [{ projectKey: 'k'.repeat(101), name: 'Long' }, 'demo-12345678'] } }, { issue, links });
   assert.deepEqual(long.controls[0].options.map((o) => o.value), ['demo-12345678', 'none']);
   const done = renderCardPost({ id: 'card_00000004', kind: 'card', state: 'answered', card: { type: 'question', answer: 'choice', question: 'Which?', options: [{ id: 'a', label: 'A' }], choice: 'a' } }, { issue, links });
@@ -145,8 +138,6 @@ test('message parts: text then one part per card; every message is protocol-vali
   assert.match(renderMessageParts({ role: 'assistant', status: 'stopped', text: 'Half an answer', blocks: [] }, { issue, links })[0].message.body[0].value, /^Half an answer\n\n_Stopped\._$/);
 });
 
-// An issue-backed card exactly as validateRunSource + checkTask build it (src/core/ask/source-spec.mjs, proposal.mjs:441-449):
-// no brief, the task's title as the card title, display fields on the source.
 const SRC = { ...RUN, brief: '', title: 'Fix the login redirect', featureBranchDerived: true,
   source: { type: 'plugin', plugin: 'jira', sourceId: 'issues', taskId: 'PROJ-7', displayName: 'Jira issues', profile: 'cloud', profileVia: 'named',
     inputs: { board: 'WEB' }, title: 'Fix the login redirect', url: 'https://jira.example/browse/PROJ-7' } };
@@ -170,7 +161,6 @@ test('task-source cards start from chat with the browser\'s source body (ask-pan
   assert.deepEqual(post.controls.map((c) => c.label), ['Start run', 'Not now', 'Request changes', 'Open in worca']);
   assert.match(post.text, /^\*\*Proposed run\*\*: Fix the login redirect\n/);
   assert.match(post.text, /\nTask: Jira issues PROJ-7 · profile cloud · <https:\/\/jira\.example\/browse\/PROJ-7>/);
-  // The model may title the card itself (proposal.mjs prefers inp.title): the person still sees the task's own title.
   const retitled = renderCardPost({ id: 'card_00000009', kind: 'card', state: 'proposed', card: { ...SRC, title: 'Login fix' } }, { issue, links });
   assert.match(retitled.text, /^\*\*Proposed run\*\*: Login fix\n/);
   assert.match(retitled.text, /\nTask: Jira issues PROJ-7: Fix the login redirect · profile cloud · <https:/);
@@ -235,7 +225,6 @@ test('plan 06 (C4): a run-question card is one plain line with the Open run link
   assert.equal(renderCardPost({ id: 'card_0000000e', kind: 'card', state: 'proposed', card }, { issue, links: { thread: null } }).controls.length, 0);
 });
 
-// 03-4 (plan 03 C9): a plan needs no browser, so a plan card stays native (NATIVE_RUN_EXCLUDES unchanged, Δ3).
 test('a plan card starts from a chat platform with its plan, and its text names the plan', () => {
   const PLANNED = { ...RUN, workflowId: 'wf_build_plan', workflowName: 'Build a plan', brief: '', title: 'Copy link button',
     plan: { from: 'run', name: 'p1t1-plan.md', run: '3f9a1c2e', runTitle: 'Plan the Copy link button', path: 'p1t1-plan.md', files: [] } };
@@ -353,7 +342,6 @@ test('renderCardPost: a growth stop (C15) says its sentence and Plan again, Buil
   const planning = renderCardPost({ ...block, card: { type: 'sequence-stop', sequenceId: 'seq_0123456789ab', position: 1, title: 'Plan: Team accounts',
     reason: 'failed', waiting: 0, alsoSkips: [], planning: true } }, { issue, links });
   assert.equal(planning.text, '**“Plan: Team accounts” failed**\nChoose in worca: Retry or Cancel the rest.');
-  // Told while the build workflow could not take the plans (noRetry): Cancel the rest only.
   const refused = renderCardPost({ ...block, card: { ...block.card, reason: 'refused', text: 'The workflow "wf_build" no longer exists. Pick another one.', noRetry: true } }, { issue, links });
   assert.equal(refused.text, '**The workflow "wf_build" no longer exists. Pick another one.**\nChoose in worca: Cancel the rest.');
   const plannedNo = renderCardPost({ ...block, card: { type: 'sequence-stop', sequenceId: 'seq_0123456789ab', position: 1, title: 'Plan: Team accounts',

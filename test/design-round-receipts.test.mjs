@@ -1,8 +1,3 @@
-// test/design-round-receipts.test.mjs
-// Design P5 Task 8: a design-round receipt follows its build's `design-build` frames with no AI. Live frames flip
-// nothing, a pause reads `paused` with its facts, a terminal frame writes the facts once, a frame seen before the card
-// exists lands once it is posted, and at boot each open receipt takes its build row's state. The last test imports
-// ui/server.mjs (no listen): the frame wiring and the boot sweep's row mapping are two lines there, pinned in the app.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -40,7 +35,7 @@ test('Review Focus 1: a pause reads paused with its facts, Resume flips it back,
   assert.equal(state().state, 'running');
   r.onFrame(frame('paused', STATS));
   const next = createRoundReceipts({ threadOfDesign: () => t.id, listMessages, flipCard: (tid, id, p) => updateCardBlock(tid, id, p), versionOf: () => 2 });
-  next.onFrame(frame('building'));                     // empty cache: it reads the stored `paused` and flips
+  next.onFrame(frame('building'));
   assert.deepEqual([state().state, flips()], ['running', 3]);
 });
 test('stopped, error and interrupted map; no version is written for them', () => {
@@ -65,12 +60,12 @@ test('other frames and a design with no chat are ignored', () => {
   assert.equal(flips(), 0);
 });
 test('Review Focus 1: at boot each running or paused receipt takes its build row\'s state; other cards stay', () => {
-  const t = createThread({ title: 'boot' });   // own builds: earlier tests left running cards of b_0123456789ab
+  const t = createThread({ title: 'boot' });
   const add = (id, card) => appendMessage(t.id, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id, state: 'running', card }] });
   add('card_00000001', { type: 'design-round', buildId: 'b_00000000aa01' });
   add('card_00000002', { type: 'other', buildId: 'b_00000000aa01' });
   add('card_00000003', { type: 'design-round', buildId: 'b_00000000aa02' });
-  const rows = { b_00000000aa01: 'interrupted', b_00000000aa02: 'paused' };   // recoverDesignBuilds keeps paused rows paused
+  const rows = { b_00000000aa01: 'interrupted', b_00000000aa02: 'paused' };
   assert.equal(sweepDesignRoundCards((bid) => (rows[bid] ? ROUND_STATE_OF[rows[bid]] : null)), 2, 'a null answer leaves a card alone');
   assert.deepEqual(['card_00000001', 'card_00000003', 'card_00000002'].map((id) => findCard(t.id, id).block.state), ['interrupted', 'paused', 'running']);
 });
@@ -125,7 +120,7 @@ test('the boot sweep: a paused receipt can close, a settled one never moves, an 
   add('card_00000002', 'done', 'b_00000000cc02');
   add('card_00000003', 'running', 'b_00000000cc03');
   add('card_00000004', 'running', 'b_00000000cc04');
-  appendMessage(t.id, { role: 'assistant', text: '', status: 'done', blocks: [   // one reply, a receipt beside another card
+  appendMessage(t.id, { role: 'assistant', text: '', status: 'done', blocks: [
     { kind: 'card', id: 'card_00000006', state: 'running', card: { type: 'design-round', buildId: 'b_00000000cc03' } },
     { kind: 'card', id: 'card_00000007', state: 'running', card: { type: 'other', buildId: 'b_00000000cc01' } },
   ] });
@@ -144,11 +139,11 @@ test('in the real app: a design-build frame lands on its receipt, and boot recon
   updateDesign(d1.id, { version: 3 });
   const b1 = createBuild({ designId: d1.id, kind: 'first', brief: 'b' });
   card(t1, 'card_00000001', b1.id);
-  mod.designBuilds._broadcast({ type: 'design-build', designId: d1.id, buildId: b1.id, seq: 1, ts: 1, status: 'done', round: 1, kind: 'first', reason: null, waiting: 0, stats: { agentsTotal: 3, costUsd: 1.5, estimatedUsd: 0.25, costKnown: true, elapsedMs: 9000 } });
+  mod._testing.ctx.designBuilds._broadcast({ type: 'design-build', designId: d1.id, buildId: b1.id, seq: 1, ts: 1, status: 'done', round: 1, kind: 'first', reason: null, waiting: 0, stats: { agentsTotal: 3, costUsd: 1.5, estimatedUsd: 0.25, costKnown: true, elapsedMs: 9000 } });
   const s1 = at(t1, 'card_00000001');
   assert.deepEqual([s1.state, s1.card.version, s1.card.costUsd, s1.card.agents], ['done', 3, 1.75, 3]);
   updateBuild(b1.id, { status: 'done' });
-  const b2 = createBuild({ designId: d1.id, kind: 'change', brief: 'b' });   // open and not live: boot recovery closes it
+  const b2 = createBuild({ designId: d1.id, kind: 'change', brief: 'b' });
   card(t1, 'card_00000002', b2.id);
   const t2 = createThread({ title: 'two' }).id;
   const d2 = createDesign({ kind: 'web', title: 'two', threadId: t2 });
@@ -157,7 +152,7 @@ test('in the real app: a design-build frame lands on its receipt, and boot recon
   card(t2, 'card_00000003', b3.id);
   card(t2, 'card_00000004', 'b_ffffffffffff');
   card(t2, 'card_00000005', b3.id, 'done');
-  await mod.bootMaintenance();
+  await (await import('../ui/server/boot-maintenance.mjs')).createBootMaintenance(mod._testing.ctx).bootMaintenance();
   assert.deepEqual([at(t1, 'card_00000002').state, at(t2, 'card_00000003').state, at(t2, 'card_00000004').state, at(t2, 'card_00000005').state],
     ['interrupted', 'paused', 'interrupted', 'done'], 'no row reads interrupted; a paused row stays paused');
 });

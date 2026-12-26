@@ -1,4 +1,3 @@
-// test/ask-panel-engine.test.mjs — the model picker by engine: the shown engine's models, a row per other engine (D12, #943).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makePanel } from './helpers/ask-panel-harness.mjs';
@@ -50,7 +49,6 @@ test('askEngine codex: a new chat starts on the Codex default; a stored Claude p
 });
 
 test('askEngine codex: a stored Claude pick lends the new chat neither its effort nor gets overwritten by an effort pick', async () => {
-  // The browser-level pick is read when the panel is built, so the record exists first.
   const { storage } = makePanel({ fetchHandler: handler() });
   storage.setItem('worca-cc.ask.model', JSON.stringify({ model: 'claude-opus-5-5', effort: 'max' }));
   const ctx = makePanel({ storage, fetchHandler: handler({ catalog: { ...CATALOG, askEngine: 'codex', default: CATALOG.defaults.codex } }) });
@@ -63,15 +61,13 @@ test('askEngine codex: a stored Claude pick lends the new chat neither its effor
   assert.deepEqual(JSON.parse(ctx.storage.getItem('worca-cc.ask.model')), { model: 'claude-opus-5-5', effort: 'max' }, 'the Claude pick is kept whole');
 });
 
-// ---- an explicit model pick survives the selector's own catalog refresh ----
 const CATALOG_X = {
   ...CATALOG,
   models: [...CATALOG.models, { id: 'gpt-5.4', label: 'GPT-5.4', efforts: ['low', 'medium', 'high'], custom: false, engine: 'codex' }],
 };
 const CODEX_DEFAULT = { askEngine: 'codex', default: CATALOG.defaults.codex };
-// Every GET /api/ask/models answers a NEW object (a real fetch does): identity must never be what keeps a pick alive.
 function freshHandler({ catalog = CATALOG_X, gate = null, sent = null, ...rest } = {}) {
-  const base = handler({ catalog, ...rest });   // rest: thread, messages (the chat's history)
+  const base = handler({ catalog, ...rest });
   return (url, opts) => {
     if (url === '/api/ask/models') return gate ? gate().then(() => ({ ok: true, status: 200, json: async () => structuredClone(catalog) })) : { ok: true, status: 200, json: async () => structuredClone(catalog) };
     if (url === '/api/ask/threads' && opts.method === 'POST') return { ok: true, status: 201, json: async () => ({ thread: { id: TID, title: null, createdAt: 't', updatedAt: 't', model: null, effort: null, sessionId: null, context: null, totals: {} } }) };
@@ -82,8 +78,6 @@ function freshHandler({ catalog = CATALOG_X, gate = null, sent = null, ...rest }
 const modelBtn = (ctx) => ctx.doc.querySelector('[data-ask-model-btn]');
 const effortBtn = (ctx) => ctx.doc.querySelector('.ask-model-btn-effort').textContent;
 const checked = (ctx) => [...ctx.doc.querySelectorAll('.ask-pop-model .ask-model-item')].filter((i) => i.querySelector('.ask-model-check')).map((i) => i.querySelector('.ask-model-name').textContent);
-// The open selector's row for `label`, opening the pane that lists it: a second model of a family sits under
-// "More models", another engine's models under that engine's row.
 const reveal = (ctx, label) => {
   const find = () => [...ctx.doc.querySelectorAll('.ask-pop-model .ask-model-item')].find((i) => i.querySelector('.ask-model-name').textContent === label);
   const toMain = () => { const back = ctx.doc.querySelector('.ask-pop-model [data-ask-pane-back]'); if (back) back.click(); };
@@ -96,7 +90,7 @@ const reveal = (ctx, label) => {
     toMain();
     ctx.doc.querySelector(`.ask-pop-model ${sel}`).click();
     if (find()) return find();
-    const more = ctx.doc.querySelector('.ask-pop-model [data-ask-more-models]');   // an engine's own "More models"
+    const more = ctx.doc.querySelector('.ask-pop-model [data-ask-more-models]');
     if (more) { more.click(); if (find()) return find(); }
   }
   return undefined;
@@ -120,13 +114,13 @@ for (const [name, askCfg, from, to, toLabel, effort] of [
     await openSelector(ctx);
     pickItem(ctx, to);
     assert.match(modelBtn(ctx).textContent, new RegExp(toLabel.replace('.', '\\.')));
-    await openSelector(ctx);                                  // refetches the catalog and applies it
+    await openSelector(ctx);
     assert.match(modelBtn(ctx).textContent, new RegExp(toLabel.replace('.', '\\.')), 'the label did not reset');
     assert.deepEqual(checked(ctx), [toLabel], 'the ✓ stays on the explicit pick');
     pickEffort(ctx, effort);
     assert.match(modelBtn(ctx).textContent, new RegExp(toLabel.replace('.', '\\.')), 'changing effort changed only effort');
     assert.equal(effortBtn(ctx), effort);
-    await openSelector(ctx);                                  // …and once more (screenshot sequence)
+    await openSelector(ctx);
     assert.deepEqual(checked(ctx), [toLabel]);
     assert.equal(effortBtn(ctx), effort);
   });
@@ -138,7 +132,7 @@ test('a catalog response pending while an explicit pick is made does not undo it
   const ctx = makePanel({ fetchHandler: freshHandler({ gate: () => (gated ? new Promise((r) => { release = r; }) : Promise.resolve()) }) });
   await openPanel(ctx);
   gated = true;
-  await openSelector(ctx);                                    // the refetch is now in flight; the old catalog paints the menu
+  await openSelector(ctx);
   pickItem(ctx, 'GPT-5.5');
   release();
   await ctx.tick(); await ctx.tick();
@@ -154,12 +148,12 @@ test('a refresh that lands while the effort pane is open keeps its options and �
   pickItem(ctx, 'GPT-5.5');
   gated = true;
   modelBtn(ctx).click(); await ctx.tick();
-  ctx.doc.querySelector('[data-ask-effort-row]').click();     // effort pane, refresh still pending
+  ctx.doc.querySelector('[data-ask-effort-row]').click();
   release();
   await ctx.tick(); await ctx.tick();
   const items = [...ctx.doc.querySelectorAll('.ask-pop-model .ask-effort-item')];
   assert.deepEqual(items.map((i) => i.querySelector('.ask-model-name').textContent), ['minimal', 'low', 'medium', 'high'], 'Codex efforts');
-  assert.deepEqual(items.filter((i) => i.querySelector('.ask-model-check')).map((i) => i.querySelector('.ask-model-name').textContent), ['high']);   // the Claude effort 'high' carried over; Codex lists it
+  assert.deepEqual(items.filter((i) => i.querySelector('.ask-model-check')).map((i) => i.querySelector('.ask-model-name').textContent), ['high']);
   assert.match(modelBtn(ctx).textContent, /GPT-5\.5/);
 });
 
@@ -184,7 +178,7 @@ test('an explicit pick does not leak into a new chat: the configured default eng
   await openPanel(ctx);
   await openSelector(ctx);
   pickItem(ctx, 'GPT-5.5');
-  ctx.doc.querySelector('[data-ask-new-btn]').click();        // restoreBrowserPick(): the stored Codex pick is another engine's
+  ctx.doc.querySelector('[data-ask-new-btn]').click();
   await ctx.tick(); await ctx.tick();
   assert.match(modelBtn(ctx).textContent, /Opus 5\.5/);
   await openSelector(ctx);
@@ -210,7 +204,7 @@ test('an explicit pick the refreshed catalog no longer has falls back to the def
   await openPanel(ctx);
   await openSelector(ctx);
   pickItem(ctx, 'GPT-5.4');
-  catalog = CATALOG;                                          // GPT-5.4 removed
+  catalog = CATALOG;
   await openSelector(ctx);
   assert.match(modelBtn(ctx).textContent, /Opus 5\.5/);
 });
@@ -224,7 +218,7 @@ test('a refresh that drops the active model while the effort pane is open repain
   await openSelector(ctx);
   pickItem(ctx, 'GPT-5.5');
   gated = true;
-  catalog = { ...CATALOG, models: CATALOG.models.filter((m) => m.id !== 'gpt-5.5') };   // GPT-5.5 removed; the refetch below returns this
+  catalog = { ...CATALOG, models: CATALOG.models.filter((m) => m.id !== 'gpt-5.5') };
   modelBtn(ctx).click(); await ctx.tick();
   ctx.doc.querySelector('[data-ask-effort-row]').click();
   release();
@@ -244,15 +238,14 @@ for (const [name, thread, label] of [
     await openSelector(ctx);
     pickItem(ctx, 'GPT-5.5');
     assert.match(modelBtn(ctx).textContent, /GPT-5\.5/);
-    ctx.panel.open({ threadId: TID });                          // switch to another chat
+    ctx.panel.open({ threadId: TID });
     for (let i = 0; i < 4; i++) await ctx.tick();
     assert.match(modelBtn(ctx).textContent, label);
-    await openSelector(ctx);                                    // the refresh must not bring GPT-5.5 back
+    await openSelector(ctx);
     assert.match(modelBtn(ctx).textContent, label);
   });
 }
 
-// ---- "More models": each engine's extra models under its name; Copilot families up front ----
 const CATALOG_MORE = {
   ...CATALOG,
   models: [
@@ -284,7 +277,6 @@ test('each engine\'s list holds the newest of each family; its More models the r
   assert.deepEqual(names(ctx), ['Claude Sonnet 5.5', 'GPT-6.1 Sol', 'Gemini 4 Argon'], 'back to Copilot\'s list, not the main one');
 });
 
-// ---- #943: a chat moves to another engine in place ----
 const CODEX_CHAT = { thread: { model: 'gpt-5.5', effort: 'low', engine: 'codex' }, messages: [
   { id: 'askm_u0000001', seq: 1, role: 'user', text: 'hi', blocks: [] },
   { id: 'askm_00000001', seq: 2, role: 'assistant', text: 'yo', blocks: [], status: 'done', model: 'gpt-5.5', effort: 'low', engine: 'codex' }] };
@@ -332,7 +324,6 @@ test('inside a Codex chat the picker lists every engine and marks the chat\'s ow
   assert.deepEqual(names(ctx), ['Opus 5.5']);
 });
 
-// The catalog's `notReady`: Codex's CLI is not installed on this machine (src/core/ask/models.mjs).
 const NO_CODEX = 'OpenAI Codex is not installed: codex was not found. Install it, or set WORCA_CODEX_BIN to its path.';
 const CATALOG_NO_CODEX = { ...CATALOG, notReady: { codex: NO_CODEX } };
 
@@ -365,8 +356,6 @@ test('Codex not installed: a chat already on Codex keeps its model, tagged with 
 
 const harnessRows = (ctx) => [...ctx.doc.querySelectorAll('.ask-pop-model [data-ask-harness]:not([data-ask-harness-missing])')].map((n) => n.textContent.replace(/›$/, ''));
 const missingRows = (ctx) => [...ctx.doc.querySelectorAll('.ask-pop-model [data-ask-harness-missing]')].map((n) => n.textContent);
-// Claude Code missing is any engine missing: left out of a new chat, listed among the harnesses to set up, kept for a
-// chat already on it. Its setup row opens Connect Claude Code (with that host), else its setup docs, as every engine's.
 const NO_CLAUDE = 'Claude Code is not installed: claude was not found. Install it, or set WORCA_CLAUDE_BIN to its path.';
 const CLAUDE_DOCS = 'https://github.com/worca-org/worca/blob/dev/docs/models.md#claude-code';
 const CATALOG_NO_CLAUDE = { ...CATALOG, askEngine: 'codex', default: CATALOG.defaults.codex, notReady: { claude: NO_CLAUDE }, setupDocs: { claude: CLAUDE_DOCS } };
@@ -431,13 +420,11 @@ test('no harness installed: the button says "Set up a harness", and its menu is 
   assert.equal(ctx.doc.querySelector('.ask-pop-model [data-ask-more-harnesses]'), null);
   ctx.doc.querySelector('.ask-pop-model [data-ask-harness="claude"]').click(); await ctx.tick();
   assert.deepEqual(setups, ['claude']);
-  // Every engine's row opens its own setup dialog, not only Claude's.
   for (const e of ALL_ENGINES.slice(1)) {
     modelBtn(ctx).click(); await ctx.tick();
     ctx.doc.querySelector(`.ask-pop-model [data-ask-harness="${e}"]`).click(); await ctx.tick();
   }
   assert.deepEqual(setups, ALL_ENGINES);
-  // A machine where an installed engine only lacks a model: Add model on it leads, the missing ones below.
   const goose = { ...notReady }; delete goose.goose;
   const one = makePanel({ fetchHandler: handler({ catalog: { ...CATALOG, notReady: goose, setupDocs } }), deps: { openAddModel: () => {} } });
   one.panel.open(); await one.tick(); await one.tick();
@@ -519,7 +506,7 @@ test('while a reply runs, other engines\' models are disabled and nothing is sen
   assert.equal(row(ctx, 'Opus 5.5').disabled, true);
   assert.equal(row(ctx, 'GPT-5.5').disabled, false, 'the chat\'s own engine stays pickable');
   ctx.doc.getElementById('toasts')?.replaceChildren();
-  row(ctx, 'Opus 5.5').dispatchEvent(new ctx.window.Event('click'));   // a plain Event reaches a disabled button's listener; HTMLElement.click() does not
+  row(ctx, 'Opus 5.5').dispatchEvent(new ctx.window.Event('click'));
   await settle(ctx);
   assert.deepEqual(posts, []);
   assert.match(ctx.doc.querySelector('#toasts .toast.err').textContent, /A reply is running/, 'a row enabled from before the reply says why nothing happens');
@@ -659,7 +646,7 @@ test('a resync that finds the chat on another engine (switched in a tab that was
   } });
   assert.equal(modelBtn(ctx).dataset.engine, 'codex');
   moved = true;
-  ctx.panel.onHello([]);   // a reconnect: resync → loadThread of the same chat
+  ctx.panel.onHello([]);
   await settle(ctx);
   assert.equal(modelBtn(ctx).dataset.engine, 'claude');
   assert.match(modelBtn(ctx).textContent, /Opus 5\.5/, 'the next message is not sent with the Codex model the server would refuse');
@@ -681,7 +668,7 @@ test('a chat begun in this tab follows a switch made elsewhere while it was offl
   } });
   ctx.panel.open(); await ctx.tick(); await ctx.tick();
   await openSelector(ctx);
-  pickItem(ctx, 'GPT-5.5');   // a new chat, on Codex: its thread payload has no engine yet
+  pickItem(ctx, 'GPT-5.5');
   ctx.doc.querySelector('textarea.ask-input').value = 'hi';
   ctx.doc.querySelector('[data-ask-send]').click();
   await settle(ctx);
@@ -850,8 +837,6 @@ test('More harnesses: back returns to the models; the row is left out when Add m
   assert.equal(bare.doc.querySelector('.ask-pop-model [data-ask-more-harnesses]'), null);
 });
 
-// A model its engine's chat cannot take (catalog `unavailable`: OpenCode Zen's free models) shows greyed out with the
-// reason: under its harness in More harnesses while the engine has no model a chat can take, else in the engine's section.
 const ZEN_WHY = "OpenCode Zen's free models refuse a request without the shell, and a chat has none";
 const ZEN_SHORT = "Needs a shell tool, which a chat doesn't have";
 const ZEN = { id: 'opencode/deepseek-v4.1-flash-free', label: 'deepseek-v4.1-flash-free (OpenCode)', engine: 'opencode', reason: ZEN_WHY, short: ZEN_SHORT };
@@ -893,7 +878,6 @@ test('an unavailable model on an engine with models sits greyed out at the foot 
   assert.ok(picks.at(-1).compareDocumentPosition(row) & 4, 'after the models a chat can take');
 });
 
-// Add model from the picker's More harnesses: on the way back (app.js addModelOn), the model added becomes the pick.
 test('pickAddedModel: the first added model the engine runs becomes a new chat\'s pick; an unknown or Zen id picks nothing', async () => {
   const OC = { id: 'anthropic/claude-sonnet-5-5', label: 'Sonnet (OpenCode)', efforts: ['medium'], custom: 'global', engine: 'opencode' };
   const catalog = { ...CATALOG, models: [...CATALOG.models, OC], defaults: { ...CATALOG.defaults, opencode: { model: OC.id, effort: 'medium' } }, unavailable: [ZEN] };

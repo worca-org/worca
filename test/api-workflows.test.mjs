@@ -1,24 +1,16 @@
-// test/api-workflows.test.mjs
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 import { rm } from 'node:fs/promises';
 
-import { useTempHome } from './helpers/temp-home.mjs';
+import { useTempHomeUntilRunsStop } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// Outer isolation that outlives the per-suite before/after: /api/run returns a
-// runId and the orchestrator finishes ASYNC in-process, so a store write can
-// land after this file's before/after restores WORCA_HOME. Keeping a temp
-// home set for the whole file means that late write still goes to temp, not ~.
-useTempHome(after);
-
-let homeDir, srv, base, prevHome;
+let srv, base, runs;
+useTempHomeUntilRunsStop(after, () => runs);
 const JSONH = { 'Content-Type': 'application/json' };
 
-/** A minimal VALID v2 graph body — the only shape POST /api/workflows takes
- *  after the v2 break (the v1 steps/feedbacks body is refused with 400). */
 const graphBody = (name) => ({
   version: 2, name, domain: 'coding',
   nodes: [{ id: 'n_task', kind: 'task', x: 0, y: 0, config: {} },
@@ -29,12 +21,9 @@ const graphBody = (name) => ({
 });
 
 before(async () => {
-  // Redirect the global ~/.worca-cc (workflow store) into a sandbox.
-  homeDir = tmpDir('worca-cc-wfapi-');
-  prevHome = process.env.WORCA_HOME;
-  process.env.WORCA_HOME = homeDir;
-  process.env.WORCA_MOCK = '1'; // keep /api/run offline
-  const { app } = await import('../ui/server.mjs'); // imported => no port bind
+  process.env.WORCA_MOCK = '1';
+  const { app, _testing } = await import('../ui/server.mjs');
+  ({ runs } = _testing.ctx);
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -42,11 +31,7 @@ before(async () => {
 
 after(async () => {
   if (srv) await new Promise((r) => srv.close(r));
-  if (prevHome === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prevHome;
   delete process.env.WORCA_MOCK;
-  // Windows: a pipeline dir whose log a finished run still holds open answers
-  // ENOTEMPTY/EBUSY for a moment; retry like test/cli-resume.test.mjs does.
-  await rm(homeDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
 test('GET /api/workflows lists the built-in default first (7-node graph, then wf_lean_build, then wf_memory_defrag) and GET /api/workflows/wf_default returns it with wires', async () => {
@@ -58,7 +43,6 @@ test('GET /api/workflows lists the built-in default first (7-node graph, then wf
       assert.ok(Array.isArray(j.workflows));
       assert.equal(j.workflows[0].id, 'wf_default');
       assert.equal(j.workflows[0].name, 'Default');
-      // After the v2 break the built-in default IS the graph: nodes + wires, no steps.
       assert.equal(j.workflows[0].version, 2);
       assert.equal(j.workflows[0].nodes.length, 7);
       assert.equal(j.workflows[0].steps, undefined, 'no v1 topology on the default');
@@ -98,7 +82,6 @@ test('POST /api/workflows creates a valid template -> 201, then it lists', async
   assert.match(workflow.id, /^wf_/);
   assert.ok(workflow.createdAt && workflow.updatedAt, 'stamped on write');
 
-  // It now appears in the list (after the always-present default).
   const list = await (await fetch(`${base}/api/workflows`)).json();
   assert.ok(list.workflows.some((w) => w.id === workflow.id && w.name === 'Quick Fix'));
 });
@@ -115,7 +98,6 @@ test('DELETE /api/workflows/:id: wf_default 400, unknown 404, a created template
       assert.equal(r.status, 404);
     } },
     { name: 'DELETE /api/workflows/:id removes a created template', run: async () => {
-      // Create one to delete.
       const created = await (await fetch(`${base}/api/workflows`, {
         method: 'POST', headers: JSONH,
         body: JSON.stringify(graphBody('Disposable')),
@@ -126,7 +108,6 @@ test('DELETE /api/workflows/:id: wf_default 400, unknown 404, a created template
       assert.equal(del.status, 200);
       assert.deepEqual(await del.json(), { ok: true });
 
-      // Gone from the list (default still present).
       const list = await (await fetch(`${base}/api/workflows`)).json();
       assert.ok(!list.workflows.some((w) => w.id === id));
       assert.ok(list.workflows.some((w) => w.id === 'wf_default'));
@@ -135,10 +116,8 @@ test('DELETE /api/workflows/:id: wf_default 400, unknown 404, a created template
 });
 
 test('workflow API rejects path-traversal ids (no read, no delete)', async () => {
-  // GET traversal must NOT 200-with-foreign-content; expect 404 (unknown/rejected).
   const g = await fetch(`${base}/api/workflows/${encodeURIComponent('../../package')}`);
   assert.equal(g.status, 404);
-  // DELETE traversal must be refused (400 or 404) and never unlink anything.
   const d = await fetch(`${base}/api/workflows/${encodeURIComponent('../../package')}`, { method: 'DELETE' });
   assert.ok(d.status === 404 || d.status === 400, `expected 404/400, got ${d.status}`);
 });
@@ -148,28 +127,22 @@ test('GET /api/agents returns the palette registry as an ordered array', async (
   assert.equal(r.status, 200);
   const j = await r.json();
   assert.ok(Array.isArray(j.agents), 'agents is an array (palette render order)');
-  // The 4 legacy + 2 new agents from the CONTRACT are present.
   const keys = j.agents.map((a) => a.key);
   for (const k of ['planner', 'refiner', 'implementer', 'reviewer',
                    'manualTestsChecklist', 'manualWebUiTesting']) {
     assert.ok(keys.includes(k), `registry includes ${k}`);
   }
-  // Each pill carries what the palette needs to render.
   const planner = j.agents.find((a) => a.key === 'planner');
   assert.ok(planner.displayName, 'has a displayName');
   assert.ok(planner.color, 'has a color token');
-  // Sorted ascending by .order (palette render order).
   const orders = j.agents.map((a) => a.order);
   assert.deepEqual(orders, [...orders].sort((a, b) => a - b), 'ordered by .order');
-  // Registry serialization carries domain on every agent (?all=1: workspaceScanner
-  // is workspace-only, so the palette list leaves it out).
   const every = (await (await fetch(`${base}/api/agents?all=1`)).json()).agents;
   assert.ok(every.every((a) => typeof a.domain === 'string' && a.domain.length));
   assert.equal(every.find((a) => a.key === 'workspaceScanner').domain, 'shared');
 });
 
 test('POST /api/run accepts a saved workflowId and rejects an unknown one with 400', async () => {
-  // Create a custom workflow, then run it.
   const wf = await (await fetch(`${base}/api/workflows`, {
     method: 'POST', headers: JSONH,
     body: JSON.stringify(graphBody('Run Me')),
@@ -214,7 +187,6 @@ test('PATCH /api/config sets a node model+effort and a feedback cycle count; wit
       });
       assert.equal(r.status, 200);
 
-      // GET reflects the run-config under config.workflows[wfId] + activeWorkflowId.
       r = await fetch(`${base}/api/config?${new URLSearchParams({ projectDir })}`);
       const j = await r.json();
       assert.deepEqual(j.config.workflows[wfId].nodes.s1_0, { model: 'claude-opus-4-8', effort: 'high' });

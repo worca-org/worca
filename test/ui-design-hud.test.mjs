@@ -1,6 +1,3 @@
-// The Design stage's HUD (ui/public/design/hud.mjs): the dark bar under the stage. Its dots, text, line, cost and
-// actions per phase (plan, build, end, halt, none), the in-place Stop question, Resume, Export, × and Hide cursors.
-// It paints the plain object `selectHud` returns (Task 7); `paint` gets it whole, `stopWord` included.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -8,7 +5,6 @@ import { createHud } from '../ui/public/design/hud.mjs';
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-// `o.onExport`: pass an `onExport` (P6 wires it; until then the HUD has none).
 function rig(o = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div class="dz-wrap"></div></body></html>');
   const win = dom.window;

@@ -1,0 +1,153 @@
+import { closeSync, constants as fsc, fstatSync, lstatSync, openSync, readFileSync, readlinkSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { lstat, open, rename, rm, stat } from 'node:fs/promises';
+import { join, sep } from 'node:path';
+import { atomicTmpName } from './fs-atomic.mjs';
+
+const READ_THROUGH = fsc.O_RDONLY | (fsc.O_NONBLOCK ?? 0);
+const READ = READ_THROUGH | (fsc.O_NOFOLLOW ?? 0);
+const WRITE = fsc.O_WRONLY | fsc.O_CREAT | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0);
+const OVERWRITE = WRITE | fsc.O_TRUNC;
+const APPEND = WRITE | fsc.O_APPEND;
+
+export const PASSES = new Set(['EMFILE', 'ENFILE', 'ENOMEM', 'EAGAIN', 'EBUSY', 'EIO', 'ESTALE', 'ENOSPC', 'EDQUOT']);
+
+const notRegular = (path) => Object.assign(new Error(`not a regular file: ${path}`), { code: 'EINVAL' });
+
+const tooLarge = (path, max) => Object.assign(new Error(`over ${max} bytes: ${path}`), { code: 'EFBIG' });
+const outsideRoot = (path) => Object.assign(new Error(`outside its folder: ${path}`), { code: 'EOUTSIDE' });
+const FOLDS = process.platform === 'darwin' || process.platform === 'win32';
+const isIn = (root, p) => {
+  const [top, at] = FOLDS ? [root.toLowerCase(), p.toLowerCase()] : [root, p];
+  return top !== '' && (at === top || at.startsWith(top.endsWith(sep) ? top : top + sep));
+};
+const sameFile = (a, b) => a.dev === b.dev && a.ino === b.ino;
+// Why: Ask the open handle where its file is: a link swapped in and out again fools any check by path.
+const HELD = process.platform === 'linux' ? '/proc/self/fd' : null;
+
+function assertInSync(root, path, fd, st) {
+  if (HELD) { if (!isIn(root, readlinkSync(`${HELD}/${fd}`))) throw outsideRoot(path); return; }
+  for (let i = 0; i < 2; i++) if (!isIn(root, realpathSync.native(path)) || !sameFile(st, statSync(path))) throw outsideRoot(path);
+}
+
+export const openRegularFile = async (path, opts) => (await opened(path, opts)).fh;
+async function opened(path, { follow = false, root = null } = {}) {
+  if (!(await (follow ? stat : lstat)(path)).isFile()) throw notRegular(path);
+  const fh = await open(path, follow ? READ_THROUGH : READ);
+  try {
+    const st = await fh.stat();
+    if (!st.isFile()) throw notRegular(path);
+    if (root !== null) assertInSync(root, path, fh.fd, st);
+    return { fh, st };
+  } catch (err) { await fh.close(); throw err; }
+}
+
+// Why: On Linux the folder is read through its handle, so a link swapped in above it later is not followed.
+export async function openFolderIn(root, path) {
+  const fh = await open(path, fsc.O_RDONLY | (fsc.O_DIRECTORY ?? 0));
+  try {
+    const st = await fh.stat();
+    if (!st.isDirectory()) throw Object.assign(new Error(`not a folder: ${path}`), { code: 'ENOTDIR' });
+    assertInSync(root, path, fh.fd, st);
+    return { at: HELD ? `${HELD}/${fh.fd}` : path, close: () => fh.close().catch(() => {}) };
+  } catch (err) { await fh.close(); throw err; }
+}
+
+export function openRegularFileSync(path, { follow = false, root = null } = {}) {
+  if (!(follow ? statSync : lstatSync)(path).isFile()) throw notRegular(path);
+  const fd = openSync(path, follow ? READ_THROUGH : READ);
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) throw notRegular(path);
+    if (root !== null) assertInSync(root, path, fd, st);
+    return fd;
+  } catch (err) { closeSync(fd); throw err; }
+}
+
+// Why: Files under /proc say they hold 0 bytes and some answer only the first read, so 0 asks for a page.
+export async function readAtMost(fh, limit, size = limit) {
+  let buf = Buffer.allocUnsafe(Math.min(limit, (size || 4095) + 1));
+  let got = 0;
+  while (got < limit) {
+    if (got === buf.length) buf = Buffer.concat([buf], limit);
+    const { bytesRead } = await fh.read(buf, got, buf.length - got, got);
+    if (!bytesRead) break;
+    got += bytesRead;
+    if (got === size) break;
+  }
+  return buf.subarray(0, got);
+}
+
+export async function readRegularBytes(path, { maxBytes = null, follow = false, root = null } = {}) {
+  const { fh, st } = await opened(path, { follow, root });
+  try {
+    if (maxBytes == null) return await fh.readFile();
+    if (st.size > maxBytes) throw tooLarge(path, maxBytes);
+    const buf = await readAtMost(fh, maxBytes + 1, st.size);
+    if (buf.length > maxBytes) throw tooLarge(path, maxBytes);
+    return buf;
+  } finally { await fh.close(); }
+}
+
+export async function readRegularText(path, opts) {
+  return (await readRegularBytes(path, opts)).toString('utf8');
+}
+
+export function readRegularBytesSync(path, { maxBytes = null, follow = false, root = null } = {}) {
+  const fd = openRegularFileSync(path, { follow, root });
+  try {
+    if (maxBytes != null && fstatSync(fd).size > maxBytes) throw tooLarge(path, maxBytes);
+    return readFileSync(fd);
+  } finally { closeSync(fd); }
+}
+
+export function readRegularTextSync(path, opts) {
+  return readRegularBytesSync(path, opts).toString('utf8');
+}
+
+export function regularFileUnder(base, rel) {
+  try {
+    const file = join(base, rel);
+    const st = lstatSync(file);
+    return st.isFile() && realpathSync(file) === join(realpathSync(base), rel) ? st : null;
+  } catch { return null; }
+}
+
+export async function appendRegularFile(path, text) {
+  const fh = await open(path, APPEND);
+  try {
+    if (!(await fh.stat()).isFile()) throw notRegular(path);
+    await fh.writeFile(text);
+  } finally { await fh.close(); }
+}
+
+export function appendRegularFileSync(path, text, { follow = false } = {}) {
+  const fd = openSync(path, follow ? APPEND & ~(fsc.O_NOFOLLOW ?? 0) : APPEND);
+  try {
+    if (!fstatSync(fd).isFile()) throw notRegular(path);
+    writeFileSync(fd, text);
+  } finally { closeSync(fd); }
+}
+
+export async function copyRegularFile(src, dest, { keepMode = false, keepTime = false, follow = false, root = null, exclusive = false, renameFile = rename } = {}) {
+  const from = await openRegularFile(src, { follow, root });
+  const { size, mode, mtimeMs } = await from.stat().catch(async (err) => { await from.close(); throw err; });
+  const tmp = atomicTmpName(dest);
+  const into = async (path, flags) => {
+    const to = await open(path, flags);
+    try {
+      if (size) for await (const chunk of from.createReadStream({ start: 0, end: size - 1, autoClose: false })) await to.writeFile(chunk);
+      if (keepMode) await to.chmod(mode & 0o777);
+      // Why: Git takes a changed file for unchanged when the copy of its
+      // index is newer: keep the old time, rounded down.
+      if (keepTime) { const at = Math.floor(mtimeMs / 1000); await to.utimes(at, at); }
+    } finally { await to.close(); }
+  };
+  try {
+    if (exclusive) { await into(dest, 'wx').catch(async (err) => { if (err?.code !== 'EEXIST') await rm(dest, { force: true }).catch(() => {}); throw err; }); return; }
+    await into(tmp, 'wx');
+    try { await renameFile(tmp, dest); } catch { await into(dest, OVERWRITE); }
+  } finally {
+    await from.close();
+    await rm(tmp, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+  }
+}

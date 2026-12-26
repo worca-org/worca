@@ -1,4 +1,3 @@
-// test/run-report-issue-url.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildIssueUrl, renderIssueBody, issueTitle, ISSUE_URL_MAX }
@@ -7,13 +6,6 @@ import { checkRows } from './helpers/rows.mjs';
 
 const BUGS = 'https://github.com/worca-org/worca/issues';
 
-/**
- * A MAXIMAL payload: every opt-in field a reporter can unlock is present, each
- * carrying a distinctive marker string. The projection guard at the bottom of this
- * file can only fire on a field the fixture actually carries, so a fixture that
- * omits `branch`/`title`/`prompt`/`review.issues`/`files.newFiles` makes that guard
- * dead in both directions — it passed no matter what renderIssueBody printed.
- */
 function payload(over = {}) {
   return {
     schemaVersion: 1, generatedAt: '2026-09-15T10:00:00.000Z',
@@ -104,17 +96,8 @@ test('an over-long body is truncated so the URL never exceeds the cap (default c
   ]);
 });
 
-// ── the cap, one branch per test (or checkRows row) ──────────────────────────────────────────────
-// These replace a single `url.length <= 120 || !url.includes('body=')` assertion.
-// The drop-the-body branch ALWAYS removes `body=`, so that right-hand disjunct was
-// true exactly whenever the left one failed: a test named "the cap is honoured"
-// that no overflow could ever fail. Each branch now gets its own unconditional
-// length assertion (the binary-search branch is a row of the over-long test above).
-
 test('under the body threshold the body is dropped, and the URL is exactly labels + title', () => {
   const p = payload();
-  // 200 clears the 131-char labels+title head but not that head plus the encoded
-  // truncation notice, so this lands squarely in the drop-the-body branch.
   const { url, body, truncated, length } = buildIssueUrl(p, { bugsUrl: BUGS, maxLength: 200 });
   assert.equal(truncated, true);
   assert.equal(body, '', 'the body is dropped whole, not trimmed');
@@ -127,9 +110,6 @@ test('under the body threshold the body is dropped, and the URL is exactly label
 test('the URL NEVER exceeds maxLength — across caps, percent-encoded bodies and emoji free text', async () => {
   await checkRows([
     { name: 'the URL NEVER exceeds maxLength — below the head it sheds the title, then the query', run: () => {
-      // Plan §15 checklist item 7 is stated unconditionally, so it is tested that way.
-      // The previous version returned the full 131-char labels+title head at every cap
-      // from 130 down to 0, overflowing every one of them.
       const p = payload();
       for (const maxLength of [400, 200, 131, 130, 100, 73, 72, 60, 52, 51, 10, 1, 0]) {
         const { url, truncated, length } = buildIssueUrl(p, { bugsUrl: BUGS, maxLength });
@@ -140,15 +120,11 @@ test('the URL NEVER exceeds maxLength — across caps, percent-encoded bodies an
       }
     } },
     { name: 'percent-encoding is counted, not the raw character count', run: () => {
-      // Newlines and pipes encode to 3 chars each; a naive length check would pass a
-      // body that the encoded URL blows past.
       const { url } = buildIssueUrl(payload({ expectation: '\n'.repeat(2000) }),
         { bugsUrl: BUGS, maxLength: 4000 });
       assert.ok(url.length <= 4000, `encoded URL is ${url.length}`);
     } },
     { name: 'an emoji in the free text does not crash the truncator', run: () => {
-      // A prefix slice can cut a surrogate PAIR in half, and bare encodeURIComponent
-      // throws `URIError: URI malformed` on a lone surrogate. One 🙂 is enough.
       const emoji = payload({ expectation: '🙂'.repeat(4000) });
       const { url, truncated } = buildIssueUrl(emoji, { bugsUrl: BUGS });
       assert.equal(truncated, true);
@@ -159,21 +135,10 @@ test('the URL NEVER exceeds maxLength — across caps, percent-encoded bodies an
   ]);
 });
 
-// ── the body is a STRICT PROJECTION of the payload ────────────────────────────
-// The preview <pre> shows the payload; the issue BODY is the other thing that
-// leaves the machine, and it is NOT in the preview. Plan checklist #15 calls that
-// safe only because the body prints a FIXED row set — a short, curated projection —
-// so a field landing in the payload never silently lands in the issue too.
-//
-// These tests are what keep that true as the body grows, so they run against the
-// MAXIMAL fixture above: every gated field present, each with its own marker. A
-// fixture missing those fields cannot fail these regexes whatever the body prints.
 test('the body prints only its curated rows, never the payload fields it does not name', () => {
   const p = payload();
   const body = renderIssueBody(p);
 
-  // Each marker below IS carried by `p` — assert it against the payload first, so a
-  // future fixture edit that drops the field turns these into failures, not no-ops.
   assert.equal(p.files.newFiles[0].path, 'src/acme/billing.mjs');
   assert.equal(p.review.issues[0].location, 'src/acme/billing.mjs:42');
   assert.equal(p.review.issues[0].title, 'unguarded write');

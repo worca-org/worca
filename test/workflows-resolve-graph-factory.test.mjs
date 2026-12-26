@@ -1,6 +1,3 @@
-// test/workflows-resolve-graph-factory.test.mjs — resolveGraph's factory model layer (src/core/factory-models.mjs): the
-// built-in graphs pin no model, the factory defaults sit at the template's old position, a factory default that needs
-// the Claude Code sign-in is dropped while signed out (with a note), and a user-set one is listed in `signInBlocked`.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
@@ -20,9 +17,6 @@ let home;
 let reg;
 const KEYS = ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK'];
 const GW = 'gw-s46';
-/** A saved workflow laid out as the old wf_shape (its constant left in plan 08, 08-12a): the plan role review n_roles
- *  with Product as its second opinion. Saved, so a factory default reads source `default` where the built-in read
- *  `template`. */
 let SHAPE;
 function planRolesGraph() {
   const agent = (id, key, config = {}) => ({ id, kind: 'agent', key, x: 0, y: 0, config });
@@ -59,7 +53,6 @@ after(() => {
   for (const k of KEYS) { if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k]; }
   rmSync(home, { recursive: true, force: true });
 });
-/** The user settings file, keeping the routed catalog entries addGlobalModel stored (`models`). */
 function writeUser(obj) {
   mkdirSync(join(home, '.worca-cc'), { recursive: true });
   const file = join(home, '.worca-cc', 'settings.json');
@@ -279,7 +272,6 @@ test('every engine has roles: a Copilot run takes its steps from the Copilot rol
 });
 const byKeyOf = (r, k) => Object.values(r.nodes).find((n) => n.authoredKey === k);
 
-// --- #1450: no silent Claude Code default -----------------------------------
 const byKeyAll = (r, k) => Object.values(r.nodes).filter((n) => n.authoredKey === k);
 
 test('an empty role on Claude resolves to Worca\'s default with modelSource worca-default; signed out it stays empty (null)', async () => {

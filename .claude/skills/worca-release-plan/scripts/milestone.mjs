@@ -1,12 +1,4 @@
 #!/usr/bin/env node
-// Put PRs and issues into a release milestone.
-//
-//   node milestone.mjs --title 1.23.1 [--repo owner/name] [--create] [--apply] <number>...
-//
-// Without --apply it only prints the plan: whether the milestone exists and,
-// for each number, "assign", "already" or "other:<milestone>". It never
-// overwrites another milestone. --create makes the milestone when it is
-// missing; --apply assigns every "assign" item. Prints JSON on stdout.
 
 import { execFileSync } from 'node:child_process';
 

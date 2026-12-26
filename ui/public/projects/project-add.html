@@ -1,14 +1,9 @@
-    <!-- ===== Add-project modal ===== -->
     <div id="project-add-modal" class="viewer-modal confirm-modal hidden" role="dialog" aria-modal="true" aria-labelledby="proj-add-title">
       <div class="card dlg">
         <div class="dlg-head">
           <div class="card-head">
             <h2 id="proj-add-title">Add project</h2>
           </div>
-          <!-- Three ways in: New (a name), Folder, Clone from URL. New makes <projects root>/<folder name>
-               (POST /api/projects/create, a dry run on every keystroke fills Location); Folder registers a
-               folder already on this machine (GET /api/projects/probe fills the detect row); Clone from URL
-               clones into the projects folder on the server (POST /api/projects/clone). Opens on New. -->
           <div class="md-tabs tabs proj-add-tabs" id="proj-add-tabs" role="tablist" aria-label="How to add the project">
             <button type="button" class="md-tab tab" role="tab" id="proj-add-tab-new" data-mode="new" aria-selected="true" aria-controls="proj-add-new-pane">New</button>
             <button type="button" class="md-tab tab" role="tab" id="proj-add-tab-folder" data-mode="folder" aria-selected="false" aria-controls="proj-add-folder-pane">Folder</button>
@@ -43,7 +38,6 @@
           </div>
           <label class="switch-row proj-add-git" id="proj-add-git-row" data-needs-git hidden><input id="proj-add-git" class="sw-input" type="checkbox" role="switch"><span class="switch"></span><span class="txt">Use git</span></label>
           <div id="proj-add-clone-pane" role="tabpanel" aria-labelledby="proj-add-tab-clone" hidden>
-            <!-- The hardened box only (worca-box.mjs): why New and Folder are not offered. -->
             <p class="hint proj-add-box-note" id="proj-add-box-note" hidden></p>
             <div class="field">
               <label for="proj-clone-url">Repository URL</label>
@@ -58,8 +52,6 @@
               <input id="proj-clone-name" class="input" type="text" spellcheck="false" autocomplete="off" placeholder="the repository name" />
             </div>
           </div>
-          <!-- Chat runs: source branch, for a project that will use git; app.js fills the words from
-               src/shared/chat-source-branch.mjs. Last in the body: under Use git, and under the clone fields. -->
           <div class="field" id="proj-add-source-branch-field" data-needs-git hidden>
             <label for="proj-add-source-branch"></label>
             <div class="path-row">
@@ -79,7 +71,6 @@
       </div>
     </div>
 
-    <!-- ===== Use git / Link remote modal (POST /api/projects/:key/git-init) ===== -->
     <div id="project-git-modal" class="viewer-modal confirm-modal hidden" role="dialog" aria-modal="true" aria-labelledby="proj-git-title" aria-describedby="proj-git-lead">
       <div class="card dlg">
         <div class="dlg-head">
@@ -90,7 +81,6 @@
         <div class="dlg-body">
           <p class="confirm-message" id="proj-git-lead"></p>
           <div class="field">
-            <!-- type=text: type=url would mark the scp form git@host:owner/repo.git invalid. -->
             <label for="proj-git-url">Remote URL <span class="opt" id="proj-git-url-opt">(optional)</span></label>
             <input id="proj-git-url" class="input" type="text" spellcheck="false" autocomplete="off" placeholder="https://github.com/owner/repo or git@github.com:owner/repo.git" />
           </div>
@@ -105,10 +95,6 @@
       </div>
     </div>
 
-    <!-- ===== Add several projects: review list (multi-folder add) ===== -->
-    <!-- One row per picked folder: include tick, editable name (the folder name by default), the
-         path, and after Add its outcome. POST /api/projects/bulk adds the valid rows; a skipped
-         row keeps its reason until it is renamed and added again, or the dialog is closed. -->
     <div id="project-bulk-modal" class="viewer-modal confirm-modal project-bulk-modal hidden" role="dialog" aria-modal="true" aria-labelledby="proj-bulk-title">
       <div class="card dlg">
         <div class="dlg-head">

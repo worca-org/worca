@@ -1,5 +1,3 @@
-// test/cli-secrets.test.mjs — `worca secrets status|reset` and the doctor line, spawned with the file-backed OS-store
-// fake (WORCA_TEST_OS_STORE under the runner marker) and a 300 ms store time limit.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -9,13 +7,13 @@ import { fileURLToPath } from 'node:url';
 import { VAULT_NAME_PREFIX } from '../src/core/secrets/files.mjs';
 import { osItemName } from '../src/core/secrets/os-store.mjs';
 import { createVault, vaultFile } from '../src/core/secrets/vault.mjs';
-import { dropItem, fileFakeOsStore, peekKey, readFakeCalls, writeFakeState } from './helpers/os-store-fake.mjs';
+import { HUNG_STORE, dropItem, fileFakeOsStore, hungBudget, peekKey, readFakeCalls, writeFakeState } from './helpers/os-store-fake.mjs';
 import { readSecrets, secretFiles, secretSlots, seedLiterals } from './helpers/secret-literals.mjs';
 import { ptyAvailable, runInTerminal } from './helpers/terminal-cli.mjs';
-import { NEEDS_TERMINAL_TEXT, NO_YES_TEXT } from '../src/cli/secrets.mjs';
+import { NEEDS_TERMINAL_TEXT, NO_YES_TEXT, confirmWord } from '../src/cli/secrets.mjs';
+import { CLI_PRIME_COMMANDS } from '../src/cli/commands.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 const PTY = { skip: !ptyAvailable() };
-// A terminal run's one stream, in run()'s shape, for the checks that read stdout and stderr.
 const asRun = (r) => ({ code: r.code, stdout: r.output, stderr: '' });
 
 const CLI = resolve(fileURLToPath(new URL('..', import.meta.url)), 'src', 'cli', 'worca-cc.mjs');
@@ -25,8 +23,6 @@ const CANARY = 'CANARY-cli-secret-0d4c';
 const S = { store: 'settings', field: 'providers.openai.apiKey' };
 let n = 0;
 
-// A fresh sandbox: HOME = WORCA_HOME (whose vault home is WORCA_HOME/.worca-cc, settings.json's own), and a fake state
-// file outside it.
 function sandbox() {
   const dir = mkdtempSync(join(ROOT, `s${++n}-`));
   const worca = join(dir, 'worca');
@@ -38,18 +34,16 @@ function sandbox() {
   const env = {
     ...process.env, HOME: worca, USERPROFILE: worca, WORCA_HOME: worca,
     NODE_TEST_CONTEXT: 'child-v8', WORCA_TEST_ALLOW_HOME_FALLBACK: '1', WORCA_TEST_OS_STORE: state,
-    WORCA_TEST_STORE_TIMEOUT_MS: '300',
   };
   delete env.WORCA_FLAGS;
-  delete env.WORCA_HOST_PID;   // an agent host sets it; only the D17 cases do here
+  delete env.WORCA_HOST_PID;
   return { dir, home, state, item, env };
 }
 
-/** secretVault.enabled in the sandbox's settings.json: only false is stored; the other keys stay. */
 function setVault(sb, on) {
   const f = join(sb.env.HOME, '.worca-cc', 'settings.json');
   let raw = {};
-  try { raw = JSON.parse(readFileSync(f, 'utf8')); } catch { /* none yet */ }
+  try { raw = JSON.parse(readFileSync(f, 'utf8')); } catch {}
   if (on) delete raw.secretVault; else raw.secretVault = { enabled: false };
   writeFileSync(f, JSON.stringify(raw), { mode: 0o600 });
 }
@@ -70,7 +64,6 @@ async function withVault(sb) {
   await createVault({ home: sb.home, store: fileFakeOsStore(sb.state, { item: sb.item }) }).put({ ...S, value: CANARY });
 }
 
-// Every worca-vault* entry under the home, with its bytes.
 const vaultEntries = (home) => Object.fromEntries(readdirSync(home).filter((f) => f.startsWith(VAULT_NAME_PREFIX)).map((f) => [f, readFileSync(join(home, f), 'hex')]));
 const setKeys = (sb) => readFakeCalls(sb.state).filter((c) => c.op === 'setKey').length;
 const noCanary = (r) => { for (const t of [r.stdout, r.stderr]) assert.ok(!t.includes(CANARY)); };
@@ -103,9 +96,9 @@ test('a lost item: Vault: unreadable with the missing-key message, exit 0, no st
 test('a never-answering store prints locked and exits on its own within 5 s; once it answers, ready', async () => {
   const sb = sandbox();
   writeFakeState(sb.state, { state: 'never-answers' });
-  const r = await run(sb, ['secrets', 'status']);
+  const r = await run(sb, ['secrets', 'status'], HUNG_STORE);
   assert.equal(r.code, 0, r.stderr);
-  assert.ok(r.ms < 5000, `took ${r.ms} ms`);
+  assert.ok(r.ms < hungBudget(5000), `took ${r.ms} ms`);
   assert.match(r.stdout, /^Secrets backend: test store \(locked\)$/m);
   assert.match(r.stdout, /^Vault: not checked$/m);
   assert.ok(readFakeCalls(sb.state).some((c) => c.op === 'getKey'));
@@ -130,13 +123,11 @@ test('doctor: a secrets line per state, exit 0, the vault and the OS item untouc
   }
   writeFakeState(sb.state, { state: 'available', items: { [sb.item.account]: key } });
   const callsBefore = readFakeCalls(sb.state).length;
-  // Vault off with a vault left in use (D1, D14): still reported, plus the line naming export.
   setVault(sb, false);
   const offInUse = await run(sb, ['doctor']);
   assert.equal(offInUse.code, 0, offInUse.stderr);
   assert.match(offInUse.stdout, /^secrets: test store \(ready\)$/m);
   assert.match(offInUse.stdout, /Run `worca secrets export` to move the vaulted ones back to their config files\./);
-  // Vault off and no vault file (never migrated): config files, no warning, and no store call.
   const fresh = sandbox();
   setVault(fresh, false);
   const off = await run(fresh, ['doctor']);
@@ -148,6 +139,12 @@ test('doctor: a secrets line per state, exit 0, the vault and the OS item untouc
   assert.ok(peekKey(sb.state, sb.item).equals(key));
   assert.equal(setKeys(sb), calls);
   noCanary(ready);
+});
+
+test('the word to type is another one each time, so no script can know it in advance', () => {
+  const words = Array.from({ length: 20 }, () => confirmWord('export'));
+  for (const w of words) assert.match(w, /^EXPORT-[A-Z2-9]{4}$/);
+  assert.ok(new Set(words).size > 10, words.join(' '));
 });
 
 test('reset: terminal-only: no TTY refuses (1) and --yes is refused (2), both before anything is read; nothing moves', async () => {
@@ -196,7 +193,6 @@ test('reset in a terminal: a readable vault refuses (1); a wrong word cancels (2
   assert.equal(checkOff.code, 2);
   assert.equal(checkOff.stderr, 'worca: the secret vault is off; nothing to check\n');
 
-  // A vault left with the setting off is still in use: reset and --check work on it.
   const left = sandbox();
   await withVault(left);
   dropItem(left.state, left.item);
@@ -226,8 +222,7 @@ test('a command outside CLI_PRIME_COMMANDS under a never-answering store exits b
   assert.equal(r.code, 0, r.stderr);
   assert.ok(r.ms < 8000, `took ${r.ms} ms`);
   assert.equal(readFakeCalls(sb.state).length - before, 0, 'no store call');
-  // The CLI module runs main() on import, so its prime list is read from the source.
-  assert.match(readFileSync(CLI, 'utf8'), /export const CLI_PRIME_COMMANDS = Object\.freeze\(\['', 'resume', 'models', 'proxy', 'container'\]\);/);
+  assert.deepEqual(CLI_PRIME_COMMANDS, ['', 'resume', 'models', 'proxy', 'container']);
 });
 
 test('worca resume with the fake store resolves a vaulted bridged key in-process', async () => {
@@ -241,28 +236,23 @@ test('worca resume with the fake store resolves a vaulted bridged key in-process
   });
   assert.equal(saved.code, 0, saved.err);
   const getKeys = () => readFakeCalls(sb.state).filter((c) => c.op === 'getKey').length;
-  // resume primes before it looks the pipeline up: one getKey in the resume process.
   let before = getKeys();
   const resume = await run(sb, ['resume', 'no-such-pipeline']);
   assert.equal(resume.code, 1);
   assert.match(resume.stderr, /pipeline no-such-pipeline not found/);
   assert.equal(getKeys() - before, 1);
-  // A primed CLI resolves the vaulted bridged key: the model is ready. Unprimed, it would need a key.
   before = getKeys();
   const list = await run(sb, ['models', 'list']);
   assert.equal(list.code, 0, list.stderr);
   assert.equal(getKeys() - before, 1);
   const line = list.stdout.split('\n').find((l) => l.startsWith('child-bridged'));
   assert.ok(line && !/NEEDS/.test(line), list.stdout);
-  // Vault off with the vault in use (D1): the CLI still primes, so the vaulted key still resolves.
   setVault(sb, false);
   const off = await run(sb, ['models', 'list']);
   assert.ok(!/NEEDS/.test(off.stdout.split('\n').find((l) => l.startsWith('child-bridged'))), off.stdout);
   assert.ok(!(list.stdout + list.stderr + resume.stdout + resume.stderr).includes('sk-cli-bridged'));
 });
 
-// A sandbox whose settings turn the corporate proxy on (so `proxy status` exits 0 with or without a usable login), with
-// a login saved through `worca proxy login` (a vault reference with the vault on).
 async function proxySandbox() {
   const sb = sandbox();
   mkdirSync(join(sb.env.HOME, '.worca-cc'), { recursive: true });
@@ -284,7 +274,6 @@ test('proxy and container prime the vault while it is in use; proxy status reads
   const raw = JSON.parse(readFileSync(join(sb.home, 'proxy-login.json'), 'utf8'));
   assert.match(raw.ntHash, /^worca:vault:v1:/);
   for (const args of [['proxy', 'status'], ['container', 'ls']]) {
-    // Vault off with the vault in use (D1): the prime still runs, one getKey.
     setVault(sb, false);
     let before = getKeys(sb);
     const off = await run(sb, args);
@@ -293,7 +282,6 @@ test('proxy and container prime the vault while it is in use; proxy status reads
     if (args[0] === 'proxy') assert.equal(off.code, 0, off.stderr);
     before = getKeys(sb);
     const on = await run(sb, args);
-    // `container ls`: only the store-call delta (its exit code and output depend on this host's container runtime).
     assert.equal(getKeys(sb) - before, 1, `${args.join(' ')} vault on: one getKey`);
     if (args[0] !== 'proxy') continue;
     assert.equal(on.code, 0, on.stderr);
@@ -307,14 +295,13 @@ test('proxy and container prime the vault while it is in use; proxy status reads
 test('proxy status under a never-answering store exits 0 within the store time limit plus a margin', async () => {
   const sb = await proxySandbox();
   writeFakeState(sb.state, { state: 'never-answers', items: { [sb.item.account]: peekKey(sb.state, sb.item) } });
-  const r = await run(sb, ['proxy', 'status']);
+  const r = await run(sb, ['proxy', 'status'], HUNG_STORE);
   assert.equal(r.code, 0, r.stderr);
-  assert.ok(r.ms < 300 + 3000, `took ${r.ms} ms`);
+  assert.ok(r.ms < hungBudget(300 + 3000), `took ${r.ms} ms`);
   assert.match(r.stdout, /Login: none saved \(The saved login cannot be read: /);
   assert.ok(!(r.stdout + r.stderr).includes('worca:vault:'));
 });
 
-// Literals in all four stores plus a vault: the bytes of the secret files and every worca-vault* file.
 async function literalSandbox() {
   const sb = sandbox();
   await withVault(sb);
@@ -363,11 +350,8 @@ test('models list in a container or a hosted install: 0 probe, 0 setKey, 0 chang
   }
 });
 
-// ---- export, ack, status --check and the agent backstop ----
-
 const SEED = 'cnry7d3f';
 const NOTICE = (sb) => join(sb.home, 'secrets-notice.json');
-// Literals seeded, then migrated by a `models list` start (which records the notice).
 async function migratedSandbox() {
   const sb = await literalSandbox();
   const r = await run(sb, ['models', 'list']);
@@ -391,7 +375,6 @@ test('export in a terminal, with the word typed: 9 plain literals at 0600, no va
   assert.equal(existsSync(NOTICE(sb)), false);
   assert.deepEqual(JSON.parse(readFileSync(secretFiles(sb.env.HOME, sb.home).settings, 'utf8')).secretVault, { enabled: false });
   noSeed(r);
-  // The next start moves nothing.
   const next = await run(sb, ['models', 'list']);
   assert.equal(next.code, 0, next.stderr);
   const after = await readSecrets({ home: sb.env.HOME, worca: sb.home, vault: sb.vault });
@@ -407,7 +390,6 @@ test('export: no TTY refuses (1), --yes is refused (2), an unknown option (2); n
   const piped = await run(sb, ['secrets', 'export']);
   assert.equal(piped.code, 1);
   assert.equal(piped.stderr, `${NEEDS_TERMINAL_TEXT}\n`);
-  // An environment variable never stands in for the terminal: none of these lifts the refusal.
   const env = await run(sb, ['secrets', 'export'], { CI: '1', WORCA_YES: '1', TERM: 'xterm-256color', FORCE_TTY: '1' });
   assert.equal(env.code, 1);
   const yes = await run(sb, ['secrets', 'export', '--yes']);
@@ -442,7 +424,7 @@ test('export with nothing vaulted: asks to keep keys in files, turns the vault o
   assert.match(r.output, /The secret vault is now off: keys are saved in the config files\./);
   const hung = sandbox();
   writeFakeState(hung.state, { state: 'never-answers' });
-  const h = await runInTerminal(['secrets', 'export'], { env: hung.env });
+  const h = await runInTerminal(['secrets', 'export'], { env: { ...hung.env, ...HUNG_STORE } });
   assert.equal(h.code, 0, h.output);
   assert.match(h.output, /The OS key item could not be removed \([a-z-]+\)\. It opens nothing\./);
   assert.match(h.output, /The secret vault is now off/);

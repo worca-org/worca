@@ -1,10 +1,5 @@
-// test/ui-sets-project.test.mjs — the project Sets tab (skills registry spec §6.5): the pill label "Sets" (key mcp),
-// "Skills in runs on X" from POST /api/mcp/preview's `skills` (qualified names, set links, statuses, skip reasons, the
-// blocked-layer and newer lines); the workspace Overview's read-only "Sets from member projects" (§6.6, F7) and the
-// Settings › Ask Worca block (§6.12).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { renderSkillResolution, mountProjectMcp, paintMcpResolution, renderMemberSets, paintAskMcpBlock } from '../ui/public/mcp-view.mjs';
@@ -31,7 +26,6 @@ const SKILLS = {
   ],
   plugins: [{ setId: 'billing', setName: 'Billing', pluginName: 'billing', renamedPlugin: false, skills: ['pdf-tools', 'release-notes'] },
     { setId: 'general', setName: 'General', pluginName: 'general', renamedPlugin: false, skills: ['release-notes'] }],
-  // As P4's preview sends them: every skipped row carries its set's plugin name and the qualified name.
   skipped: [
     { setId: 'billing', setName: 'Billing', pluginName: 'billing', qualifiedName: 'billing:db-migrations', skillId: 'skill:library:db-migrations',
       name: 'db-migrations', reason: 'off', why: 'off' },
@@ -127,21 +121,25 @@ test('the project Sets tab paints Servers and Skills in runs on X; paintMcpResol
   assert.deepEqual([...host.querySelectorAll('h2')].map((x) => x.textContent), ['Servers in runs on billing']);
 });
 
-// ── the booted project page ──────────────────────────────────────────────────
 const html = readIndexHtml();
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 class WSStub { constructor() { WSStub.last = this; this._l = {}; } send() {} close() {}
   addEventListener(t, fn) { (this._l[t] = this._l[t] || []).push(fn); } _open() { (this._l.open || []).forEach((fn) => fn({})); } }
 
-test('the booted project page: the pill reads "Sets" (key mcp) and the tab shows Skills in runs', async () => {
+test('the booted app: a project\'s pill reads "Sets" (key mcp) and shows Skills in runs; a workspace\'s Overview shows its members\' sets', async () => {
   const dom = trackDom(new JSDOM(html, { url: 'http://localhost:4321/' }));
   const { window } = dom;
   window.Element.prototype.scrollIntoView = function () {};
   window.WebSocket = WSStub;
   window.requestAnimationFrame = (fn) => setTimeout(fn, 0);
-  window.fetch = (u) => {
+  const previews = [];
+  window.fetch = (u, opts = {}) => {
     const s = String(u);
     const json = (data) => Promise.resolve({ ok: true, status: 200, json: async () => data });
+    if (s === '/api/mcp/preview') previews.push(JSON.parse(opts.body).target);
+    if (s === '/api/workspaces') return json({ workspaces: [{ id: 'wks-pair-00000001', name: 'Pair', description: '', exists: [true, true],
+      projectPaths: ['/Users/me/dev/alpha', '/Users/me/dev/beta'], projectKeys: ['alpha-00000001', 'beta-00000002'] }] });
+    if (s.startsWith('/api/team-metrics/scopes') || s.startsWith('/api/policy/scopes')) return json({ projects: [], workspaces: [], scopes: { projects: [], workspaces: [] }, anyEnabled: false });
     if (s.startsWith('/api/mcp/projects/')) return json({ sets: [], includeGeneral: true, none: false, team: null, choices: [] });
     if (s === '/api/mcp/preview') return json(PREVIEW);
     if (s === '/api/mcp/sets') return json({ sets: SETS });
@@ -162,9 +160,18 @@ test('the booted project page: the pill reads "Sets" (key mcp) and the tab shows
   assert.equal(tab.textContent.trim(), 'Sets');
   assert.ok(tab.classList.contains('active'));
   assert.equal(d.querySelector('#proj-detail .pd-sec[data-sec="mcp"] .sk-resolution h2').textContent, 'Skills in runs on alpha');
+
+  window.location.hash = 'workspaces/wks-pair-00000001';
+  await settle(); await settle();
+  const host = d.querySelector('#ws-detail .pd-sec[data-sec="overview"] .wd-mcp');
+  assert.equal(host.dataset.minLevel, 'advanced');
+  assert.deepEqual(previews.at(-1), { workspaceId: 'wks-pair-00000001' });
+  assert.equal(host.querySelector('.sk-members h2').textContent, 'Sets from member projects');
+  assert.match(host.querySelector('.sk-res-group .label').textContent, /^Servers in runs on Pair · /, 'the workspace by its name');
+  assert.deepEqual([...host.querySelectorAll('.mcp-usedby a.chip')].map((a) => [a.textContent.split(' · ')[0], a.getAttribute('href')]),
+    [['alpha', '#projects/alpha-00000001/mcp'], ['beta', '#projects/beta-00000002/mcp']], 'each member links to its Sets tab');
 });
 
-// ── Task 8: the workspace Overview and Settings › Ask Worca ──────────────────
 const MEMBERS = [{ key: BILLING, name: 'billing' }, { key: SHOP, name: 'shop' }];
 
 test('workspace Overview: "Sets from member projects" — member chips with set counts, servers and skills with a From column; read-only', async () => {
@@ -206,8 +213,6 @@ test('workspace Overview: "Sets from member projects" — member chips with set 
   const failed = renderMemberSets(doc, { name: 'checkout', preview: { ...PREVIEW, skills: null }, sets: SETS, members: MEMBERS });
   assert.deepEqual([...failed.querySelectorAll('.sk-res-group')[1].querySelectorAll('p.hint')].map((p) => p.textContent),
     ['Skills from sets could not be resolved: reload the page to try again'], 'a failed skills half is not "no skills"');
-  const js = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
-  assert.match(js, /paintMcpResolution\(mcp, \{ target: \{ workspaceId: id \}, title: w\.name \|\| w\.id, members: memberProjects, api: mcpApi \}\)/, 'buildWdOverview paints it');
 });
 
 test('Settings › Chat: General\'s servers and skills as chips, the edit link, the Skill-tool line', async () => {

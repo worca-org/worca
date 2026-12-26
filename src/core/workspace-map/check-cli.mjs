@@ -1,12 +1,3 @@
-// src/core/workspace-map/check-cli.mjs
-// The agents' self-check (spec D19). An agent writes survey.json / usage.json / synthesis.json,
-// runs this file against it, and fixes every line it prints until it prints OK:
-//   node check-cli.mjs survey    <file> --extract <extract.json>
-//   node check-cli.mjs usage     <file> --catalog <catalog.json>
-//   node check-cli.mjs synthesis <file> --map     <workspace-map.json>
-// exit 0 + "OK" | exit 1 + ≤ 50 error lines | exit 2 usage error. Member keys and entry ids come
-// from the reference file. A missing or unparsable <file> is exit 1 "file: …".
-
 import { readFile, realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,8 +8,6 @@ const SELF = fileURLToPath(import.meta.url);
 const REF_FLAG = Object.freeze({ survey: 'extract', usage: 'catalog', synthesis: 'map' });
 const MAX_LINES = 50;
 
-/** → `"<node>" "<this file>" <kind> "<OUT>" --<refFlag> "<ref>"`. The literal token <OUT> is left
- *  for the agent to replace with its output path (the briefs say so). */
 export function checkerCommand(kind, { ref } = {}) {
   const flag = Object.hasOwn(REF_FLAG, kind) ? REF_FLAG[kind] : null;
   if (!flag) throw new TypeError(`checkerCommand: unknown kind ${kind}`);
@@ -38,9 +27,7 @@ function refOf(kind, doc) {
   return { memberKeys: (Array.isArray(doc?.members) ? doc.members : []).map((m) => m?.key).filter(Boolean) };
 }
 
-/** → exit code. `print` receives every output line (stdout by default). */
 export async function main(argv, { print: write = (line) => process.stdout.write(`${line}\n`) } = {}) {
-  // One physical line per message: a JSON parse error or an echoed key may hold newlines (and a line reading OK).
   const print = (line) => write(String(line).replace(/[\r\n]+/g, ' '));
   const args = Array.isArray(argv) ? argv : [];
   const [kind, file, flag, ref] = args;
@@ -66,8 +53,6 @@ export async function main(argv, { print: write = (line) => process.stdout.write
   const { ok, errors } = check(doc, refOf(kind, refDoc));
   if (ok) { print('OK'); return 0; }
   const shown = errors.length > MAX_LINES ? errors.slice(0, MAX_LINES - 1) : errors;
-  // One physical line per error: a member key or entry id holding a newline (echoed in the path)
-  // must neither break the ≤ 50-line promise nor print a line reading "OK".
   for (const e of shown) print(e);
   if (errors.length > shown.length) print(`… and ${errors.length - shown.length} more errors`);
   return 1;

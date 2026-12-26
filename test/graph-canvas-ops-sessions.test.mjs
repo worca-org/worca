@@ -1,4 +1,3 @@
-// test/graph-canvas-ops-sessions.test.mjs — chat can create, extend and dissolve a session; it can never break one silently.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyCanvasOps, buildGraph, newRealErrors } from '../src/shared/graph/canvas-ops.mjs';

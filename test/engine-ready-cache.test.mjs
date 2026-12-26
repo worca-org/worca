@@ -1,4 +1,3 @@
-// test/engine-ready-cache.test.mjs — the import-free readiness cache the text surfaces read (engines/ready-cache.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { storeReadiness, readyEnginesCached, resetEngineReadiness, READINESS_TTL_MS } from '../src/core/engines/ready-cache.mjs';

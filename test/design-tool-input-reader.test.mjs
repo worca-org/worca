@@ -1,4 +1,3 @@
-// test/design-tool-input-reader.test.mjs — incremental reader for streamed tool arguments (P2 Task 3).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -51,7 +50,6 @@ test('an empty feed is a no-op and end() is idempotent', () => {
 });
 test('no chunk ends inside a surrogate pair, raw or escaped, and only a close is empty', () => {
   const endsHigh = (s) => { const c = s.charCodeAt(s.length - 1); return c >= 0xd800 && c <= 0xdbff; };
-  // A feed whose only decoded text is a held high surrogate makes no call at all, not an empty one.
   const sound = (c) => !endsHigh(c.chunk) && (c.chunk !== '' || c.done);
   for (const json of forms) {
     for (let i = 0; i <= json.length; i++) for (const c of run([json.slice(0, i), json.slice(i)])) assert.ok(sound(c), `split ${i}: ${JSON.stringify(c)}`);
@@ -85,12 +83,6 @@ test('file_path is reported once; a repeated field is skipped', () => {
     { field: 'file_path', chunk: '/a', done: true }, { field: 'content', chunk: 'x', done: false }, { field: 'content', chunk: '', done: true }]);
 });
 
-/**
- * The main-stream `Write` tool_use blocks of a recorded stream-json capture, each as its raw
- * `input_json_delta` chunks. Read from the raw frames, not through the normalizer: the reader
- * must stand on what the CLI streams. Block indices restart per message, so a block is open
- * from its `content_block_start` to the `content_block_stop` of the same index.
- */
 function recordedWrites(lines) {
   const blocks = [];
   let open = null;
@@ -111,9 +103,6 @@ function recordedWrites(lines) {
 }
 
 test('the recorded long Write joins to the tool input', { skip: !existsSync(FIXTURE) }, () => {
-  // Compared with JSON.parse of the joined partial_json, not the assistant frame's `input`: the capture
-  // sanitizer rewrites each line on its own (ask-capture-fixtures.mjs:56-64), so a path split across two
-  // chunks survives there while the assistant frame's copy of it was rewritten.
   const writes = recordedWrites(readFileSync(FIXTURE, 'utf8').split('\n').filter(Boolean));
   assert.ok(writes.length >= 1, 'the fixture holds a main-stream Write');
   for (const { chunks } of writes) {

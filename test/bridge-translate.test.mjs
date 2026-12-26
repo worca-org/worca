@@ -1,7 +1,3 @@
-// test/bridge-translate.test.mjs
-// The pure Messages ⇄ chat/completions mappers (model-bridge-design.md §5):
-// request table, block ordering rules, the streaming state machine driven by
-// recorded chunk shapes, stop reasons, usage, errors and the token estimate.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { toChatRequest, budgetToReasoningEffort } from '../src/core/bridge/translate/request.mjs';
@@ -116,7 +112,6 @@ test('request: reasoning models get reasoning_effort + max_completion_tokens and
   assert.equal(plain.body.reasoning_effort, undefined);
   assert.equal(plain.body.temperature, 0.2);
   assert.ok(plain.warnings.includes('thinking'));
-  // output_config.effort (the CLI's --effort) outranks the budget band.
   const eff = toChatRequest({ ...body, output_config: { effort: 'low' } }, { upstreamModel: M, capabilities: { reasoning: true } });
   assert.equal(eff.body.reasoning_effort, 'low');
 });
@@ -163,8 +158,6 @@ test('request: stop_sequences → stop, metadata dropped', () => {
   assert.ok(r.warnings.includes('metadata'));
 });
 
-// ── streaming ──
-
 function drive(chunks, model = 'cat') {
   const t = new ChatStreamTranslator({ model });
   const events = [];
@@ -208,7 +201,7 @@ test('stream: parallel tool calls keep order and distinct indexes; text after to
     { choices: [{ delta: { content: 'Let me' } }] },
     { choices: [{ delta: { tool_calls: [{ index: 0, id: 'a', function: { name: 'A', arguments: '{}' } }] } }] },
     { choices: [{ delta: { tool_calls: [{ index: 1, id: 'b', function: { name: 'B', arguments: '{"x":1}' } }] } }] },
-    { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '' } }] } }] },   // late, out of order: still buffered
+    { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '' } }] } }] },
     { choices: [{ delta: { content: 'done' } }] },
     { choices: [{ delta: {}, finish_reason: 'stop' }] },
   ]);
@@ -229,13 +222,11 @@ test('stream: finish_reason length mid tool call — the unterminated call is dr
   assert.deepEqual(starts, ['tool_use:Read', 'text:']);
   assert.match(ev.find((e) => e.data && e.data.delta && e.data.delta.type === 'text_delta').data.delta.text, /Write call was cut off/);
   assert.equal(ev.find((e) => e.event === 'message_delta').data.delta.stop_reason, 'max_tokens');
-  // A COMPLETE call that happens to end on `length` is still run.
   const whole = drive([
     { choices: [{ delta: { tool_calls: [{ index: 0, id: 'a', function: { name: 'Read', arguments: '{"path":"x"}' } }] } }] },
     { choices: [{ delta: {}, finish_reason: 'length' }] },
   ]);
   assert.deepEqual(whole.filter((e) => e.event === 'content_block_start').map((e) => e.data.content_block.type), ['tool_use']);
-  // Buffered path.
   const r = toMessagesResponse({ choices: [{ message: { content: null, tool_calls: [{ id: 'c', function: { name: 'Bash', arguments: '{"command":"cat <<EOF' } }] }, finish_reason: 'length' }] }, { model: 'm' });
   assert.equal(r.content.length, 1);
   assert.equal(r.content[0].type, 'text');
@@ -251,10 +242,6 @@ test('stream: a cut stream with no content is a retryable overloaded_error event
   assert.equal(some.find((e) => e.event === 'message_delta').data.delta.stop_reason, 'end_turn');
 });
 
-// A free endpoint (OpenRouter's Nvidia nemotron :free) intermittently ends a turn
-// with reasoning only, or nothing, and finish_reason stop: forwarded, the CLI sees
-// "no visible output", nudges twice and exits with no cause. An empty turn is an
-// upstream glitch — retryable, and named.
 test('stream: a finished turn with no text or tool call (reasoning only, or nothing) is a retryable error', () => {
   const thinkOnly = drive([{ choices: [{ delta: { reasoning: 'We need to…' } }] }, { choices: [{ delta: {}, finish_reason: 'stop' }] }]);
   const err = thinkOnly.at(-1);
@@ -262,7 +249,6 @@ test('stream: a finished turn with no text or tool call (reasoning only, or noth
   assert.equal(err.data.error.type, 'overloaded_error');
   assert.match(err.data.error.message, /no output/);
   assert.equal(drive([{ choices: [{ delta: { content: '' }, finish_reason: 'stop' }] }]).at(-1).data.error.type, 'overloaded_error');
-  // A tool call, or text, is output; a length cut and a content filter keep their own stop reasons.
   const tool = drive([{ choices: [{ delta: { reasoning: 'r', tool_calls: [{ index: 0, id: 't1', function: { name: 'X', arguments: '{}' } }] }, finish_reason: 'tool_calls' }] }]);
   assert.equal(tool.find((e) => e.event === 'message_delta').data.delta.stop_reason, 'tool_use');
   assert.equal(drive([{ choices: [{ delta: { reasoning: 'r' }, finish_reason: 'length' }] }]).find((e) => e.event === 'message_delta').data.delta.stop_reason, 'max_tokens');
@@ -351,9 +337,9 @@ test('mapEffort: the default table without a list; clamps to the listed levels w
   const list = { reasoningEfforts: ['none', 'low', 'medium', 'high', 'xhigh'] };
   assert.deepEqual(['low', 'medium', 'high', 'xhigh', 'max'].map((e) => mapEffort(e, list)), ['low', 'medium', 'high', 'xhigh', 'xhigh']);
   assert.equal(mapEffort('max', { reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] }), 'max');
-  assert.equal(mapEffort('medium', { reasoningEfforts: ['none', 'high'] }), 'high');   // nothing at or below: the lowest real level
-  assert.equal(mapEffort('low', { reasoningEfforts: ['medium', 'high'] }), 'medium');  // …the lowest, not the highest
-  assert.equal(mapEffort('high', { reasoningEfforts: ['none'] }), 'high');             // only none listed: the default table
+  assert.equal(mapEffort('medium', { reasoningEfforts: ['none', 'high'] }), 'high');
+  assert.equal(mapEffort('low', { reasoningEfforts: ['medium', 'high'] }), 'medium');
+  assert.equal(mapEffort('high', { reasoningEfforts: ['none'] }), 'high');
   assert.equal(mapEffort(null, list), null);
   assert.equal(mapEffort('high'), 'high');
 });
@@ -407,10 +393,7 @@ test('errors: a context overflow is known by its code or its wording — OpenAI\
   assert.equal(isContextOverflow(undefined, 'maximum context length is 128000 tokens'), true);
   assert.equal(isContextOverflow('rate_limit_exceeded', 'slow down'), false);
   assert.equal(isContextOverflow(undefined, undefined), false);
-  // A 5xx is never read as an overflow.
   assert.equal(mapUpstreamError(500, '{"error":{"message":"x","code":"context_length_exceeded"}}', { provider: 'openai' }).status, 502);
-  // Inside a 200 (a stream's response.failed, a buffered status "failed") no status narrows the broad phrases:
-  // a code or wording that names another failure wins, so a rate limit or a timeout never makes the CLI compact.
   assert.equal(isFailedResponseOverflow('context_length_exceeded', 'x'), true);
   assert.equal(isFailedResponseOverflow('invalid_request_error', 'This model\'s maximum context length is 128000 tokens.'), true);
   assert.equal(isFailedResponseOverflow(undefined, 'Your input exceeds the context window of this model.'), true);
@@ -418,6 +401,5 @@ test('errors: a context overflow is known by its code or its wording — OpenAI\
   assert.equal(isFailedResponseOverflow('server_error', 'the model took too long to respond'), false);
   assert.equal(isFailedResponseOverflow(undefined, 'Upstream request timed out: the model took too long to respond'), false);
   assert.equal(isFailedResponseOverflow(undefined, undefined), false);
-  // The HTTP 400 path keeps its wider reading (a 429 / 5xx never reaches it).
   assert.equal(isContextOverflow(undefined, 'Upstream request timed out: the model took too long to respond'), true);
 });

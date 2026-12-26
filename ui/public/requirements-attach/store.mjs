@@ -1,6 +1,3 @@
-// Attached-feature list for one composer (New run or Chat). Pure state:
-// immutable snapshots, a hard cap, and sessionStorage persistence. No DOM.
-
 export const MAX_ATTACHED = 10;
 
 const EMPTY_SCOPE = Object.freeze({ pinned: false, projectKey: null, workspaceId: null, label: '' });
@@ -10,8 +7,6 @@ const isItem = (v) => v !== null && typeof v === 'object' && Number.isInteger(v.
 const cloneItems = (items) => items.map((i) => ({ ...i }));
 const cloneScope = (s) => ({ ...s });
 
-/** A stored or handed-in `{items, scope}` made safe: valid items only, one per seq, at most MAX_ATTACHED, and a
- *  whole scope. Anything else gives the empty list. */
 export function normalizeAttached(value) {
   const seen = new Set();
   const items = [];
@@ -55,9 +50,7 @@ export function createAttachStore({ storage, key }) {
     state = next;
     try {
       storage?.setItem(key, JSON.stringify(state));
-    } catch {
-      // Persistence is best-effort (quota, private mode); in-memory state stays authoritative.
-    }
+    } catch {}
     for (const fn of [...subscribers]) fn(snapshot());
   }
 
@@ -102,7 +95,6 @@ export function createAttachStore({ storage, key }) {
       commit({ ...state, scope: { ...EMPTY_SCOPE, ...scope } });
     },
 
-    /** Another composer's set takes this one's place: items and scope together, in one notification. */
     replace(next) {
       commit(normalizeAttached(next));
     },

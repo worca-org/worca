@@ -1,4 +1,3 @@
-// test/home-pins.test.mjs — the Chat home's pinned workflow list (src/shared/home-pins.mjs), pure.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {

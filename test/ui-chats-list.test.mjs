@@ -1,14 +1,15 @@
-// test/ui-chats-list.test.mjs — the Chats column's pure model (issue #948 slice 2, ui/public/chats-list.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CHATS_SHOW, cleanChatsView, buildChatsModel, chatRow, chatArchivePlan, chatRowMenuItems, chatsViewChip, loadChatsView, CHATS_VIEW_KEY,
+import { CHATS_SHOW, cleanChatsView, buildChatsModel, chatRow, chatArchivePlan, chatRowMenuItems, chatsViewChip, loadChatsView, saveChatsView, CHATS_VIEW_KEY,
   chatGroupRow, chatGroupMenuItems, CHAT_KINDS } from '../ui/public/chats-list.mjs';
 import { CHAT_BUSY, chatGroupBusyText } from '../src/shared/chat-busy.mjs';
 import { ICONS } from '../ui/public/icons.mjs';
+import { clockTime } from '../src/shared/format.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 const NOW = new Date(2026, 9, 25, 12, 0, 0).getTime();
 const HOUR = 3600e3;
+const ELEVEN = clockTime(NOW - HOUR);
 const thread = (id, o = {}) => ({ id, title: `Chat ${id}`, createdAt: new Date(NOW - 50 * HOUR).toISOString(),
   updatedAt: new Date(NOW - HOUR).toISOString(), totals: { costUsd: 0.4 }, scope: { projectKey: 'worka-1' }, ...o });
 const daysAgo = (d) => new Date(NOW - d * 24 * HOUR).toISOString();
@@ -52,11 +53,11 @@ test('Today starts at local midnight: a chat at 00:00 today is Today, one a mill
 test('row: state column and sub line; busy rows carry their reason', () => {
   const idle = chatRow(thread('a'), { scopeName: () => 'worka-cc', now: NOW });
   assert.equal(idle.model.icon, 'chat');
-  assert.equal(idle.model.line, 'worka-cc · $0.40 · 11:00');
+  assert.equal(idle.model.line, `worka-cc · $0.40 · ${ELEVEN}`);
   const live = chatRow(thread('b', { inFlight: true, totals: { costUsd: 1.84 } }), { scopeName: () => 'worka-cc', now: NOW });
   assert.equal(live.model.dot, 'green');
   assert.equal(live.busy, 'replying');
-  assert.equal(live.model.line, 'worka-cc · Replying · $1.84 · 11:00');
+  assert.equal(live.model.line, `worka-cc · Replying · $1.84 · ${ELEVEN}`);
   const needs = chatRow(thread('c', { waiting: true, trackingRuns: 1 }), { now: NOW });
   assert.equal(needs.model.symbol, 'question');
   assert.equal(needs.needs, true);
@@ -65,7 +66,6 @@ test('row: state column and sub line; busy rows carry their reason', () => {
   assert.equal(chatRow(thread('e', { commands: 1 }), { now: NOW }).busy, 'command');
 });
 
-// What the chat did, first match wins: Needs you · Started a run · Follows a run · Proposed a workflow · Chat.
 const dotOf = (r) => ({ state: r.model.state, kind: r.model.kind, dot: r.model.dot, pulse: r.model.pulse, symbol: r.model.symbol,
   icon: r.model.icon, dotLabel: r.model.dotLabel });
 
@@ -101,7 +101,7 @@ test('row: Replying and Running a command keep the green pulse; Following draws 
   ].map(([name, o, want]) => ({ name, run: () => {
     const r = chatRow(thread('b', o), { scopeName: () => 'worka-cc', now: NOW });
     assert.deepEqual(dotOf(r), want);
-    if (want.state === 'following') assert.equal(r.model.line, 'worka-cc · Following a run · $0.40 · 11:00', 'the sub line keeps its word');
+    if (want.state === 'following') assert.equal(r.model.line, `worka-cc · Following a run · $0.40 · ${ELEVEN}`, 'the sub line keeps its word');
   } })));
 });
 
@@ -148,6 +148,11 @@ test('Show = Archived and Group by None are flat (bare); the chip names the view
   assert.deepEqual(loadChatsView(mem), { show: 'all', sort: 'cost', groupBy: 'date', runs: 'nested' });
 });
 
+test('a view can be picked when the browser storage is full or blocked', () => {
+  const full = { setItem() { throw new Error('QuotaExceededError'); } };
+  assert.doesNotThrow(() => saveChatsView(full, { show: 'needs' }));
+});
+
 test('Sort by orders rows inside a section, not across sections', () => {
   const threads = [thread('a', { title: 'Zed', updatedAt: daysAgo(2) }), thread('b', { title: 'Alpha', updatedAt: daysAgo(3) })];
   const m = buildChatsModel({ threads, view: { sort: 'title' }, now: NOW });
@@ -168,14 +173,13 @@ test('flat lists put pinned chats first and mark them; grouped lists do not; Sho
   assert.equal(byProject.sections.at(-1).moreLabel, 'Show more');
 });
 
-// ── #948 s3: topic groups ──
 const GID = 'askg_00000001';
 const G = (id, name, o = {}) => ({ id, name, nameSource: 'user', createdAt: daysAgo(5), count: 2, ...o });
 
 test('a group row folds its chats, sits in its newest chat\'s section, counts them and reads "2 projects"', () => {
   const threads = [
     thread('a', { groupId: GID, updatedAt: daysAgo(3) }),
-    thread('b', { groupId: GID, scope: { projectKey: 'worka-2' } }),     // today
+    thread('b', { groupId: GID, scope: { projectKey: 'worka-2' } }),
     thread('c', { updatedAt: daysAgo(2) }),
   ];
   const m = buildChatsModel({ threads, groups: [G(GID, 'Release prep')], now: NOW, scopeName: (s) => s.projectKey });

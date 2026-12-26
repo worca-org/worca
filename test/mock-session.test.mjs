@@ -1,4 +1,3 @@
-// test/mock-session.test.mjs — the offline host plays a real session: one Agent call per turn, members through runMock.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -84,7 +83,6 @@ test('a behaviour that waits for the kill rejects as an abort when the signal fi
   _testing.behave = null;
 });
 
-// ── v2: every behaviour through the REAL demux (Task 32), so the mock and production agree on each verdict; the seams ──
 import { createTurnDemux, watchdogVerdict } from '../src/core/engines/session-demux.mjs';
 import { MOCK_HOST_USAGE, MOCK_MEMBER_USAGE } from '../src/core/engines/mock-session.mjs';
 import { checkRows } from './helpers/rows.mjs';
@@ -232,7 +230,7 @@ test('v2 — seen, the turn counter, behave\'s and costFor\'s arguments; resetSe
 });
 
 test('v2 — a cut turn reaches the next cumulative only when the CLI restores it; spendBeforeHang is spent', async () => {
-  for (const restore of [true, false, null]) {                     // v4: only a literal false loses the spend (null: the default)
+  for (const restore of [true, false, null]) {
     _testing.resetSessions();
     _testing.restoreCutCost = restore;
     _testing.spendBeforeHang = 0.07;
@@ -283,7 +281,6 @@ test('v2 — nothing reaches the stream after the kill, even while runMock is st
   assert.equal(frames.length, n, 'the member frames runMock emits before its next abort check are dropped');
 });
 
-// ── v3: what each behaviour spends, a budget stop's cumulative, a lost host error, the ack, the hooks gate, the prompt split, resetSessions ──
 test('v3 — spend per behaviour, the budget cumulative, a lost host error, the ack, the hooks gate, the prompt split and resetSessions', async () => {
   _testing.costFor = null;
   const spentOn = (x) => _testing.spent.get(x.facts.hostSessionId);
@@ -353,7 +350,6 @@ test('v3 — spend per behaviour, the budget cumulative, a lost host error, the 
   ]);
 });
 
-// ── v4: the clean turn field by field, refused turns mint nothing, each result's cumulative, a zero costFor, the member's own model, no signal, frozen usages ──
 import { priceUsage } from '../src/core/session-cost.mjs';
 
 test('v4 — the clean turn field by field, refused turns mint no host id, every result reports the cumulative, costFor 0, the member\'s own model, a wait with no signal', async () => {
@@ -442,7 +438,6 @@ test('v4 — nothing reaches the stream after the kill: inside runMock\'s own st
   }
 });
 
-// ── v5: a fourth sweep (refine cycle 4): the seams' defaults, the frame shape of every behaviour, a kill before the member ran ──
 test('v5 — the test seams start as the Interfaces say; resetSessions clears spendBeforeHang', async () => {
   const fresh = await import(new URL('../src/core/engines/mock-session.mjs?v5-defaults', import.meta.url).href);
   const t = fresh._testing;
@@ -599,7 +594,6 @@ test('v5 — the frame details later runs pin: the Agent input, the texts and na
     noModel.map((f) => f.raw).find((x) => x?.tool_use_result).message.content[0].content[0].text, 'runMock gets the permission mode (dontAsk takes the Ask arm)');
 });
 
-// ── Task 65: a `shared` turn — the member runs itself, as one turn of the conversation ──
 import { SHARED_SESSION_PREAMBLE, SHARED_ROLE_HEADING } from '../src/core/engines/session-dispatch.mjs';
 const nearUsd = (a, b, m) => assert.ok(Math.abs(a - b) < 1e-9, `${m ?? ''} ${a} vs ${b}`);
 function sharedTurn(over = {}, behave = null) {
@@ -648,9 +642,9 @@ test('Task 65 — shared behaviours: the default price, a lost conversation, a r
   const lost = await sharedTurn({ resumeSessionId: 'mock-host-1' }, () => 'vanished');
   assert.match(lost.err.message, /^No conversation found with session ID: mock-host-1$/);
   assert.deepEqual(lost.ev, []);
-  const fresh = await sharedTurn({}, () => 'vanished');                      // a first turn resumes nothing, so nothing is lost
+  const fresh = await sharedTurn({}, () => 'vanished');
   assert.equal(fresh.ev[0].sessionId, 'mock-host-2');
-  const after = await sharedTurn({ resumeSessionId: 'mock-host-2' }, () => 'vanished');   // born after the loss: it resumes
+  const after = await sharedTurn({ resumeSessionId: 'mock-host-2' }, () => 'vanished');
   assert.equal(after.err, undefined);
   const noCost = (await sharedTurn({}, () => 'no-cost')).ev.at(-1);
   assert.deepEqual([noCost.type, 'costUsd' in noCost, 'cumulativeCost' in noCost], ['result', false, false]);

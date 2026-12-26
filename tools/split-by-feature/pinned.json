@@ -34,13 +34,5 @@
   {
     "key": "POST \"/api/runs/:id/\"",
     "reason": "would run after POST \"/api/runs/:id/terminal\""
-  },
-  {
-    "key": "POST \"/api/app/update\"",
-    "reason": "writes updateRequested"
-  },
-  {
-    "key": "POST \"/api/setup/apply\"",
-    "reason": "writes setupRunning"
   }
 ]

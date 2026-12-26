@@ -1,6 +1,3 @@
-// test/codex-files-mcp.test.mjs — the read-only file tools a Codex helper job (the Auto classifier's repo look,
-// the night decider) gets over its roots, served over MCP stdio (src/core/engines/codex-files-mcp.mjs), and the
-// night decider's Codex spawn that hands them over.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, realpathSync, statSync } from 'node:fs';

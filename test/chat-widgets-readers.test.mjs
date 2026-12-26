@@ -1,5 +1,3 @@
-// test/chat-widgets-readers.test.mjs — the real readers of the server's widget check (plan 01 C4, README S5):
-// what a row may bind or open. A real run and attachment on a temp home.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -32,8 +30,6 @@ test('a run and its file: there, exact path only, and a malformed id is not ther
   assert.equal(await r.artifact(run.id, 'x/plan.md'), false, 'the resolver\'s suffix match opens another path: refused');
   assert.equal(await r.artifact(run.id, 'nope.md'), false);
   assert.equal(await r.artifact(run.id, ''), false);
-  // The row lookup lower-cases the id; the reader still wants the run id's own form.
-  // A random id can be all digits (one in about 40), which upper-casing leaves as it is: take one with a letter.
   let lettered = run;
   while (!/[a-f]/.test(lettered.id)) lettered = await seedPipeline(projectDir, { title: 'L', status: 'done' });
   assert.equal(r.run(lettered.id), true);
@@ -69,13 +65,11 @@ test('an attachment only in its own chat, and only under the store\'s id form', 
 });
 
 test("groups and proposals: the readers' real answers", async () => {
-  // A sequence (S16): there when readRunSequence reads it; another id, or another form (grp_, 8 hex), is not.
   const seq = createRunSequence({ id: newSequenceId(), title: 'Two in a row', projectKey: 'k', projectDir, sourceBranch: 'main',
     members: ['One', 'Two'].map((title) => ({ title, request: { projectDir, title, prompt: title }, dependsOn: [] })) });
   assert.equal(r.sequence(seq.id), true);
   assert.equal(r.sequence('seq_0123456789ab'), false);
   for (const bad of ['grp_5b7c9d1e', `${seq.id}x`, 'SEQ_0123456789ab', 7, null]) assert.equal(r.sequence(bad), false, String(bad));
-  // A proposal: checkThreadProposal with no turn (S9), its answer cut to ok and errors.
   const t = createThread();
   assert.deepEqual(await r.proposal(t.id, 'propose_run', { brief: 'x', replaces: 'card_00000001' }),
     { ok: false, errors: ["replaces is only for the chat's own proposals"] });
@@ -113,7 +107,6 @@ test('chat flow C13: a button whose proposal counts large is refused when the li
     assert.deepEqual(large, { ok: false, errors: ['This counts as a large task (4 parts, 3 areas, some open decisions, low risk). Plan it first: call propose_run_sequence with plansFirst. Pass size.person "run" only if the person said to just run it.'] });
     const asked = await r.proposal(t.id, 'propose_run', { brief: 'Team accounts: roles, invites, billing.', size: { ...LARGE, person: 'run' } });
     assert.deepEqual(asked, { ok: true }, 'the person said to just run it');
-    // And the sequence's own gate: plans first for a small count is one run.
     const { buildCatalog, planningPair } = await import('../src/core/ask/catalog.mjs');
     const pair = planningPair(await buildCatalog());
     const small = await r.proposal(t.id, 'propose_run_sequence', { workflowId: pair.build.id,

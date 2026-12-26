@@ -1,4 +1,3 @@
-// test/projects-api.test.mjs
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -19,12 +18,7 @@ before(async () => {
   homeDir = tmpDir('worca-cc-apihome-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
-  // /api/projects drives addProject/listProjects/removeProject (now DB-backed).
-  // Reset the db.mjs singleton so it reopens against THIS home before the first
-  // request, and again in teardown, isolating these writes from neighbours in
-  // the shared `node --test` run.
   _resetForTests();
-  // Imported (not run as main) -> the module must NOT bind its own port.
   const { app } = await import('../ui/server.mjs');
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -105,8 +99,8 @@ test('POST /api/projects/bulk: adds valid folders, reports skipped rows with rea
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ projects: [
           { name: 'bulk-a', path: a },
-          { name: 'bulk-a', path: b },                          // duplicate name in the batch
-          { name: 'ghost', path: join(homeDir, 'missing') },    // vanished
+          { name: 'bulk-a', path: b },
+          { name: 'ghost', path: join(homeDir, 'missing') },
         ] }),
       });
       assert.equal(r.status, 200);
@@ -116,7 +110,6 @@ test('POST /api/projects/bulk: adds valid folders, reports skipped rows with rea
       assert.equal(j.results[2].reason, 'folder does not exist');
       assert.ok(j.projects.some((p) => p.name === 'bulk-a' && p.path === a));
       assert.ok(j.projects.every((p) => p.workMode && typeof p.displayPath === 'string'));
-      // cleanup so the other tests in this file see their expected registry
       await fetch(`${base}/api/projects?name=bulk-a`, { method: 'DELETE' });
     } },
     { name: 'POST /api/projects/bulk answers 200 even when every row is skipped', run: async () => {

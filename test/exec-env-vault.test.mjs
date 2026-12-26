@@ -1,7 +1,3 @@
-// test/exec-env-vault.test.mjs — a sandbox run (E2B or Local sandbox (Docker)) never receives a secret vault value or
-// reference. The vault and its key live on the host: a model's vaulted key is resolved there (prepareModelEnv) and the
-// relay signs with it there; the sandbox gets the relay URL and a dummy. A reference that reaches the sandbox env or an
-// MCP server's config is dropped, and an unresolved one refuses the run on the host.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -24,7 +20,6 @@ test('a vaulted model key is resolved on the host and signs at the relay; the sa
   assert.ok(isVaultRef(ref));
   const resolveRef = async (r) => vaultOn(() => vaultOf(home).resolve(r, { store: 'settings', field: 'models.acme.env.ANTHROPIC_API_KEY' }));
   const value = await resolveRef(ref);
-  // The host resolver (model-env.mjs) turns the reference into the key; here it is the vault's own answer.
   const { env: modelEnv } = prepareModelEnv({ ANTHROPIC_API_KEY: ref, ANTHROPIC_BASE_URL: 'https://gw.acme.example' }, {}, { resolveRef: () => value });
   assert.equal(modelEnv.ANTHROPIC_API_KEY, KEY);
   const spawnEnv = { ...modelEnv, TZ: 'Europe/Berlin', ACME_NOTE: ref };

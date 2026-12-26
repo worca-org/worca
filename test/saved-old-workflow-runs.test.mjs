@@ -1,8 +1,3 @@
-// test/saved-old-workflow-runs.test.mjs — a person's saved copy of the old Shaper workflow keeps running (08-10, S25).
-// The fixture is wf_shape's graph saved under the id wf_mine_1: `approve` still sits on its plan step (n_refine), and
-// its n_roles review is `source: 'picked'` with two of the default roles. The engine has no approval stop any more:
-// the run reaches done with no ask of kind plan, and its role reviews run as on any plain run. A copy that places the
-// Feature Verifier (an agent that declares placeable: false) is refused at its start. Mock mode, a git dir, no server.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
@@ -63,7 +58,6 @@ test('it runs to done with no ask of kind plan, and its role reviews ran', async
   const asked = [];
   orch.on('question', (q) => {
     asked.push(q.kind);
-    // A plan ask would hold the run forever on a run nobody can answer any more: fail it instead.
     setImmediate(() => orch.answer(q.id, q.kind === 'plan' ? { decision: 'stop' } : q.kind === 'gate' ? { decision: 'continue' } : { answers: [] }));
   });
   const res = await orch.run();
@@ -78,11 +72,9 @@ test('it runs to done with no ask of kind plan, and its role reviews ran', async
   assert.equal(plan.length, 1, 'one plan review round');
   const keys = plan[0].roles.map((r) => r.key);
   for (const k of ['product', 'qa']) assert.ok(keys.includes(k), `${k} reviewed`);
-  // A picked review with no run pick runs the default perspectives (normalizePicked(null)).
   assert.deepEqual([...keys].sort(), [...DEFAULT_PERSPECTIVES].sort());
   assert.ok(snap.execs.some((e) => e.nodeId === 'n_impl' && e.status === 'done'), 'the implementer ran past the old approval');
 
-  // Δ73: the mock reviewer always sends a `checklist`; a plain run stores its verdicts without one, and results.json has none.
   const rows = readPipelineExtras(orch.getState().id).reviews.filter((r) => r.kind === 'impl');
   assert.ok(rows.length > 0, 'the code review stored its verdicts');
   for (const r of rows) assert.equal(Object.hasOwn(r, 'checklist'), false);
@@ -91,7 +83,6 @@ test('it runs to done with no ask of kind plan, and its role reviews ran', async
 });
 
 test('Δ73: a plain run stores a reviewer\'s verdict without the `checklist` the reviewer sent', async () => {
-  // Plain mock reviewers send no checklist (only role slices do): this one adds one to its verdict, as a real one may.
   _testing.runClaude = async (o) => {
     const out = await runClaude(o);
     const json = /^MOCK_ROLE: reviewer$/m.test(o.prompt) && /^MOCK_JSON: (.+)$/m.exec(o.prompt)?.[1];
@@ -110,9 +101,6 @@ test('Δ73: a plain run stores a reviewer\'s verdict without the `checklist` the
   for (const r of rows) assert.equal(Object.hasOwn(r, 'checklist'), false, `impl cycle ${r.cycle} carries no checklist`);
 });
 
-// 08-11: the engine carries none of the old Shaper's run parts. A start request that still names `shape` (an old
-// ticket, a resumed point) is read as a plain run: no shape on the run, no picked roles, and a resume point with no
-// Shaper field.
 test('a run given an old shape option is a plain run: no runShape, no picked roles, no Shaper field on its resume point', () => {
   const shape = { perspectives: ['ux', 'qa'], slice: { feature: 'f1', index: 2, total: 3 }, verify: { featureId: 'f1', round: 1 }, replaces: 'f0' };
   const orch = createOrchestrator({ projectDir: gitDir('saved-old-wf-shape-opt'), prompt: 'demo', claude: { mock: true }, shape });

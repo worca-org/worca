@@ -1,5 +1,3 @@
-// test/mcp-store-skills.test.mjs — skills in sets (skills registry §3.1, §3.2): the member-id grammar, `sets[].skills` and
-// `teams[].skills` in mcp/sets.json (schema 1, additive), and the store's skill operations.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { freshHomes, plain, put, disk, recordWrites } from './helpers/mcp-store-fixtures.mjs';
@@ -48,7 +46,7 @@ test('skill ids stop at 1024 characters and never throw on a long entry (mcpOptO
     assert.equal(MEMBERSHIP_KEY_RE.test(`x|${s}`), false);
     assert.equal(isSkillMemberKey(`x|${s}`), false);
   }
-  const id = (n) => `skill:library:${'a'.repeat(n - 14)}`;   // a skill id of n characters
+  const id = (n) => `skill:library:${'a'.repeat(n - 14)}`;
   assert.match(`x|${id(1024)}`, MEMBERSHIP_KEY_RE);
   assert.equal(isSkillMemberKey(`x|${id(1024)}`), true);
   assert.doesNotMatch(`x|${id(1025)}`, MEMBERSHIP_KEY_RE);
@@ -72,14 +70,14 @@ test('a sets.json without skills reads and writes as before: no skills key in th
 test('hand edits in skills read as absent: not an object, an id not text, a repeated id, a repeated name; none left ⇒ no key', async () => {
   const kept = [
     { skill: 'skill:plugin:acme-tools/deploy', enabled: true },
-    { skill: 'skill:library:notes', enabled: 'yes' },            // kept as written: readers take enabled === true
-    { skill: 'skill:git:acme/deploy', enabled: true, at: 'v9' },  // an id a newer Worca writes: kept, never parsed
+    { skill: 'skill:library:notes', enabled: 'yes' },
+    { skill: 'skill:git:acme/deploy', enabled: true, at: 'v9' },
   ];
   put('sets', {
     sets: {
       billing: { name: 'Billing', slug: 'billing', members: [], skills: ['x', null, { skill: 7 }, { enabled: true }, kept[0],
         { skill: 'skill:plugin:acme-tools/deploy', enabled: false }, { skill: 'skill:library:deploy', enabled: true }, kept[1], kept[2],
-        { skill: 'skill:git:acme/deploy', enabled: false }] },   // a repeated id this build cannot parse
+        { skill: 'skill:git:acme/deploy', enabled: false }] },
       shop: { name: 'Shop', slug: 'shop', members: [], skills: 'junk' },
       ops: { name: 'Ops', slug: 'ops', members: [], skills: [] },
     },
@@ -96,7 +94,7 @@ test('hand edits in skills read as absent: not an object, an id not text, a repe
   assert.deepEqual(plain(s.teams['acme/platform'].skills), { 'skill:plugin:acme-tools/deploy': { enabled: true, consent: null } });
   assert.equal(Object.hasOwn(s.teams['other/home'], 'skills'), false);
   assert.equal(Object.hasOwn(s.teams['third/home'], 'skills'), false);
-  await renameSet('billing', 'Billing EU');   // the next write drops what read as absent
+  await renameSet('billing', 'Billing EU');
   const d = disk('sets');
   assert.deepEqual(d.sets.billing.skills, kept);
   assert.equal(Object.hasOwn(d.sets.shop, 'skills'), false);
@@ -122,7 +120,7 @@ test('a new set never takes an id the /api/sets paths use for something else (SE
 const DEPLOY = 'skill:plugin:acme-tools/deploy-checklist';
 const OTHER = 'skill:plugin:acme-tools/other';
 const NOTES = 'skill:library:release-notes';
-const entry = (id) => ({ id });   // a catalog entry: the store reads only its id
+const entry = (id) => ({ id });
 const BILLING = { name: 'Billing', slug: 'billing', members: [] };
 
 test('putSkillMember: adds a skill on by default, switches it, one sets.json write each, no write when nothing changes', async () => {

@@ -1,22 +1,13 @@
-// ui/public/cost-breakdown.mjs — the run cost breakdown (the header cost's panel, the glance and Overview note).
-// DOM builders only; the numbers come from src/shared/cost/breakdown.mjs (runCostBreakdown).
 import { fmtAuxCalls, floorText } from '../../src/shared/cost/breakdown.mjs';
 
 const awayLine = (b) => (b && Array.isArray(b.lines) ? b.lines.find((l) => l.kind === 'away') : null) || null;
-/** A lower bound's value cell: `≥$x`; '' for a {free} model or under a cent (the note's count says it);
- *  'not priced' when the model had no list price. */
 const floorValue = (floorUsd, fmtUsd) => (floorUsd == null ? 'not priced' : floorText(floorUsd, fmtUsd));
 
-/** The glance tile's and the Overview cost card's note: "incl. $0.12 Away mode", or '' when no
- *  review was booked (a stopped review's lower bound is never "included"). */
 export function costSummaryText(b, fmtUsd) {
   const away = awayLine(b);
   return away && away.calls > 0 ? `incl. ${fmtUsd(away.usd)} Away mode` : '';
 }
 
-/** The "Answered for you" heading's cost: what the booked reviews cost (a review booked after the
- *  user answered first included), else the stopped reviews' lower bound — apart, "not in total" —
- *  else ''. From the steps, never from the records: a review that answered nothing has no record. */
 export function awayTotalText(b, fmtUsd) {
   const away = awayLine(b);
   if (!away) return '';
@@ -25,12 +16,6 @@ export function awayTotalText(b, fmtUsd) {
   return floor ? `${floor} · not in total` : '';
 }
 
-/** Rows: Agents, one per booked aux line (with its call count), a hairline, Total, then — apart and
- *  never summed — the reviews stopped before their result and the agent turns a pause, stop or crash
- *  cut off, each as a lower bound. `agentsUnknown`: the run's engine reports no cost (Cursor) — the Agents row reads
- *  "cost unknown" and the Total is worca's own calls only, never a $0.00 for the agents. The Session hand-offs row
- *  (session groups, Task 61; the mock's tile) is the main agent's own share: priced by the run's engine, so on an engine
- *  without cost it reads "—" with its count, never $0.00. */
 export function costBreakdownEl(doc, b, { fmtUsd, agentsUnknown = false }) {
   const box = doc.createElement('div');
   box.className = 'cost-bd';

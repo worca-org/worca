@@ -1,7 +1,3 @@
-// test/ask-projection.test.mjs
-// The two projection caps every non-web surface shares, and the one helper that
-// renders a persisted ask's ANSWER as text (spec D9, §9). The ask BODY is always
-// P1's projectForm — this module never formats it. Pure: no WORCA_HOME, no fs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -10,9 +6,6 @@ import {
   PROMPT_PROJECTION_MAX, askValuesText, askProgress,
 } from '../src/core/ask-projection.mjs';
 
-/** A PERSISTED form ask (P2 E13 / X3): the envelope minus `id`, with `values` merged.
- *  What P2 persists is prepareFormAsk's ask (executor.mjs `gate.ask`), which carries NO
- *  `agent` — the executor adds that on the wire only; `agentKey` sits beside the row. */
 function persistedAsk(over = {}) {
   return {
     kind: 'form', askId: 'questions-x_n_a_1-r1', form: 'review-mockups', version: 1,
@@ -115,8 +108,6 @@ test('askProgress: the projection is capped at PROMPT_PROJECTION_MAX from the EN
   assert.ok(out.projection.length <= PROMPT_PROJECTION_MAX, `${out.projection.length} chars`);
   assert.match(out.projection, /keep me/, 'display text is dropped from the end, so the first block survives');
   assert.equal((out.projection.match(/^…$/gm) || []).length, 1, 'exactly one … marker (X9)');
-  // A review-list whose persisted schema lost `items` makes promptFields throw
-  // (schema.items.properties) — the row is still reported, by its title.
   const junk = askProgress(persistedAsk({
     layout: [{ widget: 'review-list', field: 'r', bind: 'data.images', label: 'R' }],
     answerSchema: { type: 'object', properties: { r: { type: 'array' } } }, values: {},

@@ -1,9 +1,3 @@
-// test/server-mock-mode.test.mjs
-// The server's mock mode (#510): WORCA_MOCK / ORCH_MOCK force EVERY run to mock, whatever the
-// request says, so the WS hello tells the UI (`serverMock`) and the UI locks its Mock switch on.
-// Read per connection, so one import covers all three environments.
-// Boot = the ask-api-threads recipe (temp home BEFORE the dynamic import; listen on the MODULE
-// server so /ws upgrades work).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { WebSocket } from 'ws';
@@ -51,14 +45,12 @@ function hello() {
   });
 }
 
-// Each row sets its env, reads one hello, then clears both vars (the per-row reset the
-// old afterEach did between tests).
 const withMockEnv = (env, fn) => async () => {
   Object.assign(process.env, env);
   try { await fn(); } finally { delete process.env.WORCA_MOCK; delete process.env.ORCH_MOCK; }
 };
 
-test('hello: serverMock follows WORCA_MOCK / ORCH_MOCK per connection (unset → false, WORCA_MOCK=1 → true, ORCH_MOCK=1 → true, WORCA_MOCK=0 → false)', async () => {
+test('hello: serverMock follows WORCA_MOCK / ORCH_MOCK per connection (unset → false, WORCA_MOCK=1 → true, ORCH_MOCK=1 → true, WORCA_MOCK=0 → false, WORCA_MOCK=2 → true, WORCA_MOCK=off → false)', async () => {
   await checkRows([
     { name: 'hello: serverMock is false when neither WORCA_MOCK nor ORCH_MOCK is set', run: withMockEnv({}, async () => {
       assert.equal((await hello()).serverMock, false);
@@ -72,11 +64,15 @@ test('hello: serverMock follows WORCA_MOCK / ORCH_MOCK per connection (unset →
     { name: 'hello: a falsy WORCA_MOCK is off', run: withMockEnv({ WORCA_MOCK: '0' }, async () => {
       assert.equal((await hello()).serverMock, false);
     }) },
+    { name: 'hello: WORCA_MOCK=2 is on and WORCA_MOCK=off is off, as the runner reads them', run: async () => {
+      await withMockEnv({ WORCA_MOCK: '2' }, async () => { assert.equal((await hello()).serverMock, true); })();
+      await withMockEnv({ WORCA_MOCK: 'off' }, async () => { assert.equal((await hello()).serverMock, false); })();
+    } },
   ]);
 });
 
 test('hello: a run entry carries settled, false while the server still finishes it', async () => {
-  const { runs } = await import('../ui/server.mjs');
+  const { _testing: { ctx: { runs } } } = await import('../ui/server.mjs');
   runs.set('settled-a', { id: 'settled-a', kind: 'run', status: 'done', projectDir: '/tmp/p', title: 'a', settled: true });
   runs.set('settled-b', { id: 'settled-b', kind: 'run', status: 'done', projectDir: '/tmp/p', title: 'b' });
   try {
@@ -88,7 +84,7 @@ test('hello: a run entry carries settled, false while the server still finishes 
 });
 
 test('a run that ends sends one pipelines-changed frame naming it as settledRunId (the client flips settled on it)', async () => {
-  const { runs } = await import('../ui/server.mjs');
+  const { _testing: { ctx: { runs } } } = await import('../ui/server.mjs');
   const frames = [];
   const ws = new WebSocket(wsBase);
   ws.on('message', (data) => { const m = JSON.parse(String(data)); if (m.type === 'pipelines-changed') frames.push(m); });

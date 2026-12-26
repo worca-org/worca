@@ -1,25 +1,15 @@
-// test/scan-auth-gate-routed.test.mjs
-// The sign-in gate (refuseSignedOutClaude) is for first-party Claude. A workspace scan whose scan
-// agent runs on an endpoint-routed model needs no CLI sign-in — its investigators stay on that
-// endpoint (phases.mjs sameEndpointSubagentDirective) — so a signed-out install that reaches its
-// models only through a gateway (auto/runnable.mjs) can still Create workspace and Re-scan.
-// A first-party scan model is still refused (test/scan-auth-gate.test.mjs).
-//
-// Real mode with WORCA_CLAUDE_BIN pointing at a fake `claude` that answers `auth status` as
-// signed out and fails everything else. HOME is sandboxed: the catalog (settings.json) lives
-// under it. POSIX-only (a shell script as the bin).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { useTempHome } from './helpers/temp-home.mjs';
+import { useTempHomeUntilRunsStop } from './helpers/temp-home.mjs';
 import { CLAUDE_AUTH_ENV_KEYS, CLAUDE_AUTH_ENV_FLAGS, clearClaudeAuthCache } from '../src/core/preflight.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const skip = process.platform === 'win32' ? 'the fake claude is a shell script' : false;
 
-useTempHome(after);
+useTempHomeUntilRunsStop(after, () => runs);
 
 const saved = {};
 const ENV_KEYS = ['WORCA_MOCK', 'ORCH_MOCK', 'WORCA_CLAUDE_BIN', 'ORCH_CLAUDE_BIN', 'WORCA_BROKER_URL', 'HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', ...CLAUDE_AUTH_ENV_KEYS, ...CLAUDE_AUTH_ENV_FLAGS];
@@ -27,7 +17,6 @@ let srv, base, runs, scratch;
 const JSONH = { 'Content-Type': 'application/json' };
 const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH, body: JSON.stringify(body) });
 const ROUTED = { scanModel: 'gw-model', scanEffort: 'medium', agentModel: 'sonnet', agentEffort: 'medium' };
-const LIVE = new Set(['running', 'starting', 'created', 'pending']);
 
 async function repo(name) {
   const dir = join(scratch, name);
@@ -37,15 +26,6 @@ async function repo(name) {
   await writeFile(join(dir, 'README.md'), '# hi\n');
   g(['add', '-A']); g(['commit', '-qm', 'init']);
   return dir;
-}
-
-// The started scan fails fast on the fake CLI; let it settle before teardown removes its home.
-async function settled(runId) {
-  for (let i = 0; i < 200; i++) {
-    const e = runs.get(runId);
-    if (!e || !LIVE.has(String(e.status || '').toLowerCase())) return;
-    await new Promise((r) => setTimeout(r, 50));
-  }
 }
 
 before(async () => {
@@ -66,10 +46,9 @@ before(async () => {
   process.env.WORCA_CLAUDE_BIN = bin;
   clearClaudeAuthCache();
   const { addGlobalModel } = await import('../src/core/settings.mjs');
-  // The one model this "install" runs without a Claude sign-in: routed to an endpoint.
   await addGlobalModel({ id: 'gw-model', label: 'Gateway model', efforts: ['medium'], env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:9' } });
   const mod = await import('../ui/server.mjs');
-  runs = mod.runs;
+  runs = mod._testing.ctx.runs;
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -91,7 +70,6 @@ test('POST /api/workspaces/scan: signed out, but the scan agent is endpoint-rout
   assert.notEqual(body.code, 'claude-signed-out', JSON.stringify(body));
   assert.equal(r.status, 200, JSON.stringify(body));
   assert.ok(body.runId, 'a run started');
-  await settled(body.runId);
 });
 
 test('POST /api/workspaces/scan: signed out and a first-party scan model → still refused', { skip }, async () => {
@@ -114,7 +92,6 @@ test('POST /api/workspaces/:id/scan (re-scan): signed out, routed scan agent →
   assert.notEqual(body.code, 'claude-signed-out', JSON.stringify(body));
   assert.equal(r.status, 200, JSON.stringify(body));
   assert.ok(body.runId, 'a run started');
-  await settled(body.runId);
 });
 
 test('POST /api/workspaces/scan: signed out on the factory default → refused, "no other scan model is set"', { skip }, async () => {
@@ -138,13 +115,11 @@ test('POST /api/workspaces/scan: signed out with a stored first-party scan pick 
 });
 
 test('POST /api/workspaces/scan: signed out, no scan pick, a routed Everyday tasks role → the scan starts', { skip }, async () => {
-  // The scan agent takes the Everyday tasks role (it was Quick jobs).
   await post('/api/settings', { modelRoles: { claude: { everyday: { model: 'gw-model' } } } });
   try {
     const r = await post('/api/workspaces/scan', { projectPaths: [await repo('k'), await repo('l')], name: 'Everyday role WS' });
     const body = await r.json();
     assert.notEqual(body.code, 'claude-signed-out', JSON.stringify(body));
     assert.equal(r.status, 200, JSON.stringify(body));
-    await settled(body.runId);
   } finally { await post('/api/settings', { modelRoles: { claude: { everyday: null } } }); }
 });

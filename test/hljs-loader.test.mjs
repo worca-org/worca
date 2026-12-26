@@ -2,9 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  createHljsLoader, HLJS_SUB_LANGUAGES, HLJS_GRAMMAR_IDS, MAX_RESOURCE_FAILURES, _testing,
+  createHljsLoader, MAX_RESOURCE_FAILURES, _testing,
 } from '../ui/public/hljs-loader.mjs';
-import { SUPPORTED_LANGUAGE_IDS, rowsFromHtml } from '../ui/public/syntax-highlight.mjs';
+import { HLJS_SUB_LANGUAGES, HLJS_GRAMMAR_IDS, SUPPORTED_LANGUAGE_IDS } from '../src/shared/hljs-languages.mjs';
+import { rowsFromHtml } from '../ui/public/syntax-highlight.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 const ASSETS = '@highlightjs/cdn-assets/es';
@@ -353,7 +354,6 @@ test('loading is shared and cached; each language gets one isolated binding that
             loader.forLanguage('javascript'), loader.forLanguage('xml'),
           ]);
           assert.equal(coreCalls, 1);
-          // css/graphql/javascript/xml are each fetched ONCE even though both closures need them.
           assert.deepEqual(grammarCalls.sort(), ['css', 'graphql', 'javascript', 'xml']);
           assert.notEqual(js, xml);
           const instances = log.filter(([kind]) => kind === 'instance').map(([, instance]) => instance);

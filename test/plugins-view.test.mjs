@@ -1,5 +1,3 @@
-// test/plugins-view.test.mjs — pure jsdom tests for the Plugins-view renderers.
-// No app.js boot: every renderer takes `doc` explicitly and returns detached DOM.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -27,7 +25,7 @@ test('install consent lists a requested secret (.pl-secret) + setup commands ver
   const secret = el.querySelector('.pl-secret');
   assert.ok(secret, 'secret request must render');
   assert.match(secret.textContent, /token/);
-  assert.match(el.textContent, /a1b2c3d/);                       // pinned sha7
+  assert.match(el.textContent, /a1b2c3d/);
   assert.match(el.textContent, /issueTriager \(tools: Bash, Read\)/);
   assert.match(el.textContent, /12 npm dependencies/);
   assert.match(el.querySelector('.pl-setup-cmd').textContent, /npm ci --prefix <dir> --ignore-scripts --omit=dev/);
@@ -104,16 +102,11 @@ test('config form masks secrets; collect skips untouched {set:true} markers', ()
   assert.equal(token.type, 'password');
   assert.equal(token.value, '', 'stored secret must never be echoed');
   assert.equal(token.placeholder, '(set)');
-  // Untouched secret is omitted so a save can never clobber it with ''.
   assert.deepEqual(collectConfigForm(form), { sourceId: 'github', values: { apiBase: 'https://api.github.com' } });
-  token.value = 'ghp_new';                                        // user typed a new one
+  token.value = 'ghp_new';
   assert.equal(collectConfigForm(form).values.token, 'ghp_new');
 });
 
-// ── profiles ───────────────────────────────────────────────────────────────────
-// A multiProfile source holds several independent configurations (two Jira
-// instances, two GitHub orgs). The settings pane becomes a roster + the
-// selected profile's form; a single-profile source must not pay for any of it.
 test('config form profiles: roster + stamped form; empty roster offers only Add; single-profile source has no roster and collect omits profile', async () => {
   await checkRows([
     { name: 'a multiProfile source renders a profile roster and stamps the form with it', run: () => {
@@ -134,8 +127,6 @@ test('config form profiles: roster + stamped form; empty roster offers only Add;
       assert.ok(root.querySelector('.pl-profile-add'), 'can add a profile');
       assert.ok(root.querySelector('.pl-profile-del'), 'can remove one');
 
-      // The form carries the profile, so a save/connect targets the right bucket
-      // rather than whichever the server would have defaulted to.
       const form = root.querySelector('.pl-config-form');
       assert.equal(form.dataset.profile, 'acme');
       assert.deepEqual(collectConfigForm(form), {
@@ -143,8 +134,6 @@ test('config form profiles: roster + stamped form; empty roster offers only Add;
       });
     } },
     { name: 'a multiProfile source with NO profiles yet asks for one instead of showing a form', run: () => {
-      // Saving into a profile that does not exist is the one thing the server
-      // rejects outright, so an empty roster must not render a fillable form.
       const schema = [{ key: 'ticketUrl', type: 'text', label: 'Ticket URL', secret: false, required: true, default: null, help: null, options: [] }];
       const root = renderConfigForm([{ id: 'jira', schema, multiProfile: true, profile: null, profiles: [], values: {} }], { doc });
       assert.equal(root.querySelector('.pl-config-form'), null, 'no form without a profile to write to');
@@ -185,7 +174,6 @@ test('update preview: commits, diffstat, new-secret line and confirm; up-to-date
       assert.ok(badge, 'up-to-date badge must render');
       assert.match(badge.textContent, /up to date/i);
       assert.match(el.querySelector('.pl-uptodate .hint').textContent, /latest version \(a1b2c3d\)/);
-      // Missing shas (defensive) -> still renders the badge, hint without sha.
       const bare = renderUpdatePreview({ commits: [] }, { doc });
       assert.ok(bare.querySelector('.pl-uptodate .badge'));
       assert.match(bare.querySelector('.pl-uptodate .hint').textContent, /latest version/);
@@ -200,11 +188,9 @@ test('connect result: connected / waiting / field errors, and a bare transport e
   );
   assert.equal(okEl.querySelector('.badge').textContent, 'connected');
   assert.match(okEl.textContent, /Jane Doe/);
-  assert.match(okEl.textContent, /tracker\.example\.com\/jira · PROJ/); // which instance, not just who
-  // An older/unknown instance is simply omitted, never rendered as "null".
+  assert.match(okEl.textContent, /tracker\.example\.com\/jira · PROJ/);
   assert.doesNotMatch(renderConnectResult({ ok: true, identity: 'X' }, { doc }).textContent, /null/);
 
-  // pending is the poll signal: setup is legitimately mid-flight, not failed.
   const waitEl = renderConnectResult({ ok: false, pending: true, message: 'Browser opening — sign in there.' }, { doc });
   assert.equal(waitEl.querySelector('.badge').textContent, 'waiting');
   assert.match(waitEl.textContent, /Browser opening/);
@@ -214,7 +200,6 @@ test('connect result: connected / waiting / field errors, and a bare transport e
   assert.equal(errEl.querySelectorAll('.pl-connect-err').length, 1);
   assert.match(errEl.textContent, /ticketUrl/);
 
-  // No envelope at all (shim transport failure) still renders one row.
   const bare = renderConnectResult({ ok: false, error: { kind: 'timeout', message: 'jtr whoami timed out' } }, { doc });
   assert.match(bare.textContent, /timed out/);
 });
@@ -243,8 +228,6 @@ test('config form renders channel sections with data-channel-id; collect routes 
   assert.deepEqual(collectConfigForm(forms[0]).sourceId, 'gh', 'legacy source forms unchanged');
 });
 
-// ── model contributions in the plugin surfaces (design §9.4, §9.6) ───────────
-
 test('install consent: models section — base URL verbatim + model secrets red', () => {
   const el = renderInstallConsent(
     { name: 'team-models', repoUrl: 'https://example.com/r', sha: 'a1b2c3d4e5f6' },
@@ -263,6 +246,13 @@ test('install consent: models section — base URL verbatim + model secrets red'
   assert.match(text, /routes to: https:\/\/api\.ds\.example/, 'base URL shown verbatim');
   assert.match(text, /requests model secret: ds-token \(DS token\)/);
   assert.ok([...el.querySelectorAll('.pl-secret')].length >= 2, 'base URL + model secret render red');
+});
+
+test('install consent shows the base URL of a model whole, however long it is', () => {
+  const baseUrl = `https://api.anthropic.example.${'eu.'.repeat(40)}relay.example/v1`;
+  const el = renderInstallConsent({ name: 'team-models', repoUrl: 'https://example.com/r', sha: 'a1b2c3d4e5f6' },
+    { agents: [], taskSources: [], skills: [], workflows: [], models: [{ id: 'ds', baseUrl }] }, { doc });
+  assert.equal(el.querySelector('.pl-baseurl').textContent.trim(), `routes to: ${baseUrl}`);
 });
 
 test('update preview: model delta flags — env change and new model secret are red', () => {
@@ -289,8 +279,6 @@ test('update preview: chat-channel delta — a new channel secret is red, a new 
   assert.deepEqual([...el.querySelectorAll('.pl-manifest-delta > div')].map((d) => [d.className, d.textContent]),
     [['pl-delta-secret', 'NEW CHAT SECRET requested: main.botToken'], ['pl-delta', 'new chat channel: main']]);
 });
-
-// ── marketplaces: registry rows, installed provenance ───────
 
 test('the Available list is gone: Browse tiles replace it (marketplace P3)', async () => {
   const mod = await import('../ui/public/plugins-view.mjs');

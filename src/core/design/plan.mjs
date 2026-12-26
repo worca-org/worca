@@ -1,15 +1,7 @@
-// src/core/design/plan.mjs
-// Validators for the files a Design lead writes (SPEC C-2): plan.json, round.json and integration.json.
-// Pure: no DB, no disk. Each takes the file's text or the parsed object, never throws, and returns
-// `{ ok, errors, <value> }` (L1.8), so P2 can hand the error list back to the lead. The value holds only
-// known keys and is null whenever there is an error.
-
 import { DESIGN_KINDS, MAX_SECTIONS, sectionIdProblem } from './ids.mjs';
 import { PAGE_SIZES, pageWidth } from './doc-kind.mjs';
 
-/** Placeholder height (px) of a section a web round adds without one (L1.10): a small fine section, not a page band. */
 export const DEFAULT_EST_HEIGHT = 240;
-/** Most characters a video scene's words (`say`) may hold, once whitespace is folded (SPEC D7). */
 export const MAX_SAY = 1500;
 
 const MAX_TEXT_BYTES = 1024 * 1024;
@@ -29,29 +21,12 @@ const STAGE = Object.freeze({ w: 1920, h: 1080 });
 const VIDEO_FPS = 60;
 const MULTI_LINE = /[\r\n]/;
 
-/**
- * @typedef {{ id: string, job: string, brief: string, parts: string[], estHeight?: number, duration?: number, band?: string, say?: string }} DesignSection
- * @typedef {{ v: 1, kind: string, title: string, canvas: { w: number, h?: number, fps?: number }, page?: 'A4'|'Letter', toc?: boolean, numbered?: boolean, notes: string, sections: DesignSection[] }} DesignPlan
- * @typedef {DesignSection & { after?: string }} DesignRoundAdd
- * @typedef {{ v: 1, summary: string, touch: { id: string, brief: string, say?: string }[], add: DesignRoundAdd[], remove: string[] }} DesignRound
- * @typedef {{ v: 1, done?: boolean, rework: { id: string, why: string }[] }} DesignIntegration
- * @typedef {(message: string) => void} Fail
- */
-
 const isRecord = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
-/** A string holding something besides whitespace, at most `max` characters long. */
 const isText = (v, max) => typeof v === 'string' && v.trim() !== '' && v.length <= max;
 const quote = (v) => JSON.stringify(String(v));
 
-/**
- * Parses the input, runs `check` on the object, and caps the errors. Never throws.
- * @param {string} file the file name the messages use
- * @param {unknown} json
- * @param {(raw: object, fail: Fail) => object} check
- */
 function run(file, json, check) {
   const errors = [];
-  /** @type {Fail} */
   const fail = (message) => { if (errors.length < MAX_ERRORS) errors.push(message); };
   let value = null;
   try {
@@ -63,7 +38,6 @@ function run(file, json, check) {
   return errors.length === 0 ? { ok: true, errors, value } : { ok: false, errors, value: null };
 }
 
-/** Text (at most 1 MiB, a leading BOM dropped) is parsed as JSON; the result must be an object. */
 function readObject(file, json, fail) {
   let value = json;
   if (typeof json === 'string') {
@@ -86,7 +60,6 @@ function readObject(file, json, fail) {
   return value;
 }
 
-/** An absent list (undefined or null) is empty. */
 function readList(value, name, fail) {
   if (value == null) return [];
   if (Array.isArray(value)) return value;
@@ -94,7 +67,6 @@ function readList(value, name, fail) {
   return [];
 }
 
-/** The current plan's kind and section ids, or null when `plan` has no sections list. */
 function planFacts(plan) {
   if (!isRecord(plan) || !Array.isArray(plan.sections)) return null;
   const ids = new Set();
@@ -116,14 +88,6 @@ function checkParts(parts, label, fail) {
   if (!seen.has('html')) fail(`${label}: parts must include html`);
 }
 
-/**
- * A video scene's words: runs of whitespace (line breaks too) folded to one space, then trimmed. Returns the text,
- * '' when nothing is left, or null after a failure (not a string, or longer than MAX_SAY once folded).
- * @param {unknown} value
- * @param {string} label
- * @param {Fail} fail
- * @returns {string|null}
- */
 function readSay(value, label, fail) {
   const text = typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : null;
   if (text === null || text.length > MAX_SAY) {
@@ -133,16 +97,6 @@ function readSay(value, label, fail) {
   return text;
 }
 
-/**
- * The fields a plan section and a round `add` share. `estHeight` is read on web and document only and `duration`
- * and `say` on video only (`say` folded by `readSay`; empty, null or absent leaves no key); a document's parts hold
- * no `js`. `band` is kept, trimmed, only when given (null reads as absent); no other rule reads it.
- * @param {object} raw
- * @param {unknown} kind the plan's kind
- * @param {string} label names the section in messages
- * @param {Fail} fail
- * @param {number} [estHeightDefault] used on web or a document when `estHeight` is absent; without it `estHeight` is required
- */
 function readFields(raw, kind, label, fail, estHeightDefault) {
   const out = { job: raw.job, brief: raw.brief, parts: Array.isArray(raw.parts) ? [...raw.parts] : raw.parts };
   if (!isText(raw.job, MAX_JOB)) fail(`${label}: job must be a string of 1 to ${MAX_JOB} characters`);
@@ -183,7 +137,6 @@ function readFields(raw, kind, label, fail, estHeightDefault) {
   return out;
 }
 
-/** The plan's canvas. A document's is worca's, from its page: any canvas the lead wrote is ignored. */
 function readCanvas(canvas, kind, fail, page) {
   if (kind === 'document') return { w: pageWidth(page) };
   const c = isRecord(canvas) ? canvas : {};
@@ -223,7 +176,6 @@ function readSections(list, kind, fail) {
   });
 }
 
-/** A document's own plan keys: `page` is required, `toc` defaults to true and `numbered` to false. */
 function readDocFields(raw, fail) {
   if (typeof raw.page !== 'string' || !Object.hasOwn(PAGE_SIZES, raw.page)) fail('page must be "A4" or "Letter"');
   if (raw.toc != null && typeof raw.toc !== 'boolean') fail('toc must be true or false');
@@ -231,12 +183,6 @@ function readDocFields(raw, fail) {
   return { page: raw.page, toc: raw.toc !== false, numbered: raw.numbered === true };
 }
 
-/**
- * Checks a lead's plan.json.
- * @param {string|object} json the file's text (a leading BOM is dropped) or the parsed object
- * @param {{ kind?: string }} [opts] `kind`: the design's own kind, which the plan must match
- * @returns {{ ok: boolean, errors: string[], plan: DesignPlan|null }}
- */
 export function validatePlan(json, opts) {
   const { ok, errors, value } = run('plan.json', json, (raw, fail) => {
     const want = opts?.kind;
@@ -258,17 +204,6 @@ export function validatePlan(json, opts) {
   return { ok, errors, plan: value };
 }
 
-/**
- * Checks a lead's round.json (change mode) against the current plan.
- * `touch` and `remove` name plan sections, never both for one id. An `add` id is new (not even an id this
- * round removes) and unique; its `after` names a plan section that stays, or one added earlier in `add`.
- * On web or a document an `add` may leave out `estHeight` (DEFAULT_EST_HEIGHT); on video it needs `duration`.
- * On video a `touch` may carry `say`, folded like a section's; `''` stays and removes the words, null or absent keeps them.
- * The plan must still have 1 to MAX_SECTIONS sections after the round.
- * @param {string|object} json the file's text or the parsed object
- * @param {{ plan: object }} opts `plan`: the current plan.json object
- * @returns {{ ok: boolean, errors: string[], round: DesignRound|null }}
- */
 export function validateRound(json, opts) {
   const { ok, errors, value } = run('round.json', json, (raw, fail) => {
     const facts = planFacts(opts?.plan);
@@ -348,13 +283,6 @@ export function validateRound(json, opts) {
   return { ok, errors, round: value };
 }
 
-/**
- * Checks a lead's integration.json against the current plan. `done` is optional and, when given, a boolean
- * (L1.32: the engine reads `rework` only, M10). `rework` defaults to [] and names each plan section once.
- * @param {string|object} json the file's text or the parsed object
- * @param {{ plan: object }} opts `plan`: the current plan.json object
- * @returns {{ ok: boolean, errors: string[], integration: DesignIntegration|null }}
- */
 export function validateIntegration(json, opts) {
   const { ok, errors, value } = run('integration.json', json, (raw, fail) => {
     const facts = planFacts(opts?.plan);

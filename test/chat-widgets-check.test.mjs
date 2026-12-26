@@ -1,12 +1,9 @@
-// test/chat-widgets-check.test.mjs
-// The widget record and its pure checker (plan 01 C1, C2; README S3, S5).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CHAT_WIDGET_LIMITS, WIDGET_ID_RE, ROW_STATES, BUTTON_TOOLS, BIND_NAMES, checkWidgetInput, widgetError,
 } from '../src/shared/chat-widgets/check.mjs';
 
-// Every code of C2 with its exact text, lifted from the plan's table by a script.
 const C2 = [
   ["bad_call", {}, "Send { \"widgets\": [ … ] }: a list of at most 6 widgets, each an object, and \"show\" only as a list of widget ids."],
   ["too_many_widgets", {"n":7}, "The column holds 6 widgets and you sent 7. Nothing was changed. Drop one or merge two, then send the list again."],
@@ -34,7 +31,6 @@ const C2 = [
   ["show_not_asked", {}, "Only the person can bring back a widget they hid. Do it when they ask for it in a message."],
   ["bad_about", {"id":"plans"}, "The widget \"plans\" can be about one run ({ \"run\": id }) or one run sequence ({ \"group\": id })."],
   ["about_missing", {"id":"plans"}, "The widget \"plans\" is about a run or a run sequence this chat cannot reach."],
-  // Chat flow C20: a written row's piece.
   ["bad_piece", {"n":2,"id":"plans"}, "Row 2 of \"plans\" has a piece that does not hold: cells is 1 to 24 of done, work, wait, failed; ring is { done, total }; changes is { added, removed, files }; clock is { since } or { until } with a time."],
 ];
 
@@ -76,7 +72,6 @@ test('every limit is the design\'s', () => {
   assert.equal(String(WIDGET_ID_RE), String(/^[a-z][a-z0-9-]{0,31}$/));
 });
 
-// "Fixture P", the page's widget (W2).
 const art = (path) => ({ artifact: { run: '3f9a1c2e', path } });
 const P = () => ({ id: 'plans', title: 'Plans', rows: [
   { label: 'Roles and permissions', state: 'done', open: art('p1t1-plan.md') },
@@ -103,7 +98,6 @@ test('the page\'s widget passes and comes back canonical', () => {
   rows: p.rows.map(({ label, state, open }) => ({ open: { artifact: { path: open.artifact.path, run: open.artifact.run } }, state, label })),
   title: p.title, id: p.id };
   assert.equal(JSON.stringify(one(shuffled).widgets), JSON.stringify(r.widgets));
-  // rows and buttons are always arrays; a bound row is bind, then label
   const b = one({ title: 'B', id: 'b', rows: [{ label: 'Build', bind: { run: '3f9a1c2e' } }].map(({ bind, label }) => ({ label, bind })) });
   assert.deepEqual(b.widgets[0], { id: 'b', title: 'B', rows: [{ bind: { run: '3f9a1c2e' }, label: 'Build' }], buttons: [] });
   assert.deepEqual(Object.keys(b.widgets[0].rows[0]), ['bind', 'label']);
@@ -185,8 +179,6 @@ test('empty and decoration', () => {
 
 test('rows', () => {
   const r = (row) => one(x({ rows: [row, { label: 'b' }] }));
-  // A row with bind is bound; a label beside bind.run is the bound row's own label (S3, W7), so
-  // "both" can only fail the bound rules (see the bind test), and bad_row is the row with neither.
   const neither = r({ state: 'done' });
   assert.deepEqual(codes(neither), ['bad_row']);
   assert.equal(neither.errors[0].message, 'Row 1 of "x" must be written (label) or bound (bind), not both and not neither.');
@@ -224,7 +216,6 @@ test('rows', () => {
   assert.equal(second.errors[0].message.startsWith('Row 2 of "x"'), true, 'rows are numbered from 1');
 });
 
-// Chat flow C20: a written row may carry one picture beside its label.
 const PIECE_TEXT = 'Row 1 of "x" has a piece that does not hold: cells is 1 to 24 of done, work, wait, failed; ring is { done, total }; changes is { added, removed, files }; clock is { since } or { until } with a time.';
 
 test('pieces (chat flow C20): each is accepted and comes back canonical, after label, state, value and open', () => {
@@ -281,6 +272,8 @@ test('pieces (chat flow C20): a piece that does not hold, or two on one row, is 
   bad({ clock: { since: '' } });
   bad({ clock: { since: 'yesterday' } });
   bad({ clock: { since: '2026-12-05' } });
+  bad({ clock: { since: '2026-12-05T10:00' } });
+  bad({ clock: { until: '2026-12-05T10:00:00' } });
   bad({ clock: { until: 1764928800000 } });
   bad({ clock: { since: '2026-12-05T10:00:00Z', until: '2026-12-05T11:00:00Z' } });
   bad({ clock: { at: '2026-12-05T10:00:00Z' } });

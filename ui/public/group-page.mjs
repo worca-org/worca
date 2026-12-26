@@ -1,27 +1,20 @@
-// ui/public/group-page.mjs — the group page (runs redesign spec §3.4, §3.5; group card plan): the page for user groups,
-// Run-after chains and run sequences. The bar (Back, crumbs "Runs > title", Stop run N or Archive, ⋯) · the title and its
-// status line · the card (headline, line of runs, one action row, inline question; group-card.mjs) · tabs Runs ·
-// Decisions · Logs. The Runs tab is a rail of members and a facts footer. Pure DOM; app.js owns the data (runs-list.mjs groupRow) and binds every dep. Classes
-// use `gpage-`: group-picker.mjs owns `gp-`.
 import { fmtUsd } from './graph/run-decor.mjs';
+import { clockTime, dueTime } from '../../src/shared/format.mjs';
 import { groupKindWord, paintCrumbs } from './run-page-head.mjs';
+import { h as el } from './dom.mjs';
 import { icon } from './icons.mjs';
 import { groupHead } from './run-head.mjs';
-import { prChip } from './runs-list.mjs';
+import { prChip, timeMs, whenLabel } from './runs-list.mjs';
 import { paintStatusDot } from './status-dot.mjs';
 import { buildGroupCard, paintGroupCard } from './group-card.mjs';
 import { paintRunsLine } from './runs-line.mjs';
 import { RUN_STATES } from '../../src/shared/run-model.mjs';
 import { isGrowStop, memberRunNumber } from '../../src/shared/run-sequence-words.mjs';
-import { groupCard, groupClock, memberLine, stageLineOf } from '../../src/shared/run-group-words.mjs';
+import { groupCard, groupClock, groupPrWords, memberLine, stageLineOf } from '../../src/shared/run-group-words.mjs';
+import { doneStatusWord } from '../../src/shared/ship-words.mjs';
 import { answerFieldOpen } from './ask/card-chrome.mjs';
 
 export const GROUP_TABS = Object.freeze([['runs', 'Runs'], ['decisions', 'Decisions'], ['logs', 'Logs']]);
-const el = (doc, tag, cls, text = '') => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
-// Slice 3: replace a host's children only when their HTML changed. The last HTML is kept in a JS property, never in
-// the DOM. Contract: the member table (the Runs rows) and the Logs items carry no listeners, so a kept node acts
-// as a new one would. A row that gains a listener or other non-HTML state breaks that contract: bind it on the host.
-// A focused link in a replaced host moves to its successor: the link of the same class and href in the same row.
 function keepUnchanged(host, kids) {
   const sig = kids.map((k) => k.outerHTML).join('');
   if (host.__sig === sig) return;
@@ -33,10 +26,8 @@ function keepUnchanged(host, kids) {
   if (was) [...host.querySelectorAll('a[href]')].find((n) => at(n) === was)?.focus();
 }
 
-/** The page skeleton, built once per host. */
 export function buildGroupPage(doc) {
   const root = el(doc, 'div', 'gpage');
-  // The bar: Back (a 28px chevron), the crumbs "Runs > title", then Stop run N or Archive, then ⋯.
   const bar = el(doc, 'div', 'gpage-bar');
   const back = el(doc, 'a', 'btn btn-sm btn-quiet btn-icon gpage-back');
   back.append(icon(doc, 'chevron-left', 16));
@@ -98,8 +89,6 @@ export function buildGroupPage(doc) {
   return root;
 }
 
-/** R-po-1 (D12): the status card, reachable from every tab. When it sits in a hidden panel, the first tab (id `runs`)
- *  is selected in place and `__onTab('runs')` lets the hash follow. */
 export function showCard(root) {
   const card = root.querySelector('.gpage-card');
   const panel = card.closest('.gpage-panel');
@@ -113,8 +102,6 @@ export function showCard(root) {
   return card;
 }
 
-/** The group's distinct PRs in merge order, closed ones left out (prMenuItems' item shape). The group's own PR comes last unless a member already carries it. A PR several members share (a chain's One PR)
- *  belongs to the last of them: its head is that run's branch, so Fix conflicts and Watch PR act on it. */
 export function groupPrList(row) {
   const seen = new Map();
   const out = [];
@@ -145,9 +132,7 @@ const RAIL = Object.freeze({
   canceled: { state: 'waiting', dot: 'grey-ring', word: 'Canceled' },
 });
 const LIVE_STATE = new Set(['starting', 'working', 'needs-you', 'paused']);
-const clock = (ms) => `${String(new Date(ms).getHours()).padStart(2, '0')}:${String(new Date(ms).getMinutes()).padStart(2, '0')}`;
 
-/** One Runs-tab row (built fresh, then kept or replaced by keepUnchanged: it carries no listener). */
 function memberRow(doc, row, mb, ctx, isCurrent) {
   const line = memberLine(row, mb, ctx);
   const li = el(doc, 'li', `gruns-row${line.muted ? ' is-muted' : ''}`);
@@ -185,21 +170,42 @@ function setFact(root, key, value) {
   return v;
 }
 
-/**
- * Paint (idempotent). `view`: { row (groupRow output), project, tab, logs:boolean, labels: [] (the members' labels),
- * facts?: { sourceBranch?, pr?: { open, mode }, prBase?, checks?, watch? }, now? }.
- * `deps`: { onAction(id, btn), onTab(tab), onMore(anchor), mountQuestion(slot, member|null), plainQuestion?(slot) (true
- * while the just-mounted slot draws a plain run's form, so the card draws no Answer), answerLabel?(), mountDecisions(host,
- * row), logsHref(member), labelChip(doc, label), paintHead?(acts, slot, head), at?(iso)→'HH:MM', when?(iso)→'Sat 21:04' }.
- * paintHead paints groupHead's head (Create PR, View PR ▾, the stop answers) into the card's action row.
- */
+function paintPrFact(root, doc, row, prs, f) {
+  if (row.groupKind !== 'sequence' || !prs.length) {
+    const pr = f.pr || null;
+    const dd = setFact(root, 'pr', row.groupKind !== 'sequence' || !pr ? '' : pr.open === 'none' ? 'none' : pr.mode === 'one' ? 'one, at the end' : pr.mode === 'stacked' ? 'one per run' : '');
+    delete dd.dataset.sig;
+    return;
+  }
+  if (prs.length >= 2) {
+    const dd = setFact(root, 'pr', groupPrWords(prs.length, prs.every((p) => p.merged)));
+    delete dd.dataset.sig;
+    return;
+  }
+  const item = prs[0];
+  const mb = (row.members || []).find((x) => x.model && x.model.pr && x.model.pr.url === item.url);
+  const pr = (mb && mb.model.pr) || (row.model && row.model.pr);
+  if (!pr) {
+    const dd = setFact(root, 'pr', '');
+    delete dd.dataset.sig;
+    return;
+  }
+  const dd = setFact(root, 'pr', 1);
+  const sig = `one\n${item.url}\n${pr.id}\n${pr.word}\n${pr.number}`;
+  if (dd.dataset.sig !== sig) {
+    dd.dataset.sig = sig;
+    dd.replaceChildren(prChip(doc, pr, { link: true, number: true }));
+  }
+}
+
 export function paintGroupPage(root, view, deps) {
   const doc = root.ownerDocument;
   const { row } = view;
   const m = row.model;
   const now = view.now ?? Date.now();
-  const at = deps.at || ((iso) => clock(Date.parse(iso)));
-  const when = deps.when || at;
+  const at = deps.at || ((iso) => clockTime(iso, { now }));
+  const due = deps.at || ((iso) => dueTime(iso, now));
+  const when = deps.when || ((iso) => whenLabel(iso, now));
   root.__onTab = deps.onTab;
   root.__onAction = deps.onAction;
   root.__onMore = deps.onMore || null;
@@ -207,11 +213,10 @@ export function paintGroupPage(root, view, deps) {
   const tab = GROUP_TABS.some(([id]) => id === view.tab) && offered(view.tab) ? view.tab : 'runs';
   const title = root.querySelector('.gpage-title');
   title.textContent = row.title;
-  title.title = row.title;   // the heading is one line cut with "…"; the full title is the tooltip
+  title.title = row.title;
   paintCrumbs(root.querySelector('.gpage-bar .rd-crumbs'), [{ label: 'Runs', href: '#runs' }, { label: row.title }]);
   const crumb = root.querySelector('.gpage-bar .rd-crumb[aria-current]');
-  if (crumb) crumb.title = `${row.title} · ${groupKindWord(row)}`;   // the group's kind reads in the tooltip, not a chip
-  // The status line: the dot, the state word, the project, when it started (or finished).
+  if (crumb) crumb.title = `${row.title} · ${groupKindWord(row)}`;
   const stateLine = root.querySelector('.gpage-state');
   if (!stateLine.__sl) {
     const d = el(doc, 'span', '');
@@ -222,19 +227,18 @@ export function paintGroupPage(root, view, deps) {
   }
   const { d: sdot, w: sword, rest: srest } = stateLine.__sl;
   paintStatusDot(sdot, m);
-  const word = m.state === 'ready' ? 'Ready to ship' : (RUN_STATES[m.state] || {}).word || m.word;
+  const word = m.state === 'ready' ? doneStatusWord('ready') : (RUN_STATES[m.state] || {}).word || m.word;
   if (sword.textContent !== word) sword.textContent = word;
   const settled = m.state === 'ready' || m.state === 'in-review' || m.state === 'merged';
   const started = (row.members || []).map((mb) => mb.startedAt).find(Boolean);
-  const ended = [...(row.members || [])].reverse().map((mb) => (mb.run && (mb.run.endedAt || mb.run.finishedAt)) || null).find(Boolean);
-  const stamp = settled && (ended || started) ? `finished ${when(ended || started)}` : started ? `started ${when(started)}` : '';
+  const ends = (row.members || []).filter((mb) => mb.pipelineId).map((mb) => timeMs(mb.endedAt, now));
+  const stamp = settled && ends.length && ends.every(Number.isFinite) ? `finished ${when(Math.max(...ends))}` : started ? `started ${when(started)}` : '';
   const restText = [view.project, stamp].filter(Boolean).map((t) => ` · ${t}`).join('');
   if (srest.textContent !== restText) srest.textContent = restText;
   stateLine.dataset.state = m.state;
-  // The card.
   const cur = (row.members || []).find((mb) => mb.model === m.current) || null;
   const planningStop = !!row.stop && (row.members || []).some((mb) => mb.plans && mb.position === row.stop.position);
-  const ctx = { now, clock: groupClock, at, facts: view.facts || {} };
+  const ctx = { now, clock: groupClock, at, due, when, facts: view.facts || {} };
   const gc = groupCard(row, ctx);
   const question = root.querySelector('.gpage-question');
   deps.mountQuestion(question, cur);
@@ -243,15 +247,14 @@ export function paintGroupPage(root, view, deps) {
   const labels = gc.action ? gc.action.labels : {};
   const stopWaiting = row.stop && row.stop.waiting === 0;
   const words = { cancel: labels['seq-cancel'], skip: labels['seq-skip'], retry: labels['seq-retry'], ...(stopWaiting ? { endHere: labels['seq-skip'] } : {}) };
-  const head = groupHead({ state: m.state, prs: groupPrList(row), stop: row.stop || null, owned: row.groupKind === 'sequence', planning: planningStop,
+  const prs = groupPrList(row);
+  const head = groupHead({ state: m.state, prs, stop: row.stop || null, planning: planningStop,
     words: gc.action && !(row.stop && isGrowStop(row.stop)) ? words : null });
   const answer = deps.answerLabel ? deps.answerLabel() : '';
   paintGroupCard(root.querySelector('.gcard'), gc, {
     cost: row.costUsd > 0 ? fmtUsd(row.costUsd) : '', onAction: deps.onAction, head, paintHead: deps.paintHead,
     labels: answer ? { answer } : {}, plain: answerFieldOpen(question) ? ['answer'] : [], skip: stopOpen || plainForm ? ['answer'] : [] });
-  // The header buttons: Stop run k while a run goes, Archive once nothing goes or waits, neither while a run waits on a call.
   const members = row.members || [];
-  // Stop is offered only where the group model offers it: a finished chain whose PR needs a person offers its PR, not Stop.
   const live = Array.isArray(m.actions) && m.actions.includes('stop') && members.some((mb) => mb.model && LIVE_STATE.has(mb.model.state));
   const waiting = members.some((mb) => mb.model && mb.model.state === 'waiting');
   const stop = root.querySelector('.gpage-stop');
@@ -269,17 +272,13 @@ export function paintGroupPage(root, view, deps) {
     t.classList.toggle('active', t.dataset.tab === tab);
   }
   for (const p of root.querySelectorAll('.gpage-panel')) p.hidden = p.dataset.tab !== tab;
-  // The Runs tab: a frame that changes nothing keeps the nodes (a focused row, the scroll anchor).
   const items = [...(row.planning && row.planning.model ? [{ ...row.planning, isPlanning: true }] : []), ...members];
-  const mctx = { now, clock: groupClock, at };
   const curOf = row.stop && !isGrowStop(row.stop) ? members.find((mb) => !mb.plans && mb.position === row.stop.position) || cur : cur;
-  keepUnchanged(root.querySelector('.gruns'), items.map((mb) => memberRow(doc, row, mb, mctx, !!curOf && mb === curOf && !settled)));
-  // The facts footer.
+  keepUnchanged(root.querySelector('.gruns'), items.map((mb) => memberRow(doc, row, mb, ctx, !!curOf && mb === curOf && !settled)));
   const f = view.facts || {};
   setFact(root, 'project', view.project || '');
   setFact(root, 'from', f.sourceBranch || '');
-  const pr = f.pr || null;
-  setFact(root, 'pr', row.groupKind !== 'sequence' || !pr ? '' : pr.open === 'none' ? 'none' : pr.mode === 'one' ? 'one, at the end' : pr.mode === 'stacked' ? 'one per run' : '');
+  paintPrFact(root, doc, row, prs, f);
   const labelsHost = setFact(root, 'labels', (view.labels || []).length);
   const labelList = view.labels || [];
   if (labelsHost.dataset.sig !== labelList.join('\n')) {
@@ -296,8 +295,6 @@ export function paintGroupPage(root, view, deps) {
   }));
 }
 
-/** Slice 5 (E3): the group's run-log links, one per member: its title (`{number} · {title}` for a numbered member,
- *  `(untitled)` without one), its logs page and whether it has a run. A growing sequence's planning run has no number. */
 export function runLogItems(row, logsHref) {
   const numbered = (mb) => !mb.adhoc && !mb.plans && row.groupKind !== 'user';
   return (row.members || []).map((mb, i) => ({ key: `member-${i}`,
@@ -305,8 +302,6 @@ export function runLogItems(row, logsHref) {
     href: logsHref(mb), hasRun: !!mb.pipelineId }));
 }
 
-/** D15: the plan / gate receipts a run already carries client-side (its ledger rows, progressFacts.reviews and its
- *  manifest's labels). No fetch. A finished member whose raw run is only its History row has none. */
 export function runReceipts(run) {
   const r = run || {};
   const nodes = (r.stepper && r.stepper.graph && r.stepper.graph.nodes) || [];
@@ -319,7 +314,7 @@ export function runReceipts(run) {
     const n = node(id);
     if (!n || !f) continue;
     const b = Number(f.blocking) || 0;
-    const fx = Number(f.fixed) || 0;   // blockers a refiner fixed in this pass
+    const fx = Number(f.fixed) || 0;
     out.push(`${n.label || n.key || id} · pass ${Number(f.pass) || 1} · ${b ? `${b} blocking, sent back` : 'passed'}${fx ? `, ${fx} fixed` : ''}`);
   }
   return out;

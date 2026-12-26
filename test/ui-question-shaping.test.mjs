@@ -1,11 +1,3 @@
-// test/ui-question-shaping.test.mjs — Shape it first (spec §3.3, D3; shaper-cards D2–D4, D16): a shaping run's Clarify
-// ask on the run page is a step card ("A few questions before the plan", chip Clarify) with Answer and Use defaults
-// (every question's recommended option). A non-shaping run keeps the Clarify panel and its heading.
-// A gate and a recovery step draw the same card on the run page and on the group page of the run's group, and the group
-// page's card posts (the feature page's paintAsk host left in plan 08, slice 08-7a).
-//
-// The run arrives in the FIRST hello, so it is built through makeRun: a page loaded while a shaping run waits at
-// Clarify must still know it is shaping.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { runPageOn, runPanel } from './helpers/run-page-boot.mjs';
@@ -26,12 +18,9 @@ const QUESTIONS = {
 
 const click = (ctx, el) => el.dispatchEvent(new ctx.window.Event('click', { bubbles: true }));
 
-// The run's group (GET /api/run-groups): #group/g_1 is the group page, whose status card holds the open step
-// (.gpage-question) of the member that asks.
 const GROUPS = { groups: [{ id: 'g_1', kind: 'user', title: 'Charts', projectKey: null, planning: null, cost: { usd: 0, byPipeline: {} },
   members: [{ position: 1, title: 'One', pipelineId: 'pshape01', ticketId: null, status: 'running', pr: null, ticket: null, adhoc: false, after: null }] }] };
 
-// The run groups are loaded when app.js loads, so their answer is the file's.
 const app = useSharedApp({ before, beforeEach, after }, {
   fetchHandler: (url) => (url.startsWith('/api/run-groups') ? Promise.resolve({ ok: true, status: 200, json: async () => GROUPS }) : null),
 });
@@ -94,7 +83,6 @@ test('a non-shaping run keeps the Clarify panel and its heading unchanged', asyn
   assert.match(head.textContent, /2 questions/);
 });
 
-// ---- a gate and a recovery step: the run page and the group page draw the same card (shaper-cards D2/D16)
 const slice = (id) => ({ id, title: `Run ${id}`, goal: `Goal ${id}`, inScope: [], outOfScope: [], acceptance: ['works'], dependsOn: [], estimate: 'medium' });
 const PLAN = { id: 'q-plan', kind: 'plan', plan: { round: 1, revisable: true, file: 'plans/p.md', perspectives: [],
   check: { ok: false, passed: 1, total: 2, items: [{ id: 'a', label: 'A', pass: true }, { id: 'b', label: 'B', pass: false, detail: 'b' }] } } };
@@ -122,7 +110,6 @@ async function groupPageHost(ctx) {
   return ctx.window.document.querySelector('#group-detail .gpage-card .gpage-question .qpanel');
 }
 
-// One step kind: the run page and the group page draw the same card.
 async function sameCardInEveryHost([, pq, shaping, title, chip]) {
   const { ctx, panel } = await openShaping({ pq, shaping });
   await ctx.settle();

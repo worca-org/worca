@@ -1,8 +1,4 @@
-
-
-/* The away screensaver (away-screensaver.mjs), an easter egg: the wordmark drifts over a faint network while Away
-   mode and Keep awake are on and the window sits idle. Under the session-expired notice (10000). */
-.ss{position:fixed;inset:0;z-index:9999;overflow:hidden;background:var(--bg);color:var(--ink);cursor:none;}
+.ss{position:fixed;inset:0;z-index:var(--z-top);overflow:hidden;background:var(--bg);color:var(--ink);cursor:none;}
 .ss-net{position:absolute;inset:0;}
 .ss-block{position:absolute;top:0;left:0;width:max-content;max-width:calc(100vw - 32px);will-change:transform;}
 .ss.is-still .ss-block{top:50%;left:50%;transform:translate(-50%,-50%);}

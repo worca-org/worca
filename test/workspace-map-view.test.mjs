@@ -1,7 +1,3 @@
-// test/workspace-map-view.test.mjs — the Map tab renderer (spec D17, §5.7, §5.9): the edge table
-// (rejected greyed, missing named, actions per state, at most ROW_MAX rows painted), filters, and
-// no markup ever parsed from repo- or agent-authored strings. Edge ids are real (x_ / m_ + 12 hex): P1's
-// checkOverrides drops any other id.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -15,7 +11,7 @@ const AT = '2026-09-25T11:00:00.000Z';
 const X_HTTP = edgeId('web', 'billing-api', 'http', 'http:GET /invoices/{}');
 const X_PKG_WEB = edgeId('web', 'shared-lib', 'pkg', 'pkg:npm:shared-lib');
 const X_PKG_BILL = edgeId('billing-api', 'shared-lib', 'pkg', 'pkg:npm:shared-lib');
-const X_GONE = edgeId('web', 'billing-api', 'topic', 'topic:invoice.created');   // confirmed, then lost by a re-scan
+const X_GONE = edgeId('web', 'billing-api', 'topic', 'topic:invoice.created');
 const M_DB = manualEdgeId('billing-api', 'shared-lib', 'db', 'invoices table', AT);
 const cov = (level, usageStatus = 'investigated', graph = null) => ({ level, files: 10, scannedFiles: 10, truncated: false, factsStatic: 4, factsLlm: 0, unresolved: 0, rejected: 0, surveyed: 'skipped', usageStatus, graph });
 const MAP = {
@@ -47,9 +43,6 @@ const OVERRIDES = {
   },
   manual: [{ id: M_DB, from: 'billing-api', to: 'shared-lib', kind: 'db', display: 'invoices table', detail: 'shared schema', createdAt: AT }],
 };
-// effectiveEdges(MAP, OVERRIDES) as GET /map sends it, sorted by from, to, kind, display (P1): the
-// missing edge is P1's synthetic one ('verified', no evidence). The manual edge keeps P1 v1's
-// 'verified' stamp ON PURPOSE (P1 v2 sends null): the UI must show no confidence for it either way.
 const EDGES = [
   { ...OVERRIDES.manual[0], norm: null, label: null, confidence: 'verified', sources: ['manual'], evidence: { from: [], to: [] }, state: 'manual' },
   { ...MAP.edges[2], state: 'confirmed' },
@@ -115,6 +108,19 @@ test('filters: member / kind / confidence / state / pair narrow the table; the c
   assert.ok(root.querySelector('.wm-filters button[data-filter="all"]'));
   const none = renderMapTab(payload(), { doc, filters: { ...f, state: 'confirmed', kind: 'http' } });
   assert.equal(none.querySelector('.wm-none td').textContent, 'No edges');
+});
+
+test('a filter on a project that a re-scan dropped is gone: every edge is shown and the project select reads All', () => {
+  const root = renderMapTab(payload(), { doc, filters: { ...emptyMapFilters(), member: 'dropped-project' } });
+  assert.equal(root.querySelectorAll('.wm-row').length, EDGES.length);
+  assert.equal(root.querySelector('select[data-filter="member"]').value, '');
+});
+
+test('a screen reader reaches every project pair of the map: nothing around a focusable pair hides what is inside', () => {
+  const pairs = [...renderMapTab(payload(), { doc }).querySelectorAll('svg.wm-graph [tabindex="0"]')];
+  assert.ok(pairs.length > 0);
+  for (const p of pairs) assert.equal(p.parentElement.closest('[role="img"], [role="presentation"], [role="none"], [aria-hidden="true"]'), null);
+  assert.equal(pairs[0].closest('svg').getAttribute('role'), 'group');
 });
 
 test('a table longer than ROW_MAX paints the first 500 rows and a "+N more" row; the badge still counts every edge', () => {

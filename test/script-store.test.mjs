@@ -1,14 +1,7 @@
-// test/script-store.test.mjs
-// User-layer script CRUD (workbench spec §3.1–§3.3), the sibling of
-// agent-store.test.mjs: the store owns `meta.file`, writes atomically in the
-// order source -> cases -> meta, refuses built-in/plugin keys and any key an
-// agent already holds (base D16), renames the program when the runtime changes,
-// stamps createdBy/updatedBy (W19), and keeps a user's cases for a BUILT-IN
-// script as an overlay with no meta beside it (W18).
-// WORCA_HOME is a temp dir for the whole file: every path below is under it.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, existsSync, writeFileSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import fsp from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import {
@@ -73,12 +66,10 @@ test('create -> read -> update -> delete; the store owns file; stamps ride the m
 test('keys: shape, the reserved "new", built-ins, plugin keys and the shared agent namespace', async () => {
   await fails(() => createScript({ meta: { ...NODE_META, key: '9x' }, source: SRC }), 'BAD_REQUEST', /alphanumeric/);
   await fails(() => createScript({ meta: { ...NODE_META, key: 'new' }, source: SRC }), 'BAD_REQUEST', /reserved script key/);
-  // `/api/scripts/runtimes` is a literal route: a script under that key saves and is then unopenable.
   await fails(() => createScript({ meta: { ...NODE_META, key: 'runtimes' }, source: SRC }), 'BAD_REQUEST', /reserved script key/);
   await fails(() => createScript({ meta: { ...NODE_META, key: 'bench' }, source: SRC }), 'BAD_REQUEST', /reserved script key/);
   await fails(() => createScript({ meta: { ...NODE_META, key: 'shell', runtime: 'shell', command: 'x' }, source: '' }),
     'BUILTIN', /built-in script; duplicate it under a new name instead/);
-  // D16: agents win the shared key namespace, so a script may never take one.
   await fails(() => createScript({ meta: { ...NODE_META, key: 'reviewer' }, source: SRC }),
     'DUPLICATE', /is an agent key; scripts and agents share one namespace/);
   await createScript({ meta: NODE_META, source: SRC, by: 'cli' });
@@ -91,12 +82,18 @@ test('keys: shape, the reserved "new", built-ins, plugin keys and the shared age
   await deleteScript('lint');
 });
 
+test('a key that every object has, like constructor, names no script until one is saved under it', async () => {
+  assert.equal(await readScript('constructor'), null);
+  await fails(() => updateScript('constructor', { meta: NODE_META, source: SRC }), 'NOT_FOUND', /script not found: constructor/);
+  await fails(() => deleteScript('constructor'), 'NOT_FOUND');
+  await createScript({ meta: { ...NODE_META, key: 'constructor' }, source: SRC });
+  assert.equal((await readScript('constructor')).source, SRC);
+  await deleteScript('constructor');
+});
+
 test('key refusals in ANY case: reserved route keys and Windows device stems, on create and on duplicate; nothing written', async () => {
   await checkRows([
     { name: 'a reserved key is refused in ANY case: express matches a literal route segment case-blind', run: async () => {
-      // `GET /api/scripts/Runtimes` answers the runtime probe, not the script — express
-      // routing is case-INSENSITIVE by default, and so is the filesystem (C23). A key the
-      // store accepts here saves and can then never be opened.
       for (const key of ['Runtimes', 'RUNTIMES', 'Bench', 'BENCH', 'New']) {
         await fails(() => createScript({ meta: { ...NODE_META, key }, source: SRC }), 'BAD_REQUEST', /is a reserved script key/);
       }
@@ -104,8 +101,6 @@ test('key refusals in ANY case: reserved route keys and Windows device stems, on
       assert.deepEqual(userFiles(), [], 'nothing was written');
     } },
     { name: 'a Windows device stem is refused as a key: con.mjs IS the console on a Windows host', run: async () => {
-      // CON, PRN, AUX, NUL, COM1-9 and LPT1-9 resolve to a device even with an extension,
-      // so `con.meta.json` writes to the console and can never be read back.
       for (const key of ['con', 'NUL', 'aux', 'Prn', 'com1', 'LPT9']) {
         await fails(() => createScript({ meta: { ...NODE_META, key }, source: SRC }), 'BAD_REQUEST', /reserved device name on Windows/);
       }
@@ -136,7 +131,6 @@ test('sources: the empty/over-cap rules and the shell trio (inline command, .sh,
   assert.equal(back.source, 'npm test\n', 'source is always the default entry, on every host');
   assert.equal(back.sourceWin32, 'npm.cmd test\r\n');
 
-  // Dropping the win32 variant removes its file.
   const dropped = await updateScript('tests', { meta: SHELL_META({ command: undefined }), source: 'npm test\n', sourceWin32: '', by: 'ui' });
   assert.equal(dropped.meta.file, 'tests.sh');
   assert.deepEqual(userFiles(), ['tests.meta.json', 'tests.sh']);
@@ -188,6 +182,34 @@ test('a wire into the engine params port is a live reference while the card opte
   await deleteScript('lint');
 });
 
+test('a damaged file of saved cases is not written over: the script keeps its cases until the file is corrected', async () => {
+  const kase = { id: 'c1', name: 'smoke', params: { command: 'echo hi' } };
+  await writeCases('shell', [kase]);
+  const file = join(userScriptsDir(), 'shell.tests.json');
+  const good = readFileSync(file, 'utf8');
+  writeFileSync(file, good.slice(0, -4));
+  await fails(() => writeCases('shell', [{ ...kase, id: 'c2' }]), 'JSON_UNREADABLE', /shell\.tests\.json is not valid JSON/);
+  await fails(() => writeCases('shell', []), 'JSON_UNREADABLE');
+  assert.equal(readFileSync(file, 'utf8'), good.slice(0, -4));
+  writeFileSync(file, good);
+  assert.deepEqual((await writeCases('shell', [])).cases, []);
+});
+
+test('a script whose sidecar is damaged keeps its name: neither a new script nor a copy is written over its program', async () => {
+  await createScript({ meta: NODE_META, source: SRC, by: 'ui' });
+  const at = (name) => join(userScriptsDir(), name);
+  const good = readFileSync(at('lint.meta.json'), 'utf8');
+  for (const [damaged, problem] of [[good.slice(0, -4), /lint\.meta\.json is not valid JSON.* or move it and the other lint\.\* files away/], [JSON.stringify({ ...JSON.parse(good), runtime: 'nod' }), /lint\.meta\.json is there already/]]) {
+    writeFileSync(at('lint.meta.json'), damaged);
+    await fails(() => createScript({ meta: NODE_META, source: '// another\n', by: 'ui' }), 'JSON_UNREADABLE', problem);
+    await fails(() => duplicateScript('shell', 'lint', 'ui'), 'JSON_UNREADABLE');
+    assert.equal(readFileSync(at('lint.meta.json'), 'utf8'), damaged);
+  }
+  assert.equal(readFileSync(at('lint.mjs'), 'utf8'), SRC);
+  writeFileSync(at('lint.meta.json'), good);
+  await deleteScript('lint');
+});
+
 test('duplicate: any layer -> a user copy, cases included', async () => {
   await writeCases('shell', [{ id: 'c1', name: 'smoke', params: { command: 'echo hi' },
     ports: { inputs: [], outputs: [{ id: 'log', type: 'md', when: 'always', filename: 'shell-{cycle}.md' }] } }]);
@@ -220,7 +242,6 @@ test('cases: written to the user layer; for a built-in key they are an OVERLAY w
   assert.deepEqual(read.userCases.map((c) => c.id), ['c_ok']);
   const listed = (await listScripts()).find((s) => s.key === 'shell');
   assert.equal(listed.caseCount, 1);
-  // Emptying the overlay removes the file.
   assert.deepEqual((await writeCases('shell', [])).cases, []);
   assert.deepEqual(userFiles(), []);
   await fails(() => writeCases('nope', []), 'NOT_FOUND', /script not found: nope/);
@@ -234,7 +255,6 @@ test('listScripts is the registry order with caseCount; a half-written pair load
   assert.deepEqual(list.map((s) => s.key), ['shell', 'js', 'py', 'gitDiff', 'deckPdf', 'deckAudio', 'deckBundle', 'c4Discover', 'c4Check', 'c4Render', 'promoVoices', 'promoNarrate', 'promoRender', 'workspaceMapExtract', 'workspaceMapCatalog', 'workspaceMapJoin', 'workspaceMapRender', 'workspaceMapResynth', 'lint']);
   assert.equal(list.at(-1).caseCount, 1);
   assert.equal(list[0].caseCount, 0);
-  // The crash state the write order protects: a source with no meta beside it.
   const dir = userScriptsDir();
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'halfway.mjs'), SRC);
@@ -245,15 +265,12 @@ test('listScripts is the registry order with caseCount; a half-written pair load
 });
 
 test('line endings belong to the store: a .cmd is written CRLF, a .sh is written LF, whatever the page sent', async () => {
-  // A <textarea> can never hold a CR, so the editor always sends LF — the .cmd must still ship CRLF.
   await createScript({ meta: SHELL_META({ command: undefined }), source: 'echo one\r\necho two\r\n', sourceWin32: '@echo off\necho one\n', by: 'ui' });
   assert.equal(readFileSync(join(userScriptsDir(), 'tests.cmd'), 'utf8'), '@echo off\r\necho one\r\n');
   assert.equal(readFileSync(join(userScriptsDir(), 'tests.sh'), 'utf8'), 'echo one\necho two\n', 'a CR in a .sh is a syntax error to /bin/sh');
-  // Idempotent: what readScript hands back saves to the same bytes.
   const back = await readScript('tests');
   await updateScript('tests', { meta: SHELL_META({ command: undefined }), source: back.source, sourceWin32: back.sourceWin32, by: 'ui' });
   assert.equal(readFileSync(join(userScriptsDir(), 'tests.cmd'), 'utf8'), '@echo off\r\necho one\r\n');
-  // A node program is left byte-for-byte alone.
   await createScript({ meta: NODE_META, source: '// a\r\n', by: 'ui' });
   assert.equal(readFileSync(join(userScriptsDir(), 'lint.mjs'), 'utf8'), '// a\r\n');
   await deleteScript('lint');
@@ -266,18 +283,15 @@ test('a sent null REMOVES the stored key: verdict, exitCodes and command can be 
   const made = await createScript({ meta: full, source: '', by: 'ui' });
   assert.deepEqual(made.meta.verdict, { filename: 'tests-cycle{cycle}.json' });
   assert.deepEqual(made.meta.exitCodes, { clean: [0], blocking: [1, 2] });
-  // Omitting a key KEEPS it (the merge); null clears it.
   const kept = await updateScript('tests', { meta: { displayName: 'T2' }, by: 'ui' });
   assert.deepEqual(kept.meta.verdict, { filename: 'tests-cycle{cycle}.json' });
   const cleared = await updateScript('tests', { meta: { verdict: null, exitCodes: null }, by: 'ui' });
   assert.equal(cleared.meta.verdict ?? null, null);
   assert.notDeepEqual(cleared.meta.exitCodes, { clean: [0], blocking: [1, 2] }, 'back to the runtime default');
-  // shell -> node: the validator refuses `command` and `exitCodes` on node, so the form sends both as null.
   const node = await updateScript('tests', { meta: { runtime: 'node', command: null, exitCodes: null }, source: SRC, by: 'ui' });
   assert.equal(node.meta.runtime, 'node');
   assert.equal(node.meta.file, 'tests.mjs');
   assert.equal(node.meta.command ?? null, null);
-  // inputs/outputs <-> ports:"config" are mutually exclusive in a sidecar: the switch needs the same escape.
   const cfg = await updateScript('tests', { meta: { ports: 'config', defaultPorts: { inputs: [], outputs: [] }, inputs: null, outputs: null }, by: 'ui' });
   assert.equal(cfg.meta.ports, 'config');
   const flat = await updateScript('tests', { meta: { ports: null, defaultPorts: null, inputs: [], outputs: [] }, by: 'ui' });
@@ -302,16 +316,82 @@ test('two saves of ONE script at once: no interleaved rename, and the tree is on
     updateScript('lint', { meta: { displayName: 'A' }, source: big('A'), by: 'ui' }),
     updateScript('lint', { meta: { displayName: 'B' }, source: big('B'), by: 'ui' }),
   ]);
-  assert.equal(userFiles().some((f) => f.includes('.tmp-')), false, 'no .tmp- left behind');
+  assert.equal(userFiles().some((f) => f.includes('.tmp')), false, 'no temp file left behind');
   const onDisk = await readScript('lint');
   const winner = rs.find((r) => r.meta.displayName === onDisk.meta.displayName);
   assert.ok(winner, 'the stored meta is one of the two saves');
   assert.equal(onDisk.source, winner.source, 'the program on disk belongs to the same save as the meta');
-  // Same for the cases file: both writes answer, neither renames over the other's temp.
   const mk = (n) => Array.from({ length: 3 }, (_, i) => ({ id: `c${n}_${i}` }));
+  const [, stale] = await Promise.allSettled([
+    updateScript('lint', { source: 'newer\n', cases: [{ id: 'c1' }], by: 'ui' }),
+    updateScript('lint', { source: 'older\n', cases: [], by: 'ui', check: (now) => { if (now.source !== onDisk.source) throw Object.assign(new Error(`found ${now.source}`), { code: 'STALE' }); } }),
+  ]);
+  assert.deepEqual([stale.reason?.code, stale.reason?.message], ['STALE', 'found newer\n']);
+  assert.deepEqual([(await readScript('lint')).source, (await readScript('lint')).cases.map((c) => c.id)], ['newer\n', ['c1']]);
+  assert.deepEqual((await updateScript('lint', { source: 'x\n', cases: [], by: 'ui' }).then(() => readScript('lint'))).cases, [], 'an empty list takes them away');
+  await fails(() => updateScript('lint', { source: 'y\n', cases: [{ id: '9x' }], by: 'ui' }), 'BAD_REQUEST', /bad case id/);
+  assert.equal((await readScript('lint')).source, 'x\n', 'a bad case leaves the program as it was');
+  const twins = await Promise.allSettled([['twin', 'a\n'], ['twin', 'b\n'], ['Twin', 'c\n']].map(([key, source]) => createScript({ meta: { ...NODE_META, key }, source, by: 'ui' })));
+  assert.deepEqual(twins.map((r) => r.reason?.code ?? r.status), ['fulfilled', 'DUPLICATE', 'DUPLICATE']);
+  assert.equal((await readScript('twin')).source, 'a\n');
+  const copies = await Promise.allSettled([duplicateScript('twin', 'copy', 'ui'), duplicateScript('lint', 'copy', 'ui')]);
+  const eitherMayWin = copies.findIndex((r) => r.status === 'fulfilled');
+  assert.equal(copies[1 - eitherMayWin]?.reason?.code, 'DUPLICATE');
+  assert.equal((await readScript('copy')).source, ['a\n', 'x\n'][eitherMayWin]);
   const cs = await Promise.all([writeCases('lint', mk(1)), writeCases('lint', mk(2))]);
   const stored = (await readScript('lint')).cases.map((c) => c.id);
   assert.ok(cs.some((r) => r.cases.map((c) => c.id).join() === stored.join()), 'the file holds one whole answered list');
+  for (const key of ['lint', 'twin', 'copy']) await deleteScript(key);
+});
+
+test('a rename a scanner holds up for a moment is tried again, on every system; one that stays refused leaves no temp file', async () => {
+  const real = fsp.rename;
+  const refuse = (codes) => { fsp.rename = async (...a) => { const code = codes.shift(); if (code) throw Object.assign(new Error(code), { code }); return real(...a); }; };
+  try {
+    refuse(['EPERM', 'EBUSY']);
+    await createScript({ meta: NODE_META, source: SRC, by: 'ui' });
+    assert.equal((await readScript('lint')).source, SRC);
+    refuse(['EACCES']);
+    await assert.rejects(updateScript('lint', { source: 'v2\n', by: 'ui' }), { code: 'EACCES' });
+  } finally { fsp.rename = real; }
+  assert.equal((await readScript('lint')).source, SRC);
+  assert.equal(userFiles().some((f) => f.includes('.tmp')), false, 'no temp file left behind');
+  await deleteScript('lint');
+});
+
+test('a program that cannot be written leaves the script as it was: a saved script never names a program that is not there', async (t) => {
+  await createScript({ meta: NODE_META, source: SRC, by: 'ui' });
+  const real = fsp.rename;
+  t.after(() => { fsp.rename = real; });
+  fsp.rename = async (from, to) => { if (/\.(sh|mjs)$/.test(to)) throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }); return real(from, to); };
+  await assert.rejects(updateScript('lint', { meta: SHELL_META({ key: 'lint', command: null }), source: 'echo hi\n', by: 'ui' }), { code: 'ENOSPC' });
+  await assert.rejects(createScript({ meta: { ...NODE_META, key: 'fresh' }, source: SRC, by: 'ui' }), { code: 'ENOSPC' });
+  fsp.rename = real;
+  const kept = await readScript('lint');
+  assert.deepEqual([kept.meta.runtime, kept.meta.file, kept.source], ['node', 'lint.mjs', SRC]);
+  assert.deepEqual(userFiles().filter((f) => /^(lint|fresh)\./.test(f)), ['lint.meta.json', 'lint.mjs']);
+  await deleteScript('lint');
+});
+
+test('a save that fails at the metadata keeps the old program: the script still runs what its metadata names', async (t) => {
+  await createScript({ meta: NODE_META, source: SRC, by: 'ui' });
+  const real = fsp.rename;
+  t.after(() => { fsp.rename = real; });
+  fsp.rename = async (from, to) => { if (to.endsWith('.meta.json')) throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }); return real(from, to); };
+  await assert.rejects(updateScript('lint', { meta: SHELL_META({ key: 'lint', command: null }), source: 'echo hi\n', by: 'ui' }), { code: 'ENOSPC' });
+  fsp.rename = real;
+  const kept = await readScript('lint');
+  assert.deepEqual([kept.meta.runtime, kept.meta.file, kept.source], ['node', 'lint.mjs', SRC]);
+  await deleteScript('lint');
+});
+
+test('a save with new cases over a damaged cases file changes nothing: the program stays as it was', async () => {
+  await createScript({ meta: NODE_META, source: SRC, by: 'ui' });
+  const cases = join(userScriptsDir(), 'lint.tests.json');
+  writeFileSync(cases, '{ "cases": [');
+  await fails(() => updateScript('lint', { source: '// v2\n', cases: [{ id: 'c1', name: 'smoke' }], by: 'ui' }), 'JSON_UNREADABLE');
+  assert.equal((await readScript('lint')).source, SRC);
+  assert.equal(readFileSync(cases, 'utf8'), '{ "cases": [');
   await deleteScript('lint');
 });
 
@@ -330,8 +410,6 @@ test('a program the read had to cut at the cap is never written back (no silent 
 
 test('the program read is bounded in BYTES, cut on a character boundary, and covers the .cmd', async () => {
   await createScript({ meta: NODE_META, source: SRC, by: 'ui' });
-  // 110 000 three-byte characters: 330 000 bytes, but only 110 000 UTF-16 units, so a
-  // slice() by units hands the whole over-cap program back — and can end mid-character.
   writeFileSync(join(userScriptsDir(), 'lint.mjs'), '中'.repeat(110000));
   const read = await readScript('lint');
   assert.equal(read.sourceTruncated, true);
@@ -339,19 +417,12 @@ test('the program read is bounded in BYTES, cut on a character boundary, and cov
     `the cap is a BYTE cap (got ${Buffer.byteLength(read.source, 'utf8')})`);
   assert.equal(read.source.includes('�'), false, 'the cut never splits a character');
   await deleteScript('lint');
-  // The win32 variant rides the same cap: without the flag the page is handed the whole
-  // over-cap .cmd and every save is refused with a message naming no remedy.
   await createScript({ meta: SHELL_META({ command: undefined }), source: 'npm test\n', sourceWin32: '@echo off\n', by: 'ui' });
   writeFileSync(join(userScriptsDir(), 'tests.cmd'), `${'b'.repeat(MAX_SOURCE_BYTES)}\r\n`);
   const cmd = await readScript('tests');
   assert.equal(cmd.sourceTruncated, true, 'a truncated .cmd sets the same flag');
   await fails(() => updateScript('tests', { meta: { displayName: 'Renamed' }, by: 'ui' }), 'BAD_REQUEST', /read short/);
   await deleteScript('tests');
-  // A program that is NOT over the cap is WHOLE: an incomplete trailing sequence (a
-  // latin-1 file, a stray byte) must decode to U+FFFD like every other invalid byte,
-  // never disappear. Held back by stream mode, the tail vanished with sourceTruncated
-  // false — and the page saves back the text it was handed, so a no-edit Save dropped
-  // the last character of the user`s file without a word.
   await createScript({ meta: NODE_META, source: SRC, by: 'ui' });
   writeFileSync(join(userScriptsDir(), 'lint.mjs'), Buffer.concat([Buffer.from('// caf'), Buffer.from([0xE9])]));
   const whole = await readScript('lint');
@@ -361,14 +432,10 @@ test('the program read is bounded in BYTES, cut on a character boundary, and cov
 });
 
 test('a program that could not be READ is never written back either (an I/O failure is not "no program")', async () => {
-  // C30 guards the program that was read SHORT. A read that FAILED (a permission
-  // accident, EMFILE under load, a directory in the program`s place) also answered
-  // `source: ''` — and a meta-only save of a shell script with an inline command
-  // then dropped `file` and DELETED the user`s program. ENOENT stays "no program".
   await createScript({ meta: SHELL_META({ key: 'ro', command: 'echo inline' }), source: 'echo precious\n', by: 'ui' });
   const program = join(userScriptsDir(), 'ro.sh');
   rmSync(program);
-  mkdirSync(program);                                  // read() -> EISDIR on every host
+  mkdirSync(program);
   const read = await readScript('ro');
   assert.equal(read.source, '');
   assert.equal(read.sourceUnreadable, true, 'a failed read is flagged, not reported as an empty program');
@@ -376,17 +443,32 @@ test('a program that could not be READ is never written back either (an I/O fail
   await fails(() => duplicateScript('ro', 'roCopy', 'ui'), 'BAD_REQUEST', /could not be read/);
   assert.equal(existsSync(program), true, 'the user`s program is untouched');
   rmSync(program, { recursive: true });
-  // A program that is simply GONE is still "no program": the save proceeds.
   assert.equal((await readScript('ro')).sourceUnreadable, false);
   await updateScript('ro', { meta: { displayName: 'Renamed' }, by: 'ui' });
   await deleteScript('ro');
 });
 
+test('a .cmd that could not be read refuses the save too, and stays on disk', async () => {
+  await createScript({ meta: SHELL_META({ command: undefined }), source: 'npm test\n', sourceWin32: '@echo off\n', by: 'ui' });
+  const cmd = join(userScriptsDir(), 'tests.cmd');
+  rmSync(cmd);
+  mkdirSync(cmd);
+  await fails(() => updateScript('tests', { meta: { displayName: 'Renamed' }, by: 'ui' }), 'BAD_REQUEST', /could not be read/);
+  assert.equal(existsSync(cmd), true);
+  await deleteScript('tests');
+});
+
+test('deleting a script whose metadata names the scripts folder itself as its file leaves the other scripts', async () => {
+  await createScript({ meta: NODE_META, source: SRC, by: 'ui' });
+  await createScript({ meta: SHELL_META({ command: undefined }), source: 'npm test\n', by: 'ui' });
+  const sidecar = join(userScriptsDir(), 'tests.meta.json');
+  writeFileSync(sidecar, JSON.stringify({ ...JSON.parse(readFileSync(sidecar, 'utf8')), file: { default: 'tests.sh', win32: '.' } }));
+  assert.deepEqual(await deleteScript('tests'), { ok: true });
+  assert.equal((await readScript('lint'))?.source, SRC);
+  await deleteScript('lint');
+});
+
 test('a script whose program is a DIRECTORY is still deletable: the meta never goes alone', async () => {
-  // deleteScript does not read the program, so such a script "stays deletable" —
-  // but the removals ran without `recursive`, so the meta and the cases were gone
-  // and then the program removal THREW: the script vanished from worca, the junk
-  // stayed, and the retry answered 404.
   await createScript({ meta: SHELL_META({ key: 'ro2', command: 'echo inline' }), source: 'echo precious\n', by: 'ui' });
   const program = join(userScriptsDir(), 'ro2.sh');
   rmSync(program);

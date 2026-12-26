@@ -1,7 +1,4 @@
 #!/usr/bin/env node
-// S10 (session-groups plan, Task 10): Codex, Copilot CLI and OpenCode — two definitions, then a resume with a third,
-// written the way each worca adapter writes them. A CLI not on PATH prints a skipped verdict line.
-// Owner-run, on a machine with the CLIs: WORCA_ALLOW_LIVE_CLAUDE=1 node tools/spikes/session-host/s10-other-engines.mjs
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { CODEX_DEFAULT_MODEL, buildCodexArgs, tomlString } from '../../../src/core/engines/codex.mjs';
@@ -15,14 +12,6 @@ const NODE_PROMPT = 'You coordinate sub-agents. Do what the user message asks.';
 const T1 = 'Use your sub-agent s10a, then your sub-agent s10b, each with the task "go". Reply with their two answers.';
 const T2 = 'Use your sub-agent s10c with the task "go". Reply with its answer.';
 
-// The argv comes from each adapter's own exported builder; only the definitions are the spike's. Models: the adapter's
-// default for codex; opencode has none (the adapter refuses a run without one), so the spike names one. The
-// SPIKE_*_MODEL variables are spike-only overrides, not worca settings.
-
-// codex — src/core/engines/codex.mjs: each role is `-c agents.<role>.description=… -c agents.<role>.config_file=<toml>`
-// passed through buildCodexArgs's `mcp` slot (runCodexProcess :849-854, :862; codexInvestigatorRole :303; no CODEX_HOME/agents
-// folder), the TOML key is `developer_instructions` (:307), the prompt goes on stdin (`-`), a resume is
-// `exec resume <thread>` (buildCodexArgs :443-464), the id is `thread.started.thread_id` (:626-628).
 function codex(ctx, cwd) {
   const model = process.env.SPIKE_CODEX_MODEL || CODEX_DEFAULT_MODEL;
   const roles = (names) => names.flatMap((n) => {
@@ -36,9 +25,6 @@ function codex(ctx, cwd) {
   };
 }
 
-// copilot — src/core/engines/copilot.mjs: `<scratch>/.github/agents/*.agent.md` (copilotAgentFile :269) passed with
-// --add-dir (:662), the node agent `worca-node`, a fresh scratch per spawn (:637-646), the prompt on stdin, worca names the
-// session (--session-id=, then --resume=; buildCopilotArgs :303-320), COPILOT_AUTO_UPDATE=false (:634).
 function copilot(ctx, cwd) {
   const sid = ctx.dry ? '<uuid>' : randomUUID();
   const scratch = (n, names) => {
@@ -59,9 +45,6 @@ function copilot(ctx, cwd) {
   };
 }
 
-// opencode — src/core/engines/opencode.mjs: the config is inline in OPENCODE_CONFIG_CONTENT, and each agent's prompt
-// is a `{file:<scratch>/<name>.md}` reference (:540-568, env :582), the prompt on stdin, `-s <ses_…>` to resume
-// (buildOpencodeArgs :237-244), the id is the first event's sessionID (:299-301).
 function opencode(ctx, cwd) {
   const model = process.env.SPIKE_OPENCODE_MODEL || 'anthropic/claude-haiku-4-5';
   const promptRef = (name, text) => `{file:${ctx.file(join(cwd, 'opencode-prompts', `${name}.md`), `${text}\n`)}}`;
@@ -99,7 +82,6 @@ export async function main(args = process.argv.slice(2), { log = console.log } =
       multipleDefinitions: said(t1).includes('ALPHA') && said(t1).includes('BRAVO'),
       perDispatchDefinitionOnResume: said(t2).includes('CHARLIE'),
       resumeWorks: t2.exitCode === 0 && id1 !== null && e.sessionId(t2.frames) === id1,
-      // Evidence fields: no stable cross-engine signal yet; the owner reads them from the saved frames (Task 68).
       liveChildStream: null,
       childCostReported: null,
     };

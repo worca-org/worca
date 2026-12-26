@@ -1,6 +1,3 @@
-// AskTurn over the REAL store (temp home) with an injected runClaudeImpl —
-// every R-A/R-C/R-F/R-G branch, plus session capture, totals, title, timer,
-// stop. Frames asserted BARE (the server stamps threadId/messageId/seq).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -10,15 +7,21 @@ import { projectKey } from '../src/core/store.mjs';
 import { addProject, displayPath } from '../src/core/projects.mjs';
 
 import { useTempHome } from './helpers/temp-home.mjs';
+import { NO_REAL_CLAUDE_SIGN_IN_CHECK } from './helpers/no-real-claude-sign-in.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { createAskTurn, humanErrorText } from '../src/core/ask/turn.mjs';
 import { normalizingOnEvent } from '../src/core/engines/claude-events.mjs';
 import {
   createThread, appendMessage, getMessage, getThread,
-  updateThread, setThreadTitle, deleteThread, addAttachment, addThreadTotals,
+  updateThread, setThreadTitle, deleteThread, addAttachment, addThreadTotals, updateCardBlock,
 } from '../src/core/ask/store.mjs';
 import { proposalFor } from './helpers/auto-proposal-fixture.mjs';
 import { scopeRefusalText } from '../src/core/ask/scope.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
+import { defaultToolDeps } from '../src/core/ask/tool-deps.mjs';
+import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
+import { PROPOSAL_KINDS, PATCHABLE_CARD_TYPES } from '../src/core/ask/proposal-kinds.mjs';
+import { CARD_TYPES, PROPOSAL_CARD_TYPES } from '../src/shared/chat-card-types.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -32,11 +35,6 @@ const push = (onEvent, raw) => onEvent({ type: raw.type, raw });
 const say = (onEvent, id, text) => {
   push(onEvent, { type: 'assistant', message: { id, content: [{ type: 'text', text }] }, parent_tool_use_id: null });
 };
-// B-4: the REAL runClaude pre-checks the signal and throws synchronously before
-// any init. run() only reaches runClaudeImpl after two awaited fs calls
-// (mkdir + the mcp-json write), so a stop() scheduled by the test can already
-// have fired — a fake that only LISTENS for 'abort' would then wait forever.
-// Mirror the runner's pre-check.
 const waitAbort = (signal) => new Promise((r) => {
   if (signal.aborted) return r();
   signal.addEventListener('abort', r, { once: true });
@@ -65,8 +63,7 @@ function makeTurn({ thread, user, asst }, over = {}, deps = {}) {
       onFrame: (f) => frames.push(f),
       onOutOfTurn: (f) => outOfTurn.push(f),
       generateTitle: async () => '',
-      failedBecauseSignedOut: async () => false,   // never ask the real CLI
-      claudeAuthState: async () => 'unknown',      // nor for the sign-in it hands the MCP child
+      ...NO_REAL_CLAUDE_SIGN_IN_CHECK,
       ...deps,
     },
   });
@@ -76,9 +73,7 @@ function makeTurn({ thread, user, asst }, over = {}, deps = {}) {
 test('happy path: frames ordered, session stored immediately, row + totals persisted before ask-done', async () => {
   const s = seed();
   let rowStatusAtDoneFrame = null;
-  let sessionAtEvent = null;   // observed inside the impl, ASSERTED after run()
-  // (an assert thrown inside runClaudeImpl is caught by turn.mjs's own catch and
-  // reclassified as a turn failure — the real message would never surface)
+  let sessionAtEvent = null;
   const { turn, frames } = makeTurn(s, {}, {
     runClaudeImpl: async (opts) => {
       opts.onEvent({ type: 'session', sessionId: 'sess-1' });
@@ -88,7 +83,6 @@ test('happy path: frames ordered, session stored immediately, row + totals persi
       return { text: 'partial answer', exitCode: 0 };
     },
   });
-  // wrap the default onFrame to observe persistence order at the terminal frame
   const baseOnFrame = turn.deps.onFrame;
   turn.deps.onFrame = (f) => {
     baseOnFrame(f);
@@ -113,8 +107,6 @@ test('happy path: frames ordered, session stored immediately, row + totals persi
   assert.deepEqual(done.threadTotals, totals);
 });
 
-// #1479: Claude Code's total_cost_usd is the session's running total and --resume restores it into the next turn's
-// result, so each turn books only what it added; the thread keeps the last total per session (totals.sessionCost).
 test('a resumed turn books what it added to the session\'s running total, not the total (#1479)', async () => {
   const thread = createThread();
   const booked = [];
@@ -150,8 +142,6 @@ test('a resumed turn books what it added to the session\'s running total, not th
   assert.deepEqual(totals.sessionCost, { sessionId: 'sess-2', usd: 0.02 });
 });
 
-// #1479: --max-budget-usd counts the whole session, earlier turns included (session-host HOST_BUDGET_IS_CUMULATIVE), so
-// a turn that resumes the baseline's session gets the cap plus that total; the resume-fallback retry is a fresh session.
 test('--max-budget-usd on a resumed session is the per-turn cap plus the session\'s booked total (#1479)', async () => {
   const flagFor = async (resumeSessionId, { dead = false } = {}) => {
     const thread = createThread();
@@ -218,7 +208,6 @@ test('session: the init frame\'s session event does not store the id a second ti
   const { turn } = makeTurn(s, {}, {
     store: { updateThread: (id, patch) => { if ('sessionId' in patch) writes.push(patch.sessionId); updateThread(id, patch); } },
     runClaudeImpl: async (opts) => {
-      // What the Claude adapter delivers per spawn: its own session event, then the init frame's.
       opts.onEvent({ type: 'session', sessionId: 'sess-1' });
       opts.onEvent({ type: 'session', sessionId: 'sess-1', model: 'claude-opus-5-5', init: true });
       say(opts.onEvent, 'msg_1', 'answer');
@@ -353,13 +342,30 @@ test('R-G: mcp config written (resolved home, argv twins), deleted in finally ev
   assert.ok(!existsSync(sawPath), 'unlinked in finally');
 });
 
+test('without WORCA_HOME the chat\'s tools get the folder that holds .worca-cc as their home, not .worca-cc itself', async () => {
+  const home = process.env.WORCA_HOME;
+  let env = null;
+  const { turn } = makeTurn(seed(), {}, {
+    worcaHome: () => join(home, 'other', '.worca-cc'),
+    memoryMount: async () => { delete process.env.WORCA_HOME; return null; },
+    commandBridge: () => { process.env.WORCA_HOME = home; return null; },
+    runClaudeImpl: async (opts) => {
+      env = JSON.parse(readFileSync(opts.mcpConfigPath, 'utf8')).mcpServers.worca.env;
+      push(opts.onEvent, RESULT());
+      return { text: '', exitCode: 0 };
+    },
+  });
+  try { await turn.run(); } finally { process.env.WORCA_HOME = home; }
+  assert.equal(env.WORCA_HOME, join(home, 'other'));
+});
+
 test('R-A: a valid proposal persists a card mid-turn before ask-done; an invalid one is a "Proposal rejected" notice', async () => {
   await checkRows([
     { name: 'R-A: valid proposal → card persisted mid-turn and ask-card precedes ask-done', run: async () => {
       const s = seed();
       const card = { target: 'project', projectKey: 'demo-00000001', workflowId: 'wf_default' };
-      let proposalArgs = null;   // observed in the hook, asserted after run() (see the
-      let midBlocks = null;      // sessionAtEvent note above — inline asserts get swallowed)
+      let proposalArgs = null;
+      let midBlocks = null;
       const { turn, frames } = makeTurn(s, {}, {
         validateProposal: async (input, { cardId }) => {
           proposalArgs = { input, cardId };
@@ -526,7 +532,6 @@ test('card proposals (metrics, workspace, away, web): the parent re-validates th
       const s = seed();
       const { turn } = makeTurn(s, { web: { enabled: true, allowedDomains: ['a.team.com'], search: null, teamCap: ['*.team.com'] } }, {
         runClaudeImpl: async (opts) => {
-          // the child said ok to both (it never sees the team cap); the parent decides
           toolUse(opts.onEvent, 'msg_1', 'toolu_w1', 'mcp__worca__propose_web_access', { url: 'https://docs.team.com/x', reason: 'docs' });
           toolResult(opts.onEvent, 'toolu_w1', '{"ok":true,"card":{}}');
           toolUse(opts.onEvent, 'msg_1', 'toolu_w2', 'mcp__worca__propose_web_access', { url: 'https://evil.example/' });
@@ -636,6 +641,172 @@ test('card proposals (metrics, workspace, away, web): the parent re-validates th
   ]);
 });
 
+async function proposalTurn(over, deps, calls) {
+  const s = seed();
+  let mid = null;
+  const { turn } = makeTurn(s, over, { ...deps,
+    runClaudeImpl: async (opts) => {
+      calls.forEach(([tool, input, text = '{"ok":true}', isError = false], i) => awayCall(opts.onEvent, i + 1, `mcp__worca__${tool}`, input, text, isError));
+      for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r));
+      mid = getMessage(s.asst.id).blocks || [];
+      push(opts.onEvent, RESULT());
+      return { text: '', exitCode: 0 };
+    } });
+  await turn.run();
+  return { cards: mid.filter((b) => b.kind === 'card'), notices: mid.filter((b) => b.kind === 'notice').map((b) => b.text) };
+}
+
+const CARD_TOOLS = [
+  ['propose_metrics_change', { kind: 'enable', projectKey: 'p' }, 'validateMetricsChange', 'Metrics change rejected: '],
+  ['propose_policy_change', { kind: 'enable', projectKey: 'p' }, 'validatePolicyChange', 'Policy change rejected: '],
+  ['propose_away_mode_change', { level: 'user' }, 'validateAwayChange', 'Away mode change rejected: '],
+  ['propose_schedule_change', { kind: 'delete', id: 's' }, 'validateScheduleChange', 'Schedule change rejected: '],
+  ['propose_model_change', { kind: 'remove', id: 'm' }, 'validateModelChange', 'Model change rejected: '],
+  ['propose_web_access', { url: 'https://a.dev' }, 'validateWebProposal', 'Web access request rejected: '],
+  ['propose_clone_project', { url: 'https://a.dev/r' }, 'validateCloneProposal', 'Clone rejected: '],
+  ['propose_project_change', { kind: 'create', name: 'n' }, 'validateProjectProposal', 'Project change rejected: '],
+  ['propose_workspace_change', { kind: 'create', name: 'n' }, 'validateWorkspaceChange', 'Workspace change rejected: '],
+  ['propose_actions_change', { kind: 'project', projectKey: 'p' }, 'validateActionsChange', 'Actions change rejected: '],
+  ['propose_mcp_change', { kind: 'remove', name: 'n' }, 'validateMcpChange', 'MCP server change rejected: '],
+  ['propose_network_proxy_change', { auth: null }, 'validateProxyChange', 'Proxy change rejected: '],
+  ['propose_corporate_proxy_on', { note: 'n' }, 'validateProxyFlagOn', 'Proxy change rejected: '],
+  ['propose_environment_spec_change', { projectKey: 'p' }, 'validateEnvProposal', 'Environment change rejected: '],
+  ['propose_environment_build', { projectKey: 'p' }, 'validateEnvProposal', 'Environment change rejected: '],
+];
+
+test('every settings card: the turn checks the input itself, mints the card from its own answer, and words a refusal by kind', async () => {
+  const WEB = { enabled: true, allowedDomains: [], search: null, teamCap: null };
+  for (const [tool, input, key, label] of CARD_TOOLS) {
+    const card = { type: 'x', summary: 'the turn\'s own card' };
+    const seen = [];
+    const answers = [{ ok: true, card }, { ok: false, errors: ['one', 'two'] }, { ok: false }, { ok: false, errors: [] }, null];
+    const { cards, notices } = await proposalTurn({ web: WEB, timeZone: 'Asia/Tokyo' }, { [key]: async (...args) => {
+      seen.push(args);
+      if (seen.length > answers.length) throw new Error('boom');
+      return answers[seen.length - 1];
+    } }, [
+      ...answers.map(() => [tool, input]), [tool, input],
+      [tool, input, '{"ok":false,"errors":["x"]}'], [tool, input, 'error: unavailable', true], [tool, input, 'not json'], [tool, input, '{"ok":true}', true],
+    ]);
+    assert.equal(seen.length, 6, `${tool}: only what the child took is checked again`);
+    const named = key === 'validateEnvProposal' ? [tool, input] : [input];
+    assert.deepEqual(seen[0].slice(0, named.length), named, tool);
+    if (key === 'validateScheduleChange') assert.deepEqual(seen[0][1], { timeZone: 'Asia/Tokyo' }, 'the person\'s time zone');
+    if (key === 'validateMcpChange') assert.deepEqual(seen[0][1], { pin: null });
+    assert.deepEqual(cards.map((c) => [c.state, c.card]), [['proposed', card]], tool);
+    assert.match(cards[0].id, /^card_[0-9a-f]{8}$/);
+    assert.deepEqual(notices, ['one; two', 'invalid proposal', 'invalid proposal', 'invalid proposal', 'boom'].map((t) => label + t), tool);
+  }
+});
+
+test('a web card is asked for only while the turn has web access', async () => {
+  let asked = 0;
+  const { cards, notices } = await proposalTurn({}, { validateWebProposal: async () => { asked += 1; return { ok: true, card: { type: 'web' } }; } }, [['propose_web_access', { url: 'https://a.dev' }]]);
+  assert.deepEqual([asked, cards, notices], [0, [], []]);
+});
+
+test('a script card shows the saved script as the turn reads it; one it cannot show is a notice', async () => {
+  const pending = '{"ok":true,"pending":true}';
+  const read = [];
+  const saved = { ok: true, key: 'mark', meta: { runtime: 'node', description: 'Writes a marker.' }, source: 'export default async () => ({});', version: 3 };
+  const { cards, notices } = await proposalTurn({}, { readScript: async (key) => { read.push(key); return saved; } }, [
+    ['test_script', { key: ' mark ' }, pending],
+    ['test_script', { key: 'mark', draft: { meta: saved.meta, source: 'draft();' } }, pending],
+    ['save_script', { source: 'x' }, pending],
+    ['save_script', { key: 'mark', meta: saved.meta, source: 'new();' }, '{"ok":true}'],
+  ]);
+  assert.deepEqual(read, ['mark'], 'a draft is shown as sent, so nothing is read for it');
+  assert.deepEqual(cards.map((c) => [c.state, c.card.type, c.card.key]), [['proposed', 'script-approval', 'mark'], ['proposed', 'script-approval', 'mark']]);
+  assert.equal(notices.length, 1);
+  assert.match(notices[0], /^Script card not shown: ./);
+});
+
+test('an environment card for a project outside the chat is refused in the turn, whatever the child answered', async () => {
+  const seen = [];
+  const deps = (more = {}) => ({ validateEnvProposal: async (tool, input) => { seen.push([tool, input]); return { ok: true, card: { type: 'environment' } }; }, ...more });
+  const tools = ['propose_environment_spec_change', 'propose_environment_build', 'propose_project_change'];
+  const inputOf = (tool, key) => ({ ...(tool === 'propose_project_change' ? { kind: 'sandbox' } : {}), ...(key ? { projectKey: key } : {}) });
+  const refused = (scope, key) => `Environment change rejected: ${scopeRefusalText(scope, { projectKey: key })}`;
+  for (const tool of tools) {
+    const scope = { projectKey: 'shop-1' };
+    let r = await proposalTurn({ pinnedScope: scope }, deps(), [[tool, inputOf(tool, 'other-2')]]);
+    assert.deepEqual([r.cards, r.notices, seen.length], [[], [refused(scope, 'other-2')], 0], tool);
+    r = await proposalTurn({ pinnedScope: scope }, deps(), [[tool, inputOf(tool, ' shop-1 ')], [tool, inputOf(tool, null)]]);
+    assert.equal(r.cards.length, 2);
+    assert.deepEqual(seen.splice(0), [[tool, inputOf(tool, 'shop-1')], [tool, inputOf(tool, 'shop-1')]], `${tool}: the check gets the tool's name and the project`);
+    r = await proposalTurn({ pinnedScope: null }, deps(), [[tool, inputOf(tool, 'shop-1')]]);
+    assert.deepEqual([r.cards, r.notices, seen.length], [[], [refused(null, 'shop-1')], 0]);
+  }
+  const ws = { workspaceId: 'wks-a' };
+  const build = (key) => ['propose_environment_build', { projectKey: key }];
+  let r = await proposalTurn({ pinnedScope: ws }, deps({ workspaceMemberKeys: async (id) => (id === 'wks-a' ? ['shop-1'] : [])}), [build('shop-1'), build('other-2')]);
+  assert.deepEqual([r.cards.length, r.notices], [1, [refused(ws, 'other-2')]]);
+  assert.equal(seen.splice(0).length, 1);
+  r = await proposalTurn({ pinnedScope: ws }, deps({ workspaceMemberKeys: async () => { throw new Error('locked'); } }), [build('shop-1')]);
+  assert.deepEqual([r.cards, r.notices, seen.length], [[], [refused(ws, 'shop-1')], 0]);
+});
+
+test('a proposal that names no target takes the chat\'s scope, and the tool and the turn fill it alike', async () => {
+  const PROJECT = { projectKey: 'shop-1' };
+  const WORKSPACE = { workspaceId: 'wks-a' };
+  const metrics = (kind, p, w) => ['propose_metrics_change', { kind }, p && { kind, ...PROJECT }, w && { kind, ...WORKSPACE }];
+  const policy = (kind, p, w) => ['propose_policy_change', { kind }, p && { kind, ...PROJECT }, w && { kind, ...WORKSPACE }];
+  const rows = [
+    metrics('enable', true, false), metrics('record', true, false), metrics('workspace_home', false, true), metrics('route_members', false, true),
+    ['propose_metrics_change', { kind: 'enable', projectKey: 'x' }, null, null],
+    ['propose_metrics_change', { kind: 'enable', workspaceId: 'x' }, null, null],
+    ['propose_metrics_change', { kind: ' record ', projectKey: '  ' }, { kind: ' record ', ...PROJECT }, null],
+    policy('enable', true, false), policy('edit', true, true), policy('workspace_home', false, true), policy('route_members', false, true),
+    ['propose_policy_change', { kind: 'edit', projectKey: 'x' }, null, null],
+    ['propose_policy_change', { kind: 'edit', workspaceId: 'x' }, null, null],
+    ['propose_away_mode_change', { level: 'project' }, { level: 'project', ...PROJECT }, null],
+    ['propose_away_mode_change', { level: 'project', projectKey: 'x' }, null, null],
+    ['propose_away_mode_change', { level: 'user' }, null, null],
+    ['propose_workspace_change', { kind: 'rename' }, null, { kind: 'rename', ...WORKSPACE }],
+    ['propose_workspace_change', { kind: 'rename', workspaceId: 'x' }, null, null],
+    ['propose_workspace_change', { kind: 'create' }, null, null],
+    ['propose_workspace_change', { kind: ' create ' }, null, null],
+    ['propose_actions_change', { kind: 'project' }, { kind: 'project', ...PROJECT }, null],
+    ['propose_actions_change', { kind: 'stacks' }, null, { kind: 'stacks', ...WORKSPACE }],
+    ['propose_actions_change', { kind: 'project', projectKey: 'x' }, null, null],
+    ['propose_actions_change', { kind: 'stacks', workspaceId: 'x' }, null, null],
+  ];
+  for (const [scope, at] of [[PROJECT, 2], [WORKSPACE, 3], [null, 4]]) {
+    const inTool = [];
+    const inTurn = [];
+    const take = (list) => async (input) => { list.push(input); return { ok: true, card: { type: 'x' } }; };
+    const child = { validateChange: take(inTool) };
+    const tools = createAskTools({ limits: ASK_LIMITS, redact: (v) => v, pins: defaultToolDeps({ threadId: null }).pins, pinnedScope: () => scope,
+      buildCatalog: async () => ({ projects: [], workspaces: [], workflows: [] }),
+      metrics: child, policy: child, away: child, workspaceChanges: child, actions: child });
+    const free = rows.filter(([, input]) => input.projectKey !== 'x' && input.workspaceId !== 'x');
+    for (const [tool, input] of free) assert.equal((await tools.call(tool, input)).ok, true, `${tool} ${JSON.stringify(input)}`);
+    const turnDeps = { validateMetricsChange: take(inTurn), validatePolicyChange: take(inTurn), validateAwayChange: take(inTurn), validateWorkspaceChange: take(inTurn), validateActionsChange: take(inTurn) };
+    for (const [tool, input] of rows) await proposalTurn({ pinnedScope: scope }, turnDeps, [[tool, input]]);
+    assert.deepEqual(inTurn, rows.map((r) => r[at] || r[1]), `the turn, ${JSON.stringify(scope)}`);
+    assert.deepEqual(inTool, free.map((r) => r[at] || r[1]), `the tool, ${JSON.stringify(scope)}`);
+  }
+  const bare = [];
+  const child = { validateChange: async (input) => { bare.push(input); return { ok: true, card: { type: 'x' } }; } };
+  const tools = createAskTools({ limits: ASK_LIMITS, redact: (v) => v, pinnedScope: () => PROJECT, buildCatalog: async () => ({ projects: [], workspaces: [], workflows: [] }),
+    metrics: child, policy: child, away: child, workspaceChanges: child, actions: child });
+  const inputs = [['propose_policy_change', { kind: 'edit' }], ['propose_workspace_change', { kind: 'create' }]];
+  for (const [tool, input] of inputs) await tools.call(tool, input);
+  assert.deepEqual(bare, inputs.map(([, input]) => input));
+});
+
+test('every kind of settings card is in the rows above, and its hook, tools and label are its own', () => {
+  const rows = PROPOSAL_KINDS.filter((kind) => kind.type !== 'script-approval').flatMap((kind) => kind.tools.map((tool) => [tool, kind.validateKey, kind.label]));
+  assert.deepEqual(rows.sort(), CARD_TOOLS.map(([tool, , key, label]) => [tool, key, label]).sort(), 'a new kind needs its row');
+  const tools = PROPOSAL_KINDS.flatMap((kind) => kind.tools);
+  assert.equal(new Set(tools).size, tools.length);
+  assert.equal(new Set(PROPOSAL_KINDS.map((kind) => kind.hook)).size, PROPOSAL_KINDS.length);
+  const { turn } = makeTurn(seed());
+  for (const { type, validateKey } of PROPOSAL_KINDS) if (validateKey) assert.equal(typeof turn.deps[validateKey], 'function', `${type}: the turn checks it itself`);
+  assert.deepEqual([...new Set(PROPOSAL_KINDS.map((kind) => kind.type))].sort(), [...PROPOSAL_CARD_TYPES].sort(), 'a row for each name, a name for each row');
+  for (const type of PROPOSAL_CARD_TYPES) assert.ok(CARD_TYPES.has(type) && PATCHABLE_CARD_TYPES.has(type), `${type}: named in the header, and its outcome can be stored`);
+});
+
 test('R-A settle race: a hook still pending when the user stops does not hang the turn', async () => {
   const s = seed();
   let release;
@@ -652,17 +823,38 @@ test('R-A settle race: a hook still pending when the user stops does not hang th
   });
   const done = turn.run();
   setImmediate(() => turn.stop());
-  // A missing settle()/abort race is a HANG, not a failure — npm test sets no
-  // --test-timeout, so bound it here and fail loudly instead.
   const wedged = new Promise((_res, rej) => {
     const t = setTimeout(() => rej(new Error('turn.run() never settled: settle() must be raced against the abort')), 2000);
     t.unref?.();
   });
-  const out = await Promise.race([done, wedged]);   // settle() raced against the abort — resolves
+  const out = await Promise.race([done, wedged]);
   assert.equal(out.status, 'stopped');
-  release();                                  // late hook lands after finish(): swallowed
+  release();
   await new Promise((r) => setImmediate(r));
   assert.ok(!getMessage(s.asst.id).blocks?.some((b) => b.kind === 'notice' && b.text === 'Proposal rejected: late'));
+});
+
+test('a card the person applied after Stop stays applied when a slower card check ends later', async () => {
+  const s = seed();
+  const cards = () => getMessage(s.asst.id).blocks.filter((b) => b.kind === 'card');
+  const answer = { ok: true, card: { type: 'metrics' } };
+  let release;
+  const slow = new Promise((r) => { release = r; });
+  const { turn } = makeTurn(s, {}, {
+    validateMetricsChange: (input) => (input.projectKey === 'slow' ? slow : answer),
+    runClaudeImpl: async (opts) => {
+      for (const [i, projectKey] of ['quick', 'slow'].entries()) awayCall(opts.onEvent, i + 1, 'mcp__worca__propose_metrics_change', { kind: 'enable', projectKey }, '{"ok":true}');
+      await drain();
+      turn.stop();
+      throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+    },
+  });
+  assert.equal((await turn.run()).status, 'stopped');
+  assert.deepEqual(cards().map((c) => c.state), ['proposed']);
+  updateCardBlock(s.thread.id, cards()[0].id, { state: 'applied' });
+  release(answer);
+  await drain();
+  assert.deepEqual(cards().map((c) => c.state), ['applied']);
 });
 
 test('R-C terminations: user stop (stopped/user, null cost, partial text), the 30-min timer (timedOut before abort) and exit-1 limits classified from resultSubtype', async () => {
@@ -678,7 +870,7 @@ test('R-C terminations: user stop (stopped/user, null cost, partial text), the 3
         },
       });
       const p = turn.run();
-      setImmediate(() => { turn.stop(); turn.stop(); });   // idempotent
+      setImmediate(() => { turn.stop(); turn.stop(); });
       const out = await p;
       assert.equal(out.status, 'stopped');
       const done = frames.at(-1);
@@ -697,8 +889,6 @@ test('R-C terminations: user stop (stopped/user, null cost, partial text), the 3
       const s = seed();
       let fireTimer = null;
       const { turn, frames } = makeTurn(s, {}, {
-        // The reducer shares this injected timer for its ≤50 ms delta batching —
-        // fire those inline and capture ONLY the 30-minute wall clock.
         setTimeout: (fn, ms) => { if (ms === 1800000) { fireTimer = fn; return 1; } fn(); return 2; },
         clearTimeout: () => {},
         runClaudeImpl: async (opts) => {
@@ -708,7 +898,6 @@ test('R-C terminations: user stop (stopped/user, null cost, partial text), the 3
         },
       });
       const p = turn.run();
-      // run() installs the wall clock only after two awaited fs calls — poll for it.
       await new Promise((res) => { (function tick() { if (fireTimer) return res(); setImmediate(tick); })(); });
       fireTimer();
       await p;
@@ -724,7 +913,7 @@ test('R-C terminations: user stop (stopped/user, null cost, partial text), the 3
         askLimits: () => ({ maxTurns: 7, maxBudgetUsd: 2 }),
         runClaudeImpl: async (opts) => {
           push(opts.onEvent, RESULT({ subtype: 'error_max_turns', is_error: true, errors: ['Reached maximum number of turns (7)'] }));
-          throw new Error('claude exited with code 1: no stderr');   // F5 shape — never parsed
+          throw new Error('claude exited with code 1: no stderr');
         },
       });
       await turn.run();
@@ -772,12 +961,12 @@ test('R-C resume fallback: retry once without --resume (restored prompt, notice,
     } },
     { name: 'retry also fails: session cleared, ask-error with the runner message + errorClass', run: async () => {
       const s = seed();
-      updateThread(s.thread.id, { sessionId: 'dead-sid' });   // observable clear
+      updateThread(s.thread.id, { sessionId: 'dead-sid' });
       let n = 0;
       const { turn, frames } = makeTurn(s, { resumeSessionId: 'dead-sid' }, {
         runClaudeImpl: async (opts) => {
           n += 1;
-          if (n === 1) throw new Error('claude exited with code 1: no stderr'); // no init at all → predicate hits
+          if (n === 1) throw new Error('claude exited with code 1: no stderr');
           throw Object.assign(new Error('claude exited with code 1: auth'), { errorClass: 'auth' });
         },
       });
@@ -796,7 +985,6 @@ test('R-C resume fallback: retry once without --resume (restored prompt, notice,
 test('a failure on a signed-out CLI ends the turn with ask-error code claude-signed-out, whatever the CLI said', async () => {
   const s = seed();
   const asked = [];
-  // Signed out, the CLI can fail a first-party id as unrecognized_model, not "Not logged in".
   const message = 'claude exited with code 1: [claude-code:unrecognized_model] {"model":"claude-opus-5-5","query_source":"sdk"}';
   const { turn, frames } = makeTurn(s, {}, {
     runClaudeImpl: async () => { throw new Error(message); },
@@ -829,11 +1017,21 @@ test('a classified error persists a human notice (errorClass + detail, on the as
       assert.ok(notice, 'the classified notice block is persisted');
       assert.equal(notice.text, humanErrorText('model'));
       assert.equal(notice.detail, raw, 'the raw runner message rides the block for the Details expander');
-      // The frame mirrors ask-done: the terminal blocks ride along, so the LIVE
-      // client renders the classified notice without waiting for a reload.
       assert.ok(Array.isArray(last.blocks), 'ask-error carries the terminal blocks');
       assert.ok(last.blocks.some((b) => b && b.kind === 'notice' && b.errorClass === 'model'),
         'the classified notice is among the frame blocks');
+    } },
+    { name: 'a credential in the runner\'s message is masked in the saved notice and in the error frame', run: async () => {
+      const s = seed();
+      const { turn, frames } = makeTurn(s, {}, {
+        runClaudeImpl: async () => { throw Object.assign(new Error('proxy http://me:hunter2pw@proxy.example:8080 refused'), { errorClass: 'network' }); },
+      });
+      await turn.run();
+      const notice = getMessage(s.asst.id).blocks.find((b) => b && b.kind === 'notice' && b.errorClass === 'network');
+      for (const text of [notice.detail, frames.at(-1).message]) {
+        assert.match(text, /proxy\.example:8080 refused/);
+        assert.doesNotMatch(text, /hunter2pw/);
+      }
     } },
     { name: 'a Claude Code that is not installed: the notice says so, not "endpoint unreachable"', run: async () => {
       const s = seed();
@@ -899,7 +1097,7 @@ test('resume predicate is narrow: an abort never enters the fallback, a healthy-
         runClaudeImpl: async () => {
           n += 1;
           const err = new Error('aborted'); err.name = 'AbortError';
-          throw err;                                   // pre-aborted shape: no init seen either
+          throw err;
         },
       });
       turn.stop();
@@ -909,7 +1107,7 @@ test('resume predicate is narrow: an abort never enters the fallback, a healthy-
     } },
     { name: 'healthy-session failure does NOT retry (narrow predicate)', run: async () => {
       const s = seed();
-      updateThread(s.thread.id, { sessionId: 'live-sid' });   // observable non-clear
+      updateThread(s.thread.id, { sessionId: 'live-sid' });
       let n = 0;
       const { turn } = makeTurn(s, { resumeSessionId: 'live-sid' }, {
         runClaudeImpl: async (opts) => {
@@ -921,6 +1119,24 @@ test('resume predicate is narrow: an abort never enters the fallback, a healthy-
       await turn.run();
       assert.equal(n, 1, 'sawInit && no no-conversation error → plain failure, session kept');
       assert.equal(getThread(s.thread.id).sessionId, 'live-sid');
+    } },
+    { name: 'a gone session is read by the same rule as every engine, whatever the case of its words', run: async () => {
+      const s = seed();
+      let n = 0;
+      const { turn } = makeTurn(s, { resumeSessionId: 'dead-sid' }, {
+        runClaudeImpl: async (opts) => {
+          n += 1;
+          if (n === 1) {
+            opts.onEvent({ type: 'system', raw: { type: 'system', subtype: 'init', session_id: 'dead-sid' } });
+            push(opts.onEvent, RESULT({ subtype: 'error_during_execution', is_error: true, total_cost_usd: 0, errors: ['no conversation found with session id: dead-sid'] }));
+            throw new Error('claude exited with code 1');
+          }
+          push(opts.onEvent, RESULT());
+          return { text: '', exitCode: 0 };
+        },
+      });
+      await turn.run();
+      assert.equal(n, 2, 'the resume-fallback retry ran');
     } },
   ]);
 });
@@ -934,7 +1150,6 @@ test('title: the first turn titles with the hardened option set; a mid-generatio
         generateTitle: async (text, opts) => { titleCalls.push({ text, opts }); return 'Fable Title'; },
         runClaudeImpl: async (opts) => { push(opts.onEvent, RESULT()); return { text: 'x', exitCode: 0 }; },
       });
-      // The route stamps NOTHING before the 202: the row's title IS NULL while haiku runs.
       await turn.run();
       await turn.titlePromise;
       assert.equal(titleCalls.length, 1);
@@ -964,7 +1179,7 @@ test('title: the first turn titles with the hardened option set; a mid-generatio
       });
       await turn.run();
       assert.equal(getThread(s.thread.id).title, null, 'nothing is stamped while haiku runs — the header stays "New chat"');
-      setThreadTitle(s.thread.id, 'User Named It');       // PATCH landed while haiku ran
+      setThreadTitle(s.thread.id, 'User Named It');
       release();
       await turn.titlePromise;
       assert.equal(getThread(s.thread.id).title, 'User Named It');
@@ -981,11 +1196,6 @@ test('title: the first turn titles with the hardened option set; a mid-generatio
       assert.equal(calls.length, 0, 'no title call on non-first turns');
     } },
     { name: 'title: an empty haiku result applies the route\'s fallback string + announces it, unless the user renamed meanwhile', run: async () => {
-      // Nothing is stamped before the 202 any more, so an empty generateTitle()
-      // (failure / abort / refusal) would leave the thread untitled for ever. The
-      // turn applies the route's fallback (sanitized first 80 chars, or "New chat")
-      // behind the same IS NULL guard and announces it with the same frame — the
-      // ONLY moment the prompt text may become the title.
       const s = seed();
       const { turn, outOfTurn } = makeTurn(s, { firstTurn: true, firstText: 'hello there', deterministicTitle: 'hello there' }, {
         generateTitle: async () => '',
@@ -996,7 +1206,6 @@ test('title: the first turn titles with the hardened option set; a mid-generatio
       assert.equal(getThread(s.thread.id).title, 'hello there', 'fallback applied');
       assert.deepEqual(outOfTurn, [{ type: 'ask-title', title: 'hello there' }], 'fallback announced like a generated title');
 
-      // The rename guard wins over the fallback too.
       const s2 = seed();
       let release;
       const gate = new Promise((r) => { release = r; });
@@ -1005,13 +1214,12 @@ test('title: the first turn titles with the hardened option set; a mid-generatio
         runClaudeImpl: async (opts) => { push(opts.onEvent, RESULT()); return { text: 'x', exitCode: 0 }; },
       });
       await t2.run();
-      setThreadTitle(s2.thread.id, 'User Named It');      // PATCH landed while haiku ran
+      setThreadTitle(s2.thread.id, 'User Named It');
       release();
       await t2.titlePromise;
       assert.equal(getThread(s2.thread.id).title, 'User Named It');
       assert.equal(o2.length, 0, 'no frame for a suppressed fallback');
 
-      // No fallback string at all: the thread stays untitled and nothing is announced.
       const s3 = seed();
       const { turn: t3, outOfTurn: o3 } = makeTurn(s3, { firstTurn: true, firstText: 'x', deterministicTitle: null }, {
         generateTitle: async () => '',
@@ -1029,9 +1237,6 @@ test('contract: run() never rejects (terminal error with no listener resolves); 
   await checkRows([
     { name: "contract: run() never rejects — the terminal 'error' emit with NO listener resolves", run: async () => {
       const s = seed();
-      // EventEmitter special-cases 'error': emitting it with zero listeners throws
-      // ERR_UNHANDLED_ERROR. The backstop path (a deps failure) is the shortest way
-      // to the ask-error terminal, and NO 'error' listener is attached here.
       const { turn, frames } = makeTurn(s, {}, {
         fs: {
           mkdir: async () => { throw new Error('disk full'); },
@@ -1070,13 +1275,24 @@ test('contract: run() never rejects (terminal error with no listener resolves); 
   ]);
 });
 
+test('a write that fails at the end of a reply, or a frame that cannot be sent, still ends the reply with one done event', async () => {
+  const broken = () => { throw new Error('database is locked'); };
+  const cases = { message: { store: { finishMessage: broken } }, totals: { store: { addThreadTotals: broken } }, ledger: { recordAskCost: broken }, frames: { onFrame: broken } };
+  for (const [what, deps] of Object.entries(cases)) {
+    const ends = [];
+    const { turn } = makeTurn(seed(), {}, { ...deps, runClaudeImpl: async (opts) => { say(opts.onEvent, 'msg_1', 'answer'); push(opts.onEvent, RESULT()); return { text: 'answer', exitCode: 0 }; } });
+    turn.on('done', (e) => ends.push(e.status));
+    assert.equal((await turn.run()).status, 'done', what);
+    assert.deepEqual(ends, ['done'], what);
+  }
+});
+
 test('thread deleted mid-turn: run() still resolves done and the ledger row is still written', async () => {
-  // One scenario: the user deletes the chat while the turn streams; both rows read its outcome.
   clearAskLedger();
   const s = seed();
   const { turn } = makeTurn(s, {}, {
     runClaudeImpl: async ({ onEvent }) => {
-      deleteThread(s.thread.id);               // user deletes the chat while the turn runs
+      deleteThread(s.thread.id);
       say(onEvent, 'm1', 'answer');
       push(onEvent, RESULT());
       return { text: '', exitCode: 0 };
@@ -1085,7 +1301,7 @@ test('thread deleted mid-turn: run() still resolves done and the ledger row is s
   const out = await turn.run();
   await checkRows([
     { name: 'deleted thread mid-turn: terminal write is harmless, run() still resolves', run: () => {
-      assert.equal(out.status, 'done');                   // finishMessage/addThreadTotals hit no rows, swallowed
+      assert.equal(out.status, 'done');
     } },
     { name: 'thread deleted mid-turn: the ledger row is still written', run: () => {
       const rows = getDb().prepare('SELECT thread_id, amount_usd FROM ask_cost_ledger').all();
@@ -1107,8 +1323,6 @@ test('done turn appends one ask_cost_ledger row that survives thread deletion', 
       return { text: '', exitCode: 0 };
     },
   });
-  // D12 ordering: the row must be committed BEFORE the ask-done broadcast, so
-  // a stats refetch triggered by the frame reads fresh data.
   const baseOnFrame = turn.deps.onFrame;
   let ledgerAtDoneFrame = null;
   turn.deps.onFrame = (f) => { baseOnFrame(f);
@@ -1152,7 +1366,7 @@ test('ledger: a turn with no result writes no row; an error turn that saw a resu
       const { turn } = makeTurn(s, {}, {
         runClaudeImpl: async ({ onEvent }) => {
           say(onEvent, 'm1', 'partial');
-          push(onEvent, RESULT());                 // cost landed…
+          push(onEvent, RESULT());
           throw Object.assign(new Error('claude exited with code 1: boom'), { errorClass: 'api' });
         },
       });
@@ -1206,8 +1420,6 @@ test('ledger writer: an injected recordAskCost replaces the real writer with the
     } },
   ]);
 });
-
-// ── #397: the user-pinned scope on proposals ─────────────────────────────────
 
 const proposeRun = (input, result = '{"ok":true}') => async (opts) => {
   push(opts.onEvent, { type: 'assistant', parent_tool_use_id: null, message: { id: 'msg_1', content: [{ type: 'tool_use', id: 'toolu_1', name: 'mcp__worca__propose_run', input }] } });
@@ -1406,7 +1618,7 @@ test('liveCostRates: ask-usage carries a display estimate (injected or list-pric
       assert.equal(costs[0].amountUsd, 0.05, 'ledger: the authoritative figure only');
     } },
     { name: 'liveCostRates default: a built-in id prices from the list table; an unknown id → estimatedCostUsd null', run: async () => {
-      const s = seed();   // makeTurn's model is claude-opus-5-5 → PREDEFINED_LIST_PRICES row ($4 / $20)
+      const s = seed();
       const { turn, frames } = makeTurn(s, {}, {
         runClaudeImpl: async ({ onEvent }) => {
           mainUsage(onEvent, 'm1', { input_tokens: 1_000_000, output_tokens: 1_000_000 });
@@ -1441,22 +1653,20 @@ test('title: kicked off at the START of the first turn (ask-title before ask-don
       let releaseTurn, runnerStarted;
       const turnGate = new Promise((r) => { releaseTurn = r; });
       const started = new Promise((r) => { runnerStarted = r; });
-      // onFrame/onOutOfTurn are overridden on purpose (deps spread last in makeTurn):
-      // one array gives the cross-stream order the rig's two arrays cannot.
       const { turn } = makeTurn(s, { firstTurn: true, firstText: 'hello there', deterministicTitle: 'hello there' }, {
         onFrame: (f) => order.push(f.type),
         onOutOfTurn: (f) => order.push(f.type),
         generateTitle: async () => 'Fast Title',
         runClaudeImpl: async (opts) => {
-          runnerStarted();                 // the runner is spawned AFTER mkdir → the title was already kicked off
-          await turnGate;                  // …and the turn outlives the title call
+          runnerStarted();
+          await turnGate;
           push(opts.onEvent, RESULT());
           return { text: 'x', exitCode: 0 };
         },
       });
       const running = turn.run();
       await started;
-      await turn.titlePromise;             // the (fake) haiku call resolved and ask-title went out
+      await turn.titlePromise;
       releaseTurn();
       await running;
       assert.ok(order.indexOf('ask-title') > order.indexOf('ask-start'), 'after the turn started');
@@ -1494,8 +1704,6 @@ test('workflow card: building at START, proposed at RESULT (cost booked); a tool
       const fixture = proposalFor();
       let midBlocks = null; let revalArgs = null;
       const { turn, frames } = makeTurn(s, { pinnedScope: { projectKey: 'demo-00000001' } }, {
-        // v4: the stub resolves the project the way the real revalidate does; the tool result below carries projectName:null
-        // (what the MOCK child returns), so the card's name must come from r.project.
         revalidateWorkflow: async (o) => { revalArgs = o; return { proposal: fixture, template: {}, match: null, tunables: {}, shape: o.shape, summary: 'stages: x', project: { key: 'demo-00000001', name: 'Demo', path: '/tmp/demo' } }; },
         runClaudeImpl: async (opts) => {
           wfStart(opts.onEvent, 'toolu_wf', { task: 'Add a settings page', note: 'A note', thenRun: true });
@@ -1584,10 +1792,9 @@ test('workflow card: building at START, proposed at RESULT (cost booked); a tool
         revalidateWorkflow: async () => { throw new Error('invalid workflow shape: stage "s1": unknown agent "e2e-tester"'); },
         runClaudeImpl: async (opts) => {
           wfStart(opts.onEvent, 'toolu_a', { shape: { stages: [] }, projectKey: 'p' });
-          wfResult(opts.onEvent, 'toolu_a', 'error: propose_workflow: the workflow classifier timed out: no reply after 90s', true);
+          wfResult(opts.onEvent, 'toolu_a', 'error: propose_workflow: the workflow classifier timed out: no reply after 90s from https://bot:q0pw@llm.example.test/v1', true);
           wfStart(opts.onEvent, 'toolu_b', { shape: { stages: [] }, projectKey: 'p' });
           wfResult(opts.onEvent, 'toolu_b', JSON.stringify({ ok: true, shape: { stages: [] }, projectKey: 'p' }));
-          // v7 (PD2): the child's {ok:false} carries what the failed classifier attempts already cost — real money, booked like a success's.
           wfStart(opts.onEvent, 'toolu_d', { task: 'classifier gives up', projectKey: 'p' });
           wfResult(opts.onEvent, 'toolu_d', JSON.stringify({ ok: false, mode: 'task', projectKey: 'p', projectName: 'P', error: 'the workflow classifier failed: unusable shape after 2 attempts: stage "s1": unknown agent "x"', costUsd: 0.03 }));
           wfStart(opts.onEvent, 'toolu_c', { task: 'never answered', projectKey: 'p' });
@@ -1599,7 +1806,7 @@ test('workflow card: building at START, proposed at RESULT (cost booked); a tool
       await turn.run();
       const cards = getMessage(s.asst.id).blocks.filter((b) => b.kind === 'card');
       assert.deepEqual(cards.map((c) => [c.state, c.error]), [
-        ['failed', 'propose_workflow: the workflow classifier timed out: no reply after 90s'],
+        ['failed', 'propose_workflow: the workflow classifier timed out: no reply after 90s from https://***@llm.example.test/v1'],
         ['failed', 'invalid workflow shape: stage "s1": unknown agent "e2e-tester"'],
         ['failed', 'the workflow classifier failed: unusable shape after 2 attempts: stage "s1": unknown agent "x"'],
         ['failed', 'the reply ended before the proposal was ready'],
@@ -1610,8 +1817,24 @@ test('workflow card: building at START, proposed at RESULT (cost booked); a tool
   ]);
 });
 
+test('a reply stopped before its result still books what the workflow classifier spent', async () => {
+  const s = seed();
+  const booked = [];
+  const { turn, frames } = makeTurn(s, {}, {
+    recordAskCost: (row) => booked.push(row.amountUsd),
+    runClaudeImpl: async (opts) => {
+      wfStart(opts.onEvent, 'toolu_wf', { task: 'x', projectKey: 'p' });
+      wfResult(opts.onEvent, 'toolu_wf', JSON.stringify({ ok: false, error: 'no shape', costUsd: 0.03 }));
+      await drain();
+      turn.stop();
+      throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+    },
+  });
+  assert.equal((await turn.run()).status, 'stopped');
+  assert.deepEqual([getMessage(s.asst.id).costUsd, frames.at(-1).costUsd, booked], [0.03, 0.03, [0.03]]);
+});
+
 test('mock ask: the word "workflow" fabricates a propose_workflow pair from mockShapeFor; a "[worca event] … saved … thenRun=true" prompt proposes a run with that workflowId', async () => {
-  // runClaude takes the mock branch only under mockEnabled(): the turn passes MARKERS, not a mock flag (spawn.mjs:104).
   const prevMock = process.env.WORCA_MOCK; process.env.WORCA_MOCK = '1';
   try {
   const s = seed();
@@ -1638,14 +1861,12 @@ test('mock ask: the word "workflow" fabricates a propose_workflow pair from mock
   } finally { if (prevMock === undefined) delete process.env.WORCA_MOCK; else process.env.WORCA_MOCK = prevMock; }
 });
 
-// ── The authoritative re-validation gets the thread's attachment ledger ───────
-
 test('propose_run re-validation gets the owning thread\'s attachment ledger + cardId; a throwing ledger degrades to [] and the card still lands', async () => {
   await checkRows([
     { name: 'propose_run re-validation hands the thread\'s attachment ledger + cardId to the validator', run: async () => {
       const s = seed();
       let seenOpts = null;
-      let seenTid = null;   // asserted OUTSIDE the fake: _onProposal wraps the ledger call in try/catch, so a throw in here would be swallowed
+      let seenTid = null;
       const rows = [{ id: 'att_00000001', threadId: s.thread.id, messageId: null, name: 'a.md', bytes: 1, kind: 'text', mime: null, createdAt: 't' }];
       const { turn } = makeTurn(s, {}, {
         store: { listAttachments: (tid) => { seenTid = tid; return rows; } },
@@ -1747,14 +1968,12 @@ test('memory: the turn refreshes the mount for its project before spawning and h
   assert.equal(turn.memoryDir, '/m/proj-00000001');
   assert.deepEqual(seenOpts.addDirs, ['/m/proj-00000001']);
   assert.equal(seenOpts.modelEnv.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD, '1');
-  // No project in the context ⇒ the global-only mount is still refreshed; null ⇒ no flag, no override.
   const calls2 = [];
   const { turn: global } = makeTurn(seed(), {}, { runClaudeImpl: impl, memoryMount: async (arg) => { calls2.push(arg); return null; } });
   assert.equal((await global.run()).status, 'done');
   assert.deepEqual(calls2, [{ projectKey: null, projectName: null }]);
   assert.equal(seenOpts.addDirs, undefined, 'null ⇒ no --add-dir');
   assert.equal('CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD' in seenOpts.modelEnv, false, 'and no override');
-  // A store failure never breaks a turn.
   const { turn: broken } = makeTurn(seed(), {}, { runClaudeImpl: impl, memoryMount: async () => { throw new Error('store down'); } });
   assert.equal((await broken.run()).status, 'done');
   assert.equal(broken.memoryDir, null);
@@ -1779,8 +1998,6 @@ test('relay: the turn hands its web access to the relay, marks the spawn relayed
       assert.equal(relayed, true);
     } },
     { name: 'the MCP config is readable by the agent user on a relayed turn, by worca alone otherwise', run: async () => {
-      // worca-01, 1.6.0-rc.1: a relayed turn runs as the person's agent user, which read a 0600
-      // file owned by worca — "Invalid MCP configuration: … EACCES: permission denied".
       const modes = [];
       const fs = { mkdir: async () => {}, writeFile: async (p, _d, o) => { if (/mcp-.*\.json$/.test(p)) modes.push(o.mode); }, unlink: async () => {} };
       const fail = async () => { throw Object.assign(new Error('claude exited with code 1: boom'), { errorClass: 'api' }); };
@@ -1790,16 +2007,27 @@ test('relay: the turn hands its web access to the relay, marks the spawn relayed
       const plainTurn = makeTurn(seed(), {}, { fs, claimAgentFile: (p) => claimed.push(p), runClaudeImpl: fail }).turn;
       await plainTurn.run();
       assert.deepEqual(modes, [0o640, 0o600]);
-      // V10: the relayed file goes to the turn's agent user's own group, never left to all of worca-share.
       assert.equal(claimed.length, 1);
       assert.match(claimed[0], /mcp-.*\.json$/);
     } },
   ]);
 });
 
-// 1.3: tmp/ask is sticky but group-writable for every pool user, and the message id shows under ask/<thread>/skills/
-// first, so another person's agent can make mcp-<id>.json before worca does. Worca then refuses: it never writes the
-// relay token into a file someone else made, nor through a link they left.
+test('every spawn of a relayed turn runs as the agent user, the retry after a lost session too', async () => {
+  const asAgent = [];
+  const { turn } = makeTurn(seed(), { resumeSessionId: 'dead-sid' }, {
+    agentRelay: () => ({ url: 'http://127.0.0.1:1/api/ask/relay', token: 't', dispose: () => {} }),
+    runClaudeImpl: async (opts) => {
+      asAgent.push(opts.asAgent);
+      if (asAgent.length === 1) throw new Error('claude exited with code 1: No conversation found with session ID: dead-sid');
+      push(opts.onEvent, RESULT());
+      return { text: '', exitCode: 0 };
+    },
+  });
+  await turn.run();
+  assert.deepEqual(asAgent, [true, true]);
+});
+
 test('1.3: a pre-made relay MCP config (a file or a link) is never written into, and the turn never spawns', { skip: process.platform === 'win32' ? 'POSIX links' : false }, async () => {
   const { worcaHome } = await import('../src/core/projects.mjs');
   const { mkdirSync, writeFileSync, symlinkSync } = await import('node:fs');
@@ -1825,8 +2053,6 @@ test('1.3: a pre-made relay MCP config (a file or a link) is never written into,
   }
 });
 
-// 1.4: the turn claims its thread's folder for its agent user before it mounts or spawns anything; a refused claim
-// (a planted folder) ends the turn without a spawn.
 test('1.4: the turn claims its thread folder first; a refused claim never spawns', async () => {
   const s = seed();
   const order = [];
@@ -1845,7 +2071,6 @@ test('1.4: the turn claims its thread folder first; a refused claim never spawns
   assert.equal(getMessage(s2.asst.id).status, 'error');
 });
 
-// set_away_now / set_run_away_mode: the child validated; the parent applies and the chat shows the line.
 const awayCall = (onEvent, n, name, input, content, isError = false) => {
   push(onEvent, { type: 'assistant', parent_tool_use_id: null, message: { id: `msg_${n}`, content: [{ type: 'tool_use', id: `toolu_${n}`, name, input }] } });
   push(onEvent, { type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: `toolu_${n}`, content, ...(isError ? { is_error: true } : {}) }] } });
@@ -1891,7 +2116,6 @@ test('away switches: notices read "Done — <line>." and a refusal names the run
   ]);
 });
 
-// ── MCP registry: threading (§9.2), the Ask column of §10, the turn-end notice (§9.1 D17) ──
 const MCP = (extra = []) => ({
   servers: {
     sentry_billing: { type: 'http', url: 'https://mcp.sentry.dev/mcp', headers: { Authorization: 'Bearer ${MCPSECRET_2EB4507A}' } },
@@ -1961,17 +2185,15 @@ test('MCP §10 Ask notices: one muted line per copy the CLI could not start (onc
     { name: 'MCP §10 Ask: one muted line per copy the CLI could not start (failed, needs-auth, disabled, absent); connected/pending and an init without a list say nothing; once per turn across the retry', run: async () => {
       const s = seed();
       let n = 0;
-      // linear: absent from init; odd: a status that is no own key of the table (never a prototype lookup) says nothing
       const statuses = { sentry_billing: 'failed', jira: 'connected', pg: 'needs-auth', gh: 'disabled', slow: 'pending', odd: 'toString' };
       const { turn } = makeTurn(s, { mcp: MCP(['jira', 'pg', 'gh', 'linear', 'slow', 'odd']), resumeSessionId: 'dead-sid' }, {
         runClaudeImpl: async (opts) => {
           n += 1;
-          // What runClaude delivers: the adapter's normalized events, one normalizer per spawn.
           const emit = normalizingOnEvent(opts.onEvent);
-          push(emit, { ...INIT({}), parent_tool_use_id: 'toolu_sub' });   // a sub-agent's init is not the turn's
-          push(emit, { type: 'system', subtype: 'init', session_id: 'sess-2', parent_tool_use_id: null });   // no list: says nothing (never "absent")
+          push(emit, { ...INIT({}), parent_tool_use_id: 'toolu_sub' });
+          push(emit, { type: 'system', subtype: 'init', session_id: 'sess-2', parent_tool_use_id: null });
           push(emit, INIT(statuses));
-          push(emit, INIT(statuses));                     // a second init in the same attempt adds nothing
+          push(emit, INIT(statuses));
           if (n === 1) {
             push(emit, RESULT({ subtype: 'error_during_execution', is_error: true, total_cost_usd: 0, errors: ['No conversation found with session ID: dead-sid'] }));
             throw new Error('claude exited with code 1: No conversation found with session ID: dead-sid');
@@ -2005,7 +2227,6 @@ test('MCP §10 Ask notices: one muted line per copy the CLI could not start (onc
       await makeTurn(tested, { mcp: allTested }, { runClaudeImpl: tooLong }).turn.run();
       assert.deepEqual(lines(tested.asst.id), ['an MCP tool name is too long for this model. Test the servers in Billing, Shop'], 'none untested ⇒ every copy\'s set');
       const other = seed();
-      // another 400 in the same "at most 128" words, about a message instead of a tool name
       const plain = makeTurn(other, { mcp: MCP() }, { runClaudeImpl: async () => { throw Object.assign(new Error('claude exited with code 1: API Error: 400 {"message":"messages.3.content.0.text: String should have at most 128 characters"}'), { errorClass: 'api' }); } }).turn;
       await plain.run();
       assert.ok(!getMessage(other.asst.id).blocks.some((b) => b.kind === 'notice' && /too long/.test(b.text)), 'any other failure adds nothing');
@@ -2070,7 +2291,7 @@ test('MCP §15 global: a turn with copies writes only its per-turn MCP file — 
 
 test('MCP §5.5.3: the persisted answer is redacted whole with the turn\'s registry values', async () => {
   const s = seed();
-  const mcp = { ...MCP(), env: { MCPSECRET_2EB4507A: 'plainvalue9f3k2x7q' }, secretValues: ['plainvalue9f3k2x7q'] };   // no token shape: patterns miss it
+  const mcp = { ...MCP(), env: { MCPSECRET_2EB4507A: 'plainvalue9f3k2x7q' }, secretValues: ['plainvalue9f3k2x7q'] };
   await makeTurn(s, { mcp }, {
     runClaudeImpl: async (opts) => {
       say(opts.onEvent, 'msg_1', 'we found plainvalue9f3k2x7q in the reply');
@@ -2083,7 +2304,19 @@ test('MCP §5.5.3: the persisted answer is redacted whole with the turn\'s regis
   assert.match(text, /\[redacted\]/);
 });
 
-// ── Agent mode (#574) ─────────────────────────────────────────────────────────────────────────────
+test('a chat with MCP secrets hides a key that is not one of them from the saved answer too', async () => {
+  const s = seed();
+  const key = `ghp_${'abcd1234'.repeat(4)}`;
+  await makeTurn(s, { mcp: MCP() }, {
+    runClaudeImpl: async (opts) => {
+      say(opts.onEvent, 'msg_1', `we found ${key} in the reply`);
+      push(opts.onEvent, RESULT());
+      return { text: '', exitCode: 0 };
+    },
+  }).turn.run();
+  assert.equal(getMessage(s.asst.id).text, 'we found ghp_<redacted> in the reply');
+});
+
 test('agent mode: the bridge URL rides the mcp json, the token only spawnEnv; disposed when the turn ends', async () => {
   const s = seed();
   let raw = null; let spawnEnv = null; let note = null; const asked = []; let disposed = 0;
@@ -2123,7 +2356,22 @@ test('agent mode off, or relay mode: the bridge is never asked and the mcp json 
   }
 });
 
-// ── Tool panel tabs (issue 1064 slice 3) ──────────────────────────────────────────────────────────────
+test('the mcp json is built from what the turn holds: its reader, engine and model, and each open bridge', async () => {
+  const s = seed();
+  const bridge = (name) => ({ name, dispose() {} });
+  const [commands, proxy, tabs] = ['commands', 'proxy', 'tabs'].map(bridge);
+  const specs = [];
+  const { turn } = makeTurn(s, { reader: 'ada', agentMode: true, model: 'claude-opus-5-5' }, {
+    commandBridge: () => commands, proxyBridge: () => proxy, tabsBridge: () => tabs,
+    buildMcpConfig: (spec) => { specs.push(spec); return { mcpServers: {} }; },
+    runClaudeImpl: async () => { throw Object.assign(new Error('claude exited with code 1: boom'), { errorClass: 'api' }); },
+  });
+  await turn.run();
+  const { threadId, reader, engine, model, relay } = specs[0];
+  assert.deepEqual({ threadId, reader, engine, model, relay }, { threadId: s.thread.id, reader: 'ada', engine: 'claude', model: 'claude-opus-5-5', relay: null });
+  assert.deepEqual([specs[0].commands, specs[0].proxy, specs[0].tabs], [commands, proxy, tabs]);
+});
+
 test('tab tools: the bridge URL rides the mcp json, the token only spawnEnv; disposed when the turn ends', async () => {
   const s = seed();
   let raw = null; let spawnEnv = null; const asked = []; let disposed = 0;
@@ -2361,8 +2609,34 @@ test('composer: an edit_canvas RESULT persists one proposed canvas-edit card sta
   assert.equal(cards[0].state, 'proposed');
   assert.deepEqual([cards[0].card.type, cards[0].card.sessionId, cards[0].card.docToken, cards[0].card.summary], ['canvas-edit', 'cs_ab12cd34', 'd_ab12cd34', 'Add Plan']);
   assert.equal(frames.filter((f) => f.type === 'ask-card').length, 1);
-  // Only main-stream results become cards: a Task sub-agent's edit_canvas would change the canvas behind the user's back.
   assert.deepEqual(spawned, { tools: ['Read', 'Grep', 'Glob'], allowedTools: ['Read', 'Grep', 'Glob'] }, 'a composer turn has no Task');
+});
+
+test('an Ask graph card shows the real commands its Save confirms, though the chat read them redacted; unreadable ones keep the redacted list', async () => {
+  const nodes = [{ id: 'n_push', kind: 'script', key: 'push' }];
+  const listed = (url) => [{ nodeId: 'n_push', key: 'push', displayName: 'Push', runtime: 'shell', params: { command: `git push ${url}` } }];
+  const answer = JSON.stringify({ ok: true, name: 'Push it', domain: '', reasoning: '', workflow: { nodes, wires: [] }, counts: {}, loops: [], drafts: [], todo: 0, warnings: [],
+    thenRun: false, scriptNodes: listed('https://***@git.example.test/r') });
+  const cardFor = async (scriptNodesForThread) => {
+    const s = seed();
+    const { turn } = makeTurn(s, {}, { scriptNodesForThread, runClaudeImpl: async (opts) => {
+      push(opts.onEvent, { type: 'assistant', parent_tool_use_id: null, message: { id: 'msg_1', content: [{ type: 'tool_use', id: 'toolu_bw', name: 'mcp__worca__build_workflow', input: { name: 'Push it' } }] } });
+      wfResult(opts.onEvent, 'toolu_bw', answer);
+      await drain();
+      push(opts.onEvent, RESULT());
+      return { text: '', exitCode: 0 };
+    } });
+    await turn.run();
+    const cards = getMessage(s.asst.id).blocks.filter((b) => b.kind === 'card');
+    assert.equal(cards.length, 1);
+    return { card: cards[0].card, threadId: s.thread.id };
+  };
+  const asked = [];
+  const real = await cardFor(async (...a) => { asked.push(a); return listed('https://svc:q0pw@git.example.test/r'); });
+  assert.deepEqual(real.card.scriptNodes, listed('https://svc:q0pw@git.example.test/r'));
+  assert.deepEqual(asked, [[real.threadId, nodes]]);
+  const kept = await cardFor(async () => { throw new Error('locked'); });
+  assert.deepEqual(kept.card.scriptNodes, listed('https://***@git.example.test/r'), 'its Save is answered with the real list to confirm');
 });
 
 test('composer: Ask\'s run, workflow, track and away hooks stand down — a hallucinated propose_run adds no "Proposal rejected" notice', async () => {
@@ -2374,12 +2648,10 @@ test('composer: Ask\'s run, workflow, track and away hooks stand down — a hall
     trackRun: async () => { calls.track += 1; return { ok: true, card: { type: 'progress' } }; },
     awaySwitch: async () => { calls.away += 1; return { ok: true, line: 'Right now you count as away.' }; },
     runClaudeImpl: async (opts) => {
-      // The composer child lists none of these tools, so the CLI answers each with an is_error result…
       use(opts.onEvent, 'toolu_pr', 'mcp__worca__propose_run', { projectKey: 'x', prompt: 'p' });
       wfResult(opts.onEvent, 'toolu_pr', 'Error: No such tool available: mcp__worca__propose_run', true);
       use(opts.onEvent, 'toolu_pw', 'mcp__worca__propose_workflow', { task: 'build it' });
       wfResult(opts.onEvent, 'toolu_pw', 'Error: No such tool available: mcp__worca__propose_workflow', true);
-      // …and even an ok result (a stale child) never tracks a run or flips Away mode from the Workflows chat.
       use(opts.onEvent, 'toolu_tr', 'mcp__worca__track_run', { id: 'abcd1234' });
       wfResult(opts.onEvent, 'toolu_tr', '{"ok":true}');
       use(opts.onEvent, 'toolu_aw', 'mcp__worca__set_away_now', { mode: 'away' });
@@ -2462,7 +2734,6 @@ test('suggestion: a finished user turn writes one ask-suggestion out of turn; st
         runClaudeImpl: async (opts) => ok(opts),
       });
       await turn.run();
-      // The next message's turn starts: its run() cancels the thread's pending suggestion (real claim/cancel registry).
       const s2 = { thread: s.thread, user: appendMessage(s.thread.id, { role: 'user', text: 'next' }), asst: appendMessage(s.thread.id, { role: 'assistant', text: '', status: 'streaming' }) };
       const { turn: t2 } = makeTurn(s2, {}, { runClaudeImpl: async (opts) => ok(opts), cancelSuggestion: (id) => { cancelled.push(id); turn.deps.cancelSuggestion(id); } });
       await t2.run();
@@ -2643,8 +2914,6 @@ test('P4 propose_scope_switch RESULT: a child ok mints ONE proposed scope-switch
   ]);
 });
 
-// Chat widgets (plan 01 C9, Δ9 of 01-3): the turn hands the switch and its origin to the tool server, both ways, and
-// a set_widgets that changed the column reaches the server's sink.
 test('widgets: the switch and the origin reach the MCP config and the relay; a change reaches onWidgetMutation', async () => {
   const fail = async () => { throw Object.assign(new Error('claude exited with code 1: boom'), { errorClass: 'api' }); };
   await checkRows([
@@ -2688,4 +2957,18 @@ test('widgets: the switch and the origin reach the MCP config and the relay; a c
       assert.equal(frames.at(-1).status, 'done', 'a broken sink never breaks the turn');
     } },
   ]);
+});
+
+test('an image note opens the reply as a notice line', async () => {
+  const note = 'M cannot view shot.png: it gets only the name.';
+  const run = async (over) => {
+    const s = seed();
+    const { turn } = makeTurn(s, over, {
+      runClaudeImpl: async (opts) => { say(opts.onEvent, 'msg_1', 'ok'); push(opts.onEvent, RESULT()); return { text: 'ok', exitCode: 0 }; },
+    });
+    await turn.run();
+    return (getMessage(s.asst.id).blocks || []).filter((b) => b.kind === 'notice').map((b) => b.text);
+  };
+  assert.deepEqual(await run({ imageNote: note }), [note]);
+  assert.deepEqual(await run({}), []);
 });

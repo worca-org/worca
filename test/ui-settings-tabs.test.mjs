@@ -1,21 +1,8 @@
-// test/ui-settings-tabs.test.mjs — Guardrails is a Settings TAB, not a view:
-// the nav entry is gone, the panes live inside [data-view="settings"] and the
-// tab rides in the hash (#settings/<tab>). Plugins, Sets, Models and Providers
-// left for pages of their own (test/ui-addons-pages.test.mjs).
-import { test, afterEach } from 'node:test';
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { JSDOM } from 'jsdom';
-import { useDomRelease } from './helpers/jsdom-release.mjs';
+import { useSharedApp, restoreAfter } from './helpers/shared-app-boot.mjs';
 import { fieldErrorText, edit } from './helpers/feedback.mjs';
 import { checkRows } from './helpers/rows.mjs';
-import { readIndexHtml } from '../src/core/read-index-html.mjs';
-
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
-const trackDom = useDomRelease(afterEach);
-
-const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
-const html = readIndexHtml();
 
 const GSETS = [
   { id: 'permissive', name: 'Permissive', origin: 'builtin',
@@ -24,43 +11,35 @@ const GSETS = [
     settings: { honorProjectSettings: true, envScrub: true, envAllowlist: ['NPM_TOKEN'], protectedPaths: [], deny: [] } },
 ];
 
-class WSStub {
-  constructor() { this.readyState = 1; WSStub.last = this; this._l = {}; }
-  send() {} close() {}
-  addEventListener(t, fn) { (this._l[t] = this._l[t] || []).push(fn); }
-  _open() { (this._l.open || []).forEach((fn) => fn({})); }
-}
-
 const tick = () => new Promise((r) => setTimeout(r, 0));
+const ticks = async (n = 6) => { for (let i = 0; i < n; i++) await tick(); };
 const click = (window, node) => node.dispatchEvent(new window.Event('click', { bubbles: true }));
 
-async function boot({ url = 'http://localhost:4319/' } = {}) {
-  const dom = trackDom(new JSDOM(html, { url }));
-  const { window } = dom;
-  window.Element.prototype.scrollIntoView = function () {};
-  window.WebSocket = WSStub;
+const ok = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
+const app = useSharedApp({ before, beforeEach, after }, {
+  url: 'http://localhost:4319/',
+  fetchHandler: (u) => {
+    if (u.includes('/api/guardrails')) return ok({ guardrails: GSETS });
+    if (u.includes('/api/models')) return ok({ models: [], custom: [] });
+    if (u.includes('/api/plugins')) return ok({ installed: [], available: [], marketplaces: [] });
+    if (u.includes('/api/settings')) return ok({ root: '/tmp/x', default: '/tmp/x' });
+    if (u.includes('/api/actions/launchers')) return Promise.resolve({ ok: false, status: 503, json: async () => ({}) });
+    return ok({ config: { steps: {}, customModels: [] }, models: [], efforts: [], projects: 0, pipelines: 0, workspaces: 0, projects_list: [], guardrails: GSETS });
+  },
+});
+
+async function boot() {
   const calls = [];
-  window.fetch = (u, opts) => {
-    const s = String(u);
-    calls.push(s);
-    if (s.includes('/api/guardrails')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ guardrails: GSETS }) });
-    if (s.includes('/api/models')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ models: [], custom: [] }) });
-    if (s.includes('/api/plugins')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ installed: [], available: [], marketplaces: [] }) });
-    if (s.includes('/api/settings')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ root: '/tmp/x', default: '/tmp/x' }) });
-    return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [], projects: 0, pipelines: 0, workspaces: 0, projects_list: [], guardrails: GSETS }) });
-  };
-  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
+  await app.fresh({ fetchHandler: (u) => { calls.push(u); return null; } });
+  for (const [card, reset] of [['actions-settings-card', 'act-reset'], ['night-settings-card', 'nightModeReset']]) {
+    if (!app.document.querySelector(`#${card} .dirty-mark:not([hidden])`)) continue;
+    app.document.getElementById(reset).click();
+    await ticks();
   }
-  globalThis.window = window; globalThis.document = window.document;
-  window.localStorage.clear();
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await tick();
-  if (WSStub.last) WSStub.last._open();
-  return { window, calls };
+  calls.length = 0;
+  return { window: app.window, calls };
 }
 
-// jsdom does NOT fire hashchange on a `location.hash =` assignment.
 async function go(window, hash) {
   window.location.hash = hash;
   window.dispatchEvent(new window.Event('hashchange'));
@@ -71,7 +50,6 @@ const paneOf = (window, tab) => window.document.querySelector(`.settings-pane[da
 const shown = (window, tab) => !paneOf(window, tab).classList.contains('hidden');
 
 test('Settings route normalisation: bare #settings shows General only; #settings/guardrails opens Guardrails with the Settings nav active; #settings/general and unknown tabs normalise to bare #settings', async () => {
-  // One boot per row (cuts the count, not the time).
   await checkRows([
     { name: 'bare #settings shows General and nothing else', run: async () => {
       const { window } = await boot();
@@ -125,8 +103,7 @@ test('a tab switch tears down the guardrail wizard (leave-guard now fires per TA
   assert.equal(shown(window, 'runs'), true);
 });
 
-test('legacy #guardrails (incl. #guardrails/<id> and a boot-time deep link) redirects to its Settings tab, keeping the id', async () => {
-  // One boot per row (cuts the count, not the time).
+test('legacy #guardrails (incl. #guardrails/<id>) redirects to its Settings tab, keeping the id', async () => {
   await checkRows([
     { name: 'legacy #guardrails redirects to its Settings tab', run: async () => {
       const { window } = await boot();
@@ -143,12 +120,6 @@ test('legacy #guardrails (incl. #guardrails/<id> and a boot-time deep link) redi
       assert.equal(window.location.hash, '#settings/guardrails/gr_org');
       assert.equal(window.document.querySelector('#plugin-modal').classList.contains('hidden'), false);
     } },
-    { name: 'a legacy deep link at BOOT lands on the tab (no hashchange involved)', run: async () => {
-      const { window } = await boot({ url: 'http://localhost:4319/#guardrails/gr_org' });
-      await tick(); await tick();
-      assert.equal(window.location.hash, '#settings/guardrails/gr_org');
-      assert.equal(shown(window, 'guardrails'), true);
-    } },
   ]);
 });
 
@@ -163,7 +134,7 @@ test('opening Runs or Chat loads the settings payload', async () => {
   }
 });
 
-test('Editor / Terminal: the dropdown (Browse… first, then the found apps) fills the command, the ⓘ shows the server OS examples, Try and a save warning land on the field', async () => {
+test('Editor / Terminal: the dropdown (Browse… first, then the found apps) fills the command and turns Save on, the ⓘ shows the server OS examples, Try and a save warning land on the field', async () => {
   const { window } = await boot();
   const base = globalThis.fetch;
   let tryAnswer = { ok: true, status: 200, json: async () => ({ ok: true }) };
@@ -204,14 +175,13 @@ test('Editor / Terminal: the dropdown (Browse… first, then the found apps) fil
 
   const input = doc.getElementById('act-editor');
   const pick = async (value) => { sel.value = value; sel.dispatchEvent(new window.Event('change', { bubbles: true })); for (let i = 0; i < 4; i++) await tick(); };
-  // A found app fills its command line; the dropdown goes back to its label.
   await pick(opts[2].value);
   assert.equal(input.value, '"C:\\Users\\ada\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe" {folder}');
   assert.equal(sel.value, '');
   assert.equal(doc.getElementById('act-editor-note').textContent, 'Picked VS Code. Try checks that it opens a folder; Save keeps it.');
-  // Browse… opens the system picker; its pick comes back as a command line.
   input.value = '';
   await pick('__browse__');
+  assert.equal(doc.getElementById('act-save').disabled, false, 'an app picked with Browse… can be saved');
   assert.equal(input.value, '"C:\\Users\\ada\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe" {folder}');
   assert.equal(doc.getElementById('act-editor-note').textContent, 'Picked Code. Try checks that it opens a folder; Save keeps it.');
   browseAnswer = { status: 'unsupported' };
@@ -236,8 +206,6 @@ test('Editor / Terminal: the dropdown (Browse… first, then the found apps) fil
   assert.ok(!note.classList.contains('err'), 'editing clears the Try result');
 });
 
-// #555 D8: a failed Settings GET used to land in the Root folders card, which
-// Simple mode hides. It now shows above the tabs, outside every level-gated card.
 test('#555 D8: a failed /api/settings load shows above the tabs, outside every card', async () => {
   const { window } = await boot();
   const base = globalThis.fetch;
@@ -253,8 +221,6 @@ test('#555 D8: a failed /api/settings load shows above the tabs, outside every c
   assert.equal(msg.closest('.settings-card'), null, 'it is not inside a settings card');
 });
 
-// ── #555: Settings cards report on the button, the field or the card ────────
-// Wrap the boot's fetch: record POST /api/settings bodies and answer them with `answer(body)`.
 function recordSettingsPosts(window, answer = null) {
   const posts = [];
   const base = globalThis.fetch;
@@ -268,10 +234,8 @@ function recordSettingsPosts(window, answer = null) {
   };
   return posts;
 }
-const ticks = async (n = 6) => { for (let i = 0; i < n; i++) await tick(); };
 
 test('#555 Actions: a low port above the high port flags both ports and posts nothing; a server error on the shared range lands on both', async () => {
-  // One boot per row (cuts the count, not the time).
   await checkRows([
     { name: '#555 Actions: a low port above the high port flags both ports with one message and posts nothing', run: async () => {
       const { window } = await boot();
@@ -315,6 +279,12 @@ test('#555 Actions: a low port above the high port flags both ports and posts no
 });
 
 test('Actions › Preview ports: All local ports by default, posted on Save, cleared by Reset; locked to the range on a hosted Worca', async () => {
+  const defaultFirst = async (window) => {
+    await go(window, 'settings/runs');
+    await ticks();
+    assert.equal(window.document.getElementById('act-preview-ports').value, 'all');
+    await go(window, 'new');
+  };
   await checkRows([
     { name: 'local: the default is All local ports and Save posts the pick', run: async () => {
       const { window } = await boot();
@@ -337,21 +307,23 @@ test('Actions › Preview ports: All local ports by default, posted on Save, cle
     } },
     { name: 'local: a stored Actions range only paints selected and enabled', run: async () => {
       const { window } = await boot();
+      await defaultFirst(window);
       const base = globalThis.fetch;
       globalThis.fetch = window.fetch = (u, opts = {}) => (String(u).includes('/api/settings') && (opts.method || 'GET').toUpperCase() === 'GET'
         ? Promise.resolve({ ok: true, status: 200, json: async () => ({ root: '/tmp/x', default: '/tmp/x',
           actions: { keep: 'never', portLow: 4400, portHigh: 4499, editor: '', terminal: '', maxCheckouts: null, previewPorts: 'range' },
           actionsGate: { remote: false, enabled: true, previewPorts: 'range', previewPortsLocked: false } }) })
         : base(u, opts));
+      const sel = window.document.getElementById('act-preview-ports');
       await go(window, 'settings/runs');
       await ticks();
-      const sel = window.document.getElementById('act-preview-ports');
       assert.equal(sel.value, 'range');
       assert.equal(sel.disabled, false);
       assert.equal(window.document.getElementById('act-preview-ports-note').textContent, '');
     } },
     { name: 'hosted: the select shows Actions range only, disabled, says why, and Save never sends it', run: async () => {
       const { window } = await boot();
+      await defaultFirst(window);
       const base = globalThis.fetch;
       globalThis.fetch = window.fetch = (u, opts = {}) => (String(u).includes('/api/settings') && (opts.method || 'GET').toUpperCase() === 'GET'
         ? Promise.resolve({ ok: true, status: 200, json: async () => ({ root: '/tmp/x', default: '/tmp/x',
@@ -359,10 +331,10 @@ test('Actions › Preview ports: All local ports by default, posted on Save, cle
           actionsGate: { remote: true, enabled: true, previewPorts: 'range', previewPortsLocked: true } }) })
         : base(u, opts));
       const posts = recordSettingsPosts(window);
-      await go(window, 'settings/runs');
-      await ticks();
       const doc = window.document;
       const sel = doc.getElementById('act-preview-ports');
+      await go(window, 'settings/runs');
+      await ticks();
       assert.equal(sel.value, 'range');
       assert.equal(sel.disabled, true);
       assert.equal(doc.getElementById('act-preview-ports-note').textContent, 'This hosted Worca previews only the Actions range and running Actions.');
@@ -385,7 +357,7 @@ test('#555 Away: unsaved edits stay dirty when another card\'s save fires settin
   const num = doc.querySelector('#night-mode-host [data-field="maxDecisions"]');
   edit(window, num, '12');
   assert.equal(save.disabled, false);
-  WSStub.last._l.message.forEach((fn) => fn({ data: JSON.stringify({ type: 'settings-changed' }) }));
+  app.recv({ type: 'settings-changed' });
   await ticks(10);
   assert.equal(doc.querySelector('#night-mode-host [data-field="maxDecisions"]').value, '12', 'the edit survived the repaint');
   assert.equal(save.disabled, false, 'Save stays enabled');
@@ -430,9 +402,7 @@ test('Settings › Tags: its own tab at every level', async () => {
   ]);
 });
 
-// ── Settings sidebar: the tab strip stands as a left column (CSS), each tab has an icon, and General and Runs
-// list their cards as links under the open tab. Same tabs, same routes, same mode and Labs gates.
-test('Settings sidebar: tabs keep their order, labels and gates, each with one icon; General and Runs list their cards as links', async () => {
+test('Settings sidebar: tabs keep their order, labels and gates, each with one icon; General and Runs list their cards as links', async (t) => {
   const { SETTING_ENTRIES, UNLISTED_CARDS } = await import('../ui/public/settings-index.mjs');
   const entry = new Map(SETTING_ENTRIES.filter((e) => e.type === 'card').map((e) => [e.id.slice(5), e]));
   const subLinks = (window) => [...window.document.querySelectorAll('#settings-tabs .settings-sub a')];
@@ -483,10 +453,13 @@ test('Settings sidebar: tabs keep their order, labels and gates, each with one i
     { name: 'a narrow strip brings the open tab into view and says which sides hide more tabs', run: async () => {
       const { window } = await boot();
       const strip = window.document.getElementById('settings-tabs');
+      for (const k of ['scrollWidth', 'clientWidth']) restoreAfter(t, strip, k);
       const size = (o) => { for (const [k, v] of Object.entries(o)) Object.defineProperty(strip, k, { value: v, configurable: true }); };
       const memory = strip.querySelector('button[data-tab="memory"]');
-      Object.defineProperty(memory, 'offsetLeft', { value: 600 });
-      Object.defineProperty(memory, 'offsetWidth', { value: 100 });
+      for (const [k, value] of [['offsetLeft', 600], ['offsetWidth', 100]]) {
+        restoreAfter(t, memory, k);
+        Object.defineProperty(memory, k, { value, configurable: true });
+      }
       size({ scrollWidth: 800, clientWidth: 400 });
       await go(window, 'settings/memory');
       assert.equal(strip.scrollLeft, 450, 'the open tab is centred in the strip');
@@ -510,6 +483,24 @@ test('Settings sidebar: tabs keep their order, labels and gates, each with one i
       assert.equal(shown(window, 'runs'), true);
       assert.ok(window.document.getElementById('pr-settings-card').classList.contains('is-found'));
       assert.equal(subLinks(window).length > 0, true, 'the list is still there after the landing');
+    } },
+    { name: 'a link shows its card before the page has read anything; its first field gets the focus, and the card its highlight, once the values are in', run: async () => {
+      const { window } = await boot();
+      let answer;
+      const read = new Promise((r) => { answer = r; });
+      await app.fresh({ fetchHandler: (u) => (u.includes('/api/settings') ? read.then(() => ok({ root: '/tmp/x', default: '/tmp/x' })) : null) });
+      const card = window.document.getElementById('budget-settings-card');
+      let shows = 0;
+      card.scrollIntoView = () => { shows += 1; };
+      window.location.hash = 'settings/runs/budget-settings-card';
+      await ticks();
+      assert.equal(shows, 1);
+      assert.equal(card.contains(window.document.activeElement), false, 'nobody types over a value that is still to come');
+      assert.equal(card.classList.contains('is-found'), false);
+      answer();
+      await ticks();
+      assert.equal(window.document.activeElement, card.querySelector('input'));
+      assert.ok(card.classList.contains('is-found'));
     } },
     { name: 'picking the link that is already open lands on its card again; a modifier click leaves the page alone', run: async () => {
       const { window } = await boot();

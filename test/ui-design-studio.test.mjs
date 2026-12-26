@@ -1,8 +1,3 @@
-// test/ui-design-studio.test.mjs — a design chat on the Chat page (ui/public/design/studio.mjs, docs/design.md "In the
-// chat"): the dock in the chat column with its bar (kind, All designs, More), the stage in the tool panel's Design tab
-// (attachStage / detachStage), the frames' route to both, pins, the plan list's Retry, Export, pictures, and a new
-// design's first message reaching its chat. The rig is a JSDOM page holding the chat slot and the tab's host, its window
-// on the fake clock (as test/helpers/design-stage-rig.mjs), and a fake `fetch` by route.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -11,6 +6,7 @@ import { fakeClock } from './helpers/design-clock.mjs';
 import { DID, BID, A1, build, plan, agent, snapshot } from './helpers/design-stage-frames.mjs';
 import { createDesignStudio } from '../ui/public/design/studio.mjs';
 import { keepStart } from '../ui/public/design/library.mjs';
+import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
 import { createDesignMemory, DESIGN_KEY } from '../ui/public/design/design-memory.mjs';
 
 const trackDom = useDomRelease(afterEach);
@@ -27,14 +23,8 @@ const reply = (status, body) => {
 const DETAIL = { design: { id: DID, kind: 'web', title: 'Apsida landing page', version: 0, threadId: 'ask_1' }, plan: null, build: null, sections: [], versions: [] };
 const ROW = { id: BID, designId: DID, round: 1, kind: 'first', status: 'building', reason: null, agentsTotal: 1, layers: 0, costUsd: 0, costKnown: true, startedAt: '2026-11-05T10:00:00Z', endedAt: null };
 
-/**
- * @param {{detail?: object, detailStatus?: number, createChat?: Function, promptAnswers?: Array<object|null>,
- *   confirmAnswers?: boolean[], pictures?: object[], attach?: boolean, designId?: string}} [o]
- *   `attach` (default true) mounts the Design tab at once; `showStage` attaches it on demand otherwise.
- */
 function rig({ detail = DETAIL, detailStatus, createChat, promptAnswers = [], confirmAnswers = [], pictures, attach = true, designId = DID, setComposer, onCards,
-  designs, onSwitch, memory } = {}) {
-  // `hold.on` makes every GET of the design's detail wait for `hold.release()`.
+  designs, onSwitch, memory, lost = false } = {}) {
   const hold = { on: false, p: null, release: () => {} };
   hold.p = new Promise((res) => { hold.release = res; });
   const clock = fakeClock();
@@ -45,12 +35,13 @@ function rig({ detail = DETAIL, detailStatus, createChat, promptAnswers = [], co
   Object.assign(win, { setTimeout: clock.set, clearTimeout: clock.clear, requestAnimationFrame: clock.raf, cancelAnimationFrame: clock.cancelRaf });
   Object.defineProperty(win, 'performance', { configurable: true, value: { now: () => clock.now, timeOrigin: 0 } });
   win.matchMedia = (query) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} });
-  const posts = []; const gets = []; const sent = []; const ws = []; const nav = []; const titles = []; let shown = 0;
+  const asked = []; const posts = []; const gets = []; const sent = []; const ws = []; const nav = []; const titles = []; let shown = 0;
   async function fetch(url, init = {}) {
     const method = String(init.method ?? 'GET').toUpperCase();
     if (method === 'PATCH' || method === 'DELETE') {
       const body = init.body == null ? null : JSON.parse(init.body);
       sent.push({ method, url, ...(body ? { body } : {}) });
+      if (lost) throw new TypeError('Failed to fetch');
       return method === 'PATCH' ? reply(200, { ...detail?.design, ...body }) : reply(200, { ok: true });
     }
     if (method === 'POST') {
@@ -71,10 +62,9 @@ function rig({ detail = DETAIL, detailStatus, createChat, promptAnswers = [], co
   let studio = null;
   studio = createDesignStudio({
     ...deps, designId, headSlot: doc.getElementById('hs'), sendWs: (m) => ws.push(m), ...(designs ? { designs } : {}), ...(onSwitch ? { onSwitch } : {}), ...(memory ? { memory } : {}),
-    // The real dock puts the plan list in its column; the stand-in does the same.
     createChat: createChat || ((o) => { o.host.append(o.planList.el); return { destroy() {} }; }),
-    prompt: () => Promise.resolve(promptAnswers.shift() ?? null),
-    confirm: () => Promise.resolve(confirmAnswers.shift() ?? false),
+    prompt: (o) => { asked.push(o); return Promise.resolve(promptAnswers.shift() ?? null); },
+    confirm: (o) => { asked.push(o); return Promise.resolve(confirmAnswers.shift() ?? false); },
     showStage: () => { shown += 1; return studio.attachStage(tab); },
     setTitle: (t) => titles.push(t),
   });
@@ -95,7 +85,7 @@ function rig({ detail = DETAIL, detailStatus, createChat, promptAnswers = [], co
     post(f, { ...fields, ns: NS, v: 1, n, t });
   };
   const settle = async () => { await studio.ready; for (let i = 0; i < 6; i += 1) await flush(); };
-  return { hold, studio, win, doc, clock, q, qa, posts, gets, sent, ws, nav, titles, shown: () => shown, fireStageMsg, settle, paint: () => clock.frame(), tick: flush, slot, tab };
+  return { hold, studio, win, doc, clock, q, qa, asked, posts, gets, sent, ws, nav, titles, shown: () => shown, fireStageMsg, settle, paint: () => clock.frame(), tick: flush, slot, tab };
 }
 
 test('one head row: the kind and ⋯ sit beside the title, ⋯ leads to All designs; the dock is made with P5\'s names', async () => {
@@ -104,7 +94,7 @@ test('one head row: the kind and ⋯ sit beside the title, ⋯ leads to All desi
   await settle();
   assert.equal(q('#hs .chat-head-kind').textContent, 'Web page');
   assert.equal(q('#slot .dz-chat-bar'), null, 'no bar of its own over the dock');
-  for (const k of ['confirm', 'design', 'doc', 'fetch', 'host', 'initial', 'onRestored', 'planList', 'renderMarkdown', 'sendWs', 'setPick', 'unpin', 'pictures']) assert.ok(k in made[0], k);
+  for (const k of ['confirm', 'design', 'doc', 'fetch', 'host', 'initial', 'onRestored', 'planList', 'sendWs', 'setPick', 'unpin', 'pictures']) assert.ok(k in made[0], k);
   assert.ok(made[0].host.classList.contains('dz-chat-slot'));
   q('#hs [data-dz-more]').click();
   q('.menu.dz-more .menu-item').click();
@@ -126,7 +116,7 @@ test('a missing design says so with All designs, which leads to #design; a faile
 test('the Design tab: attach builds the stage there and subscribes; detach leaves no timer, frame or window listener (review M9)', async () => {
   const live = new Map();
   const { studio, win, clock, q, ws, settle, fireStageMsg } = rig({ detail: { ...DETAIL, build: ROW }, attach: false });
-  await settle();   // the chat column's own listeners (More's menu) stay with the chat: counted from here on
+  await settle();
   const add = win.addEventListener.bind(win); const remove = win.removeEventListener.bind(win);
   win.addEventListener = (t, fn, o) => { live.set(fn, t); add(t, fn, o); };
   win.removeEventListener = (t, fn, o) => { live.delete(fn); remove(t, fn, o); };
@@ -137,7 +127,6 @@ test('the Design tab: attach builds the stage there and subscribes; detach leave
   studio.pushFrame(plan(['hero']));
   assert.ok(clock.pending() > 0);
   studio.detachStage();
-  // focusin, keyup and mouseout are jsdom's selector engine's own (@asamuzakjp/dom-selector), registered on first use.
   const ours = [...live.values()].filter((t) => !['focusin', 'keyup', 'mouseout'].includes(t));
   assert.deepEqual([ours, clock.pending(), studio.hasStage()], [[], 0, false]);
   assert.ok(q('.dz-chat-slot'), 'the chat stays');
@@ -176,7 +165,7 @@ test('More: Rename PATCHes and repaints the Chat head; Delete is off while the b
   await settle();
   const btn = q('#hs [data-dz-more]');
   assert.equal(btn.getAttribute('aria-label'), 'More');
-  const items = () => [...qa('.menu.dz-more .menu-item')].slice(1);   // after All designs: Rename, Delete
+  const items = () => [...qa('.menu.dz-more .menu-item')].slice(1);
   btn.click();
   assert.equal(items()[1].getAttribute('aria-disabled'), 'true', 'building');
   btn.click();
@@ -194,6 +183,20 @@ test('More: Rename PATCHes and repaints the Chat head; Delete is off while the b
   assert.deepEqual(sent.at(-1), { method: 'DELETE', url: `/api/design/${DID}` });
   assert.equal(nav.at(-1), '#design');
 });
+test('Rename and Delete that get no answer ask again without saying that nothing changed', async () => {
+  const { q, qa, settle, tick, asked } = rig({ detail: FINISHED, promptAnswers: [{ title: 'Ship radar' }], confirmAnswers: [true], lost: true });
+  await settle();
+  for (const [i, label] of [[1, 'Rename'], [2, 'Delete']]) {
+    asked.length = 0;
+    q('#hs [data-dz-more]').click();
+    const item = [...qa('.menu.dz-more .menu-item')][i];
+    assert.match(item.textContent, new RegExp(label));
+    item.click(); await tick(); await tick(); await tick();
+    assert.equal(asked.length, 2, label);
+    assert.ok(asked[1].message.startsWith(UNREACHABLE_DETAIL), asked[1].message);
+  }
+});
+
 test('the Plan list\'s Retry posts continue once and shows the refusal', async () => {
   const { studio, win, q, posts, settle, tick, paint } = rig({ detail: { ...DETAIL, build: ROW } });
   await settle();
@@ -238,17 +241,18 @@ test('a snapshot moves Export as a design-build frame does; another design\'s or
 test('the chat composer: a chat\'s design lends it its pins, Point, gear and payload, nothing more; a new design\'s first message reaches the dock once (takeStart)', async () => {
   const handed = [];
   const own = { lead: 'pins', nodes: ['point', 'gear'], payload: () => ({}), sent: () => {} };
-  const docks = [];
   let cards = 0;
-  const lend = (o) => { docks.push(o); return { composer: own, destroy() {} }; };
-  await rig({ createChat: lend, attach: false, setComposer: (e) => { handed.push(e); return null; }, onCards: () => { cards += 1; } }).settle();
-  assert.equal(docks[0].inline, true, 'inline: the chat draws the messages and the composer');
+  let dock = null;
+  const given = [];
+  const lend = (o) => { dock = o; return { composer: own, destroy() {} }; };
+  const lent = { refresh: () => given.push('refresh'), restore: (text) => given.push(text) };
+  await rig({ createChat: lend, attach: false, setComposer: (e) => { handed.push(e); return lent; }, onCards: () => { cards += 1; } }).settle();
   assert.deepEqual(handed.map((e) => [e.lead, e.nodes, e.payload, e.send, e.scope, e.sets, e.placeholder]),
     [['pins', ['point', 'gear'], own.payload, undefined, undefined, undefined, undefined]], 'the chat keeps its scope, Sets and placeholder');
   assert.ok(cards >= 1, 'the transcript\'s design cards are drawn once the dock is up');
-  await rig({ createChat: lend, attach: false }).settle();
-  assert.equal(docks[1].inline, false, 'with no chat composer to lend, the dock keeps its own');
-  keepStart(NEW_ID, { text: 'A launch page', files: [] });   // what a new design's send keeps (library.mjs startDesign)
+  dock.onComposerChange(); dock.restore('A page');
+  assert.deepEqual(given, ['refresh', 'A page'], 'a refused first message\'s words reach the chat\'s composer');
+  keepStart(NEW_ID, { text: 'A launch page', files: [] });
   const made = [];
   const createChat = (o) => { made.push(o); return { destroy() {} }; };
   const detail = { ...DETAIL, design: { ...DETAIL.design, id: NEW_ID } };
@@ -285,7 +289,6 @@ test('pictures reach the stage too: the Agents popover ends with the round\'s pi
   studio.stage().showAgent(A1);
   assert.deepEqual([q('.dz-arow-pics .dz-aact')?.textContent, q('.dz-arow-pics .dz-acost')?.textContent], ['2 made', '$0.08']);
 });
-// Several designs per chat: the head's switch between the chat's designs.
 const OTHER = { id: 'd_00000000beef', title: 'Launch deck', kind: 'presentation' };
 const TWO = [{ id: DID, title: 'Apsida landing page', kind: 'web' }, OTHER];
 test('a one-design studio\'s head is the kind word and ⋯, with no switch', async () => {
@@ -327,7 +330,7 @@ test('a rename updates the switch label', async () => {
   const { q, qa, settle, tick } = rig({ designs: TWO, onSwitch: () => {}, promptAnswers: [{ title: 'Ship radar' }] });
   await settle();
   q('#hs [data-dz-more]').click();
-  [...qa('.menu.dz-more .menu-item')][1].click();   // after All designs: Rename
+  [...qa('.menu.dz-more .menu-item')][1].click();
   await tick(); await tick();
   const sw = q('#hs [data-dz-switch]');
   assert.deepEqual([sw.textContent, sw.getAttribute('aria-label')], ['Ship radar', 'Switch design: Ship radar']);
@@ -357,7 +360,6 @@ test('an open switch menu closes with the studio', async () => {
   assert.equal(q('.wfv-menu'), null);
 });
 
-// The view the person left comes back (design-memory.mjs): saved on detach, destroy and pagehide, restored after open.
 const memStore = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), map: m }; };
 const FINISHED = { ...DETAIL, design: { ...DETAIL.design, version: 2 }, plan: { canvas: { w: 1280 }, sections: [{ id: 'a', job: 'A', estHeight: 600 }] }, build: { ...ROW, status: 'done', endedAt: '2026-11-05T10:06:14Z' } };
 const RECTS = { scrollX: 0, scrollY: 640, vw: 1440, vh: 900, docH: 6000, sections: [] };
@@ -423,7 +425,7 @@ test('memory: a 404 detail forgets the design, and a stored view of a changed de
   assert.equal(memory.seen('ask_0000000a', DID), false);
   assert.equal(memory.viewOf(DID), null);
   memory.saveView(DID, { sig: { kind: 'web', canvasW: 1280, sections: 1, version: 1 }, viewport: 'phone', scale: null, y: 10, hud: false, slide: null, filmT: null });
-  const r = rig({ detail: FINISHED, memory });   // version 2 now
+  const r = rig({ detail: FINISHED, memory });
   await r.settle();
   assert.equal(memory.viewOf(DID), null, 'dropped');
   assert.equal(r.studio.stage().model().view.viewport, 'desktop');

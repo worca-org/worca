@@ -35,7 +35,7 @@ Run-after chain and its runs, show up in the list the same way.
 A [run sequence](run-sequences.md) shows the same way: its runs in order, the waiting ones too. A waiting run reads
 "starts after run N" and opens the sequence's page. Its **⋯** has no **Start now** or **Cancel**, and a run of a
 sequence never joins or leaves a group: the sequence starts, retries and skips its runs itself, and it opens its own
-pull request, so its row has no **Create PR**.
+pull request unless it is set to none. **Create PR** shows on its page only when it will not open one.
 
 ### Create PR for a group
 
@@ -48,6 +48,9 @@ pull requests, it becomes **View PR** or **View PRs ▾**. The dialog's **Pull r
   groups, when the group has one run ("A group of one run ships as its own PR"), while Worca checks whether the runs
   combine, or when that check says they don't.
 - **N separate** (or **N stacked** for a chain): one pull request per run.
+
+For a run sequence, **One** is the branch of the last run that kept one, into the sequence's source branch. Runs that kept
+no branch, and skipped runs, get no pull request and are not counted. The fork / loose greying does not apply.
 
 Under **One** you write the title and description. With several PRs, each takes its own run's summary. The button
 reads **Create PR**, or **Create 3 PRs** for three.
@@ -78,8 +81,63 @@ example, you can't stop a run that already finished. **Cancel** ends the selecti
 ## Archive
 
 **Archive** moves a finished run out of the list without deleting it. Pick it in the row's **⋯** menu, the bar or with
-**E**. The toast says `Archived 2 runs` and offers **Undo**. If an archived run was interrupted and could still resume,
-Worca asks first, because it can't be resumed afterwards.
+**E**. The toast says `Archived 2 runs` and offers **Undo**. Worca asks first in four cases, and the confirm opens
+on **Cancel**:
+- a run was interrupted and could still resume: it can't be resumed afterwards;
+- a run in a Folder project has changes you didn't apply to your folder: they are deleted for good;
+- a run with No project has files that are only in its own folder, because Worca stopped before it could save them with
+  the run: they are deleted for good;
+- a run in a Git project has changes that were never committed, because Worca stopped before it could commit them: they
+  are deleted for good. Worca finds these only when the run is about to go, so the bar and **E** archive the other runs
+  first and then ask once about all such runs.
+
+That last question also names a run that would lose more than the first confirm named: it ended after you were asked, or it has
+both kinds of changes. Where git cannot tell whether a run has such changes, for example because Worca refuses the project's
+git settings or because git may not open a folder of the checkout, it asks too and says so. The question names every run; the
+toast after it names three of those you keep.
+
+The toast also names what Worca left in place, on the run's own page too, such as a branch that has moved since, or that
+another run works on or is going to use. For many runs at once it names only a few. The run's record holds it for every
+run: no page shows that record, but `GET /api/history/<project key>/<run id>` gives it (for a workspace run
+`GET /api/workspaces/<workspace id>/runs/<run id>`), as `auditMarkdown`.
+
+A branch also stays when its last commit is on no other branch and Worca cannot tell whether a person made some of the
+commits on it. That can be so when:
+- a commit came after the run had ended, or while it was paused;
+- the run was interrupted, for example by a crash, after its agent had made a commit, and has not ended since;
+- the run is paused, and works on a branch that was there before it;
+- the branch was there before the run, and the run changed nothing on it;
+- an older Worca ran it, and did not note where it left the branch.
+
+Delete such a branch yourself when nothing needs it.
+
+When a run ends with new commits on its branch, everything there counts as the run's: also a commit that you made while it
+worked or was interrupted, or before it began. Only a commit that came while the run was paused keeps the branch then too,
+unless an older Worca had paused it. When a run pauses on a branch that it made, what is on it then can count as the run's
+too: a commit that you made while it worked, and one from before the run, on the branch that it started from. So put commits
+that you want to keep on a branch of your own.
+
+If you miss a commit after an archive, open the run under **Show › Archived** and choose **Restore**. The question names each
+local branch that the archive deleted, or was deleting when Worca stopped, and the commit it was at. So does the run's record.
+`git branch <a new name> <that commit>`, run in the project's folder, brings the commits back, for as long as git keeps them.
+After **Delete**, only the server's log names them.
+
+**For scripts.** `DELETE /api/runs/<run id>?projectKey=<key>` archives a run. When the run has work that would be lost, it
+answers 409 with `{ "error", "code": "UNAPPLIED_CHANGES", "lost" }` and nothing is removed. `lost` names the kinds:
+`unapplied` (changes of a Folder project, or files that are only in the run's own folder) and `uncommitted` (changes in a
+checkout). Send it again with `&unapplied=1`, `&uncommitted=1` or both to let them go. `POST /api/runs/bulk` answers 200 and
+lists such a run under `skipped`, with its `lost`; its body takes the run ids you agree to in the lists `unapplied` and
+`uncommitted`.
+
+Worca never deletes a checkout, a Folder copy or files that were out of its sight when you archived the run, for example
+because you had moved them or their disk was not there. If they come back, they stay in the run's folder until you choose
+**Restore**. Then you can discard the checkout, or apply or discard the changes of the copy.
+
+You can archive or delete any number of runs at once. If the connection breaks halfway, the toast says how many went and
+how many may not have; those stay selected.
+
+**Undo** brings back the run in the list, not its files. The local branch and the checkout of a run in a Git project stay
+removed too; its remote branch and pull request are never touched.
 
 To see archived runs, choose **Show › Archived** in the View menu. There **Restore** (or **E**) brings a run back.
 **Delete** is a different, permanent action (Advanced and up): it removes the run's record, files and local branches, and

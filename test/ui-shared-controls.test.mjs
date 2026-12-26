@@ -1,18 +1,16 @@
-// test/ui-shared-controls.test.mjs
-// Run 1 of the shared-controls bundle: one switch, the on/off rule, one menu, colour meanings, one chip, card
-// padding, headings, fields and focus (docs/design-system.md › Foundations, › Components).
-import { test } from 'node:test';
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { INDEX_HTML, readIndexHtml } from '../src/core/read-index-html.mjs';
-import { STYLE_CSS, readStyleCss } from '../src/core/read-style-css.mjs';
+import { STYLE_CSS, readStyleCss, readStyleParts } from '../src/core/read-style-css.mjs';
+import { SIDEBAR_PIECES, cutPiece } from '../tools/extension-css.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
-// Comments blanked, newlines kept (the same parser as test/ui-design-language.test.mjs).
 const css = readStyleCss().replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '));
 function rules(text) {
   const out = []; const stack = []; let start = 0; let line = 1;
@@ -39,7 +37,7 @@ function splitTop(v) {
   return out;
 }
 const ALL = rules(css);
-const ROOT_RULE = ALL.find((r) => r.sel === ':root');            // the first :root is the token block
+const ROOT_RULE = ALL.find((r) => r.sel === ':root');
 const decls = (body, prop) => [...body.matchAll(new RegExp(`(?:^|;)\\s*(${prop})\\s*:\\s*([^;]+)`, 'g'))].map((m) => [m[1], m[2].trim()]);
 const where = (r, v) => `style.css:${r.line} ${r.sel.slice(0, 80)} → ${v}`;
 const bodyOf = (sel) => ALL.filter((r) => splitTop(r.sel).includes(sel)).map((r) => r.body).join(';');
@@ -47,7 +45,7 @@ const lastCompound = (s) => s.split(/\s*[>+~]\s*|\s+/).at(-1);
 const SKIP = new Set(['node_modules', 'vendor', 'fonts', 'assets']);
 const walk = (dir, out = []) => { for (const n of readdirSync(dir)) { if (SKIP.has(n)) continue; const f = join(dir, n);
   if (statSync(f).isDirectory()) walk(f, out); else if (/\.(mjs|js)$/.test(n)) out.push(f); } return out; };
-const JS = walk(join(ROOT, 'ui/public'));
+const JS = [...walk(join(ROOT, 'ui/public')), ...walk(join(ROOT, 'src/shared'))];
 const rel = (f) => relative(ROOT, f).split(sep).join('/');
 const code = (t) => t.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, '')).split('\n')
   .map((l) => (/^\s*\/\//.test(l) ? '' : l.replace(/\s\/\/\s.*$/, ''))).join('\n');
@@ -67,8 +65,6 @@ test('colour: no hex, rgb() or hsl() literal outside the token :root (data-URI i
   assert.deepEqual(bad, []);
 });
 
-// A recipe that reads a per-element value (a local --c, currentColor) cannot be a root token; every other
-// recipe appears at most once outside the token block.
 test('colour: a color-mix() recipe used twice is a named token', () => {
   const seen = new Map();
   for (const r of ALL.filter((x) => x !== ROOT_RULE)) {
@@ -79,7 +75,7 @@ test('colour: a color-mix() recipe used twice is a named token', () => {
     }
   }
   assert.deepEqual([...seen].filter(([, lines]) => lines.length > 1).map(([k, l]) => `${k} @ ${l.join(',')}`), []);
-  for (const t of ['--btn-hover', '--quiet-hover', '--danger-hover', '--amber-ring', '--red-ring', '--red-tint', '--blue-glow',
+  for (const t of ['--btn-hover', '--ink-hover', '--quiet-hover', '--danger-hover', '--amber-ring', '--red-ring', '--red-tint', '--blue-glow',
     '--blue-glow-strong', '--blue-ring', '--blue-clear', '--blue-sheen', '--panel-veil', '--red-ink-soft']) {
     assert.match(ROOT_RULE.body, new RegExp(`${t}:color-mix\\(`), `${t} is a token`);
   }
@@ -118,8 +114,6 @@ test('one switch: ink when on, a muted track and a visible knob when disabled, n
   assert.deepEqual(ALL.filter((r) => /\.switch/.test(r.sel) && /--green/.test(r.body)).map((r) => where(r, 'green')), []);
 });
 
-// D4: a checkbox only picks items from a list, is an opt-out / opt-in next to a field, or is a one-time consent.
-// Every other on/off control is the switch. Each allowed checkbox names why.
 const INDEX_CHECKBOX_OK = {
   'runs-all': 'picks: select every run',
   'wiz-select-all': 'picks: select every project',
@@ -135,11 +129,6 @@ test('on/off rule: every checkbox in index.html is a switch or an allowed picker
   assert.deepEqual(bad, []);
 });
 
-// JS emitters: a statement that makes a checkbox must be a switch (sw-input / makeSwitch within 2 lines) or carry the
-// literal class/id token of a listed picker. [file, token, reason]; the token is the string on the emitting statement.
-// The tokens were resolved against the emitters (label-picker `lp-check`, mcp-run-picker's `box` factory,
-// report-run `confirm-checkbox`, actions-view `act-cb`, widgets-input's multi-choice list). `ask-markdown.mjs`
-// only sanitises rendered task lists and emits no checkbox, so it has no entry.
 const JS_CHECKBOX_OK = [
   ['runs-list.mjs', 'runs-check', 'picks runs'], ['label-picker.mjs', 'lp-check', 'picks labels'], ['tag-picker.mjs', 'lp-check', 'ticks keys and values in the Runs tag filter'], ['mcp-run-picker.mjs', 'const box = (checked, keys, kind)', 'picks MCP sets'],
   ['models-view.mjs', 'mv-effort-cb', 'picks efforts'], ['models-view.mjs', 'mvx-model-cb', 'picks models'], ['bridge-view.mjs', 'mvi-cb', 'picks items'], ['bridge-view.mjs', 'mvi-all', 'picks: select every importable model'],
@@ -150,14 +139,14 @@ const JS_CHECKBOX_OK = [
   ['scheduled-runs/schedule-dialog.mjs', 'sx-ns-between', 'Only between opt-in'],
   ['scheduled-runs/schedule-dialog.mjs', 'sx-ns-branch', 'opt-in next to the run list: start on the branch that run leaves (board 7)'],
   ['actions-view.mjs', 'act-cb', 'picks projects in the checkout table'], ['actions-config-view.mjs', 'ac-builtin', 'picks built-ins'],
-  ['script-bench-view.mjs', 'expect:fired', 'picks expectations'], ['ask/widgets-input.mjs', "multi ? 'checkbox'", 'a question\'s multi-choice list'], ['app.js', 'folder-pick', 'picks folders'],
-  ['app.js', 'wiz-proj-cb', 'picks projects'], ['app.js', 'wiz-import-cb', 'picks imports'], ['app.js', 'wd-add-row', 'picks rows'],
-  ['app.js', 'pb-include', 'picks items'], ['app.js', 'shipit-repo-pick', 'picks repos'], ['app.js', 'publish-pick', 'picks items'],
-  ['app.js', 'cb.value = opt', 'picks chips'],
+  ['script-bench-view.mjs', 'expect:fired', 'picks expectations'], ['ask/widgets-input.mjs', "multi ? 'checkbox'", 'a question\'s multi-choice list'], ['projects/folder-browser.mjs', 'folder-pick', 'picks folders'],
+  ['workspace-map/wizard.mjs', 'wiz-proj-cb', 'picks projects'], ['workspace-map/wizard.mjs', 'wiz-import-cb', 'picks imports'], ['workspace-map/rescan.mjs', 'wd-add-row', 'picks rows'],
+  ['projects/bulk-add.mjs', 'pb-include', 'picks items'], ['history/ship-it-group.mjs', 'shipit-repo-pick', 'picks repos'], ['history/publish-dialog.mjs', 'publish-pick', 'picks items'],
+  ['workflows/agent-wizard.mjs', 'cb.value = opt', 'picks chips'],
   ['memory-view.mjs', 'mem-seed-all', 'picks: select every note to share'], ['memory-view.mjs', 'mem-seed-check', 'picks notes to share'],
   ['marketplace/browse.mjs', 'mk-hide-installed', 'Hide installed: an opt-in filter next to the list'],
-  ['requirements-view.mjs', 'ipv-crit-', 'picks the ticket criteria to start from'], ['requirements-view.mjs', 'ipv-com-', 'picks the ticket comments to take'],
-  ['requirements-view.mjs', 'ipv-att-', 'picks the ticket attachments to add as files'],
+  ['requirements/import-dialogs.mjs', 'ipv-crit-', 'picks the ticket criteria to start from'], ['requirements/import-dialogs.mjs', 'ipv-com-', 'picks the ticket comments to take'],
+  ['requirements/import-dialogs.mjs', 'ipv-att-', 'picks the ticket attachments to add as files'],
   ['marketplace/remove-view.mjs', 'mk-purge-box', 'opt-in consent in the Remove dialog'],
   ['marketplace/update-view.mjs', 'mk-reviewed', 'acknowledges the reviewed changes'], ['marketplace/update-view.mjs', 'mk-include', 'picks updates'],
   ['workflows/version-dialogs.mjs', 'wfv-sv-use', 'opt-in in the Save version dialog: also use the new version for new runs'],
@@ -177,7 +166,7 @@ function checkboxEmitters(files) {
     const lines = code(readFileSync(f, 'utf8')).split('\n');
     const toks = JS_CHECKBOX_OK.filter((e) => e.file === rel(f)).map((e) => e.token);
     lines.forEach((l, i) => {
-      if (!/(?<!\[)type\s*[=:]\s*['"]checkbox['"]|'input',\s*'checkbox'|(?<!\[)type="checkbox"/.test(l)) return;   // an attribute selector reads a checkbox, it does not make one
+      if (!/(?<!\[)type\s*[=:]\s*['"]checkbox['"]|'input',\s*'checkbox'|(?<!\[)type="checkbox"/.test(l)) return;
       const stmt = lines.slice(Math.max(0, i - 2), i + 3).join('\n');
       if (/sw-input|makeSwitch/.test(stmt) || toks.some((t) => stmt.includes(t))) return;
       out.push(`${rel(f)}:${i + 1}`);
@@ -193,8 +182,6 @@ test('on/off rule: every listed picker token still appears in its file', () => {
   assert.deepEqual(stale, []);
 });
 
-// The interface-mode cards tint their icon per level (Simple green, Advanced blue, Expert violet): an illustration
-// of the chosen card, not a checked control; left for the later colour pass (plan › Out of scope).
 test('checkbox ink: no checked, indeterminate or on control is filled green', () => {
   const bad = ALL.filter((r) => /:checked|:indeterminate|\.on(?![\w-])|aria-checked="true"/.test(r.sel) && !/\.lv-card-icon/.test(r.sel)
     && /var\(--green(?:-bg)?\)/.test(r.body))
@@ -226,15 +213,13 @@ test('one menu: the .menu box and .menu-item rows', () => {
   const item = bodyOf('.menu-item');
   assert.match(item, /min-height:30px/);
   assert.match(item, /border-radius:var\(--r-sm\)/);
-  const raw = readStyleCss();   // the markers are comments, which `css` blanks
-  assert.ok(raw.indexOf('\n.menu{') > raw.indexOf('/* ---------- buttons ---------- */')
-    && raw.indexOf('\n.menu{') < raw.indexOf('/* ===================== Action feedback'), 'in the buttons section, which the extension cuts');
+  const buttons = cutPiece(readStyleParts(), SIDEBAR_PIECES.find((p) => p.name === 'buttons')).text;
+  assert.ok(buttons.includes('\n.menu{'), 'the browser extension gets the menu box');
 });
 
-// The containers only: .ask-pop-divider, -caption and the other inner parts are not boxes.
-const MENU_BOX = /^(?:\.nav-fly(?:\.acct-menu|\.lvl-menu|\.act-fly)?|\.ask-pop(?:-(?:scope|model|mcp|ctx|chip|at|voice))?|\.btn-split-menu|\.wfv-menu)$/;
-const MENU_ROW = /^(?:\.wfv-menu-item|\.ask-pop-item|\.btn-split-menu button|\.nav \.nav-fly button)$/;
-test('one menu: the five families keep position and size only, no skin of their own', () => {
+const MENU_BOX = /^(?:\.nav-fly(?:\.acct-menu|\.lvl-menu|\.act-fly)?|\.ask-pop(?:-(?:scope|model|mcp|ctx|chip|at|voice))?|\.btn-split-menu|\.wfv-menu|\.rpc-tree-pop|\.group-picker|\.label-picker|\.tag-picker|\.cr-picker|\.mk-tu-pop)$/;
+const MENU_ROW = /^(?:\.pp-mi|\.wfv-menu-item|\.ask-pop-item|\.btn-split-menu button|\.nav \.nav-fly button)$/;
+test('one menu: every family and picker keeps position and size only, no skin of its own', () => {
   const bad = [];
   for (const r of ALL) for (const s of splitTop(r.sel)) {
     if (/:hover|:focus|:disabled/.test(s)) continue;
@@ -245,20 +230,22 @@ test('one menu: the five families keep position and size only, no skin of their 
 });
 
 test('one menu: the 7 role="menu" boxes in index.html are .menu and their menu items are .menu-item', () => {
-  // The run, history and project pages live in <template>s, whose content querySelectorAll does not enter.
   const inTemplates = (root) => [root, ...[...root.querySelectorAll('template')].flatMap((t) => inTemplates(t.content))];
   const menus = inTemplates(index).flatMap((r) => [...r.querySelectorAll('[role="menu"]')]);
-  assert.equal(menus.length, 7);   // 4 .nav-fly (with the Usage submenu), 3 .btn-split-menu
+  assert.equal(menus.length, 7);
   assert.deepEqual(menus.filter((m) => !m.classList.contains('menu')).map((m) => m.id || m.className), []);
-  // Segmented rows inside the account menu (the theme icons) are not menu rows.
   assert.deepEqual(menus.flatMap((m) => [...m.querySelectorAll('button[role^="menuitem"], [role="menu"] > button')])
     .filter((b) => !b.matches('.menu-item, .btn, .seg button, .theme-ic')).map((b) => b.className || b.textContent.trim().slice(0, 30)), []);
 });
 
-// An emitter is a class assignment (className =, classList.add, make(…), h(…)); the class string that names a menu
-// family names .menu (a box) or .menu-item (a row) too. Selector strings start with "." and never count.
-const EMIT = /className\s*=|classList\.add\(|\bmake\(|\bh\(|createElement\(/;
+const EMIT = /className\s*=|classList\.add\(|\b(?:make|h|hx|el|button|btn|iconButton)\(|createElement\(|\b(?:cls|class)\s*:/;
 const FAMILY = /['"`]([^'"`\n.]*(?<![\w-])(nav-fly|ask-pop|btn-split-menu|wfv-menu|wfv-menu-item|ask-pop-item)(?![\w-])[^'"`\n]*)['"`]/;
+test('one menu: a class handed to the shared button() is an emitter too, also on a line of its own', () => {
+  for (const line of ["button(doc, 'Rename', { cls: 'wfv-menu-item' });", "  cls: 'wfv-menu-item', data: { act: 'rename' },",
+    "hx(doc, 'div', { class: 'nav-fly' })"]) assert.ok(EMIT.test(line) && FAMILY.test(line), line);
+  assert.equal(EMIT.test("openMenu({ doc, anchor, className: 'btn-split-menu' })"), false, 'openMenu adds .menu itself');
+});
+
 test('one menu: every JS emitter of a menu family adds .menu / .menu-item', () => {
   const bad = [];
   for (const f of JS) code(readFileSync(f, 'utf8')).split('\n').forEach((l, i) => {
@@ -319,7 +306,6 @@ test('slice 3: openMenu inside a host, with a switch item that keeps the menu op
   assert.equal(anchor.getAttribute('aria-expanded'), 'false');
 });
 
-// jsdom applies no stylesheet: resolve the cascade by hand (matching rules, then specificity, then source order).
 const specificity = (s) => {
   const t = s.replace(/::?[\w-]+\(|\)/g, ' ').replace(/::[\w-]+/g, '');
   return [(t.match(/#[\w-]+/g) || []).length, (t.match(/\.[\w-]+|\[[^\]]*\]|:[\w-]+/g) || []).length,
@@ -414,14 +400,13 @@ test('openMenu: a radio row is ✓ slot | label | count in tabular figures; a 0 
 test('badges: Official and policy are slate, "not installed" is never amber', () => {
   assert.match(bodyOf('.badge.slate'), /background:var\(--slate-bg\);color:var\(--slate-ink\)/);
   const src = (p) => code(read(p));
-  assert.match(bodyOf('.badge.mk-chip-built'), /background:var\(--slate-bg\)/);   // the Marketplace's Built-in chip
+  assert.match(bodyOf('.badge.mk-chip-built'), /background:var\(--slate-bg\)/);
   assert.match(src('ui/public/marketplace/marketplaces-view.mjs'), /chip\(doc, 'built', 'Built-in'\)/);
   for (const p of ['ui/public/team-policy-view.mjs', 'ui/public/guardrails-view.mjs']) {
     const lines = src(p).split('\n').filter((l) => /['"`](?:team )?policy['"`]/i.test(l) && /badge/.test(l));
     assert.ok(lines.length, `${p} has a policy badge`);
     for (const l of lines) assert.match(l, /badge slate/, `${p}: ${l.trim().slice(0, 80)}`);
   }
-  // The Catalogue's row chip ("Team" on a team-policy model; "Plugin", "Project", "Overrides built-in") is slate.
   assert.match(src('ui/public/models/catalogue-model.mjs'), /team: 'Team'/);
   const chipLines = src('ui/public/models/catalogue-view.mjs').split('\n').filter((l) => /r\.chip\)/.test(l));
   assert.deepEqual(chipLines.map((l) => l.trim()), ["if (r.chip) model.append(el(doc, 'span', 'badge slate', r.chip));"]);
@@ -484,17 +469,32 @@ test('buttons outside .btn: the info tip has a corner and a fill; rows a person 
   assert.match(bodyOf('.row-btn:focus-visible'), /outline-offset:-2px/);
   assert.match(code(read('ui/public/workflows/library.mjs')), /'wfl-folder row-btn'|'row-btn wfl-folder'/);
   assert.match(code(read('ui/public/memory-view.mjs')), /mem-row-main row-btn|row-btn mem-row-main/);
-  assert.match(code(read('ui/public/app.js')), /'btn btn-sm btn-quiet btn-icon proj-open/);
 });
 
-// The brief: "the design-debt ratchet must end with none of them".
+const answer = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
+const app = useSharedApp({ before, beforeEach: () => {}, after }, { fetchHandler: (url) => {
+  if (url.endsWith('/api/projects')) return answer({ projects: [{ key: 'alpha-00000001', name: 'alpha', path: '/dev/alpha', exists: true }] });
+  if (/\/api\/(?:team-metrics|policy)\/scopes$/.test(url)) return answer({ projects: [], workspaces: [], scopes: { projects: [], workspaces: [] }, anyEnabled: false });
+  if (url.endsWith('/api/workspaces')) return answer({ workspaces: [{ id: 'both', name: 'Both', projects: ['alpha'], projectPaths: ['/dev/alpha'] }] });
+  return null;
+} });
+
+test('the chevron that ends a project or workspace row is a quiet small icon button', async () => {
+  for (const [page, list] of [['projects', '#projects-list'], ['workspaces', '#ws-list']]) {
+    app.go(page);
+    await app.settle();
+    const ends = [...app.document.querySelectorAll(`${list} .proj-open`)].map((b) => b.className.split(' ').filter((c) => /^btn/.test(c)));
+    assert.deepEqual(ends, [['btn', 'btn-sm', 'btn-quiet', 'btn-icon']], page);
+  }
+});
+
 const SHARED_DEBT = ['.ask-pop-effort .ask-effort-pill.on', '.wz .tog.on', '.ac-builtin-note → 12.5px', '.ask-model-name → 13.5px',
   '.ask-model-tag → 10.5px', '.ask-pop-caption-meter → 10px', '.ask-pop-mcp .ask-model-name small → 11.5px', '.ask-pop-row-value → 12.5px',
   '.ask-pop-subgroup → 11.5px', '.ask-rp-ctl → 11.5px', '.info-tip → 10px', '.ins-tog-t → 12.5px', '.ps-pill → 12.5px', '.tl-toggle → 12.5px',
   '.tp-tab-badge → 10.5px', '.wfl-filter-input → 14px', '.wfl-title → 13.5px', '.wfv-menu → 12.5px', '.wiz-import-deep → 12.5px',
   '.wiz-select-all → 12.5px', '.wz-routing → 12.5px', 'input.wfv-name → 13.5px'];
-test('design debt: no shared-control entry is left in test/fixtures/design-debt.json', () => {
-  const debt = JSON.parse(read('test/fixtures/design-debt.json'));
+test('design debt: no shared-control entry is left in test/fixtures/ui-debt/guide-rules.json', () => {
+  const debt = JSON.parse(read('test/fixtures/ui-debt/guide-rules.json'));
   const all = Object.values(debt).filter(Array.isArray).flat();
   assert.deepEqual(SHARED_DEBT.filter((e) => all.includes(e)), []);
   const CONTROL = /switch|\.tog\b|ask-rp-(?:sw|knob|ctl)|fanout-toggle|nav-fly|ask-pop|btn-split-menu|wfv-menu|tag-chip|ps-pill|ask-cmd-pill|tp-tab-badge|check-row|info-tip|row-btn/;
@@ -506,7 +506,7 @@ test('the theme proof requires every shared-control check', () => {
   for (const w of ['switch', 'checkbox ink', 'menu', 'badge slate', 'no ring on load', 'labels table', 'chip', 'card padding', 'scope label']) {
     assert.ok(proof.includes(`'${w}'`), `${w} is in the required list`);
   }
-  assert.match(read('test/fixtures/theme-kitchen-sink.html'), /class="sw-input"[^>]*disabled/);
+  assert.match(read('tools/kit/specimens.mjs'), /class="sw-input"[^>]*disabled/);
 });
 
 test('openMenu: a pick and Escape focus the anchor by default, and `returnFocus` when one is given and connected', async () => {

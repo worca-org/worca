@@ -31,7 +31,7 @@ test('heat grid: values past the top 5 share one Other column; Allocate by Perso
   const many = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7'].map((c, i) => fact(`x${i}`, 'Developer A', 7 - i, { client: c }));
   const g = heatGrid(many, { by: 'tag:client' });
   assert.deepEqual(g.columns.map((c) => c.label), ['c1', 'c2', 'c3', 'c4', 'c5', 'Other (2)']);
-  assert.equal(g.cells.find((c) => c.col === 'other').spentUsd, 3);   // c6 (2) + c7 (1)
+  assert.equal(g.cells.find((c) => c.col === 'other').spentUsd, 3);
   assert.equal(heatGrid(many, { by: 'person' }), null);
 });
 
@@ -78,7 +78,7 @@ test('recordFacts: day buckets for a month, cost in the start bucket, previous p
   assert.deepEqual(m.prevRuns.map((f) => f.id), ['p']);
   const all = recordFacts(recs, { range: 'all', now });
   assert.equal(all.prevRuns, null);
-  assert.equal(all.bucket, 'day');                        // Sep 5 → Oct 20 is 46 days
+  assert.equal(all.bucket, 'day');
   assert.equal(costBuckets(Date.UTC(2026, 0, 1), Date.UTC(2026, 9, 1)).bucket, 'month');
   assert.equal(costBuckets(Date.UTC(2026, 0, 1), Date.UTC(2026, 9, 1)).buckets.length, 9);
 });

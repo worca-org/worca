@@ -1,8 +1,3 @@
-// test/live/profiles/codex.mjs
-// The Codex CLI harness profile. Same shape as profiles/claude.mjs; scenarios
-// that need a capability Codex declares false (engines/codex.mjs) skip on it.
-// Wire parsing follows `codex exec --json` (thread.started / item.* / turn.*).
-// Not yet exercised live by the suite — run with `--engine codex` to validate it.
 import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
 
@@ -22,7 +17,7 @@ export default {
     top: 'gpt-5.6-sol',
     matrix: ['gpt-5.6-luna', 'gpt-5.6-terra', 'gpt-5.6-sol', 'gpt-6-astra', 'gpt-5.5'],
   },
-  expectInitModel: () => /.*/,   // codex does not echo the model on the wire
+  expectInitModel: () => /.*/,
 
   preflight() {
     const bin = this.realBin();

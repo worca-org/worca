@@ -1,16 +1,9 @@
-// test/clarify-max-questions.test.mjs
-// Shape it first (spec D3): a Clarify node may cap its questions below the protocol's 8 with
-// `config.maxQuestions`. normalizeClarify already dropped the invalid ones, so the cap keeps the FIRST N
-// valid questions, in the agent's order. Driven like clarify-node-forms: the offline mock is the spawn and
-// MOCK_ASK_FORM on the node's agentPrompt is what it writes verbatim.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { rm, readFile, mkdir } from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
+import { rm, readFile, writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { runClarifierExecution } from '../src/core/graph/executor.mjs';
+import { runClarifierExecution, _testing } from '../src/core/graph/executor.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -93,18 +86,25 @@ test('a non-integer or sub-1 maxQuestions is ignored', async () => {
   }
 });
 
-test('placement: the cap sits after the form downgrade and before `let answers = []`', () => {
-  const src = readFileSync(fileURLToPath(new URL('../src/core/graph/executor.mjs', import.meta.url)), 'utf8');
-  const fn = src.slice(src.indexOf('export async function runClarifierExecution'));
-  const downgrade = fn.indexOf('questions = gate.questions');
-  const cap = fn.indexOf('maxQuestions');
-  const answers = fn.indexOf('let answers = [];');
-  assert.ok(downgrade > 0 && cap > downgrade && answers > cap, `${downgrade} < ${cap} < ${answers}`);
+test('questions a refused form was repaired into are capped too, before they are asked', async () => {
+  const seen = [];
+  const ctx = await ctxFor({ config: { maxQuestions: 3 }, seen });
+  ctx.meta.ask = { forms: { pick: { version: 1, title: 'Pick', data: { type: 'object', required: ['items'], properties: { items: { type: 'array', items: { type: 'string' } } } },
+    answer: { type: 'object', properties: { note: { type: 'string' } } }, layout: [{ widget: 'text', field: 'note' }], example: { items: [] } } } };
+  const written = [{ form: 'pick', data: {} }, { questions: QUESTIONS }];
+  let spawns = 0;
+  _testing.runClaude = async () => { await writeFile(ctx.outputs.answers.path, JSON.stringify(written[spawns++]), 'utf8'); return { text: '' }; };
+  try {
+    const out = await runClarifierExecution(ctx);
+    assert.equal(spawns, 2);
+    assert.deepEqual(seen.map((q) => q.questions.map((x) => x.id)), [['q1', 'q2', 'q3']]);
+    assert.equal(out.answers.length, 3);
+    assert.equal(JSON.parse(await readFile(ctx.outputs.answers.path, 'utf8')).questions.length, 3);
+    assert.ok(out.warnings.includes('n_clarify: Clarify asked 5 questions; keeping the first 3'), out.warnings.join('\n'));
+  } finally { _testing.runClaude = null; }
 });
 
 test('1.8: a fenced questions file still asks; a file that yields nothing warns; duplicate ids get their own answer', async () => {
-  const { _testing } = await import('../src/core/graph/executor.mjs');
-  const { writeFile } = await import('node:fs/promises');
   try {
     const seen = [];
     const ctx = await ctxFor({ seen });
@@ -127,7 +127,6 @@ test('1.8: a fenced questions file still asks; a file that yields nothing warns;
     assert.equal(silent.length, 0);
     assert.ok(out2.warnings.some((w) => /n_clarify/.test(w) && /no questions could be read/.test(w)), JSON.stringify(out2.warnings));
 
-    // A clarifier that wrote NO file chose not to ask: no warning.
     const none = await ctxFor({ seen: [] });
     _testing.runClaude = async () => ({ text: '' });
     assert.deepEqual((await runClarifierExecution(none)).warnings, []);

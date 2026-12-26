@@ -1,12 +1,3 @@
-// src/core/cli-resolve.mjs — what to spawn for an engine CLI on THIS host.
-//
-// Native Windows resolves a bare name on PATH to `.exe` only, and Node refuses to
-// run .cmd/.bat shims without a shell (CVE-2024-27980). An npm-installed CLI puts
-// exactly such a shim on PATH. This module turns "the configured bin" into a spawn
-// command that needs no shell: the package's native .exe when one sits next to the
-// shim (or is named by it), else `node <entry script>` parsed out of npm's
-// cmd-shim. Engine-neutral: per-engine facts arrive as a CliSpec
-// (src/core/engines/cli-specs.mjs). Off Windows every path is `as-is`, no I/O.
 import { existsSync, statSync, openSync, readSync, closeSync } from 'node:fs';
 import { join, dirname, extname } from 'node:path';
 
@@ -15,12 +6,10 @@ export const GENERIC_CLI = Object.freeze({ id: 'generic', label: 'the CLI', envV
 const SHIM_EXTS = ['.cmd', '.bat', '.ps1'];
 const TRIPLES = { x64: 'x86_64-pc-windows-msvc', arm64: 'aarch64-pc-windows-msvc' };
 
-/** The configured Claude binary — the same precedence claude-runner.mjs spawns with. */
 export function configuredClaudeBin() {
   return process.env.WORCA_CLAUDE_BIN || process.env.ORCH_CLAUDE_BIN || 'claude';
 }
 
-/** A real PE executable (MZ header, bigger than npm's placeholder stub). */
 export function isNativeExe(p) {
   try {
     const st = statSync(p);
@@ -45,8 +34,6 @@ function defaultReadFile(p) {
 
 const _ov = { isNativeExe: null, readFile: null };
 const _resolveCache = new Map();
-/** Test seam: swap the PE check / shim reader so a POSIX host can stand in a
- *  shell script for a native .exe. Clears the memo. */
 export const _testing = {
   set({ isNativeExe: native = _ov.isNativeExe, readFile = _ov.readFile } = {}) {
     _ov.isNativeExe = native; _ov.readFile = readFile; _resolveCache.clear(); _readyCache.clear(); _explainCache.clear();
@@ -58,12 +45,6 @@ const lastMatch = (re, text) => { let m = null; for (const x of text.matchAll(re
 const linePrefix = (text, idx) => text.slice(text.lastIndexOf('\n', idx - 1) + 1, idx);
 const baseOf = (p) => String(p).split(/[\\/]/).pop().toLowerCase();
 
-/**
- * Parse npm's cmd-shim launcher text. Pure.
- * @param {string} text
- * @param {'.cmd'|'.bat'|'.ps1'} ext
- * @returns {{kind:'exe'|'node', target:string}|{kind:'other', prog:string}|null}
- */
 export function parseShim(text, ext) {
   const src = String(text ?? '').replace(/\r\n/g, '\n');
   if (String(ext).toLowerCase() === '.ps1') {
@@ -108,7 +89,7 @@ function probe(bin, spec, opts) {
   const native = opts.isNativeExe ?? _ov.isNativeExe ?? isNativeExe;
   const readFile = opts.readFile ?? _ov.readFile ?? defaultReadFile;
   const arch = opts.arch ?? process.arch;
-  const ok = (p) => { try { return !!exists(p); } catch { return false; } }; // a probe error is "absent"
+  const ok = (p) => { try { return !!exists(p); } catch { return false; } };
   const isNative = (p) => { try { return !!native(p); } catch { return false; } };
   const name = String(bin ?? '').trim();
   const out = { name, shims: [], exe: false, placeholder: null, firstCandidate: null,
@@ -125,7 +106,7 @@ function probe(bin, spec, opts) {
       const shim = stem + ext;
       if (!ok(shim)) continue;
       out.shims.push(shim);
-      if (native1 || out.placeholder) continue;   // the first shim whose directory holds a candidate decides
+      if (native1 || out.placeholder) continue;
       const cands = candidatePaths(shim, spec, arch);
       if (cands.length && !out.firstCandidate) out.firstCandidate = cands[0];
       for (const c of cands) {
@@ -164,7 +145,6 @@ function probe(bin, spec, opts) {
   return out;
 }
 
-// A memoised resolution is only good while the program and any entry script exist.
 function stillThere(r) {
   try {
     if (/^[a-zA-Z]:[\\/]/.test(r.bin) && !existsSync(r.bin)) return false;
@@ -172,13 +152,6 @@ function stillThere(r) {
   } catch { return false; }
 }
 
-/**
- * What to spawn for `bin` on THIS host. See the module header. Pure with injected
- * platform/pathEnv/exists/isNativeExe/readFile/arch/execPath; the uninjected
- * resolution is memoised per spec+bin+PATH, successful resolutions only (so a CLI
- * installed while the server runs is picked up by the next check).
- * @returns {{bin:string, prefixArgs:string[], source:'as-is'|'exe'|'npm'|'shim-exe'|'node', note:string|null, shim:string|null}}
- */
 export function resolveCliBin(bin, spec = GENERIC_CLI, opts = {}) {
   const platform = opts.platform ?? process.platform;
   if (platform !== 'win32') return { bin, prefixArgs: [], source: 'as-is', note: null, shim: null };
@@ -187,29 +160,21 @@ export function resolveCliBin(bin, spec = GENERIC_CLI, opts = {}) {
   if (!injected && _resolveCache.has(key)) {
     const hit = _resolveCache.get(key);
     if (stillThere(hit)) return hit;
-    _resolveCache.delete(key);   // the CLI moved or was removed while the server ran: probe again
+    _resolveCache.delete(key);
   }
   const { resolved } = probe(bin, spec, opts);
   if (!injected && resolved.source !== 'as-is') _resolveCache.set(key, resolved);
   return resolved;
 }
 
-/** `{file, args}` ready for execFile/spawn: the resolved program, any entry
- *  script, then the caller's args untouched. */
 export function resolveCliCommand(bin, args, spec = GENERIC_CLI, opts = {}) {
   const resolved = resolveCliBin(bin, spec, opts);
   return { file: resolved.bin, args: [...resolved.prefixArgs, ...(args ?? [])], resolved };
 }
 
-/**
- * Why `bin` cannot be spawned on THIS host, or null when the generic error is the
- * whole story (not Windows, a real exe, no shim at all, or it resolves). Never throws.
- * @returns {string|null}
- */
 export function explainUnspawnableCli(bin, spec = GENERIC_CLI, opts = {}) {
   const platform = opts.platform ?? process.platform;
   if (platform !== 'win32') return null;
-  // Uninjected: memoised per spec+bin+PATH for READY_TTL_MS (engine readiness asks on every chat engine check).
   if (Object.keys(opts).length === 0) {
     const key = `${spec?.id ?? ''}\0${bin}\0${process.env.PATH ?? ''}`;
     const hit = _explainCache.get(key);
@@ -255,11 +220,6 @@ function findOnPath(name, pathEnv, exists, exts, sep) {
   return null;
 }
 
-/**
- * Why `bin` is not installed here, for a person (cliReady): the platform's own hint when there is one, else
- * "<label> is not installed: <bin> was not found. Install it, or set <envVar> to its path." null when it is
- * spawnable, when no binary is named, or when the check itself fails. Never spawns.
- */
 export function cliNotInstalled(bin, spec, label) {
   const name = String(bin || '').trim();
   if (!name) return null;
@@ -269,15 +229,7 @@ export function cliNotInstalled(bin, spec, label) {
   return r.hint || `${label} is not installed: ${name} was not found. Install it${spec && spec.envVar ? `, or set ${spec.envVar} to its path` : ''}.`;
 }
 
-/**
- * Is `bin` spawnable on this host? Never spawns — a handful of stat()s.
- * @returns {{ready:boolean, bin:string, hint:string|null}}
- */
 export function cliReady(bin, spec = GENERIC_CLI, opts = {}) {
-  // Uninjected on Windows: memoised per spec+bin+PATH (there the walk is PATH × PATHEXT stats, on each model list
-  // and engine check). A yes holds while what it names still exists (an absolute path is re-checked); any answer is
-  // asked again after READY_TTL_MS, so a CLI installed or removed while the server runs is seen within that.
-  // `memo: true` is the tests' seam: the memo with their injected platform / PATH / exists.
   const { memo = null, ...seams } = opts;
   const platform = seams.platform ?? process.platform;
   if (memo === true || (memo == null && Object.keys(seams).length === 0 && platform === 'win32')) {

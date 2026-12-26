@@ -1,6 +1,3 @@
-// ui/public/chat/question-card.mjs — freeform chat D5: the `question` card (ask_question). A choice question uses the
-// chat ask-card grammar (chat/question.mjs); a text question shows a one-field answer form. Both answer on the existing
-// card route: { choice } | { text }.
 import { registerChatCard } from './extensions.mjs';
 import { buildChatQuestion, buildChatReceipt } from './question.mjs';
 

@@ -1,7 +1,3 @@
-// test/wsmap-p4-joins.test.mjs — the P4 detectors end to end: extract → catalog → join over a small
-// workspace (no survey, no usage: static facts only). A provider's route / topic / table and its
-// consumer's call normalise to the same norm, so the edge exists; a third-party host never resolves
-// to a member by its first DNS label.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeWorkspace } from './helpers/wsmap-fixtures.mjs';
@@ -50,7 +46,6 @@ const SPEC = {
   api: {
     'package.json': '{ "name": "api" }\n',
     'src/server.js': "app.get('/health', (req, res) => res.send('ok'));\n",
-    // a third-party call whose path a member also serves (users-svc: GET /users/:id)
     'src/github.js': 'export const profile = (name) => fetch(`https://api.github.com/users/${name}`);\n',
   },
 };
@@ -76,8 +71,6 @@ test('joins: provider and consumer keys meet — route params, concatenation, an
     'web -> users-svc http:GET /users/{}/orders',
     'web -> users-svc http:POST /users',
   ]);
-  // A consume keyed from a literal path is exact. `API + …` names its base only heuristically, so that
-  // one edge's confidence is the join's call (never more confident than its consume fact).
   for (const e of edges.filter((x) => x.norm !== 'http:GET /users/{}/orders')) assert.equal(e.confidence, 'exact', `${e.from} -> ${e.to} ${e.norm}`);
 });
 
@@ -181,7 +174,6 @@ test('joins: Spring convertAndSend reaches its listener; a concatenated list ele
     const extract = await extractWorkspace({ name: 'Siblings', members: w.members });
     const m = await joinMap({ catalog: await buildCatalog({ extract, survey: null }), usage: null });
     const edges = m.edges.filter((e) => e.kind !== 'pkg');
-    // billing may still meet legacy through the literal-search net (heuristic, D13) — never through a topic fact
     assert.deepEqual(edges.filter((e) => e.confidence === 'exact').map((e) => `${e.from} -> ${e.to} ${e.norm}`).sort(), ['mailer -> shop topic:notifications']);
     assert.deepEqual(edges.filter((e) => e.from === 'ng').map((e) => `${e.from} -> ${e.to} ${e.norm}`), ['ng -> accounts http:GET /api/v1/users/{}']);
   } finally { await w.cleanup(); }
@@ -223,8 +215,6 @@ test('joins: a same-origin or lowercase config base names no host — P1 would r
       'src/config.js': 'const api = axios.create({ baseURL: config.api });\nexport const role = (id) => api.get(`/roles/${id}`);\n',
       'src/tpl.js': 'export const account = (id) => fetch(`${window.location.origin}/accounts/${id}`);\n',
       'src/concat.js': "export const team = (id) => axios.get(config.api + '/teams/' + id);\n",
-      // an origin-built URL through an instance whose base names billing is still the page's own origin (never billing, never exact);
-      // an internal-suffix name (`billing.internal`) names its member
       'src/mixed.js': "const api = axios.create({ baseURL: 'http://billing:8080' });\nexport const member = (id) => api.get(`${window.location.origin}/members/${id}`);\nexport const invoice = (id) => fetch(`${billing.internal}/invoices/${id}`);\n",
     },
   });
@@ -244,7 +234,6 @@ test('joins: a config key P1 would read as a public host (`services.billing`, `b
   const w = await makeWorkspace({
     billing: { 'package.json': '{ "name": "billing" }\n', 'src/routes.js': "const router = express.Router();\nrouter.get('/invoices/:id', h);\n" },
     users: { 'package.json': '{ "name": "users" }\n', 'src/routes.js': "const router = express.Router();\nrouter.get('/users/:id', h);\n" },
-    // a service name naming a member that does not serve the call never lands the call there
     crm: { 'pom.xml': '<project><groupId>acme</groupId><artifactId>crm</artifactId></project>\n', 'src/main/java/InvoiceClient.java': '@FeignClient(name = "users", url = "${billing.api}")\npublic interface InvoiceClient {\n    @GetMapping("/invoices/{id}")\n    Invoice one(@PathVariable String id);\n}\n' },
     shop: { 'pom.xml': '<project><groupId>acme</groupId><artifactId>shop</artifactId></project>\n', 'src/main/java/Invoices.java': 'public class Invoices {\n    @Value("${services.billing}")\n    private String base;\n    Invoice one(String id) { return restTemplate.getForObject(base + "/invoices/{id}", Invoice.class, id); }\n}\n' },
     portal: { 'pom.xml': '<project><groupId>acme</groupId><artifactId>portal</artifactId></project>\n', 'src/main/java/BillingClient.java': '@FeignClient(name = "billing", url = "${billing.api}")\npublic interface BillingClient {\n    @GetMapping("/invoices/{id}")\n    Invoice one(@PathVariable String id);\n}\n' },
@@ -266,9 +255,7 @@ test('joins: a third-party host never resolves to a member by its first DNS labe
 });
 
 test('joins: a templated call no member serves never lands on a one-segment route; a public host\'s call is never joined by its path', () => {
-  // `/reports/{}` must not suffix-match `api`'s `GET /health` (a match needs one aligned static segment)
   assert.ok(!map.edges.some((e) => e.from === 'web' && e.to === 'api'), JSON.stringify(map.edges.map((e) => [e.from, e.to, e.norm])));
-  // `https://api.github.com/users/{}` names no member: never norm- or path-joined to users-svc's GET /users/{}
   assert.ok(!map.edges.some((e) => e.from === 'api'), JSON.stringify(map.edges.map((e) => [e.from, e.to, e.norm])));
   assert.ok(!map.edges.some((e) => (e.evidence?.from || []).some((ev) => /api\.github\.com/.test(ev.match))));
 });

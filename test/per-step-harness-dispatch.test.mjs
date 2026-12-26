@@ -1,19 +1,11 @@
-// test/per-step-harness-dispatch.test.mjs — a step whose pick names a harness spawns there: its adapter, model and
-// effort, its sub-agents and fan-out, its deny rules and the model guard follow the step's harness, and the run's
-// test-only bin goes only to its own harness (_stepEngine, _engineNodeOpts, _spawnPermissionRules, _modelGuardOpts).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
+import { outsOf } from './helpers/orchestrator-runners.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 
 useTempHome(after);
-
-function outsOf(ctx) {
-  const o = {};
-  for (const p of ctx.ports.outputs || []) o[p.id] = { path: ctx.outputs?.[p.id]?.path ?? null, type: p.type };
-  return o;
-}
 
 function recording(seen) {
   const note = (ctx) => seen.push({

@@ -1,6 +1,4 @@
 #!/usr/bin/env node
-// S8b (session-groups plan, Task 8): can a finished child be continued (questions round)? Informational: v1 ships cold.
-// Owner-run: WORCA_ALLOW_LIVE_CLAUDE=1 node tools/spikes/session-host/s8b-continue-child.mjs
 import { randomBytes } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -11,8 +9,6 @@ const FLAGS = ['--model', HAIKU, '--max-turns', '6', '--forward-subagent-text'];
 export async function main(args = process.argv.slice(2), { log = console.log } = {}) {
   const ctx = spikeContext('S8b', args, { log });
   const cwd = ctx.scratch('work');
-  // The word reaches ONLY the first child: it reads it from a file deleted before turn 2 and never says it. The host's
-  // transcript and a fresh re-dispatch cannot produce it, so only a continued child can (D15).
   const word = ctx.dry ? '<word>' : `S8-${randomBytes(4).toString('hex').toUpperCase()}`;
   const secret = ctx.file(join(cwd, 'secret.txt'), `${word}\n`);
   const agentsFile = ctx.agents({ s8: { description: 'remembers what it read', model: HAIKU, tools: ['Read'],

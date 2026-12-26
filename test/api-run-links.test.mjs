@@ -1,14 +1,14 @@
-// test/api-run-links.test.mjs — GET /api/run-links/:runId (runs redesign §5a.1): an old `#running/<runId>` link from
-// chat history names the saved run it became. Booted like test/api-runs-bulk.test.mjs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 import { rm } from 'node:fs/promises';
-import { app, runs } from '../ui/server.mjs';
+import { app, _testing } from '../ui/server.mjs';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { createThread, linkRun } from '../src/core/ask/store.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+
+const { runs } = _testing.ctx;
 
 let srv, base, home, prevHome;
 

@@ -1,6 +1,3 @@
-// test/secrets-settings-vault-locked.test.mjs — a process whose prime found the OS store locked after another process
-// vaulted a key: every save is refused with a plain message and settings.json stays byte-identical. Its own file
-// because a process primes once. Over the file-backed OS-store fake, with settings-child.mjs as the other process.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -17,7 +14,7 @@ const KEYS = ['HOME', 'USERPROFILE', 'WORCA_HOME', 'WORCA_TEST_ALLOW_HOME_FALLBA
 const prev = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
 const STATE = join(ROOT, 'fake', 'state.json');
 const HOME = join(ROOT, 'home');
-const WORCA = HOME;   // the home that owns settings.json
+const WORCA = HOME;
 const SETTINGS = join(HOME, '.worca-cc', 'settings.json');
 let srv;
 let base;

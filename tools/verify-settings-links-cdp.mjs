@@ -1,0 +1,174 @@
+#!/usr/bin/env node
+// Usage: npm run verify:settings-links [-- --report-only]
+import { connectCdp, createProof, launchChrome, proofChecks, startProofServer } from './lib/cdp.mjs';
+
+const proof = createProof({ checks: proofChecks(import.meta.url), capMs: 15 * 60_000 });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const { base, load } = await startProofServer({ home: await proof.tempDir('worca-settings-links-home-'), env: { WORCA_FLAGS: 'runLabels,toolPanel' } });
+const pin = await fetch(`${base}/api/settings`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ uiLevel: 'expert' }) });
+if (!pin.ok) throw new Error(`could not pin the interface mode: HTTP ${pin.status}`);
+for (let i = 0; i < 9; i += 1) {
+  const r = await fetch(`${base}/api/mcp/servers`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: `srv${i}`, type: 'http', url: `https://example.com/mcp/${i}` }) });
+  if (!r.ok) throw new Error(`could not add a connector: HTTP ${r.status}`);
+}
+const servers = (await (await fetch(`${base}/api/mcp/servers`)).json()).servers.map((s) => s.id);
+const { SETTING_ENTRIES } = await load('ui/public/settings-index.mjs');
+const links = SETTING_ENTRIES.filter((e) => e.type === 'card').map((e) => ({ href: e.href, id: e.href.split('/').pop() }));
+
+const chrome = await connectCdp(await launchChrome({ args: ['--headless=new', '--window-size=1440,900', '--no-first-run',
+  '--no-default-browser-check', '--use-mock-keychain', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] }));
+const errors = [];
+const MORE_STILL_FRAMES_THAN_JUMP_TO_WAITS_FOR = 30;
+
+async function open(hash, { hold = false, refuse = false } = {}) {
+  const tab = await chrome.newTab('about:blank');
+  let held = [];
+  let keep = hold ? /./ : null;
+  let last = Date.now();
+  const out = new Set();
+  tab.on('Runtime.exceptionThrown', (p) => errors.push(p.exceptionDetails.exception?.description || p.exceptionDetails.text));
+  tab.on('Network.requestWillBeSent', (p) => { last = Date.now(); out.add(p.requestId); });
+  for (const end of ['Network.loadingFinished', 'Network.loadingFailed']) tab.on(end, (p) => { last = Date.now(); out.delete(p.requestId); });
+  // Why: Answering a request of a tab that closed rejects: unhandled, that ends the whole proof.
+  const answer = ({ requestId }) => (refuse
+    ? tab.send('Fetch.fulfillRequest', { requestId, responseCode: 500, body: '' })
+    : tab.send('Fetch.continueRequest', { requestId })).catch(() => {});
+  tab.on('Fetch.requestPaused', (p) => { if (keep?.test(p.request.url)) held.push(p); else answer(p); });
+  await tab.send('Runtime.enable'); await tab.send('Page.enable'); await tab.send('Network.enable');
+  await tab.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await tab.send('Fetch.enable', { patterns: [{ urlPattern: '*/api/*' }] });
+  await tab.send('Page.navigate', { url: `${base}/${hash}` });
+  const ev = async (expression) => {
+    const r = await tab.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    if (r.exceptionDetails) throw new Error(`${hash}: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}`);
+    return r.result.value;
+  };
+  const until = async (what, fn) => {
+    for (const end = Date.now() + 20_000; Date.now() < end; await sleep(50)) if (await fn()) return;
+    throw new Error(`${hash}: ${what} did not happen in 20 s`);
+  };
+  const still = async () => {
+    await until('the page', () => ev(`document.readyState === 'complete' && !!document.querySelector('.main')`));
+    await ev(`new Promise((done) => {
+      const box = document.querySelector('.main');
+      let was = '', same = 0;
+      const look = () => {
+        const now = box.scrollTop + '/' + box.scrollHeight;
+        same = now === was ? same + 1 : 0; was = now;
+        if (same < ${MORE_STILL_FRAMES_THAN_JUMP_TO_WAITS_FOR}) requestAnimationFrame(look); else done();
+      };
+      look();
+    })`);
+  };
+  return {
+    ...tab, ev, still, until,
+    async release(but = null) {
+      const all = held;
+      held = []; keep = but;
+      for (const p of all) if (but?.test(p.request.url)) held.push(p); else await answer(p);
+    },
+    async loaded() { await until('the end of the loading', () => out.size === 0 && Date.now() - last > 400); await still(); },
+    // Why: The connection can close before the answer comes: unhandled, that rejection ends the proof.
+    close: () => tab.send('Page.close').catch(() => {}),
+  };
+}
+
+const where = (at) => `(() => {
+  const card = document.querySelector(${JSON.stringify(at)}), box = document.querySelector('.main');
+  const by = card.getBoundingClientRect().top - box.getBoundingClientRect().top - parseFloat(getComputedStyle(card).scrollMarginTop);
+  const field = card.querySelector('input, select, textarea');
+  const entry = document.querySelector('.settings-sub a[data-card="' + card.id + '"]');
+  return { shown: card.getClientRects().length > 0, off: Math.round(by), end: box.scrollTop >= box.scrollHeight - box.clientHeight - 2,
+    focus: !field || document.activeElement === field, at: document.activeElement.id || document.activeElement.tagName,
+    marked: !entry || entry.getAttribute('aria-current') === 'true' };
+})()`;
+const landed = (m) => m.shown && (Math.abs(m.off) <= 2 || (m.end && m.off > 0));
+
+proof.check('there are links to Settings cards', links.length >= 29, `${links.length}`);
+for (const { href, id } of links) {
+  const page = await open(href, { hold: true });
+  await page.still();
+  await page.release();
+  await page.loaded();
+  const m = await page.ev(where(`#${id}`));
+  proof.check(`${href}: the card is where its link says`, landed(m), m);
+  proof.check(`${href}: its menu entry is marked and its first field has the focus`, m.marked && m.focus, m);
+  await page.close();
+}
+
+const LOW = { width: 1440, height: 560, deviceScaleFactor: 1, mobile: false };
+for (const [href, at] of [
+  ['#models/model/claude-haiku-4-5', '.mdl-row[data-id="claude-haiku-4-5"]'],
+  ['#models/providers/sound', '.mv-pv-card[data-row="sound"]'],
+  [`#connectors/servers/${encodeURIComponent(servers[5])}`, `.cx-row[data-server="${servers[5]}"]`],
+]) {
+  const page = await open(href, { hold: true });
+  await page.send('Emulation.setDeviceMetricsOverride', LOW);
+  await page.still();
+  await page.release(/\/api\/engines/);
+  await page.until('the row', () => page.ev(`!!document.querySelector(${JSON.stringify(at)})`));
+  await page.still();
+  await page.release();
+  await page.loaded();
+  const m = await page.ev(where(at));
+  proof.check(`${href}: the row is where its link says`, landed(m), m);
+  await page.close();
+}
+
+{ const [far] = links.filter((l) => l.id === 'e2b-settings-card');
+  const page = await open(far.href, { hold: true });
+  await page.still();
+  await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 900, y: 500, deltaX: 0, deltaY: -600 });
+  await page.still();
+  const before = await page.ev(where(`#${far.id}`));
+  await page.release();
+  await page.loaded();
+  const after = await page.ev(where(`#${far.id}`));
+  proof.check('a person who scrolled away while the page loads is not pulled back', !landed(before) && !landed(after), { before, after });
+  await page.close(); }
+
+{ const page = await open('#runs');
+  await page.send('Emulation.setDeviceMetricsOverride', LOW);
+  const stands = [];
+  for (const part of ['steps', 'helpers', 'design']) {
+    await page.ev(`location.hash = '#runs'`);
+    await page.loaded();
+    await page.ev(`location.hash = '#models/jobs/${part}'`);
+    await page.loaded();
+    const m = await page.ev(where(`#jobs-${part}`));
+    if (!landed(m)) stands.push({ part, ...m });
+  }
+  proof.check('a repaint in the middle of the scroll does not leave it standing', stands.length === 0, stands);
+  await page.close(); }
+
+{ const page = await open('#models/jobs');
+  await page.send('Emulation.setDeviceMetricsOverride', LOW);
+  await page.loaded();
+  const top = `document.querySelector('.main').scrollTop`;
+  for (const scrolls of [true, false]) {
+    await page.ev(`location.hash = '#runs'`);
+    await page.loaded();
+    await page.release(/\/api\/settings/);
+    await page.ev(`location.hash = '#models/jobs/helpers'`);
+    await page.still();
+    if (scrolls) await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 900, y: 300, deltaX: 0, deltaY: 120 });
+    await page.still();
+    const before = await page.ev(top);
+    await page.release();
+    await page.loaded();
+    const after = await page.ev(top);
+    const m = await page.ev(where('#jobs-helpers'));
+    if (scrolls) proof.check('a second visit: a person who scrolled before the read lands is left where they are', before > 0 && after === before && !landed(m), { before, after, ...m });
+    else proof.check('a second visit: the link lands once the read is there', landed(m), { before, after, ...m });
+  }
+  await page.close(); }
+
+{ const page = await open('#settings/general/about-card', { refuse: true });
+  await page.loaded();
+  const m = await page.ev(where('#about-card'));
+  proof.check('a page whose reads are all refused still shows the card of its link', landed(m), m);
+  await page.close(); }
+
+proof.check('no page errors', errors.length === 0, errors.slice(0, 3));
+await proof.shutdown();

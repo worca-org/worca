@@ -1,47 +1,23 @@
-// test/ask-api-sequence-wake.test.mjs — a run sequence's stop and end wake the chat that started it once (plan 06 C18,
-// 06-4; the plan of record's Δ1-Δ4) over WORCA_MOCK with no flag set. Sequences are made with plan 04's
-// createRunSequence, members are linked with origin `sequence` (linkRun plus the server's attachAskFollower, as
-// linkMemberRun does) and driven by fake EventEmitter orchestrators; the sequence's events come from the core's
-// noteSequenceStates, or are emitted by hand (Δ2). The test calls startRunEventListeners itself (Δ3). HOME and
-// USERPROFILE are temp dirs set BEFORE the server import: chat.replyToRuns is read from settings.json under HOME.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 
-import { _resetForTests as closeDbForTests, getDb } from '../src/core/db.mjs';
+import { getDb } from '../src/core/db.mjs';
 import { createThread, linkRun, listMessages, findRunQuestionCards } from '../src/core/ask/store.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { markTicketFired } from '../src/core/scheduler.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
 
-const ENV_KEYS = ['HOME', 'USERPROFILE', 'WORCA_HOME', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_MOCK', 'WORCA_FLAGS', 'WORCA_BROKER_URL'];
+const ENV_KEYS = ['WORCA_MOCK', 'WORCA_FLAGS', 'WORCA_BROKER_URL'];
 const prevEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
-let homeDir, srv, base, mod, wake, seqs, dispose;
-
-before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-seqwake-'));
-  Object.assign(process.env, { HOME: homeDir, USERPROFILE: homeDir, WORCA_HOME: join(homeDir, 'wh'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1',
-    WORCA_MOCK: '1' });
-  delete process.env.WORCA_FLAGS;
-  delete process.env.WORCA_BROKER_URL;
-  closeDbForTests();
-  mod = await import('../ui/server.mjs');
-  wake = await import('../ui/routes/chat/run-events.mjs');
-  seqs = await import('../src/core/run-sequences.mjs');
-  srv = mod.server;
-  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-  base = `http://127.0.0.1:${srv.address().port}`;
-  dispose = wake.startRunEventListeners();
-});
+let srv, base, mod, wake, seqs, dispose;
 
 after(async () => {
   await idle();
   dispose?.();
-  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
-  mod.runs.clear();
+  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch {} }
+  mod._testing.ctx.runs.clear();
   if (srv) {
     await Promise.race([
       new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
@@ -49,8 +25,20 @@ after(async () => {
     ]);
   }
   for (const k of ENV_KEYS) { if (prevEnv[k] === undefined) delete process.env[k]; else process.env[k] = prevEnv[k]; }
-  closeDbForTests();
-  await rm(homeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => {});
+});
+useTempHome(after, 'worca-cc-seqwake-');
+
+before(async () => {
+  process.env.WORCA_MOCK = '1';
+  delete process.env.WORCA_FLAGS;
+  delete process.env.WORCA_BROKER_URL;
+  mod = await import('../ui/server.mjs');
+  wake = { ...mod._testing.ctx.runEvents, _testing: (await import('../ui/server/run-events.mjs'))._testing };
+  seqs = await import('../src/core/run-sequences.mjs');
+  srv = mod.server;
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${srv.address().port}`;
+  dispose = wake.startRunEventListeners();
 });
 
 const idle = async () => {
@@ -70,11 +58,10 @@ async function waitFor(pred, ms = 10000) {
 
 const DIR = '/tmp/worca-seq-wake-proj';
 const KEY = projectKey(DIR);
-const LATER = Date.now() + 86_400_000;   // member 1's ticket is not due: nothing fires it
+const LATER = Date.now() + 86_400_000;
 const STEPPER = { version: 2, graph: { nodes: [{ id: 'n_split', label: 'Split' }] }, steps: [] };
 let pidN = 0;
 
-/** A sequence `Team accounts` started from a chat (or from none), its members not started yet. */
 function sequence({ chat = true, titles = ['Roles', 'Invites', 'Billing'] } = {}) {
   const thread = chat ? createThread({}) : null;
   const made = seqs.createRunSequence({ id: seqs.newSequenceId(), title: 'Team accounts', projectKey: KEY, projectDir: DIR, sourceBranch: 'main', pr: {},
@@ -83,8 +70,6 @@ function sequence({ chat = true, titles = ['Roles', 'Invites', 'Billing'] } = {}
   return { thread, made, id: made.id };
 }
 
-/** Member `position` became a run with `status` (its row, its fired ticket). `live`: a runs-Map entry with a fake
- *  orchestrator, linked to the chat with origin `sequence` and followed, as linkMemberRun does. */
 function ran(s, position, status, { live = false } = {}) {
   const pid = `5e${(++pidN).toString(16).padStart(6, '0')}`;
   seedPipelineRow({ id: pid, projectKey: KEY, title: `run ${position}`, status, startedAt: new Date().toISOString() });
@@ -100,7 +85,7 @@ function ran(s, position, status, { live = false } = {}) {
   orch.stop = (by = null) => { orch.state.lastAction = { kind: 'stop', by, at: new Date().toISOString() }; orch.state.status = 'stopped'; };
   const entry = { id: runId, runId, kind: 'run', orch, pipelineId: pid, title: `run ${position}`, status: 'running',
     startedAt: new Date().toISOString(), events: [], pendingQuestion: null, projectDir: DIR };
-  mod.runs.set(runId, entry);
+  mod._testing.ctx.runs.set(runId, entry);
   linkRun(s.thread.id, { runId, cardId: null, pipelineId: pid, status: 'running', phase: null, origin: 'sequence' });
   mod._testing.attachAskFollower(orch, { threadId: s.thread.id, runId, cardId: null });
   return { pid, runId, orch, entry };
@@ -108,7 +93,6 @@ function ran(s, position, status, { live = false } = {}) {
 const setStatus = (pid, status) => getDb().prepare('UPDATE pipelines SET status = ? WHERE id = ?').run(status, pid);
 const wakes = (threadId) => listMessages(threadId).filter((m) => m.role === 'user' && (m.blocks || []).some((b) => b.kind === 'notice' && b.event === 'run'));
 const firstLines = (threadId) => wakes(threadId).map((m) => m.text.split('\n'));
-/** The core's own reading of every open sequence: emits `stopped` / `ended` through onSequenceEvent. */
 const note = () => seqs.noteSequenceStates();
 
 test('a member that ends well wakes nothing; the event ended wakes once with sequence-ended', async () => {
@@ -128,7 +112,7 @@ test('a member that ends well wakes nothing; the event ended wakes once with seq
   assert.equal(lines[0], `[worca event] run sequence ${s.id} "Team accounts" is done: 2 of 2 runs built.`);
   const row = wakes(s.thread.id)[0];
   assert.deepEqual(row.blocks, [{ kind: 'notice', synthetic: true, quiet: true, event: 'run', text: 'Run sequence "Team accounts" is done' }]);
-  await note();   // told once: ended_at is set, the sequence is no longer read
+  await note();
   await settle();
   assert.equal(wakes(s.thread.id).length, 1);
 });
@@ -146,7 +130,7 @@ test('a member fails: no run wake; the event stopped wakes once with sequence-st
   assert.equal(lines[0], `[worca event] run sequence ${s.id} "Team accounts" stopped at run 1 of 3, "Roles": it failed.`);
   assert.equal(lines[1], '2 runs after it wait.');
   assert.equal(lines[2], 'Its card offers Retry, Skip and Cancel the rest; only the person decides.');
-  await note();   // the stop is claimed once
+  await note();
   await settle();
   assert.equal(wakes(s.thread.id).length, 1);
 });
@@ -164,8 +148,7 @@ test('a member the person stopped: the event stopped wakes nothing (Δ4: POST /a
   assert.equal(wakes(s.thread.id).length, 0);
   assert.deepEqual(await wake.wakeSequenceStop({ type: 'stopped', id: s.id, position: 1, reason: 'stopped', threadId: s.thread.id, cardId: null }),
     { skipped: 'person' });
-  // After a restart no live entry is left and the stored state keeps no stop's lastAction: a person (D7).
-  mod.runs.delete(m1.runId);
+  mod._testing.ctx.runs.delete(m1.runId);
   assert.deepEqual(await wake.wakeSequenceStop({ type: 'stopped', id: s.id, position: 1, reason: 'stopped', threadId: s.thread.id, cardId: null }),
     { skipped: 'person' });
   await settle();
@@ -220,7 +203,7 @@ test('an ended event for a canceled sequence, or with no chat, wakes nothing (Δ
   let started = 0;
   wake._testing.start = async () => { started += 1; return { ok: true, assistantMessageId: null, job: null }; };
   try {
-    await note();   // both of its events carry no chat
+    await note();
     seqs.emitSequenceEvent({ type: 'ended', id: lone.id, threadId: null });
     await settle();
     assert.equal(await wake.wakeSequenceEnd({ type: 'ended', id: lone.id, threadId: null }), null);
@@ -260,8 +243,6 @@ test('Δ3: startRunEventListeners is idempotent: a second call adds no listener 
 
 test('Δ1: memberTitle and waiting come from the view\'s stop when it is the event\'s member, else from the member at the position', async () => {
   await idle();
-  // Member 4 already works (its ticket fired early): the view's stop counts it among the runs after the stop, the
-  // fallback counts only the members still waiting, so the two sources tell apart.
   const s = sequence({ titles: ['Roles', 'Invites', 'Billing', 'Exports'] });
   ran(s, 1, 'error');
   ran(s, 4, 'running');
@@ -271,8 +252,6 @@ test('Δ1: memberTitle and waiting come from the view\'s stop when it is the eve
     await wake.wakeSequenceStop({ type: 'stopped', id: s.id, position: 1, reason: 'failed', threadId: s.thread.id, cardId: null });
     assert.equal(texts[0][0], `[worca event] run sequence ${s.id} "Team accounts" stopped at run 1 of 4, "Roles": it failed.`);
     assert.equal(texts[0][1], '3 runs after it wait.', 'the view\'s stop: every later member not skipped');
-    // An event for another position (the view's stop moved on meanwhile): the member at that position, its later
-    // members still waiting.
     await wake.wakeSequenceStop({ type: 'stopped', id: s.id, position: 2, reason: 'not-started', threadId: s.thread.id, cardId: null });
     assert.equal(texts[1][0], `[worca event] run sequence ${s.id} "Team accounts" stopped at run 2 of 4, "Invites": it could not start.`);
     assert.equal(texts[1][1], '1 run after it waits.', 'the fallback: only Billing still waits, Exports works');
@@ -282,7 +261,7 @@ test('Δ1: memberTitle and waiting come from the view\'s stop when it is the eve
 test('bootMaintenance starts the listeners: after it, one stopped event wakes once', async () => {
   await idle();
   dispose();
-  await mod.bootMaintenance({ log: () => {} });
+  await (await import('../ui/server/boot-maintenance.mjs')).createBootMaintenance(mod._testing.ctx).bootMaintenance({ log: () => {} });
   const s = sequence({ titles: ['Roles', 'Invites'] });
   ran(s, 1, 'error');
   let started = 0;
@@ -293,13 +272,10 @@ test('bootMaintenance starts the listeners: after it, one stopped event wakes on
     assert.equal(started, 1);
   } finally {
     wake._testing.start = null;
-    dispose = wake.startRunEventListeners();   // the boot's own subscription (idempotent): after() disposes it
+    dispose = wake.startRunEventListeners();
   }
 });
 
-// ── A sequence that grows (chat flow C15): member 1 plans, the build runs come after ─────────────────────────────────
-
-/** A growing sequence started from a chat: its planning run is member 1; `grow` is stored as given. */
 function growing(grow) {
   const thread = createThread({});
   const made = seqs.createRunSequence({ id: seqs.newSequenceId(), title: 'Team accounts', projectKey: KEY, projectDir: DIR, sourceBranch: 'main', pr: {},
@@ -319,7 +295,7 @@ test('a growth stop wakes once with its sentence and the answers line; never a c
   assert.equal(lines[1], 'Its card offers the answers; only the person decides.');
   assert.ok(!lines.includes('It was the last run.'));
   assert.equal(wakes(s.thread.id)[0].blocks[0].text, 'Run sequence "Team accounts" stopped at its planning run');
-  await note();   // told once
+  await note();
   await settle();
   assert.equal(wakes(s.thread.id).length, 1);
 });
@@ -332,7 +308,6 @@ test('a growing sequence\'s planning run that failed wakes as its planning run, 
   const [lines] = await waitFor(() => { const w = firstLines(s.thread.id); return w.length ? w : null; });
   assert.equal(lines[0], `[worca event] run sequence ${s.id} "Team accounts" stopped at its planning run, "Plan: Team accounts": it failed.`);
   assert.equal(lines[1], 'Its card offers Retry and Cancel the rest; only the person decides.');
-  // Grown, its two build runs done: "2 of 2 runs built", the planning run not counted.
   const g = growing({ ...GROW, state: 'done', plans: 2 });
   const { createTicket } = await import('../src/core/scheduler.mjs');
   const ins = getDb().prepare('INSERT INTO run_sequence_members (sequence_id, position, title, depends_on, request, ticket_id) VALUES (?, ?, ?, ?, ?, ?)');

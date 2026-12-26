@@ -1,7 +1,3 @@
-// test/api-onboarding-fresh.test.mjs
-// GET/POST /api/onboarding's derived `fresh` (D18, AC-4.1): welcome not seen, no project, no run.
-// Its own temp home, so the ordered rows cannot pass for the wrong reason (qa-1-4). Same server-test
-// shape as test/api-onboarding.test.mjs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -12,7 +8,7 @@ import { checkRows } from './helpers/rows.mjs';
 
 const home = useTempHome(after);
 const REAL_HOME = process.env.HOME;
-process.env.HOME = home;                     // settings.json lives under HOME, not WORCA_HOME
+process.env.HOME = home;
 
 let srv, base;
 const JSONH = { 'Content-Type': 'application/json' };

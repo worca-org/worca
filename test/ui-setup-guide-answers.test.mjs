@@ -1,6 +1,3 @@
-// test/ui-setup-guide-answers.test.mjs
-// ui/public/setup-assistant/answers.mjs — the setup guide's pure answers module: the helpers moved from the old
-// assistant (on the guide's step ids) and the ones the new steps need. No DOM.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -9,12 +6,11 @@ import {
   normalizeGheHost, copilotHostOf, copilotHostMove, GHE_HOST_LINE, COPILOT_MOVE_LINE,
   claudeMissing, runHarness, stepDiffers, resetStep, harnessCards, signInCommand, builtInModels, featuredModels, harnessModels, harnessModelCount,
   HARNESS_NAMES, harnessName, INSTALL_HINTS, installHint, welcomeFindings, picturesBody, TYPE_MODEL_ID, readyState, onlyRoleTestsFailed,
-  syncImports, pendingCopilotModels, teamSwitch, modelsTab, namedImports,
+  syncImports, pendingCopilotModels, teamSwitch, modelsTab, namedImports, smartNamesOn, smartNamingLock,
 } from '../ui/public/setup-assistant/answers.mjs';
 import { normalizeGheHost as coreNormalizeGheHost, copilotBlockHost } from '../src/core/ghe-host.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
-// ── fixtures ──
 const SETTINGS = { uiLevel: 'simple', pipelineCostLimitUsd: 5, totalCostLimitUsd: null, costLimitResetPeriod: 'monthly',
   autoGeneratePrDescription: true, smartNaming: { suggestTitle: true, suggestBranch: true }, runEngine: null, modelRoles: {}, askEngine: null, askModels: {} };
 const PROXY_OFF = { settings: { enabled: false }, login: null, state: 'off' };
@@ -22,16 +18,13 @@ const PROXY_ON = { settings: { enabled: true, upstream: 'http://proxy.acme.examp
 const PROVIDERS = { copilot: { connected: false, accountType: 'individual', login: null },
   openai: { configured: false, baseUrl: '' }, anthropic: { configured: false, baseUrl: '' }, broker: { enabled: false } };
 const ON_TENANT = { connected: true, login: 'jdoe', accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com', githubHost: 'acme.ghe.com' };
-/** The providers answer with the credential broker on and its Copilot slot in `state` ('set' = signed in on the key page). */
 const BROKER = (state, keyPage = 'https://keys.acme.example/') => ({ ...PROVIDERS, broker: { enabled: true, keyPage, providers: { copilot: { slot: 'cp', state } } } });
-/** The /api/config rows as the server shapes them: built-ins carry custom false and their engine. */
 const builtin = (id, label, engine = 'claude', extra = {}) => ({ id, label, engine, custom: false, ...extra });
 const CATALOG = [builtin('claude-opus-5-5', 'Opus 5.5'), builtin('claude-sonnet-5-5', 'Sonnet 5.5'), builtin('claude-haiku-5-5', 'Haiku 5.5'),
   builtin('gpt-5.5', 'GPT-5.5', 'codex'), builtin('gpt-5.5-mini', 'GPT-5.5 mini', 'codex', { hidden: true })];
 const check = (id, state, extra = {}) => ({ id, label: id, state, line: `${id} line`, ...extra });
 const DETECT_PROXY = { checks: [check('claude', 'ok'), check('proxyEnv', 'ok', { facts: { host: 'proxy.acme.example:8080' } }), check('direct', 'no')] };
 const saved = ({ settings = SETTINGS, proxy = PROXY_OFF, providers = PROVIDERS, catalog = CATALOG } = {}) => ({ settings, proxy, providers, catalog });
-/** A detect answer: the claude row and the engines row, from `{ name: ready | 'missing' | 'signin' | 'cli' | 'broker' }`. */
 const engineDetect = (engines, { claude = { state: 'ok', facts: { installed: true, auth: 'signed-in' } }, more = [] } = {}) => ({ checks: [
   check('claude', claude.state, { facts: claude.facts }),
   check('harnesses', 'warn', { facts: { engines: Object.entries(engines).map(([name, s]) => ({ name, label: name, ready: s === true,
@@ -40,7 +33,6 @@ const engineDetect = (engines, { claude = { state: 'ok', facts: { installed: tru
 ] });
 const SIGNED_OUT = { state: 'no', facts: { installed: true, auth: 'signed-out' } };
 
-// ── ported from test/ui-setup-assistant.test.mjs :173 ──
 test('pure helpers: proxyKey, initialAnswers, buildApplyBody, rolePatch, diffRows, nextGate, safeHttpUrl, small helpers', async () => {
   const n = { host: 'proxy.acme.example', port: '8080', auth: 'auto', noProxy: '' };
   await checkRows([
@@ -57,6 +49,11 @@ test('pure helpers: proxyKey, initialAnswers, buildApplyBody, rolePatch, diffRow
       assert.equal(initialAnswers({ saved: saved(), entry: 'fix', step: 'models' }).access.copilot, true);
       assert.equal(initialAnswers({ saved: saved(), entry: 'fix', step: 'access' }).access.copilot, true, 'the old id aliases');
       assert.equal(initialAnswers({ saved: saved(), entry: 'fix', step: 'roles' }).access.copilot, false);
+    } },
+    { name: 'initialAnswers: a saved proxy address that does not parse leaves host and port blank', run: () => {
+      const s = saved({ proxy: { ...PROXY_ON, settings: { ...PROXY_ON.settings, upstream: 'http://proxy acme:8080' } } });
+      const { mode, host, port } = initialAnswers({ saved: s, entry: 'rerun' }).network;
+      assert.deepEqual({ mode, host, port }, { mode: 'proxy', host: '', port: '' });
     } },
     { name: 'buildApplyBody: nothing changed → {}; only the per-run limit → { work: { pipelineCostLimitUsd: 7 } }; a blank key never rides', run: () => {
       const s = saved(); const a = initialAnswers({ saved: s, entry: 'rerun' });
@@ -151,7 +148,6 @@ test('pure helpers: proxyKey, initialAnswers, buildApplyBody, rolePatch, diffRow
   ]);
 });
 
-// ── GHE.com tenant (ported :284, :300, :325, :350) ──
 const GHE_ACCEPTED = ['acme.ghe.com', ' https://Acme.GHE.com/ ', 'a.ghe.com', 'a-b.ghe.com', `${'a'.repeat(63)}.ghe.com`];
 const GHE_REFUSED = ['', 'ghe.com', 'http://acme.ghe.com', 'acme.ghe.com/x', 'acme.ghe.com:443', 'u@acme.ghe.com', 'a.b.ghe.com', '-a.ghe.com', 'a-.ghe.com',
   `${'a'.repeat(64)}.ghe.com`, 'acme.ghe.com//', 'acme.ghe.com?x', null, 42];
@@ -245,7 +241,6 @@ test('nextGate(models) with GHE.com: an empty or invalid host gives GHE_HOST_LIN
   assert.deepEqual(gate(brokered, c), { ok: true, reason: '' }, 'broker on: no host gate');
 });
 
-// ── ported :2020, :2041, :2051 ──
 test('buildApplyBody and nextGate: a tenant host rides only when no saved sign-in or saved tenant would move', () => {
   const none = saved();
   const a = initialAnswers({ saved: none, entry: 'rerun' });
@@ -284,6 +279,8 @@ test('Models › Copilot: a tenant saved after the guide opened is never sent of
   const tenant = saved({ providers: { ...PROVIDERS, copilot: ON_TENANT } });
   assert.equal(a.access.copilotAccount, 'individual', 'the kept answer is still the old plan');
   assert.equal(buildApplyBody(tenant, a).access, undefined, 'the saved tenant is the account: nothing to move, nothing to sign out');
+  const signedOut = saved({ providers: { ...PROVIDERS, copilot: { ...ON_TENANT, connected: false, login: null } } });
+  assert.equal(buildApplyBody(signedOut, a).access, undefined, 'a tenant that is signed out stays saved too');
   a.access.importModels = ['gpt-6-sol'];
   assert.deepEqual(buildApplyBody(tenant, a).access.copilot, { signIn: true, importModels: ['gpt-6-sol'] }, 'an import rides on the tenant, never on the kept plan');
   const picked = initialAnswers({ saved: individual, entry: 'rerun' });
@@ -291,7 +288,6 @@ test('Models › Copilot: a tenant saved after the guide opened is never sent of
   assert.deepEqual(buildApplyBody(individual, picked).access.copilot, { accountType: 'business', signIn: true });
 });
 
-// ── ported :2416, :2508, :2546 ──
 test('AC-5.7: a partial team record merges over the saved one, so a matching record is no change (webui-3)', () => {
   const s = saved({ settings: { ...SETTINGS, sync: { beforeRun: true, remote: 'origin', refreshMinutes: 10, onDiverged: 'ask' } } });
   const team = { values: { work: { sync: { onDiverged: 'ask' } } }, keys: ['work.sync'], unmapped: [] };
@@ -318,7 +314,6 @@ test('teamNotice: once per hash, "has" for a new home and "updated" for a change
   assert.equal(teamNotice([{ home: 'acme/gateway', hash: 'h3', keys: ['setup.uiLevel'] }], { 'acme/gateway': 'h2' }).hash, 'h3');
 });
 
-// ── ported :2620, :2630, :2640 ──
 test('a signed-out Claude: the first start never says the setup works, and Review names it', () => {
   const s0 = saved(); const a = initialAnswers({ saved: s0, entry: 'first' });
   assert.deepEqual(a.harness.picked, ['claude']);
@@ -364,7 +359,6 @@ test('#1450: empty Claude Code roles start on Worca\'s defaults, a saved role or
   assert.equal(out.models.modelRoles.claude, undefined, 'signed out: no Claude default is preselected');
 });
 
-// ── new rows ──
 test('stepId: the old ids alias to the new ones; unknown is welcome', () => {
   assert.deepEqual(['check', 'access', 'work'].map(stepId), ['welcome', 'models', 'prefs']);
   for (const s of [...GUIDE_STEPS.map((g) => g.id), 'apply', 'ready']) assert.equal(stepId(s), s);
@@ -492,11 +486,9 @@ test('import lists: syncImports is the checklist picks plus the pending Copilot 
   assert.deepEqual(a.access.pickedImports, []);
   assert.deepEqual(a.access.importModels, ['opus-x'], 'the Models reset keeps the Copilot model a role names');
   assert.deepEqual(a.access.openaiImportModels, ['qwen3'], 'and the OpenAI-compatible pick a role names');
-  // Review cycle 2, issue 8: the kept pick keeps its source on, so Apply imports what the role names.
   assert.equal(a.access.openai, true, 'the OpenAI-compatible source stays on');
   assert.equal(a.access.openaiUrl, 'http://127.0.0.1:11434/v1');
   assert.deepEqual(buildApplyBody(s, a).access.openai, { baseUrl: 'http://127.0.0.1:11434/v1', importModels: ['qwen3'] });
-  // A Copilot import a role names keeps Copilot on too, with no pending list (the ids imported now stand for it).
   const off = saved(); const offBase = initialAnswers({ saved: off, entry: 'rerun' });
   const cp = initialAnswers({ saved: off, entry: 'rerun' });
   cp.access.copilot = true; cp.access.importModels = ['opus-x']; cp.models.modelRoles.claude = { quick: { model: 'copilot-opus-x' } };
@@ -513,7 +505,6 @@ test('import lists: syncImports is the checklist picks plus the pending Copilot 
   const big = initialAnswers({ saved: s, entry: 'rerun' }); big.access.pickedImports = many; big.access.openaiImportModels = [...many, 'm1'];
   syncImports(big, []);
   assert.equal(big.access.pickedImports.length, 200); assert.equal(big.access.importModels.length, 200); assert.equal(big.access.openaiImportModels.length, 200);
-  // At the cap the checklist picks give way: 199 picks and two role models import both role models (review minor).
   const edge = initialAnswers({ saved: s, entry: 'rerun' }); edge.access.pickedImports = many.slice(0, 199);
   edge.models.modelRoles.claude = { quick: { model: 'copilot-opus-x' } }; edge.models.askModel = { model: 'copilot-dup-b' };
   syncImports(edge, pending);
@@ -522,7 +513,6 @@ test('import lists: syncImports is the checklist picks plus the pending Copilot 
   assert.deepEqual(edge.access.importModels.slice(0, 3), ['m0', 'm1', 'm2'], 'the picks keep their order');
 });
 
-// Review cycle 2, issue 2: what a provider's Close (or a Models reset) would drop that a role or Chat names.
 test('namedImports: the Copilot and OpenAI-compatible imports a role or Chat names, by catalog id; Anthropic has none', () => {
   const a = initialAnswers({ saved: saved(), entry: 'rerun' });
   a.access.importModels = ['opus-x', 'gpt-6-sol']; a.access.openaiImportModels = ['llama3', 'qwen3'];
@@ -533,7 +523,6 @@ test('namedImports: the Copilot and OpenAI-compatible imports a role or Chat nam
   assert.deepEqual(namedImports(a, 'anthropic'), []);
 });
 
-// Review cycle 2, issue 3: every Models gate for a card on Claude Code's tab brings that tab, not only Copilot's sign-in.
 test('modelsTab: Claude Code\'s tab shows, unpicked, while a gate for one of its cards would block (Copilot sign-in, GHE.com host, host move, OpenAI address), or once kept while a card is open', () => {
   const s = saved();
   const codex = () => { const a = initialAnswers({ saved: s, entry: 'rerun' }); a.harness.picked = ['codex']; a.work.runEngine = 'codex'; return a; };
@@ -566,7 +555,7 @@ test('teamSwitch: Undo puts each team-filled key back to its no-team value (a Cl
   const off = initialAnswers({ saved: s, detect, entry: 'first' });
   assert.deepEqual(on.found.team, ['models.modelRoles.claude.deep', 'work.uiLevel', 'work.pipelineCostLimitUsd']);
   const a = initialAnswers({ saved: s, detect, entry: 'first', team, savedKeys: [] });
-  a.work.pipelineCostLimitUsd = 3;   // edited since
+  a.work.pipelineCostLimitUsd = 3;
   teamSwitch(a, on, off, false);
   assert.deepEqual(a.models.modelRoles.claude.deep, { model: 'claude-opus-5-5' }, 'a Claude role goes back to Worca\'s default');
   assert.equal(a.work.uiLevel, 'simple');
@@ -579,7 +568,6 @@ test('teamSwitch: Undo puts each team-filled key back to its no-team value (a Cl
   assert.equal(a.work.uiLevel, 'expert'); assert.equal(a.work.pipelineCostLimitUsd, 3);
   assert.deepEqual(a.found.team, on.found.team); assert.deepEqual(a.found.defaults, on.found.defaults);
   assert.notEqual(a.models.modelRoles.claude.deep, on.models.modelRoles.claude.deep, 'a copy, not the set\'s object');
-  // The harness pick follows Undo and Use it while it is untouched (review M5): a team that sets runEngine codex.
   const ready = engineDetect({ claude: true, codex: true });
   const runTeam = { values: { work: { runEngine: 'codex' } }, keys: [] };
   const on2 = initialAnswers({ saved: s, detect: ready, entry: 'first', team: runTeam, savedKeys: [] });
@@ -592,7 +580,7 @@ test('teamSwitch: Undo puts each team-filled key back to its no-team value (a Cl
   teamSwitch(b, on2, off2, true);
   assert.equal(b.work.runEngine, 'codex');
   assert.deepEqual(b.harness.picked, ['codex'], 'Use it brings the team pick back');
-  b.harness.picked = ['codex', 'claude'];   // edited since
+  b.harness.picked = ['codex', 'claude'];
   teamSwitch(b, on2, off2, false);
   assert.deepEqual(b.harness.picked, ['codex', 'claude'], 'an edited pick is kept');
   assert.notEqual(b.harness.picked, off2.harness.picked);
@@ -740,7 +728,7 @@ test('diffRows: the five values and lines', () => {
   assert.equal(by.roles.value, 'Chosen for each job');
   assert.equal(by.roles.line, 'Deep thinking Opus 5.5, Everyday tasks Let Claude Code decide, Quick jobs GPT-6 Sol (Copilot) · Chat same as Everyday tasks, Pictures on');
   assert.equal(by.prefs.value, 'Simple interface, $5 per run');
-  assert.equal(by.prefs.line, 'Agents run in Local, PR descriptions on, run names on');
+  assert.equal(by.prefs.line, 'Agents run in Local, PR descriptions on, run names off');
 
   a.network = { ...a.network, mode: 'proxy', host: 'proxy.acme.example', port: '' };
   a.harness.picked = ['claude', 'codex']; a.work.runEngine = 'codex';
@@ -816,4 +804,36 @@ test('readyState: the four titles and subtitles', () => {
   assert.equal(onlyRoleTestsFailed(job(['settings', 'failed'], ['role-test.claude.deep', 'failed']).results), false);
   assert.equal(onlyRoleTestsFailed(job(['settings', 'ok']).results), false, 'nothing failed');
   assert.equal(onlyRoleTestsFailed(null), false);
+});
+
+test('Smart run names: flag answer, one rule for switch and summary, body, reset, field routing, lock', () => {
+  const on = saved({ settings: { ...SETTINGS, flags: { smartRunNaming: true } } });
+  const off = saved();
+  assert.deepEqual(initialAnswers({ saved: off, entry: 'rerun' }).flags, { smartRunNaming: false });
+  assert.deepEqual(initialAnswers({ saved: on, entry: 'rerun' }).flags, { smartRunNaming: true });
+  const both = { suggestTitle: true, suggestBranch: true };
+  assert.equal(smartNamesOn({ flags: { smartRunNaming: false }, work: { smartNaming: both } }), false);
+  assert.equal(smartNamesOn({ flags: { smartRunNaming: true }, work: { smartNaming: both } }), true);
+  assert.equal(smartNamesOn({ flags: { smartRunNaming: true }, work: { smartNaming: { suggestTitle: true, suggestBranch: false } } }), false);
+  const a = initialAnswers({ saved: off, entry: 'rerun' });
+  assert.deepEqual(buildApplyBody(off, a), {});
+  a.flags.smartRunNaming = true;
+  assert.deepEqual(buildApplyBody(off, a), { flags: { smartRunNaming: true } });
+  const row = (s, x) => diffRows(s, x, {}).find((r) => r.step === 'prefs');
+  assert.match(row(off, a).line, /run names on$/);
+  assert.equal(row(off, a).changed, true);
+  const b = initialAnswers({ saved: off, entry: 'rerun' });
+  assert.match(row(off, b).line, /run names off$/);
+  assert.equal(row(off, b).changed, false);
+  const c = initialAnswers({ saved: on, entry: 'rerun' }); c.work.smartNaming = { suggestTitle: false };
+  assert.equal(smartNamesOn(c), false);
+  assert.match(row(on, c).line, /run names off$/);
+  const d = initialAnswers({ saved: off, entry: 'rerun' }); d.work.smartNaming = both;
+  assert.equal(smartNamesOn(d), false);
+  resetStep('prefs', a, initialAnswers({ saved: off, entry: 'rerun' }));
+  assert.equal(a.flags.smartRunNaming, false);
+  assert.equal(stepOfField('flags.smartRunNaming'), 'prefs');
+  assert.equal(smartNamingLock({ flags: [{ key: 'smartRunNaming', locked: true }] }), 'Locked by WORCA_FLAGS');
+  assert.equal(smartNamingLock({ flags: [{ key: 'smartRunNaming', locked: false }] }), null);
+  assert.equal(smartNamingLock({}), null);
 });

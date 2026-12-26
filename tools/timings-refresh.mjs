@@ -1,13 +1,4 @@
 #!/usr/bin/env node
-// tools/timings-refresh.mjs — the logic behind .github/workflows/refresh-test-timings.yml ("Refresh test timings"),
-// kept out of shell so it is unit-tested (test/timings-refresh.test.mjs). Subcommands:
-//   check-secrets                                  refuse (exit 1) when a TIMINGS_APP_* secret is empty
-//   pick --dir D                                   download the newest green dev push run of ci.yml that still has
-//                                                  every timing artifact into D, and write D/../source-run.json
-//   push                                           force-push HEAD to the one timings-refresh branch; on a Workflows
-//                                                  refusal, close our open PR, delete the branch and push it afresh
-//   body --source F --before F --after F --out F   write the PR body
-// Exit codes: 0 ok, 1 a refusal with a message, 2 a usage or `gh` error.
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -26,14 +17,12 @@ const RUNS_SINCE_MERGE_LOOKED_AT = 200;
 const RECOVERY_HINT = `close the open "${PR_TITLE}" PR and delete the ${TIMINGS_BRANCH} branch; the next run opens a fresh one`;
 const WORKFLOWS_REFUSAL = 'refusing to allow a GitHub App to create or update workflow';
 
-/** Both App secrets set (not only whitespace), or the refusal naming the missing one(s). */
 export function checkSecrets(env) {
   const missing = SECRETS.filter((k) => !String(env[k] ?? '').trim());
   if (!missing.length) return { ok: true };
   return { ok: false, missing, message: `${SECRETS_MESSAGE} (docs/required-checks.md, "2. Set up the timings PR identity"): missing ${missing.join(' and ')}` };
 }
 
-/** The timing artifact names ci.yml uploads: one per test-fast shard, then one per test-slow shard. */
 export function expectedTimingArtifacts(ciDoc) {
   const shards = (id) => ciDoc?.jobs?.[id]?.strategy?.matrix?.shard;
   const fast = shards('test-fast'), slow = shards('test-slow');
@@ -43,7 +32,6 @@ export function expectedTimingArtifacts(ciDoc) {
 
 const greenDevPush = (r) => r.event === 'push' && r.headBranch === 'dev' && r.status === 'completed' && r.conclusion === 'success';
 
-/** The newest green dev push run (runs are newest first) whose unexpired artifacts include every expected name, or null. */
 export async function pickTimingsRun(runs, artifactsOf, expected) {
   for (const run of runs) {
     if (!greenDevPush(run)) continue;
@@ -53,7 +41,6 @@ export async function pickTimingsRun(runs, artifactsOf, expected) {
   return null;
 }
 
-/** The oldest green dev push run created at or after `mergedAt` (the previous refresh PR's merge), or null. */
 export function postMergeRun(runs, mergedAt) {
   if (!mergedAt) return null;
   const since = Date.parse(mergedAt);
@@ -61,7 +48,6 @@ export function postMergeRun(runs, mergedAt) {
   return after.length ? after.reduce((a, b) => (Date.parse(b.createdAt) < Date.parse(a.createdAt) ? b : a)) : null;
 }
 
-/** The Node 24 fast shards' spread: the last shard's end minus the first one's, or null when fewer than `shards` completed. */
 export function shardSpread(jobs, shards) {
   const done = jobs.filter((j) => /^fast tests \(Node 24, \d+\/\d+\)$/.test(j.name) && j.conclusion && j.completed_at)
     .map((j) => ({ name: j.name, end: Date.parse(j.completed_at) }));
@@ -71,7 +57,6 @@ export function shardSpread(jobs, shards) {
   return { spreadS: Math.round((slowest.end - fastest.end) / 1000), slowest: slowest.name, fastest: fastest.name };
 }
 
-/** How many keys the merge added, removed and re-timed (in both maps with a different value). */
 export function diffTimings(before, after) {
   const keys = (m) => Object.keys(m);
   return {
@@ -81,7 +66,6 @@ export function diffTimings(before, after) {
   };
 }
 
-/** git's own stderr, the Workflows cause when git says so, and the recovery hint. */
 export function pushFailureMessage(stderr) {
   const cause = stderr.includes(WORKFLOWS_REFUSAL)
     ? '\nCause: dev changed a .github/workflows file since this branch\'s previous base, and the timings App has no Workflows permission (docs/required-checks.md step 2).'
@@ -91,13 +75,8 @@ export function pushFailureMessage(stderr) {
 
 const runLink = (run) => `[ci.yml run ${run.id ?? run.databaseId}](${run.url})`;
 
-/** The jq filter that keeps only same-repo PRs (a fork can open a PR from a branch of the same name). */
 export const SAME_REPO_PR = '[.[] | select(.isCrossRepository | not)][0].number // empty';
 
-/**
- * The refresh PR's description. `postMerge` is null when no refresh PR has merged yet, else `{ mergedAt, run, spread }`;
- * `run` is null when no green dev push run followed the merge, or when more runs followed than were listed (`truncated`).
- */
 export function prBody({ run, diff, untimed, postMerge }) {
   let check;
   if (!postMerge) check = 'no refresh PR merged yet';
@@ -122,8 +101,6 @@ export function prBody({ run, diff, untimed, postMerge }) {
   ].join('\n');
 }
 
-// ── CLI ─────────────────────────────────────────────────────────────────────────────────────
-
 class GhError extends Error {}
 
 function gh(args) {
@@ -132,7 +109,6 @@ function gh(args) {
   return r.stdout;
 }
 const jsonLines = (out) => out.split('\n').filter(Boolean).map((l) => JSON.parse(l));
-// A workflow command's data is one line: escape it the way the runner reads it back.
 const annotate = (kind, message) => `::${kind}::${message.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')}`;
 
 function flags(argv, names) {
@@ -163,7 +139,6 @@ async function pick(dir) {
   const mergedAt = merged?.mergedAt ?? null;
   let postMerge = null;
   if (mergedAt) {
-    // Every run since the merge, not the 30 above: a busy week pushes more than 30 times to dev.
     const since = listRuns(RUNS_SINCE_MERGE_LOOKED_AT, ['--created', `>=${mergedAt}`]);
     postMerge = since.length >= RUNS_SINCE_MERGE_LOOKED_AT ? { mergedAt, run: null, truncated: true } : { mergedAt, run: postMergeRun(since, mergedAt) };
   }
@@ -173,7 +148,7 @@ async function pick(dir) {
     try {
       const jobs = jsonLines(gh(['api', '--paginate', `repos/{owner}/{repo}/actions/runs/${after.databaseId}/jobs?per_page=100`, '--jq', '.jobs[]']));
       spread = shardSpread(jobs, expected.filter((n) => n.startsWith('test-timings-fast-')).length);
-    } catch (e) { if (!(e instanceof GhError)) throw e; /* unreadable jobs: the body says "not measured" */ }
+    } catch (e) { if (!(e instanceof GhError)) throw e; }
     postMerge.spread = spread;
   }
   const source = { id: run.databaseId, url: run.url, headSha: run.headSha, postMerge };
@@ -193,11 +168,6 @@ function gitPush(force) {
   return { ok: r.status === 0, stderr: (r.stderr || '').trimEnd() };
 }
 
-/**
- * Force-push HEAD to the branch. When GitHub refuses it because dev changed a workflow file (the App has no Workflows
- * permission), close our open refresh PR, delete the branch and push it again as a new ref; the PR step then opens a
- * fresh PR (plan open question 2, its third choice).
- */
 function push() {
   let r = gitPush(true);
   if (!r.ok && r.stderr.includes(WORKFLOWS_REFUSAL)) {

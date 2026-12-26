@@ -1,7 +1,3 @@
-// test/chat-command-router.test.mjs — inbound command router against a fake
-// actions capability object (chat-connectivity-design.md §4.6): allowlist
-// deny-by-default, wildcard run resolution + disambiguation, approval payload
-// mapping onto orch.answer shapes, ordinal validation, muting, project scoping.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -22,8 +18,6 @@ function fixture(overrideActions = {}) {
     live: [
       { runId: 'run-aaaa1111', pipelineId: 'pipe-aaaa1111', title: 'Fix login', status: 'running', kind: 'run', projectDir: '/x/worca' },
     ],
-    // History rows carry the camelCase shape rowToHistoryEntry emits
-    // (src/core/artifacts.mjs), not the raw snake_case DB columns.
     rows: [
       { id: 'pipe-bbbb2222', title: 'Old run', status: 'done', totalCostUsd: 2.5, totalActiveMs: 60000 },
       { id: 'pipe-cccc3333', title: 'Paused run', status: 'paused', totalCostUsd: 1, pauseReason: 'cost_pipeline' },
@@ -31,8 +25,6 @@ function fixture(overrideActions = {}) {
     pending: {},
     states: { 'run-aaaa1111': {
       totalCostUsd: 0.42,
-      // The two BOOKEND rows must not be counted: `x:` cannot be the filter,
-      // because every v2 executionId starts with it.
       steps: [
         { key: 'x:preflight:1', status: 'done' },
         { key: 'x:n_plan:1', status: 'done' },
@@ -126,9 +118,6 @@ test('/status: no-arg single-active default, wildcard suffix, history fallback, 
   const { send, state } = fixture();
   const noArg = text(await send('/status'));
   assert.match(noArg, /Fix login/);
-  // The v1 `**Phase:**` scalar is gone: the line counts EXECUTIONS (bookends
-  // excluded by name — every v2 executionId starts `x:`) and names the ACTIVE
-  // node from the manifest.
   assert.match(noArg, /\*\*Executions:\*\* 1\/2 done · \*\*Active:\*\* Implementation/);
   assert.match(noArg, /\$0\.42/);
 
@@ -176,15 +165,12 @@ test('/stop *ref reaches a PAUSED run (History row or a run this server holds) b
   assert.match(crashed, /interrupted; it stays resumable: `\/resume \*4444`/);
   assert.ok(!calls.some((c) => c[0] === 'stopPaused' && c[1] === 'pipe-dddd4444'), 'an interrupted run is never stopped');
   assert.match(text(await send('/stop *2222')), /No live run matches/, 'a done row is still refused');
-  // A paused run this server holds: `/runs` prints its RUN ref — that ref stops it too.
   state.live.push({ runId: 'run-eeee5555', pipelineId: 'pipe-ffff6666', title: 'Parked here', status: 'paused', kind: 'run', projectDir: '/x/worca' });
   assert.match(text(await send('/stop *5555')), /Stopped `\*6666`/);
   assert.deepEqual(calls.at(-1), ['stopPaused', 'pipe-ffff6666']);
   const before = calls.length;
   await send('/stop');
   assert.deepEqual(calls.slice(before), [['stop', 'run-aaaa1111']], 'a bare /stop never reaches past the live runs');
-  // `/stop *` is a bare /stop, and a ref two live runs match gets the choice: neither
-  // ever falls through to stopping a paused run for good.
   state.live.length = 0;
   const quiet = calls.length;
   assert.match(text(await send('/stop *')), /No live runs/);
@@ -194,12 +180,10 @@ test('/stop *ref reaches a PAUSED run (History row or a run this server holds) b
   );
   assert.match(text(await send('/stop *3333')), /Ambiguous/);
   assert.deepEqual(calls.slice(quiet), [], 'nothing was stopped');
-  // `/use <project>` scopes the paused History rows too: another project's run is out of reach.
   state.rows.push({ id: 'pipe-kkkk9999', title: 'Other project', status: 'paused', projectDir: '/x/other' });
   await send('/use worca');
   assert.match(text(await send('/stop *9999')), /No live run/);
   assert.deepEqual(calls.slice(quiet), [], 'out of scope: nothing was stopped');
-  // …while the project's own paused rows stay in reach: its single-project runs, and a workspace run it is a member of.
   state.rows.push(
     { id: 'pipe-mmmm8888', title: 'Same project', status: 'paused', projectDir: '/x/worca' },
     { id: 'pipe-wwww7777', title: 'Workspace run', status: 'paused', projectDir: '/x/other', projectNames: ['other', 'worca'] },
@@ -236,6 +220,9 @@ test('/status on a paused history row labels the reason: error -> **Error:**, re
       const out = text(await send('/status *4444'));
       assert.match(out, /Pause reason:.*a step failed/);
       assert.match(out, /\*\*Error:\*\* claude exited with code 1: disk full/);
+      state.rows.push({ id: 'pipe-abab7777', title: 'Push', status: 'paused', totalCostUsd: 0,
+        pauseReason: 'error', pauseDetail: 'git push failed: https://bot:Sup3rSecretPw@git.example.test/x' });
+      assert.match(text(await send('/status *7777')), /git push failed: https:\/\/\*\*\*@git\.example\.test\/x/);
     } },
     { name: '/status on a recoverable- or limit-paused row labels the reason and calls the detail a cause', run: async () => {
       const { send, state } = fixture();
@@ -329,8 +316,6 @@ test('/stop and /pause refuse runs that are already finished', async () => {
 });
 
 test('a run parked on a gate is still resolvable by /approve and /answer after the filter', async () => {
-  // wantLive now filters on LIVE = {running, starting, pausing}; a gated run's
-  // entry.status stays 'running' (ui/server.mjs:436-441) — prove it stays reachable.
   const pq = { id: 'q1', kind: 'gate' };
   const answered = [];
   const f = makeRouter({
@@ -345,11 +330,6 @@ test('a run parked on a gate is still resolvable by /approve and /answer after t
 
 test('prototype members are not commands', async () => {
   const f = makeRouter();
-  // The live bugs (parser lowercases, so only all-lowercase prototype members
-  // resolve): /constructor → handler = Object, returns the env object → the
-  // reply send fails isValidMessage → user gets NOTHING; /__proto__ → "Command
-  // failed: handler is not a function". The camelCase ones below already answer
-  // "Unknown command" and are regression guards only.
   for (const cmd of ['/constructor', '/__proto__', '/hasownproperty', '/tostring']) {
     const out = await handle(f, cmd);
     assert.match(out.body[0].value, /Unknown command/, cmd);
@@ -372,7 +352,7 @@ test('handler exceptions become error replies, never throws', async () => {
   const chatContext = createChatContext(join(worcaHome(), 'cc-x.json'));
   const router = createCommandRouter({
     actions: {
-      listRuns: () => { throw new Error('db exploded'); },
+      listRuns: () => { throw new Error(`db exploded at ${'x'.repeat(170)} ghp_${'A1b2'.repeat(9)}`); },
     },
     chatContext,
     logger: () => {},
@@ -383,6 +363,7 @@ test('handler exceptions become error replies, never throws', async () => {
   });
   assert.equal(msg.severity, 'error');
   assert.match(text(msg), /Command failed: db exploded/);
+  assert.doesNotMatch(text(msg), /A1b2/, 'masked before it is cut');
 });
 
 test('/use scopes /runs by project on a Windows-style projectDir (backslash separators)', async () => {
@@ -396,8 +377,6 @@ test('/use scopes /runs by project on a Windows-style projectDir (backslash sepa
   assert.match(text(await send('/runs')), /No live runs/, 'scoped away from it');
 });
 
-// Scheduled runs: /runs lists upcoming tickets after the live ones, scoped by /use; an
-// actions object without listScheduled (older wiring) keeps today's reply.
 test('/runs lists scheduled runs after the live ones, scoped by /use', async () => {
   const f = makeRouter({
     listRuns: () => [],
@@ -418,8 +397,6 @@ test('/runs lists scheduled runs after the live ones, scoped by /use', async () 
   const bare = makeRouter({ listRuns: () => [] });
   assert.match(text(await handle(bare, '/runs')), /No live runs\. `\/last`/);
 });
-
-// ── attribution (step 3): who sent the command rides every run action, as text ──
 
 test('chat actions carry the sender as attribution text: "<name> via <Platform>"', async () => {
   const got = [];
@@ -453,7 +430,6 @@ test('chat actions carry the sender as attribution text: "<name> via <Platform>"
     ['resume', 'pipe-cccc3333', 'Grace Hopper via Teams'],
     ['answer', 'run-aaaa1111', 'g1', 'ada via Discord'],
   ]);
-  // A display name that could break a line is refused, not trusted: the id stands in.
   got.length = 0;
   await send('/pause *1111', { username: 'ev\nil' }, 'telegram', '77');
   assert.equal(got[0][2], '77 via Telegram');
@@ -562,6 +538,16 @@ test('/resume [*ref] [engine]: an engine continues the run on it; the refusal sa
   assert.match(refused, /Could not resume `\*3333` on OpenAI Codex: engine codex: guardrail set "normal"/);
   assert.match(refused, /or resume it in the Worca UI with Allow unguarded to run it without them/, 'the consent is the UI\'s, never a chat word');
   assert.doesNotMatch(refused, /--allow-unguarded-engine/, 'no CLI flag in chat');
+
+  answer = { ok: false, error: `git fetch https://bot:s3cretpw@git.example/x.git failed: ${'x'.repeat(170)} ghp_${'A1b2'.repeat(9)}` };
+  const failed = text(await send('/resume *3333'));
+  assert.match(failed, /Could not resume `\*3333`: git fetch https:\/\/\*\*\*@git\.example/);
+  assert.doesNotMatch(failed, /s3cretpw|A1b2/, 'a reason is masked like every other reply');
+
+  const stop = fixture({ stopPaused: async () => ({ ok: false, error: `git push https://bot:s3cretpw@git.example/x.git failed` }) });
+  const kept = text(await stop.send('/stop *3333'));
+  assert.match(kept, /Could not stop `\*3333`: git push https:\/\/\*\*\*@git\.example/);
+  assert.doesNotMatch(kept, /s3cretpw/, 'so is a failed stop\'s');
 });
 
 test('onAccepted fires only for an allowed sender\'s known command, before its handler; a throwing observer changes nothing', async () => {
@@ -569,9 +555,9 @@ test('onAccepted fires only for an allowed sender\'s known command, before its h
   const f = fixture({ listProjects: async () => { order.push('handler'); return [{ name: 'worca', path: '/x/worca' }]; } });
   const call = (text, chatId = '42', onAccepted = () => order.push(`accepted ${text}`)) => f.router.handleIncoming({
     plugin: 'p', channelId: 'main', platform: 'testchat', channelConfig: CONFIG, msg: { chatId, userId: 'u1', text, meta: { isGroup: false } }, onAccepted });
-  await call('/status', '999');       // chat not allow-listed
-  await call('/frobnicate');          // unknown command
-  await call('just chatting');        // not a command
+  await call('/status', '999');
+  await call('/frobnicate');
+  await call('just chatting');
   const senders = await f.router.handleIncoming({ plugin: 'p', channelId: 'main', platform: 'testchat',
     channelConfig: { ...CONFIG, allowedUserIds: 'u7' }, msg: { chatId: '42', userId: 'u1', text: '/status' }, onAccepted: () => order.push('accepted stranger') });
   assert.equal(senders, null);
@@ -597,8 +583,6 @@ test('a completed /pause or /stop is marked done for its receipt (✅); its refu
   for (const t of ['/stop *4444', '/pause *2222', '/stop *9999', '/status zzzz']) assert.ok(!done(await send(t)), t);
 });
 
-// Slice 3 (D11): a stop answer refused by the take-in reaches the person who answered in chat. A stop sits on a gate or
-// plan question, so the chat verb that answers it is /approve or /retry (/answer never answers a gate).
 test('a stop answer refused with TAKE_IN_REFUSED replies Command failed with the reason', async () => {
   const { send, state } = fixture({ answer: async () => {
     throw Object.assign(new Error('runs 2 and 3 clash in src/a.mjs'), { code: 'TAKE_IN_REFUSED', status: 409 });

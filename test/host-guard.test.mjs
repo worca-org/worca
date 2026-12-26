@@ -1,13 +1,3 @@
-// test/host-guard.test.mjs
-// The host-process guard: a PreToolUse hook every spawned agent carries so it
-// can never kill the worca server that runs it (the 2026-08-31 incident: an
-// implementer's stray-server cleanup `ps aux | grep '[n]ode --disable' | … kill`
-// took down its own host mid-run).
-//
-// Two layers:
-//   1. evaluateKillCommand — the pure decision (null = allow, string = deny reason).
-//   2. the hook CLI — stdin PreToolUse JSON in, exit 0 (allow) / exit 2 + stderr
-//      reason (block), fail-open on garbage input.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -26,8 +16,6 @@ const allow = (cmd, why, hostPid = HOST) => {
   const reason = evaluateKillCommand(cmd, hostPid);
   assert.equal(reason, null, `${why}: expected allow for ${JSON.stringify(cmd)}, got: ${reason}`);
 };
-
-// ── pattern kills are banned outright ────────────────────────────────────────
 
 test('host-guard denies the verbatim incident loop (piped kill)', () => {
   deny("ps aux | grep '[n]ode --disable' | awk '{print $2}' | while read p; do kill $p; done",
@@ -64,8 +52,6 @@ test('host-guard denies group / broadcast targets', () => {
   deny('kill -9 -1', 'kill everything');
 });
 
-// ── the host PID itself ──────────────────────────────────────────────────────
-
 test('host-guard denies literal kill naming the host PID and says which PID', () => {
   const reason = deny('kill 84049 88275 84064', 'the incident\'s literal kill (one PID was the server)');
   assert.match(reason, /88275/, 'reason names the protected PID');
@@ -77,8 +63,6 @@ test('host-guard denies the host PID under signal flags', () => {
   deny(`kill -s TERM ${HOST}`, '-s TERM host');
   deny(`kill -- ${HOST}`, '-- host');
 });
-
-// ── legitimate kills stay allowed ────────────────────────────────────────────
 
 test('host-guard allows literal kills of other PIDs', () => {
   allow('kill 12345', 'plain literal');
@@ -105,9 +89,6 @@ test('host-guard without a host PID still bans pattern kills but allows literals
   deny('pkill -f node', 'pkill with no host pid', undefined);
   deny('kill $p', 'non-literal with no host pid', undefined);
 });
-
-// ── Windows-native killers (agents on Windows reach taskkill / PowerShell /
-// wmic through Git Bash just as easily as `kill`) ────────────────────────────
 
 test('host-guard denies taskkill by image name (the Windows pattern kill)', () => {
   deny('taskkill /IM node.exe /F', 'taskkill /IM');
@@ -146,8 +127,6 @@ test('host-guard denies wmic process deletion but allows read-only process listi
   allow('tasklist | findstr node', 'read-only tasklist');
 });
 
-// ── review fixes (2026-09-01 host-guard review: MAJ-1, MAJ-2, 2 minors) ──────
-
 test('host-guard denies xargs feeding Windows killers (MAJ-1)', () => {
   deny("ps aux | grep node | awk '{print $2}' | xargs taskkill /F /PID", 'the incident transposed to Git Bash on Windows');
   deny('pgrep node | xargs -I% taskkill /F /PID %', 'xargs -I placeholder spelling');
@@ -175,11 +154,6 @@ test('host-guard allows running script FILES whose name contains kill words (min
   deny('powershell "Stop-Process -Name node"', 'powershell bare argument IS an inline command');
 });
 
-// ── review fixes (2026-09-02 PR #408 review: {} placeholder bypass) ──────────
-// `{`/`}` are segment separators, so without the __ph__ replacement in
-// stripQuotes the braces of `-I{}` / `-exec … {}` vanish before the checks run:
-// the xargs segment loses its kill word and the kill segment loses its targets.
-
 test('host-guard denies xargs -I{} kill (the brace placeholder spelling)', () => {
   deny('pgrep node | xargs -I{} kill {}', 'attached -I{}');
   deny('pgrep node | xargs -I {} kill -9 {}', 'spaced -I {}');
@@ -198,8 +172,6 @@ test('host-guard denies find -exec kill', () => {
 test('host-guard treats a bare {} kill target as non-literal', () => {
   deny('kill {}', 'a placeholder is not a literal PID');
 });
-
-// ── the hook CLI ─────────────────────────────────────────────────────────────
 
 const SCRIPT = fileURLToPath(new URL('../src/core/host-guard.mjs', import.meta.url));
 

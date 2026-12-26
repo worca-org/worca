@@ -1,8 +1,3 @@
-// test/ui-design-grid.test.mjs — the designs list (designs-grid.mjs): the newest ten as tiles, More designs adding ten
-// more in place, a search field the caller places that looks through every design by title and kind (shown only past
-// ten designs), the "No designs yet" line, and the C-5 frames moving a tile in place or loading the list again. Plain
-// DOM in jsdom, with a fake fetch and a fake clock; nothing here reaches a server.
-
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -24,23 +19,11 @@ function reply(status, body) {
   return { ok: status >= 200 && status < 300, status, json: async () => JSON.parse(text), text: async () => text };
 }
 
-const NOW = new Date(2026, 10, 5, 14, 0).getTime();   // Thursday
+const NOW = new Date(2026, 10, 5, 14, 0).getTime();
 const at = (...a) => new Date(2026, ...a).toISOString();
 const ROWS = [{ id: 'd_000000000001', title: 'Apsida landing page', kind: 'web', status: 'done', updatedAt: at(10, 5, 12, 0), costUsd: 4.2, costKnown: true, thumb: '/api/design/d_000000000001/thumb?v=1' },
   { id: 'd_000000000002', title: 'Seed deck', kind: 'pitch', status: 'building', updatedAt: at(10, 5, 13, 0), costUsd: 0, costKnown: true, thumb: null }];
 
-// rig({rows}) -> {grid, host, win, doc, clock, tick, gets, navs, scrolls, setRows, hold, find, tiles, more, foot, none, type}
-// jsdom body: <div id="h"></div>. win.setTimeout / clearTimeout are fakeClock's set / clear.
-// win.Element.prototype.scrollIntoView counts its calls: scrolls().
-// fetch: GET /api/design answers `rows` (null: a 500) and counts in gets(); setRows(next) swaps the answer.
-// hold() keeps the next GET until the returned release runs; that GET answers what was set when it was asked.
-// grid = createDesignsGrid({doc, win, fetch, navigate: (h) => navs.push(h), now: () => NOW});
-// host.append(grid.find, grid.el) (the caller places the field: the Escape row needs it in the document); made.push(grid).
-// find = () => host.querySelector('input.dz-find'); tiles = () => [...host.querySelectorAll('a.dz-tile')];
-// more = () => host.querySelector('[data-dz-more-designs]'); foot = () => host.querySelector('.dz-lib-foot');
-// none = () => host.querySelector('.dz-find-none');
-// type = (text) => { find().value = text; find().dispatchEvent(new win.Event('input', { bubbles: true })); };
-// tick = async () => { clock.tick(250); await flush(); };
 function rig({ rows = [] } = {}) {
   const clock = fakeClock();
   const dom = trackDom(new JSDOM('<!doctype html><html><body><div id="h"></div></body></html>', { url: 'http://localhost/' }));
@@ -52,7 +35,7 @@ function rig({ rows = [] } = {}) {
   const host = doc.getElementById('h');
   let answer = rows;
   let listed = 0;
-  let holding = null;   // the promise the next GET waits for
+  let holding = null;
   const navs = [];
   async function fetch(url, init = {}) {
     const method = String(init.method ?? 'GET').toUpperCase();
@@ -134,7 +117,6 @@ test('ten tiles, then More designs; a click adds ten more; the click that shows 
   assert.deepEqual([tiles().length, foot().hidden], [25, true], 'every design: the button goes');
   assert.equal(doc.activeElement, tiles()[20], 'the focus is on the first tile the click added, never on <body>');
   assert.deepEqual([gets(), scrolls()], [n, 0], 'no load, no scroll');
-  // A click that moves no focus (Safari's mouse click; jsdom's click()): the first tile it added still takes it.
   const r = rig({ rows: many(15) }); await r.grid.open(); await r.tick();
   assert.equal(r.doc.activeElement, r.doc.body, 'precondition: the button does not hold the focus');
   r.more().click();
@@ -217,13 +199,11 @@ test('search looks through every design, not the ten; the button hides; no match
   assert.deepEqual([tiles().length, none.tagName, none.textContent, none.querySelector('img')], [0, 'P', 'No designs match “<img src=x onerror=alert(1)>”.', null]);
   assert.equal(none.previousElementSibling.className, 'dz-grid');
   assert.equal(host.querySelector('.dz-lib-body').hidden, false, 'the search stays, to be changed');
-  // Something before the search took the Escape (ask-panel's composer popover, an open flyout): one Escape closes one thing.
   const taken = (e) => { if (e.key === 'Escape') e.preventDefault(); };
   doc.addEventListener('keydown', taken, true);
   find().dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   assert.deepEqual([find().value, tiles().length], ['<img src=x onerror=alert(1)>', 0], 'an Escape already taken leaves the search');
   doc.removeEventListener('keydown', taken, true);
-  // The IME owns an Escape while it composes, and WebKit's committing keydown (keyCode 229): the search stays.
   for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
     const ime = new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...init });
     find().dispatchEvent(ime);
@@ -260,7 +240,6 @@ test('the designs block: five columns on the Chat home, two in its narrow step; 
   assert.match(body('.dz-lib-foot[hidden]'), /display:none/);
 });
 
-// Ported from test/ui-design-library.test.mjs (the Library's grid): the same tiles, list, loading, failure and frames.
 test('the grid is just the items', async () => {
   const { grid, host, tick } = rig({ rows: ROWS }); await grid.open(); await tick();
   assert.equal(host.querySelector('h2, .dz-lib-h, .dz-lib-head'), null, 'no heading, no head row');
@@ -305,7 +284,7 @@ test('a tile click navigates; a failed load says so and Try again refetches', as
   const { grid, host, tick, navs, win } = rig({ rows: ROWS }); await grid.open(); await tick();
   host.querySelector('a.dz-tile').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
   assert.deepEqual(navs, ['#design/d_000000000001']);
-  const bad = rig({ rows: null }); await bad.grid.open(); await bad.tick();   // rows:null = GET /api/design answers 500
+  const bad = rig({ rows: null }); await bad.grid.open(); await bad.tick();
   assert.equal(bad.host.querySelector('.dz-lib-err').textContent.startsWith('Could not load designs'), true);
   const n = bad.gets(); [...bad.host.querySelectorAll('.dz-lib-err button')].find((b) => b.textContent === 'Try again').click(); await bad.tick();
   assert.equal(bad.gets(), n + 1);
@@ -333,7 +312,6 @@ test('a failure: the error sits outside the hidden body; a later answer clears i
   assert.equal(r.host.querySelectorAll('a.dz-tile').length, 0);
   await r.grid.open(); await r.tick();
   assert.equal(r.host.querySelectorAll('.dz-lib-err').length, 1, 'one failure line, not two');
-  // A list that comes in time (no loading line first) clears the failure itself.
   r.setRows(ROWS); await r.grid.open();
   assert.equal(r.host.querySelector('.dz-lib-err'), null, 'the answer clears the failure');
   assert.deepEqual(titles(r.tiles()), ['Apsida landing page', 'Seed deck']);
@@ -341,7 +319,6 @@ test('a failure: the error sits outside the hidden body; a later answer clears i
 });
 test('an older answer paints nothing: a failure or a list that lands after a newer list leaves the newer list', async () => {
   const r = rig({ rows: ROWS }); await r.grid.open(); await r.tick();
-  // A hello's load fails as the server restarts, and lands after a round end's newer list.
   r.setRows(null);
   const late = r.hold();
   const older = r.grid.open();
@@ -350,7 +327,6 @@ test('an older answer paints nothing: a failure or a list that lands after a new
   late(); await older; await r.tick();
   assert.deepEqual(titles(r.tiles()), ['Apsida landing page'], 'an older failure does not paint over the newer list');
   assert.equal(r.host.querySelector('.dz-lib-err'), null);
-  // An older list lands after a newer one: the newer one stays.
   r.setRows(ROWS);
   const late2 = r.hold();
   const older2 = r.grid.open();
@@ -416,8 +392,6 @@ test('frames: status and thumb in place; an end or a restore refetches once; del
   grid.pushFrame({ type: 'design-build', designId: ROWS[1].id, status: 'done', stats: {} });
   grid.pushFrame({ type: 'design-restored', designId: ROWS[1].id }); await tick();
   assert.equal(gets(), n + 1); assert.ok(tile);
-  // A reload queued while the list showed, then the list hid (closed, another tab, another page): it stays home; the
-  // next show loads anyway.
   grid.pushFrame({ type: 'design-build', designId: ROWS[1].id, status: 'done', stats: {} });
   host.hidden = true;
   await tick();

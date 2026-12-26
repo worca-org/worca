@@ -1,5 +1,3 @@
-// test/ui-project-settings-view-source-branch.test.mjs — the project Settings row "Chat runs: source branch" with its
-// Fixed branch select: hidden until Fixed branch, one line, and the PATCH carries the mode and the branch together.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

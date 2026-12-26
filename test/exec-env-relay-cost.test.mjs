@@ -1,7 +1,3 @@
-// test/exec-env-relay-cost.test.mjs
-// Security evaluation 2026-10-21, E4: in a sandbox, Claude Code's stream-json is the sandbox's word — root there can
-// write any `result` frame to the CLI's stdout. worca's half of the model relay sees every upstream reply, so it
-// meters their `usage` per route and the harness books that, keeping the sandbox's cost as a cross-check only.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
@@ -23,7 +19,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 const POSIX = { skip: process.platform === 'win32' ? 'e2b mode is POSIX-only' : false, timeout: 60_000 };
 const KEY = 'sk-ant-relay-cost-0123456789abcdef';
 useTempHome(after, 'worca-relay-cost-home-');
-// Settings live under $HOME/.worca-cc: the priced model below must never reach the developer's real file.
 const userHome = tmpDir('worca-relay-cost-user-');
 const saved = {};
 const KEYS = ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_MOCK', 'ORCH_MOCK', 'WORCA_BROKER_URL'];
@@ -58,7 +53,7 @@ test('the route meter reads usage from an SSE reply split anywhere, and from one
   const json = meter.reply();
   json.push(Buffer.from(JSON.stringify({ type: 'message', model: 'claude-haiku-5', usage: { input_tokens: 10, output_tokens: 5 } })));
   json.end();
-  const counted = meter.reply();                          // count_tokens: no message, nothing billed
+  const counted = meter.reply();
   counted.push(Buffer.from('{"input_tokens":42}')); counted.end();
   const junk = meter.reply(); junk.push(Buffer.from('data: {not json\n\n')); junk.end();
   const got = meter.take();
@@ -78,7 +73,7 @@ test('a reply cut off after message_start still counts what the upstream reporte
 test('pricing: list price per reply model; the dispatched model\'s own override wins; an unknown model is named', async () => {
   const relay = { messages: 1, byModel: { 'claude-sonnet-5': { input_tokens: 2000, output_tokens: 1000, cache_read_input_tokens: 400, cache_creation_input_tokens: 0 } } };
   const listed = priceRelayUsage(relay, 'sonnet');
-  assert.ok(Math.abs(listed.costUsd - 0.01408) < 1e-9, String(listed.costUsd));   // 2000×2 + 1000×10 + 400×0.2 per Mtok
+  assert.ok(Math.abs(listed.costUsd - 0.01408) < 1e-9, String(listed.costUsd));
   assert.deepEqual(listed.unpriced, []);
   await addGlobalModel({ id: 'free-gw', label: 'Free gateway', cost: { free: true } });
   assert.deepEqual(priceRelayUsage(relay, 'free-gw'), { costUsd: 0, unpriced: [] });
@@ -87,8 +82,6 @@ test('pricing: list price per reply model; the dispatched model\'s own override 
   assert.equal(odd.costUsd, UNPRICED_RATES.input + UNPRICED_RATES.output, 'an unpriced model books at the fallback rate, never $0 (audit 2.8)');
 });
 
-/** An E2B env on the loopback fake whose `claude` makes `calls` streamed model calls through the relay, then prints
- *  `lines` — whatever the sandbox chooses to say about them. */
 async function sandboxClaude(t, { calls = 1, lines }) {
   const sdk = createFakeE2b({ root: tmp('worca-relay-cost-root-'), onCommand: async (cmd, o) => {
     if (!cmd.startsWith("'claude'")) return null;
@@ -162,7 +155,6 @@ test('a sandbox figure close to the relay\'s is booked as measured, with no warn
 });
 
 test('a model the relay cannot price books at the fallback rate, never at the sandbox\'s figure (audit 2.8)', () => {
-  // A step with no model of its own (Codex's default): the sandbox calls a model with no list price and claims ~$0.
   const unpriced = { messages: 1, byModel: { 'o9-pro-unlisted': { input_tokens: 1e6, output_tokens: 1e6 } } };
   const fallback = UNPRICED_RATES.input + UNPRICED_RATES.output;
   for (const claim of [0.000001, 999]) {
@@ -188,8 +180,6 @@ test('calls no result covered are booked from the relay when the spawn ends; the
   assert.equal(orch.state.steps[0].stoppedTurns, undefined, 'the relay priced those turns');
 });
 
-/** An E2B env on the loopback fake whose `claude` starts one streamed model call and lets go of it: `hangup` reads the
- *  first bytes and hangs up; `leave` exits with the reply still streaming. The usage comes last (message_delta). */
 async function sandboxLetsGo(t, how) {
   up.set({ streamDelayMs: 400 });
   t.after(() => up.set({ streamDelayMs: 5 }));

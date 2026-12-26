@@ -1,6 +1,3 @@
-// test/ask-panel-scope.test.mjs — the #397 project selector: composer-row
-// button (right of "+"), popover, per-field context merge on send, PATCH
-// persistence, restore on thread load, the scope frame, the divider; no scope warning card (P4).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -74,7 +71,6 @@ test('#397 + P4: pick a project → label, per-field send context, PATCH once a 
   assert.equal(btn.textContent.trim(), 'Demo');
   assert.equal(state.patches.length, 0, 'no thread yet — nothing to PATCH');
 
-  // send: the pin replaces the page's target keys; everything else rides along
   ctx.doc.querySelector('textarea.ask-input').value = 'hello';
   ctx.doc.querySelector('[data-ask-send]').click();
   await ctx.tick(); await ctx.tick(); await ctx.tick();
@@ -87,7 +83,6 @@ test('#397 + P4: pick a project → label, per-field send context, PATCH once a 
   assert.equal(sent.pipelineId, '4e1f2a9b');
   assert.equal(sent.diffPath, 'src/a.js');
 
-  // with a thread: switching back to Auto PATCHes the scope and sends pinned:false
   btn.click();
   await ctx.tick(); await ctx.tick(); await ctx.tick();
   rowNamed(ctx.doc, 'No project').click();
@@ -103,7 +98,6 @@ test('#397 + P4: pick a project → label, per-field send context, PATCH once a 
   assert.equal(none.pipelineId, '4e1f2a9b', 'the run on screen still rides');
   assert.equal(none.diffPath, 'src/a.js');
 
-  // pinning WITH a thread PATCHes the project scope
   btn.click();
   await ctx.tick(); await ctx.tick(); await ctx.tick();
   scopeItems(ctx.doc).find((i) => /Team/.test(i.textContent)).click();
@@ -156,7 +150,6 @@ test('#397: reopening a pinned thread restores the selector (name resolved from 
   const btn = ctx.doc.querySelector('[data-ask-scope-btn]');
   assert.equal(btn.querySelector('.ask-scope-label').textContent, 'Demo', 'restored and resolved to the display name');
   assert.ok(btn.classList.contains('is-pinned'));
-  // U5: New chat starts in No project
   ctx.doc.querySelector('.chat-head [data-ask-new-btn]').click();
   await ctx.tick();
   assert.equal(btn.textContent.trim(), 'No project');
@@ -322,7 +315,7 @@ test('a 202 `scope` whose body lands after the user left the chat moves no pill 
   const btn = ctx.doc.querySelector('[data-ask-scope-btn]');
   await send(ctx, 'fix https://github.com/Acme/Demo/issues/3');
   assert.equal(state.bodies.length, 1, 'the message was posted; its body is held');
-  ctx.doc.querySelector('[data-ask-new-btn]').click();   // the user opens a new chat while the 202 body is read
+  ctx.doc.querySelector('[data-ask-new-btn]').click();
   await ticks(ctx);
   assert.equal(label(btn), 'No project');
   release();
@@ -440,7 +433,7 @@ test('P4 (SEAMS S39): a hold ends with an accepted PATCH, a server switch or lea
     return { state, ctx, btn };
   };
   const resync = async ({ state, ctx, btn }) => {
-    state.snap = snapOf({ context: { pinned: true, workspaceId: 'wks-team-0000abcd' } });   // switched elsewhere, its frame missed
+    state.snap = snapOf({ context: { pinned: true, workspaceId: 'wks-team-0000abcd' } });
     ctx.panel.onHello([]);
     await ticks(ctx, 4);
     const got = label(btn);

@@ -1,6 +1,3 @@
-// test/ui-run-group-row.test.mjs — runs redesign slice 4 (D18), run 3 (D6-D8): a run in a group has no kind chip and no
-// group row; its bar's breadcrumb "Runs › Run tags › Run 3" names its place and links the group page. A run in no group
-// offers "Add to group…" in its facts block's last row at Advanced and above.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bootApp, helloRun } from './helpers/run-page-boot.mjs';
@@ -31,7 +28,7 @@ test('a member run\'s page has no Group row and no kind chip; its breadcrumb lin
   assert.equal(doc.querySelector('#run-detail .rd-bar .rd-crumbs a.rd-crumb:not([data-crumb])').getAttribute('href'), '#group/feat_1');
   assert.deepEqual([...doc.querySelectorAll('#run-detail .rd-bar .rd-crumbs .rd-crumb')].map(text), ['Runs', 'Run tags', 'Run 3']);
   assert.equal(doc.querySelector('#run-detail .rd-page-meta'), null, 'the meta line is gone: the header state line names the project');
-  ctx.dispatch({ type: 'state', runId: 'r3', status: 'running', steps: [], active: [] });   // a repaint
+  ctx.dispatch({ type: 'state', runId: 'r3', status: 'running', steps: [], active: [] });
   await ctx.settle();
   assert.equal(doc.querySelector('#run-detail .rd-page-head .kind-chip'), null, 'still no chip after a repaint');
 });
@@ -54,10 +51,7 @@ test('chat flow C15: a growing sequence\'s member pages: its planning run reads 
   assert.deepEqual(crumbs(), ['Runs', 'Accounts', 'Planning']);
 });
 
-// Moved from the removed Chat run panel's test (C14), on the Runs page: a cold boot on a saved run's page never
-// guesses the base branch; once the schedules answer, the route names it (showView's entry load repaints the line).
 test('s2 (M2): a cold boot on a saved run\'s page: once the schedules answer, the route names its base branch', async () => {
-  // /api/schedules answers only when the test says so: until then the chains are unknown (D2, "The base branch").
   let answer = null;
   const late = (url) => (url.split('?')[0].endsWith('/api/schedules')
     ? new Promise((r) => { answer = () => r({ ok: true, status: 200, json: async () => ({ schedules: [], tickets: [], chains: [], counts: {} }) }); })
@@ -82,7 +76,6 @@ test('a run in no group shows its Group cell, "None" and Add, at Advanced; Add o
   helloRun(ctx, { runId: 'r9', pipelineId: 'p9' });
   ctx.go('running/r9');
   await ctx.settle(4);
-  // Run page restyle run 08 (C9): the cell reads None, then Add (named "Add to group" for assistive tech).
   const v = doc.querySelector('#run-detail .rd-kv [data-fact="group"] > .rd-kv-v');
   assert.equal(v.querySelector(':scope > .rd-kv-none').textContent, 'None');
   const b = v.querySelector(':scope > .rd-group-add');
@@ -93,7 +86,7 @@ test('a run in no group shows its Group cell, "None" and Add, at Advanced; Add o
   await ctx.settle();
   assert.ok(doc.querySelector('.group-picker'), 'the slice-3 picker opened');
   applyLevel('simple', doc);
-  ctx.dispatch({ type: 'state', runId: 'r9', status: 'running', steps: [], active: [] });   // a repaint
+  ctx.dispatch({ type: 'state', runId: 'r9', status: 'running', steps: [], active: [] });
   await ctx.settle();
   assert.equal(doc.querySelector('#run-detail .rd-kv [data-fact="group"]').hidden, true, 'below Advanced the row is hidden');
   assert.equal(doc.querySelector('#run-detail .rd-page-head .kind-chip'), null, 'a single run has no chip');
@@ -160,13 +153,12 @@ test('a long title keeps its full text in the h1 and its title attribute (the cu
 test('s2: a chain run built on Run 1\'s branch reads "Merged into dev" in its route, never Run 1\'s branch', async () => {
   const PR915 = { state: 'MERGED', url: 'https://github.com/o/r/pull/915', number: 915 };
   const run1 = { ...ROW, id: 'p1', title: 'Slice 1', branch: 'feat/run-1', sourceBranch: 'dev', pr: PR915 };
-  const run2 = { ...ROW, branch: 'feat/run-2', sourceBranch: 'feat/run-1', pr: PR915 };   // one PR for the chain
-  // 08-7b: a Shaper feature is no route group any more; a chain stacked on Run 1 lands in Run 1's base the same way.
+  const run2 = { ...ROW, branch: 'feat/run-2', sourceBranch: 'feat/run-1', pr: PR915 };
   const groups = { groups: [{ ...GROUPS.groups[0], kind: 'chain', planning: null, members: [
     { ...GROUPS.groups[0].members[0], pipelineId: 'p1', status: 'done', pr: PR915 },
     { ...GROUPS.groups[0].members[1], pipelineId: ROW.id, status: 'done', pr: PR915 }] }] };
   const ctx = await bootDetail({ rows: [run1, run2], arms: (url) => (url.startsWith('/api/run-groups') ? ok(groups) : null) });
-  ctx.window.localStorage.removeItem('worca-cc.run.showRoute');   // the fold's default, which the run pages ignore (C8)
+  ctx.window.localStorage.removeItem('worca-cc.run.showRoute');
   ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'hello', runs: [] }) });
   await settle(ctx.window, 4);
   await openDetail(ctx, '');

@@ -1,4 +1,3 @@
-// test/undo-tokens.test.mjs — one-shot Undo tokens for Add to group (src/core/undo-tokens.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rememberUndo, takeUndo, UNDO_TTL_MS } from '../src/core/undo-tokens.mjs';

@@ -1,7 +1,3 @@
-// test/orchestrator-task-attachments.test.mjs — a run started from a plugin task source gets the task's attachments
-// (run-harness.mjs#_copyTaskAttachments): in <pipeline>/extras before the first agent starts, only for a source whose
-// capabilities answer `attachments: true`, with the files left out named in the task and the run log. Mock engine and
-// connector; the downloader's own rules are in task-attachments.test.mjs.
 import { test, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -26,7 +22,6 @@ after(async () => {
   await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })));
 });
 
-// The ids, names and sizes of the mock connector's own attachments (plugin-shim-mock.mjs), so its download answers them.
 const FILES = [
   { id: '10041', name: 'packing-slip.png', mime: 'image/png', bytes: 860160 },
   { id: '10043', name: 'support-macro.txt', mime: 'text/plain', bytes: 4096 },
@@ -59,7 +54,7 @@ test('R1 opt-in: the ticket\'s files are in extras/ before the first agent, besi
   const stages = [];
   orch.on('state', (s) => stages.push(s.setupStage));
   let atStart = null;
-  orch.on('exec', (p) => {   // record only: a throw inside a listener is swallowed
+  orch.on('exec', (p) => {
     if (atStart || p.status !== 'start' || isBookend(p) || !p.agentKey) return;
     atStart = { onDisk: extrasOf(orch), seen: orch.extrasFiles.map((f) => f.name), task: orch._taskArtifact?.text || '' };
   });

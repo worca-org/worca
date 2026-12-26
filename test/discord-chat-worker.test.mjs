@@ -1,14 +1,12 @@
-// test/discord-chat-worker.test.mjs — the discord-chat example plugin:
-// gateway state machine (hello->identify->ready, heartbeat ACK loss -> resume,
-// RECONNECT/INVALID_SESSION, close-code mapping 4004/4014) with a scripted
-// FakeWebSocket, plus the ported REST send path (429 retry_after, kind
-// mapping) and validateConfig.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createDiscordWorker, validateConfig, renderToMarkdown, renderComponents, parseCustomId, toInteraction } from '../plugins/discord-chat/channel/worker.mjs';
 import { createGatewayClient, INTENTS } from '../plugins/discord-chat/channel/gateway.mjs';
+import { isValidIncoming, isValidHistory } from '../src/core/chat/channel-protocol.mjs';
+import { useAppTimers } from './helpers/app-timers.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
 const json = (obj, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => obj });
 
@@ -30,16 +28,6 @@ class FakeWebSocket {
   }
   frame(obj) { this.dispatch('message', { data: JSON.stringify(obj) }); }
 }
-
-const waitFor = async (fn, timeoutMs = 3000) => {
-  const until = Date.now() + timeoutMs;
-  while (Date.now() < until) {
-    const v = await fn();
-    if (v) return v;
-    await new Promise((r) => setTimeout(r, 5));
-  }
-  throw new Error('waitFor timed out');
-};
 
 function gatewayFixtureWith(over = {}) {
   const seen = { messages: [], states: [], fatals: [], logs: [] };
@@ -85,7 +73,7 @@ test('gateway: RECONNECT resumes with session+seq against resume_gateway_url', a
   const s1 = await waitFor(() => FakeWebSocket.instances[0]);
   s1.frame({ op: 10, d: { heartbeat_interval: 100000 } });
   s1.frame({ op: 0, t: 'READY', s: 5, d: { session_id: 'sess1', resume_gateway_url: 'wss://resume.test', user: {} } });
-  s1.frame({ op: 7 }); // RECONNECT -> close -> reconnect via resume url
+  s1.frame({ op: 7 });
   const s2 = await waitFor(() => FakeWebSocket.instances[1]);
   assert.match(s2.url, /^wss:\/\/resume\.test/);
   s2.frame({ op: 10, d: { heartbeat_interval: 100000 } });
@@ -99,11 +87,10 @@ test('gateway: missed heartbeat ACK closes and resumes; heartbeat carries seq', 
   const { client, seen } = gatewayFixture();
   client.start();
   const s = await waitFor(() => FakeWebSocket.instances[0]);
-  s.frame({ op: 10, d: { heartbeat_interval: 30 } }); // fast beats
+  s.frame({ op: 10, d: { heartbeat_interval: 30 } });
   s.frame({ op: 0, t: 'READY', s: 9, d: { session_id: 'x', resume_gateway_url: null, user: {} } });
-  await waitFor(() => s.sent.some((f) => f.op === 1 && f.d === 9), 2000);
-  // never ACK -> next beat detects the zombie and closes -> reconnect
-  await waitFor(() => FakeWebSocket.instances.length >= 2, 2000);
+  await waitFor(() => s.sent.some((f) => f.op === 1 && f.d === 9));
+  await waitFor(() => FakeWebSocket.instances.length >= 2);
   assert.ok(seen.logs.some((l) => /ACK missed/.test(l)));
   client.stop();
 });
@@ -201,7 +188,6 @@ test('worker send: markdown render, 2000 split, 429 retry_after, kind mapping', 
   await assert.rejects(w.send('C1', msg), (e) => e.kind === 'rate-limit');
   mode = '403';
   await assert.rejects(w.send('C1', msg), (e) => e.kind === 'plugin' && e.permanent === true && /invite the bot/.test(e.message));
-  // Only a refusal that fails again is permanent: 404 and 400 are; an outage (5xx) and other statuses are not.
   mode = '404';
   await assert.rejects(w.send('C1', msg), (e) => e.kind === 'plugin' && e.permanent === true);
   mode = '400';
@@ -279,10 +265,6 @@ test('send(): every message body disables mention parsing', async () => {
   assert.deepEqual(bodies[0].allowed_mentions, { parse: [] });
 });
 
-// Gateway timer hygiene: the INVALID_SESSION delayed close must stay bound to
-// the socket that received the frame, and the steady heartbeat interval must
-// chain after the jittered first beat instead of racing it. REAL timers here —
-// mock timers deadlock against the promise-driven connect loop.
 class RecordingWS extends FakeWebSocket {
   close(code) { this.closedWith = code ?? 1000; super.close(code); }
 }
@@ -291,48 +273,66 @@ class BeatWS extends FakeWebSocket {
   send(data) {
     super.send(data);
     const f = JSON.parse(data);
-    if (f.op === 1) { this.beats.push(Date.now()); this.frame({ op: 11 }); } // auto-ACK
+    if (f.op === 1) { this.beats.push(Date.now()); this.frame({ op: 11 }); }
   }
 }
 
-test('gateway: the INVALID_SESSION delayed close hits only the socket that received it', async () => {
-  // Two clients run concurrently, so the 1 s delayed-close timer is paid once.
-  // Each records its own sockets (FakeWebSocket.instances is shared by both) and
-  // stops in its own finally: a failing assert must not leave timers alive.
+test('gateway: the INVALID_SESSION delayed close hits only the socket that received it', async (t) => {
+  const mockedTimers = useAppTimers(t);
   const clientRun = async (body) => {
     const sockets = [];
     class OwnWS extends RecordingWS { constructor(url) { super(url); sockets.push(this); } }
-    // random:()=>0 → the delayed close lands at exactly 1000ms.
     const { client } = gatewayFixtureWith({ WebSocketImpl: OwnWS, random: () => 0 });
     try { await body(client, sockets); } finally { await client.stop(); }
   };
-  const replacement = clientRun(async (client, sockets) => {
-    client.start();
-    const s1 = await waitFor(() => sockets[0]);
-    s1.frame({ op: 10, d: { heartbeat_interval: 100000 } });
-    s1.frame({ op: 0, t: 'READY', s: 1, d: { session_id: 'sess', user: { username: 'bot' } } });
-    s1.frame({ op: 9, d: true });          // INVALID_SESSION arms the delayed close on s1
-    s1.close(4900);                        // client reconnects → s2
-    const s2 = await waitFor(() => sockets[1]);
-    await new Promise((r) => setTimeout(r, 1300)); // past the 1000ms timer
-    assert.equal(s2.closedWith, undefined, 'stale timer must not kill the replacement');
-  });
-  const received = clientRun(async (client, sockets) => {
-    client.start();
-    const s1 = await waitFor(() => sockets[0]);
-    s1.frame({ op: 10, d: { heartbeat_interval: 100000 } });
-    s1.frame({ op: 9, d: true });
-    await waitFor(() => s1.closedWith !== undefined);
-    assert.equal(s1.closedWith, 4901);
-  });
-  // The rows await these in order; a run that fails before its row is reached
-  // must not surface as an unhandled rejection.
-  replacement.catch(() => {});
-  received.catch(() => {});
   await checkRows([
-    { name: 'gateway: INVALID_SESSION close timer never fires on a replacement socket', run: () => replacement },
-    { name: 'gateway: INVALID_SESSION still closes the socket that received it', run: () => received },
+    { name: 'gateway: INVALID_SESSION close timer never fires on a replacement socket', run: () => clientRun(async (client, sockets) => {
+      client.start();
+      await mockedTimers.settle();
+      const s1 = sockets[0];
+      s1.frame({ op: 10, d: { heartbeat_interval: 100000 } });
+      s1.frame({ op: 0, t: 'READY', s: 1, d: { session_id: 'sess', user: { username: 'bot' } } });
+      s1.frame({ op: 9, d: true });
+      s1.close(4900);
+      await mockedTimers.settle();
+      assert.equal(sockets.length, 2, 'the client reconnected');
+      await mockedTimers.advance(1000);
+      assert.equal(sockets[1].closedWith, undefined, 'stale timer must not kill the replacement');
+    }) },
+    { name: 'gateway: INVALID_SESSION still closes the socket that received it', run: () => clientRun(async (client, sockets) => {
+      client.start();
+      await mockedTimers.settle();
+      const s1 = sockets[0];
+      s1.frame({ op: 10, d: { heartbeat_interval: 100000 } });
+      s1.frame({ op: 9, d: true });
+      await mockedTimers.advance(999);
+      assert.equal(s1.closedWith, undefined, 'not before its delay');
+      await mockedTimers.advance(1);
+      assert.equal(s1.closedWith, 4901);
+    }) },
   ]);
+});
+
+test('gateway: a close it makes itself (missed heartbeat ACK, resumable invalid session) keeps the session: the next socket sends RESUME', async (t) => {
+  const timers = useAppTimers(t);
+  for (const [name, heartbeat_interval, cause] of [
+    ['a missed heartbeat ACK', 1000, () => {}],
+    ['a resumable invalid session', 100000, (socket) => socket.frame({ op: 9, d: true })],
+  ]) {
+    FakeWebSocket.instances = [];
+    const { client } = gatewayFixtureWith({ random: () => 0 });
+    client.start();
+    const [first] = FakeWebSocket.instances;
+    first.frame({ op: 10, d: { heartbeat_interval } });
+    first.frame({ op: 0, t: 'READY', s: 7, d: { session_id: 'sess', resume_gateway_url: 'wss://resume.test', user: {} } });
+    cause(first);
+    await timers.advance(1);
+    await timers.advance(1000);
+    const second = FakeWebSocket.instances[1];
+    second.frame({ op: 10, d: { heartbeat_interval } });
+    assert.deepEqual(second.sent[0], { op: 6, d: { token: 'tok', session_id: 'sess', seq: 7 } }, name);
+    client.stop();
+  }
 });
 
 test('gateway: heartbeat interval starts AFTER the jittered first beat, not in parallel', async (t) => {
@@ -342,7 +342,7 @@ test('gateway: heartbeat interval starts AFTER the jittered first beat, not in p
   client.start();
   const s1 = await waitFor(() => FakeWebSocket.instances[0]);
   s1.frame({ op: 10, d: { heartbeat_interval: 100 } });
-  await waitFor(() => s1.beats.length >= 4, 2000);
+  await waitFor(() => s1.beats.length >= 4);
   const gaps = s1.beats.slice(1).map((t, i) => t - s1.beats[i]);
   for (const g of gaps) assert.ok(g >= 85, `beat gap ${g}ms < 85ms — the interval raced the jittered first beat (gaps: ${gaps})`);
   assert.equal(FakeWebSocket.instances.length, 1, 'no spurious ackPending self-kill / reconnect');
@@ -431,7 +431,6 @@ test('interactions: ack type 6 then emit; modal buttons ack with type 9 and emit
   s.frame({ op: 0, t: 'INTERACTION_CREATE', s: 5, d: { id: 'I3', token: 't', type: 3, channel_id: 'T1', member: { user: { id: 'U1' } }, data: { custom_id: 'someone-else', component_type: 2 } } });
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(calls.some((c) => c.url.includes('/interactions/I3/')), false, 'foreign custom_ids are not ours to answer');
-  // Discord's Label (type 18) modal layout is read too.
   assert.deepEqual(toInteraction({ id: 'I9', type: 5, channel_id: 'T1', member: { user: { id: 'U1' } },
     data: { custom_id: `w:${REF}`, components: [{ type: 18, id: 1, component: { type: 4, custom_id: 'text', value: 'via label' } }] } }).fields, { text: 'via label' });
   await w.stop();
@@ -488,7 +487,6 @@ test('channelAllowlist: messages in a thread this worker created are admitted, a
   await waitFor(() => first.events.inbound.length === 1);
   assert.equal(first.events.inbound[0].chatId, 'TH1');
   await first.w.stop();
-  // A new worker process with the persisted state (the host replays ctx.state in `hello`).
   const second = await startedWorker({ channelAllowlist: 'C1' }, { state: { freeformThreads: ['TH1'] } });
   threadMsg(second.s, 'm-restart');
   await waitFor(() => second.events.inbound.length === 1);
@@ -567,7 +565,7 @@ test('worker react: PUT/DELETE only the bot\'s own reaction, emoji encoded; 429 
   await w.react('C1', 'M1', '✅', true);
   assert.equal(calls.length, 2);
   assert.deepEqual(sleeps, [250]);
-  mode = 'long'; calls.length = 0;   // a long retry_after goes back to the host (its chain waits in order)
+  mode = 'long'; calls.length = 0;
   await assert.rejects(w.react('C1', 'M1', '✅', true), (e) => e.kind === 'rate-limit' && e.retryAfterMs === 30000 && e.permanent !== true);
   assert.equal(calls.length, 1);
   assert.deepEqual(sleeps, [250], 'the worker did not sleep');
@@ -581,8 +579,18 @@ test('worker react: PUT/DELETE only the bot\'s own reaction, emoji encoded; 429 
   await assert.rejects(w.react('C1', 'M1', '✅', true), (e) => e.kind === 'network' && e.permanent !== true);
 });
 
-// ── chat context (0.4.0): replies, attachments, history ────────────────────────────────────────────────────────────
-const { isValidIncoming, isValidHistory } = await import('../src/core/chat/channel-protocol.mjs');
+test('worker react: gives up inside the 60 s the host waits for it, however long each request and each 429 wait takes', async (t) => {
+  let spent = 0;
+  let retry_after = 0;
+  t.mock.method(AbortSignal, 'timeout', (ms) => { spent += ms; return new AbortController().signal; });
+  const w = createDiscordWorker(workerCtx().ctx, { fetchFn: async () => json({ retry_after }, 429), WebSocketImpl: FakeWebSocket, _sleep: async (ms) => { spent += ms; } });
+  for (retry_after = 1; retry_after <= 60; retry_after++) {
+    spent = 0;
+    await assert.rejects(w.react('C1', 'M1', '✅', true), { kind: 'rate-limit' });
+    assert.ok(spent < 60_000, `retry_after ${retry_after} s: up to ${spent} ms`);
+  }
+});
+
 const ctxWorker = async (route, config = {}, state = {}) => {
   FakeWebSocket.instances = [];
   const calls = [];
@@ -624,10 +632,23 @@ test('worker chat context: a mention replying to a message carries it, its files
   assert.equal(calls.filter((c) => c.url.includes('/messages/')).length, 0, 'delivered on the event: no fetch');
 });
 
-test('worker chat context: a missing referenced_message is fetched once; a refused read still delivers the message; order holds', async () => {
+test('worker chat context: a quote longer than the host allows is cut to its limits, so the host keeps the quote and the files', async () => {
+  const { post, events } = await ctxWorker(() => null);
+  const files = Array.from({ length: 11 }, () => ATT);
+  post({ id: 'm1', content: '<@BOT1> sum up', mentions: MENTION, attachments: files, message_reference: { message_id: 'r1', channel_id: 'C1' },
+    referenced_message: { ...REFMSG, content: 'x'.repeat(5000), author: { id: 'BOT1', username: 'n'.repeat(150), bot: true }, attachments: files } });
+  const [m] = events.inbound;
+  assert.equal(isValidIncoming(m), true);
+  assert.deepEqual([m.replyTo.text.length, m.replyTo.author.length, m.replyTo.attachments.length, m.attachments.length], [4000, 100, 10, 10]);
+});
+
+test('worker chat context: a missing referenced_message is fetched once; a refused or failed read still delivers the message; order holds', async () => {
   let mode = 'ok';
   const { post, events, calls } = await ctxWorker((u) => {
-    if (u.endsWith('/channels/C1/messages/r1')) return mode === 'ok' ? json(REFMSG) : json({ message: 'x' }, Number(mode));
+    if (u.endsWith('/channels/C1/messages/r1')) {
+      if (mode === 'offline') throw new TypeError('fetch failed');
+      return mode === 'ok' ? json(REFMSG) : json({ message: 'x' }, Number(mode));
+    }
     return null;
   });
   post({ id: 'm1', content: '<@BOT1> and this?', mentions: MENTION, message_reference: { message_id: 'r1', channel_id: 'C1' } });
@@ -636,7 +657,7 @@ test('worker chat context: a missing referenced_message is fetched once; a refus
   assert.deepEqual(events.inbound.map((x) => x.meta.messageId), ['m1', 'm2'], 'the later message waits for the read');
   assert.equal(events.inbound[0].replyTo.author, 'Alice');
   assert.equal(calls.filter((c) => c.url.endsWith('/messages/r1')).length, 1);
-  for (const status of ['403', '404', '429', '500']) {
+  for (const status of ['403', '404', '429', '500', 'offline']) {
     mode = status;
     post({ id: `x${status}`, content: '<@BOT1> again', mentions: MENTION, message_reference: { message_id: 'r1', channel_id: 'C1' } });
     const m = await waitFor(() => events.inbound.find((x) => x.meta.messageId === `x${status}`));
@@ -679,7 +700,7 @@ test('worker chat context: in its own thread a Reply to worca\'s message carries
 });
 
 test('worker history(): oldest first, other bots skipped, worca kept, system rows dropped; only a seen, allowed server channel', async () => {
-  const page = [   // Discord answers newest first
+  const page = [
     { id: 'h4', type: 0, channel_id: 'C1', content: 'newest', timestamp: '2026-11-03T09:59:00Z', author: { id: 'U3', username: 'bob' } },
     { id: 'h3', type: 0, channel_id: 'C1', content: 'beep', timestamp: '2026-11-03T09:58:00Z', author: { id: 'B9', username: 'otherbot', bot: true } },
     { id: 'h2', type: 19, channel_id: 'C1', content: 'my answer', timestamp: '2026-11-03T09:57:00Z', author: { id: 'BOT1', username: 'worca', bot: true } },
@@ -750,13 +771,13 @@ test('worker typing: POST /typing now, refreshed every 8 s until stopped; a 429 
   await beat(8000);
   assert.equal(calls.length, 2);
   mode = 'limit';
-  await beat(8000);                                          // 429 retry_after 20 s
+  await beat(8000);
   assert.equal(calls.length, 3);
-  await beat(8000); await beat(8000);                        // 16 s later: still inside retry_after
+  await beat(8000); await beat(8000);
   assert.equal(calls.length, 3, 'no request while retry_after runs');
-  await beat(8000);                                          // 24 s after the 429
+  await beat(8000);
   assert.equal(calls.length, 4);
-  mode = '503';                                              // a 5xx skips one beat; typing goes on
+  mode = '503';
   await beat(8000);
   assert.equal(calls.length, 5);
   mode = 'ok';
@@ -769,11 +790,9 @@ test('worker typing: POST /typing now, refreshed every 8 s until stopped; a 429 
   const n = calls.length;
   await beat(8000);
   assert.equal(calls.length, n, 'stopped: no more requests');
-  // A stop that never comes: the refresh ends on its own after 30 min.
   await w.typing('C2', true);
   await beat(31 * 60 * 1000);
   assert.equal(timers.size, 0);
-  // Refusals: no access is permanent and starts no refresh; a refusal on a later beat stops it (logged only).
   mode = '403';
   await assert.rejects(w.typing('C3', true), (e) => e.kind === 'plugin' && e.permanent === true);
   assert.equal(timers.size, 0);
@@ -802,4 +821,28 @@ test('discord-chat manifest: the history setting (off by default, not advanced) 
   assert.deepEqual(ch.attachmentHosts, ['cdn.discordapp.com', 'media.discordapp.net']);
   const f = ch.configSchema.find((x) => x.key === 'historyOnStart');
   assert.deepEqual([f.type, f.label, f.default, f.options, f.advanced ?? false], ['select', 'Read recent history when a conversation starts', 'off', ['off', '5', '10', '20', '50'], false]);
+});
+
+test('interactions: the host hears of a click only after Discord has answered the acknowledgement: before that it refuses a reply', async () => {
+  let acknowledge;
+  const { w, s, events } = await ctxWorker((u) => (u.includes('/interactions/') ? new Promise((r) => { acknowledge = () => r(json({})); }) : null));
+  s.frame({ op: 0, t: 'INTERACTION_CREATE', s: 30, d: { id: 'I1', token: 't', application_id: 'APP', type: 3, channel_id: 'C1',
+    member: { user: { id: 'U1' } }, data: { custom_id: 'w:AbCdEfGhIjKlMnOpQrStUvWx', component_type: 2 } } });
+  await waitFor(() => acknowledge);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(events.interactions.length, 0);
+  acknowledge();
+  await waitFor(() => events.interactions.length === 1);
+  await w.stop();
+});
+
+test('channelAllowlist: an answer that comes while the first post into a new thread is still running is delivered', async () => {
+  const { w, s, events } = await ctxWorker((u) => {
+    if (u.endsWith('/threads')) return json({ id: 'TH1' });
+    if (u.endsWith('/channels/TH1/messages')) threadMsg(s, 'm-quick');
+    return json({ id: 'M1' });
+  }, { channelAllowlist: 'C1' });
+  await w.send('C1', { title: null, severity: 'info', body: [{ kind: 'markdown', value: 'hi' }] }, { thread: { fromMessageId: 'U-MSG', name: 'worca chat' } });
+  assert.deepEqual(events.inbound.map((m) => m.chatId), ['TH1']);
+  await w.stop();
 });

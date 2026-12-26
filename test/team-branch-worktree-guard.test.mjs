@@ -1,7 +1,3 @@
-// test/team-branch-worktree-guard.test.mjs — security G2 on the team-metrics, team-policy and team-memory checkouts.
-// Their `worktree add` runs with no person acting (a metrics read, flush, policy sync or memory refresh) in the
-// project's shared .git, where an agent can plant a filter driver behind a conditional include that matches only
-// inside a linked worktree. None of these checkouts may run it (git-guard guardedWorktreeAdd).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readdirSync, rmSync, writeFileSync, existsSync, realpathSync } from 'node:fs';
@@ -47,7 +43,6 @@ test('the metrics and policy checkouts run no filter from a conditional include'
 
 test('the team-memory checkout runs no filter from a conditional include', { skip }, async () => {
   const bare = makeOrigin(root, 'notes');
-  // A teammate started the worca-memory branch on origin.
   const mate = cloneAs(root, 'mate', bare, 'notes');
   git(mate, 'checkout', '-q', '--orphan', TEAM_MEMORY_BRANCH);
   git(mate, 'rm', '-rfq', '.');
@@ -59,7 +54,7 @@ test('the team-memory checkout runs no filter from a conditional include', { ski
   writeProjectSettings({ projectDir: proj }, { 'memory.team': true });
   const marks = join(root, 'marks-memory'); mkdirSync(marks);
   plantConditional(proj, marks);
-  await teamMemorySettingChanged(key, proj);   // on: fetch now, which checks the branch out
+  await teamMemorySettingChanged(key, proj);
   assert.ok(existsSync(join(memoryTesting.paths(key).worktree, 'README.md')), 'memory: the branch is checked out');
   assert.deepEqual(readdirSync(marks), [], 'memory: the planted smudge ran');
 });

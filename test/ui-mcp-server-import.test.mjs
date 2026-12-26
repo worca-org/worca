@@ -1,7 +1,3 @@
-// test/ui-mcp-server-import.test.mjs — Connectors › MCP servers › Import from other tools (ui/public/mcp-server-import.mjs,
-// docs/mcp-servers.md "From the Servers view"): the list step (files, masked rows, pickable rule, cap, project re-scan,
-// home note), the review step, Import with its digest, Review again after a 409, Back, the late-answer guards, and no
-// secret in the DOM over the real server-side view.
 import { test, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, mkdirSync, writeFileSync, rmSync, realpathSync } from 'node:fs';
@@ -13,7 +9,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-ui-mcp-import-');
 
-// One window per test, closed after it.
 let dom; let doc;
 beforeEach(() => { dom = new JSDOM('<!doctype html><body></body>'); doc = dom.window.document; });
 afterEach(() => { dom.window.close(); });
@@ -56,7 +51,6 @@ const REVIEW = { summary: 'Import 2 MCP servers: files, docs-2', names: ['files'
 const D1 = 'a'.repeat(64); const D2 = 'b'.repeat(64);
 const ok = (data) => ({ ok: true, status: 200, data });
 
-/** `over`: per-key answers (a function gets the body); `shows`/`afterClose`: the app.js shell's optional hooks. */
 function harness({ over = {}, shows = true, afterClose = false, sets = null, initialSet } = {}) {
   const calls = []; const done = []; const changed = [];
   const modal = { opened: null, hook: null, open(title, body, actions) { this.opened = { title, body, actions }; this.hook = null; },
@@ -92,7 +86,6 @@ test('pure helpers and source: the pickable rule is discoveryView\'s importable;
   assert.equal(IMPORT_MAX, 10);
   assert.equal(IMPORT_HINT, 'Imported servers join no set: turn them on in a set on Connectors › MCP servers.');
   assert.equal(HOME_NOTE, 'This worca does not read the home-folder configs of the machine it runs on. Pick a project to scan its files.');
-  // Source scan: no quoted string ending in the word that names a module load, and text goes in with textContent only.
   const src = readFileSync(new URL('../ui/public/mcp-server-import.mjs', import.meta.url), 'utf8');
   assert.equal(/\bimport\s*\(?\s*['"]/.test(src), false);
   assert.equal(/innerHTML/.test(src), false, 'text goes in with textContent only');
@@ -209,7 +202,7 @@ test('cap: with 10 picked every other checkbox is disabled and a hint names the 
   const cap = body(m.modal).querySelector('.mcp-imp-cap');
   assert.equal(cap.hidden, false);
   assert.match(cap.textContent, /10/);
-  tickBox(rows[10]);   // a change event on the disabled 11th box (a plain Event fires on it): still not picked
+  tickBox(rows[10]);
   assert.equal(rows[10].querySelector('.mcp-imp-pick').checked, false);
   await act(m.modal, 'Review');
   await settle();
@@ -272,7 +265,6 @@ test('Review: no picks → a message and no POST; picks POST exactly { projectKe
   assert.equal(b.querySelector('.mcp-imp-present').textContent, 'Already in worca, not added again: github (Cursor · ~/.cursor/mcp.json)');
   assert.ok([...b.querySelectorAll('p.hint')].some((p) => p.textContent === IMPORT_HINT));
   assert.deepEqual(labels(m.modal), ['Back', 'Cancel', 'Import']);
-  // Back keeps the picks and the typed names, with no new scan.
   const scans = m.calls.filter(([, p]) => p.startsWith('/api/mcp/discover')).length;
   await act(m.modal, 'Back');
   await settle();
@@ -281,7 +273,6 @@ test('Review: no picks → a message and no POST; picks POST exactly { projectKe
   assert.equal(again.querySelector('.mcp-imp-pick').checked, true);
   assert.deepEqual([again.querySelector('.mcp-imp-name').value, again.querySelector('.mcp-imp-name').disabled], ['  docs-2 ', false]);
   assert.equal(m.calls.filter(([, p]) => p.startsWith('/api/mcp/discover')).length, scans);
-  // A 400 stays on the list with the error; nothing to import names the present servers, and the picks stay.
   const bad = harness({ over: { 'POST /api/mcp/import': { ok: false, status: 400, data: { error: 'nothing to import: every picked server is already in worca or cannot be imported',
     code: 'NOTHING_TO_IMPORT', errors: [], alreadyPresent: [{ id: 'cursor:user:files', name: 'files', from: 'Cursor · ~/.cursor/mcp.json' }], skipped: [] } } } });
   await settle();
@@ -359,7 +350,6 @@ test('Import failures: a 500 (or a partial "Added …") calls onChanged; a 400 d
 });
 
 test('Cancel or Close before an answer lands: nothing opens, nothing is handed on', async () => {
-  // Cancel before the scan lands (a modal without shows: closed alone must hold it).
   let release;
   const hold = new Promise((r) => { release = r; });
   const m = harness({ shows: false, over: { 'GET /api/mcp/discover': () => hold.then(() => ok(DISC)) } });
@@ -368,7 +358,6 @@ test('Cancel or Close before an answer lands: nothing opens, nothing is handed o
   await settle();
   assert.equal(m.modal.opened, null, 'a late scan reopens nothing');
 
-  // The dialog's own Close (afterClose) on the review step, then a pending Import answer lands.
   let releaseApply;
   const holdApply = new Promise((r) => { releaseApply = r; });
   const c = harness({ afterClose: true, shows: false, over: { 'POST /api/mcp/import': (b) => (b.apply ? holdApply.then(() => ok({ ok: true, names: ['files'], alreadyPresent: [], detail: 'Added files.' }))
@@ -390,7 +379,6 @@ test('Cancel or Close before an answer lands: nothing opens, nothing is handed o
   assert.deepEqual(c.done, []);
   assert.equal(c.changed.length, 1, 'a write that lands after Close still reloads the Servers list');
 
-  // Closed while an Import is in flight that then fails with a 400: nothing was written, so no reload.
   let releaseBad;
   const holdBad = new Promise((r) => { releaseBad = r; });
   const e = harness({ over: { 'POST /api/mcp/import': (b) => (b.apply ? holdBad.then(() => ({ ok: false, status: 400, data: { error: 'the name "files" is taken — choose another', code: 'IMPORT_INVALID' } }))
@@ -406,7 +394,6 @@ test('Cancel or Close before an answer lands: nothing opens, nothing is handed o
   await settle();
   assert.deepEqual([e.modal.opened, e.done, e.changed.length], [null, [], 0]);
 
-  // Close on the list step while a review is in flight: the late review opens nothing.
   let releasePre;
   const holdPre = new Promise((r) => { releasePre = r; });
   const d = harness({ afterClose: true, over: { 'POST /api/mcp/import': () => holdPre.then(() => ok({ ok: true, digest: D1, review: REVIEW })) } });

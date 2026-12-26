@@ -1,25 +1,15 @@
-// ui/public/new-run/plan-pane.mjs — New run's Plan source (plan 03 C11, docs/runs.md "Build from a plan"): where the
-// plan is (a file another run left, a file in the project, or the text pasted) and the request that goes beside it.
-// The form owns the source switch, the workflow check and the submit; this pane only reads and checks what is typed.
 import { RUN_PLAN_ERRORS, RUN_PLAN_MAX_CHARS, RUN_PLAN_PATH_MAX } from '../../../src/shared/plan-input.mjs';
 
 const RUN_ID_RE = /^[0-9a-f]{8}$/;
 const MODES = [['run', 'From a run'], ['file', 'From the project'], ['text', 'Paste']];
 
-/** A path inside the project, as the server's reader takes it: relative, no `..`, no backslash, no NUL (C1). */
 function projectPathOk(p) {
   if (!p || p.length > RUN_PLAN_PATH_MAX) return false;
   if (p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p) || p.includes('\\') || p.includes('\0')) return false;
   return !p.split('/').some((seg) => seg === '..');
 }
 
-/**
- * The Plan pane. `artifactsOf(runId)` answers GET /api/runs/:id/artifacts (`{ artifacts: [{ kind, relPath }] }`);
- * without it the pane asks `fetchJson` for that URL.
- * @returns {{ el: HTMLElement, value(): object|null, request(): string,
- *   set(plan: object|null, show?: { name?: string, runTitle?: string, note?: string }): void, error(): string|null }}
- */
-export function createPlanPane(doc, { fetchJson, artifactsOf } = {}) {
+export function createPlanPane(doc, { fetchJson, artifactsOf, onListChange } = {}) {
   const listOf = typeof artifactsOf === 'function' ? artifactsOf
     : (id) => fetchJson(`/api/runs/${encodeURIComponent(id)}/artifacts`);
   const make = (tag, props = {}) => Object.assign(doc.createElement(tag), props);
@@ -74,7 +64,6 @@ export function createPlanPane(doc, { fetchJson, artifactsOf } = {}) {
   el.append(seg, show, note, runPart, filePart, textPart, labelled('Request (optional)', request));
 
   let mode = 'run';
-  // A plan set before its run's list lands (a prefill, Reuse last): its file and ticked names until the list shows them.
   let want = null;
   let seq = 0;
 
@@ -118,13 +107,13 @@ export function createPlanPane(doc, { fetchJson, artifactsOf } = {}) {
     let data = null;
     try { data = await listOf(id); } catch { data = null; }
     if (my !== seq) return;
+    const before = JSON.stringify(value());
     if (!data || !Array.isArray(data.artifacts)) {
       path.replaceChildren(make('option', { value: '', textContent: '' }));
       listNote.textContent = `Could not list the files of run ${id}.`;
       listNote.hidden = false;
-      return;
-    }
-    fillList(data.artifacts);
+    } else fillList(data.artifacts);
+    if (typeof onListChange === 'function' && JSON.stringify(value()) !== before) onListChange();
   }
 
   runId.addEventListener('input', () => {

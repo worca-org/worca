@@ -1,6 +1,3 @@
-// test/ask-panel-moments.test.mjs — the moment track in the Chat page (ask-panel.mjs over chat/moments.mjs): which
-// moments a chat gets, jumping and pinning, the [ and ] keys, Escape. jsdom lays nothing out, so the boxes are stubbed:
-// every element sits 10px further down than the one before it in the transcript.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { makePanel, key, userScroll } from './helpers/ask-panel-harness.mjs';
@@ -13,8 +10,6 @@ const cmd = (n, over = {}) => ({ kind: 'card', id: `card_0000000${n}`, state: 'c
   card: { type: 'command', blockId: `t-000000000${n}:${n}`, sessionId: `t-000000000${n}`, seq: n, command: `step ${n}`, folder: 'demo', cwd: '/w', warning: null }, ...over });
 const model = (id, state, summary) => ({ kind: 'card', id, state, card: { type: 'model', summary } });
 const row = (id, seq, role, text, blocks = [], over = {}) => ({ id, threadId: TID, seq, role, text, blocks, status: role === 'user' ? null : 'done', createdAt: AT, ...over });
-/** Two messages. The first turn holds a waiting card, commands, a card that is done, a declined one, and the event turn
- *  a card button started (a user row nobody typed, and its reply); the second turn's reply failed. */
 const CHAT = () => [
   row('askm_u0000001', 1, 'user', 'Run the tests'),
   row('askm_00000001', 2, 'assistant', 'ok then', [model('card_000000aa', 'proposed', 'Add a model'), cmd(1), cmd(2),
@@ -27,7 +22,7 @@ const CHAT = () => [
 const NAMES = ['Run the tests, Waiting for you', 'And again, Failed'];
 
 const opened = [];
-afterEach(() => { for (const c of opened.splice(0)) { try { c.panel.destroy(); } catch { /* gone */ } c.window.close(); } });
+afterEach(() => { for (const c of opened.splice(0)) { try { c.panel.destroy(); } catch {} c.window.close(); } });
 
 const rect = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height });
 
@@ -79,7 +74,7 @@ test('moments are the messages you sent, in order: no tick for a card, a command
   assert.equal(c.track().hidden, false);
   assert.deepEqual(c.names(), NAMES);
   assert.deepEqual(c.tones(), ['wait', 'fail']);
-  c.panel.onHello([]);                                              // a structural repaint
+  c.panel.onHello([]);
   await c.settle();
   assert.equal(c.track().parentNode, c.$('.chat-convo'), 'the track stays in the conversation, never in the column');
   assert.equal(c.$('.ask-transcript-col .chat-moments'), null);
@@ -99,7 +94,6 @@ test('the card: your message, the first reply\'s words, the waiting card\'s line
 
 test('a starting card is not "Waiting for you": its turn gets no waiting tick; once held it waits (chat flow C4)', async () => {
   const run = (over) => ({ kind: 'card', id: 'card_000000cc', state: 'proposed', card: { title: 'Add search', brief: 'Add search' }, ...over });
-  // The track shows from two messages on: the second one's reply is plain words.
   const chat = (over) => [row('askm_u0000001', 1, 'user', 'Add search to the list'), row('askm_00000001', 2, 'assistant', 'Starting it.', [run(over)]),
     row('askm_u0000002', 3, 'user', 'Thanks'), row('askm_00000002', 4, 'assistant', 'You are welcome.')];
   const c = await openMoments({ messages: chat({ starting: true }) });
@@ -158,7 +152,7 @@ test('a tick click unpins: streaming does not snap back, Jump to latest shows', 
   assert.equal(c.geo.top, 800, 'pinned at the end');
   c.ticks()[0].click();
   assert.equal(c.$('.ask-jump').hidden, false);
-  c.geo.top = 300;                                                  // the smooth scroll, part way
+  c.geo.top = 300;
   c.t.dispatchEvent(new c.window.Event('scroll'));
   c.geo.scrollHeight = 1400;
   c.geo.writes.length = 0;
@@ -172,7 +166,7 @@ test('a wheel over the track scrolls the transcript as the reader\'s own scroll'
   const c = await openMoments();
   c.start();
   assert.equal(c.geo.top, 800, 'pinned at the end');
-  c.ticks()[0].dispatchEvent(new c.window.WheelEvent('wheel', { deltaY: -120, bubbles: true }));   // the group lets the pointer through: a wheel lands on a tick
+  c.ticks()[0].dispatchEvent(new c.window.WheelEvent('wheel', { deltaY: -120, bubbles: true }));
   assert.equal(c.geo.top, 680);
   c.t.dispatchEvent(new c.window.Event('scroll'));
   assert.equal(c.$('.ask-jump').hidden, false, 'unpinned');
@@ -183,13 +177,13 @@ test('a wheel over the track scrolls the transcript as the reader\'s own scroll'
 });
 
 test('a jump that cannot move the view keeps the reader at the latest: no Jump to latest, the chat still follows', async () => {
-  const c = await openMoments({ scrollHeight: 200 });               // the whole chat fits the view
+  const c = await openMoments({ scrollHeight: 200 });
   assert.equal(c.$('.ask-jump').hidden, true);
   c.ticks()[0].click();
   assert.equal(c.geo.jumps.length, 1);
   assert.equal(c.$('.ask-jump').hidden, true, 'already at the latest: nothing to jump to');
   c.start();
-  c.geo.scrollHeight = 600;                                         // the reply grows the chat
+  c.geo.scrollHeight = 600;
   c.geo.writes.length = 0;
   c.push({ type: 'ask-delta', text: 'more words' });
   assert.equal(c.geo.top, 400, 'still pinned: the view follows the reply');
@@ -197,8 +191,8 @@ test('a jump that cannot move the view keeps the reader at the latest: no Jump t
 
 test('a jump to a message of the last screenful keeps the pin; one further up leaves the bottom', async () => {
   const c = await openMoments();
-  const last = c.sent()[1].getBoundingClientRect().top - 102 + c.geo.top;   // the second message's place in the content
-  c.geo.scrollHeight = last + 200;                                  // so it can only land at the very end
+  const last = c.sent()[1].getBoundingClientRect().top - 102 + c.geo.top;
+  c.geo.scrollHeight = last + 200;
   c.t.scrollTop = c.geo.scrollHeight;
   c.t.dispatchEvent(new c.window.Event('scroll'));
   c.ticks()[1].click();
@@ -219,7 +213,7 @@ test('the dark tick follows the reader\'s scroll', async () => {
 
 test('] and [ step through the moments', async () => {
   const c = await openMoments({ messages: [...CHAT(), row('askm_u0000003', 7, 'user', 'A third one'), row('askm_00000003', 8, 'assistant', 'Sure.')] });
-  Object.defineProperty(c.t, 'clientHeight', { value: 5000, configurable: true });   // every message on screen
+  Object.defineProperty(c.t, 'clientHeight', { value: 5000, configurable: true });
   c.geo.top = 0;
   const rows = c.sent();
   const last = () => c.geo.jumps.at(-1).el;
@@ -326,7 +320,7 @@ test('the same chat after a reload has the same moments', async () => {
     return ['title', 'desc', 'status'].map((part) => c.$(`.chat-moment-${part}`).textContent);
   };
   const a = await openMoments();
-  const b = await openMoments();                                    // a second panel on the same saved rows
+  const b = await openMoments();
   assert.deepEqual(b.names(), NAMES);
   assert.deepEqual([b.names(), b.tones()], [a.names(), a.tones()]);
   for (const i of [0, 1]) assert.deepEqual(card(b, i), card(a, i), `moment ${i}`);

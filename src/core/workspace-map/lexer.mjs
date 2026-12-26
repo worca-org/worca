@@ -1,10 +1,3 @@
-// src/core/workspace-map/lexer.mjs
-// ONE generic lexer for every text file (spec D13): the candidate search is language-agnostic,
-// so it reads string literals and config values the same way in Kotlin, Go, YAML or .env.
-// Single-line only: a literal that spans lines is not a URL, a topic or a package name.
-// Linear in the line: no regex backtracks over a run, and a quote whose scan ran off the line is
-// never re-scanned (a 1 MiB line of `\"` or `${` used to take minutes).
-
 import { redactLines } from '../../shared/workspace-map/redact.mjs';
 
 const MAX_LITERAL = 500;
@@ -13,7 +6,6 @@ const COMMENT_RE = /^(\/\/|#|\/\*|\*(\s|\/|$)|<!--|--\s|;)/;
 const KV_RE = /^\s*(?:export\s+)?[A-Za-z_][\w.[\]-]*\s*[:=]\s*(.*)/;
 const LIST_RE = /^\s*-\s+(.*)/;
 
-/** Scans a quoted literal starting at `line[start]` (the quote). → { end, raw, value } | null */
 function scanQuoted(line, start) {
   const q = line[start];
   let value = '';
@@ -48,12 +40,6 @@ function cleanValue(v) {
   return s;
 }
 
-/** Skips obvious comments only when trivially detectable (the line starts with one). Every line
- *  is redacted (redactLines: redactSecrets per line, PEM bodies blanked) BEFORE it is lexed, so
- *  no literal carries a secret.
- *  @returns {Array<{value:string, raw:string, line:number, via:'quoted'|'template'|'kv'}>}
- *  `value` is what matching sees (`${…}` → '{}'); `raw` is the literal text as it stands in the
- *  (redacted) line, so a candidate's `match` is always a substring of what verifyFact compares. */
 export function extractLiterals(text) {
   if (typeof text !== 'string' || !text) return [];
   const out = [];
@@ -63,7 +49,7 @@ export function extractLiterals(text) {
     if (!lines[n] || COMMENT_RE.test(lines[n].trimStart())) continue;
     const line = redacted[n];
     const seen = new Set();
-    const dead = new Set(); // a quote char whose scan ran off the line: every later one would too
+    const dead = new Set();
     const push = (value, raw, via) => {
       if (!value || value === '***' || value.length > MAX_LITERAL || seen.has(value) || seen.size >= MAX_PER_LINE) return;
       seen.add(value);

@@ -6,6 +6,7 @@ import { splitLines, clip, clipWhole, lineIndex, locate, evidence, fact, blankCo
 import { scanXml } from '../src/core/workspace-map/detectors/lib/xml.mjs';
 import { loadToml, splitDotted, tomlSections, keyLine as tomlKeyLine } from '../src/core/workspace-map/detectors/lib/toml.mjs';
 import { loadBudget } from './helpers/load-budget.mjs';
+import { loadProofCpuMs } from './helpers/cpu-time.mjs';
 
 test('text: CRLF-safe lines, offsets → lines, locate wraps, evidence falls back to the trimmed line', () => {
   const t = 'a\r\nbb\r\n  ccc  \n';
@@ -57,7 +58,7 @@ test('text: memberForPath resolves against projectDir + file dir, deepest member
 
 test('text: evidence on a long line — in-order facts cost one pass, misses are budgeted (never facts × line length)', () => {
   const keys = Array.from({ length: 60000 }, (_, i) => `k${String(i).padStart(6, '0')}`);
-  const lines = [`{${keys.map((k) => `"${k}":"v"`).join(',')}}`]; // one 840 KB line (a minified JSON)
+  const lines = [`{${keys.map((k) => `"${k}":"v"`).join(',')}}`];
   const t0 = performance.now();
   for (const k of keys) assert.equal(evidence(lines, 1, k).match, k);
   assert.equal(evidence(lines, 1, 'k000005').match, 'k000005', 'a step back is still found');
@@ -145,6 +146,13 @@ test('xml: leaves with element paths, parents and lines; comments/CDATA skipped;
   assert.doesNotThrow(() => scanXml('<a><b>unclosed</a></c>'));
 });
 
+test('xml: a file of comments, CDATA sections or tags that never close is read in linear time', () => {
+  for (const open of ['<!--', '<![CDATA[]', '<a ']) {
+    const ms = loadProofCpuMs(() => scanXml(open.repeat(32 * 1024)));
+    assert.ok(ms < 500, `${open}: ${ms.toFixed(0)} ms CPU`);
+  }
+});
+
 test('toml: dotted/quoted headers, key lines, parse errors are values', () => {
   assert.deepEqual(splitDotted(`target.'cfg(unix)'.dependencies`), ['target', 'cfg(unix)', 'dependencies']);
   assert.deepEqual(splitDotted('tool . poetry'), ['tool', 'poetry']);
@@ -166,5 +174,5 @@ test('text: hasCode — tooling, repository config and task-runner files, load a
     '_integration-test/run.py', 'load-test/run.py', 'perf/bench.go', 'k6/script.js', 'locust/run.py', 'benchmarks/b.go', 'docs/build.py', 'examples/demo.py', 'samples/a.go', 'quickstart/a.js', 'tutorials/a.py']) {
     assert.equal(has(f), false, f);
   }
-  for (const f of ['main.go', 'src/app.py', 'src/main/java/com/example/demo/App.java', 'services/docs/app.py', 'app/Main.hs', 'src/config.ts', 'locustfile.py']) assert.equal(has(f), true, f); // a load generator's locustfile is its code
+  for (const f of ['main.go', 'src/app.py', 'src/main/java/com/example/demo/App.java', 'services/docs/app.py', 'app/Main.hs', 'src/config.ts', 'locustfile.py']) assert.equal(has(f), true, f);
 });

@@ -1,14 +1,3 @@
-// test/scan-auth-gate.test.mjs
-// ui/server.mjs: both scan endpoints and agent generation refuse up front (409,
-// code 'claude-signed-out') when `claude auth status` says signed out — nothing
-// is started. Before, the scan ran its first phase and died ~30 s later with
-// "claude exited with code 1: Not logged in".
-//
-// Real mode (no WORCA_MOCK) with WORCA_CLAUDE_BIN pointing at a fake `claude`
-// shell script that answers `auth status` as signed out and fails everything
-// else the way a signed-out CLI does (`unrecognized_model`, not "Not logged in"), so no real Claude is ever started.
-// The run overview (a cached answer needs no Claude) maps that failure to the
-// same 409 instead of probing up front. POSIX-only (a shell script as the bin).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, chmod } from 'node:fs/promises';
@@ -25,8 +14,6 @@ useTempHome(after);
 
 const saved = {};
 const ENV_KEYS = ['WORCA_MOCK', 'ORCH_MOCK', 'WORCA_CLAUDE_BIN', 'ORCH_CLAUDE_BIN', 'WORCA_CODEX_BIN', ...CLAUDE_AUTH_ENV_KEYS, ...CLAUDE_AUTH_ENV_FLAGS];
-// db-seed and ui/server.mjs load claude-runner, whose default bin is read at import:
-// both are imported only AFTER WORCA_CLAUDE_BIN points at the fake.
 let srv, base, runs, scratch, seedPipeline;
 const JSONH = { 'Content-Type': 'application/json' };
 const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH, body: JSON.stringify(body) });
@@ -48,20 +35,19 @@ before(async () => {
   await writeFile(bin, [
     '#!/bin/sh',
     'if [ "$1" = "auth" ] && [ "$2" = "status" ]; then echo \'{"loggedIn": false}\'; exit 1; fi',
-    // What a signed-out CLI really prints for a first-party id — not "Not logged in".
     'echo \'[claude-code:unrecognized_model] {"model":"claude-opus-5-5","query_source":"sdk"}\' >&2',
     'exit 1',
   ].join('\n') + '\n');
   await chmod(bin, 0o755);
   for (const k of ENV_KEYS) { saved[k] = process.env[k]; delete process.env[k]; }
   process.env.WORCA_CLAUDE_BIN = bin;
-  // A signed-out codex: every turn fails 401. engines/codex.mjs reads its bin at import, so it
-  // is set here, before db-seed / ui/server.mjs load it.
   process.env.WORCA_CODEX_BIN = fakeCodex(scratch, null, { fail: '401 Unauthorized' }).bin;
   clearClaudeAuthCache();
+  const { DEFAULT_BIN } = await import('../src/core/engines/claude.mjs');
+  assert.equal(DEFAULT_BIN, bin, 'the claude engine was imported before the fake one was named, and would start the real claude');
   ({ seedPipeline } = await import('./helpers/db-seed.mjs'));
   const mod = await import('../ui/server.mjs');
-  runs = mod.runs;
+  runs = mod._testing.ctx.runs;
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -75,9 +61,6 @@ after(async () => {
   await rm(scratch, { recursive: true, force: true });
 });
 
-// The scan is a pipeline run since PR #502 (wf_workspace_scan, a 'workspace-run' entry): "nothing
-// started" means no run entry of ANY kind was registered — counting the retired kind 'scan' would
-// pass even when the refusal is missing.
 const entries = () => runs.size;
 
 test('POST /api/workspaces/scan: signed-out Claude → 409 claude-signed-out, no scan started', { skip }, async () => {

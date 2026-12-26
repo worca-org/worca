@@ -1,7 +1,3 @@
-// test/models-harness-tiles.test.mjs — the harness tiles (models-menu P5 Task 2, DESIGN JOB-1): one tile per harness
-// in MODEL_ENGINE_NAMES order, Claude Code's the big one with "Best performance", the rest "Beta"; Ready / Not ready
-// said on each tile (nothing claimed with no engine list); a lock disables, a not-ready engine stays pickable (L10);
-// a click moves the pick, its aria-pressed and the tick.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -149,7 +145,6 @@ test('a locked tile takes no click, and a locked pick goes to the first unlocked
   doc.body.append(root);
   assert.deepEqual(pressed(root), ['claude'], 'a locked harness is never the pick');
   assert.ok(tileOf(root, 'claude').querySelector('.mdl-hx-check'));
-  // A synthetic click reaches a disabled button's listeners: the tile itself refuses it.
   tileOf(root, 'codex').dispatchEvent(new view.MouseEvent('click', { bubbles: true }));
   assert.deepEqual(pressed(root), ['claude']);
   assert.equal(tileOf(root, 'codex').querySelector('.mdl-hx-check'), null);

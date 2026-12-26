@@ -1,11 +1,9 @@
-// test/helpers/marketplace-sheet-harness.mjs — one jsdom window and a fake Marketplace page for P6's sheet controllers
-// (each builds its own P3 sheet layer): a scripted api ("METHOD url" → response or fn(body)), recorded acts / loads /
-// toasts / navigations / cache drops, scripted confirm / prompt answers, and an instant wait() on a fake clock.
 import { JSDOM } from 'jsdom';
+import { settle as settleWindow } from './wait.mjs';
 
 export const ok = (data) => ({ ok: true, status: 200, data });
 export const fail = (status, data) => ({ ok: false, status, data });
-export const settle = async (n = 12) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
+export const settle = (n = 12) => settleWindow(null, n);
 export const deferred = () => { let resolve; const p = new Promise((r) => { resolve = r; }); return { p, resolve }; };
 
 export function sheetHarness({ trackDom = (d) => d, plugins = [], channelStatus = [], routes = {}, confirms = [], prompts = [] } = {}) {
@@ -13,8 +11,10 @@ export function sheetHarness({ trackDom = (d) => d, plugins = [], channelStatus 
     { url: 'http://localhost/#marketplace/installed' }));
   const doc = window.document;
   const calls = [];
-  const api = async (method, url, body) => {
+  const asked = [];
+  const api = async (method, url, body, opts) => {
     calls.push([method, url, body]);
+    if (opts?.asks) asked.push([method, url, body]);
     const r = routes[`${method} ${url}`];
     return (typeof r === 'function' ? await r(body || {}) : r) || fail(404, { error: 'no route' });
   };
@@ -32,13 +32,13 @@ export function sheetHarness({ trackDom = (d) => d, plugins = [], channelStatus 
   let clock = 0;
   const waits = [];
   const deps = {
-    api, gitOn: () => true,
+    api,
     notify: (t) => notified.push(t),
     navigate: (hash) => navigated.push(hash),
     invalidateAgentCaches: () => calls.push(['invalidate']),
     confirmModal: async (o) => { calls.push(['confirm', o.title]); return confirms.length ? confirms.shift() : true; },
     promptModal: async (o) => { calls.push(['prompt', o.title, o.message || '']); return prompts.length ? prompts.shift() : null; },
   };
-  return { window, doc, calls, page, deps, notified, navigated, waits,
+  return { window, doc, calls, asked, page, deps, notified, navigated, waits,
     wait: async (ms) => { waits.push(ms); clock += ms; }, now: () => clock };
 }

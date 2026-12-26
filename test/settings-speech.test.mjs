@@ -1,7 +1,3 @@
-// test/settings-speech.test.mjs
-// providers.speech (docs/speech.md): defaults, validation, nested patch/clear,
-// sanitising a hand-edited file, and — the invariant — speech never becomes a
-// model-bridge upstream.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile, writeFile, mkdir } from 'node:fs/promises';
@@ -34,7 +30,6 @@ test('speech: defaults; never an upstream provider', async () => {
   });
 });
 
-// The engine switch rides the same patch: the built-in browser engine, a server, and off (tts).
 test('speech: nested patch incl. engine/pause, normalisation, ${VAR} key, clear back to default', async () => {
   await withSandbox(async () => {
     const c = await updateSpeech({

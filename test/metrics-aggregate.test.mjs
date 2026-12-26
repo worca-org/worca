@@ -1,7 +1,5 @@
-// test/metrics-aggregate.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-// Pure module directly — read.mjs would pull in sync/DB/projects for no reason.
 import { aggregate, tagBreakdowns, resolveRange, weekStartMs, parseRecordLine, toCsv, safeHttpUrl, DIMENSIONS, isGroupBy, CSV_COLUMNS } from '../src/shared/team-metrics/aggregate.mjs';
 import { makeRecord } from './fixtures/team-metrics/records.mjs';
 
@@ -12,25 +10,25 @@ test('ranges are UTC calendar windows; the previous window is like-for-like whil
   assert.equal(new Date(m.startMs).toISOString(), '2026-09-01T00:00:00.000Z');
   assert.equal(new Date(m.endMs).toISOString(), '2026-10-01T00:00:00.000Z');
   assert.equal(new Date(m.prevStartMs).toISOString(), '2026-08-01T00:00:00.000Z');
-  assert.equal(new Date(m.prevEndMs).toISOString(), '2026-08-16T12:00:00.000Z');   // same 15.5 days elapsed
+  assert.equal(new Date(m.prevEndMs).toISOString(), '2026-08-16T12:00:00.000Z');
   const q = resolveRange('quarter', { now: NOW });
   assert.equal(new Date(q.startMs).toISOString(), '2026-07-01T00:00:00.000Z');
   const lm = resolveRange('last-month', { now: Date.parse('2026-01-10T00:00:00Z') });
   assert.equal(new Date(lm.startMs).toISOString(), '2025-12-01T00:00:00.000Z');
-  assert.equal(new Date(lm.prevEndMs).toISOString(), '2025-12-01T00:00:00.000Z');   // closed window: full previous month
+  assert.equal(new Date(lm.prevEndMs).toISOString(), '2025-12-01T00:00:00.000Z');
   const c = resolveRange('custom', { now: NOW, from: '2026-09-01', to: '2026-09-07' });
   assert.equal(c.endMs - c.startMs, 7 * 86_400_000);
   assert.throws(() => resolveRange('week', { now: NOW }), RangeError);
   assert.throws(() => resolveRange('custom', { from: '2026-09-07', to: '2026-09-01' }), RangeError);
-  assert.throws(() => resolveRange('custom', { from: '2026-02-01', to: '2026-02-31' }), RangeError);   // no silent roll-over
-  assert.throws(() => resolveRange('custom', { from: '0001-01-01', to: '9999-12-31' }), RangeError);   // bounded span
+  assert.throws(() => resolveRange('custom', { from: '2026-02-01', to: '2026-02-31' }), RangeError);
+  assert.throws(() => resolveRange('custom', { from: '0001-01-01', to: '9999-12-31' }), RangeError);
 });
 
 test('month boundary is decided in UTC, not local time; deltas compare like-for-like', () => {
   const recs = [
-    makeRecord({ id: 'a', startedAt: '2026-08-31T23:59:59Z', usd: 1 }),  // last month, after the like-for-like cut
+    makeRecord({ id: 'a', startedAt: '2026-08-31T23:59:59Z', usd: 1 }),
     makeRecord({ id: 'b', startedAt: '2026-09-01T00:00:00Z', usd: 2 }),
-    makeRecord({ id: 'c', startedAt: '2026-08-10T00:00:00Z', usd: 4 }),  // inside Aug 1–16 12:00
+    makeRecord({ id: 'c', startedAt: '2026-08-10T00:00:00Z', usd: 4 }),
   ];
   const agg = aggregate(recs, { range: 'this-month', now: NOW });
   assert.equal(agg.kpis.runs, 1); assert.equal(agg.kpis.spendUsd, 2);
@@ -49,11 +47,17 @@ test('series include a record dated after now (clock skew) and survive very larg
 test('hostile or non-UTC startedAt values cannot blow up the series', () => {
   assert.deepEqual(parseRecordLine(JSON.stringify({ ...makeRecord({ id: 'l' }), startedAt: '2026-09-01 00:30' })), { malformed: true });
   assert.deepEqual(parseRecordLine(JSON.stringify({ ...makeRecord({ id: 'x' }), startedAt: '+200000-01-01T00:00:00Z' })), { malformed: true });
-  // Records that bypass parseRecordLine (e.g. the browser re-aggregating) are still bounded.
   const far = [makeRecord({ id: 'a', startedAt: '1900-01-01T00:00:00Z' }), makeRecord({ id: 'b', startedAt: '9999-01-01T00:00:00Z' })];
   const agg = aggregate(far, { range: 'all', now: NOW });
   assert.ok(agg.series.spend.length <= Math.ceil(3660 / 7) + 2, `weeks: ${agg.series.spend.length}`);
   assert.equal(agg.kpis.runs, 2);
+});
+
+test('one record dated far ahead leaves the real weeks and their spend in the chart', () => {
+  const recs = [makeRecord({ id: 'a', startedAt: '2026-09-10T10:00:00Z', usd: 3 }), makeRecord({ id: 'b', startedAt: '9999-01-01T00:00:00Z', usd: 1 })];
+  const { spend } = aggregate(recs, { range: 'all', now: NOW }).series;
+  assert.equal(spend.find((p) => p.weekStartMs === Date.parse('2026-09-07T00:00:00Z'))?.totalUsd, 3);
+  assert.ok(spend.at(-1).weekStartMs <= NOW + 31 * 86_400_000);
 });
 
 test('record-supplied keys such as constructor / __proto__ stay ordinary stack keys', () => {
@@ -98,8 +102,8 @@ test('KPIs: spend, split, success, median/P90, autonomy, review cycles, interven
 
 test('weekly series start Monday UTC; spend stacked by group, runs by result', () => {
   const recs = [
-    makeRecord({ id: '1', startedAt: '2026-09-07T00:00:00Z', usd: 3, workflow: { id: 'wf_auto', name: 'Auto' } }),   // Monday
-    makeRecord({ id: '2', startedAt: '2026-09-13T23:59:59Z', usd: 1, workflow: { id: 'wf_bug', name: 'Bugfix' }, result: 'failed' }), // Sunday same week
+    makeRecord({ id: '1', startedAt: '2026-09-07T00:00:00Z', usd: 3, workflow: { id: 'wf_auto', name: 'Auto' } }),
+    makeRecord({ id: '2', startedAt: '2026-09-13T23:59:59Z', usd: 1, workflow: { id: 'wf_bug', name: 'Bugfix' }, result: 'failed' }),
     makeRecord({ id: '3', startedAt: '2026-09-14T00:00:00Z', usd: 2, workflow: { id: 'wf_auto', name: 'Auto' } }),
   ];
   const agg = aggregate(recs, { range: 'this-month', groupBy: 'workflow', now: NOW });
@@ -126,7 +130,6 @@ test('breakdowns: workflow, source (No ticket last), actor only when present, pr
   assert.deepEqual(agg.breakdowns.project.map((r) => [r.key, r.runShare]), [['acme/gateway', 1], ['acme/console', 0.5]], 'share of runs touched; ordered by runs touched, not spend');
   assert.equal(agg.breakdowns.workflow[0].runShare, 1, 'every dimension carries it; only the project table shows it');
   assert.equal(agg.breakdowns.workflow[0].filesChanged, 5, 'a whole-run dimension still sums the runs\' totals');
-  // Records that predate target.touchedFiles: the count is unknown, never the run's total.
   const old = aggregate([makeRecord({ id: '3', kind: 'workspace', touched: ['acme/gateway', 'acme/console'], files: 9 })], { range: 'all', now: NOW });
   assert.deepEqual(old.breakdowns.project.map((r) => [r.key, r.filesChanged, r.filesUnknown]), [['acme/console', null, 1], ['acme/gateway', null, 1]], 'a tie on runs and files falls back to the name');
   const mixed = aggregate([...recs, makeRecord({ id: '3', kind: 'workspace', touched: ['acme/gateway'], files: 9 })], { range: 'all', now: NOW });
@@ -154,7 +157,7 @@ test('run rows: humanHours and savedUsd priced at the aggregate rate; null witho
   const [withHuman, without] = agg.runs;
   assert.equal(withHuman.id, 'h');
   assert.equal(withHuman.humanHours, 12.5);
-  assert.equal(withHuman.savedUsd, 424.38);                                   // 12.5×35 − 13.12
+  assert.equal(withHuman.savedUsd, 424.38);
   assert.equal(without.humanHours, null); assert.equal(without.savedUsd, null);
   const tiny = aggregate([{ ...recs[0], human: { hours: 0.1, byPhase: {} } }], { range: 'all', now: NOW, humanRateUsd: 35 });
   assert.equal(tiny.runs[0].savedUsd, -9.62, 'a run that cost more than it saved is a negative, not a null');
@@ -168,8 +171,8 @@ test('run rows: humanHours and savedUsd priced at the aggregate rate; null witho
 
 test('autonomy divides active by wall-clock minus paused; a record without pausedMs parks nothing; pausedMs rides the run row and the CSV', () => {
   const recs = [
-    makeRecord({ id: 'p', startedAt: '2026-09-10T10:00:00Z', wallMs: 1000, activeMs: 800, pausedMs: 200 }),   // parked 200 → 800 ÷ 800
-    makeRecord({ id: 'n', startedAt: '2026-09-09T10:00:00Z', wallMs: 300, activeMs: 150 }),                    // pre-field record → 150 ÷ 300
+    makeRecord({ id: 'p', startedAt: '2026-09-10T10:00:00Z', wallMs: 1000, activeMs: 800, pausedMs: 200 }),
+    makeRecord({ id: 'n', startedAt: '2026-09-09T10:00:00Z', wallMs: 300, activeMs: 150 }),
   ];
   const agg = aggregate(recs, { range: 'all', now: NOW });
   assert.equal(agg.kpis.autonomy, 950 / 1100);
@@ -186,7 +189,7 @@ test('autonomy divides active by wall-clock minus paused; a record without pause
 test('CSV escapes quotes/commas/newlines and guards formulas', () => {
   const agg = aggregate([makeRecord({ id: 'c', title: '=SUM(A1), "quoted"' })], { range: 'all', now: NOW });
   const csv = toCsv(agg.runs);
-  assert.match(csv, /^﻿startedAt,title,workflow,result,costUsd/);   // BOM for Excel
+  assert.match(csv, /^﻿startedAt,title,workflow,result,costUsd/);
   assert.match(csv, /"'=SUM\(A1\), ""quoted"""/);
 });
 
@@ -194,7 +197,7 @@ test('empty input renders zeros, not NaN', () => {
   const agg = aggregate([], { range: 'this-month', now: NOW });
   assert.equal(agg.kpis.runs, 0); assert.equal(agg.kpis.spendUsd, 0);
   assert.equal(agg.kpis.successRate, null);
-  assert.equal(agg.series.spend.length, 3); // weeks of Aug 31, Sep 7, Sep 14 — series stop at `now`
+  assert.equal(agg.series.spend.length, 3);
 });
 
 test('the project dimension folds older Azure spellings into one key (cycle-3 M1)', () => {
@@ -203,11 +206,9 @@ test('the project dimension folds older Azure spellings into one key (cycle-3 M1
   assert.deepEqual(key({ kind: 'project', project: 'acme.visualstudio.com/shop/api' }), ['dev.azure.com/acme/shop/api']);
   assert.deepEqual(key({ kind: 'project', project: 'acme/gateway' }), ['acme/gateway']);
   assert.deepEqual(key({ kind: 'workspace', touched: ['dev.azure.com/acme/shop', 'acme/gateway'] }), ['dev.azure.com/acme/shop/shop', 'acme/gateway']);
-  // s2: both spellings of one repo in one workspace record → one row, file counts summed
   assert.deepEqual(DIMENSIONS.project({ target: { kind: 'workspace', touched: ['dev.azure.com/acme/shop', 'dev.azure.com/acme/shop/shop', 'acme/gateway'],
     touchedFiles: { 'dev.azure.com/acme/shop': 2, 'dev.azure.com/acme/shop/shop': 3, 'acme/gateway': 1 } } }),
   [{ key: 'dev.azure.com/acme/shop/shop', label: 'dev.azure.com/acme/shop/shop', files: 5 }, { key: 'acme/gateway', label: 'acme/gateway', files: 1 }]);
-  // No touchedFiles: files stays null after the fold.
   assert.deepEqual(DIMENSIONS.project({ target: { kind: 'workspace', touched: ['dev.azure.com/acme/shop', 'dev.azure.com/acme/shop/shop'] } }),
     [{ key: 'dev.azure.com/acme/shop/shop', label: 'dev.azure.com/acme/shop/shop', files: null }]);
 });
@@ -224,8 +225,8 @@ const tagged = [
   { ...makeRecord({ id: 't1', startedAt: '2026-09-08T10:00:00Z', usd: 3 }), tags: ['client:acme', 'spike'] },
   { ...makeRecord({ id: 't2', startedAt: '2026-09-09T10:00:00Z', usd: 2 }), tags: ['client:globex'] },
   { ...makeRecord({ id: 't3', startedAt: '2026-09-10T10:00:00Z', usd: 1.5 }), tags: ['client:acme'] },
-  makeRecord({ id: 't4', startedAt: '2026-09-11T10:00:00Z', usd: 4 }),                       // pre-slice record: no tags
-  { ...makeRecord({ id: 't5', startedAt: '2026-09-11T11:00:00Z', usd: 1 }), tags: 'not-a-list' }, // hostile record
+  makeRecord({ id: 't4', startedAt: '2026-09-11T10:00:00Z', usd: 4 }),
+  { ...makeRecord({ id: 't5', startedAt: '2026-09-11T11:00:00Z', usd: 1 }), tags: 'not-a-list' },
 ];
 
 test('groupBy tag:client: per-client rows plus (no client), summing to the total', () => {
@@ -233,8 +234,12 @@ test('groupBy tag:client: per-client rows plus (no client), summing to the total
   assert.deepEqual(agg.breakdowns.tag.map((r) => [r.label, r.usd, r.runs]), [['acme', 4.5, 2], ['globex', 2, 1], ['(no client)', 5, 2]]);
   const sum = agg.breakdowns.tag.reduce((s, r) => s + r.usd, 0);
   assert.equal(Math.round(sum * 100) / 100, agg.kpis.spendUsd);
-  // stackKeys sort by total spend: (no client) 5 > acme 4.5 > globex 2
   assert.deepEqual(agg.series.stackKeys.map((k) => k.label), ['(no client)', 'acme', 'globex']);
+});
+
+test('a record with invalid tags counts as one without a tag, it breaks no page', () => {
+  const agg = aggregate([{ ...tagged[0], tags: [7, 'client:', 'client:acme'] }, { ...tagged[1], tags: [null] }], { range: 'this-month', groupBy: 'tag:client', now: NOW });
+  assert.deepEqual(agg.breakdowns.tag.map((r) => [r.label, r.usd]), [['acme', 3], ['(no client)', 2]]);
 });
 
 test('tag filter narrows every panel; AND across tags; a bare key matches any value', () => {
@@ -244,7 +249,7 @@ test('tag filter narrows every panel; AND across tags; a bare key matches any va
 });
 
 test('records without tags aggregate exactly as before', () => {
-  const plain = tagged.map(({ tags, ...r }) => r);                         // eslint-disable-line no-unused-vars
+  const plain = tagged.map(({ tags, ...r }) => r);
   const a = aggregate(plain, { range: 'this-month', groupBy: 'workflow', now: NOW });
   assert.equal(a.breakdowns.tag, null);
   assert.equal(a.runs.some((r) => 'tags' in r), false);

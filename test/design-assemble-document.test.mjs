@@ -1,7 +1,3 @@
-// test/design-assemble-document.test.mjs — a document assembles with no slots: its sections at the shell's
-// <!--worca:sections--> in plan order, worca's contents list first and its print CSS in the head outside `build`, and
-// a trailing marker in `build` for the bridge. Model text (headings, the title) never becomes markup or CSS. Plus the
-// pure helpers of doc-kind.mjs, and the other kinds' head and fills, unchanged.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -82,7 +78,6 @@ test('build: no contents list and no print CSS; sections in plan order and one t
   assert.equal(r.html.includes('data-worca-doc'), false);
   assert.equal(count(r.html, '<!--worca:sections-->'), 1);
   const d = parse(r.html);
-  // Nothing is done in build yet: each section is its slot, in plan order, the shell's own slot gone.
   assert.deepEqual([...d.querySelectorAll('[data-worca-slot]')].map((s) => s.getAttribute('data-worca-slot')), ['summary', 'findings']);
   const main = d.querySelector('main.doc');
   assert.equal(main.lastChild.nodeType, 8, 'the marker is the last thing in the sections container');

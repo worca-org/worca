@@ -1,7 +1,3 @@
-// test/bridge-view-openrouter-row.test.mjs
-// The OpenRouter row on the Providers tab (models-menu P2, Task 6): its place after Copilot, a body with no head, intro
-// or badge (the broker pill starts it while the broker is on), its fields and what Save collects from them, the OpenAI-compatible row without its old preset, and providerRowOf, which
-// sends a catalogue Sign in to the row that holds the model's key.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -59,7 +55,6 @@ test('the row shows the stored settings, and Save collects them (the key only wh
   row.querySelector('.mv-or-order').value = ' xai ,';
   assert.deepEqual(collectOpenRouterRow(row), { apiKey: '', maxConcurrent: 4, order: ['xai'], sort: 'price', allowFallbacks: false });
   assert.equal(collectOpenRouterRow(renderProvidersTab(state(), { doc }).querySelector('.mv-pv-row[data-provider="copilot"]')), null);
-  // An empty key field is "untouched" too: its original is '' (set even then), so a typed key is the change.
   const empty = renderProvidersTab(state({ ...OPENROUTER, keySet: false, keySource: null, keyMasked: null }), { doc });
   const emptyKey = orRow(empty).querySelector('.mv-pv-key');
   assert.equal(emptyKey.dataset.original, '');

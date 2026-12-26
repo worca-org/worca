@@ -1,6 +1,3 @@
-// test/design-write-guard.test.mjs — the Design write guard (plan Task 3; L1.4-L1.7): the pure decision on every write
-// tool, dot segments below an allowed dir, Windows forms, server-side links, new files and links (POSIX), the hook CLI,
-// the real hook command through the hook shell with awkward folder names, and the hook entry itself.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, symlinkSync, rmSync, realpathSync, existsSync, writeFileSync } from 'node:fs';
@@ -104,7 +101,7 @@ test('new files and links: a new file in new folders passes; a link out and a da
 });
 
 const CLI = fileURLToPath(new URL('../src/core/design/write-guard-cli.mjs', import.meta.url));
-const runHook = (args, payload) => spawnSync(process.execPath, [CLI, ...args], { input: typeof payload === 'string' ? payload : JSON.stringify(payload), encoding: 'utf8', timeout: 30_000 });
+const runHook = (args, payload, cli = CLI) => spawnSync(process.execPath, [cli, ...args], { input: typeof payload === 'string' ? payload : JSON.stringify(payload), encoding: 'utf8', timeout: 30_000 });
 
 test('the hook CLI: exit 0 only for an allowed write; 2 with the reason for anything else', () => {
   const d = realpathSync.native(tmpDir('dwg-'));
@@ -116,10 +113,26 @@ test('the hook CLI: exit 0 only for an allowed write; 2 with the reason for anyt
   rmSync(d, { recursive: true, force: true });
 });
 
+test('the hook CLI started through a link refuses a write outside its folders too', POSIX, () => {
+  const d = realpathSync.native(tmpDir('dwg-'));
+  const link = join(d, 'guard.mjs');
+  symlinkSync(CLI, link);
+  const no = runHook([d], W(join(tmpdir(), 'elsewhere.html')), link);
+  assert.equal(no.status, 2); assert.match(no.stderr, NO);
+  assert.equal(runHook([d], W(join(d, 'a.html')), link).status, 0);
+});
+
+test('the hook CLI still exits 2 when the reason of its refusal cannot be written', () => {
+  const d = realpathSync.native(tmpDir('dwg-'));
+  const closed = join(d, 'closed.mjs');
+  writeFileSync(closed, "process.stderr.write = () => { throw new Error('closed'); };\n");
+  const r = spawnSync(process.execPath, ['--import', pathToFileURL(closed).href, CLI, d], { input: JSON.stringify(W(join(tmpdir(), 'elsewhere.html'))), encoding: 'utf8', timeout: 30_000 });
+  assert.equal(r.status, 2);
+});
+
 test('the hook CLI: an uncaught error, or a request whose end never runs, still exits 2', () => {
   const d = realpathSync.native(tmpDir('dwg-'));
   const boom = join(d, 'boom.mjs'); const mute = join(d, 'mute.mjs');
-  // Preloaded before the CLI: every 'end' listener throws outside the CLI's own try, or is never registered.
   writeFileSync(boom, "const on = process.stdin.on.bind(process.stdin);\nprocess.stdin.on = (ev, fn) => on(ev, ev === 'end' ? () => { throw new Error('boom'); } : fn);\n");
   writeFileSync(mute, "const on = process.stdin.on.bind(process.stdin);\nprocess.stdin.on = (ev, fn) => (ev === 'end' ? process.stdin : on(ev, fn));\n");
   const run = (pre) => spawnSync(process.execPath, ['--import', pathToFileURL(pre).href, CLI, d], { input: JSON.stringify(W(join(d, 'a.html'))), encoding: 'utf8', timeout: 30_000 });
@@ -132,7 +145,6 @@ test('the hook CLI: an uncaught error, or a request whose end never runs, still 
 test('the hook CLI: a request whose stdin never closes is refused by its timer (exit 2, never 0, never a hang)', async () => {
   const d = realpathSync.native(tmpDir('dwg-'));
   const fast = join(d, 'fast.mjs');
-  // Preloaded before the CLI: its 20 s timer fires after 50 ms. stdin stays open, so only the timer can end the run.
   writeFileSync(fast, 'const st = globalThis.setTimeout;\nglobalThis.setTimeout = (fn, ms, ...a) => st(fn, ms === 20000 ? 50 : ms, ...a);\n');
   const child = spawn(process.execPath, ['--import', pathToFileURL(fast).href, CLI, d], { stdio: ['pipe', 'ignore', 'pipe'] });
   child.stdin.write(JSON.stringify(W(join(d, 'a.html'))));
@@ -163,8 +175,6 @@ test('the real hook command, through the hook shell, with awkward folder names',
     assert.equal(sh(W(join(dir, 'a.html'))).status, 0, name);
     assert.equal(sh(W(join(base, 'outside.html'))).status, 2, name);
   }
-  // A hook that cannot launch (node moved by an upgrade) or whose CLI cannot load exits 127 or 1, which Claude Code
-  // reads as "no decision" and runs the tool: the command itself turns any such exit into 2.
   const { command } = writeGuardHookEntry({ allowedDirs: [base] }).hooks[0];
   const node = JSON.stringify(process.execPath.replaceAll('\\', '/'));
   assert.ok(command.startsWith(`${node} `), command);

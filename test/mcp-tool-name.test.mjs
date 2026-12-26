@@ -1,4 +1,3 @@
-// test/mcp-tool-name.test.mjs — §9.7: the one MCP tool-name parser the Ask reducer and panel share.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseMcpToolName } from '../src/shared/mcp-tool-name.mjs';
@@ -11,8 +10,6 @@ test('parseMcpToolName splits at the first __ after the server (server names nev
   for (const n of ['Read', 'mcp__worca', 'mcp____x', '', null, undefined]) assert.equal(parseMcpToolName(n), null, String(n));
 });
 
-// §10: the first-party API's 400 on an over-long MCP tool name — one definition for the pipeline warning
-// (run-harness.mjs) and Ask's muted line (ask/turn.mjs). Bounded quantifiers: it runs in the server process.
 import { MCP_TOOL_NAME_400_RE, MCP_TOOL_NAME_TOO_LONG } from '../src/shared/mcp-tool-name.mjs';
 
 test('MCP_TOOL_NAME_400_RE matches the API 400 for both limits and nothing else; linear on a long line', () => {

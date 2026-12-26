@@ -1,10 +1,7 @@
-// ui/public/tool-browser.mjs — the tool panel's Browser tab (issue 1064): back, forward, reload, an address bar and
-// Open externally over one iframe. A local address (localhost, 127.x, [::1]) goes through Worca's preview proxy
-// (/preview/<port>/<token>/, src/core/preview-proxy.mjs), so a hosted Worca shows the server's dev server; the frame is
-// sandboxed without allow-same-origin, so the app cannot reach Worca's API. Other sites load directly in their own
-// origin. With no address, the tab offers the scope's running services and the project's dev server ("Use this"
-// saves it as a project Action, then starts it). Slice 3 (open_tab, screenshot_tab, read_tab) reads `tab.state.url`.
+import { button, h } from './dom.mjs';
 import { icon } from './icons.mjs';
+import { jsonResult, refusalText } from './http.mjs';
+import { bareReason } from './action-errors.mjs';
 import { runQuery } from './tool-tabs.mjs';
 import { isLoopbackName, classifyUrl } from '../../src/shared/preview-url.mjs';
 export { isLoopbackName, classifyUrl };
@@ -13,11 +10,10 @@ export const RECENT_KEY = 'worca-cc.browser.recent';
 const RECENT_MAX = 8;
 const HISTORY_MAX = 25;
 const LOAD_TIMEOUT_MS = 4000;
-const URL_MAX = 2048;   // a page that keeps its state in the address must not fill localStorage (tab state, recent list)
+const URL_MAX = 2048;
 const WAIT_MS = 180000;
 const SANDBOX_LOCAL = 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads';
-const SANDBOX_EXTERNAL = `${SANDBOX_LOCAL} allow-same-origin`;   // its own origin: allow-same-origin gives it nothing of Worca's
-/** What the proxy's own pages say (sendPreviewNote's codes), as the tab shows them. */
+const SANDBOX_EXTERNAL = `${SANDBOX_LOCAL} allow-same-origin`;
 const NOTE = Object.freeze({
   PORT_NOT_ALLOWED: 'Worca previews only the Actions port range and running Actions here. Settings › Runs › Actions › Preview ports decides which ports open.',
   SELF: 'Worca does not preview itself.',
@@ -28,8 +24,6 @@ const NOTE = Object.freeze({
   WORCA_INSTANCE: 'This port runs a Worca. Open it in a browser tab of its own.',
 });
 
-
-/** The app's own address for a proxied page address (the shim reports the frame's real location), or null. */
 export function logicalFromProxy(href, port, base) {
   try {
     const u = new URL(href);
@@ -45,16 +39,14 @@ export function readRecentUrls(storage) {
 }
 function rememberUrl(storage, url) {
   if (url.length > URL_MAX) return;
-  try { storage?.setItem(RECENT_KEY, JSON.stringify([url, ...readRecentUrls(storage).filter((u) => u !== url)].slice(0, RECENT_MAX))); } catch { /* private mode */ }
+  try { storage?.setItem(RECENT_KEY, JSON.stringify([url, ...readRecentUrls(storage).filter((u) => u !== url)].slice(0, RECENT_MAX))); } catch {}
 }
 
-/** The project whose dev server a tab offers: a project tab's own, a chat's pinned one, a project run's. */
 function projectOf(scope) {
   if (!scope) return null;
   if (scope.type === 'project') return scope.id;
   return scope.workspaceId ? null : scope.projectKey || null;
 }
-/** Running services that belong to the tab's scope (its run, or its project's runs). */
 function servicesFor(list, scope) {
   const pk = projectOf(scope);
   return (Array.isArray(list) ? list : []).filter((s) => s && s.kind === 'service' && typeof s.url === 'string' && s.url
@@ -62,7 +54,6 @@ function servicesFor(list, scope) {
 }
 
 const oneLine = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').trim();
-/** picked-element-<time>.md: what the extension's page-capture.md says about an area capture (untrusted page DATA). */
 export function pickMarkdown({ url, selector, snippet = '', box = null, viewport, shot = null }) {
   const longest = (String(snippet).match(/`+/g) || []).reduce((n, s) => Math.max(n, s.length), 0);
   const fence = '`'.repeat(Math.max(3, longest + 1));
@@ -78,44 +69,21 @@ export function pickMarkdown({ url, selector, snippet = '', box = null, viewport
 }
 const cleanBox = (r) => (r && ['x', 'y', 'width', 'height'].every((k) => Number.isFinite(r[k])) ? { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) } : null);
 
-/** The host a Browser tab really shows (WHATWG URL gives an international name as xn--…), and whether it is one. */
 export function hostLabel(url) {
   try { const host = new URL(url).host; return { host, intl: /(^|\.)xn--/i.test(host) }; } catch { return { host: '', intl: false }; }
 }
 
-/**
- * `services()`: the running Actions instances (app.js state.actionsRunning); `onServices(fn)`: called after every
- * refresh of that list, answers an unsubscribe; `openExternal(url)`: a new browser tab (tests replace it);
- * `loadTimeoutMs`, `waitMs`: the slow-page note and the wait for a started service (tests shorten them).
- * `onPick(files, { note })`: the picked element's screenshot and selector files for the chat composer (null: no Pick).
- */
 export function createBrowserKind({ doc, win, fetch, storage = null, services = () => [], onServices = () => () => {}, openExternal = null,
   loadTimeoutMs = LOAD_TIMEOUT_MS, waitMs = WAIT_MS, onPick = null, frameCheck = null, frameRefused = () => false }) {
-  const live = new Map();   // tab id → { epoch, frame, timer, off, onMessage, nav }
-  // tab id → { instanceId, queued }: a Use this start still waiting for its ready check. Kept across a remount (the
-  // person switched tabs or hid the panel), which then waits again instead of losing the auto-open.
+  const live = new Map();
   const pending = new Map();
-  const make = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
-  const iconButton = (name, label, onClick) => {
-    const b = make('button', 'btn btn-sm btn-quiet btn-icon');
-    b.type = 'button';
-    b.setAttribute('aria-label', label);
-    b.title = label;
-    b.append(icon(doc, name, 14));
-    b.addEventListener('click', onClick);
-    return b;
-  };
+  const make = (tag, cls, text) => h(doc, tag, cls, text);
+  const iconButton = (name, label, onClick) => button(doc, null, { size: 'sm', variant: 'quiet', cls: 'btn-icon', icon: icon(doc, name, 14),
+    title: label, label, onClick });
   const external = (url) => (openExternal ? openExternal(url) : win.open(url, '_blank', 'noopener,noreferrer'));
-  async function call(method, url, body) {
-    let res;
-    try {
-      res = await fetch(url, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
-    } catch {   // Worca restarting or the network gone: say so, never leave the tab blank or Use this disabled
-      return { ok: false, status: 0, data: { error: 'Worca did not answer. Try again in a moment.' } };
-    }
-    let data = null;
-    try { data = await res.json(); } catch { data = null; }
-    return { ok: res.ok, status: res.status, data: data || {} };
+  async function call(method, url, body, { asks = method === 'GET' } = {}) {
+    const r = await jsonResult(method, url, body, { fetch });
+    return r.status === 0 ? { ...r, data: { error: refusalText(0, null, asks ? 'GET' : method) } } : r;
   }
   const pageIsLocal = () => isLoopbackName(win.location?.hostname || '');
 
@@ -151,8 +119,6 @@ export function createBrowserKind({ doc, win, fetch, storage = null, services = 
     l.host = make('span', 'tool-browser-host');
     form.append(l.host);
     form.addEventListener('submit', (e) => { e.preventDefault(); l.typed = false; go(input.value); });
-    // Only what the person typed is kept against the page's reports: the input has focus after every activation
-    // (kind.focus), so a redirect landing then must still move the bar.
     input.addEventListener('input', () => { l.typed = true; });
     input.addEventListener('blur', () => { l.typed = false; });
     const ext = iconButton('external', 'Open in your browser', () => openOutside());
@@ -175,7 +141,6 @@ export function createBrowserKind({ doc, win, fetch, storage = null, services = 
       ext.disabled = !s.url || !!classifyUrl(s.url).error;
       syncPick();
     };
-    /** aria-disabled, not disabled: a disabled button shows no tooltip, and the tooltip says why (D7). */
     const syncPick = () => {
       const local = l.nav?.kind === 'local' && !!l.frame;
       const why = !onPick ? 'Pick element needs the chat' : !local ? 'Pick element works on local previews (localhost) only' : '';
@@ -188,8 +153,7 @@ export function createBrowserKind({ doc, win, fetch, storage = null, services = 
       if (pick.getAttribute('aria-disabled') === 'true' || !l.frame) return;
       l.picking = !l.picking;
       try { l.frame.contentWindow.postMessage({ type: 'worca-preview:pick', on: l.picking }, '*'); } catch { l.picking = false; }
-      // The shim hears Escape only while its frame has focus; the click on this button left the focus in the panel.
-      if (l.picking) { try { l.frame.focus(); } catch { /* best effort */ } }
+      if (l.picking) { try { l.frame.focus(); } catch {} }
       syncPick();
     }
     async function picked(d) {
@@ -198,7 +162,7 @@ export function createBrowserKind({ doc, win, fetch, storage = null, services = 
       const url = state().url;
       const viewport = { width: Math.round(l.frame?.clientWidth || 0) || 1280, height: Math.round(l.frame?.clientHeight || 0) || 800 };
       const t = Date.now();
-      const r = await call('POST', '/api/tools/browser/pick', { url, selector, viewport });
+      const r = await call('POST', '/api/tools/browser/pick', { url, selector, viewport }, { asks: true });
       if (!current()) return;
       const files = [];
       if (r.ok && typeof r.data.png === 'string') {
@@ -225,10 +189,9 @@ export function createBrowserKind({ doc, win, fetch, storage = null, services = 
       syncPick();
     };
 
-    /** Records a move to `url` (a typed address, a link the page followed) in the tab's own back and forward lists. */
     function record(url, { push = true, title } = {}) {
       const s = state();
-      const same = s.url === url;   // a reload or a remount: keep its title, and the recent list's order
+      const same = s.url === url;
       const patch = { url, title: title || (same ? s.title : undefined) };
       if (push && s.url && !same) {
         patch.back = [...(Array.isArray(s.back) ? s.back : []), s.url].slice(-HISTORY_MAX);
@@ -252,12 +215,11 @@ export function createBrowserKind({ doc, win, fetch, storage = null, services = 
     async function go(text, { push = true } = {}) {
       const c = classifyUrl(text);
       if (c.error) { note(c.error); return; }
-      // Worca's own address (a hosted Worca's name is not loopback) would be framed in Worca's origin with scripts on.
       if (c.kind === 'external' && new URL(c.url).origin === win.location?.origin) { note(NOTE.SELF); return; }
       const epoch = (l.epoch += 1);
       win.clearTimeout(l.timer);
       win.clearTimeout(l.wait);
-      l.nav = null;   // the old page's messages no longer count while the new token is minted
+      l.nav = null;
       record(c.url, { push });
       if (c.kind === 'external') {
         l.nav = { kind: 'external' };
@@ -271,7 +233,7 @@ export function createBrowserKind({ doc, win, fetch, storage = null, services = 
         }, () => {});
         return;
       }
-      const r = await call('POST', '/api/preview/sessions', { port: c.port });
+      const r = await call('POST', '/api/preview/sessions', { port: c.port }, { asks: true });
       if (!current() || l.epoch !== epoch) return;
       if (!r.ok) { note(r.data.error || NOTE[r.data.code] || `The preview did not open (HTTP ${r.status}).`, { outside: pageIsLocal() }); return; }
       l.nav = { kind: 'local', port: c.port, base: r.data.base, path: c.path, remint: 0, moved: false };
@@ -282,8 +244,6 @@ export function createBrowserKind({ doc, win, fetch, storage = null, services = 
       f.setAttribute('sandbox', sandbox);
       f.setAttribute('referrerpolicy', 'no-referrer');
       f.title = 'Page preview';
-      // Another site that refuses framing shows Chrome's own error page, which fires 'load' like any page: so a timed
-      // (external) frame always gets the hint after a moment, never cancelled by 'load'.
       if (timed) {
         l.timer = win.setTimeout(() => {
           if (!current() || l.frame !== f) return;
@@ -301,15 +261,13 @@ export function createBrowserKind({ doc, win, fetch, storage = null, services = 
       l.frame = f;
       syncPick();
     }
-    /** Open externally: the address itself when this page runs on the same machine, else the proxied page in a new
-     *  tab (still sandboxed by its own CSP). */
     async function openOutside() {
       const s = state();
       if (!s.url) return;
       const c = classifyUrl(s.url);
-      if (c.error) { note(c.error); return; }   // never window.open a javascript: or data: address a tab state carries
+      if (c.error) { note(c.error); return; }
       if (c.kind !== 'local' || pageIsLocal()) { external(c.url); return; }
-      const r = await call('POST', '/api/preview/sessions', { port: c.port });
+      const r = await call('POST', '/api/preview/sessions', { port: c.port }, { asks: true });
       if (r.ok) external(`${win.location.origin}${r.data.base}${c.path.slice(1)}`);
       else note(r.data.error || 'The preview did not open.');
     }
@@ -321,11 +279,8 @@ export function createBrowserKind({ doc, win, fetch, storage = null, services = 
       if (d.type === 'worca-preview:location' && l.nav?.kind === 'local' && typeof d.href === 'string') {
         const url = logicalFromProxy(d.href, l.nav.port, l.nav.base);
         if (!url || url.length > URL_MAX) return;
-        // A page the frame went on to (a followed link) starts with its pick shim off: arm it again while picking.
-        if (l.picking) { try { l.frame.contentWindow.postMessage({ type: 'worca-preview:pick', on: true }, '*'); } catch { /* the frame went */ } }
+        if (l.picking) { try { l.frame.contentWindow.postMessage({ type: 'worca-preview:pick', on: true }, '*'); } catch {} }
         const title = typeof d.title === 'string' && d.title.trim() ? d.title.trim().slice(0, 80) : undefined;
-        // The page's first report after a load is where it landed (a redirect, /about → /login): that replaces the
-        // address it was opened at, as replaceState does; a later pushState or followed link is a step of its own.
         const replace = !l.nav.moved || d.replace === true;
         l.nav.moved = true;
         if (url === state().url) { if (title !== state().title) api.setTabState(tab.id, { title }); return; }
@@ -333,11 +288,10 @@ export function createBrowserKind({ doc, win, fetch, storage = null, services = 
         return;
       }
       if (d.type === 'worca-preview:pick-cancel') { l.picking = false; syncPick(); return; }
-      // Only while the panel asked for a pick: the page shares the frame and could post one itself.
       if (d.type === 'worca-preview:picked') { if (l.picking && l.nav?.kind === 'local') { l.picking = false; syncPick(); void picked(d); } return; }
       if (d.type !== 'worca-preview:note' || l.nav?.kind !== 'local') return;
       if (d.code === 'FRAME_REFUSED') { note('This site cannot be shown here.', { outside: true }); return; }
-      if ((d.code === 'TOKEN_UNKNOWN' || d.code === 'TOKEN_EXPIRED') && l.nav.remint < 1) {   // the server restarted: once
+      if ((d.code === 'TOKEN_UNKNOWN' || d.code === 'TOKEN_EXPIRED') && l.nav.remint < 1) {
         const remint = l.nav.remint + 1;
         go(state().url, { push: false }).then(() => { if (l.nav) l.nav.remint = remint; });
         return;
@@ -346,13 +300,11 @@ export function createBrowserKind({ doc, win, fetch, storage = null, services = 
     };
     win.addEventListener('message', l.onMessage);
 
-    // ── no address yet: the scope's running services and the dev server offer ──
     function empty() {
       const box = make('div', 'tool-browser-empty');
       box.append(make('p', 'tool-note', 'Type an address above, or open a running service.'));
       const list = make('div', 'tool-browser-services');
       const paint = () => {
-        // A repaint under a focused row keeps the focus on that service's row (a service started or stopped meanwhile).
         const had = list.contains(doc.activeElement) ? doc.activeElement.dataset.instanceId : null;
         list.replaceChildren();
         for (const s of servicesFor(services(), api.scopeFor(tab))) {
@@ -372,7 +324,6 @@ export function createBrowserKind({ doc, win, fetch, storage = null, services = 
       view.replaceChildren(box);
       const key = projectOf(api.scopeFor(tab));
       const wait = pending.get(tab.id);
-      // A start from before this mount (or one that lands after it: adopt hands it over) waits here.
       l.resume = (w) => { offer.replaceChildren(); waitFor(w, sayInto(offer)); };
       if (wait) l.resume(wait);
       else if (key) loadOffer(key, offer);
@@ -406,15 +357,17 @@ export function createBrowserKind({ doc, win, fetch, storage = null, services = 
       const action = saved.data.action;
       say(`Saved as the project Action "${action.label}". Starting it…`);
       const started = await start(key, action.id);
-      if (!started.ok) { say(started.data.error || `Saved, but it did not start (HTTP ${started.status}).`); return; }
+      if (!started.ok) {
+        const why = started.data.error;
+        say(started.status === 0 ? `Saved, but it may not have started: ${bareReason(why)}.` : why || `Saved, but it did not start (HTTP ${started.status}).`);
+        return;
+      }
       const wait = { instanceId: started.data.instanceId, queued: started.data.queued === true };
-      if (!api.tab(tab.id)) return;   // closed meanwhile
+      if (!api.tab(tab.id)) return;
       pending.set(tab.id, wait);
-      const now = live.get(tab.id);   // remounted meanwhile (another tab, the panel hidden): the new mount waits
+      const now = live.get(tab.id);
       if (now === l) waitFor(wait, say); else now?.resume?.(wait);
     }
-    /** A run tab starts it in its run (checked out first when needed); a project or chat tab in the project's newest
-     *  finished run, like the Actions editor's Try (POST /api/projects/:key/actions/:id/try). */
     async function start(key, actionId) {
       const scope = api.scopeFor(tab);
       if (scope.type !== 'run') {
@@ -434,8 +387,6 @@ export function createBrowserKind({ doc, win, fetch, storage = null, services = 
       }
       return r;
     }
-    /** Opens the instance's address once its ready check passes; a stop or a failed ready check ends the wait. A start
-     *  queued behind the checkout's setup command (an install) shows up only once setup is done. */
     function waitFor(wait, say) {
       let seen = false;
       const done = (text) => { pending.delete(tab.id); win.clearTimeout(l.wait); l.offWait?.(); l.offWait = null; if (text) say(text); };
@@ -464,7 +415,6 @@ export function createBrowserKind({ doc, win, fetch, storage = null, services = 
 
   return {
     kind: 'browser', label: 'Browser', icon: 'globe', order: 20,
-    // Not Ctrl+Shift+L: off a Mac that is the Chat page's "focus the chats list" (list-keys.mjs, ⌘ is Ctrl there).
     shortcut: { code: 'KeyF', key: 'F', ctrl: true, shift: true, label: 'Ctrl+Shift+F' },
     title: (tab) => tab.state.title || (() => { const c = classifyUrl(tab.state.url); return c.error ? 'Browser' : new URL(c.url).host; })(),
     mount,

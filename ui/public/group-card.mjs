@@ -1,18 +1,9 @@
-// ui/public/group-card.mjs — the group page's card (group card plan, Task 5): the headline with its stage word, time and
-// cost at the top right, the help sentence, the line of runs, and one action row. The words come from
-// src/shared/run-group-words.mjs (groupCard); the buttons are the existing handlers: the model's verbs go through
-// run-status-card.mjs syncActions, the sequence and PR verbs through run-head.mjs groupHead. Classes `gcard-*`.
 import { syncActions } from './run-status-card.mjs';
 import { paintRunsLine, watchRunsLine } from './runs-line.mjs';
 import { paintStatusDot } from './status-dot.mjs';
+import { h as el, setText, setHidden } from './dom.mjs';
 
-const el = (doc, tag, cls, text = '') => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
-const setText = (e, t) => { if (e.textContent !== t) e.textContent = t; };
-const setHidden = (e, h) => { if (e.hidden !== h) e.hidden = h; };
-
-// Verbs the model's own buttons carry; every other verb is groupHead's (the sequence answers, Create PR, View PR).
 const MODEL_VERBS = new Set(['answer', 'resume', 'start-now', 'cancel', 'retry', 'report']);
-// The action row's mark: a status dot per tone (an ask is the 14px blue disc with its "?").
 const MARK = Object.freeze({
   asks: { state: 'needs-you', dot: 'ask', symbol: 'question', word: 'Asks you' },
   failed: { state: 'failed', dot: 'red', symbol: 'alert', word: 'Failed' },
@@ -23,7 +14,6 @@ const MARK = Object.freeze({
   merged: { state: 'merged', dot: 'violet', word: 'Merged' },
 });
 
-/** The card skeleton, built once per page. */
 export function buildGroupCard(doc) {
   const card = el(doc, 'section', 'gcard');
   const body = el(doc, 'div', 'gcard-body');
@@ -45,7 +35,7 @@ export function buildGroupCard(doc) {
   act.hidden = true;
   const text = el(doc, 'div', 'gcard-act-text');
   const info = el(doc, 'div', 'gcard-act-info');
-  info.append(el(doc, 'div', 'gcard-act-title'), el(doc, 'div', 'gcard-act-help'));
+  info.append(el(doc, 'div', 'gcard-act-title'), el(doc, 'div', 'gcard-act-help'), el(doc, 'div', 'gcard-act-why'));
   text.append(el(doc, 'span', 'gcard-act-icon'), info);
   const btns = el(doc, 'div', 'gcard-act-btns');
   const slot = el(doc, 'span', 'rd-pr-slot');
@@ -61,10 +51,6 @@ export function buildGroupCard(doc) {
   return card;
 }
 
-/**
- * Paint `gc` (run-group-words groupCard) into `root` (idempotent: the page's hold rule, a live update never moves the card).
- * `opts`: { cost, onAction(verb, btn), paintHead?(acts, slot, head), head (groupHead's result), labels?, plain?, skip? }.
- */
 export function paintGroupCard(root, gc, opts = {}) {
   const $ = (s) => root.querySelector(s);
   setText($('.gcard-title'), gc.headline);
@@ -87,12 +73,16 @@ export function paintGroupCard(root, gc, opts = {}) {
   setHidden(act, !a);
   const modelHost = $('.gcard-act-model');
   const headHost = $('.gcard-act-head');
+  const why = $('.gcard-act-why');
+  const whyText = (a && a.why) || '';
+  setText(why, whyText);
+  why.title = whyText;
+  setHidden(why, !whyText);
   if (!a) {
     syncActions(modelHost, { actions: [] }, { onAction: opts.onAction });
     if (opts.paintHead && opts.head) opts.paintHead(headHost, $('.rd-pr-slot'), opts.head);
     return;
   }
-  // The dot is a child of the 16x22 slot: paintStatusDot owns its element's class and size, so the slot never sizes it.
   const icon = $('.gcard-act-icon');
   if (icon.dataset.tone !== a.icon) {
     icon.dataset.tone = a.icon;

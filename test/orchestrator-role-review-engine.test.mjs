@@ -1,12 +1,7 @@
-// test/orchestrator-role-review-engine.test.mjs — the engine role-review step on a hand-built workflow that is not
-// Shaper: a `reviewer` node declares `correctness` and `security` in its config and nothing else. The run fans out one
-// independent slice per role, records each role with the model and effort its slice ran on (run > project > template,
-// else the node's pair), merges the findings and hands plan and findings to one refiner. Mock mode, a git dir, no server.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile, writeFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir, templateRepo } from './helpers/git-dir.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
@@ -66,7 +61,6 @@ before(async () => {
 
 const marker = (p, k) => (new RegExp(`^${k}: (.*)$`, 'm').exec(p) || [])[1] || '';
 
-/** One mock run of the hand-built graph; every spawn's prompt and the pair its runner was handed. */
 async function runOnce({ dir = gitDir('role-engine'), overlay } = {}) {
   const spawns = [];
   _testing.runClaude = (o) => { spawns.push({ prompt: o.prompt, model: o.model, effort: o.effort }); return runClaude(o); };
@@ -101,7 +95,6 @@ test('a hand-built reviewer node: 2 parallel slices, each with only its own role
   assert.deepEqual(rr.rounds[0].roles.map((r) => [r.key, r.label]), [['correctness', 'Correctness'], ['security', 'Security']]);
   assert.deepEqual(pairs(orch), { correctness: ['claude-sonnet-5-5', 'medium'], security: ['claude-haiku-4-5', 'high'] },
     'security: the template pick; correctness: no pick, the node\'s pair');
-  // The record names what ran: the pair handed to the slice's runner.
   for (const s of roleSpawns(spawns)) {
     const rec = rr.rounds[0].roles.find((r) => r.key === marker(s.prompt, 'MOCK_PERSPECTIVE'));
     assert.deepEqual([s.model, s.effort], [rec.model, rec.effort]);
@@ -149,7 +142,6 @@ test('a role that names only an effort runs on the node\'s model with the role\'
   }
 });
 
-// A usage limit during a role slice names the connection that ROLE ran on, not the node's (D8).
 const LIMIT_ERR = () => new Error("claude exited with code 1: You've hit your session limit · resets 6pm (Europe/Sofia)");
 async function limitedRun(limitedRole) {
   const { addGlobalModel, listGlobalModels } = await import('../src/core/settings.mjs');
@@ -179,8 +171,6 @@ test('a usage limit on a role slice that runs on the node\'s model is the sign-i
   assert.doesNotMatch(res.detail, /limit: /);
 });
 
-// ── dispositions and counts (#990 slice 3): any sink answers in the dispositions file the findings name ──
-
 const isCounts = (c) => !!c && ['raised', 'fixed', 'disputed', 'open'].every((k) => Number.isInteger(c[k]) && c[k] >= 0)
   && c.raised === c.fixed + c.disputed + c.open;
 const auditOf = (orch) => getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ?').all(orch.getState().id).map((r) => r.text);
@@ -195,7 +185,6 @@ async function withKnobs(vars, fn) {
 }
 const NO_KNOBS = { WORCA_MOCK_DISPOSITIONS: undefined, WORCA_MOCK_CONFLICTS: undefined };
 
-/** One mock run; `onSpawn(o, orch)` runs before each spawn, `afterSpawn(o, orch)` after it. */
 async function runWith({ id = workflowId, dir = gitDir('role-engine-disp'), onSpawn, afterSpawn } = {}) {
   let orch = null;
   const spawns = [];
@@ -287,8 +276,6 @@ test('an implementer sink records the same counts; its fix input carries the fin
   assert.doesNotMatch(hook, /implementer/, 'the hook has no implementer branch');
 });
 
-// ── the diff target (#990 slice 4): the same step reviews the implementation; a blocking round fires `review` ──
-
 const DIFF_REVIEW = { roles: ROLE_REVIEW.roles.map(({ key, label }) => ({ key, label })), source: 'declared', target: 'diff', sink: 'implementer' };
 const GRAPH_DIFF = {
   name: 'Code role reviewers', domain: 'coding',
@@ -313,10 +300,8 @@ test('a hand-built reviewer with target diff: 2 slices on the diff, a blocking r
     onSpawn: (o, orch) => { if (marker(o.prompt, 'MOCK_ROLE') === 'implementer') atImpl.push(structuredClone(orch.state.roleReviews?.rounds.at(-1) ?? null)); },
   }));
   const rounds = orch.state.roleReviews.rounds;
-  // (a) round 1: both roles, against the diff, owned by the node
   assert.deepEqual(rounds.map((r) => [r.pass, r.round, r.node, r.target]), [[1, 1, 'n_reviewer', 'diff'], [1, 2, 'n_reviewer', 'diff']]);
   assert.deepEqual(rounds[0].roles.map((r) => r.key), ['correctness', 'security']);
-  // (b) every slice is a code review of the diff
   const slicePrompts = spawns.filter((p) => marker(p, 'MOCK_PERSPECTIVE'));
   assert.equal(slicePrompts.length, 3, '2 in round 1, correctness alone in round 2');
   for (const p of slicePrompts) {
@@ -324,7 +309,6 @@ test('a hand-built reviewer with target diff: 2 slices on the diff, a blocking r
     assert.match(p, /You review this diff as \*\*(Correctness|Security)\*\* only/);
     assert.match(p, /Inspect the diff with `git diff/);
   }
-  // (c) the implementer fixes round 1's merged findings; the round is born with counts
   const execs = orch._graphSnapshot.execs;
   const impls = execs.filter((e) => e.nodeId === 'n_impl').sort((a, b) => a.ordinal - b.ordinal);
   assert.equal(impls.length, 2);
@@ -335,11 +319,9 @@ test('a hand-built reviewer with target diff: 2 slices on the diff, a blocking r
   assert.equal(marker(fixPrompt, 'MOCK_IN'), fixPath);
   assert.ok(isCounts(atImpl[1].counts) && atImpl[1].counts.raised === 2, JSON.stringify(atImpl[1].counts));
   assert.equal(rounds[0].dispositions, fixPath.replace(/\.md$/, '-dispositions.json'));
-  // (d) round 2 reviews correctness only; the run ends through pass
   assert.deepEqual(rounds[1].roles.map((r) => [r.key, r.skipped]), [['correctness', false], ['security', true]]);
   assert.ok(orch._graphSnapshot.outputs['n_reviewer.pass'], 'pass fired');
   assert.deepEqual(rounds[0].counts, { raised: 2, fixed: 2, disputed: 0, open: 0 }, 'the mock implementer answered both');
-  // (e) the review's progress and its reviews rows, as a plain reviewer records them
   assert.equal(orch.state.progressFacts.reviews.n_reviewer.blocking, 0);
   assert.equal(orch.state.progressFacts.reviews.n_reviewer.pass, 2);
   const rows = getDb().prepare('SELECT kind, cycle FROM reviews WHERE pipeline_id = ? ORDER BY cycle').all(orch.getState().id);
@@ -367,7 +349,6 @@ test('a fix fed through an or by another review leaves the role round\'s counts 
   const impls = orch._graphSnapshot.execs.filter((e) => e.nodeId === 'n_impl').sort((a, b) => a.ordinal - b.ordinal);
   assert.ok(impls.length >= 2, 'the second review sent a fix');
   assert.doesNotMatch(impls[1].bindings.fix.path, /role-findings/, 'the fix is the other review\'s');
-  // A clean round ended its pass: the other review's fix opens a new pass, and every role reviews it.
   assert.deepEqual(orch.state.roleReviews.rounds.slice(0, 2).map((r) => [r.pass, r.round]), [[1, 1], [2, 1]]);
   assert.deepEqual(orch.state.roleReviews.rounds[1].roles.map((r) => [r.key, !!r.skipped]), [['correctness', false], ['security', false]]);
   assert.ok(spawns.filter((p) => marker(p, 'MOCK_ROLE') === 'code-review').length >= 4, 'both roles ran on both firings');

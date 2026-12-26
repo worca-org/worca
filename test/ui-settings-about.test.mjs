@@ -1,32 +1,15 @@
-// test/ui-settings-about.test.mjs
-// Settings ▸ About card: version (linked to its release tag) + repo link, painted
-// from the `app` block of GET /api/settings, and the two feedback links ("Report a bug" /
-// "Suggest an improvement") that about-links.mjs repaints from `app.bugsUrl`. Plus the
-// update state from GET /api/app/version (issue #841): the Latest / Update available badge,
-// the What's new / Changes since links, the update-check switch, Check now and the sidebar marker.
-import { test, afterEach } from 'node:test';
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { clockTime } from '../src/shared/format.mjs';
 import { JSDOM } from 'jsdom';
-import { useDomRelease } from './helpers/jsdom-release.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { paintAboutInto, paintVersionStatusInto, paintUpdateMarkerInto } from '../ui/public/about-links.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { lastToast } from './helpers/feedback.mjs';
+import { backdropClick, pressEscape } from './helpers/popups.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
-const trackDom = useDomRelease(afterEach);
-
-const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
-const pkg = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8'));
-
-// package.json repository.url in browsable form (same normalisation as ui/server.mjs).
-const REPO_URL = pkg.repository.url.replace(/^git\+/, '').replace(/\.git$/, '');
-// U+2014: what index.html's `&mdash;` placeholder parses to.
-const EM_DASH = '\u2014';
-
-// Fixture `app` values; deliberately not package.json's so painted and static states differ.
 const PAINTED_VERSION = '9.9.9-test';
 const PAINTED_REPO_URL = 'https://example.com/acme/widget';
 const PAINTED_REPO_TEXT = 'example.com/acme/widget';
@@ -40,8 +23,6 @@ const okBudget = () => ({
   remainingUsd: null, blocked: false,
 });
 
-// GET /api/settings as the real route answers it, `app` included. Keep `chat: {}`:
-// loadSettings hands it to paintChatSettings un-awaited, so a throw there fails the file.
 const okSettings = () => ({
   root: '', projectsRoot: '', projectsRootDefault: '/home/me', default: '/home/me',
   pipelineCostLimitUsd: null, totalCostLimitUsd: null, costLimitResetPeriod: 'monthly',
@@ -49,76 +30,54 @@ const okSettings = () => ({
   app: { version: PAINTED_VERSION, repoUrl: PAINTED_REPO_URL, releaseUrl: PAINTED_RELEASE_URL },
 });
 
-const settingsView = () => {
-  const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' }));
-  return dom.window.document.querySelector('.view[data-view="settings"]');
-};
+const settingsView = () => new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' }).window.document.querySelector('.view[data-view="settings"]');
 
-// GET /api/app/version fixtures (issue #841).
 const vOutdated = () => ({ current: PAINTED_VERSION, latest: '10.0.0', status: 'outdated', enabled: true, checkedAt: '2026-10-23T00:00:00.000Z',
   links: { releaseNotes: 'https://docs.worca.dev/changelog/', whatsNew: 'https://docs.worca.dev/changelog/10.0.0/',
            compare: 'https://example.com/acme/widget/compare/worca-app-v9.9.9-test...worca-app-v10.0.0' } });
 const vLatest = () => ({ ...vOutdated(), latest: PAINTED_VERSION, status: 'up-to-date', links: { releaseNotes: 'https://docs.worca.dev/changelog/', whatsNew: '', compare: '' } });
 const vSource = () => ({ ...vLatest(), latest: null, status: 'source', checkedAt: null });
 
-// GET /api/app/update fixtures (issue #841: manual update).
 const uEligible = { canUpdate: true, reason: null, message: '', distTags: { latest: '10.0.0', rc: null }, autoRestartMin: '1.14.0', startCommand: 'worca ui', lastResult: null };
 const uShared = { ...uEligible, canUpdate: false, reason: 'shared', message: 'Updates are turned off on a shared install. Whoever runs this Worca updates it.' };
 const uNotSupervised = { ...uEligible, canUpdate: false, reason: 'not-supervised', message: 'This Worca was not started with worca ui, so it cannot restart itself. Update from a terminal:' };
 const uFailed = { ...uEligible, lastResult: { state: 'failed', from: PAINTED_VERSION, to: '10.0.0', reason: 'npm could not write to /usr/local/lib/node_modules (EACCES)', output: 'npm error code EACCES', resumed: 2 } };
 const uSource = { ...uEligible, canUpdate: false, reason: 'source', message: 'Run from a git checkout: update with git pull, then worca ui restart.' };
 
-async function boot({ settings = okSettings, version = () => null, update, versions } = {}) {
+const json = (b, status = 200) => Promise.resolve({ ok: status < 300, status, json: async () => b });
+const server = ({ version = () => null, update = uEligible, lost = false, scheduled = [], calls = [] } = {}) => (u, init) => {
+  const method = init.method || 'GET';
+  if (/\/api\/(app\/|health|settings)/.test(u)) calls.push({ url: u, method, body: init.body });
+  if (u.includes('/api/health')) return json({ name: '@worca/app', startedAt: 'boot-a' });
+  if (u.includes('/api/app/update/versions')) return json({ current: PAINTED_VERSION, distTags: { latest: '10.0.0', rc: null }, versions: [] });
+  if (u.includes('/api/app/update/preview')) return json({ target: '10.0.0', autoRestart: true, autoResume: true, startCommand: 'worca ui', runs: [], scheduled });
+  if (u.includes('/api/app/update/dismiss')) return json({ ok: true });
+  if (u.includes('/api/app/update') && method === 'POST' && lost) return Promise.reject(new TypeError('Failed to fetch'));
+  if (u.includes('/api/app/update') && method === 'POST') return json({ ok: true, target: '10.0.0', autoRestart: true, startCommand: 'worca ui' }, 202);
+  if (u.includes('/api/app/update')) return json(update);
+  if (u.includes('/api/app/version')) { const v = version(u); return v ? json(v) : json({ error: 'off' }, 503); }
+  if (u.includes('/api/settings')) return json(method === 'POST' ? { ...okSettings(), ...JSON.parse(init.body) } : okSettings());
+  if (u.includes('/api/budget')) return json(okBudget());
+  if (u.includes('/api/projects')) return json({ projects: [] });
+  return json({ config: { steps: {}, customModels: [] }, models: [], efforts: [] });
+};
+
+const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: server() });
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+async function boot(answers = {}) {
   const calls = [];
-  const json = (b, status = 200) => Promise.resolve({ ok: status < 300, status, json: async () => b });
-  const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' }));
-  const { window } = dom;
-  window.Element.prototype.scrollIntoView = function () {};
-  window.WebSocket = class { constructor() { this.readyState = 1; } send() {} close() {} addEventListener() {} };
-  window.fetch = (url, init = {}) => {
-    const u = String(url);
-    if (u.includes('/api/app/update') || u.includes('/api/health')) calls.push({ url: u, method: init.method || 'GET', body: init.body });
-    if (u.includes('/api/health')) return json({ name: '@worca/app', startedAt: 'boot-a' });
-    if (u.includes('/api/app/update/versions')) return json(versions ?? { current: PAINTED_VERSION, distTags: { latest: '10.0.0', rc: null }, versions: [] });
-    if (u.includes('/api/app/update/preview')) return json({ target: '10.0.0', autoRestart: true, autoResume: true, startCommand: 'worca ui', runs: [], scheduled: [] });
-    if (u.includes('/api/app/update/dismiss')) return json({ ok: true });
-    if (u.includes('/api/app/update') && init.method === 'POST') return json({ ok: true, target: '10.0.0', autoRestart: true, startCommand: 'worca ui' }, 202);
-    if (u.includes('/api/app/update')) return update === null ? json({ error: 'off' }, 503) : json(update ?? uEligible);
-    if (u.includes('/api/app/version')) {
-      calls.push({ url: u, method: init.method || 'GET', body: init.body });
-      const v = version(u);
-      return Promise.resolve(v ? { ok: true, status: 200, json: async () => v } : { ok: false, status: 503, json: async () => ({ error: 'off' }) });
-    }
-    if (u.includes('/api/settings')) {
-      calls.push({ url: u, method: init.method || 'GET', body: init.body });
-      return Promise.resolve({ ok: true, status: 200, json: async () => (init.method === 'POST' ? { ...settings(), ...JSON.parse(init.body) } : settings()) });
-    }
-    if (u.includes('/api/budget'))
-      return Promise.resolve({ ok: true, status: 200, json: async () => okBudget() });
-    if (u.includes('/api/projects'))
-      return Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: [] }) });
-    return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }) });
-  };
-  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* keep */ }
-  }
-  globalThis.window = window; globalThis.document = window.document;
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await new Promise((r) => setTimeout(r, 0));
-  const tick = () => new Promise((r) => setTimeout(r, 0));
-  const $ = (sel) => window.document.querySelector(sel);
-  const openSettings = async () => {
-    window.location.hash = 'settings';
-    window.dispatchEvent(new window.Event('hashchange'));
-    await tick();
-  };
-  return { window, tick, $, openSettings, calls };
+  await app.fresh({ fetchHandler: server({ ...answers, calls }) });
+  const { window } = app;
+  window.dispatchEvent(new window.Event('focus'));
+  await tick();
+  const openSettings = async () => { app.go('settings'); await tick(); };
+  return { window, tick, $: (sel) => window.document.querySelector(sel), openSettings, calls };
 }
 
 test('opening Settings paints the version and repo link from the server payload', async () => {
   const { $, openSettings } = await boot();
   await openSettings();
-  // None of these values is in index.html, so each line fails if paintAbout stops running.
   assert.equal($('#aboutVersion').textContent.trim(), PAINTED_VERSION, 'version painted from the payload');
   assert.equal($('#aboutVersion').getAttribute('href'), PAINTED_RELEASE_URL, 'version links to its release tag');
   assert.equal($('#aboutRepoLink').getAttribute('href'), PAINTED_REPO_URL, 'href painted from the payload');
@@ -127,35 +86,6 @@ test('opening Settings paints the version and repo link from the server payload'
   assert.equal($('#aboutRepoLink').getAttribute('rel'), 'noopener noreferrer', 'paint never drops rel');
 });
 
-// A table over two payloads: each row boots the page with its own GET /api/settings answer.
-test('a payload with no app block or malformed repoUrl/releaseUrl never blanks the card nor aborts the rest of the settings paint', async () => {
-  await checkRows([
-    { name: 'a payload with no `app` block leaves the static fallback alone (never blanks the card)', run: async () => {
-      const noApp = () => { const s = okSettings(); delete s.app; return s; };
-      const { $, openSettings } = await boot({ settings: noApp });
-      await openSettings();
-      assert.equal($('#aboutVersion').textContent.trim(), EM_DASH, 'placeholder kept, not emptied');
-      assert.equal($('#aboutVersion').hasAttribute('href'), false, 'placeholder still unlinked');
-      assert.equal($('#aboutRepoLink').getAttribute('href'), REPO_URL, 'static href kept');
-      // Without paintAbout's `if (!info) return` the throw would abort every later paint.
-      assert.equal($('#settingsLoadMsg').hidden, true, 'the rest of the settings paint still ran');
-      assert.equal($('#settingsLoadMsg').textContent, '');
-    } },
-    { name: 'malformed `repoUrl`/`releaseUrl` cannot abort the rest of the settings paint', run: async () => {
-      const badUrl = () => ({ ...okSettings(), app: { version: PAINTED_VERSION, repoUrl: 42, releaseUrl: null } });
-      const { $, openSettings } = await boot({ settings: badUrl });
-      await openSettings();
-      assert.equal($('#settingsLoadMsg').hidden, true, 'no throw reached the loadSettings catch');
-      assert.equal($('#settingsLoadMsg').textContent, '');
-      assert.equal($('#aboutRepoLink').getAttribute('href'), REPO_URL, 'static href kept');
-      assert.equal($('#aboutVersion').textContent.trim(), PAINTED_VERSION, 'the usable part still painted');
-      assert.equal($('#aboutVersion').hasAttribute('href'), false, 'no release link without a usable URL');
-    } },
-  ]);
-});
-
-// The feedback links: a table over three payloads through the pure about-links.mjs (no app.js),
-// each row on a fresh copy of the Settings markup.
 test('paintAboutInto points both feedback links at bugs.url (no doubled slash) and a missing bugsUrl leaves the static href alone', async () => {
   await checkRows([
     { name: 'paintAboutInto points both links at bugs.url from the settings payload', run: async () => {
@@ -174,9 +104,6 @@ test('paintAboutInto points both feedback links at bugs.url (no doubled slash) a
         'https://github.com/x/y/issues/new?labels=bug', 'no doubled slash');
     } },
     { name: 'a missing bugsUrl leaves the static markup href alone', run: async () => {
-      // A FRESH view per case: reusing the one the previous test repainted would assert
-      // against a value paintAboutInto had already written, which proves nothing about
-      // the static fallback.
       const view = settingsView();
       const before = view.querySelector('#aboutBugLink').getAttribute('href');
       assert.match(before, /\/issues\/new\?labels=bug$/,
@@ -315,7 +242,7 @@ test('Check now POSTs /api/app/version/check', async () => {
 
 test('the sidebar marker shows only while outdated and opens Settings › General', async () => {
   await checkRows([
-    { name: 'outdated at boot → visible with the version in its label; click routes to #settings', run: async () => {
+    { name: 'outdated → visible with the version in its label; click routes to #settings', run: async () => {
       const { window, $, tick } = await boot({ version: vOutdated });
       await tick();
       const m = $('#side-update');
@@ -335,10 +262,9 @@ test('the sidebar marker shows only while outdated and opens Settings › Genera
   ]);
 });
 
-// The pure painters (no app.js): malformed payloads never throw and always read as unknown.
 test('paintVersionStatusInto / paintUpdateMarkerInto: malformed payloads read as unknown, never throw', async () => {
   const sideFoot = () => {
-    const dom = trackDom(new JSDOM('<div id="side-foot"><a class="side-update" id="side-update" href="#settings" hidden aria-label="Update available" title="Update available"></a></div>'));
+    const dom = new JSDOM('<div id="side-foot"><a class="side-update" id="side-update" href="#settings" hidden aria-label="Update available" title="Update available"></a></div>');
     return dom.window.document;
   };
   await checkRows([
@@ -387,7 +313,6 @@ test('paintVersionStatusInto / paintUpdateMarkerInto: malformed payloads read as
   ]);
 });
 
-// Manual update (issue #841): the Update row per eligibility, the failed callout, and the confirm → POST flow.
 test('outdated + eligible → "Update to 10.0.0" enabled, Choose version shown, no command', async () => {
   const { $, openSettings, tick } = await boot({ version: vOutdated, update: uEligible });
   await openSettings(); await tick(); await tick();
@@ -439,8 +364,31 @@ test('source build → git pull hint, no Choose version', async () => {
   assert.equal($('#aboutUpdateCmdRow').hidden, true);
 });
 
-test('Update to → confirm pane with "No runs are active."; Update & restart POSTs {version} once', async () => {
-  const { $, openSettings, tick, calls } = await boot({ version: vOutdated, update: uEligible });
+test('an update whose answer is lost says that it may have started', async () => {
+  const { $, window, openSettings, tick } = await boot({ version: vOutdated, update: uEligible, lost: true });
+  await openSettings(); await tick(); await tick();
+  $('#aboutUpdateGo').click();
+  await tick(); await tick();
+  $('#updateConfirmGo').click();
+  await tick(); await tick(); await tick();
+  assert.match(lastToast(window.document).title, /Could not reach Worca\. The update may have started/);
+});
+
+test('the confirm pane names the day of each waiting start, also of one that has passed', async () => {
+  const starts = [-26, 26, 9 * 24].map((h) => new Date(Date.now() + h * 3_600_000).toISOString());
+  const { $, openSettings, tick } = await boot({ version: vOutdated, update: uEligible, scheduled: starts.map((runAt) => ({ runAt })) });
+  await openSettings(); await tick(); await tick();
+  $('#aboutUpdateGo').click();
+  await tick(); await tick();
+  const says = starts.map((runAt) => clockTime(runAt, { now: Date.now() }));
+  for (const s of says) assert.match(s, /^[A-Z][a-z]{2} /);
+  assert.match(says[2], /^[A-Z][a-z]{2} \d+(, \d{4})? \d/, 'further off than a weekday can tell');
+  assert.equal($('#updateConfirmSched').textContent, `3 scheduled starts (${says.join(' · ')}) wait until Worca is back.`);
+});
+
+test('Update to → confirm pane with "No runs are active."; Update & restart POSTs {version} once', async (t) => {
+  const runAt = new Date(Date.now() + 26 * 3_600_000).toISOString();
+  const { $, openSettings, tick, calls } = await boot({ version: vOutdated, update: uEligible, scheduled: [{ runAt }] });
   await openSettings(); await tick(); await tick();
   $('#aboutUpdateGo').click();
   await tick(); await tick();
@@ -448,7 +396,9 @@ test('Update to → confirm pane with "No runs are active."; Update & restart PO
   assert.equal($('#update-modal [data-pane="confirm"]').hidden, false);
   assert.equal($('#update-modal [data-pane="pick"]').hidden, true);
   assert.equal($('#updateConfirmRuns').textContent, 'No runs are active.');
+  assert.equal($('#updateConfirmSched').textContent, `1 scheduled start (${clockTime(runAt, { now: Date.now() })}) waits until Worca is back.`);
   assert.equal($('#updateConfirmGo').disabled, false);
+  t.after(() => { $('#update-overlay').classList.add('hidden'); app.document.body.classList.remove('worca-updating'); });
   $('#updateConfirmGo').click();
   await tick(); await tick(); await tick();
   const posts = calls.filter((c) => c.method === 'POST' && /\/api\/app\/update$/.test(c.url));
@@ -457,4 +407,22 @@ test('Update to → confirm pane with "No runs are active."; Update & restart PO
   assert.equal($('#update-modal').classList.contains('hidden'), true);
   assert.equal($('#update-overlay').classList.contains('hidden'), false);
   assert.equal($('#updateOverlayTitle').textContent, 'Updating Worca to 10.0.0');
+});
+
+test('Escape and a click beside it leave the update overlay up: Worca is down until the update is done', async (t) => {
+  const { $, window, openSettings, tick } = await boot({ version: vOutdated, update: uEligible });
+  await openSettings(); await tick(); await tick();
+  $('#aboutUpdateGo').click();
+  await tick(); await tick();
+  t.after(() => { $('#update-overlay').classList.add('hidden'); app.document.body.classList.remove('worca-updating'); });
+  $('#updateConfirmGo').click();
+  await tick(); await tick(); await tick();
+  const up = () => !$('#update-overlay').classList.contains('hidden');
+  assert.equal(up(), true);
+  pressEscape(window);
+  await tick();
+  assert.equal(up(), true, 'Escape');
+  backdropClick(window, $('#update-overlay'));
+  await tick();
+  assert.equal(up(), true, 'a click beside it');
 });

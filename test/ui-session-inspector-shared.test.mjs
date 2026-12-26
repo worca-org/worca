@@ -1,4 +1,3 @@
-// test/ui-session-inspector-shared.test.mjs — "One conversation" is honest about what it changes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -20,7 +19,6 @@ test('the review-independence warning and the shared hint', () => {
   assert.equal([...el.querySelectorAll('.seg button')].find((b) => b.textContent === 'One conversation').getAttribute('aria-pressed'), 'true');
 });
 
-// ── v2: when the note fires and when it does not; the segment is selectable; the hint follows what really runs ──
 const S = (ids, mode = 'shared', extra = {}) => ({ ...spec, members: ids, closure: ids, settings: { ...spec.settings, mode, ...extra } });
 const codes = (sp, ms) => sessionNotes(sp, { engine: 'claude', verified: { claude: true }, members: ms }).map((x) => x.code);
 const texts = (sp, ms) => sessionNotes(sp, { engine: 'claude', verified: { claude: true }, members: ms }).filter((x) => x.code === 'shared-not-independent').map((x) => x.text);
@@ -37,7 +35,6 @@ test('v2 — only a verifier after a code step, only in one conversation; the co
   assert.deepEqual(texts(S(['n_a', 'n_b', 'n_r', 'n_q']), three), [
     "In one conversation Review sees Frontend's reasoning, so the review is not independent.",
     "In one conversation QA sees Frontend's reasoning, so the review is not independent."]);
-  // A label from labelOf when the member facts carry none; the note after the step notes and before shared-ignores.
   const bare = [{ nodeId: 'n_impl', sideEffect: 'code' }, { nodeId: 'n_review', runnerType: 'verifier', asks: true }];
   const n = sessionNotes(S(['n_impl', 'n_review'], 'shared', { hostModel: 'claude-haiku-4-5' }), { engine: 'claude', members: bare, labelOf: (id) => id.toUpperCase() });
   assert.deepEqual(n.map((x) => x.code), ['asks', 'shared-not-independent', 'shared-ignores']);
@@ -63,7 +60,6 @@ test('v2 — One conversation is selectable (Expert in the inspector), and the h
   assert.deepEqual(notes.map((x) => [x.dataset.code, x.className]), [['shared-not-independent', 'ins-note is-warn']]);
 });
 
-// ── v3: with sub-agents gated off (the shipped gate), the panel still says what a One conversation session runs as ──
 const segOf = (el) => [...el.querySelectorAll('.ins-sess-mode .seg button')].map((b) => [b.textContent, b.dataset.sessMode, b.getAttribute('aria-pressed'), b.title]);
 const harnessOf = (el) => el.querySelector('.ins-sess-harness .ins-hint').textContent;
 const panel = (sp, o = {}) => renderSessionInspector(sp, { template: { nodes: [], wires: [] }, labels: {}, models: [], efforts: [], engine: 'claude', doc, ...o });
@@ -74,17 +70,14 @@ test('v3 — One conversation with sub-agents gated off: no "Separate sessions" 
   assert.deepEqual(segOf(el), [['Separate sessions', 'subagents', 'false', 'sub-agents not available yet'], ['One conversation', 'shared', 'true', '']],
     'the default mode is the way back, named for what it runs as here (the toolbar\'s How menu does the same)');
   assert.equal(harnessOf(el), 'Every engine runs these steps as one conversation.');
-  // The Labs flag off: the steps run separate, and nobody reads anyone's reasoning.
   const off = panel(spec, { verified: { claude: false }, canAdd: false, members });
   assert.deepEqual(segOf(off)[0], ['Separate sessions', 'subagents', 'false', 'off in Settings › Labs']);
   assert.equal(harnessOf(off), 'Every engine runs these steps as separate sessions.');
   assert.deepEqual([...off.querySelectorAll('.ins-note')].map((x) => x.dataset.code), ['flag-off']);
-  // The gate open: Sub-agents is the other choice; the hint for One conversation stays.
   const live = panel(spec, { verified: { claude: true } });
   assert.deepEqual(segOf(live), [['Sub-agents', 'subagents', 'false', ''], ['One conversation', 'shared', 'true', '']]);
   assert.equal(live.querySelector('.ins-sess-mode .ins-resolved'), null);
   assert.equal(harnessOf(live), 'Every engine runs these steps as one conversation.');
-  // A sub-agents session is as it was: the line, One conversation to pick, the gate's engines.
   const sub = panel(S(['n_impl', 'n_review'], 'subagents'), { verified: { claude: false } });
   assert.equal(sub.querySelector('.ins-sess-mode .ins-resolved').textContent, 'Separate sessions (sub-agents not available yet)');
   assert.deepEqual(segOf(sub), [['One conversation', 'shared', 'false', '']]);
@@ -92,7 +85,6 @@ test('v3 — One conversation with sub-agents gated off: no "Separate sessions" 
   assert.equal(harnessOf(panel(S(['n_impl', 'n_review'], 'subagents'), { verified: { claude: true } })), 'Sub-agents on Claude Code; every other engine runs these steps as separate sessions.');
 });
 
-// ── v4: the flag-off panel and the blurb say nothing a One conversation session does not do ──
 test('v4 — with the Labs flag off no step waits in a session; in one conversation the blurb promises no independent review', () => {
   const asking = [members[0], { ...members[1], asks: true }];
   const off = panel(spec, { verified: { claude: false }, canAdd: false, members: asking });

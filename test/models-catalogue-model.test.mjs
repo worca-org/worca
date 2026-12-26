@@ -1,6 +1,3 @@
-// test/models-catalogue-model.test.mjs — the Catalogue tab's view model (models-menu P4 Task 4):
-// buildCatalogue / displayName / CATALOGUE_VIEW_DEFAULT (ui/public/models/catalogue-model.mjs). Pure: no DOM. The
-// numbers in the test names are the plan's rules (1 rows … 12 selected); the fixture is the shared one.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildCatalogue, displayName, catalogueFolded, CATALOGUE_VIEW_DEFAULT } from '../ui/public/models/catalogue-model.mjs';
@@ -16,7 +13,6 @@ const rowsOf = (cat) => cat.groups.flatMap((g) => g.subs.flatMap((s) => s.rows))
 const ids = (rows) => rows.map((r) => r.id);
 const distinct = (rows) => [...new Set(ids(rows))].sort();
 const rowIn = (cat, id) => rowsOf(cat).filter((r) => r.id === id);
-/** The fixture with `more` added to one list. */
 const plus = (list, ...more) => data({ [list]: [...data()[list], ...more] });
 
 test('the default view is frozen and folds every harness but the default one (Claude Code when none is set)', () => {
@@ -35,7 +31,6 @@ test('the default harness for new runs starts open, the others folded; the perso
   assert.deepEqual(opens(data({ runEngine: 'codex' }), view({ fold: { claude: false, codex: true } })),
     [['claude', true], ['codex', false], ['copilot', false]], 'own choices');
   assert.deepEqual(opens(data({ runEngine: 'codex' }), view({ query: 'opus' })).map(([, o]) => o), [true, true], 'searching opens all');
-  // The page's toggle flips this same answer.
   assert.equal(catalogueFolded({}, 'claude', null), false);
   assert.equal(catalogueFolded({}, 'claude', 'opencode'), true);
   assert.equal(catalogueFolded({}, 'opencode', 'opencode'), false);
@@ -63,7 +58,6 @@ test('1–3: groups, sub-groups, order and names', () => {
   assert.deepEqual(group(cat, 'copilot').subs.map((s) => s.name), ['Built in · Copilot sign-in']);
   assert.deepEqual(group(cat, 'copilot').subs[0].rows.map((r) => r.source), ['builtin']);
   assert.deepEqual(cat.groups.map((g) => [g.name, g.beta]), [['Claude Code', false], ['OpenAI Codex', true], ['GitHub Copilot', true]]);
-  // Only the built-in sub-group has a switch; the others carry no note.
   assert.deepEqual(claude.subs.map((s) => s.hide), [null, null, null, null, { on: false, ariaLabel: 'Hide the models built into Claude Code' }]);
   assert.deepEqual(claude.subs.map((s) => s.note), ['', '', '', '', '']);
   assert.equal(sub(group(cat, 'codex'), 'builtin').hide.ariaLabel, 'Hide the models built into OpenAI Codex');
@@ -90,7 +84,6 @@ test('2: a harness with no models is listed while it is ready, folded and empty;
   assert.equal(group(build(data()), 'opencode'), undefined, 'readiness unknown: not listed');
   assert.equal(group(build(data({ engines }), view({ query: 'opus' })), 'opencode'), undefined, 'searching: not listed');
   assert.equal(group(build(data({ engines }), view({ filter: 'used' })), 'opencode'), undefined, 'filtering: not listed');
-  // Its first model: the same group, now with the model and no empty line.
   const one = group(build(data({ engines, models: [...data().models, { id: 'opencode/big-pickle', engine: 'opencode' }] })), 'opencode');
   assert.deepEqual([one.subs.map((s) => s.count), one.emptyText], [[1], '']);
 });
@@ -140,9 +133,7 @@ test('4 + 5: a provider says its state once', () => {
   assert.deepEqual(or.rows.map((r) => r.state), [null]);
   assert.deepEqual(rowIn(cat, 'acme-stable')[0].state, { tone: 'need', text: 'Needs setup' });
   assert.deepEqual(rowIn(cat, 'gw-claude')[0].state, null);
-  // Only provider sub-groups carry a state.
   for (const key of ['signin', 'env', 'builtin']) assert.deepEqual([sub(claude, key).state, sub(claude, key).fixRow], [null, null]);
-  // A row that needs a sign-in its connected provider does not explain says so itself (L25).
   const linked = build(data({ providers: { copilot: { connected: true } } }));
   const cp = sub(group(linked, 'claude'), 'copilot');
   assert.deepEqual([cp.state.tone, cp.state.text, cp.fixRow], ['ok', 'Connected', null]);
@@ -185,7 +176,6 @@ test('6: search and filters', () => {
   const imported = build(data({ justImported: ['MY-COPILOT-GPT'] }), view({ filter: 'imported' }));
   assert.deepEqual(distinct(rowsOf(imported)), ['my-copilot-gpt']);
   assert.equal(imported.chips.imported, 1);
-  // A source with nothing in a harness leaves that group out, and its sub-groups with no match too.
   const plugin = build(data(), view({ source: 'plugin' }));
   assert.deepEqual(plugin.groups.map((g) => g.engine), ['claude']);
   assert.deepEqual(group(plugin, 'claude').subs.map((s) => s.key), ['env']);
@@ -206,23 +196,18 @@ test('7 + 8: hidden built-ins', () => {
   assert.equal(cat.chips.used, 0);
   assert.equal(cat.chips.setup, 3);
   assert.equal(rowIn(cat, 'claude-opus-5-5').length, 0);
-  // Not hidden: no note; hidden but unused: the first sentence alone.
   assert.equal(sub(group(build(data({ uses })), 'claude'), 'builtin').note, '');
   assert.equal(sub(group(build(data({ hiddenBuiltins: hidden })), 'claude'), 'builtin').note, 'Hidden from every model picker.');
-  // While finding, a hidden match keeps the group and says how many are hidden.
   const opus = build(data({ hiddenBuiltins: hidden, uses }), view({ query: 'opus' }));
   const found = group(opus, 'claude');
   assert.ok(found);
   assert.equal(found.open, true);
   assert.equal(sub(found, 'builtin').note, '1 matching built-in model is hidden.');
-  // How many are hidden does not follow the search.
   assert.deepEqual([found.hiddenText, sub(found, 'builtin').count], ['2 built-in hidden', '2 hidden']);
   const both = build(data({ hiddenBuiltins: hidden }), view({ query: 'claude-' }));
   assert.equal(sub(group(both, 'claude'), 'builtin').note, '2 matching built-in models are hidden.');
-  // While finding with no hidden match, the built-in sub-group is left out.
   const gw = build(data({ hiddenBuiltins: hidden }), view({ query: 'gw-' }));
   assert.equal(sub(group(gw, 'claude'), 'builtin'), undefined);
-  // A harness whose only rows are hidden built-ins keeps its group, so its switch stays reachable.
   const codexHidden = build(data({ hiddenBuiltins: { claude: true, codex: true, copilot: false } }));
   const codex = group(codexHidden, 'codex');
   assert.ok(codex);
@@ -248,10 +233,8 @@ test('8: the custom pill', () => {
   const hidden = group(build(data({ hiddenBuiltins: { claude: true, codex: false, copilot: false } })), 'claude');
   assert.match(hidden.customText, /^\d+ custom$/);
   assert.equal(hidden.customText, '6 custom');
-  // nBuilt and the custom count follow the narrowing.
   const narrowed = group(build(data(), view({ query: 'haiku' })), 'claude');
   assert.deepEqual([narrowed.nBuilt, narrowed.customText], [1, '']);
-  // Folded groups still carry their sub-groups.
   const codex = group(build(), 'codex');
   assert.deepEqual([codex.open, codex.subs.length], [false, 1]);
 });
@@ -268,7 +251,6 @@ test('10: readiness and the default', () => {
   const codex = group(off, 'codex');
   assert.deepEqual([claude.state, claude.isDefault, claude.canDefault, claude.defaultHint], [null, true, false, '']);
   assert.deepEqual([codex.state, codex.isDefault, codex.canDefault, codex.defaultHint], [null, false, true, '']);
-  // Used built-ins keep the unready harnesses listed (the next test leaves them out).
   const cat = build(data({
     engines: [{ name: 'claude', ready: true }, { name: 'codex', ready: false }, { name: 'copilot', ready: false }],
     engineLocks: [{ name: 'copilot', reason: 'Off while the credential broker is on' }],
@@ -280,16 +262,13 @@ test('10: readiness and the default', () => {
   assert.deepEqual(cat.groups.map((g) => g.state), [
     { tone: 'ok', text: 'Ready' }, { tone: 'off', text: 'Not ready' }, { tone: 'off', text: 'Locked' },
   ]);
-  // A cause on the readiness row words it short, on the head and in the default hint.
   const why = build(data({ engines: [{ name: 'claude', ready: true }, { name: 'codex', ready: false, cause: 'signin' },
     { name: 'copilot', ready: false, cause: 'missing' }], uses: { 'gpt-6-luna': [{ label: 'Plan' }], 'copilot/claude-opus-5.5': [{ label: 'Review' }] } }));
   assert.deepEqual(why.groups.map((g) => [g.state.text, g.defaultHint]), [['Ready', ''], ['Not signed in', 'Not signed in'], ['Not installed', 'Not installed']]);
-  // A harness the engine list leaves out is not ready.
   const partial = build(data({ engines: [{ name: 'claude', ready: true }] }));
   assert.deepEqual(partial.groups.map((g) => [g.state?.text, g.canDefault, g.defaultHint]), [
     ['Ready', false, ''], ['Not ready', false, 'Not ready'], ['Not ready', false, 'Not ready'],
   ]);
-  // The run engine names the default; a locked harness that reports ready is still refused.
   const run = build(data({ runEngine: 'codex', engineLocks: [{ name: 'copilot', reason: 'Locked' }] }));
   assert.deepEqual(run.groups.map((g) => [g.isDefault, g.canDefault, g.defaultHint]), [
     [false, true, ''], [true, false, ''], [false, false, 'Locked'],
@@ -307,7 +286,6 @@ test('10: a harness that is not ready is left out while it holds only unused bui
   assert.deepEqual(engs(data({ engines }), view({ query: 'luna' })), ['codex'], 'a search still finds its built-ins');
   assert.deepEqual(engs(data({ engines: [{ name: 'claude', ready: true }] })), ['claude', 'codex', 'copilot'], 'no row: listed');
   assert.deepEqual(engs(data()), ['claude', 'codex', 'copilot'], 'readiness unknown: listed');
-  // A hidden built-in that a job still uses keeps its harness too.
   assert.deepEqual(engs(data({ engines, hiddenBuiltins: { claude: false, codex: true, copilot: false }, uses: { 'gpt-6-luna': [{ label: 'Plan' }] } })),
     ['claude', 'codex']);
 });
@@ -324,7 +302,6 @@ test('11 + 12: used text and the open row', () => {
   const upper = build(data({ models: [...data().models, { id: 'Upper-GPT', label: 'Upper' }], uses: { 'upper-gpt': [{ label: 'Plan' }] } }));
   assert.equal(rowIn(upper, 'Upper-GPT')[0].used, true);
   assert.equal(upper.chips.used, 1);
-  // An empty use list is no use.
   assert.equal(rowIn(build(data({ uses: { 'gw-claude': [] } })), 'gw-claude')[0].used, false);
 });
 
@@ -333,14 +310,12 @@ test('displayName', () => {
   assert.equal(displayName({ id: 'x', label: 'ERNIE 5.5 (free) (OpenRouter)' }), 'ERNIE 5.5 (free)');
   assert.equal(displayName({ id: 'x', label: 'Baidu: ERNIE 5.5 (free) (OpenRouter)', upstream: { model: 'baidu/ernie-5.5:free' } }), 'ERNIE 5.5 (free)');
   assert.equal(displayName({ id: 'x', label: 'Qwen3 Coder (Ollama)' }), 'Qwen3 Coder (Ollama)');
-  // CAT-10: an OpenAI-compatible import's label ends in the connection's name, which the sub-header already says.
   assert.equal(displayName({ id: 'local-stub-a', label: 'stub-a (OpenAI-compatible)' }), 'stub-a');
   assert.equal(displayName({ id: 'x', label: 'Team: X' }), 'Team: X');
   assert.equal(displayName({ id: 'x', label: 'Team: X', upstream: { model: 'team-x' } }), 'Team: X');
   assert.equal(displayName({ id: 'only-id' }), 'only-id');
   assert.equal(displayName({ id: 'x', label: 'Meta: Llama 5 (OpenRouter)', upstream: { model: 'meta-llama/llama-5' } }), 'Llama 5');
   assert.equal(displayName(null), '');
-  // The Catalogue's rows wear it.
   assert.equal(rowIn(build(), 'or-ernie')[0].name, 'ERNIE 5.5 (free)');
 });
 
@@ -403,4 +378,15 @@ test('the input is never changed', () => {
   build(d, view({ query: 'opus', open: 'claude-opus-5-5' }));
   assert.equal(JSON.stringify(d), before);
   assert.equal(d.predefined[0].engine, undefined);
+});
+
+test('an Antigravity group lists the effort-variant models it can merge; no other group does', () => {
+  const agyVariants = [{ base: 'gemini-4-carbon', name: 'Gemini Carbon', efforts: ['low', 'medium', 'high'], variants: [{ id: 'a' }, { id: 'b' }, { id: 'c' }], uses: 2 }];
+  const d = { ...plus('models', { id: 'gemini-4-carbon-low', label: 'Gemini Carbon (Low) (AGY)', engine: 'gemini' }), agyVariants };
+  const cat = build(d);
+  assert.deepEqual(group(cat, 'gemini').agyMerge, [{ base: 'gemini-4-carbon', name: 'Gemini Carbon', count: 3, variants: 3, baseExists: false, uses: 2, efforts: ['low', 'medium', 'high'], loses: '' }]);
+  const withBase = build({ ...d, agyVariants: [{ base: 'gemini-4-neon', name: 'Gemini Neon', efforts: ['low'], effortsAfter: ['low', 'medium'], variants: [{ id: 'gemini-4-neon-low' }], baseExists: true, uses: 1 }] });
+  assert.deepEqual(group(withBase, 'gemini').agyMerge, [{ base: 'gemini-4-neon', name: 'Gemini Neon', count: 2, variants: 1, baseExists: true, uses: 1, efforts: ['low', 'medium'], loses: '' }]);
+  assert.equal('agyMerge' in group(cat, 'claude'), false);
+  assert.equal('agyMerge' in group(build(plus('models', { id: 'gemini-x', engine: 'gemini' })), 'gemini'), false);
 });

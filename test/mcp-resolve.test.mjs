@@ -1,6 +1,3 @@
-// test/mcp-resolve.test.mjs
-// MCP registry §5.1–§5.3, §5.6, §5.7, §5.8: the pure resolver — which sets a target resolves to, which
-// memberships start under which names, the skip reasons in table order, the caps, and the worked example.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveMcpServers, teamMembers, skipMessage, skipReasonText, PROBLEM_REASONS } from '../src/core/mcp/registry.mjs';
@@ -32,7 +29,6 @@ const WEB = cat('manual:web', { type: 'http', url: 'https://web.example/mcp' });
 const names = (r) => r.copies.map((c) => c.name);
 const reasons = (r) => r.skipped.map((s) => `${s.setId}|${s.serverId}:${s.reason}`);
 
-// ── §5.8 worked example ──────────────────────────────────────────────────────────────────────────
 const DIR = '/home/u/.worca-cc/plugins/acme-tools/versions/3f9c21a';
 const GH = { name: 'github', type: 'stdio', command: 'npx', args: ['-y', '@modelcontextprotocol/server-github'],
   env: { GITHUB_HOST: 'github.acme.io', GITHUB_PERSONAL_ACCESS_TOKEN: { field: 'token' } },
@@ -147,7 +143,6 @@ test('§5.8 workspace pipeline run on checkout: Shop\'s postgres-ro opted out, `
 });
 const isProblem = (reason) => PROBLEM_REASONS.has(reason) || PROBLEM_REASONS.has(reason.slice(0, reason.indexOf(':') + 1));
 
-// ── §5.1 which sets ──────────────────────────────────────────────────────────────────────────────
 const SETS = { ...GENERAL(mem('manual:pw')), a: { name: 'A', slug: 'a', members: [mem('manual:web')] }, b: { name: 'B', slug: 'b', members: [] } };
 const ids = (r) => r.sets.map((s) => s.id);
 
@@ -186,7 +181,6 @@ test('Ask: General always; a project target brings its own Team set, a workspace
   assert.deepEqual(ids(resolve({ surface: 'ask', store })), ['general'], 'nothing in play ⇒ General');
 });
 
-// ── §5.2, §5.3, §5.7 ─────────────────────────────────────────────────────────────────────────────
 const TOK = cat('manual:tok', { type: 'stdio', command: 'srv', env: { T: { field: 'tok' } }, fields: [f('tok', { secret: true, required: true })] });
 
 test('skip reasons 1–5 and 11 in table order, first match wins', () => {
@@ -244,29 +238,23 @@ test('no collapse: the same server in two sets runs as two copies; `_w` rename k
   assert.deepEqual(names(r), ['tok_a', 'tok_w']);
   assert.deepEqual(r.copies.map((c) => c.renamedFrom), [null, 'tok']);
   assert.deepEqual(r.env, { [secretEnvName('tok', 'tok')]: 'general-secret', [secretEnvName('tok_a', 'tok')]: 'a-set-secret' });
-  // a hand-edited slug (`w`, or one another set holds) never gives two started copies one name: the later is name-taken
   const dup = resolve({ targets: [P('p1')], taken: ['pw'], store: { catalog: [PW],
     sets: { ...GENERAL(mem('manual:pw')), a: { name: 'A', slug: 'w', members: [mem('manual:pw')] } }, projects: { p1: { sets: ['a'] } } } });
   assert.deepEqual([names(dup), Object.keys(dup.servers), reasons(dup)], [['pw_w'], ['pw_w'], ['general|manual:pw:name-taken']]);
-  // …and the copy that holds the name is the one the cap keeps (keep order), not the first set id: here the worse-ranked
-  // set `a` would take `pw_x` and then lose it to the cap, leaving neither copy started
   const byRank = resolve({ surface: 'ask', copyCap: 2, targets: [P('p1', { route: 'pinned', rank: 0 }), P('p2', { route: 'worktree', rank: 1 })],
     store: { catalog: [PW, cat('manual:zzz', PW.def)], projects: { p1: { sets: ['b', 'c', 'd'] }, p2: { sets: ['a'] } }, sets: { ...GENERAL(),
       a: { name: 'A', slug: 'x', members: [mem('manual:pw')] }, b: { name: 'B', slug: 'x', members: [mem('manual:pw')] },
       c: { name: 'C', slug: 'c', members: [mem('manual:zzz')] }, d: { name: 'D', slug: 'd', members: [mem('manual:zzz')] } } } });
   assert.deepEqual([byRank.copies.map((c) => `${c.setId}:${c.name}`), reasons(byRank)],
     [['b:pw_x', 'c:zzz_c'], ['a|manual:pw:name-taken', 'd|manual:zzz:cap']]);
-  // …before env-collision: two copies with one final name share its env names too, and one of them still starts
   const twoX = (server, o = {}) => ({ catalog: [TOK, PW], projects: { p1: { sets: ['a', 'b'], includeGeneral: false } }, ...o,
     sets: { ...GENERAL(), a: { name: 'A', slug: 'x', members: [mem(server)] }, b: { name: 'B', slug: 'x', members: [mem(server)] } } });
   const tokDup = resolve({ targets: [P('p1')], store: twoX('manual:tok',
     { secrets: { a: { 'manual:tok': { tok: S('a-set-secret') } }, b: { 'manual:tok': { tok: S('b-set-secret') } } } }) });
   assert.deepEqual([tokDup.copies.map((c) => `${c.setId}:${c.name}`), reasons(tokDup)], [['a:tok_x'], ['b|manual:tok:name-taken']]);
-  // …and before untested: under the 64 limit the later copy is name-taken, whatever its Test
   const current = { at: 't', ok: true, tools: [], error: null, fingerprint: testFingerprint({ def: PW.def, code: null, values: {}, secrets: {} }) };
   const pwDup = resolve({ targets: [P('p1')], toolNameLimit: 64, store: twoX('manual:pw', { tests: { 'a|manual:pw': current } }) });
   assert.deepEqual([pwDup.copies.map((c) => `${c.setId}:${c.name}`), reasons(pwDup)], [['a:pw_x'], ['b|manual:pw:name-taken']]);
-  // `worca` is reserved (§5.3, §9.2): a hand-edited base `worca` never takes the name of worca's own server
   const reserved = resolve({ surface: 'ask', store: { catalog: [cat('manual:x', PW.def, { base: 'worca' })], sets: GENERAL(mem('manual:x')) } });
   assert.deepEqual([names(reserved), reserved.copies[0].renamedFrom], [['worca_w'], 'worca']);
 });
@@ -376,7 +364,6 @@ test('determinism: shuffled input arrays (ranks kept) give byte-identical output
     store: { ...EXAMPLE, catalog: rev(EXAMPLE.catalog),
       sets: Object.fromEntries(rev(Object.entries(EXAMPLE.sets)).map(([k, s]) => [k, { ...s, members: rev(s.members) }])) } };
   assert.equal(JSON.stringify(resolve(shuffled)), JSON.stringify(resolve(base)));
-  // two Team sets with no persisted record whose slugs clash: named as a write would persist them (homes ascending)
   const gh = cat('plugin:x/gh', PW.def);
   const clash = { surface: 'ask', store: { catalog: [gh], sets: GENERAL() },
     targets: [P('p1', { rank: 0 }), P('p2', { rank: 1 })],
@@ -384,7 +371,6 @@ test('determinism: shuffled input arrays (ranks kept) give byte-identical output
   const a = resolve(clash);
   assert.deepEqual(a.skipped.map((s) => s.copy), ['gh_team-platfor', 'gh_team-pl-042e']);
   assert.equal(JSON.stringify(resolve({ ...clash, targets: rev(clash.targets) })), JSON.stringify(a));
-  // one project brought twice at the same rank (pinned and page): its route is picked the same way in any order
   const twice = { surface: 'ask', store: { catalog: [PW, WEB], sets: SETS, projects: { p1: { sets: ['a'] } } },
     targets: [P('p1', { route: 'pinned' }), P('p1', { route: 'page' })] };
   const t1 = resolve(twice);

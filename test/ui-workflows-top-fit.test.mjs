@@ -1,7 +1,3 @@
-// test/ui-workflows-top-fit.test.mjs — the Workflows view's top row never overlaps (ui/public/workflows/top-fit.mjs):
-// when the top-left bar and the top-right group do not both fit the stage, the status bar folds its badge and chip into
-// one "!" button that opens them as a menu, and the top-left bar gets what is left. jsdom has no layout, so each test
-// sets the widths the module reads.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -24,8 +20,6 @@ const live = [];
 afterEach(() => { closeMenus(); for (const d of live.splice(0)) d.window.close(); });
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
-/** The page with the widths a browser would report: the top-left bar is `tl` wide, the top-right group `full` with the
- *  status bar open and `folded` with it folded (the "!" counted only while it shows). */
 function boot({ stage = 796, tl = 328, full = 360, folded = 200, phone = false } = {}) {
   const dom = new JSDOM(HTML, { url: 'http://localhost/', pretendToBeVisual: true });
   live.push(dom);
@@ -36,7 +30,6 @@ function boot({ stage = 796, tl = 328, full = 360, folded = 200, phone = false }
     more: g('wfv-status-more'), badge: g('wfv-doc'), chip: g('wfv-errors') };
   Object.defineProperty(els.stage, 'clientWidth', { configurable: true, get: () => w.stage });
   Object.defineProperty(els.tl, 'offsetWidth', { configurable: true, get: () => w.tl });
-  // Folded, the group is its buttons plus the "!" when that shows; open, a showing "!" would be measured too (it must not).
   Object.defineProperty(els.tr, 'offsetWidth', { configurable: true,
     get: () => (els.status.dataset.compact === 'true' ? w.folded - (els.more.hidden ? 44 : 0) : w.full + (els.more.hidden ? 0 : 44)) });
   win.matchMedia = (q) => ({ matches: q === '(max-width:760px)' && w.phone });
@@ -47,7 +40,7 @@ function boot({ stage = 796, tl = 328, full = 360, folded = 200, phone = false }
 }
 
 test('room for both groups: the status bar stays open, no "!", and the top-left bar is told how wide the right group is', () => {
-  const { els, fitter } = boot();                       // 328 + 8 + 360 = 696 <= 796 - 24
+  const { els, fitter } = boot();
   fitter.fit();
   assert.equal(els.status.dataset.compact, 'false');
   assert.equal(els.more.hidden, true);
@@ -56,7 +49,7 @@ test('room for both groups: the status bar stays open, no "!", and the top-left 
 
 test('too narrow for both: the badge and the chip fold into one "!" in the chip\'s tone, named after the problem', () => {
   const { els, w, fitter } = boot();
-  w.stage = 620;                                        // 696 > 620 - 24: what the screenshot showed as an overlap
+  w.stage = 620;
   fitter.fit();
   assert.equal(els.status.dataset.compact, 'true');
   assert.equal(els.more.hidden, false);
@@ -73,7 +66,7 @@ test('the decision is taken on the open layout every time: a folded bar opens ag
   assert.equal(els.status.dataset.compact, 'true');
   fitter.fit();
   assert.equal(els.status.dataset.compact, 'true', 'still folded: 328 + 8 + 360 was measured, not + the "!"');
-  w.stage = 720;                                        // exactly 696 of room
+  w.stage = 720;
   fitter.fit();
   assert.equal(els.status.dataset.compact, 'false');
   assert.equal(els.more.hidden, true);
@@ -84,7 +77,7 @@ test('the decision is taken on the open layout every time: a folded bar opens ag
 
 test('a long name folds the status bar first: the name keeps its room', () => {
   const { els, w, fitter } = boot();
-  w.tl = 500;                                           // 500 + 8 + 360 > 772
+  w.tl = 500;
   fitter.fit();
   assert.equal(els.status.dataset.compact, 'true');
 });
@@ -129,7 +122,7 @@ test('the "!" opens a menu: what the canvas holds as its heading, the problem as
 test('the chip changes while folded: the "!" follows its tone, its words and whether it shows; an open menu closes when it goes', async () => {
   const { doc, els, fitter } = boot({ stage: 620 });
   fitter.fit();
-  els.chip.classList.remove('is-incomplete');           // real errors: the chip's own red
+  els.chip.classList.remove('is-incomplete');
   els.chip.textContent = '2 errors';
   await tick();
   assert.equal(els.more.classList.contains('is-incomplete'), false);
@@ -140,7 +133,7 @@ test('the chip changes while folded: the "!" follows its tone, its words and whe
   assert.ok(els.more.classList.contains('is-warning'));
   els.more.click();
   assert.ok(doc.querySelector('[role="menu"]'));
-  els.chip.hidden = true;                               // the graph is clean
+  els.chip.hidden = true;
   await tick();
   assert.equal(els.more.hidden, true);
   assert.equal(doc.querySelector('[role="menu"]'), null);
@@ -180,7 +173,7 @@ test('destroy puts the bar back as the page drew it; a view that is not laid out
   assert.equal(els.status.dataset.compact, 'false');
   assert.equal(els.more.hidden, true);
   assert.equal(els.stage.style.getPropertyValue('--wfv-tr-w'), '');
-  const b = boot({ stage: 0 });                         // display:none: clientWidth 0
+  const b = boot({ stage: 0 });
   b.fitter.fit();
   assert.equal(b.els.status.dataset.compact, 'false');
   assert.equal(b.els.stage.style.getPropertyValue('--wfv-tr-w'), '');

@@ -1,4 +1,3 @@
-// test/terminal-fanout.test.mjs — term-* frames reach the right sockets; a slow socket is resynced, not flooded (#573, D15).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createTerminalFanout } from '../src/core/terminal/fanout.mjs';
@@ -27,7 +26,7 @@ test('a socket over the high mark skips term-data, still gets blocks, and gets o
   ws.bufferedAmount = 500;
   fan.toAttached('t-1', data(2));
   fan.toAttached('t-1', { type: 'term-block', sessionId: 't-1', block: { seq: 1 } });
-  ws.bufferedAmount = 50;                                   // under high, over low: still lagging
+  ws.bufferedAmount = 50;
   fan.toAttached('t-1', data(3));
   await new Promise((r) => setTimeout(r, 30));
   assert.deepEqual(ws.sent.map((f) => f.type), ['term-data', 'term-block']);

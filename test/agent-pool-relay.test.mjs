@@ -1,12 +1,8 @@
-// test/agent-pool-relay.test.mjs
-// One agent user per person (agent-pool.mjs) and the Ask Worca tool relay (mcp-stdio.mjs
-// relay mode + createAskToolServer): with agents under their own users, a chat's MCP child
-// only forwards JSON-RPC lines, and the worca tools answer from the server.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
-import { readFileSync, rmSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assignPoolUser, agentPool, agentIdentityFor } from '../src/core/agent-pool.mjs';
@@ -49,11 +45,28 @@ test('identity: each person gets their own user and HOME, stored; nobody in part
   assert.deepEqual(agentIdentityFor(null, ENV, { file }).user, 'worca-agent');
   assert.equal(agentIdentityFor('ada@acme.dev', { ...ENV, WORCA_AGENT_POOL: '' }, { file }).user, 'worca-agent', 'no pool: the shared user');
   assert.equal(agentIdentityFor('ada@acme.dev', {}, { file }), null, 'no isolation: agents run as the server');
-  // A third person with a pool of two shares a user: not dedicated (no Claude subscription for them).
   const cy = agentIdentityFor('cy@acme.dev', ENV, { file });
   assert.ok(['worca-agent-01', 'worca-agent-02'].includes(cy.user));
   assert.equal(cy.dedicated, false);
   assert.equal(agentIdentityFor('bob@acme.dev', ENV, { file }).dedicated, true);
+});
+
+test('identity: while agent-pool.json cannot be read nobody is given a user as their own, and who has which is not lost', () => {
+  const file = join(dir, 'damaged-pool.json');
+  for (const who of ['ada@acme.dev', 'bob@acme.dev']) agentIdentityFor(who, ENV, { file });
+  const good = readFileSync(file, 'utf8');
+  for (const text of [good.slice(0, -5), '{"people":["ada@acme.dev"]}']) {
+    writeFileSync(file, text);
+    for (const who of ['ada@acme.dev', 'cy@acme.dev']) {
+      const id = agentIdentityFor(who, ENV, { file });
+      assert.ok(agentPool(ENV).users.includes(id.user), id.user);
+      assert.equal(id.dedicated, false);
+      assert.deepEqual(agentIdentityFor(who, ENV, { file }), id, 'the same one every time');
+    }
+    assert.equal(readFileSync(file, 'utf8'), text);
+  }
+  writeFileSync(file, good);
+  assert.deepEqual(['ada@acme.dev', 'bob@acme.dev'].map((who) => agentIdentityFor(who, ENV, { file }).user), ['worca-agent-01', 'worca-agent-02']);
 });
 
 test('relay config: the child gets the relay URL and this turn\'s token, nothing that points at worca\'s files', () => {
@@ -65,7 +78,6 @@ test('relay config: the child gets the relay URL and this turn\'s token, nothing
 });
 
 test('relay: the MCP child forwards each line, in order, and prints the server\'s answers', async () => {
-  // Stand-in for ui/server.mjs /api/ask/relay: the real tool server behind a token check.
   const out = [];
   const rpc = createAskToolServer({ threadId: 'ask_relaytest', write: (s) => out.push(s), log: () => {} });
   const seen = [];
@@ -124,7 +136,6 @@ test('relay + web access: the server-side tool server lists the web tools only w
   const on = await names({ ...process.env, ...webMcpEnv(web), RELAY_SEARCH_KEY: 'k' });
   assert.ok(['propose_web_access', 'web_fetch', 'web_search'].every((n) => on.includes(n)), on.join(','));
   assert.ok(!(await names({ ...process.env })).includes('web_fetch'), 'no WORCA_ASK_WEB: no web tools');
-  // Relayed, the agent user's claude never gets the search key: the tools that need it run in the server.
   const base = { thread: {}, turn: { systemPrompt: 's', prompt: 'p', model: 'm' }, limits: {}, mcpConfigPath: '/tmp/m.json', scratchDir: '/tmp/s' };
   assert.deepEqual(buildAskSpawnOptions({ ...base, web, relayed: true }).envAllowlist, ['SSH_AUTH_SOCK']);
   assert.deepEqual(buildAskSpawnOptions({ ...base, web }).envAllowlist, ['SSH_AUTH_SOCK', 'RELAY_SEARCH_KEY']);

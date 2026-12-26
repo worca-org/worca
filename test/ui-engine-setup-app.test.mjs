@@ -1,8 +1,3 @@
-// test/ui-engine-setup-app.test.mjs — Connect <engine> inside the real app (app.js boots in jsdom): Chat's model picker
-// opens the setup dialog for an engine that is not installed, whichever engine it is; the dialog asks
-// GET /api/engines/<engine>/setup on open and again (past the cache) on Check again; and the same dialog still opens on
-// Claude Code with Getting started's status. One boot for the file (tools/suite-guard.mjs): each test sets the
-// engine answers it needs and starts with the dialog and the menu closed.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -20,8 +15,6 @@ const CATALOG = { models: [], efforts: ['low', 'medium', 'high'], default: null,
 const ONBOARDING = { steps: { claude: false }, done: 0, total: 9, hidden: false, welcomeSeen: true, setupFinished: true,
   claude: { bin: 'claude', hint: null, auth: null } };
 
-// The file's one app: `answers.setup` is the current test's GET /api/engines/<engine>/setup answer (an object by engine,
-// or (engine, recheck) => answer); `calls` is emptied before each test.
 const answers = { setup: {} };
 let app = null;
 async function boot() {
@@ -53,7 +46,7 @@ async function boot() {
     return ok({ config: { steps: {}, customModels: [] }, models: [], efforts: [], pipelines: 0, projects: 0, workspaces: 0 });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window;
   globalThis.document = window.document;

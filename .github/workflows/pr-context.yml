@@ -1,12 +1,7 @@
-# Makes it clear what a pull request is for: adds area:* labels from the paths it touches,
-# and fails the "Linked issue" check when the description names no issue ("Closes #123",
-# or "Refs #123"). Bots are skipped; the no-issue label skips the check.
-#
-# Safe on pull_request_target: it checks out only this repository's base branch, for the
-# script, and never checks out or runs code from the pull request.
 name: PR context
 
 on:
+  # Why: this event has a write token even for a fork's pull request: never check out or run its code.
   pull_request_target:
     types: [opened, edited, reopened, synchronize, labeled, unlabeled]
 
@@ -21,6 +16,7 @@ concurrency:
 
 jobs:
   linked-issue:
+    # Why: the branch rule requires this check by its name.
     name: Linked issue
     runs-on: ubuntu-latest
     timeout-minutes: 5

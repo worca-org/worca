@@ -1,9 +1,3 @@
-// test/db-migrate-v35.test.mjs
-// v35 = Opus 5.5 replaces Opus 5 in PREDEFINED_MODELS — V26's catalog swap
-// (test/db-migrate-v26.test.mjs) again. The ladder step moves every stored pin
-// on `claude-opus-5` to `claude-opus-5-5` — config_workflow_nodes.model, the
-// per-role project_config.steps JSON and node defaults inside workflows.graph —
-// and leaves everything else byte-identical.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -15,20 +9,20 @@ const NOW = '2026-09-22T00:00:00.000Z';
 const BROKEN = 'not json, but it mentions claude-opus-5';
 
 test('a DB stamped exactly 34 has every claude-opus-5 pin moved to claude-opus-5-5 by the ladder', () => {
-  let db = getDb();                       // fresh DB at SCHEMA_VERSION
+  let db = getDb();
   assert.ok(SCHEMA_VERSION >= 35, 'the v35 step is on the ladder');
 
   const node = db.prepare('INSERT INTO config_workflow_nodes (project_key, workflow_id, node_id, model, effort) VALUES (?, ?, ?, ?, ?)');
   node.run('p1', 'wf', 'n_a', 'claude-opus-5', 'max');
-  node.run('p1', 'wf', 'n_b', 'Claude-Opus-5', 'xhigh');    // ids compare case-insensitively everywhere in config.mjs
-  node.run('p1', 'wf', 'n_c', 'claude-opus-4-8', 'high');   // a sibling Opus: untouched
-  node.run('p1', 'wf', 'n_d', 'claude-opus-5-5', 'high');   // already on the successor: untouched
-  node.run('p1', 'wf', 'n_e', null, 'high');                 // effort-only row: untouched
+  node.run('p1', 'wf', 'n_b', 'Claude-Opus-5', 'xhigh');
+  node.run('p1', 'wf', 'n_c', 'claude-opus-4-8', 'high');
+  node.run('p1', 'wf', 'n_d', 'claude-opus-5-5', 'high');
+  node.run('p1', 'wf', 'n_e', null, 'high');
   db.prepare('INSERT INTO project_config (project_key, steps, extra) VALUES (?, ?, ?)').run('p1',
     JSON.stringify({
       planner: { model: 'claude-opus-5', effort: 'max' },
       implementer: { model: 'claude-sonnet-5', effort: 'xhigh' },
-      reviewer: { subagentModel: 'opus' },                   // the alias enum is NOT a catalog id
+      reviewer: { subagentModel: 'opus' },
     }),
     '{"webUiTesting":true}');
   const wf = db.prepare('INSERT INTO workflows (id, name, version, steps, feedbacks, created_at, updated_at, graph) VALUES (?, ?, 2, ?, ?, ?, ?, ?)');
@@ -45,7 +39,7 @@ test('a DB stamped exactly 34 has every claude-opus-5 pin moved to claude-opus-5
   db.exec('PRAGMA user_version = 34');
   _resetForTests();
 
-  db = getDb();                           // migrate() takes the 34 -> 35 ladder
+  db = getDb();
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
 
   const nodes = db.prepare('SELECT node_id, model, effort FROM config_workflow_nodes ORDER BY node_id').all()

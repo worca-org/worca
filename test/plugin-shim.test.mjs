@@ -1,9 +1,3 @@
-// test/plugin-shim.test.mjs — ephemeral child shim (spec §7.2).
-// Real-spawn tests install a complete fixture plugin under the temp WORCA_HOME
-// (lock entry + manifest + connector) and exercise the whole load path:
-// lock -> manifest -> config/secrets -> state -> spawn -> ONE stdout frame.
-// `current` is a plain directory here (production makes it a symlink; the shim
-// only ever path-joins through it, so both work).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -12,26 +6,26 @@ import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { readPluginsLock, writePluginsLock, pluginCurrentDir } from '../src/core/plugins-lock.mjs';
+import { readPluginsLock, writePluginsLock, pluginCurrentDir, pluginDataDir } from '../src/core/plugins-lock.mjs';
 import { writePluginConfig, writePluginState, readPluginState, createProfile, deleteProfile } from '../src/core/plugin-config.mjs';
 import { callSource, PluginOpError, setMockSourceResponses, _resetWithheldProxyNotice, scrubbedEnv, pluginChildSpawn,
   DEFAULT_OP_TIMEOUT_MS, opTimeoutMs, raisedTimeoutMs, sourceTimeoutMs } from '../src/core/plugin-shim.mjs';
 import { egressChildEnv } from '../src/core/egress-policy.mjs';
 import { startProxyNet, setProxyEnv, assertProxyRouting, NO_PROXY_HOST } from './helpers/proxy-net.mjs';
 import { importClosure } from './helpers/import-closure.mjs';
+import { withNoDescriptors } from './helpers/no-descriptors.mjs';
+import { fakeVault } from './helpers/vault-on.mjs';
 import { redactAskText } from '../src/core/ask/redact.mjs';
+import { clearSettingsVaultReader } from '../src/core/secrets/settings-resolver.mjs';
+import { _resetSettingsVaultForTests } from '../src/core/secrets/settings-vault.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-// The developer's own proxy variables never reach these real children (the proxy
-// tests set their own) or spend the once-per-process withheld-proxy warning early.
 after(setProxyEnv({}));
 
 const NAME = 'mock-echo';
 const SCHEMA = [{ key: 'token', type: 'text', label: 'Token', secret: true }];
 
-// Connector fixture: default-export factory per plugin API v1. Deliberately
-// backtick-free so it embeds as a plain string.
 const CONNECTOR = [
   'export default function createTaskSource(ctx) {',
   '  return {',
@@ -40,6 +34,7 @@ const CONNECTOR = [
   "               cursor: await ctx.state.get('cursor'), api: ctx.apiVersion };",
   '    },',
   '    async envKeys() { return Object.keys(process.env).sort(); },',
+  '    async whatOthersSee() { return JSON.stringify([process.argv, process.execArgv, process.env]); },',
   '    async bumpState() {',
   "      await ctx.state.set('cursor', 'page-2');",
   "      ctx.log('info', 'cursor advanced');",
@@ -47,13 +42,8 @@ const CONNECTOR = [
   '    },',
   "    async boom() { const e = new Error('token expired'); e.kind = 'auth'; throw e; },",
   '    async never() { return new Promise(() => {}); },',
-  // Answers after args.ms: an op slower than a source's declared limit.
   '    async listTasks(args) { await new Promise((r) => setTimeout(r, args.ms || 0)); return { tasks: [] }; },',
   "    async noisy() { console.log('junk before the frame'); return { fine: true }; },",
-  // Answers, then the process dies non-zero AFTER the frame is written: the
-  // platform-independent stand-in for Node 24 on Windows asserting in libuv
-  // during process.exit(0) (exit 0xC0000409). An exit listener runs after the
-  // runner's write callback; process.exitCode set there replaces the 0.
   '    async answerThenCrash(args) {',
   "      const fs = await import('node:fs');",
   "      process.on('exit', () => { fs.writeSync(2, args.stderr || ''); process.exitCode = 7; });",
@@ -61,26 +51,18 @@ const CONNECTOR = [
   "      ctx.log('info', 'answered');",
   '      return { answered: true };',
   '    },',
-  // Answers but leaves a live handle (a ref'd 60 s timer): the child must
-  // still end promptly once the frame is written.
+  "    async talksThenDies(args) { console.error('checking the project list\\n'.repeat(100)); setTimeout(() => { throw new Error(args.why); }, 0); return new Promise(() => {}); },",
+  "    async usage(args) { console.error((args.before || '') + 'error: missing --root\\n' + 'Usage: list --root DIR of the project\\n'.repeat(15) + '  --on-error <mode> stop or go on'); process.exit(2); },",
   '    async lingers() { setTimeout(() => {}, 60000); return { lingered: true }; },',
-  // Answers, then the process is slow to end: an exit listener busy-waits
-  // args.ms, so the parent's kill timer fires AFTER the frame is out.
   '    async answersThenStalls(args) {',
   "      process.on('exit', () => { const end = Date.now() + args.ms; while (Date.now() < end); });",
   '      return { stalled: true };',
   '    },',
-  // Answers, then leftover work throws / rejects after the frame is out.
   "    async throwsLate() { setTimeout(() => { throw new Error('late boom'); }, 100); return { threw: true }; },",
   "    async rejectsLate() { setTimeout(() => { Promise.reject(new Error('late reject')); }, 100); return { rejected: true }; },",
-  // Throws BEFORE answering, from a timer (not the op promise): must still crash.
   "    async throwsEarly() { setTimeout(() => { throw new Error('early boom'); }, 10); return new Promise(() => {}); },",
-  // Answers, but leaves process.exitCode set by stray connector code.
   "    async answersWithExitCode() { process.exitCode = 1; return { coded: true }; },",
-  // Answers, then background work prints to stdout after the frame is out.
   "    async printsLate() { setTimeout(() => console.log('late junk'), 50); return { early: true }; },",
-  // Writes args.out to stdout (no frame), then exits args.code before the
-  // runner can answer: garbage, a cut-off frame, JSON that is not a frame.
   '    async writeThenExit(args) {',
   '      await new Promise((r) => process.stdout.write(args.out, r));',
   '      process.exit(args.code);',
@@ -106,7 +88,7 @@ async function installFixture() {
   });
   writeFileSync(join(cur, 'worca-cc-plugin.json'), JSON.stringify({
     name: NAME,
-    engines: { 'worca-cc-api': '>=1 <2' }, // API-1 plugin: must negotiate apiVersion 1 on an API-2 host
+    engines: { 'worca-cc-api': '>=1 <2' },
     taskSources: [{
       id: 'main',
       displayName: 'Mock Echo',
@@ -114,8 +96,6 @@ async function installFixture() {
       configSchema: SCHEMA,
       inputs: [{ key: 'task', type: 'task-browser', label: 'Task' }],
     }, {
-      // multiProfile sibling: callSource must refuse to run it profile-less
-      // (the guard lives in the shim so the CLI is covered, not just the routes).
       id: 'prof',
       displayName: 'Mock Echo (profiled)',
       module: './connector/index.mjs',
@@ -123,7 +103,6 @@ async function installFixture() {
       configSchema: SCHEMA,
       inputs: [{ key: 'task', type: 'task-browser', label: 'Task' }],
     },
-    // A source asking for its own op limit, and one asking out of range (dropped by the normalizer).
     timed('patient', 5000), timed('overlong', 999999)],
   }));
   writeFileSync(join(cur, 'connector', 'index.mjs'), CONNECTOR);
@@ -161,10 +140,20 @@ test('connector-thrown error maps to PluginOpError with the connector kind', asy
   );
 });
 
+test('out of file handles: the call fails with that reason', async () => {
+  await rejectsKind(withNoDescriptors(() => callSource({ plugin: NAME, sourceId: 'main', op: 'echoOp' })), 'protocol', /spawn failed: spawn EMFILE/);
+});
+
+test('a child that ends before it has read its input fails that call with its own error, never the server', { skip: process.platform === 'win32' ? 'POSIX shell fixture' : false }, async () => {
+  const dies = join(tmpDir('worca-shim-dies-'), 'node');
+  writeFileSync(dies, '#!/bin/sh\necho "cannot start" 1>&2\nexit 3\n', { mode: 0o755 });
+  const real = process.execPath;
+  process.execPath = dies;
+  const call = callSource({ plugin: NAME, sourceId: 'main', op: 'echoOp', args: { long: 'x'.repeat(4_000_000) } });
+  try { await rejectsKind(call, 'protocol', /child exited 3: cannot start/); } finally { process.execPath = real; }
+});
+
 test("unimplemented op yields kind 'unimplemented' + a 'does not implement' message", async () => {
-  // Task 13's capabilities tolerant-default keys on exactly this kind — it must
-  // stay distinguishable from an IMPLEMENTED op that crashed (kind 'plugin'),
-  // or a crash would force writeBack:true past a pinned per-run opt-out.
   await rejectsKind(
     callSource({ plugin: NAME, sourceId: 'main', op: 'capabilities' }),
     'unimplemented', /does not implement op "capabilities"/,
@@ -172,22 +161,16 @@ test("unimplemented op yields kind 'unimplemented' + a 'does not implement' mess
 });
 
 test('profile invariant is enforced in callSource itself (CLI-safe, not just the routes)', async () => {
-  // A multi-profile source silently defaulting to the empty default bucket
-  // would report false "not configured" verdicts and persist state into a
-  // bucket no real run reads — refuse before any spawn.
   await rejectsKind(
     callSource({ plugin: NAME, sourceId: 'prof', op: 'echoOp' }),
     'plugin', /per-profile configuration/,
   );
-  // A profile on a single-profile source would read a phantom bucket.
   await rejectsKind(
     callSource({ plugin: NAME, sourceId: 'main', op: 'echoOp', profile: 'work' }),
     'plugin', /does not use profiles/,
   );
-  // Naming the implicit bucket explicitly is fine — it is the one that runs.
   const viaDefault = await callSource({ plugin: NAME, sourceId: 'main', op: 'echoOp', profile: 'default' });
   assert.equal(viaDefault.token, 'sekret');
-  // And a named ROSTER profile reaches ITS bucket, not the default one.
   createProfile(NAME, 'work', 'Work');
   await writePluginConfig(NAME, SCHEMA, { token: 'work-tok' }, 'work');
   const viaWork = await callSource({ plugin: NAME, sourceId: 'prof', op: 'echoOp', profile: 'work' });
@@ -195,22 +178,14 @@ test('profile invariant is enforced in callSource itself (CLI-safe, not just the
 });
 
 test('profile MEMBERSHIP is enforced too: typo, reserved default, deleted — all refused', async () => {
-  // Presence alone is not enough (`worca plugin exec … --profile wokr`): a
-  // typo'd profile would run against an EMPTY bucket, yield a false "not
-  // configured" verdict, and then MINT a phantom state bucket the DELETE route
-  // can never purge. The roster is the source of truth.
   await rejectsKind(
     callSource({ plugin: NAME, sourceId: 'prof', op: 'echoOp', profile: 'wokr' }),
     'plugin', /has no profile "wokr"/,
   );
-  // "default" on a multiProfile source is the reserved shared bucket (chat
-  // channels, model secrets, migrated legacy config) — never a profile.
   await rejectsKind(
     callSource({ plugin: NAME, sourceId: 'prof', op: 'echoOp', profile: 'default' }),
     'plugin', /reserved shared bucket/,
   );
-  // A profile deleted between submit and a later call is caught at call time,
-  // not read as an empty bucket mid-run.
   createProfile(NAME, 'gone', 'Doomed');
   await deleteProfile(NAME, 'gone');
   await rejectsKind(
@@ -227,8 +202,6 @@ test('timeout kills the child and rejects with kind timeout', async () => {
   );
   assert.ok(Date.now() - t0 < 5000, 'rejected promptly after the kill, not at some default');
 });
-
-// ── the op time limit: the caller's, then the source's timeoutMs, then 30 s ──
 
 test('opTimeoutMs: no caller value and no source value is 30 s (DEFAULT_OP_TIMEOUT_MS)', () => {
   assert.equal(DEFAULT_OP_TIMEOUT_MS, 30_000);
@@ -292,13 +265,10 @@ test('an explicit caller timeoutMs wins over the source timeoutMs', async () => 
 
 test('Ask sourceCall keeps its own 20 s over a shorter source timeoutMs', async () => {
   const { sourceCall } = await import('../src/core/ask/source-deps.mjs');
-  // The op answers after 5.6 s: had the source's 5 s beaten the caller's 20 s, the child would be dead.
   assert.deepEqual(await sourceCall({ plugin: NAME, sourceId: 'patient', op: 'listTasks', args: { ms: 5600 } }), { tasks: [] });
 });
 
 test('the connector child loads no worca module but env-proxy, and no node:http until a proxy is set', () => {
-  // It runs with no WORCA_HOME, so a module that reached the store would resolve wrong paths;
-  // and every connector op starts one, so a proxy-less op pays for no http stack.
   assert.deepEqual(importClosure('src/core/plugin-shim-child.mjs'), {
     modules: ['src/core/env-proxy.mjs'],
     bare: ['node:module', 'node:url'],
@@ -313,9 +283,14 @@ test('child env is scrubbed to PATH, HOME and the network variables — no WORCA
     `unexpected env leak: ${keys.join(',')}`);
 });
 
+test('neither the keys nor the state of a plugin stand in the arguments or the environment of its process', async () => {
+  const seen = await callSource({ plugin: NAME, sourceId: 'main', op: 'whatOthersSee' });
+  assert.match(seen, /plugin-shim-child\.mjs/);
+  assert.doesNotMatch(seen, /sekret|page-\d/);
+});
+
 test('real child: with the proxy variables set, a connector fetch() goes through the proxy; loopback and NO_PROXY go direct', async (t) => {
   const net = await startProxyNet();
-  // http_proxy too: a loopback http fetch would reach the proxy if the child did not bypass it.
   const restore = setProxyEnv({ HTTPS_PROXY: net.proxyUrl, http_proxy: net.proxyUrl, no_proxy: NO_PROXY_HOST });
   const stderr = t.mock.method(console, 'error', () => {});
   _resetWithheldProxyNotice();
@@ -336,7 +311,6 @@ test('a proxy URL with credentials never reaches the connector child; worca warn
   const stderr = t.mock.method(console, 'error', () => {});
   _resetWithheldProxyNotice();
   try {
-    // Ask's task lookups pass a no-op logger: the once-per-process warning must not be spent there unseen.
     const keys = await callSource({ plugin: NAME, sourceId: 'main', op: 'envKeys', logger: () => {} });
     assert.ok(keys.includes('NO_PROXY'), `NO_PROXY still passes: ${keys}`);
     assert.ok(!keys.some((k) => /^https?_proxy$/i.test(k)), `no proxy URL may reach the child: ${keys}`);
@@ -353,16 +327,13 @@ test('a proxy URL with credentials never reaches the connector child; worca warn
 });
 
 const SERVER = fileURLToPath(new URL('../ui/server.mjs', import.meta.url));
-// PORT=0 means "default" to the server (4317, maybe the user's own UI): pick a free one.
 const freePort = () => new Promise((r) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => r(port)); }); });
 
 test('the UI server says it at boot, before any plugin spawn could spend it unseen', async () => {
   const home = tmpDir('worca-proxy-boot-');
-  // The corporate proxy turned off by hand: otherwise the login in HTTPS_PROXY starts it (egress-policy.mjs).
   mkdirSync(join(home, '.worca-cc'), { recursive: true });
   writeFileSync(join(home, '.worca-cc', 'settings.json'), JSON.stringify({ networkProxy: { enabled: false } }));
   const child = spawn(process.execPath, [SERVER], {
-    // No egress policy: it would replace the proxy variables before the line is printed.
     env: { ...process.env, WORCA_MOCK: '1', WORCA_HOME: home, HOME: home, USERPROFILE: home, PORT: String(await freePort()),
       WORCA_EGRESS_MODE: '', HTTPS_PROXY: 'http://user:s3cret@proxy.corp.invalid:8080' },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -402,6 +373,19 @@ test('stateDelta is applied host-side via writePluginState; logs route to the pa
   assert.deepEqual(logLines, ['info:cursor advanced'], 'ctx.log lines returned in the frame and routed');
 });
 
+test('a state file that cannot be read costs the connector its new state, never the caller the answer', async () => {
+  const file = join(pluginDataDir(NAME), 'state.json');
+  const good = readFileSync(file, 'utf8');
+  writeFileSync(file, good.slice(0, -4));
+  const logLines = [];
+  try {
+    const result = await callSource({ plugin: NAME, sourceId: 'main', op: 'bumpState', logger: (level, msg) => logLines.push(`${level}:${msg}`) });
+    assert.equal(result.moved, true);
+    assert.equal(readFileSync(file, 'utf8'), good.slice(0, -4));
+    assert.match(logLines.at(-1), /^error:state not saved: .*state\.json is not valid JSON/);
+  } finally { writeFileSync(file, good); }
+});
+
 test('stdout is protocol-reserved: console.log junk => PluginOpError protocol', async () => {
   await rejectsKind(
     callSource({ plugin: NAME, sourceId: 'main', op: 'noisy' }),
@@ -410,8 +394,6 @@ test('stdout is protocol-reserved: console.log junk => PluginOpError protocol', 
 });
 
 test('a child that crashes on exit AFTER writing its frame still answers; worca warns once', async () => {
-  // Node 24 on Windows can assert in libuv during process.exit(0) after one HTTPS
-  // fetch (exit 0xC0000409). The answer is already on stdout: keep it.
   const logLines = [];
   const result = await callSource({
     plugin: NAME, sourceId: 'main', op: 'answerThenCrash',
@@ -433,6 +415,19 @@ Assertion failed: simulated crash on exit ${'x'.repeat(500)}
   assert.ok(warns[0].length < 400, `the stderr line is capped: ${warns[0].length} chars`);
 });
 
+test('a child that dies before it answers names its error, whatever it logged before, and no token in it', async () => {
+  await rejectsKind(
+    callSource({ plugin: NAME, sourceId: 'main', op: 'talksThenDies', args: { why: `the server refused ghp_${'A1b2C3d4E5'.repeat(3)}` } }),
+    'protocol', /child exited 1: Error: the server refused ghp_<redacted>$/,
+  );
+});
+
+test('a child that ends with its usage still names the reason that stands before it', async () => {
+  await rejectsKind(callSource({ plugin: NAME, sourceId: 'main', op: 'usage' }), 'protocol', /child exited 2: error: missing --root Usage: .*….*--on-error <mode> stop or go on$/);
+  await rejectsKind(callSource({ plugin: NAME, sourceId: 'main', op: 'usage', args: { before: 'checking the project list\n'.repeat(8) } }), 'protocol',
+    /child exited 2: error: missing --root \(checking .*….*--on-error <mode> stop or go on\)$/);
+});
+
 test('a token on the crash line of stderr never reaches the warning', async () => {
   const ghp = `ghp_${'A1b2C3d4E5'.repeat(3)}`;
   const jwt = ['eyJhbGciOiJIUzI1NiJ9', 'eyJzdWIiOiJ4eHh4eHh4eHgifQ', 'abcdefghijklmnopqrstuv'].join('.');
@@ -452,8 +447,7 @@ test('a token on the crash line of stderr never reaches the warning', async () =
 
 test('a frame that arrived before the timeout is kept even if the child is killed while ending', async () => {
   const logLines = [];
-  // The timeout runs from spawn: 300 ms was less than a child's start on a loaded Windows machine, so the frame came too late.
-  // 3 s leaves room to start and answer; the 8 s stall on exit still outlasts it, so the child is killed while ending.
+  // Why: The child needs time to start: on a loaded Windows machine a shorter timeout loses the frame.
   const result = await callSource({
     plugin: NAME, sourceId: 'main', op: 'answersThenStalls', args: { ms: 8000 }, timeoutMs: 3000,
     logger: (level, msg) => logLines.push(`${level}:${msg}`),
@@ -515,6 +509,11 @@ test('an uncaught error BEFORE the answer is still a crash (protocol error)', as
   );
 });
 
+test('what a failing child printed is redacted before the error quotes the start of it', async () => {
+  const op = (args) => assert.rejects(callSource({ plugin: NAME, sourceId: 'main', op: 'writeThenExit', args, logger: () => {} }), (err) => !/ghp_A/.test(err.message) && /xx ghp_/.test(err.message));
+  await op({ out: `${'x'.repeat(189)} ghp_A1b2C3d4E5f6G7h8I9j0K1l2`, code: 0 });
+});
+
 test('a non-zero exit without a complete frame on stdout stays a protocol error', async () => {
   for (const out of ['garbage', '{"ok":true,"result":', '{"result":1}', '42', 'null', '', '{"ok":true}', '{"ok":false,"error":{}}']) {
     await rejectsKind(
@@ -527,7 +526,6 @@ test('a non-zero exit without a complete frame on stdout stays a protocol error'
 test('WORCA_MOCK=1 short-circuits without spawning (plugin need not exist)', async () => {
   process.env.WORCA_MOCK = '1';
   try {
-    // Built-in defaults (smoke path): 2 canned tasks, canned getTask, ok reportResult/validateConfig.
     const listed = await callSource({ plugin: 'not-installed', sourceId: 'x', op: 'listTasks' });
     assert.equal(listed.tasks.length, 2);
     const got = await callSource({ plugin: 'not-installed', sourceId: 'x', op: 'getTask', args: { id: 'T-42' } });
@@ -535,21 +533,13 @@ test('WORCA_MOCK=1 short-circuits without spawning (plugin need not exist)', asy
     assert.ok(typeof got.body === 'string' && got.body.length > 0);
     assert.deepEqual(await callSource({ plugin: 'x', sourceId: 'x', op: 'reportResult', args: { id: 'T-42', status: 'completed', summary: 's' } }), { moved: null, note: '' });
     assert.deepEqual(await callSource({ plugin: 'x', sourceId: 'x', op: 'validateConfig' }), { ok: true });
-    // Test override wins over the default…
     setMockSourceResponses({ listTasks: { tasks: [{ id: 'T-override', title: 't', state: 'open', updatedAt: 'now' }] } });
     const overridden = await callSource({ plugin: 'x', sourceId: 'x', op: 'listTasks' });
     assert.equal(overridden.tasks[0].id, 'T-override');
-    // …and an op with NO canned response mirrors the real child's kind
-    // 'unimplemented' (the capabilities tolerant-default keys on it).
     await rejectsKind(callSource({ plugin: 'x', sourceId: 'x', op: 'noSuchOp' }), 'unimplemented');
-    // A6/A6.1: capabilities has a canned answer now: write-back stays on, and the mock source can export and import; Ticket updates (D17) too.
     assert.deepEqual(await callSource({ plugin: 'x', sourceId: 'x', op: 'capabilities', args: { inputs: {} } }), { writeBack: true, export: true, import: true, ticketUpdates: true });
-    // A map entry set to undefined still means "no canned response" (writeback.test.mjs keeps the missing-op default that way).
     setMockSourceResponses({ capabilities: undefined });
     await rejectsKind(callSource({ plugin: 'x', sourceId: 'x', op: 'capabilities' }), 'unimplemented');
-    // Behavioral parity: when the plugin IS installed, the profile invariant
-    // holds in mock mode too — a mock run must catch a missing profile exactly
-    // like a real one would.
     await rejectsKind(
       callSource({ plugin: NAME, sourceId: 'prof', op: 'listTasks' }),
       'plugin', /per-profile configuration/,
@@ -613,7 +603,7 @@ test('WORCA_MOCK=1: the export ops answer (A6 design §4): options, tickets numb
     assert.equal((await call('ticketState', { key: 'SHOP-123' })).fingerprint, upd.fingerprint);
     assert.deepEqual(await call('commentTicket', { key: 'SHOP-123', body: 'c' }), { ok: true });
     assert.equal(await call('findTicket', { project: 'SHOP', label: 'worca-FEAT-1', marker: 'rexp_000000000000' }), null);
-    setMockSourceResponses({ ticketState: { exists: false } });   // a test override wins
+    setMockSourceResponses({ ticketState: { exists: false } });
     assert.deepEqual(await call('ticketState', { key: 'SHOP-123' }), { exists: false });
     setMockSourceResponses(null);
     assert.equal((await call('createTicket', { ticket: { project: 'SHOP', description: 'x' } })).key, 'SHOP-123', 'a reset starts again at 123');
@@ -621,6 +611,11 @@ test('WORCA_MOCK=1: the export ops answer (A6 design §4): options, tickets numb
     delete process.env.WORCA_MOCK;
     setMockSourceResponses(null);
   }
+});
+
+test('a proxy login written without http:// is withheld from plugins too', () => {
+  const env = scrubbedEnv('linux', { PATH: '/bin', HTTPS_PROXY: 'user:s3cret@proxy.corp:8080' });
+  assert.deepEqual(env, { PATH: '/bin' });
 });
 
 test('corporate proxy: the credential-free loopback URL reaches plugins, nothing is withheld', () => {
@@ -686,9 +681,6 @@ test('the mock fixtures live in plugin-shim-mock.mjs, loaded only in mock mode, 
   }
 });
 
-// G12: every plugin child runs as worca's own user unless the container has a plugin user. There,
-// the child runs as that user with its own HOME, so it cannot open plugins/*/data (owner-only) or
-// worca's settings and database — its secrets arrive on stdin, nowhere else.
 test('pluginChildSpawn: node as worca, or under sudo as the container plugin user with its own HOME', () => {
   const plain = pluginChildSpawn(['child.mjs'], { env: { PATH: '/bin', HOME: '/home/worca', WORCA_HOME: '/w' }, platform: 'linux' });
   assert.equal(plain.file, process.execPath);
@@ -732,3 +724,12 @@ test('every plugin child kill in the channel host goes through killPluginChild (
   assert.doesNotMatch(src, /\.kill\(\s*['"]SIG/, 'a direct signal to a plugin child');
   assert.ok((src.match(/killPluginChild\(/g) || []).length >= 2, 'the worker stop and the check timeout');
 });
+
+test('a key in the vault reaches the connector from a process that has not opened the vault yet', () => fakeVault(tmpDir('worca-shim-vault-')).vaultOn(async () => {
+  createProfile(NAME, 'vaulted', 'Vaulted');
+  await writePluginConfig(NAME, SCHEMA, { token: 'tok-vaulted' }, 'vaulted');
+  assert.doesNotMatch(readFileSync(join(pluginDataDir(NAME), 'secrets.json'), 'utf8'), /tok-vaulted/);
+  _resetSettingsVaultForTests();
+  clearSettingsVaultReader();
+  assert.equal((await callSource({ plugin: NAME, sourceId: 'prof', op: 'echoOp', profile: 'vaulted' })).token, 'tok-vaulted');
+}));

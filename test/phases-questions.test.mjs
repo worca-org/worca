@@ -1,4 +1,3 @@
-// test/phases-questions.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, readFile } from 'node:fs/promises';
@@ -69,7 +68,7 @@ test('readQuestionsFile: missing => empty, not malformed; bad JSON => malformed;
   const { questions, malformed } = await readQuestionsFile(join(d, 'q.json'));
   assert.equal(malformed, false);
   assert.equal(questions.length, 1);
-  assert.deepEqual(questions[0].options, ['x', 'y', 'z', 'w']); // blanks dropped, capped at 4
+  assert.deepEqual(questions[0].options, ['x', 'y', 'z', 'w']);
   assert.equal(questions[0].allowFreeText, true);
 });
 
@@ -87,15 +86,13 @@ test('runMock MOCK_ASK: writes one canned question and performs NO role side eff
   await assert.rejects(readFile(outPath, 'utf8'), undefined, 'role side effect must be skipped when asking');
 });
 
-// ── answers from other steps of the run (worca-org/worca#2018) ────────────────
-
 const row = (over) => ({ nodeId: 'n_a', agentKey: 'planner', questions: [], answers: [{ id: 'q1', question: 'Engine?', choice: 'Postgres' }], ...over });
 
 test('collectRunAnswers: other steps only, answered only, in order, labelled, Away mode marked', () => {
   const rows = [
     row({ answeredBy: 'night-mode' }),
     row({ nodeId: 'n_self' }),
-    row({ nodeId: 'n_b', agentKey: 'splitter', answers: [] }), // still pending
+    row({ nodeId: 'n_b', agentKey: 'splitter', answers: [] }),
     row({ nodeId: 'n_c', agentKey: 'other', night: { why: 'x' } }),
     row({ nodeId: 'n_d', answeredBy: 'someone' }),
     row({ nodeId: '', agentKey: '' }),

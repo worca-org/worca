@@ -1,5 +1,3 @@
-// tools/demo/extension-video/lib/sample-project.mjs — copy sample-app/ (+ Worca's Poppins/JetBrains Mono woff2) into a
-// fresh git repo and commit it. git runs with the sandbox HOME/gitconfig the caller passes in env.
 import { cpSync, mkdirSync, readdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';

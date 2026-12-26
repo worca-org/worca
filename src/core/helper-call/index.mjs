@@ -1,5 +1,3 @@
-// src/core/helper-call/index.mjs — the one-off model call of Requirements on any harness (plans/requirements-9c-design.md §4, D12, D13, D15, D16).
-// Claude: the caller's interviewCallOptions go to the runner unchanged. Other harnesses: gated, launched from a profile, cost read from the result.
 import { join } from 'node:path';
 import { rmSync } from 'node:fs';
 import { runClaude, mockEnabled } from '../claude-runner.mjs';
@@ -14,7 +12,6 @@ import { worcaHome } from '../projects.mjs';
 import { ratesFor as realRatesFor, costOfResult as realCostOfResult, addCost } from './cost.mjs';
 import { requirementsEngines, capabilities, launchOptions, stepNotices, notReadyWords } from './profiles.mjs';
 
-/** A helper call that did not produce text. `code`: NOT_READY | NOT_OFFERED | TIMEOUT | the runner's own; `costUsd`/`costKind` are what it spent. */
 export class HelperCallError extends Error {
   constructor(message, { code, docsUrl = null, costUsd = 0, costKind = null, cause } = {}) {
     super(message, cause ? { cause } : undefined);
@@ -29,10 +26,6 @@ export class HelperCallError extends Error {
 const defaultScratch = () => join(worcaHome(), 'tmp', 'requirements');
 const CODEX_KEEPS_COPY = `${engineLabel('codex')} keeps its own copy of this step in its history on this computer.`;
 
-/**
- * One helper call. `claudeOptions` (interviewCallOptions) is required for engine 'claude'.
- * @returns {Promise<{text:string, engine:string, model:string, costUsd:number, costKind:string, inputTokens:number|null, outputTokens:number|null, notices:string[], events:object[], readGuardDecisions?:object[]}>}
- */
 export async function helperCall(args, deps = {}) {
   const { model, effort, profile, cwd, systemPrompt, prompt, timeoutMs, signal = null, claudeOptions = null, files = [], roots = null, maxTurns = null } = args;
   const engine = args.engine || 'claude';
@@ -52,8 +45,6 @@ export async function helperCall(args, deps = {}) {
     if (!descriptor || !(deps.engines || requirementsEngines()).includes(engine)) {
       throw new HelperCallError(`${engineLabel(engine)} can't run Requirements. Change the model.`, { code: 'NOT_OFFERED' });
     }
-    // §4, D13, §9: with the credential broker on only Claude spends; another harness would sign in with its own
-    // credentials, which the broker cannot bill or revoke. Refused before the readiness check, nothing spawned or booked.
     const broker = (deps.brokerRefusal || brokerEngineRefusal)(engine);
     if (broker) throw new HelperCallError(notReadyWords(engine, broker, { broker: true }).sentence, { code: 'NOT_READY' });
     const refusal = await gate(descriptor, { model, mock: mock() });
@@ -95,7 +86,6 @@ export async function helperCall(args, deps = {}) {
     }
   });
 
-  // Success or failure: a Codex step leaves no session file behind (D12). `kept` is true when one could not be removed.
   const dropSessions = () => { let kept = false; for (const t of threads) if (removeThread(t) !== true) kept = true; return kept; };
   const spent = () => cost || { costUsd: 0, costKind: 'unknown' };
   const noticesFor = (kept) => {
@@ -104,7 +94,6 @@ export async function helperCall(args, deps = {}) {
     return notices;
   };
   try {
-    // Per attempt: a retried call's events (and the guard decisions beside them) are the last attempt's; cost and Codex threads accumulate.
     const res = await withRecoveryRetry(() => { events.length = 0; return run({ ...options, signal: ctrl.signal, onEvent }); },
       { classes: ['rate_limit'], signal: ctrl.signal, ...(deps.retryEnv ? { env: deps.retryEnv } : {}) });
     const notices = noticesFor(dropSessions());
@@ -126,7 +115,7 @@ export async function helperCall(args, deps = {}) {
     throw out;
   } finally {
     clearTimeout(timer);
-    if (mcpConfigPath) try { rmSync(mcpConfigPath, { force: true }); } catch { /* scratch file */ }
+    if (mcpConfigPath) try { rmSync(mcpConfigPath, { force: true }); } catch {}
     if (signal) signal.removeEventListener('abort', onAbort);
   }
 }

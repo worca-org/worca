@@ -1,4 +1,3 @@
-// test/graph-lanes.test.mjs — the lane router (src/shared/graph/lanes.mjs) on the Deck workflow.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { routeGraph, routeLanes, countCrossings, LANE } from '../src/shared/graph/lanes.mjs';
@@ -68,7 +67,6 @@ test('OR inputs are handed out in the order the wires arrive; the template is ne
   for (const [wire, port] of portMap) assert.deepEqual(routes.get(wire).pts.at(-1), portAnchor(or, pf(or), port, 'in'), `${wire} lands on ${port}`);
   const wired = new Set(tpl.wires.filter((w) => w.to.node === 'n_or').map((w) => w.to.port));
   assert.deepEqual(new Set(portMap.values()), wired, 'only the inputs that ARE wired change hands');
-  // a frozen map (a drag in progress) is drawn as given, never re-solved
   const frozen = new Map([['w12', 'in1'], ['w14', 'in2']]);
   const held = route(tpl, { portMap: frozen });
   assert.equal(held.portMap, frozen);
@@ -103,6 +101,17 @@ test('loop pills sit on their lane run, clear of every card', () => {
       }
     }
   }
+});
+
+test('eleven wires that cross in one gap are routed at once', () => {
+  const rows = Array.from({ length: 11 }, (_, i) => i);
+  const across = (i) => ((i + 5) % rows.length) * 150;
+  const cards = rows.flatMap((i) => [{ id: `a${i}`, x: 0, y: i * 150, w: 232, h: 100 }, { id: `b${i}`, x: 400, y: across(i), w: 232, h: 100 }]);
+  const wires = rows.map((i) => ({ id: `w${i}`, from: `a${i}`, to: `b${i}`, a: { x: 232, y: i * 150 + 40 }, b: { x: 400, y: across(i) + 40 } }));
+  const before = process.cpuUsage();
+  assert.equal(routeLanes(cards, wires).size, rows.length);
+  const { user, system } = process.cpuUsage(before);
+  assert.ok(user + system < 1_000_000, `${Math.round((user + system) / 1000)} ms of CPU time`);
 });
 
 test('routeLanes degrades: no cards, dangling ends, a self loop and stacked duplicates never throw', () => {

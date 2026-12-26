@@ -1,4 +1,3 @@
-// test/agents-questions-form.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -17,7 +16,6 @@ test('agent-store roundtrips the questions fields', async () => {
   const { meta } = await readAgent('qDemo');
   assert.equal(meta.asksQuestions, true);
   assert.equal(meta.questionsLocked, false);
-  // Coherence: default requires asksQuestions (true here), so it survives.
   assert.equal(meta.questionsDefault, true);
 });
 

@@ -1,5 +1,3 @@
-// test/preview-proxy.test.mjs — the Browser tab's preview proxy (issue 1064): loopback only, allowed ports only, a
-// live token per port, sandboxed pages, root-relative URLs moved under the prefix, and WebSocket upgrades (HMR).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -11,8 +9,13 @@ import {
 } from '../src/core/preview-proxy.mjs';
 import { PICK_SHIM } from '../src/core/preview-proxy.mjs';
 import { cssSelector } from '../src/shared/element-snippet.mjs';
+import { nextDevRefusal, startNextDevStub } from './helpers/next-dev-rule.mjs';
+import { createPageCapture } from '../src/core/page-capture.mjs';
+import { loadFindTools } from '../src/core/graph/media-preflight.mjs';
+import { sleep, waitFor } from './helpers/wait.mjs';
 
-const TOK = 'abcdefghijklmnopqrstuvwx';   // 24 chars, the minted shape
+const TOK = 'abcdefghijklmnopqrstuvwx';
+const chrome = (await loadFindTools()).findChrome({ env: process.env });
 
 test('parsePreviewPath: port, token and the rest with its query; refusals for anything else', () => {
   assert.deepEqual(parsePreviewPath(`/preview/5173/${TOK}/src/a.js?v=1`), { port: 5173, token: TOK, rest: '/src/a.js?v=1', bare: false });
@@ -101,7 +104,7 @@ test('URLs: redirects, the logical address and the HTML rewrite stay under the p
   assert.ok(out.includes(`"imports":{"/":"${prefix}","${prefix}":"${prefix}"}`));
   assert.ok(out.includes('history[n]=function(s,t,u){var r=f.call(this,s,t,u==null?u:fix(u))'), 'pushState stays under the prefix');
   assert.ok(out.includes('replace:!!rep') && out.includes('tell(n==="replaceState")'), 'replaceState reports itself as a replace');
-  assert.ok(out.includes(`<link href="${prefix}a.css">`));
+  assert.ok(out.includes(`<link crossorigin href="${prefix}a.css">`));
   assert.ok(out.includes(`src="${prefix}@vite/client"`));
   assert.ok(out.includes(`<img src=${prefix}i.png`));
   assert.ok(out.includes(`srcset="${prefix}s.png 1x, //cdn/x.png 2x"`));
@@ -157,6 +160,10 @@ test('rewriteHtml stays linear on a page full of unclosed tags (a dev server is 
   const out = rewriteHtml('<head '.repeat(80000) + '<html ', { prefix, port: 5173 });
   assert.ok(performance.now() - t0 < 500, `took ${Math.round(performance.now() - t0)} ms`);
   assert.ok(out.startsWith('<script>'), 'no closed head or html tag: injected first');
+  const c0 = process.cpuUsage();
+  rewriteHtml('<script '.repeat(80000) + '<link '.repeat(80000), { prefix, port: 5173, inject: false });
+  const c1 = process.cpuUsage(c0);
+  assert.ok((c1.user + c1.system) / 1000 < 500, `unclosed script/link tags took ${Math.round((c1.user + c1.system) / 1000)} ms CPU`);
 });
 
 test('headers: no Worca credential goes up; nothing unsafe comes down; the page is sandboxed', () => {
@@ -164,7 +171,7 @@ test('headers: no Worca credential goes up; nothing unsafe comes down; the page 
   const up = upstreamRequestHeaders({ host: '127.0.0.1:4317', origin: 'null', cookie: 'worca=1', authorization: 'Bearer x',
     'cf-access-jwt-assertion': 'jwt', 'x-forwarded-for': '1.2.3.4', 'x-worca-ui-token': 't', 'x-person': 'a@b', connection: 'keep-alive, x-hop',
     'x-hop': '1', referer: `http://127.0.0.1:4317${prefix}page`, accept: 'text/html', 'accept-encoding': 'gzip' },
-  { port: 5173, prefix, drop: ['x-person'] });
+  { port: 5173, prefix, drop: ['x-person'], origins: ['http://127.0.0.1:4317'] });
   assert.deepEqual(up, { host: 'localhost:5173', origin: 'http://localhost:5173', referer: 'http://localhost:5173/page', accept: 'text/html', 'accept-encoding': 'identity' });
   const ws = upstreamRequestHeaders({ host: 'h', upgrade: 'websocket', connection: 'Upgrade', 'sec-websocket-key': 'k' }, { port: 5173, prefix, upgrade: true });
   assert.deepEqual(ws, { host: 'localhost:5173', connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-key': 'k' });
@@ -180,17 +187,20 @@ test('headers: no Worca credential goes up; nothing unsafe comes down; the page 
     'content-security-policy': "img-src 'self'", 'access-control-allow-origin': 'http://localhost:5173', location: '/next', 'content-type': 'text/css',
     'cross-origin-resource-policy': 'same-origin', 'transfer-encoding': 'chunked', nel: '{"report_to":"x"}', 'report-to': '{}',
     'reporting-endpoints': 'x="https://e"', 'accept-ch': 'Sec-CH-UA', 'critical-ch': 'Sec-CH-UA', 'set-login': 'logged-in',
+    'alt-svc': 'h3="other.example:443"', 'public-key-pins': 'pin-sha256="x"; max-age=1', 'service-worker-allowed': '/',
+    'access-control-allow-credentials': 'true',
     connection: 'x-hop-down', 'x-hop-down': '1' }, { port: 5173, prefix, opaque: true });
   assert.deepEqual(down, { 'content-type': 'text/css', location: `${prefix}next`, 'content-security-policy': ["img-src 'self'", SANDBOX_CSP],
-    'referrer-policy': 'no-referrer', 'access-control-allow-origin': 'null', vary: 'Origin' });
+    'referrer-policy': 'same-origin', 'access-control-allow-origin': 'null', vary: 'Origin' });
+  assert.equal(responseHeaders({ 'access-control-allow-origin': '*' }, { port: 5173, prefix })['access-control-allow-origin'], undefined);
   assert.doesNotMatch(SANDBOX_CSP, /allow-same-origin/);
 });
 
-// ── through a real socket ─────────────────────────────────────────────────────────────────────────
 const closers = [];
 after(async () => { for (const c of closers.reverse()) await c(); });
 const listen = (srv, host = '127.0.0.1') => new Promise((r) => srv.listen(0, host, () => { closers.push(() => new Promise((d) => { srv.closeAllConnections?.(); srv.close(() => d()); })); r(srv.address().port); }));
 
+const CP1251 = Buffer.from([0x3c, 0x70, 0x3e, 0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2]);
 async function rig({ upstreamHost = '127.0.0.1', isWorca, hostCacheMs } = {}) {
   const seen = [];
   const app = http.createServer((req, res) => {
@@ -200,8 +210,10 @@ async function rig({ upstreamHost = '127.0.0.1', isWorca, hostCacheMs } = {}) {
       seen.push({ method: req.method, url: req.url, headers: req.headers, body });
       if (req.url === '/') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'set-cookie': 'sid=1' }); return res.end('<html><head></head><body><script src="/main.js"></script></body></html>'); }
       if (req.url === '/main.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end('import "/dep.js";'); }
+      if (req.url === '/rp') { res.writeHead(200, { 'content-type': 'text/plain', 'referrer-policy': 'unsafe-url' }); return res.end('rp'); }
       if (req.url === '/framed') { res.writeHead(200, { 'content-type': 'text/html', 'x-frame-options': 'DENY' }); return res.end('<p>no</p>'); }
       if (req.url === '/app.css') { res.writeHead(200, { 'content-type': 'text/css' }); return res.end('a{background:url(/bg.png)}'); }
+      if (req.url === '/cp1251') { res.writeHead(200, { 'content-type': 'text/html; charset=windows-1251' }); return res.end(CP1251); }
       if (req.url === '/moved') { res.writeHead(302, { location: '/' }); return res.end(); }
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ echo: body }));
@@ -209,6 +221,7 @@ async function rig({ upstreamHost = '127.0.0.1', isWorca, hostCacheMs } = {}) {
   });
   app.on('upgrade', (req, socket) => {
     seen.push({ method: 'UPGRADE', url: req.url, headers: req.headers });
+    if (req.url === '/ends') return socket.end('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n');
     socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSet-Cookie: x=1\r\n\r\n');
     socket.on('data', (d) => socket.write(`echo:${d}`));
     socket.on('end', () => socket.destroy());
@@ -221,8 +234,8 @@ async function rig({ upstreamHost = '127.0.0.1', isWorca, hostCacheMs } = {}) {
   const front = http.createServer((req, res) => proxy.handle(req, res));
   front.on('upgrade', (req, socket, head) => proxy.upgrade(req, socket, head));
   const port = await listen(front);
-  closers.push(async () => proxy.closeAll());   // first at teardown: server.close() never ends upgraded sockets
-  return { seen, target, tokens, held, port, token: tokens.issue(target), proxy };
+  closers.push(async () => proxy.closeAll());
+  return { seen, target, tokens, held, port, token: tokens.issue(target), proxy, clients: () => new Promise((r) => { front.getConnections((_e, n) => r(n)); }) };
 }
 function get(port, path, { method = 'GET', headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
@@ -237,6 +250,7 @@ function get(port, path, { method = 'GET', headers = {}, body } = {}) {
     r.end();
   });
 }
+const upgradeRequest = (path) => `GET ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nOrigin: null\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`;
 function rawUpgrade(port, path) {
   return new Promise((resolve) => {
     const s = net.connect(port, '127.0.0.1');
@@ -247,7 +261,7 @@ function rawUpgrade(port, path) {
       if (text.includes('echo:ping') || !/^HTTP\/1\.1 101/.test(text)) { s.destroy(); resolve(text); }
     });
     s.on('error', () => resolve(text));
-    s.write(`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nOrigin: null\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`);
+    s.write(upgradeRequest(path));
   });
 }
 
@@ -256,8 +270,10 @@ test('proxy: an HTML page is rewritten and sandboxed; scripts stream; bodies and
   const base = previewPrefix(r.target, r.token);
   const page = await get(r.port, base, { headers: { cookie: 'worca=secret', 'sec-fetch-dest': 'iframe' } });
   assert.equal(page.status, 200);
-  assert.ok(page.text.includes(`<script src="${base}main.js">`));
+  assert.ok(page.text.includes(`<script crossorigin src="${base}main.js">`));
   assert.ok(page.text.includes('type="importmap"'));
+  assert.equal(page.headers['referrer-policy'], 'same-origin');
+  assert.equal((await get(r.port, `${base}rp`)).headers['referrer-policy'], 'same-origin', 'the upstream\'s own policy is replaced');
   assert.equal(page.headers['set-cookie'], undefined);
   assert.match(String(page.headers['content-security-policy']), /sandbox allow-scripts/);
   assert.equal(Number(page.headers['content-length']), Buffer.byteLength(page.text, 'latin1'));
@@ -281,6 +297,91 @@ test('proxy: an HTML page is rewritten and sandboxed; scripts stream; bodies and
   assert.equal(bare.headers.location, `${base}?a=1`);
 });
 
+test('proxy: a page asked for without Sec-Fetch-Dest gets the shim and the import map: it may be the page itself', async () => {
+  const r = await rig();
+  const page = await get(r.port, previewPrefix(r.target, r.token));
+  assert.ok(page.text.includes('<script>(function(){var P='), 'the shim');
+  assert.ok(page.text.includes('type="importmap"'));
+});
+
+test('proxy: a page in another charset keeps its bytes', async () => {
+  const r = await rig();
+  const page = await get(r.port, `${previewPrefix(r.target, r.token)}cp1251`);
+  assert.ok(page.text.endsWith(CP1251.toString('latin1')));
+});
+
+async function earlyUpload(answer, { isWorca, headers = '', size = 1_000_000 } = {}) {
+  const got = { bytes: 0, whole: false, requests: 0, text: '' };
+  const app = http.createServer((req, res) => {
+    got.requests += 1;
+    req.on('data', (d) => { got.bytes += d.length; });
+    req.on('end', () => { got.whole = true; });
+    req.on('error', () => {});
+    answer(res);
+  });
+  app.keepAliveTimeout = 0;
+  const target = await listen(app);
+  const tokens = createPreviewTokens();
+  const proxy = createPreviewProxy({ tokens, refuse: (p) => portRefusal(p, { held: [target] }), isWorca });
+  const front = http.createServer((req, res) => proxy.handle(req, res));
+  const port = await listen(front);
+  const url = previewPrefix(target, tokens.issue(target)) + 'up';
+  const half = 'x'.repeat(size / 2);
+  const client = net.connect(port, '127.0.0.1');
+  client.on('data', (d) => { got.text += d; });
+  client.on('error', () => {});
+  client.write(`POST ${url} HTTP/1.1\r\nhost: 127.0.0.1\r\n${headers}content-length: ${size}\r\n\r\n${half}`);
+  const count = (server) => new Promise((r) => { server.getConnections((_e, n) => r(n)); });
+  return { got, client, half, url, open: () => count(app), clients: () => count(front) };
+}
+
+test('proxy: an upload whose answer comes first reaches the dev server whole', async () => {
+  const { got, client, half } = await earlyUpload((res) => res.writeHead(202).end('later'));
+  try {
+    await waitFor(() => got.text.includes('later'));
+    await sleep(50);
+    client.write(half);
+    await waitFor(() => got.whole);
+    assert.equal(got.bytes, 1_000_000);
+  } finally { client.destroy(); }
+});
+
+test('proxy: an upload the dev server refuses before it was read holds no later request of that connection', async () => {
+  const { got, client, half, url } = await earlyUpload((res) => res.writeHead(503, { connection: 'close' }).end('busy'));
+  try {
+    await waitFor(() => /busy|HTTP\/1\.1 502/.test(got.text));
+    await sleep(50);
+    client.write(`${half}GET ${url} HTTP/1.1\r\nhost: 127.0.0.1\r\n\r\n`);
+    await waitFor(() => got.text.match(/HTTP\/1\.1 \d+/g).length === 2);
+  } finally { client.destroy(); }
+});
+
+for (const [what, answer, opts, shown] of [
+  ['half sent', (res) => res.writeHead(202).end('later'), {}, 'later'],
+  ['half sent, whose page is refused in a frame,', (res) => { res.writeHead(200, { 'content-type': 'text/html', 'x-frame-options': 'DENY' }); res.write('<p>'); }, { headers: 'sec-fetch-dest: iframe\r\n' }, 'FRAME_REFUSED'],
+]) {
+  test(`proxy: a client that leaves an answered upload ${what} leaves no connection to the dev server behind`, async () => {
+    const { got, client, open } = await earlyUpload(answer, opts);
+    await waitFor(() => got.text.includes(shown));
+    await sleep(50);
+    client.destroy();
+    await waitFor(async () => (await open()) === 0, { timeout: 3000 });
+  });
+}
+
+test('proxy: a client that left while its port was checked opens no connection to the dev server', async () => {
+  let checked = null;
+  const { got, client, open, clients } = await earlyUpload((res) => res.end('later'), { isWorca: () => new Promise((r) => { checked = r; }),
+    size: 1000 });
+  await waitFor(() => checked);
+  client.destroy();
+  await waitFor(async () => (await clients()) === 0);
+  checked(false);
+  await sleep(100);
+  assert.equal(got.requests, 0);
+  assert.equal(await open(), 0);
+});
+
 test('proxy: a frame-refusing page shows the note, only when it is the framed document', async () => {
   const r = await rig();
   const base = previewPrefix(r.target, r.token);
@@ -291,7 +392,7 @@ test('proxy: a frame-refusing page shows the note, only when it is the framed do
   assert.match(fetched.text, /<p>no<\/p>/);
   assert.equal(fetched.headers['x-frame-options'], undefined);
   const fragment = await get(r.port, base, { headers: { 'sec-fetch-dest': 'empty' } });
-  assert.ok(fragment.text.includes(`<script src="${base}main.js">`), 'fetched HTML: its URLs still move');
+  assert.ok(fragment.text.includes(`<script crossorigin src="${base}main.js">`), 'fetched HTML: its URLs still move');
   assert.ok(!fragment.text.includes('importmap'), 'but it gets no shim or import map of its own');
 });
 
@@ -338,6 +439,33 @@ test('proxy: WebSocket upgrades (HMR) pipe both ways; a bad token or port is ref
   assert.equal(r.seen.length, n);
 });
 
+test('proxy: a refused upgrade, and one the dev server ends, close the socket of a client that never ends its side', async () => {
+  const r = await rig();
+  for (const path of ['/preview/x/', `${previewPrefix(r.target, r.token)}ends`]) {
+    const client = net.connect({ port: r.port, host: '127.0.0.1', allowHalfOpen: true });
+    let text = '';
+    client.on('data', (d) => { text += d; });
+    client.on('error', () => {});
+    client.write(upgradeRequest(path));
+    await waitFor(() => text.includes('\r\n\r\n'));
+    try { await waitFor(async () => (await r.clients()) === 0); } finally { client.destroy(); }
+  }
+});
+
+test('proxy: an upgrade whose client left while its port was checked never reaches the dev server', async () => {
+  let checked = null;
+  const r = await rig({ isWorca: () => new Promise((d) => { checked = d; }) });
+  const base = previewPrefix(r.target, r.token);
+  const client = net.connect(r.port, '127.0.0.1');
+  client.write(upgradeRequest(base));
+  await waitFor(() => checked);
+  client.resetAndDestroy();
+  await waitFor(async () => (await r.clients()) === 0);
+  checked(false);
+  await get(r.port, base);
+  assert.deepEqual(r.seen.map((x) => x.method), ['GET']);
+});
+
 test('proxy: a status below 100, or a 101 to a plain request, gets a 502 note, and Worca keeps serving', async () => {
   const raw = net.createServer((s) => {
     s.on('error', () => {});
@@ -356,7 +484,6 @@ test('proxy: a status below 100, or a 101 to a plain request, gets a 502 note, a
   const base = previewPrefix(target, tokens.issue(target));
   const odd = await get(port, `${base}odd`);
   assert.equal(odd.status, 502, 'writeHead(99) would throw in the response listener and end Worca');
-  // Bounded: with no answer at all, a plain await would hang to the file's timeout instead of failing.
   const sw = await Promise.race([get(port, `${base}switch`), new Promise((r) => setTimeout(() => r({ status: 'no answer in 2 s', text: '' }), 2000))]);
   assert.deepEqual([sw.status, /"UPSTREAM"/.test(sw.text)], [502, true], 'a 101 emits neither response nor error');
   assert.equal((await get(port, `${base}fine`)).text, 'ok', 'still serving');
@@ -366,7 +493,7 @@ test('proxy: a tab that leaves mid-handshake leaves no socket open at the dev se
   let upstreamSocket = null;
   let ended = false;
   const slow = http.createServer();
-  slow.on('upgrade', (req, socket) => {   // never answers
+  slow.on('upgrade', (req, socket) => {
     upstreamSocket = socket;
     socket.on('error', () => {});
     socket.once('end', () => { ended = true; });
@@ -410,7 +537,6 @@ test('proxy: a streamed answer the dev server cuts mid-body (a restart under SSE
     res.once('close', () => { settled = true; });
   });
   r.on('error', () => { settled = true; });
-  // A flag, not an await: without the fix the response never ends, and an await would hang to the file's timeout.
   for (let i = 0; i < 100 && !settled; i++) await new Promise((d) => setTimeout(d, 10));
   r.destroy();
   assert.equal(status, 200, 'precondition: the stream started');
@@ -425,9 +551,9 @@ test('proxy: a Worca that starts later on a token\'s port is refused once the ho
   assert.equal((await get(r.port, prefix)).status, 200, 'a dev server: served');
   assert.deepEqual(asked, [['127.0.0.1', r.target]], 'asked on the host it dials');
   assert.equal(await r.proxy.worcaAt(r.target), false);
-  worca = true;   // the dev server went, a Worca now answers on the port
+  worca = true;
   assert.equal(await r.proxy.worcaAt(r.target), true, 'the mint\'s check asks afresh');
-  await new Promise((d) => setTimeout(d, 60));   // past the host cache
+  await new Promise((d) => setTimeout(d, 60));
   const before = r.seen.length;
   const page = await get(r.port, prefix, { headers: { origin: 'null' } });
   assert.equal(page.status, 409);
@@ -439,7 +565,7 @@ test('proxy: a Worca that starts later on a token\'s port is refused once the ho
 
 test('proxy: forget(port) drops the cached host at once (the next request resolves it again, as after hostCacheMs)', async () => {
   let worca = false;
-  const r = await rig({ isWorca: async () => worca });   // the default 5 s cache: only forget can end it this fast
+  const r = await rig({ isWorca: async () => worca });
   const prefix = previewPrefix(r.target, r.token);
   assert.equal((await get(r.port, prefix)).status, 200);
   worca = true;
@@ -467,13 +593,13 @@ test('Pick shim: the parent turns it on; a click picks the element (the page nev
   w.addEventListener('message', (e) => { if (e.data && String(e.data.type).startsWith('worca-preview:pick')) got.push(e.data); });
   let pageClicks = 0;
   let winClicks = 0;
-  w.addEventListener('click', () => { winClicks += 1; }, true);   // the page's own capture listener on window, after the shim's
+  w.addEventListener('click', () => { winClicks += 1; }, true);
   const btn = w.document.querySelector('button');
   btn.addEventListener('click', () => { pageClicks += 1; });
-  w.document.elementFromPoint = () => btn;   // jsdom lays nothing out
+  w.document.elementFromPoint = () => btn;
   const fromParent = (data) => w.dispatchEvent(new w.MessageEvent('message', { data, source: w }));
   const fromPage = (data) => w.dispatchEvent(new w.MessageEvent('message', { data, source: null }));
-  fromPage({ type: 'worca-preview:pick', on: true });                    // not the parent: ignored
+  fromPage({ type: 'worca-preview:pick', on: true });
   btn.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true }));
   assert.equal(pageClicks, 1);
   fromParent({ type: 'worca-preview:pick', on: true });
@@ -495,6 +621,7 @@ test('the proxy\'s own note pages carry their code in x-worca-preview-note', () 
   const res = { writeHead: (s, h) => Object.assign(heads, h), end() {} };
   sendPreviewNote(res, 502, 'NOT_LISTENING', 'Nothing answers on this port yet.');
   assert.equal(heads['x-worca-preview-note'], 'NOT_LISTENING');
+  assert.equal(heads['referrer-policy'], 'no-referrer', 'a note page loads nothing');
 });
 
 test('the Pick shim survives the latin1 send: ASCII only, and the page gets it byte for byte', () => {
@@ -508,4 +635,388 @@ test('a revoked preview token is unknown at once', () => {
   const k = t.issue(5173);
   t.revoke(k);
   assert.equal(t.check(k, 5173), 'TOKEN_UNKNOWN');
+});
+
+test('nextDevRefusal: the stand-in refuses what Next 16 refuses and nothing else', () => {
+  const cross = { 'sec-fetch-mode': 'no-cors', 'sec-fetch-site': 'cross-site' };
+  assert.equal(nextDevRefusal('/_next/static/a.js', cross), 'cross-site');
+  assert.equal(nextDevRefusal('/_next/static/a.js', { ...cross, referer: 'http://localhost:3000/x' }), null);
+  assert.equal(nextDevRefusal('/_next/static/a.js', { ...cross, referer: 'https://evil.example/x' }), 'cross-site');
+  assert.equal(nextDevRefusal('/_next/static/a.js', { 'sec-fetch-mode': 'cors', 'sec-fetch-site': 'cross-site', origin: 'https://evil.example' }), 'origin');
+  assert.equal(nextDevRefusal('/_next/static/a.js', { 'sec-fetch-mode': 'cors', 'sec-fetch-site': 'cross-site', origin: 'http://localhost:3000' }), null);
+  assert.equal(nextDevRefusal('/_next/image?u=1', cross), null);
+  assert.equal(nextDevRefusal('/_next/static/media/a.png', cross), null);
+  assert.equal(nextDevRefusal('/page', cross), null);
+});
+
+test('headers: a Referer becomes the app\'s own only from Worca\'s origin under this prefix; any other is dropped', () => {
+  const prefix = previewPrefix(5173, TOK);
+  const other = previewPrefix(5173, 'zyxwvutsrqponmlkjihgfedc');
+  const origins = ['http://127.0.0.1:4317'];
+  const ref = (referer, o = origins) => upstreamRequestHeaders({ host: 'h', referer }, { port: 5173, prefix, origins: o }).referer;
+  assert.equal(ref(`http://127.0.0.1:4317${prefix}_next/static/chunks/a.css`), 'http://localhost:5173/_next/static/chunks/a.css');
+  assert.equal(ref(`https://evil.example${prefix}x`), undefined, 'a foreign page can choose a prefix-shaped path');
+  assert.equal(ref('https://evil.example/'), undefined);
+  assert.equal(ref('http://127.0.0.1:4317/api/runs'), undefined);
+  assert.equal(ref(`http://127.0.0.1:4317${other}x`), undefined, 'another token');
+  assert.equal(ref('not a url'), undefined);
+  assert.equal(ref(`http://127.0.0.1:4317${prefix}x`, []), undefined, 'no origins: none is Worca\'s');
+});
+
+test('headers: a no-cors subresource with no Origin and no Referer goes up exactly as sent', () => {
+  const prefix = previewPrefix(5173, TOK);
+  const up = upstreamRequestHeaders({ host: 'h', 'sec-fetch-mode': 'no-cors', 'sec-fetch-site': 'cross-site', 'sec-fetch-dest': 'script' },
+    { port: 5173, prefix, origins: ['http://127.0.0.1:4317'] });
+  assert.deepEqual(up, { host: 'localhost:5173', 'sec-fetch-mode': 'no-cors', 'sec-fetch-site': 'cross-site', 'sec-fetch-dest': 'script', 'accept-encoding': 'identity' });
+});
+
+test('rewriteHtml: the inserted crossorigin adds no quote, so inline JS, JSON and attribute values keep their syntax', () => {
+  const prefix = previewPrefix(5173, TOK);
+  const js = `if(!window.$)document.write("<script src='/js/jq.js'><\\/script>")`;
+  const json = '{"html":"<link rel=\\"stylesheet\\" href=\\"/a.css\\">"}';
+  const html = `<script>${js}</script><script type="application/json" id="j">${json}</script><div id="d" data-tpl="<script src='/x.js'></script>"></div>`;
+  for (const inject of [true, false]) {
+    const out = rewriteHtml(html, { prefix, port: 5173, inject });
+    const dom = new JSDOM(out);
+    const doc = dom.window.document;
+    const inline = [...doc.scripts].find((e) => e.textContent.includes('document.write')).textContent;
+    assert.doesNotThrow(() => new Function(inline));
+    assert.doesNotThrow(() => JSON.parse(doc.getElementById('j').textContent));
+    assert.equal(doc.getElementById('d').attributes.length, 2);
+  }
+});
+
+test('rewriteHtml: the app\'s own scripts and stylesheets become CORS requests; others and the page\'s own choice stay', () => {
+  const prefix = previewPrefix(5173, TOK);
+  const html = '<script src="/_next/static/chunks/a.js" async></script><link rel="stylesheet" href="/_next/static/chunks/a.css">'
+    + '<link rel="preload" as="script" href="/_next/static/chunks/b.js"><script src="c.js"></script>'
+    + '<script src="https://cdn.example/x.js"></script><script src="//cdn.example/y.js"></script><link rel="stylesheet" href="data:text/css,a{}">'
+    + '<script crossorigin="use-credentials" src="/d.js"></script><link href="/e.css" CrossOrigin><img src="/i.png">'
+    + '<script>x()</script><script type="module" src="/m.js"></script>';
+  for (const inject of [true, false]) {
+    const out = rewriteHtml(html, { prefix, port: 5173, inject });
+    const tail = inject ? out.slice(out.indexOf('<script crossorigin src="' + prefix + '_next/static/chunks/a.js"')) : out;
+    assert.ok(tail.startsWith(`<script crossorigin src="${prefix}_next/static/chunks/a.js" async>`), tail.slice(0, 120));
+    assert.ok(tail.includes(`<link crossorigin rel="stylesheet" href="${prefix}_next/static/chunks/a.css">`));
+    assert.ok(tail.includes(`<link crossorigin rel="preload" as="script" href="${prefix}_next/static/chunks/b.js">`));
+    assert.ok(tail.includes('<script crossorigin src="c.js">'));
+    assert.ok(tail.includes('<script crossorigin type="module" src="' + prefix + 'm.js">'));
+    assert.ok(tail.includes('<script src="https://cdn.example/x.js">') && tail.includes('<script src="//cdn.example/y.js">'));
+    assert.ok(tail.includes('<link rel="stylesheet" href="data:text/css,a{}">'));
+    assert.ok(tail.includes(`<script crossorigin src="${prefix}d.js">`), 'use-credentials on the app\'s own loads as anonymous');
+    assert.ok(tail.includes(`<link href="${prefix}e.css" CrossOrigin>`));
+    assert.ok(tail.includes(`<img src="${prefix}i.png">`) && tail.includes('<script>x()</script>'));
+    assert.equal((tail.match(/crossorigin/gi) || []).length, 7, 'a, a.css, b.js, c.js, m.js, d.js (was use-credentials), plus the page\'s own on e.css');
+  }
+});
+
+test('the shim makes scripts and links a script adds under the prefix CORS requests (Turbopack\'s chunk loader)', () => {
+  const prefix = previewPrefix(5173, TOK);
+  const dom = new JSDOM('<!doctype html><head></head><body></body>', { url: `http://127.0.0.1:4317${prefix}`, runScripts: 'outside-only' });
+  const w = dom.window;
+  w.eval(previewShim(prefix, 5173));
+  const d = w.document;
+  const s = d.createElement('script');
+  s.src = '/_next/static/chunks/d.js';
+  assert.equal(s.getAttribute('crossorigin'), 'anonymous');
+  const l = d.createElement('link');
+  l.setAttribute('href', '/_next/static/chunks/d.css');
+  assert.equal(l.getAttribute('crossorigin'), 'anonymous');
+  const abs = d.createElement('script');
+  abs.setAttribute('src', `http://127.0.0.1:4317${prefix}x.js`);
+  assert.equal(abs.getAttribute('crossorigin'), 'anonymous', 'an already-absolute prefixed URL');
+  const cdn = d.createElement('script');
+  cdn.setAttribute('src', 'https://cdn.example/x.js');
+  assert.equal(cdn.getAttribute('crossorigin'), null);
+  const otherHost = d.createElement('script');
+  otherHost.setAttribute('src', 'https://cdn.example' + prefix + 'x.js');
+  assert.equal(otherHost.getAttribute('crossorigin'), null, 'another host with a prefix-shaped path');
+  const outside = d.createElement('script');
+  outside.setAttribute('src', 'http://127.0.0.1:4317/other.js');
+  assert.equal(outside.getAttribute('crossorigin'), null, 'same host, outside the prefix');
+  const creds = d.createElement('script');
+  creds.setAttribute('crossorigin', 'use-credentials');
+  creds.src = '/y.js';
+  assert.equal(creds.getAttribute('crossorigin'), 'anonymous', 'use-credentials on the app\'s own');
+  const keep = d.createElement('script');
+  keep.setAttribute('crossorigin', 'use-credentials');
+  keep.src = 'https://cdn.example/y.js';
+  assert.equal(keep.getAttribute('crossorigin'), 'use-credentials', 'the page\'s own choice for another host');
+  const own = d.createElement('script');
+  own.setAttribute('crossorigin', 'anonymous');
+  own.src = '/z.js';
+  assert.equal(own.getAttribute('crossorigin'), 'anonymous');
+  const img = d.createElement('img');
+  img.src = '/a.png';
+  assert.equal(img.getAttribute('crossorigin'), null);
+  w.close();
+});
+
+function shimmed() {
+  const prefix = previewPrefix(5173, TOK);
+  const dom = new JSDOM('<!doctype html><head></head><body></body>', { url: `http://127.0.0.1:4317${prefix}`, runScripts: 'outside-only' });
+  dom.window.eval(previewShim(prefix, 5173));
+  return { prefix, w: dom.window, d: dom.window.document };
+}
+const links = (root) => [...root.querySelectorAll('link')];
+
+test('the shim gives markup set through innerHTML the same crossorigin as the served page (app\'s own only)', () => {
+  const { prefix, w, d } = shimmed();
+  const div = d.createElement('div');
+  div.innerHTML = '<link rel="stylesheet" href="/_next/static/chunks/a.css"><link rel="preload" as="style" href="/_next/static/chunks/p.css">'
+    + '<link rel="stylesheet" href="b.css"><link rel="stylesheet" crossorigin="anonymous" href="/c.css">'
+    + '<link rel="stylesheet" href="https://cdn.example/x.css"><link rel="stylesheet" href="//cdn.example/y.css">'
+    + '<link rel="stylesheet" href="/\\cdn.example/w.css"><link rel="stylesheet" href="#frag"><link rel="stylesheet" href="">'
+    + '<link rel="stylesheet" href="data:text/css,a{}"><img src="/i.png"><a href="/p">p</a>';
+  assert.equal(div.querySelector('a').getAttribute('crossorigin'), null, 'only scripts and links');
+  assert.deepEqual(links(div).map((l) => l.getAttribute('crossorigin')),
+    ['', '', '', 'anonymous', null, null, null, null, null, null]);
+  assert.deepEqual(links(div).slice(0, 2).map((l) => l.getAttribute('href')),
+    [`${prefix}_next/static/chunks/a.css`, `${prefix}_next/static/chunks/p.css`]);
+  assert.equal(links(div)[3].getAttribute('href'), `${prefix}c.css`);
+  assert.equal(div.querySelector('img').getAttribute('crossorigin'), null);
+  assert.match(previewShim(prefix, 5173), /^[\x00-\x7f]*$/);
+  w.close();
+});
+
+test('the shim moves markup put in through outerHTML, insertAdjacentHTML, a shadow root and a contextual fragment under the prefix, with crossorigin', () => {
+  const { prefix, w, d } = shimmed();
+  const link = (n) => `<link rel="stylesheet" href="/${n}.css">`;
+  const check = (root, n) => {
+    const l = root.querySelector(`link[href$="${n}.css"]`);
+    assert.ok(l, n);
+    assert.equal(l.getAttribute('href'), `${prefix}${n}.css`, n);
+    assert.equal(l.getAttribute('crossorigin'), '', n);
+  };
+  const host = d.createElement('div');
+  d.body.appendChild(host);
+  host.innerHTML = '<span id="o"></span><span id="i"><b></b></span>';
+  host.querySelector('#o').outerHTML = link('outer');
+  check(host, 'outer');
+  host.appendChild(d.createElement('textarea')).outerHTML = link('over');
+  check(host, 'over');
+  const i = host.querySelector('#i');
+  for (const pos of ['beforebegin', 'afterbegin', 'beforeend', 'AfterEnd']) {
+    i.insertAdjacentHTML(pos, link(pos));
+    check(host, pos);
+  }
+  const shadow = d.createElement('div').attachShadow({ mode: 'open' });
+  shadow.innerHTML = link('shadow');
+  check(shadow, 'shadow');
+  const range = d.createRange();
+  range.selectNodeContents(d.body);
+  check(range.createContextualFragment(link('frag')), 'frag');
+
+  const js = 'var s="<link href=/x.css>"';
+  const moved = `var s="<link href=${prefix}x.css>"`;
+  for (const tag of ['script', 'style', 'textarea', 'title']) {
+    const el = d.createElement(tag);
+    el.innerHTML = js;
+    assert.equal(el.textContent, moved, `${tag}.innerHTML`);
+    el.textContent = '';
+    el.insertAdjacentHTML('beforeend', js);
+    assert.equal(el.textContent, moved, `${tag}.insertAdjacentHTML`);
+    const r = d.createRange();
+    r.selectNodeContents(el);
+    assert.equal(r.createContextualFragment(js).textContent, moved, `${tag} contextual fragment`);
+  }
+  const ta = d.createElement('textarea');
+  d.body.appendChild(ta);
+  ta.insertAdjacentHTML('afterend', link('beside'));
+  check(d.body, 'beside');
+
+  const el = d.createElement('div');
+  el.innerHTML = null;
+  assert.equal(el.innerHTML, '');
+  el.insertAdjacentHTML('beforeend', null);
+  assert.equal(el.textContent, 'null');
+  w.close();
+});
+
+test('the shim\'s markup pass agrees with rewriteHtml tag for tag', () => {
+  const { prefix, w, d } = shimmed();
+  const corpus = '<script src="/_next/static/chunks/a.js" async></script><link rel="stylesheet" href="/_next/static/chunks/a.css">'
+    + '<link rel="preload" as="script" href="/_next/static/chunks/b.js"><script src="c.js"></script>'
+    + '<script src="https://cdn.example/x.js"></script><script src="//cdn.example/y.js"></script><link rel="stylesheet" href="data:text/css,a{}">'
+    + '<script crossorigin="use-credentials" src="/d.js"></script><link href="/e.css" CrossOrigin><img src="/i.png">'
+    + '<script>x()</script><script type="module" src="/m.js"></script>'
+    + '<script>if(!window.$)document.write("<script src=\'/js/jq.js\'><\\/script>")</script>'
+    + '<div id="d" data-tpl="<script src=\'/x.js\'></script>"></div>'
+    + '<link rel="stylesheet" href="b.css"><link rel="stylesheet" crossorigin="" href="/f.css"><link rel="stylesheet" href="#frag">'
+    + '<link data-x=" crossorigin=use-credentials" href="/g.css"><link crossorigin=USE-CREDENTIALS href="/h.css">'
+    + '<link href="/j.css" crossorigin=\'use-credentials\'data-a="1"><link href="/k.css" crossorigin="use-credentials"/>'
+    + '<link crossorigin="use-credentials" href="https://cdn.example/l.css">';
+  const list = (root) => [...root.querySelectorAll('*')].map((e) => [e.localName, e.getAttribute('src'), e.getAttribute('href'), e.getAttribute('crossorigin')]);
+  const served = new JSDOM(`<body>${rewriteHtml(corpus, { prefix, port: 5173, inject: false })}`);
+  const div = d.createElement('div');
+  div.innerHTML = corpus;
+  assert.deepEqual(list(div), list(served.window.document).filter(([n]) => n !== 'head' && n !== 'body' && n !== 'html'));
+  w.close();
+});
+
+const UNCLOSED = '<link href="a.css" crossorigin="use-credentials><script>alert(1)</script><p title="x">';
+
+test('rewriteHtml: an app\'s own use-credentials script or stylesheet loads as anonymous; a foreign one keeps it', () => {
+  const prefix = previewPrefix(5173, TOK);
+  for (const inject of [true, false]) {
+    const run = (html) => {
+      const out = rewriteHtml(html, { prefix, port: 5173, inject });
+      return inject ? out.slice(out.indexOf('<script type="importmap">')).replace(/^<script type="importmap">.*?<\/script>/, '') : out;
+    };
+    assert.equal(run('<script defer crossorigin="use-credentials" src="/a.js" id="a"></script>'),
+      `<script defer crossorigin src="${prefix}a.js" id="a"></script>`);
+    assert.equal(run("<link crossorigin='USE-CREDENTIALS' rel=stylesheet href=b.css>"), '<link crossorigin rel=stylesheet href=b.css>');
+    assert.equal(run('<script CrossOrigin = use-credentials src=/c.js></script>'), `<script crossorigin src=${prefix}c.js></script>`);
+    assert.equal(run('<link href="/k.css" crossorigin="use-credentials"/>'), `<link href="${prefix}k.css" crossorigin/>`);
+    assert.equal(run('<link href="/j.css" crossorigin="use-credentials"data-a="1">'), `<link href="${prefix}j.css" crossorigin data-a="1">`,
+      'no space after the value: one is kept between the attributes');
+    for (const same of [
+      '<script crossorigin="use-credentials" src="https://cdn.example/x.js"></script>',
+      '<link crossorigin="use-credentials" href="//cdn.example/x.css">',
+      '<link crossorigin="" href="c.css">',
+      '<link crossorigin="anonymous" href="c.css">',
+      '<link data-x=" crossorigin=use-credentials" href="e.css">',
+      UNCLOSED,
+    ]) assert.equal(run(same), same);
+  }
+});
+
+test('the shim treats an app\'s own use-credentials script or link as anonymous, whatever the order', () => {
+  const { w, d } = shimmed();
+  const make = (tag) => d.createElement(tag);
+  const attr = (e) => e.getAttribute('crossorigin');
+  const a = make('script');
+  a.setAttribute('crossorigin', 'use-credentials');
+  a.src = '/y.js';
+  assert.equal(attr(a), 'anonymous', 'attribute, then src');
+  for (const [tag, p] of [['script', 'src'], ['link', 'href']]) {
+    const b = make(tag);
+    b[p] = '/y';
+    b.crossOrigin = 'Use-Credentials';
+    assert.equal(attr(b), 'anonymous', `${tag}: ${p}, then crossOrigin`);
+    const c = make(tag);
+    c[p] = '/y';
+    c.setAttribute('crossOrigin', 'use-credentials');
+    assert.equal(attr(c), 'anonymous', `${tag}: ${p}, then setAttribute`);
+    const far = make(tag);
+    far[p] = 'https://cdn.example/y';
+    far.crossOrigin = 'use-credentials';
+    assert.equal(attr(far), 'use-credentials', `${tag}: cdn, URL first`);
+    far.setAttribute('crossorigin', 'use-credentials');
+    assert.equal(attr(far), 'use-credentials');
+    const later = make(tag);
+    later.crossOrigin = 'use-credentials';
+    assert.equal(attr(later), 'use-credentials', 'no URL yet');
+    later.setAttribute(p, '/y');
+    assert.equal(attr(later), 'anonymous', 'the URL is set');
+    const early = make(tag);
+    early.crossOrigin = 'use-credentials';
+    early[p] = 'https://cdn.example/y';
+    assert.equal(attr(early), 'use-credentials', `${tag}: cdn, attribute first`);
+  }
+  const div = make('div');
+  div.innerHTML = '<link crossorigin="use-credentials" href="/e.css">';
+  assert.equal(attr(div.firstChild), '');
+  div.innerHTML = UNCLOSED;
+  assert.equal(div.querySelectorAll('*').length, 1, 'the value stays a value');
+  assert.match(attr(div.firstChild), /^use-credentials><script>/);
+  const img = make('img');
+  img.src = '/a.png';
+  img.setAttribute('crossorigin', 'use-credentials');
+  assert.equal(attr(img), 'use-credentials');
+  w.close();
+});
+
+test('the markup passes stay linear on hostile input', () => {
+  const { prefix, w, d } = shimmed();
+  const N = 200_000;
+  const attrs = Array.from({ length: 20_000 }, (_, i) => `a${i}=1`).join(' ');
+  const inputs = ['<link '.repeat(N / 6), '<script crossorigin='.repeat(N / 20),
+    `<link href=a.css ${attrs} crossorigin=use-credentials>`, '<link href=a.css>'.repeat(N / 17)];
+  const div = d.createElement('template');
+  const plain = new JSDOM('').window;
+  const bare = plain.document.createElement('template');
+  const cpu = (fn) => { const t = process.cpuUsage(); fn(); const u = process.cpuUsage(t); return (u.user + u.system) / 1000; };
+  for (const html of inputs) {
+    const server = cpu(() => rewriteHtml(html, { prefix, port: 5173, inject: false }));
+    assert.ok(server < 2000, `rewriteHtml ${Math.round(server)} ms: ${html.slice(0, 40)}`);
+    const native = cpu(() => { bare.innerHTML = html; });
+    const shim = cpu(() => { div.innerHTML = html; });
+    assert.ok(shim < 2000 + 3 * native, `shim ${Math.round(shim)} ms, native ${Math.round(native)} ms: ${html.slice(0, 40)}`);
+  }
+  plain.close();
+  w.close();
+});
+
+test('real Chrome, the headless capture path: a Next-style page through the proxy loads every /_next chunk (static, script-added, @import)', { skip: !chrome, timeout: 90_000 }, async () => {
+  const C = '/_next/static/chunks/';
+  const stub = await startNextDevStub({ pages: {
+    '/': { type: 'text/html', body: `<!doctype html><html><head><link rel="stylesheet" href="${C}a.css"></head><body><div id="x"></div>`
+      + `<script src="${C}a.js"></script><script>var s=document.createElement('script');s.src='${C}d.js';document.head.appendChild(s);`
+      + `var l=document.createElement('link');l.rel='stylesheet';l.setAttribute('href','${C}e.css');document.head.appendChild(l);</script></body></html>` },
+    [`${C}a.js`]: { type: 'text/javascript', body: 'document.getElementById("x").textContent+="[A]";' },
+    [`${C}d.js`]: { type: 'text/javascript', body: 'setTimeout(function(){var x=document.getElementById("x");x.textContent+="[D "+getComputedStyle(x).color+"]"},800);' },
+    [`${C}a.css`]: { type: 'text/css', body: `@import "${C}b.css";` },
+    [`${C}b.css`]: { type: 'text/css', body: '#x{color:rgb(1, 2, 3)}' },
+    [`${C}e.css`]: { type: 'text/css', body: 'body{margin:0}' },
+  } });
+  closers.push(() => stub.close());
+  const tokens = createPreviewTokens();
+  const proxy = createPreviewProxy({ tokens, refuse: (p) => portRefusal(p, { held: [stub.port] }), pageOrigins: (req) => [`http://${req.headers.host}`] });
+  const front = http.createServer((req, res) => proxy.handle(req, res));
+  const port = await listen(front);
+  closers.push(async () => proxy.closeAll());
+  const origin = `http://127.0.0.1:${port}`;
+  const prefix = previewPrefix(stub.port, tokens.issue(stub.port));
+  const cap = createPageCapture();
+  try {
+    const r = await cap.capture({ url: origin + prefix, allow: (u) => u.startsWith(origin + prefix), viewport: { width: 640, height: 400 }, text: true });
+    assert.deepEqual(stub.refused.map((x) => x.url), [], 'Next refused nothing');
+    for (const f of ['a.js', 'a.css', 'b.css', 'd.js', 'e.css']) {
+      assert.ok(stub.seen.some((x) => x.url === C + f && x.status === 200), `${f} was served`);
+    }
+    assert.match(r.text, /\[A\]/);
+    assert.match(r.text, /\[D rgb\(1, 2, 3\)\]/);
+  } finally { await cap.close(); }
+});
+
+test('real Chrome: stylesheets put in through innerHTML, outerHTML and insertAdjacentHTML, and use-credentials scripts of the app\'s own, load from a Next-style dev server', { skip: !chrome, timeout: 90_000 }, async () => {
+  const C = '/_next/static/chunks/';
+  const sheet = (f) => `<li'+'nk rel="stylesheet" href="${C}${f}">`;
+  const stub = await startNextDevStub({ pages: {
+    '/': { type: 'text/html', body: '<!doctype html><html><head></head><body><div id="y">y </div><div id="h"></div><div id="o"></div><div id="i"></div>'
+      + `<script crossorigin="use-credentials" src="${C}u.js"></script><script>`
+      + `document.getElementById('h').innerHTML='${sheet('f.css')}';`
+      + `document.getElementById('o').outerHTML='${sheet('g.css')}';`
+      + `document.getElementById('i').insertAdjacentHTML('beforeend','${sheet('h.css')}');`
+      + `var s=document.createElement('script');s.src='${C}v.js';s.crossOrigin='use-credentials';document.head.appendChild(s);</script></body></html>` },
+    [`${C}u.js`]: { type: 'text/javascript', body: 'document.getElementById("y").textContent+="[U]";' },
+    [`${C}v.js`]: { type: 'text/javascript', body: 'setTimeout(function(){var y=document.getElementById("y"),c=getComputedStyle(y);y.textContent+="[V "+c.color+"|"+c.backgroundColor+"|"+c.borderTopColor+"]"},800);' },
+    [`${C}f.css`]: { type: 'text/css', body: '#y{color:rgb(1, 2, 3)}' },
+    [`${C}g.css`]: { type: 'text/css', body: '#y{background-color:rgb(4, 5, 6)}' },
+    [`${C}h.css`]: { type: 'text/css', body: '#y{border-top-color:rgb(7, 8, 9)}' },
+  } });
+  closers.push(() => stub.close());
+  const tokens = createPreviewTokens();
+  const proxy = createPreviewProxy({ tokens, refuse: (p) => portRefusal(p, { held: [stub.port] }), pageOrigins: (req) => [`http://${req.headers.host}`] });
+  const front = http.createServer((req, res) => proxy.handle(req, res));
+  const port = await listen(front);
+  closers.push(async () => proxy.closeAll());
+  const origin = `http://127.0.0.1:${port}`;
+  const prefix = previewPrefix(stub.port, tokens.issue(stub.port));
+  const cap = createPageCapture();
+  try {
+    const r = await cap.capture({ url: origin + prefix, allow: (u) => u.startsWith(origin + prefix), viewport: { width: 640, height: 400 }, text: true });
+    assert.deepEqual(stub.refused.map((x) => x.url), [], 'Next refused nothing');
+    for (const f of ['f.css', 'g.css', 'h.css', 'u.js', 'v.js']) {
+      const got = stub.seen.filter((x) => x.url === C + f);
+      assert.ok(got.some((x) => x.status === 200), `${f} was served`);
+      for (const x of got) {
+        assert.equal(x.headers.origin, `http://localhost:${stub.port}`, `${f} origin`);
+        assert.equal(x.headers['sec-fetch-mode'], 'cors', `${f} mode`);
+      }
+    }
+    assert.match(r.text, /\[U\]/);
+    assert.match(r.text, /\[V rgb\(1, 2, 3\)\|rgb\(4, 5, 6\)\|rgb\(7, 8, 9\)\]/);
+  } finally { await cap.close(); }
 });

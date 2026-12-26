@@ -1,4 +1,3 @@
-// test/tag-dimensions.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { normaliseDimensions, missingRequired, splitByDimensions, mergeDimensions, dimensionLabel, tagGroupOptions, MAX_DIMENSIONS } from '../src/shared/tag-dimensions.mjs';

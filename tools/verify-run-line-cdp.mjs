@@ -1,102 +1,39 @@
 #!/usr/bin/env node
-// tools/verify-run-line-cdp.mjs — headless-Chrome proof of the run page's one-line status bar (run page restyle plan 1,
-// slice 4, task 4.7): ui/public/run-line.mjs and runs/run-line.css as the app serves them, on the mock engine. jsdom
-// has no layout, so this is where the names' measure, the check's fold, the glide against the halo, the bubbles'
-// z-order, the hover slots and the observer's target are proved. The lines are built in node from the test helper's
-// fixtures (test/helpers/run-line-fixtures.mjs: the Pipeline sheet's moments, the tones, the last round, a step the ink
-// passed, a step running beside the bubble, the Nested sheet's 6 steps, Promo's 11, a 60-character name) and handed to
-// the page as runs; the page calls runLine, then paintRunLine with no options, in one run screen (`.rd`) per width:
-// 1150, 760, 350 and 270px (the last two narrow by the screen's own width). Each state is shot per width in light and
-// dark, and checked: names on at 4 and 6 steps on 1150 and off at 11; shown names 12px apart inside the zone; a done
-// name's check 12px wide, a to-go name's 0; every bubble inside the zone; a waiting bubble clear of the arrow's upright;
-// the zone 52 or 84px tall. Then: a host made at display: none and shown; a run screen resized 1150 → 700 → 1150; the
-// glide's distance (k × W / n); a glide that never replays when its run screen is shown again (nor one painted while it
-// was hidden); the still paint released two frames later with the halo running; nothing running under
-// reduced motion; every dot's hover slot and the bubble's own pill under the pointer; in dark, every colour under the
-// bar a neutral grey, transparent or a status base (the family discs and the round chip aside); the group and its list
-// in the accessibility tree; no page exceptions.
-// NOT part of `npm test`: it needs Chrome. It writes the verdict "incomplete" first and stops after 30 minutes. The
-// last stdout line is `ok` (exit 0) or `FAIL <n>: <first failing check>` (exit 1); the cap exits 2. PNGs and
-// run-line-measure.json stay in SHOTS_DIR (a new temp folder when unset).
-// Run: npm run verify:run-line (env: SHOTS_DIR, VERIFY_PORT, CHROME_BIN).
-import { spawn } from 'node:child_process';
-import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+// Usage: npm run verify:run-line [-- --report-only] (env: SHOTS_DIR=DIR, VERIFY_PORT, CHROME_BIN)
+import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
+import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { connectCdp, createProof, launchChrome, proofChecks, startProofServer } from './lib/cdp.mjs';
 
-const CAP_MS = 30 * 60 * 1000;
-const CHROME_PATHS = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium-browser', '/usr/bin/chromium'];
-const CHROME = process.env.CHROME_BIN || CHROME_PATHS.find((p) => existsSync(p)) || CHROME_PATHS[0];
-const SANDBOX = process.env.CHROME_NO_SANDBOX === '1' || process.getuid?.() === 0 ? ['--no-sandbox', '--disable-dev-shm-usage'] : [];
 const THEMES = ['light', 'dark'];
 const WIDTHS = [1150, 760, 350, 270];
 const WIDE = 1150;
 const RESIZED = 700;
-const T0 = Date.now();
-const log = (m) => process.stderr.write(`[${((Date.now() - T0) / 1000).toFixed(1)}s] ${m}\n`);
-
-let chrome = null; let srv = null; let home = null; let profile = null; let failed = 0; let firstFail = null; let closing = false;
-const results = { startedAt: new Date(T0).toISOString(), verdict: null, shots: [], measures: [], checks: [] };
-let logFile = null;
-const writeLog = (verdict) => { if (logFile) writeFileSync(logFile, JSON.stringify({ ...results, verdict }, null, 2) + '\n'); };
-/** Stops Chrome and the server, removes what it made (never SHOTS_DIR), then prints the verdict as the last line. */
-async function shutdown(code) {
-  if (closing) return;
-  closing = true;
-  try { if (chrome) chrome.kill('SIGKILL'); } catch {}
-  try { if (srv) { srv.closeAllConnections?.(); await new Promise((r) => srv.close(r)); } } catch {}
-  // Chrome's helper processes can still be writing into the profile just after the kill: retry the removal.
-  for (const d of [home, profile]) { try { if (d) await rm(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {} }
-  if (code === 0) console.log('ok');
-  else console.log(`FAIL ${failed || 1}: ${firstFail || 'the proof did not finish'}`);
-  process.exit(code);
-}
-for (const sig of ['SIGINT', 'SIGTERM', 'uncaughtException', 'unhandledRejection']) {
-  process.on(sig, (e) => { if (e && e.stack) console.error(e.stack); firstFail ||= `stopped: ${e && e.message ? e.message : sig}`; shutdown(1); });
-}
-setTimeout(() => { firstFail ||= 'the 30-minute cap was reached'; log(`FAIL ${firstFail}`); writeLog('timeout'); shutdown(2); }, CAP_MS);
-if (!existsSync(CHROME)) { firstFail = `no Chrome at ${CHROME} - set CHROME_BIN`; await shutdown(1); }
+const proof = createProof({ checks: proofChecks(import.meta.url), capMs: 20 * 60_000 });
+const { log } = proof;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const check = (ok, what) => {
-  results.checks.push({ ok: !!ok, what });
-  if (ok) log(`ok   ${what}`);
-  else { failed += 1; firstFail ||= what; log(`FAIL ${what}`); }
-};
+const results = { startedAt: new Date().toISOString(), shots: [], measures: [], checks: [] };
+const check = (ok, what) => { results.checks.push({ ok: !!ok, what }); proof.check(what, ok); };
 
-// ---- a sandboxed HOME and WORCA_HOME, the mock engine, the server in process on VERIFY_PORT (else a free port: never
-// the inherited one, which is the host app's).
-home = await mkdtemp(path.join(tmpdir(), 'worca-runline-home-'));
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.env.WORCA_HOME = path.join(home, '.worca-cc');
-process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
-process.env.WORCA_MOCK = '1';
 const SHOTS = process.env.SHOTS_DIR || await mkdtemp(path.join(tmpdir(), 'worca-runline-shots-'));
 await mkdir(SHOTS, { recursive: true });
-logFile = path.join(SHOTS, 'run-line-measure.json');
+const writeLog = (verdict) => writeFileSync(path.join(SHOTS, 'run-line-measure.json'), `${JSON.stringify({ ...results, verdict }, null, 2)}\n`);
 writeLog('incomplete');
-const imp = (rel) => import(new URL(rel, import.meta.url).href);
-const { server } = await imp('../ui/server.mjs');
-// The fixtures are node-only (/test is not served): the runs are built here and handed to the page as JSON.
-const { pipeline, at, moment, chain, ledger, shipped, fixerFirst } = await imp('../test/helpers/run-line-fixtures.mjs');
-srv = server;
-await new Promise((r, rej) => { srv.once('error', (err) => rej(new Error(`cannot listen on VERIFY_PORT ${process.env.VERIFY_PORT}: ${err.message}`))); srv.listen(Number(process.env.VERIFY_PORT || 0), '127.0.0.1', r); });
-const base = `http://127.0.0.1:${srv.address().port}`;
+const home = await proof.tempDir('worca-runline-home-');
+const { base, load } = await startProofServer({ home, env: { WORCA_HOME: path.join(home, '.worca-cc'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1' } });
+const { pipeline, at, moment, chain, ledger, shipped, fixerFirst } = await load('test/helpers/run-line-fixtures.mjs');
 const post = async (url, body) => {
   const r = await fetch(`${base}${url}`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify(body) });
   if (!r.ok) throw new Error(`POST ${url}: HTTP ${r.status} ${await r.text()}`);
 };
-// The Welcome dialog is aria-modal: up, it would hide the bar from the accessibility tree.
 await post('/api/onboarding', { welcomeSeen: true });
 
-// ---- the states: [name, the canvas sheet its shots answer, runLine's input]
 const act = (...ids) => ids.map((executionId) => ({ nodeId: executionId.split(':')[1], executionId }));
 const NESTED = ['Plan', 'Plan Review', 'Decompose', 'Implementation', 'Review Implementation', 'Verifier'];
-// Promo's labels: the default "Step N" labels would fit at 1150px.
 const PROMO = ['Promo: setup', 'Promo: explore', 'Promo: voices', 'Promo: script', 'Promo: voice', 'Promo: narrate', 'Promo: capture',
   'Promo: mascot', 'Promo: scenes', 'Promo: review', 'Promo: render'];
-const LONG = 'Implement the bubble longest step name, cut with an ellipsis';   // 60 characters (I8, review focus 2)
+const LONG = 'Implement the bubble longest step name, cut with an ellipsis';
 if (LONG.length !== 60) throw new Error(`the long name is ${LONG.length} characters`);
 const promo = { stepper: shipped('wf_promo_video'), status: 'running', steps: ledger([{ node: 'n_setup' },
   { node: 'n_explore', status: 'start' }, { node: 'n_voices' }, { node: 'n_voice', status: 'start' }]), active: act('x:n_voice:1', 'x:n_explore:1') };
@@ -118,40 +55,11 @@ const STATES = [
 ];
 const INPUTS = Object.fromEntries(STATES.map(([name, , input]) => [name, input]));
 
-// ---- chrome + cdp
-profile = await mkdtemp(path.join(tmpdir(), 'worca-runline-profile-'));
-chrome = spawn(CHROME, ['--headless=new', ...SANDBOX, '--remote-debugging-port=0', `--user-data-dir=${profile}`,
-  '--window-size=1250,900', '--hide-scrollbars', '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', 'about:blank'],
-{ stdio: ['ignore', 'pipe', 'pipe'] });
-let wsUrl = null; let cdpPort = null;
-const deadline = Date.now() + 60_000;
-while (!wsUrl && Date.now() < deadline) {
-  try {
-    cdpPort ||= Number(readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]) || null;
-    if (!cdpPort) { await sleep(200); continue; }
-    const list = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
-    const page = list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
-    if (page) wsUrl = page.webSocketDebuggerUrl; else await sleep(200);
-  } catch { await sleep(250); }
-}
-if (!wsUrl) { firstFail = 'no devtools target after 60s'; await shutdown(1); }
-const ws = new WebSocket(wsUrl);
-await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
-let msgId = 0; const pending = new Map(); const errors = []; const loaded = [];
-ws.onmessage = (e) => {
-  const m = JSON.parse(e.data);
-  if (m.id != null) { const p = pending.get(m.id); pending.delete(m.id); if (p) (m.error ? p.rej(new Error(JSON.stringify(m.error))) : p.res(m.result)); return; }
-  if (m.method === 'Page.loadEventFired') loaded.push(Date.now());
-  if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
-};
-function cdp(method, params = {}, ms = 30000) {
-  const id = ++msgId;
-  return new Promise((res, rej) => {
-    const to = setTimeout(() => { pending.delete(id); rej(new Error(`CDP TIMEOUT ${method}`)); }, ms);
-    pending.set(id, { res: (v) => { clearTimeout(to); res(v); }, rej: (er) => { clearTimeout(to); rej(er); } });
-    ws.send(JSON.stringify({ id, method, params }));
-  });
-}
+const { send: cdp, on } = await connectCdp(await launchChrome({ args: ['--headless=new', '--window-size=1250,900', '--hide-scrollbars',
+  '--no-first-run', '--no-default-browser-check', '--use-mock-keychain'] }), { timeoutMs: 30_000 });
+const errors = []; const loaded = [];
+on('Page.loadEventFired', () => loaded.push(Date.now()));
+on('Runtime.exceptionThrown', ({ exceptionDetails: d }) => errors.push(d.exception?.description || d.text));
 async function ev(expr) {
   const r = await cdp('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
   if (r.exceptionDetails) throw new Error(`EVAL: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}\n${expr.slice(0, 400)}`);
@@ -163,7 +71,6 @@ async function waitFor(expr, what, ms = 10000) {
   check(false, `waiting for ${what}`);
   return false;
 }
-/** One media call names the scheme and the motion together: each call replaces the whole feature list. */
 async function setMedia(theme, motion = 'no-preference') {
   await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme },
     { name: 'prefers-reduced-motion', value: motion }] });
@@ -189,7 +96,6 @@ await setMedia('light');
 }
 await waitFor('!!document.body && !!document.querySelector("main, .app")', 'the app shell', 20000);
 
-// ---- the overlay: one run screen per width, over the app, with /style.css applied; the modules as the server serves them.
 const SETUP = `(async () => {
   document.getElementById('welcome-modal')?.remove();
   const { runLine } = await import('/src/shared/run-line.mjs');
@@ -213,7 +119,6 @@ const SETUP = `(async () => {
 })()`;
 check(await ev(SETUP), 'the overlay is mounted with the two modules');
 
-/** A fresh host in each run screen (or the one of width \`only\`), painted with state \`name\`: each first paint is still. */
 const PAINT = (name, only = 0, hostStyle = '') => `(() => {
   const { runLine, paintRunLine, inputs } = window.__rl;
   const line = runLine(inputs[${JSON.stringify(name)}]);
@@ -229,14 +134,12 @@ const PAINT = (name, only = 0, hostStyle = '') => `(() => {
   return { n: line.steps.length, parked: line.parked.length, cur: line.cur, full: line.full,
     text: line.steps.map((s) => s.text) };
 })()`;
-/** Repaints the existing host of width \`w\` with state \`name\` (a change, not a still paint). */
 const REPAINT = (name, w) => `(() => {
   const { runLine, paintRunLine, inputs } = window.__rl;
   paintRunLine(document.querySelector('#rl-proof > .rd[data-w="${w}"] > .rl-host'), runLine(inputs[${JSON.stringify(name)}]));
   return true;
 })()`;
 const SETTLED = `[...document.querySelectorAll('#rl-proof .rl')].every((rl) => !rl.classList.contains('is-still'))`;
-/** Every host's geometry as Chrome lays it out. */
 const MEASURE = `(() => [...document.querySelectorAll('#rl-proof > .rd')].map((rd) => {
   const rl = rd.querySelector('.rl');
   const box = (e) => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; };
@@ -249,8 +152,6 @@ const MEASURE = `(() => [...document.querySelectorAll('#rl-proof > .rd')].map((r
     arrow: { on: rl.querySelector('.rl-arrow').classList.contains('is-on'), box: box(rl.querySelector('.rl-arrow')) },
     foot: !rl.querySelector('.rl-foot').hidden };
 }))()`;
-/** Under the dark theme, every colour under each bar: a neutral grey, transparent, or a status base (alpha aside). Chrome
- *  reads a token as rgb()/rgba() and every color-mix() as color(srgb r g b / a), with 0-1 floats: both are parsed. */
 const COLOURS = `(() => {
   const BASES = [[239, 166, 60], [230, 150, 42], [138, 150, 163], [231, 106, 90], [91, 174, 91], [140, 127, 214]];
   const parse = (v) => {
@@ -290,11 +191,10 @@ async function shot(sheet, name, w, theme) {
   const pad = 12;
   const clip = { x: Math.max(0, r[0] - pad), y: Math.max(0, r[1] - pad), width: r[2] + 2 * pad, height: r[3] + 2 * pad, scale: 1 };
   const { data } = await cdp('Page.captureScreenshot', { format: 'png', clip });
-  const file = `${sheet}-${name}-${w}-${theme}.png`;   // pipeline-m3-1150-light.png, variants-paused-…, sizes-long-…
+  const file = `${sheet}-${name}-${w}-${theme}.png`;
   await writeFile(path.join(SHOTS, file), Buffer.from(data, 'base64'));
   results.shots.push(file);
 }
-/** C13.4 and the rest of what a host must show, as Chrome lays it out. */
 function checkHost(state, theme, info, m) {
   const where = `${state} ${theme} ${m.w}px`;
   const inZone = (b, z) => b[0] >= z[0] - 0.5 && b[2] <= z[2] + 0.5;
@@ -321,7 +221,6 @@ function checkHost(state, theme, info, m) {
   }
 }
 
-// ---- every state, every width, both themes
 for (const theme of THEMES) {
   await setMedia(theme);
   for (const [state, sheet] of STATES) {
@@ -347,7 +246,6 @@ for (const theme of THEMES) {
 }
 await setMedia('light');
 
-// ---- a host made at display: none, then shown at 1150: names, not overlapping.
 await ev(PAINT('m3', WIDE, 'display:none'));
 await sleep(300);
 await ev(`(() => { document.querySelector('#rl-proof > .rd[data-w="${WIDE}"] > .rl-host').style.display = ''; return true; })()`);
@@ -360,7 +258,6 @@ await sleep(400);
     `a host made at display: none, shown at ${WIDE}px: names on, none overlapping (${m.names})`);
 }
 
-// ---- the run screen resized 1150 → 700 → 1150: the zone ends at the height it started with.
 await ev(PAINT('m3', WIDE));
 await sleep(500);
 {
@@ -376,7 +273,6 @@ await sleep(500);
   check(start === 84 && mid === 52 && end === start, `the run screen ${WIDE} → ${RESIZED} → ${WIDE}px: zone ${start} → ${mid} → ${end}px`);
 }
 
-// ---- the glide (running): paused at its start, the new bubble stands k × W / n left of its resting place.
 for (const [from, to, k] of [['m1', 'm2', 1], ['m1', 'm3', 2]]) {
   await ev(PAINT(from, WIDE));
   await sleep(300);
@@ -404,8 +300,6 @@ for (const [from, to, k] of [['m1', 'm2', 1], ['m1', 'm3', 2]]) {
     `the glide ${from} → ${to}: rl-in-l starts ${k} × W / n left of the resting place (${JSON.stringify(g)})`);
 }
 
-// ---- a glide never replays: a CSS animation starts over when its run screen is shown again, so the glide's classes go
-// once it has run, and a glide painted while the screen was hidden lands still when it shows.
 const GLIDING = `(() => { const rl = document.querySelector('#rl-proof > .rd[data-w="${WIDE}"] .rl');
   return { cls: [...rl.querySelectorAll('.rl-pill')].map((p) => p.className).filter((c) => /\\b(in|out)-[lr]\\b/.test(c)),
     anims: rl.getAnimations({ subtree: true }).map((a) => a.animationName).filter((a) => /^rl-(in|out|fade)-/.test(a)) }; })()`;
@@ -436,7 +330,6 @@ await waitFor(SETTLED, 'm1: the still paint released', 5000);
   check(!hidden.cls.length && !hidden.anims.length, `a glide painted while its run screen was hidden never plays on show (${JSON.stringify(hidden)})`);
 }
 
-// ---- the still paint, released two frames later: the running bubble's halo runs.
 await ev(PAINT('m1', WIDE));
 {
   const still = await ev(`document.querySelector('#rl-proof > .rd[data-w="${WIDE}"] .rl').classList.contains('is-still')`);
@@ -446,7 +339,6 @@ await ev(PAINT('m1', WIDE));
   check(still && halo.includes('running'), `a still paint: is-still first, then gone and the halo running (${still}, ${JSON.stringify(halo)})`);
 }
 
-// ---- the hover slots: every dot's centre is its step's slot, with its title; the bubbles' centres their own pills.
 for (const state of ['m3', 'm5', 'also']) {
   const info = await ev(PAINT(state));
   await sleep(300);
@@ -472,7 +364,6 @@ for (const state of ['m3', 'm5', 'also']) {
   }
 }
 
-// ---- the accessibility tree: the group by its name, the list with one item per step.
 {
   await ev(PAINT('m3', WIDE));
   await sleep(300);
@@ -484,7 +375,6 @@ for (const state of ['m3', 'm5', 'also']) {
     `the accessibility tree: a group "Run progress" and a list of 4 items (${group?.role?.value} "${group?.name?.value}", ${items})`);
 }
 
-// ---- reduced motion: nothing under the bar runs, a glide included.
 await setMedia('light', 'reduce');
 await ev(PAINT('m1', WIDE));
 await sleep(300);
@@ -499,6 +389,6 @@ await sleep(100);
 await setMedia('light');
 
 check(errors.length === 0, `no page exceptions (${errors.slice(0, 3).join(' | ')})`);
-writeLog(failed ? 'fail' : 'pass');
-log(`${failed ? `FAIL ${failed}` : 'PASS'} · ${results.shots.length} shots in ${SHOTS}`);
-await shutdown(failed ? 1 : 0);
+writeLog(results.checks.every((c) => c.ok) ? 'pass' : 'fail');
+console.log(`shots: ${SHOTS} (${results.shots.length} PNGs)`);
+await proof.shutdown();

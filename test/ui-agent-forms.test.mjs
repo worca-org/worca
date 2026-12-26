@@ -1,8 +1,3 @@
-// test/ui-agent-forms.test.mjs — the Agents view's Forms section (spec §11).
-// jsdom, booting the real app.js the way test/ui-agent-editor.test.mjs does.
-// The section is a list of {form id, JSON def}; gate 1 runs live and marks the
-// row BY PATH; a complete PUT carries `ask`, and an emptied list omits it.
-// House rule: the section carries NO explanatory prose.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -12,7 +7,6 @@ import { fieldErrorText } from './helpers/feedback.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -50,7 +44,7 @@ async function boot({ fetchHandler, hooks } = {}) {
   const { window } = dom;
   window.Element.prototype.scrollIntoView = function () {};
   window.WebSocket = WSStub;
-  if (hooks) window.__worcaTestHooks = hooks;   // e.g. the real marked + DOMPurify for the markdown pins
+  if (hooks) window.__worcaTestHooks = hooks;
   window.fetch = (url, opts) => {
     const u = String(url);
     if (fetchHandler) { const r = fetchHandler(u, opts || {}); if (r) return r; }
@@ -79,7 +73,6 @@ const typeInto = (window, node, value) => {
   node.value = value;
   node.dispatchEvent(new window.Event('input', { bubbles: true }));
 };
-/** Build a detached form host the way the card editor does. */
 function host(window, meta) {
   const div = window.document.createElement('div');
   div.className = 'agent-form';
@@ -140,9 +133,11 @@ test('unparseable JSON shows one invalid-JSON line and keeps the last good def',
   assert.equal(JSON.parse(row.dataset.def).title, 'Pick one', 'the last good parse is what a save would carry');
   const read = window.__agents.agentFormRead(root);
   assert.equal(read.meta.ask.forms['pick-one'].title, 'Pick one');
+  typeInto(window, row.querySelector('.afm-editor .code-editor-ta'), JSON.stringify({ ...FORM, title: 'Pick again' }));
+  typeInto(window, row.querySelector('.afm-editor .code-editor-ta'), '{ "version": ');
+  assert.equal(window.__agents.agentFormRead(root).meta.ask.forms['pick-one'].title, 'Pick again', 'a good edit made before the JSON broke is saved too');
 });
 
-/** The REAL card editor: Edit -> the pane, with the store stubbed per test. */
 async function openEditor(window, meta) {
   const card = window.__agents.buildAgentCard(meta);
   window.document.body.appendChild(card);
@@ -150,7 +145,6 @@ async function openEditor(window, meta) {
   await tick(); await tick();
   return { card, pane: card.querySelector('.agent-edit-pane') };
 }
-/** A fetchHandler that records every PUT body and answers it with `answer`; GETs fall through. */
 const withPut = (puts, answer) => (u, opts) => {
   if (/\/api\/agents\/[^/?]+$/.test(u) && opts.method === 'PUT') {
     puts.push(JSON.parse(opts.body));
@@ -177,7 +171,6 @@ test('two rows with one form id: Save refuses, names the id, and sends nothing (
   click(window, pane.querySelector('.agent-edit-save'));
   await tick(); await tick(); await tick();
   assert.deepEqual(puts, [], 'a JSON object cannot carry two rows with one key, so nothing is sent');
-  // #555: the refusal is a field error on the clashing id, not a line under the editor.
   assert.match(fieldErrorText(rows[1].querySelector('.afm-id')), /duplicate form id "pick-one"/);
   assert.equal(rows[1].querySelector('.afm-id').getAttribute('aria-invalid'), 'true');
   assert.equal(pane.hidden, false, 'the editor stays open');
@@ -248,6 +241,17 @@ test('each row previews its example + projection; only a changed def rebuilds th
   ]);
 });
 
+test('a half-written form that cannot be drawn has an empty preview, and the forms below it are still checked', async () => {
+  const window = await boot();
+  const half = { ...FORM, answer: { type: 'object', properties: { verdict: null } } };
+  const root = host(window, { ...AGENTS[0], ask: { forms: { half, 'Not An Id': FORM } } });
+  const [first, second] = root.querySelectorAll('.agent-form-row');
+  assert.equal(first.querySelector('.afm-preview').childElementCount, 0);
+  assert.match(first.querySelector('.afm-errors').textContent, /verdict/);
+  assert.match(second.querySelector('.afm-errors').textContent, /form id "Not An Id"/);
+  assert.ok(second.querySelector('.afm-preview').firstElementChild);
+});
+
 test('a built-in or plugin agent is read-only: no Edit button, a read-only forms list', async () => {
   const window = await boot({ fetchHandler: (u, opts) => {
     if (/\/api\/agents\/pluginAsker$/.test(u) && (!opts || !opts.method || opts.method === 'GET')) {
@@ -277,7 +281,6 @@ test('a built-in or plugin agent is read-only: no Edit button, a read-only forms
   assert.equal(card.querySelector('.agent-forms-view .code-editor-ta'), null, 'no editor for a non-user agent');
 });
 
-/** The real bundle, exactly as test/ui-workspaces.test.mjs injects it. */
 const realMarkdown = async () => ({ marked: (await import('marked')).marked, createDOMPurify: (await import('dompurify')).default });
 const MD_FORM = { ...FORM, example: { summary: 'Something **bold** happened.' } };
 const until = async (fn, tries = 400) => { for (let i = 0; i < tries; i++) { if (fn()) return true; await new Promise((r) => setTimeout(r, 5)); } return false; };
@@ -293,7 +296,6 @@ test('the editor preview draws markdown through the page pipeline, as a run does
   assert.doesNotMatch(md.textContent, /\*\*/);
 });
 
-// ── the icon picker in the form (agent-icon plan §4.5) ─────────────────────────────────────────────────────
 test('the icon picker mounts at every experience level with no level gate on its field or ancestors (R-po-12)', async () => {
   const window = await boot();
   for (const level of ['simple', 'advanced', 'expert']) {

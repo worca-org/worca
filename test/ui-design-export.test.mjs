@@ -1,14 +1,9 @@
-// test/ui-design-export.test.mjs — Design P6 Task 7: the stage head's Export menu and its dialogs
-// (ui/public/design/export-dialog.mjs). The menu as the mockup draws it (board 6a) with the PDF rule, a download that
-// opens a dialog only when it has something to say (L6.4), every refusal inside that dialog (BRIEF C4), the problems
-// header shown as text, and the Copy into a project dialog with its collision flow. The rig is a JSDOM page holding the
-// stage head's `.dz-menu-anchor`, a fake `fetch` by route that records each POST and each request's AbortSignal, and a
-// `save` that records `[name, blob]`.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { cssRules } from './helpers/css-rules.mjs';
+import { discardPrompt, keepEditing, pressEscape } from './helpers/popups.mjs';
 import {
   createDesignExport, exportMenuItems, decodeProblems, dispositionName, saveBlob, filmPercent,
 } from '../ui/public/design/export-dialog.mjs';
@@ -25,7 +20,6 @@ const WEB = { id: 'd_0000000000a1', kind: 'web', title: 'Ship Radar', status: 'd
 const DECK = { ...WEB, id: 'd_0000000000a2', kind: 'pitch' };
 const TYPES = { page: 'text/html; charset=utf-8', zip: 'application/zip', pdf: 'application/pdf' };
 
-/** A 200 file answer as the export route sends it: the attachment name, and the problems header when given. */
 function file(kind, { name, problems } = {}) {
   const headers = new Headers({ 'content-type': TYPES[kind], 'content-disposition': `attachment; filename="${name}"` });
   if (problems) headers.set('x-worca-export-problems', problems);
@@ -39,8 +33,6 @@ function json(status, body) {
   };
 }
 
-/** `routes.export` / `routes.projects`: a function is called per request, a built answer (`file`, `json`) is given as
- *  is, any other plain object answers `json(200, obj)`. */
 function rig({ design, routes = {}, showAfterMs, pollMs } = {}) {
   const dom = new JSDOM('<!doctype html><html><body></body></html>');
   doms.push(dom);
@@ -49,16 +41,14 @@ function rig({ design, routes = {}, showAfterMs, pollMs } = {}) {
   const posts = [];
   const saved = [];
   const signals = [];
-  const polls = [];      // each GET of a video's MP4 status
-  const fileGets = [];   // the key of each GET of a video's MP4 file
-  const deletes = [];    // each DELETE of a video's MP4 job
+  const polls = [];
+  const fileGets = [];
+  const deletes = [];
   const answer = (v, init) => (typeof v === 'function' ? v(init) : v instanceof Object && v.headers instanceof Headers ? v : json(200, v));
   async function fetch(url, init = {}) {
     signals.push(init.signal);
     const method = String(init.method ?? 'GET').toUpperCase();
     if (method === 'POST') posts.push({ url, body: JSON.parse(init.body) });
-    // A video's MP4 job: `routes.mp4` is the status (a list is answered one by one, its last entry from then on),
-    // `routes.mp4File` the file.
     const mp4 = /^\/api\/design\/d_[0-9a-f]{12}\/export\/mp4(\/file\?key=([^&]*))?$/.exec(url);
     if (mp4 && method === 'DELETE') { deletes.push(url); return json(200, { state: 'none' }); }
     if (mp4 && mp4[1]) { fileGets.push(decodeURIComponent(mp4[2])); return answer(routes.mp4File ?? json(404, { error: 'That video is no longer there. Export it again.', code: 'no-film' }), init); }
@@ -179,7 +169,7 @@ test('a cancelled request\'s AbortError paints nothing', async () => {
   }) } });
   void exp.run('pdf'); await tick(); await tick();
   [...doc.querySelectorAll('.viewer-modal button')].find((b) => b.textContent === 'Cancel').click();
-  await tick(); await tick();   // the rejection has landed (never await the run: without the abort it never settles)
+  await tick(); await tick();
   assert.equal(doc.querySelector('.viewer-modal'), null);
 });
 test('a fast download never opens the dialog, not even when the timer would have fired', async () => {
@@ -248,7 +238,6 @@ test('copy into a project: defaults, the collision flow, success', async () => {
   assert.equal(dlg.querySelector('.dlg-status').textContent, 'Copied 12 files to design/ship-radar');
   assert.equal(go().textContent, 'Done');
 });
-// Review cycle 2, C1: a list that grew between the 409 and Replace is a new 409, shown, and needs a new tick.
 test('copy into a project: Replace sends the 409\'s key; a list that grew comes back as a new list to confirm', async () => {
   const answers = [
     json(409, { error: '1 file already exists.', code: 'exists', collisions: ['index.html'], total: 1, collisionsKey: 'k1' }),
@@ -305,6 +294,18 @@ test('copy into a project: editing the folder or the project drops the collision
   go().click();
   assert.equal(doc.querySelector('.viewer-modal'), null);
 });
+test('copy into a project: once the files are copied Escape closes unasked, also after a typed folder', async () => {
+  const { exp, doc, win, tick } = rig({ design: WEB, routes: { projects: { projects: [{ key: 'p1', name: 'One', exists: true }] },
+    export: json(200, { ok: true, target: 'site/x', files: 12, projectKey: 'p1' }) } });
+  await exp.openProject(); await tick();
+  const dlg = doc.querySelector('.viewer-modal');
+  const folder = dlg.querySelector('input[type=text]');
+  folder.value = 'site/x'; folder.dispatchEvent(new win.Event('input', { bubbles: true }));
+  [...dlg.querySelectorAll('button')].find((b) => b.textContent === 'Copy').click(); await tick();
+  assert.equal(dlg.querySelector('.dlg-status').textContent, 'Copied 12 files to site/x');
+  pressEscape(win);
+  assert.deepEqual([discardPrompt(doc), doc.querySelector('.viewer-modal')], [null, null]);
+});
 test('copy into a project: a refusal shows its words and Copy can run again', async () => {
   const { exp, doc, tick } = rig({ design: WEB, routes: { projects: { projects: [{ key: 'p1', name: 'One', exists: true }] },
     export: json(422, { error: 'Pick a folder inside the project.', code: 'outside-project' }) } });
@@ -316,7 +317,6 @@ test('copy into a project: a refusal shows its words and Copy can run again', as
   assert.equal(go.disabled, false);
   assert.equal(dlg.querySelector('.dsx-list').hidden, true);
 });
-// Review cycle 1: C1 (a collision answer applied to another folder), M9 (Cancel hiding a copy that runs), M13 (text).
 test('copy into a project: a collision answer for one folder never replaces files in another', async () => {
   let release = null;
   const { exp, doc, win, posts, tick } = rig({ design: WEB, routes: { projects: { projects: [{ key: 'p1', name: 'One', exists: true }, { key: 'p2', name: 'Two', exists: true }] },
@@ -339,10 +339,31 @@ test('copy into a project: a collision answer for one folder never replaces file
   go().click(); await tick();
   assert.deepEqual(posts.at(-1).body, { format: 'project', projectKey: 'p1', subdir: 'design/b' }, 'no overwrite for a folder never checked');
   assert.equal(dlg.querySelector('.dsx-replace-row').hidden, false, 'design/b has its own collision now');
-  folder.value = 'design/c';   // a value changed with no input event (autofill, an extension)
+  folder.value = 'design/c';
   dlg.querySelector('input.dsx-replace').click();
   go().click(); await tick();
   assert.deepEqual(posts.at(-1).body, { format: 'project', projectKey: 'p1', subdir: 'design/c' }, 'the answer for design/b replaces nothing in design/c');
+});
+test('copy into a project: a folder typed before the projects came is a change; once it is put back Escape closes', async () => {
+  let answer = null;
+  const { exp, doc, win, tick } = rig({ design: WEB, routes: { projects: () => new Promise((r) => {
+    answer = () => r(json(200, { projects: [{ key: 'p1', name: 'One', exists: true }] }));
+  }) } });
+  const opened = exp.openProject();
+  await tick();
+  const dlg = doc.querySelector('.viewer-modal');
+  const folder = dlg.querySelector('input[type=text]');
+  const start = folder.value;
+  const type = (words) => { folder.value = words; folder.dispatchEvent(new win.Event('input', { bubbles: true })); };
+  type('site/landing');
+  answer(); await opened; await tick();
+  assert.equal(dlg.querySelector('select').value, 'p1', 'the projects are there');
+  pressEscape(win);
+  assert.ok(discardPrompt(doc) && dlg.isConnected, 'the typed folder is not dropped unasked');
+  keepEditing(doc); await tick();
+  type(start);
+  pressEscape(win);
+  assert.deepEqual([discardPrompt(doc), dlg.isConnected], [null, false]);
 });
 test('copy into a project: while the copy runs nothing closes the dialog, so its answer is always shown', async () => {
   let release = null;
@@ -353,7 +374,7 @@ test('copy into a project: while the copy runs nothing closes the dialog, so its
   const cancel = [...dlg.querySelectorAll('button')].find((b) => b.textContent === 'Cancel');
   [...dlg.querySelectorAll('button')].find((b) => b.textContent === 'Copy').click();
   assert.equal(cancel.disabled, true);
-  cancel.dispatchEvent(new win.Event('click', { bubbles: true }));   // fires on a disabled button too
+  cancel.dispatchEvent(new win.Event('click', { bubbles: true }));
   doc.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   assert.equal(doc.querySelector('.viewer-modal'), dlg, 'Cancel and Escape wait for the answer');
   release(); await tick();
@@ -431,8 +452,6 @@ test('saveBlob: a hidden download link, clicked, the URL let go of later', async
   later[0][0]();
   assert.deepEqual(seen.at(-1), 'revoke blob:x/1');
 });
-// A video exports as an MP4: the server renders it as a job, so the dialog opens at once, shows how far the render is
-// on a bar from 0 to 100 %, and saves the file when it is ready. Stop (or closing the dialog) stops the render.
 const VIDEO = { ...WEB, id: 'd_0000000000a3', kind: 'video', title: 'Clay Day' };
 const mp4File = (name = 'clay-day.mp4') => ({
   ok: true, status: 200, headers: new Headers({ 'content-type': 'video/mp4', 'content-disposition': `attachment; filename="${name}"` }),
@@ -445,7 +464,6 @@ const statusOf = (doc) => doc.querySelector('.viewer-modal .dlg-status')?.textCo
 const buttonsOf = (doc) => [...doc.querySelectorAll('.viewer-modal .confirm-actions button')].map((b) => b.textContent);
 const press = (doc, text) => [...doc.querySelectorAll('.viewer-modal button')].find((b) => b.textContent === text).click();
 const barOf = (doc) => doc.querySelector('.viewer-modal [role="progressbar"]');
-/** What the bar says, three ways: to a screen reader, as its fill's width, and as the number beside it. */
 const barSays = (doc) => { const b = barOf(doc); return b ? [b.getAttribute('aria-valuenow'), b.firstElementChild.style.width, doc.querySelector('.viewer-modal .dsx-pct').textContent] : null; };
 
 test('a video\'s menu has Video (MP4), with its icon, between the zip and the copy', () => {
@@ -469,7 +487,6 @@ test('video: the dialog opens at once, follows the render on a bar from 0 to 100
   assert.deepEqual(barSays(doc), ['0', '0%', '0%'], 'the bar is there from the start, empty');
   assert.deepEqual([barOf(doc).getAttribute('aria-valuemin'), barOf(doc).getAttribute('aria-valuemax'), barOf(doc).getAttribute('aria-label')], ['0', '100', 'Video (MP4)']);
   assert.deepEqual(posts, [{ url: `/api/design/${VIDEO.id}/export`, body: { format: 'mp4' } }]);
-  // Everything the dialog shows, however briefly: its line with the bar's three readings, and all of its words.
   const seen = new Set(); const words = new Set(); const bar = barOf(doc);
   new doc.defaultView.MutationObserver(() => {
     if (!doc.querySelector('.viewer-modal')) return;
@@ -551,7 +568,7 @@ test('video: one render at a time in the dialog; destroy stops asking and leaves
   assert.deepEqual([polls.length, deletes, doc.querySelector('.viewer-modal')], [asked, [], null]);
 });
 
-test('css: no accent edge on the export menu or dialog', () => {   // radii: ui-design-language
+test('css: no accent edge on the export menu or dialog', () => {
   for (const r of cssRules(readFileSync(new URL('../ui/public/design/design.css', import.meta.url), 'utf8')).filter((x) => /\.dz-export|\.dsx-/.test(x.sel))) assert.doesNotMatch(r.body, /border-left/, r.sel);
 });
 test('css: the video\'s bar is a quiet track with an ink fill, and holds still for reduced motion', () => {

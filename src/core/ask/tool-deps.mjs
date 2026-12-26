@@ -1,16 +1,16 @@
-// src/core/ask/tool-deps.mjs
-// The REAL reader bundle for tools.mjs. tools.mjs itself must not import db.mjs
-// (its source is scanned for writes); everything that opens the DB or the store
-// is wired here and injected. Used by mcp-stdio.mjs (the child) and by tests.
-import { readFile, access } from 'node:fs/promises';
+import { access } from 'node:fs/promises';
 import { join } from 'node:path';
-import {
-  listAllPipelines, lookupPipelineRow, findPipelineRowById, totalsFor, readStoreMeta, runDirForRow, readMemoryLedger,
-  listRunArtifacts, readRunProgress, resolveIndexedArtifactForRow, listRunPrIndex, readPrState, readMemberPrStates,
-} from '../artifacts.mjs';
+import { listAllPipelines } from '../runs/run-history.mjs';
+import { lookupPipelineRow, findPipelineRowById, readStoreMeta, runDirForRow } from '../runs/run-rows.mjs';
+import { totalsFor } from '../runs/run-state.mjs';
+import { readMemoryLedger, readRunProgress } from '../runs/run-lookup.mjs';
+import { listRunArtifacts, resolveIndexedArtifactForRow } from '../runs/artifact-index.mjs';
+import { listRunPrIndex, readPrState, readMemberPrStates } from '../runs/run-record.mjs';
 import { parsePrRef, prRefMatches } from '../forge.mjs';
 import { watchFixRuns, watchFixRunOf } from '../pr-watch.mjs';
 import { DIFF_PATCH_FILE } from '../results.mjs';
+import { readDirections, directionStates } from '../directions.mjs';
+import { readRegularText } from '../regular-file.mjs';
 import { GUARDRAIL_PRESETS } from '../guardrails.mjs';
 import { buildCatalog } from './catalog.mjs';
 import { validateProposal } from './proposal.mjs';
@@ -19,7 +19,8 @@ import { validateQuestion } from './question-card.mjs';
 import { conversationForThread } from '../chat/conversations.mjs';
 import { readAttachmentText, readAttachmentRaw, getAttachment, attachmentPath, getThread, listAttachments, listMessages, findCard } from './store.mjs';
 import { replacesError } from './proposal-check.mjs';
-import { redactAskText } from './redact.mjs';
+import { redactAskText, redactAskLines } from './redact.mjs';
+import { redactTagged } from './mark-tags.mjs';
 import { htmlToText } from './html-text.mjs';
 import { ASK_LIMITS } from './limits.mjs';
 import { askProgress } from '../ask-projection.mjs';
@@ -35,10 +36,14 @@ import { isSecretPath } from '../secret-paths.mjs';
 import { chatPrefs } from '../settings.mjs';
 import { runStartVerdict } from '../../shared/chat-run-start.mjs';
 import { chatReadOutside } from './outside-runs.mjs';
+import { pin as metricsPin } from './metrics-proposal.mjs';
+import { pin as policyPin } from './policy-proposal.mjs';
+import { pin as awayPin } from './away-proposal.mjs';
+import { pin as workspacePin } from './workspace-proposal.mjs';
+import { pin as actionsPin } from './actions-proposal.mjs';
 
-/** Who started runs (pipelines.started_by), one row per person, most active first. Scope: a
- *  projectKey or a workspaceKey, else everything. Archived and pre-attribution (NULL) runs are
- *  left out. Read-only. */
+export const PROPOSAL_PINS = Object.freeze({ metrics: metricsPin, policy: policyPin, away: awayPin, workspace: workspacePin, actions: actionsPin });
+
 export function listPeople({ projectKey = null, workspaceKey = null } = {}) {
   const where = ['started_by IS NOT NULL', "started_by != ''", 'archived_at IS NULL', 'is_test IS NULL'];
   const args = [];
@@ -56,21 +61,18 @@ export function listPeople({ projectKey = null, workspaceKey = null } = {}) {
   } catch { return []; }
 }
 
-/** The human actions on one run (pipeline_events.actor, identity.mjs): { at, by, what }, oldest
- *  first, at most 50. `what` is the audit line without its markdown emphasis. Read-only. */
 export function readRunActions(row) {
   try {
     return getDb().prepare('SELECT ts, text, actor FROM pipeline_events WHERE pipeline_id = ? AND actor IS NOT NULL ORDER BY id LIMIT 50')
       .all(row.id)
-      .map((r) => ({ at: r.ts, by: r.actor, what: String(r.text).replace(/\*\*/g, '').replace(/\s+/g, ' ').trim().slice(0, 300) }));
+      .map((r) => ({ at: r.ts, by: r.actor, what: redactAskText(r.text).replace(/\*\*/g, '').replace(/\s+/g, ' ').trim().slice(0, 300) }));
   } catch { return []; }
 }
 
-/** The patch file of a run row, or null when there is none (results.mjs#DIFF_PATCH_FILE only — never a caller path). */
 export async function readDiffPatch(row) {
   try {
     const dir = await runDirForRow(row);
-    return await readFile(join(dir, DIFF_PATCH_FILE), 'utf8');
+    return await readRegularText(join(dir, DIFF_PATCH_FILE));
   } catch {
     return null;
   }
@@ -86,9 +88,6 @@ export async function hasDiffPatch(row) {
   }
 }
 
-/** The run's memory changes from its ledger (artifacts.mjs#readMemoryLedger) as { changes, totals },
- *  or null when the run has none — get_run then carries no `memory` key at all. The mount path is
- *  dropped: it is a directory of THIS machine, never something the model should see. Read-only. */
 export async function readRunMemory(row) {
   try {
     const ledger = await readMemoryLedger(await runDirForRow(row));
@@ -97,22 +96,20 @@ export async function readRunMemory(row) {
   } catch { return null; }
 }
 
-/**
- * @param {{threadId:string}} opts  attachments are readable only for this thread (spec §6.4 read_attachment)
- */
+export async function readRunDirections(row) {
+  try {
+    return directionStates(await readDirections(await runDirForRow(row)));
+  } catch { return []; }
+}
+
 export function defaultToolDeps({ threadId, viewer = null }) {
-  // Chat flow C3: a chat bound to a chat channel never starts a run by itself. Read once; a failed read counts as bound.
   let channelBound = false;
   if (threadId) { try { channelBound = !!conversationForThread(threadId); } catch { channelBound = true; } }
   return {
-    // The person signed in to this chat on a shared sign-in (WORCA_ASK_READER), else null: list_runs "me".
     viewer: typeof viewer === 'string' && viewer ? viewer : null,
-    // Run presets (#712 slice 3): the viewer's presets for list_presets.
-    // A preset naming no guardrails starts on the install default (list_presets shows it).
     defaultGuardrailsId: defaultGuardrailSetId,
     listPresets: () => listPresets({ owner: typeof viewer === 'string' && viewer ? viewer : null }),
     listPeople,
-    // PR lookups (list_runs pr, get_run pr): the parsers and the bulk / per-run readers, injected so tools.mjs stays import-free.
     parsePrRef,
     prRefMatches,
     runPrIndex: () => ({ prs: listRunPrIndex(), fixes: watchFixRuns() }),
@@ -132,63 +129,41 @@ export function defaultToolDeps({ threadId, viewer = null }) {
     hasDiffPatch,
     readRunMemory,
     listRunArtifacts: (row, filter) => listRunArtifacts(row.id, filter),
-    readRunArtifact: (row, rel) => resolveIndexedArtifactForRow(row, rel), // {rel, text}|null
-    // Night mode decisions ride the progress report (artifacts.mjs stays free of the night store).
-    readRunProgress: async (row) => ({ ...(await readRunProgress(row.id)), nightDecisions: readNightDecisions(row.id) }),
-    // Ask forms (spec D9, ruling X17): a persisted form round as text for the model.
-    // Injected, never imported — tools.mjs stays import-free by house rule.
+    readRunArtifact: (row, rel) => resolveIndexedArtifactForRow(row, rel),
+    readRunProgress: async (row) => {
+      const p = await readRunProgress(row.id);
+      return p ? { ...p, nightDecisions: readNightDecisions(row.id), directions: await readRunDirections(row) } : p;
+    },
     askProgress,
     readAttachment: (id) => {
       const row = threadId ? getAttachment(threadId, id) : null;
       if (!row) return null;
       if (row.kind === 'text') {
         const a = readAttachmentText(threadId, id);
-        // mime lets read_attachment recognise HTML (text/html) for its `as: "text"` view
         return a ? { name: a.name, kind: 'text', mime: a.mime, text: a.text } : null;
       }
-      // Binary kinds (#398): metadata plus the on-disk path — the model views the
-      // body with its own Read tool; sliceBytes over raw bytes would be garbage.
-      // attachmentPath is null when the body is gone (DB-only restore, an external
-      // sweep of ask/<t>/att): the same not-found the text branch reports, never a
-      // path whose Read then fails with a raw ENOENT the model may retry.
       const path = attachmentPath(threadId, id);
       return path ? { name: row.name, kind: row.kind, mime: row.mime, bytes: row.bytes, path } : null;
     },
-    // A locked-down chat's image or PDF attachment, sent as an MCP content block (tools.mjs read_attachment): the body.
     readAttachmentBody: (id) => (threadId ? readAttachmentRaw(threadId, id)?.buffer ?? null : null),
-    // read_attachment `as: "text"`: HTML attachment -> readable text (the web_fetch
-    // converter). Injected, never imported — tools.mjs stays import-free by house rule.
     htmlToText,
     validateProposal,
-    // The run card's attachment pills (propose_run attachmentIds): the ledger of
-    // the owning thread only — never another thread's files. An unreadable DB means
-    // "no attachments", never an error: tools.call does not catch handler throws, so
-    // a locked store would otherwise make the model unable to propose at all.
     listAttachments: () => {
       if (!threadId) return [];
       try { return listAttachments(threadId); } catch { return []; }
     },
-    // 05-1 (C3): propose_run's `replaces`, checked on this thread's own cards with the parent's words (proposal-check.mjs).
-    // No thread or an unreadable DB finds no card: the id is then not one of this chat's proposals.
     replacesCheck: (input) => {
       let found = null;
       if (threadId && input && typeof input.replaces === 'string') { try { found = findCard(threadId, input.replaces); } catch { found = null; } }
       return replacesError(input, found);
     },
-    // the chat scope of the owning thread (P4: null = No project) — {projectKey}|
-    // {workspaceId}|null — read fresh from the thread row per call, so a scope change
-    // lands on the very next tool call. A missing thread or an unreadable DB means
-    // No project, never an error.
     pinnedScope: () => {
       if (!threadId) return null;
       let c = null;
       try { c = getThread(threadId)?.context ?? null; } catch { return null; }
       return chatScopeOf(c);
     },
-    // propose_scope_switch (P4): the child's check — the parent re-checks and mints the card. The
-    // stored scope and the thread's earlier scope cards are read fresh per call; an unreadable
-    // thread means no scope and no cards, an unreadable registry no projects. listProjects rows carry
-    // no displayPath (only GET /api/projects adds it, SEAMS S22/S45), so it is added here.
+    pins: PROPOSAL_PINS,
     scopeSwitch: {
       async validate(input) {
         let thread = null;
@@ -201,34 +176,25 @@ export function defaultToolDeps({ threadId, viewer = null }) {
         return validateScopeSwitch(input, { scope: chatScopeOf(thread?.context ?? null), projects, asked: scopeCardKeys(messages) });
       },
     },
-    // Chat flow C3: the verdict the child can take for propose_run / propose_run_sequence's answer (start). It knows
-    // the setting, the channel, the turn's origin (passed at the call) and the chat's mark or stored replies, read per
-    // call; this reply's own reads and the counts are the parent's (turn.mjs, C5). An unreadable chat counts as outside.
     channelBound,
     startVerdict: ({ card, input, origin } = {}) => {
       let readOutside = false;
       if (threadId) { try { readOutside = chatReadOutside(getThread(threadId), listMessages(threadId)); } catch { readOutside = true; } }
       return runStartVerdict({ mode: chatPrefs().runStart, origin, channel: channelBound, confirm: input?.confirm, card, readOutside, tries: 0, triesThisHour: 0 });
     },
-    // ask_question (freeform chat D5): only on a thread bound to a chat conversation (read per tool list, like
-    // pinnedScope). Absent everywhere else, so browser chats keep their exact tool list.
     chatQuestions: (() => {
       if (!threadId) return null;
       let bound = null;
       try { bound = conversationForThread(threadId); } catch { bound = null; }
       return bound ? { validate: (input) => validateQuestion(input) } : null;
     })(),
-    // The SECURE preset is the floor, not the run's own set: guardrailsId defaults
-    // to 'permissive' (empty protectedPaths), so resolving per row would show the
-    // model every credential file on most runs. This only ever omits more.
     protectedPaths: [...GUARDRAIL_PRESETS.secure.protectedPaths],
-    // The secret-path owner's matcher for those patterns (tools.mjs imports nothing).
     isSecretPath,
     redact: redactAskText,
+    redactLines: redactAskLines,
+    redactTagged,
     limits: ASK_LIMITS,
-    // The engines a sandbox runs (src/shared/exec-env.mjs, from the catalog): propose_run's execEnv names them.
     remoteEngines: REMOTE_ENGINES,
-    // Every execution environment the registry knows ('local' first): propose_run's execEnv names them all.
     execEnvNames: execEnvNames(),
   };
 }

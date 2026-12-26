@@ -1,7 +1,3 @@
-// test/cli-schedule-wait.test.mjs — `worca … --at +2s --wait` end to end: the terminal owns its
-// ticket, waits for it, starts the run itself and reports the outcome. Its own file so the slow
-// tier can hold it (it waits out real seconds); waitAndRun's paths are pinned in-process in
-// test/cli-verbs-inproc.test.mjs, the rest of the schedule CLI in test/cli-schedule.test.mjs.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -20,7 +16,6 @@ const proj = gitDir('cli-sched-wait');
 
 function run(args) {
   return new Promise((res) => {
-    // HOME too: settings.json (the schedule defaults) resolves under HOME, not WORCA_HOME.
     const env = { ...process.env, WORCA_MOCK: '1', WORCA_HOME: home, HOME: home, USERPROFILE: home, TZ: 'Europe/Berlin' };
     const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', CLI, ...args], { env, cwd: proj, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = ''; let stderr = '';

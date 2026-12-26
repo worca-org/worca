@@ -1,6 +1,3 @@
-// test/git-info-issue.test.mjs — createIssue(): the one gh call that WRITES to
-// GitHub on a user's behalf outside the PR flow. Every command goes through the
-// injectable runner, so nothing here reaches github.com.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -13,7 +10,6 @@ afterEach(() => gitInfo.reset());
 const ISSUE_URL = 'https://github.com/worca-org/worca/issues/512';
 const ARGS = { repo: 'worca-org/worca', title: 'Run report: too slow (worca 1.2.0)' };
 
-/** Record every invocation; answer `gh --version` so hasGh() clears. */
 function runner(answer) {
   const calls = [];
   gitInfo.setRunner(async (cmd, args, opts) => {
@@ -31,7 +27,6 @@ test('createIssue files the issue with both labels and returns its URL', async (
   let bodyOnDisk = null;
   let bodyPath = null;
   const calls = runner(async (cmd, args) => {
-    // Read the --body-file WHILE gh would be running: the file must exist then.
     bodyPath = args[args.indexOf('--body-file') + 1];
     bodyOnDisk = await readFile(bodyPath, 'utf8');
     return ok(`Creating issue in worca-org/worca\n${ISSUE_URL}\n`);
@@ -51,8 +46,6 @@ test('createIssue files the issue with both labels and returns its URL', async (
 });
 
 test('a repo without the labels still gets the issue, unlabelled', async () => {
-  // Anyone filing a report from their own worca has no triage permission on the
-  // worca repo, and `ai` may not exist at all. gh fails the whole create over it.
   let attempt = 0;
   runner(async (cmd, args) => {
     if (args[0] !== 'issue') return ok('');

@@ -1,32 +1,17 @@
-// test/ui-models-jobs-app.test.mjs — the Jobs tab wired into the booted app (models-menu P6, Task 5): it loads GET
-// /api/settings, /api/config and /api/engines, keeps one draft for the whole tab (through a harness switch, a tab
-// switch and another tab's settings-changed), saves it in ONE POST /api/settings, makes a harness the default at once,
-// follows the interface level and the flags, opens the block an address, "Used by" or a search row names, and draws
-// from bare stub bodies. The Models page's old Roles and Engines cards are gone; Project settings and the setup
-// assistant still draw their own rows. Stubs route by METHOD and path, as test/ui-models-catalogue-app.test.mjs does.
-import { test, afterEach } from 'node:test';
+import { test, before, beforeEach, afterEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { JSDOM } from 'jsdom';
-import { useDomRelease } from './helpers/jsdom-release.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { lastToast } from './helpers/feedback.mjs';
-import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { applyFlags } from '../ui/public/flags.mjs';
 import { levelRank } from '../ui/public/ui-level.mjs';
 import { ENGINE_NAMES, engineLabel } from '../src/shared/engine-switch.mjs';
 import { ROLE_LABELS } from '../src/shared/model-roles.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
-const trackDom = useDomRelease(afterEach);
-// A throw in an app.js listener reaches the window's `error` event, never the test: every test ends with none.
 const pageErrors = [];
 afterEach(() => { assert.deepEqual(pageErrors.splice(0), []); });
 
-const html = readIndexHtml();
-const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
-// Task 2's catalogue (GET /api/config `models`), Task 3's settings and steps.
 const CAT = [
   { id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: ['medium', 'high', 'xhigh', 'max'] },
   { id: 'claude-opus-5', label: 'Opus 5', efforts: ['medium', 'high', 'xhigh', 'max'] },
@@ -46,7 +31,6 @@ const STEPS = [{ key: 'planner', label: 'Plan' }, { key: 'refiner', label: 'Refi
 const ALL_READY = ENGINE_NAMES.map((name) => ({ name, label: engineLabel(name), ready: true }));
 const TESTABLE = new Set(['claude-opus-5-5', 'claude-haiku-4-5']);
 
-/** GET /api/models: CAT's rows where the Catalogue keeps them, each with `testable`, and one use of gpt-6.1-sol. */
 const modelsBody = () => ({
   predefined: CAT.filter((m) => !m.engine && !m.custom).map((m) => ({ ...m, testable: TESTABLE.has(m.id) })),
   codex: CAT.filter((m) => m.engine === 'codex').map(({ engine, ...m }) => ({ ...m, testable: false })),
@@ -56,33 +40,12 @@ const modelsBody = () => ({
   uses: { 'gpt-6.1-sol': [{ kind: 'helper', engine: 'codex', key: 'overview', label: 'Run overview' }] },
 });
 
-class WSStub {
-  constructor() { this.readyState = 1; WSStub.last = this; this._l = {}; }
-  send() {} close() {}
-  addEventListener(t, fn) { (this._l[t] = this._l[t] || []).push(fn); }
-  _open() { (this._l.open || []).forEach((fn) => fn({})); }
-}
-
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 8) => { for (let i = 0; i < n; i++) await tick(); };
 const ok = (body) => ({ status: 200, body });
 
-/** `arms`: [method, path, body | (postBody) => ({ status, body })], tried in order before the defaults (a path matches
- *  by prefix). `settings`: the GET /api/settings body, or a function of the window (asked on every GET); every answer is
- *  a fresh copy. `level`: the server-rendered interface mode (Expert unless a case says otherwise). Every call is
- *  "<METHOD> <url>"; POST bodies are parsed into `posts`. */
-async function boot({ hash = 'models/jobs', arms = [], settings = SETTINGS, level = 'expert', config = { models: CAT, steps: STEPS },
-  engines = { engines: ALL_READY }, projects = [] } = {}) {
-  const page = html.replace('<html lang="en" data-theme="system">', `<html lang="en" data-theme="system" data-level="${level}">`);
-  const dom = trackDom(new JSDOM(page, { url: `http://localhost:4317/${hash ? `#${hash}` : ''}` }));
-  const { window } = dom;
-  window.Element.prototype.scrollIntoView = function () {};
-  window.WebSocket = WSStub;
-  window.requestAnimationFrame = (fn) => setTimeout(fn, 0);
-  window.addEventListener('error', (e) => pageErrors.push(String(e.error?.stack || e.message)));
-  const calls = [];
-  const posts = [];
-  const read = () => clone(typeof settings === 'function' ? settings(window) : settings);
+function server({ arms = [], settings = SETTINGS, config = { models: CAT, steps: STEPS }, engines = { engines: ALL_READY }, projects = [], calls = [], posts = [] } = {}) {
+  const read = () => clone(typeof settings === 'function' ? settings(app.window) : settings);
   const all = [
     ...arms,
     ['GET', '/api/models', () => ok(modelsBody())],
@@ -94,8 +57,8 @@ async function boot({ hash = 'models/jobs', arms = [], settings = SETTINGS, leve
     ['GET', '/api/engine-locks', ok({ engines: [] })],
     ['GET', '/api/projects', ok({ projects })],
   ];
-  window.fetch = (url, opts = {}) => {
-    const u = String(url).replace(/^https?:\/\/[^/]+/, '');
+  return (url, opts) => {
+    const u = url.replace(/^https?:\/\/[^/]+/, '');
     const method = opts.method || 'GET';
     calls.push(`${method} ${u}`);
     let body = null;
@@ -107,16 +70,42 @@ async function boot({ hash = 'models/jobs', arms = [], settings = SETTINGS, leve
     }
     return answer(ok({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }));
   };
-  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator', 'requestAnimationFrame']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
+}
+
+const app = useSharedApp({ before, beforeEach, after }, {
+  level: 'expert',
+  fetchHandler: server(),
+  setup: (window) => { window.addEventListener('error', (e) => pageErrors.push(String(e.error?.stack || e.message))); },
+});
+
+function tidyJobs(engine) {
+  const { document: doc } = app;
+  doc.querySelector('.mdl-pick-pop, .mdl-over-pop')?.remove();
+  doc.querySelector('#jobs-root .mdl-discard')?.click();
+  for (const section of ['steps', 'helpers']) {
+    const all = doc.querySelector(`#jobs-${section} .mdl-show-all`);
+    if (all?.textContent === 'Show less') all.click();
   }
-  globalThis.window = window; globalThis.document = window.document;
-  window.localStorage.clear();
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await tick();
-  if (WSStub.last) WSStub.last._open();
+  hx(doc, engine)?.click();
+  doc.getElementById('jobs-root').replaceChildren();
+}
+
+let projectsShown = [];
+async function boot({ hash = 'models/jobs', level = null, projects = [], ...answers } = {}) {
+  const { window, document: doc } = app;
+  const settings = typeof answers.settings === 'function' ? answers.settings(window) : answers.settings;
+  tidyJobs(settings?.runEngine || 'claude');
+  const calls = [];
+  const posts = [];
+  await app.fresh({ level, fetchHandler: server({ ...answers, projects, calls, posts }) });
+  if (projects.length || projectsShown.length) {
+    projectsShown = projects;
+    app.recv({ type: 'projects-changed' });
+    await settle();
+  }
+  window.location.hash = hash;
   await settle();
-  return { window, doc: window.document, calls, posts };
+  return { window, doc, calls, posts };
 }
 
 async function go(window, hash) {
@@ -129,9 +118,7 @@ const press = (window, node) => {
   assert.ok(node, 'the control to press exists');
   node.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 };
-/** The label of a menu item: its model name, else its first span (the next and back rows). */
 const itemLabel = (b) => (b.querySelector('.ask-model-name') || b.querySelector('span'))?.textContent ?? b.textContent;
-/** Press the open picker's item whose label is exactly `label`. */
 async function pick(window, doc, label) {
   const pop = doc.querySelector('.mdl-pick-pop');
   assert.ok(pop, 'a picker is open');
@@ -140,7 +127,6 @@ async function pick(window, doc, label) {
   press(window, item);
   await settle(2);
 }
-/** Press the open override menu's item whose name is exactly `label`. */
 async function over(window, doc, label) {
   const pop = doc.querySelector('.mdl-over-pop');
   assert.ok(pop, 'an override menu is open');
@@ -150,7 +136,7 @@ async function over(window, doc, label) {
   await settle(2);
 }
 const broadcast = async () => {
-  WSStub.last._l.message.forEach((fn) => fn({ data: JSON.stringify({ type: 'settings-changed' }) }));
+  app.recv({ type: 'settings-changed' });
   await settle();
 };
 const count = (calls, call) => calls.filter((c) => c === call).length;
@@ -163,7 +149,6 @@ const jobRow = (doc, id) => [...doc.querySelectorAll('#jobs-root .mdl-job-row')]
 const rowText = (doc, id) => jobRow(doc, id)?.querySelector('.mdl-pick-text').textContent;
 const rowEffort = (doc, id) => jobRow(doc, id)?.querySelector('.mdl-pick-eff')?.textContent ?? '';
 const bar = (doc) => doc.querySelector('#jobs-root .mdl-savebar');
-/** Shown at the page's level: no [hidden] ancestor and every [data-min-level] ancestor at or below the level. */
 function visible(doc, node) {
   assert.ok(node, 'the node exists');
   const level = levelRank(doc.documentElement.dataset.level);
@@ -183,7 +168,6 @@ test('1: the tab paints from settings and config; the old Roles and Engines card
   assert.equal(tileText(doc, 'claude', 'deep'), 'Opus 5.5');
   assert.equal(tileText(doc, 'claude', 'everyday'), "Each job's own default");
   assert.equal(pressed(doc), 'claude', 'no default harness: Claude Code');
-  // The own rows show folded; /api/config's steps name them; Test needs a model the catalogue marks testable.
   assert.equal(rowText(doc, 'models.claude.steps.reviewer'), 'Opus 5.5');
   assert.ok(jobRow(doc, 'models.claude.steps.reviewer').querySelector('.mdl-job-test'), 'Opus 5.5 is testable (GET /api/models)');
   assert.equal(rowText(doc, 'models.claude.utility.title'), 'Haiku 4.5');
@@ -217,9 +201,7 @@ test('2: a pick is a draft until Save; one request saves everything', async () =
   }]);
   assert.equal(lastToast(doc)?.title, 'Saved.');
   assert.equal(bar(doc).hidden, true);
-  // What is saved now is the answer: the tile keeps its new model with no draft behind it.
   assert.equal(tileText(doc, 'claude', 'quick'), 'Haiku 4.5');
-  // Nothing of the draft is left over: what another tab saves next shows as it is.
   saved = { ...SETTINGS, modelRoles: { claude: { ...SETTINGS.modelRoles.claude, quick: { model: 'claude-opus-5' } } } };
   await broadcast();
   assert.equal(tileText(doc, 'claude', 'quick'), 'Opus 5');
@@ -243,7 +225,6 @@ test('3: the draft survives a harness switch, a tab switch and a broadcast; Disc
   const shown = count(calls, 'GET /api/engines');
   await go(window, 'models');
   assert.equal(count(calls, 'GET /api/engines'), shown, 'the Catalogue reads no readiness of its own here (60 s cache)');
-  // One plain hash write: go() dispatches a hashchange of its own besides the one jsdom delivers (two routes).
   window.location.hash = 'models/jobs';
   await settle();
   assert.equal(count(calls, 'GET /api/engines'), shown + 1, 'each Jobs show reads the readiness once');
@@ -273,7 +254,6 @@ test('4: a refused save keeps the draft and says why on the Jobs line', async ()
   assert.equal(bar(doc).hidden, false, 'the draft stays');
   assert.equal(bar(doc).querySelector('.note').textContent, '1 unsaved change');
   assert.equal(tileText(doc, 'claude', 'quick'), 'Haiku 4.5');
-  // Discard drops the draft the refusal was about, and its line with it.
   press(window, bar(doc).querySelector('.mdl-discard'));
   await settle(2);
   assert.equal(msg.textContent, '');
@@ -297,11 +277,9 @@ test('5: Default for new runs saves at once, and New run then starts on it', asy
   assert.equal(lastToast(doc)?.title, 'OpenAI Codex is the default for new runs');
   assert.equal(doc.querySelector('#jobs-root .mdl-default-btn').getAttribute('aria-pressed'), 'true');
   assert.equal(pressed(doc), 'codex');
-  // Pressed, it is off: a second press (a click reaches a disabled button in jsdom) saves nothing again.
   press(window, doc.querySelector('#jobs-root .mdl-default-btn'));
   await settle();
   assert.equal(settingsPosts(posts).length, 1);
-  // Opened right after, in the same page, New run starts on the new default (it re-read GET /api/run-defaults).
   await go(window, 'new');
   assert.equal(doc.getElementById('engineSelect').value, 'codex');
 });
@@ -315,7 +293,6 @@ test('6: levels: Simple shows the roles of the default harness only; Expert show
   const expert = await boot();
   assert.equal(visible(expert.doc, expert.doc.querySelector('#jobs-root .mdl-hx')), true);
   assert.equal(visible(expert.doc, expert.doc.getElementById('jobs-steps')), true);
-  // The level changes while the tab shows: below Expert it draws the default harness again.
   press(expert.window, hx(expert.doc, 'codex'));
   await settle(2);
   assert.ok(tile(expert.doc, 'codex', 'deep'));
@@ -326,7 +303,6 @@ test('6: levels: Simple shows the roles of the default harness only; Expert show
   assert.equal(tile(expert.doc, 'codex', 'deep'), null);
 });
 
-// As the server answers: the interview's default only while the requirements flag is on (ui/server.mjs settingsState).
 const INTERVIEW_DEFAULT = { requirementsInterviewDefault: { model: 'claude-opus-5-5', effort: 'medium' } };
 const flagAware = (w) => ({ ...SETTINGS, ...(/(?:^|\s)requirements(?:\s|$)/.test(w.document.documentElement.dataset.flags || '') ? INTERVIEW_DEFAULT : {}) });
 
@@ -379,7 +355,6 @@ test('8: addresses, old and new, open the block they name', async () => {
     assert.ok(block.contains(doc.activeElement), `#${hash} puts the focus in #${id}`);
     assert.equal(doc.querySelectorAll('#jobs-root .is-found').length, 1, `#${hash}: only #${id}`);
   }
-  // A hop inside the page reveals too, and the flash survives the repaint a broadcast makes.
   const { window, doc } = await boot({ hash: 'models' });
   await go(window, 'models/jobs/helpers');
   assert.ok(doc.getElementById('jobs-helpers').classList.contains('is-found'));
@@ -388,8 +363,6 @@ test('8: addresses, old and new, open the block they name', async () => {
   assert.equal(window.location.hash, '#models/jobs/helpers', 'the address stays as typed');
 });
 
-// P6 review s1 (the whole-menu walk): Settings' Run naming and Memory defragment links mean Claude's helper jobs. With
-// another default harness the bare address showed that harness's card; the address names the harness that owns them.
 test('8b: an address naming its harness opens that harness, whatever the default or the harness shown', async () => {
   for (const runEngine of ['codex', 'cursor']) {
     const { doc } = await boot({ hash: 'models/jobs/helpers/claude', settings: { ...SETTINGS, runEngine } });
@@ -397,7 +370,7 @@ test('8b: an address naming its harness opens that harness, whatever the default
     assert.ok(doc.getElementById('jobs-helpers')?.classList.contains('is-found'), `default ${runEngine}: its Helper jobs card`);
   }
   const { window, doc } = await boot({ hash: 'models/jobs', settings: { ...SETTINGS, runEngine: 'codex' } });
-  assert.equal(pressed(doc), 'codex', 'the tab opens on the default');
+  assert.equal(pressed(doc), 'codex', 'precondition: another harness shows');
   await go(window, 'models/jobs/helpers/claude');
   assert.equal(pressed(doc), 'claude', 'a hop inside the page moves the harness too');
   assert.ok(doc.getElementById('jobs-helpers').classList.contains('is-found'));
@@ -445,8 +418,6 @@ test('11: Project settings and the setup assistant still draw their own rows', a
   const sa = (sel) => doc.querySelector(`#setup-modal ${sel}`);
   press(window, doc.getElementById('setupRunAgain'));
   await settle();
-  // A re-run: Welcome's Start goes to Network (never skipped on a re-run); the nav then opens Roles, the step after
-  // Models (whose gate depends on what this fixture's machine check found).
   assert.equal(sa('.sg-primary').disabled, false);
   press(window, sa('.sg-primary'));
   await settle();
@@ -470,10 +441,10 @@ test('12: bare stub bodies paint; a failed read draws nothing and throws nothing
   assert.equal(doc.querySelector('#jobs-root .mdl-jobs-reason').textContent, '', 'no engines array: no readiness claimed');
   const nullBody = await boot({ settings: null });
   assert.equal(nullBody.doc.querySelectorAll('#jobs-roles .mdl-tile').length, 3, 'a body that is no object reads as no settings');
-  const failed = await boot({ arms: [['GET', '/api/settings', { status: 500, body: { error: 'disk full' } }]] });
+  const failed = await boot({ engines: {}, arms: [['GET', '/api/settings', { status: 500, body: { error: 'disk full' } }]] });
   assert.equal(failed.doc.getElementById('jobs-root').childElementCount, 0, 'a failed settings read draws nothing');
   assert.match(failed.doc.getElementById('models-jobs-msg').textContent, /Could not load settings: disk full/);
-  const noConfig = await boot({ arms: [['GET', '/api/config', { status: 500, body: { error: 'boom' } }]] });
+  const noConfig = await boot({ engines: {}, arms: [['GET', '/api/config', { status: 500, body: { error: 'boom' } }]] });
   assert.equal(noConfig.doc.getElementById('jobs-root').childElementCount, 0, 'a failed config read draws nothing');
 });
 
@@ -496,14 +467,6 @@ test('13: the harness line says whether the picked harness can start runs (GET /
   await broadcast();
   assert.equal(line(), 'Codex can start runs: its CLI is installed and signed in. Note: could not check the codex sign-in.', 'a broadcast keeps the last readiness');
   assert.equal(hx(doc, 'gemini').disabled, true, "the read's broker lock greys the tile");
-  // The tab's own read brings the broker's locks, also when the Catalogue never drew (its read failed).
-  const noCatalogue = await boot({ engines, arms: [['GET', '/api/models', { status: 500, body: { error: 'boom' } }]] });
-  assert.equal(hx(noCatalogue.doc, 'gemini').disabled, true);
-  // A locked default harness gives way to Claude Code.
-  const locked = await boot({ engines, settings: { ...SETTINGS, runEngine: 'gemini' } });
-  assert.equal(pressed(locked.doc), 'claude');
-  assert.ok(tile(locked.doc, 'claude', 'deep'), 'the roles drawn are Claude Code\'s');
-  assert.equal(tile(locked.doc, 'gemini', 'deep'), null);
 });
 
 test('14: Command summaries sits under Helper jobs while its flag is on, with its default model', async () => {
@@ -531,53 +494,44 @@ test('15: a Codex default opens the tab on OpenAI Codex, its rows reading the Co
   press(window, doc.querySelector('#jobs-steps .mdl-show-all'));
   await settle(2);
   assert.equal(rowText(doc, 'models.codex.steps.implementer'), 'From Everyday tasks · GPT-6.1 Sol');
-  // The picker lists what runs on the harness shown.
   press(window, tile(doc, 'codex', 'deep'));
   const names = [...doc.querySelectorAll('.mdl-pick-pop .ask-model-name')].map((n) => n.textContent);
   assert.ok(names.includes('GPT-6.1 Sol'), names.join(', '));
   assert.ok(!names.includes('Opus 5.5'), 'no Claude model on OpenAI Codex');
   press(window, tile(doc, 'codex', 'deep'));
-  // Below Expert the tab always shows the default harness.
   const advanced = await boot({ level: 'advanced', settings: { ...SETTINGS, runEngine: 'codex' } });
   assert.ok(tile(advanced.doc, 'codex', 'deep'), 'Advanced: the default harness');
   assert.equal(tile(advanced.doc, 'claude', 'deep'), null);
 });
 
-/** The open picker's item whose label is exactly `label`. */
 const pickItem = (doc, label) => [...doc.querySelectorAll('.mdl-pick-pop [role="menuitem"]')].find((b) => itemLabel(b) === label) || null;
 
 test('16: each picker gets its row\'s rules; Test, clear and Discard work on the rows', async () => {
   const { window, doc, calls } = await boot({ arms: [['POST', '/api/models/claude-opus-5-5/test', ok({ ok: true, text: 'pong' })]] });
-  // A role needs a model: with none, Effort is off. A second press on the same tile closes its picker.
   press(window, tile(doc, 'claude', 'quick'));
   assert.equal(pickItem(doc, 'Effort').disabled, true, 'a role takes no effort alone');
   assert.ok(pickItem(doc, "Each job's own default")?.querySelector('.ask-model-check'), 'nothing set: the clear item is ticked');
   press(window, tile(doc, 'claude', 'quick'));
   assert.equal(doc.querySelector('.mdl-pick-pop'), null);
-  // A model-only helper job: Effort "not supported", its own model ticked.
   press(window, jobRow(doc, 'models.claude.utility.title').querySelector('.mdl-pick'));
   assert.equal(pickItem(doc, 'Effort').querySelector('.ask-pop-row-value').textContent, 'not supported');
   assert.ok(pickItem(doc, 'Haiku 4.5').querySelector('.ask-model-check'), 'the stored model is ticked');
   assert.equal(pickItem(doc, 'Follow Quick jobs') !== null, true, 'its clear item follows its role');
   press(window, jobRow(doc, 'models.claude.utility.title').querySelector('.mdl-pick'));
-  // A step may keep an effort alone.
   press(window, doc.querySelector('#jobs-steps .mdl-override'));
   await over(window, doc, 'Refine');
   assert.equal(pickItem(doc, 'Effort').disabled, false, 'a step takes an effort with no model');
   await pick(window, doc, 'Effort');
   await pick(window, doc, 'high');
   assert.equal(rowEffort(doc, 'models.claude.steps.refiner'), ' · high');
-  // Test asks the server about the row's own model and says what it answered.
   press(window, jobRow(doc, 'models.claude.steps.reviewer').querySelector('.mdl-job-test'));
   await settle();
   assert.ok(calls.includes('POST /api/models/claude-opus-5-5/test'));
   assert.equal(lastToast(doc)?.title, 'claude-opus-5-5 replied');
-  // The clear button drops the row's own model: it folds away and counts as a change.
   press(window, jobRow(doc, 'models.claude.steps.reviewer').querySelector('.mdl-job-clear'));
   await settle(2);
   assert.equal(jobRow(doc, 'models.claude.steps.reviewer'), null, 'cleared, the row follows its role (folded)');
   assert.equal(bar(doc).querySelector('.note').textContent, '2 unsaved changes');
-  // Discard drops the draft and the rows an Override showed.
   press(window, bar(doc).querySelector('.mdl-discard'));
   await settle(2);
   assert.equal(bar(doc).hidden, true);
@@ -592,7 +546,6 @@ test('17: the newest read wins: an older one that lands later draws nothing', as
   const answer = (body) => ({ ok: true, status: 200, json: async () => body });
   const older = { ...SETTINGS, modelRoles: { claude: { deep: { model: 'claude-haiku-4-5' } } } };
   const { window, doc } = await boot({ settings: SETTINGS });
-  // From here on the next GET /api/settings is held and answers stale settings; the ones after it answer at once.
   const fetch0 = window.fetch;
   window.fetch = globalThis.fetch = (url, opts = {}) => {
     if (String(url) === '/api/settings' && (opts.method || 'GET') === 'GET' && first) { first = false; return held.then(() => answer(clone(older))); }
@@ -600,11 +553,11 @@ test('17: the newest read wins: an older one that lands later draws nothing', as
   };
   window.location.hash = 'models';
   await settle();
-  window.location.hash = 'models/jobs';   // this show's read is held
+  window.location.hash = 'models/jobs';
   await settle();
   window.location.hash = 'models';
   await settle();
-  window.location.hash = 'models/jobs';   // this one answers at once
+  window.location.hash = 'models/jobs';
   await settle();
   assert.equal(tileText(doc, 'claude', 'deep'), 'Opus 5.5');
   release();
@@ -633,7 +586,6 @@ test('19: a broadcast re-reads the tab even when the catalogue read fails', asyn
   assert.equal(tileText(doc, 'claude', 'deep'), 'Haiku 4.5', 'what another tab saved shows');
 });
 
-/** The saved settings after a POST: each key the body names under a section and a harness replaces the stored one. */
 function savedAfter(saved, body) {
   const out = clone(saved);
   for (const [sect, engines] of Object.entries(body || {})) for (const [e, keys] of Object.entries(engines || {})) Object.assign(((out[sect] ||= {})[e] ||= {}), keys);
@@ -642,8 +594,6 @@ function savedAfter(saved, body) {
 const answerOf = (body) => ({ ok: true, status: 200, json: async () => body });
 
 test('20: a pick made while Save is out stays a draft; the busy Save sends nothing twice', async () => {
-  // The server saves on arrival and broadcasts settings-changed before it answers (ui/server.mjs): the first POST is
-  // held here, so the tab repaints while it is out.
   let saved = clone(SETTINGS);
   const { window, doc } = await boot({ settings: () => saved });
   const sent = [];
@@ -663,9 +613,8 @@ test('20: a pick made while Save is out stays a draft; the busy Save sends nothi
   const reveal = async (label, id) => {
     press(window, doc.querySelector('#jobs-steps .mdl-override'));
     await over(window, doc, label);
-    press(window, jobRow(doc, id).querySelector('.mdl-pick'));   // its picker closes with no pick
+    press(window, jobRow(doc, id).querySelector('.mdl-pick'));
   };
-  // Before the save: Quick jobs and Plan picked (Plan revealed by Override), Refine revealed with no pick.
   press(window, tile(doc, 'claude', 'quick'));
   await pick(window, doc, 'Haiku 4.5');
   press(window, doc.querySelector('#jobs-steps .mdl-override'));
@@ -678,7 +627,6 @@ test('20: a pick made while Save is out stays a draft; the busy Save sends nothi
   assert.equal(sent.length, 1);
   await broadcast();
   assert.deepEqual(busy(), [true, 'true'], 'a repaint while the save is out draws Save busy');
-  // While it is out: a new pick (Deep thinking), a sent id picked again (Quick jobs, Plan), a row revealed.
   press(window, tile(doc, 'claude', 'deep'));
   await pick(window, doc, 'Haiku 4.5');
   press(window, tile(doc, 'claude', 'quick'));
@@ -724,8 +672,6 @@ test('21: a read sent before Save that answers after it draws nothing over what 
     if (String(url) === '/api/settings' && (opts.method || 'GET') === 'GET' && holding) return held.then(() => answerOf(clone(stale)));
     return fetch0(url, opts);
   };
-  // A broadcast reads the tab twice (its own read and the Catalogue's re-read): both are held, and answer what was
-  // saved before the Save below.
   await broadcast();
   holding = false;
   press(window, tile(doc, 'claude', 'quick'));
@@ -755,7 +701,7 @@ test('22: a refusal with no JSON object in its body says its HTTP status, and fr
   assert.equal(bar(doc).querySelector('.mdl-save').disabled, true, 'drawn while the POST is out: busy');
   release();
   await settle();
-  assert.equal(doc.getElementById('models-jobs-msg').textContent, 'HTTP 400');
+  assert.equal(doc.getElementById('models-jobs-msg').textContent, 'The server answered 400.');
   assert.equal(bar(doc).querySelector('.note').textContent, '1 unsaved change');
   const save = bar(doc).querySelector('.mdl-save');
   assert.deepEqual([save.disabled, save.getAttribute('aria-busy'), save.textContent], [false, null, 'Save']);

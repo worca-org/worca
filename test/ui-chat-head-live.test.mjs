@@ -1,6 +1,3 @@
-// test/ui-chat-head-live.test.mjs — the chat head's live label (chat flow plan C19, D22): a 28px outlined label with the
-// status dot that says, first match, how many followed runs need the person, that one is starting, or how many runs and
-// agents are working. Hidden when nothing is live. Not a control. jsdom: the painter, then the widget column.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -23,7 +20,6 @@ test('the head says, first match: needs you, then starting, then runs and agents
   assert.deepEqual(headLiveOf([live('working'), live('working')]), { kind: 'working', text: '2 runs · 2 agents working' });
   assert.deepEqual(headLiveOf([live('working', 1)]), { kind: 'working', text: '1 run · 1 agent working' });
   assert.deepEqual(headLiveOf([live('paused', 0), live('working', 3)]), { kind: 'working', text: '2 runs · 3 agents working' });
-  // A follow with no facts yet is starting; an ended follow, or a card that ended before its follow says so, is not live.
   assert.deepEqual(headLiveOf([{ follow: { key: 'k', ended: false }, card: null }]), { kind: 'starting', text: '1 run starting' });
   assert.equal(headLiveOf([{ follow: { key: 'k', ended: true }, card: { state: 'working', agentCount: 1 } }]), null);
   assert.equal(headLiveOf([live('ready'), live('failed'), live('stopped'), live('merged')]), null);
@@ -52,7 +48,6 @@ test('the label paints the dot and the words, hides with none, and is no control
   assert.equal(el.querySelector('button, a, [tabindex]'), null, 'not a control');
 });
 
-/** The panel's head and composer with every slot; the column mounted with a fake ctx and a fake run store. */
 function rig({ follows = [], snaps = [], pageW = 1216 } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div class="chat-page" data-chat-page data-widgets="none">'
     + '<aside class="chat-history"></aside><div class="chat-convo"><header class="chat-head"><span class="chat-head-live" hidden></span>'
@@ -111,20 +106,17 @@ test('in the column: `2 runs · 2 agents working`, then `1 run needs you`, then 
   await settle();
   assert.equal(r.live.textContent, '1 run needs you');
   assert.ok(r.live.querySelector('.status-dot').classList.contains('is-amber'));
-  // No room: the strip shows, and the label still does.
   r.width.page = 1056;
   r.handle.relayout();
   assert.equal(r.page.dataset.widgets, 'chip');
   assert.equal(r.live.hidden, false);
   r.handle.destroy();
   assert.equal(r.live.hidden, true, 'destroy hides it');
-  // A follow whose run has no row yet: starting.
   const r2 = rig({ follows: [follow(4)] });
   r2.handle.relayout();
   await settle();
   assert.equal(r2.live.textContent, '1 run starting');
   r2.handle.destroy();
-  // Only ended runs: hidden.
   const r3 = rig({ follows: [follow(3, { ended: true })], snaps: [held(3, moment(7))] });
   r3.handle.relayout();
   await settle();

@@ -1,6 +1,3 @@
-// test/secrets-remote-install.test.mjs — a native install with remote access (deployment `hosted`): the vault takes new
-// keys, but nothing already in a file is moved. Turn on succeeds and says so, no surface offers or promises a move.
-// In process over the file-backed OS-store fake.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';

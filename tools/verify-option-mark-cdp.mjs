@@ -1,75 +1,44 @@
 #!/usr/bin/env node
-// tools/verify-option-mark-cdp.mjs — headless-Chrome proof of the pick-one option mark (`.qopt::before`), seeded data
-// only on the mock engine. In light and dark at 1280px it opens one card of every tile user: the chat question card (a
-// mock run waiting at Clarify, its question as its own card in the chat that tracks it), the Runs page's Clarify questions (another
-// mock run waiting at Clarify), a Requirements question round and the Design sound card. Each card is
-// captured as it opens and after a pick: every mark is a 16×16 circle, a picked one is an ink ring with an ink fill
-// inside its padding, an unpicked one has no fill, no row changes height and exactly the clicked tile of its group is
-// picked. PNGs and a JSON log go to SHOTS_DIR.
-// NOT part of `npm test`: it needs Chrome. A hard 30-minute cap inside: past it the script exits non-zero.
-// Run: H=$(mktemp -d); env -u FORCE_COLOR HOME=$H VERIFY_PORT=4941 SHOTS_DIR=… node --disable-warning=ExperimentalWarning tools/verify-option-mark-cdp.mjs
-import { spawn, execFileSync } from 'node:child_process';
-import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises';
-import { existsSync, readFileSync } from 'node:fs';
+// Usage: npm run verify:option-mark (env: SHOTS_DIR, VERIFY_PORT, CHROME_BIN)
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { connectCdp, createProof, launchChrome, proofChecks, startProofServer } from './lib/cdp.mjs';
 
-const CAP_MS = 30 * 60 * 1000;
-const CHROME_PATHS = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium-browser', '/usr/bin/chromium'];
-const CHROME = process.env.CHROME_BIN || CHROME_PATHS.find((p) => existsSync(p)) || CHROME_PATHS[0];
-const SANDBOX = process.env.CHROME_NO_SANDBOX === '1' || process.getuid?.() === 0 ? ['--no-sandbox', '--disable-dev-shm-usage'] : [];
-if (!existsSync(CHROME)) { console.error(`no Chrome at ${CHROME} - set CHROME_BIN`); process.exit(1); }
 const THEMES = ['light', 'dark'];
 const WIDTH = 1280;
 const CLEAR = 'rgba(0, 0, 0, 0)';
-const T0 = Date.now();
-const log = (m) => process.stderr.write(`[${((Date.now() - T0) / 1000).toFixed(1)}s] ${m}\n`);
-
-let chrome = null; let srv = null; let mod = null; let home = null; let proj = null; let profile = null; let failed = 0;
-const results = { startedAt: new Date(T0).toISOString(), width: WIDTH, cards: [], shots: [], checks: [] };
-const REAL_ENV = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-async function shutdown(code) {
-  try { if (chrome) chrome.kill('SIGKILL'); } catch {}
-  try { if (mod) { for (const r of mod.runs.values()) r.orch?.stop?.(); mod.designBuilds?.pauseAll(); await mod.designBuilds?.settled(); } } catch {}
-  try { if (srv) { srv.closeAllConnections?.(); await Promise.race([new Promise((r) => srv.close(r)), new Promise((r) => setTimeout(r, 1000))]); } } catch {}
-  for (const d of [home, proj, profile]) { try { if (d) await rm(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {} }
-  process.exit(code);
-}
-for (const sig of ['SIGINT', 'SIGTERM', 'uncaughtException', 'unhandledRejection']) {
-  process.on(sig, (e) => { if (e && e.stack) console.error(e.stack); shutdown(1); });
-}
-// The hard cap: a proof that hangs never holds the run past 30 minutes.
-setTimeout(() => { log(`FAIL the 30-minute cap was reached after ${((Date.now() - T0) / 60000).toFixed(1)} min`); shutdown(2); }, CAP_MS);
+const proof = createProof({ checks: proofChecks(import.meta.url), capMs: 20 * 60_000 });
+const { log } = proof;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const check = (ok, what) => { results.checks.push({ ok: !!ok, what }); if (ok) log(`ok   ${what}`); else { failed += 1; log(`FAIL ${what}`); } };
+const results = { startedAt: new Date().toISOString(), width: WIDTH, cards: [], shots: [], checks: [] };
+const check = (ok, what) => { results.checks.push({ ok: !!ok, what }); proof.check(what, ok); };
 
-// ---- a sandboxed HOME and WORCA_HOME, the mock engine, the flags on, then the server in process (VERIFY_PORT, else a
-// free port: never the inherited one, which is the host app's).
-home = await mkdtemp(path.join(tmpdir(), 'worca-mark-home-'));
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.env.WORCA_HOME = path.join(home, '.worca-cc');
-process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
-process.env.WORCA_MOCK = '1';
-process.env.WORCA_FLAGS = 'requirements,design';
-for (const k of ['WORCA_HOST_PID', 'WORCA_HOST', 'WORCA_AGENT_USER', 'WORCA_AGENT_HOME', 'WORCA_ALLOWED_HOSTS']) delete process.env[k];
 const SHOTS = process.env.SHOTS_DIR || await mkdtemp(path.join(tmpdir(), 'worca-mark-shots-'));
 await mkdir(SHOTS, { recursive: true });
-proj = await mkdtemp(path.join(tmpdir(), 'worca-mark-proj-'));
-for (const a of [['init', '-q', '-b', 'main'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) execFileSync('git', a, { cwd: proj });
-await writeFile(path.join(proj, 'README.md'), '# option mark proof\n');
-execFileSync('git', ['add', '-A'], { cwd: proj });
-execFileSync('git', ['commit', '-qm', 'init'], { cwd: proj });
-process.chdir(proj);
-const imp = (rel) => import(new URL(rel, import.meta.url).href);
-mod = await imp('../ui/server.mjs');
-const { server, runs } = mod;
-const { projectKey } = await imp('../src/core/store.mjs');
-const { addProject } = await imp('../src/core/projects.mjs');
-const askStore = await imp('../src/core/ask/store.mjs');
-srv = server;
-await new Promise((r, rej) => { srv.once('error', (err) => rej(new Error(`cannot listen on VERIFY_PORT ${process.env.VERIFY_PORT}: ${err.message}`))); srv.listen(Number(process.env.VERIFY_PORT || 0), '127.0.0.1', r); });
-const base = `http://127.0.0.1:${srv.address().port}`;
+const home = await proof.tempDir('worca-mark-home-');
+const proj = await proof.tempDir('worca-mark-proj-');
+const { mod, base, load } = await startProofServer({ home,
+  env: { WORCA_HOME: path.join(home, '.worca-cc'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1', WORCA_FLAGS: 'requirements,design',
+    WORCA_HOST_PID: undefined, WORCA_HOST: undefined, WORCA_AGENT_USER: undefined, WORCA_AGENT_HOME: undefined, WORCA_ALLOWED_HOSTS: undefined },
+  async seed() {
+    for (const a of [['init', '-q', '-b', 'main'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) execFileSync('git', a, { cwd: proj });
+    await writeFile(path.join(proj, 'README.md'), '# option mark proof\n');
+    execFileSync('git', ['add', '-A'], { cwd: proj });
+    execFileSync('git', ['commit', '-qm', 'init'], { cwd: proj });
+    process.chdir(proj);
+  } });
+const { runs, designBuilds } = mod._testing.ctx;
+proof.atEnd(async () => {
+  for (const r of runs.values()) r.orch?.stop?.();
+  designBuilds.pauseAll();
+  await designBuilds.settled();
+  while ([...runs.values()].some((r) => r.orch && !r.settled)) await sleep(50);
+});
+const { projectKey } = await load('src/core/store.mjs');
+const { addProject } = await load('src/core/projects.mjs');
+const askStore = await load('src/core/ask/store.mjs');
 const post = (url, body) => fetch(`${base}${url}`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify(body) });
 const posted = async (res, what) => { const r = await res; if (!r.ok) throw new Error(`${what}: HTTP ${r.status} ${await r.text()}`); return r.json(); };
 await posted(post('/api/settings', { uiLevel: 'expert' }), 'pin the interface mode');
@@ -77,7 +46,6 @@ await posted(post('/api/onboarding', { welcomeSeen: true, roleDefaultsNoticeSeen
 await addProject({ name: 'Proof', path: proj });
 const key = projectKey(proj);
 
-/** A real mock run, which waits at Clarify. */
 async function clarifyRun(prompt) {
   const r = await posted(post('/api/run', { projectDir: proj, prompt, workflowId: 'wf_default' }), 'start the mock run');
   const end = Date.now() + 60_000;
@@ -88,8 +56,6 @@ async function clarifyRun(prompt) {
   return r;
 }
 
-// 1. The chat question card: a mock run waiting at Clarify, tracked by a chat, and its question as its own card there
-// (the row the server posts when a followed run asks, ui/routes/chat/run-events.mjs postQuestionCard).
 const tracked = await clarifyRun('Add a saved charts list');
 const trackedPipeline = runs.get(tracked.runId).pipelineId;
 const trackedQuestion = runs.get(tracked.runId).pendingQuestion;
@@ -104,10 +70,8 @@ askStore.appendMessage(thread.id, { role: 'assistant', status: 'done', text: '',
     card: { type: 'run-question', run: trackedPipeline, runId: tracked.runId, questionId: String(trackedQuestion.id ?? ''), step: 'Clarify',
       questionKind: 'question', summary: 'Clarify asks' } }] });
 
-// 2. The Runs page's Clarify questions: a real mock run, which waits at Clarify.
 const started = await clarifyRun('Add a saved charts page');
 
-// 3. A Requirements question round: a new feature, whose first mock round asks two questions.
 const req = await posted(post('/api/requirements', { scopeType: 'project', scopeKey: key, title: 'Cancel an order', description: 'Customers cancel before it ships' }), 'start the requirements feature');
 { const end = Date.now() + 60_000;
   while (!(await (await fetch(`${base}/api/requirements/${req.feature.seq}`)).json()).feature?.pending) {
@@ -115,7 +79,6 @@ const req = await posted(post('/api/requirements', { scopeType: 'project', scope
     await sleep(300);
   } }
 
-// 4. The Design sound card, opened by the video design's gear (no model turn).
 const design = await posted(post('/api/design', { kind: 'video', title: 'Kiln' }), 'create the video design');
 const sound = await posted(post(`/api/design/${design.design.id}/sound/ask`, {}), 'open the sound card');
 
@@ -127,40 +90,10 @@ const CARDS = [
 ];
 log(`server ${base} · ${CARDS.length} cards seeded`);
 
-// ---- chrome + cdp (its own HOME: macOS needs the real one for the keychain stub)
-profile = await mkdtemp(path.join(tmpdir(), 'worca-mark-profile-'));
-chrome = spawn(CHROME, ['--headless=new', ...SANDBOX, '--remote-debugging-port=0', `--user-data-dir=${profile}`,
-  `--window-size=${WIDTH},1000`, '--hide-scrollbars', '--no-first-run', '--no-default-browser-check', '--use-mock-keychain', 'about:blank'],
-{ stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...REAL_ENV } });
-let wsUrl = null;
-const deadline = Date.now() + 60_000;
-let cdpPort = null;
-while (!wsUrl && Date.now() < deadline) {
-  try {
-    cdpPort ||= Number(readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]) || null;
-    if (!cdpPort) { await sleep(200); continue; }
-    const list = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
-    const page = list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
-    if (page) wsUrl = page.webSocketDebuggerUrl; else await sleep(200);
-  } catch { await sleep(250); }
-}
-if (!wsUrl) { console.error('no devtools target after 60s'); await shutdown(1); }
-const ws = new WebSocket(wsUrl);
-await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
-let msgId = 0; const pending = new Map(); const errors = [];
-ws.onmessage = (e) => {
-  const m = JSON.parse(e.data);
-  if (m.id != null) { const p = pending.get(m.id); pending.delete(m.id); if (p) (m.error ? p.rej(new Error(JSON.stringify(m.error))) : p.res(m.result)); return; }
-  if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
-};
-function cdp(method, params = {}, ms = 15000) {
-  const id = ++msgId;
-  return new Promise((res, rej) => {
-    const to = setTimeout(() => { pending.delete(id); rej(new Error(`CDP TIMEOUT ${method}`)); }, ms);
-    pending.set(id, { res: (v) => { clearTimeout(to); res(v); }, rej: (er) => { clearTimeout(to); rej(er); } });
-    ws.send(JSON.stringify({ id, method, params }));
-  });
-}
+const { send: cdp, on } = await connectCdp(await launchChrome({ args: ['--headless=new', `--window-size=${WIDTH},1000`, '--hide-scrollbars',
+  '--no-first-run', '--no-default-browser-check', '--use-mock-keychain'] }));
+const errors = [];
+on('Runtime.exceptionThrown', ({ exceptionDetails: d }) => errors.push(d.exception?.description || d.text));
 async function ev(expr) {
   const r = await cdp('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
   if (r.exceptionDetails) throw new Error(`EVAL: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}\n${expr}`);
@@ -169,7 +102,7 @@ async function ev(expr) {
 async function waitFor(expr, what, ms = 20000) {
   const end = Date.now() + ms;
   while (Date.now() < end) { if (await ev(expr)) return true; await sleep(150); }
-  log(`FAIL timed out waiting for ${what}`); failed += 1; results.checks.push({ ok: false, what: `waiting for ${what}` });
+  check(false, `waiting for ${what}`);
   return false;
 }
 async function shot(name) {
@@ -178,7 +111,6 @@ async function shot(name) {
   await writeFile(file, Buffer.from(data, 'base64'));
   results.shots.push(file);
 }
-/** Closes a first-visit dialog that still opens, for up to 1.5 s. */
 async function skipWelcome() {
   const end = Date.now() + 1500;
   while (Date.now() < end) {
@@ -187,7 +119,6 @@ async function skipWelcome() {
     await sleep(250);
   }
 }
-/** The first question's tiles: each row's height and picked state, and its mark as drawn, beside the theme's --ink. */
 const MARKS = (sel) => `(() => {
   const first = [...document.querySelectorAll(${JSON.stringify(sel)})].find((t) => t.offsetParent);
   if (!first) return null;
@@ -233,7 +164,6 @@ for (const theme of THEMES) {
     await shot(`${user}-${theme}-unpicked`);
     const target = before.findIndex((m) => !m.picked);
     await ev(`[...[...document.querySelectorAll(${JSON.stringify(tiles)})].find((t) => t.offsetParent).parentElement.querySelectorAll(':scope > .qopt')][${target}].click();0`);
-    // The pointer is elsewhere (a script click), so the row shows its picked state, not hover; the transition settles.
     await sleep(500);
     const after = await ev(MARKS(tiles));
     check(after.every((m, i) => m.picked === (i === target)), `${at}: exactly the clicked tile is picked (${JSON.stringify(after.map((m) => m.picked))})`);
@@ -244,9 +174,7 @@ for (const theme of THEMES) {
   }
 }
 check(errors.length === 0, `no page errors${errors.length ? ` — ${errors.slice(0, 3).join(' | ')}` : ''}`);
-results.minutes = Math.round((Date.now() - T0) / 600) / 100;
-results.failed = failed;
 const logFile = path.join(SHOTS, 'option-mark-measure.json');
-await writeFile(logFile, JSON.stringify(results, null, 2) + '\n');
-log(`${results.shots.length} PNGs and ${logFile} in ${results.minutes} min; ${failed ? `${failed} FAILED` : 'all passed'}`);
-await shutdown(failed ? 1 : 0);
+await writeFile(logFile, `${JSON.stringify(results, null, 2)}\n`);
+console.log(`shots: ${SHOTS} (${results.shots.length} PNGs)`);
+await proof.shutdown();

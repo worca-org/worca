@@ -1,4 +1,3 @@
-// test/ui-cost-dimension-picker.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -57,7 +56,6 @@ test('a press outside closes the picker and refocuses the anchor', () => {
   doc.body.dispatchEvent(new doc.defaultView.Event('pointerdown', { bubbles: true }));
   assert.equal(doc.querySelector('.cr-picker'), null);
   assert.equal(doc.activeElement, anchor);
-  // The browser's default mousedown action would blur the anchor again (jsdom has none): it must be prevented.
   const down = new doc.defaultView.MouseEvent('mousedown', { bubbles: true, cancelable: true });
   doc.body.dispatchEvent(down);
   assert.equal(down.defaultPrevented, true);

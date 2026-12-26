@@ -1,8 +1,3 @@
-// test/workspace-scan-mock.test.mjs
-// The offline writers of the Workspace scan's three agents (wsmap spec D20): each reads the reference
-// file its brief names on the pinned first-lines marker and writes a VALID document, so a mock run
-// exercises every script and the finalize end to end. A missing brief, a
-// missing reference or garbage JSON degrades to an empty valid document; nothing throws.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, writeFileSync, readFileSync } from 'node:fs';
@@ -16,7 +11,6 @@ const scratch = [];
 const tmp = () => { const d = tmpDir('worca-cc-wsmock-'); scratch.push(d); return d; };
 after(() => { for (const d of scratch) rmSync(d, { recursive: true, force: true, maxRetries: 3 }); });
 const read = (p) => JSON.parse(readFileSync(p, 'utf8'));
-/** A brief with P1's exact first three lines. */
 function brief(dir, title, marker, ref) {
   const p = join(dir, `${marker}-brief.md`);
   writeFileSync(p, `# ${title}\n<!-- worca:${marker}=${ref} -->\n<!-- worca:check="node" "check-cli.mjs" x "<OUT>" --r "${ref}" -->\n\n- body\n`);
@@ -58,7 +52,6 @@ test('no brief, a garbage reference, no brief path at all: each writer still wri
   assert.deepEqual(read(join(dir, 'y.json')), { version: 1, overview: 'Mock overview of 0 projects.', roles: {}, coordination: [], orderNotes: '' });
 });
 
-// runClaude emits the normalized vocabulary: an Agent tool_use arrives as a sub-agent spawn.
 const spawnedAgent = (events) => events.some((e) => e.type === 'subagent' && e.event === 'spawn' && e.name === 'Agent');
 
 test('runMock serves workspace-usage (a fan-out role) and workspace-synth (not one) off MOCK_IN / MOCK_OUT', async () => {

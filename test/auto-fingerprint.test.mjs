@@ -71,7 +71,7 @@ test('the output is capped and an unreadable dir degrades, never throws', async 
 test('the bounds hold: dotfiles are hidden (except .github), the walk is depth-capped, the top-level list is capped', async () => {
   const files = { '.env': 'SECRET=1', '.gitignore': 'x', 'a.ts': '' };
   for (let i = 0; i < 70; i += 1) files[`f${String(i).padStart(3, '0')}.md`] = '';
-  files['a/b/c/deep.py'] = '';                                    // depth 3 > FINGERPRINT_LIMITS.depth
+  files['a/b/c/deep.py'] = '';
   const dir = await fixture(files);
   const fp = await fingerprintProject(dir);
   assert.ok(!fp.includes('.env') && !fp.includes('.gitignore'), 'dotfiles never reach the prompt');

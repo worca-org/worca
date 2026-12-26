@@ -1,6 +1,3 @@
-// test/models-brand-marks.test.mjs — the Models page's brand marks (models-menu P1 Task 2, contract C3): the slug
-// tables name real files of the icon pack, vendorOf works a model's vendor out (L3), and the tiles draw a mark, the
-// worca mark or a plugin's bag, never a broken image.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
@@ -62,18 +59,15 @@ test('vendorOf: the upstream prefix through the aliases, a built-in by engine, a
     [{ id: 'gpt-6.1-sol', engine: 'codex' }, 'openai'],
     [{ id: 'copilot/gemini-4-argon', engine: 'copilot', label: 'Gemini 4 Argon' }, 'google'],
     [{ id: 'copilot-mai-code-1.1-flash', label: 'MAI-Code-1.1-Flash (Copilot)', upstream: { provider: 'copilot', model: 'mai-code-1.1-flash' } }, 'microsoft'],
-    // Rule 1 falls through (no such vendor) and rule 3 reads the id and the label, never the upstream model (L3).
     [{ id: 'openrouter-nousresearch-hermes-4-llama-3-1-405b', label: 'Hermes 4 Llama 3.1 405B', upstream: { provider: 'openai', model: 'nousresearch/hermes-4-llama-3.1-405b' } }, 'meta'],
     [{ id: 'acme', upstream: { provider: 'openai', model: 'unknownco/llama-x' } }, null],
     [{ id: 'acme-stable', label: 'acme-stable' }, null],
-    // The suffix an import adds names the connection, never the vendor (the walk: stub-a got OpenAI's mark).
     [{ id: 'local-stub-a', label: 'stub-a (OpenAI-compatible)', upstream: { provider: 'openai', model: 'stub-a' } }, null],
     [{ id: 'x', label: 'Acme X (Copilot)', upstream: { provider: 'copilot', model: 'acme-x' } }, null],
     [{ id: 'local-gpt-oss', label: 'gpt-oss (OpenAI-compatible)', upstream: { provider: 'openai', model: 'gpt-oss' } }, 'openai'],
     [{ id: '' }, null],
     [{ id: 'x', upstream: { provider: 'openai', model: 'unknownco/thing' } }, null],
     [{ id: 'x', upstream: { provider: 'openai', model: 'constructor/thing' } }, null],
-    // The aliases, case-folded, on ids no family matches; and the prefix wins over a family the id names.
     [{ id: 'acme-1', upstream: { provider: 'openai', model: 'X-AI/acme-1' } }, 'xai'],
     [{ id: 'acme-2', upstream: { provider: 'openai', model: 'Meta-Llama/acme-2' } }, 'meta'],
     [{ id: 'acme-3', upstream: { provider: 'openai', model: 'mistralai/acme-3' } }, 'mistral'],
@@ -81,12 +75,10 @@ test('vendorOf: the upstream prefix through the aliases, a built-in by engine, a
     [{ id: 'acme-5', upstream: { provider: 'openai', model: 'z-ai/acme-5' } }, 'zhipu'],
     [{ id: 'acme-6', upstream: { provider: 'openai', model: 'perplexity/acme-6' } }, 'perplexity'],
     [{ id: 'openrouter-nvidia-llama-x', upstream: { provider: 'openai', model: 'nvidia/llama-x' } }, 'nvidia'],
-    // A built-in Codex model is OpenAI's whatever its id; a row with upstream or env keys is not a built-in.
     [{ id: 'arctic-1', engine: 'codex' }, 'openai'],
     [{ id: 'arctic-1', engine: 'codex', env: {} }, 'openai'],
     [{ id: 'arctic-1', engine: 'codex', env: { OPENAI_BASE_URL: 'http://127.0.0.1:1' } }, null],
     [{ id: 'arctic-1', engine: 'codex', upstream: { provider: 'openai', model: 'arctic-1' } }, null],
-    // Family guess: first match wins, in the rules' order.
     [{ id: 'devstral-medium' }, 'mistral'],
     [{ id: 'o3-mini' }, 'openai'],
     [{ id: 'phi-5' }, 'microsoft'],
@@ -102,24 +94,18 @@ test('vendorOf: the upstream prefix through the aliases, a built-in by engine, a
     [{ id: 'gemma-4' }, 'google'],
     [{ id: 'grok-5' }, 'xai'],
     [{ id: 'llama-4' }, 'meta'],
-    // An endpoint import: the server's id prefix and the server's name in the label are not the vendor ("ollama" and
-    // "llama.cpp" hold Meta's family word), so the family guess reads the model's own name (CAT-11).
     [{ id: 'ollama-qwen3-coder-30b', label: 'qwen3-coder:30b (Ollama)', upstream: { provider: 'openai', model: 'qwen3-coder:30b' } }, 'qwen'],
     [{ id: 'llama-qwen3-8b-q4', label: 'Qwen3-8B-Q4.gguf (llama.cpp)', upstream: { provider: 'openai', model: 'Qwen3-8B-Q4.gguf' } }, 'qwen'],
     [{ id: 'ollama-glm-4-7-flash-latest', label: 'glm-4.7-flash:latest (Ollama)', upstream: { provider: 'openai', model: 'glm-4.7-flash:latest' } }, 'zhipu'],
     [{ id: 'ollama-deepseek-r1-8b', label: 'deepseek-r1:8b (Ollama)', upstream: { provider: 'openai', model: 'deepseek-r1:8b' } }, 'deepseek'],
     [{ id: 'ollama-llama3-1-8b', label: 'llama3.1:8b (Ollama)', upstream: { provider: 'openai', model: 'llama3.1:8b' } }, 'meta'],
     [{ id: 'lmstudio-mistral-small', label: 'mistral-small (LM Studio)', upstream: { provider: 'openai', model: 'mistral-small' } }, 'mistral'],
-    // A label the user renamed keeps the guess on the id; an id that IS the upstream model keeps its first word (the
-    // import sheet's rows); a server name that is the vendor's stays a clue.
     [{ id: 'ollama-qwen3-coder-30b', label: 'My coder', upstream: { provider: 'openai', model: 'qwen3-coder:30b' } }, 'qwen'],
     [{ id: 'llama-3.1-8b.gguf', label: '', upstream: { provider: 'openai', model: 'llama-3.1-8b.gguf' } }, 'meta'],
     [{ id: 'google-learnlm-2-0-flash', label: 'learnlm-2.0-flash (Google Gemini)', upstream: { provider: 'openai', model: 'learnlm-2.0-flash' } }, 'google'],
-    // An id typed by hand is not a minted handle (its rest is not its upstream model's name): its first word is the model's.
     [{ id: 'llama-4-scout', label: 'Scout', upstream: { provider: 'openai', model: 'llama4:scout' } }, 'meta'],
     [{ id: 'llama-coder', label: 'Coder', upstream: { provider: 'openai', model: 'codellama:13b' } }, 'meta'],
     [{ id: 'llama-guard', label: 'Guard', upstream: { provider: 'openai', model: 'llama-guard3:8b' } }, 'meta'],
-    // Only a cut slug (48 characters and more) matches by its start: a short rest is a word of the name, not its handle.
     [{ id: 'llama-code', label: 'Code', upstream: { provider: 'openai', model: 'codellama:7b' } }, 'meta'],
   ];
   for (const [model, want] of rows) {
@@ -129,15 +115,11 @@ test('vendorOf: the upstream prefix through the aliases, a built-in by engine, a
   }
 });
 
-// CAT-11: a model added by hand through a provider gets the id the model form mints, `<connection>-<upstream>`
-// (connections.mjs suggestModelHandle; a Copilot import's is copilotCatalogId). The connection's word is not the vendor:
-// "openai-" read as OpenAI whatever the model was (cycle-2 review M2).
 test('vendorOf: a handle minted from its upstream model drops the connection word it starts with', () => {
   const minted = [
     ['qwen3-coder:30b', 'Qwen3 Coder 30B', 'qwen'], ['llama3.1:8b', '', 'meta'], ['deepseek-r1:8b', 'DeepSeek R1', 'deepseek'],
     ['glm-4.7-flash', 'GLM 4.7 Flash', 'zhipu'], ['gemma3:12b', '', 'google'], ['kimi-k2', '', 'moonshot'],
     ['command-r', '', 'cohere'], ['nousresearch/hermes-4-405b', 'Hermes 4', null],
-    // OpenAI's own models stay OpenAI's without the word.
     ['gpt-5.5', '', 'openai'], ['o3', '', 'openai'],
   ];
   for (const provider of ['openai', 'anthropic', 'copilot', 'gw']) {
@@ -147,15 +129,11 @@ test('vendorOf: a handle minted from its upstream model drops the connection wor
     }
   }
   assert.equal(vendorOf({ id: copilotCatalogId('mai-code-1.1-flash'), label: 'MAI-Code-1.1-Flash (Copilot)', upstream: { provider: 'copilot', model: 'mai-code-1.1-flash' } }), 'microsoft');
-  // The review's three rows, as written.
   assert.equal(vendorOf({ id: 'openai-qwen3-coder-30b', label: 'Qwen3 Coder 30B', upstream: { provider: 'openai', model: 'qwen3-coder:30b' } }), 'qwen');
   assert.equal(vendorOf({ id: 'openai-llama3.1-8b', label: '', upstream: { provider: 'openai', model: 'llama3.1:8b' } }), 'meta');
   assert.equal(vendorOf({ id: 'openai-gpt-5.5', upstream: { provider: 'openai', model: 'gpt-5.5' } }), 'openai');
 });
 
-// CAT-11 on the next paths of the same flow (cycle-3 review major 1): a Duplicate (models-view.mjs suggestDuplicateId,
-// suggestDuplicateLabel), a wire id edited after the import or the form, an id typed by hand, and a label left blank,
-// which GET /api/models lists as the id (settings.mjs sanitizeGlobalModel). A server's or a connection's word never decides.
 test('vendorOf: a copy, a copy of a copy and an edited wire id keep the vendor; a blank label is no clue', () => {
   const listed = (m) => ({ ...m, label: String(m.label ?? '').trim() || m.id });
   const copyOf = (m, taken) => listed({ ...m, id: suggestDuplicateId(m.id, taken), label: suggestDuplicateLabel(m) });
@@ -172,7 +150,6 @@ test('vendorOf: a copy, a copy of a copy and an edited wire id keep the vendor; 
     [imp('lmstudio', 'http://127.0.0.1:1234/v1', 'qwen3-coder-30b'), 'qwen'],
     [imp('vllm', 'http://127.0.0.1:8000/v1', 'deepseek-r1-8b'), 'deepseek'],
     [imp('openai-compatible', 'http://127.0.0.1:9000/v1', 'qwen3-coder:30b'), 'qwen'],
-    // A host's word holds dashes and a family word of its own.
     [imp('openai-compatible', 'https://my-llama-box.example.com/v1', 'qwen3-coder:30b'), 'qwen'],
   ];
   for (const [m, want] of originals) {
@@ -185,7 +162,6 @@ test('vendorOf: a copy, a copy of a copy and an edited wire id keep the vendor; 
     for (const c of [copy, second, copyOfCopy]) assert.equal(vendorOf(c), want, `copy ${c.id} "${c.label}" of ${m.id}`);
   }
   const rows = [
-    // The wire id edited after the import (a retagged quant, a swapped gguf) or after the form; the label renamed too.
     [{ id: 'ollama-qwen3-coder-30b', label: 'qwen3-coder:30b (Ollama)', upstream: { provider: 'openai', model: 'qwen3-coder:30b-q8_0' } }, 'qwen'],
     [{ id: 'ollama-deepseek-r1-8b', label: 'deepseek-r1:8b (Ollama)', upstream: { provider: 'openai', model: 'deepseek-r1:8b-q8_0' } }, 'deepseek'],
     [{ id: 'llama-qwen3-8b-q4', label: 'Qwen3-8B-Q4.gguf (llama.cpp)', upstream: { provider: 'openai', model: 'Qwen3-8B-Q8_0.gguf' } }, 'qwen'],
@@ -193,19 +169,14 @@ test('vendorOf: a copy, a copy of a copy and an edited wire id keep the vendor; 
     [{ id: 'openai-qwen3-coder-30b', label: 'openai-qwen3-coder-30b', upstream: { provider: 'openai', model: 'qwen3-coder:30b-q8_0' } }, 'qwen'],
     [{ id: 'ollama-qwen3-coder-30b', label: 'My coder', upstream: { provider: 'openai', model: 'qwen3-coder:30b-q8_0' } }, 'qwen'],
     [{ id: 'my-llama-box-qwen3-coder-30b', label: 'qwen3-coder:30b (OpenAI-compatible)', upstream: { provider: 'openai', model: 'qwen3-coder:30b-q8_0' } }, 'qwen'],
-    // A team policy id may hold capitals (policy/registry.mjs MODEL_ID_RE), its label too when left blank.
     [{ id: 'OpenAI-Qwen3-Coder-30B', label: 'OpenAI-Qwen3-Coder-30B', upstream: { provider: 'openai', model: 'qwen3-coder:30b-q8_0' } }, 'qwen'],
-    // An id typed by hand after a server's word, and a name with no letters the slug keeps (`模型` → `model`).
     [{ id: 'ollama-coder', label: 'Coder', upstream: { provider: 'openai', model: 'qwen3-coder:30b' } }, null],
     [{ id: 'ollama-model', label: '模型 (Ollama)', upstream: { provider: 'openai', model: '模型' } }, null],
     [{ id: 'llama-model', label: '模型.gguf (llama.cpp)', upstream: { provider: 'openai', model: '模型.gguf' } }, null],
-    // `llama` is llama.cpp's word only beside its label's " (llama.cpp)": typed by hand it is Meta's family word.
     [{ id: 'llama-guard', label: 'Safety (Ollama)', upstream: { provider: 'openai', model: 'llama-guard3:8b' } }, 'meta'],
     [{ id: 'llama-guard-copy', label: 'Guard copy', upstream: { provider: 'openai', model: 'llama-guard3:8b' } }, 'meta'],
     [{ id: 'acme-copy', upstream: { provider: 'openai', model: 'unknownco/llama-x' } }, null],
-    // Only what a Duplicate adds is dropped: a word ending in "copy" stays.
     [{ id: 'gpt-copywriter', label: 'Copywriter' }, 'openai'],
-    // "ollama" anywhere else (cycle-4 review minor 3) is the server's word, never Meta's: no Meta model holds it.
     [{ id: 'my-coder', label: 'Qwen3 Coder on Ollama' }, 'qwen'],
     [{ id: 'my-coder', label: 'qwen3-coder:30b (ollama)' }, 'qwen'],
     [{ id: 'my-coder', label: 'qwen3-coder:30b (Ollama) fast' }, 'qwen'],
@@ -217,7 +188,6 @@ test('vendorOf: a copy, a copy of a copy and an edited wire id keep the vendor; 
   for (const [model, want] of rows) assert.equal(vendorOf(model), want, JSON.stringify(model));
 });
 
-// Ids are written by plugins and team policy, with no length cap (settings.mjs): every Catalogue render reads them.
 test('vendorOf costs a long id no more than its length', () => {
   const longs = [
     { id: 'a-'.repeat(25_000), label: 'b-'.repeat(25_000), upstream: { provider: 'openai', model: 'c-'.repeat(25_000) } },
@@ -229,14 +199,11 @@ test('vendorOf costs a long id no more than its length', () => {
   assert.ok(user + system < 250_000, `${(user + system) / 1000} ms of CPU`);
 });
 
-// ADD-3 / CAT-11: the import sheet draws each listed model's mark "as its Catalogue row will wear it": the entry the
-// import writes (endpoint.mjs catalogEntryForEndpointModel) wears the same mark, and it is the model's vendor's.
 test('an endpoint import wears in the Catalogue the mark its import sheet row showed, its vendor\'s', () => {
   const doc = docOf();
   const SERVERS = {
     ollama: ['Ollama', 'http://127.0.0.1:11434/v1'], 'llama.cpp': ['llama.cpp', 'http://127.0.0.1:8080/v1'],
     lmstudio: ['LM Studio', 'http://127.0.0.1:1234/v1'], openrouter: ['OpenRouter', 'https://openrouter.ai/api/v1'],
-    // A hosted gateway's id starts with its host's first label, dashes and all (endpoint.mjs endpointIdPrefix).
     'openai-compatible': ['OpenAI-compatible', 'https://my-llama-box.example.com/v1'],
     gemini: ['Google Gemini', 'https://generativelanguage.googleapis.com/v1beta/openai'],
   };
@@ -245,20 +212,14 @@ test('an endpoint import wears in the Catalogue the mark its import sheet row sh
     ['ollama', 'llama3.1:8b', 'meta'], ['ollama', 'gpt-oss:20b', 'openai'], ['ollama', 'nomic-embed-text:latest', null],
     ['llama.cpp', 'Qwen3-8B-Q4.gguf', 'qwen'], ['llama.cpp', 'Llama-3.1-8B-Instruct-Q4_K_M.gguf', 'meta'],
     ['lmstudio', 'qwen/qwen3-coder-30b', 'qwen'],
-    // A name past slugModelId's 48-character cut: the id holds only the start of it.
     ['ollama', 'hf.co/unsloth/Qwen3-Coder-30B-A3B-Instruct-1M-GGUF:UD-Q4_K_XL-imatrix-long', 'qwen'],
     ['openai-compatible', 'qwen3-coder:30b', 'qwen'],
-    // A vendor's own API: its host's word is the last clue, for a name no family matches (Mistral's pixtral).
     ['openai-compatible', 'pixtral-large-latest', 'mistral', 'https://api.mistral.ai/v1'],
-    // Only a whole word is a vendor's: a gateway's `mistral-eu` names no vendor.
     ['openai-compatible', 'pixtral-large-latest', null, 'https://mistral-eu.example.com/v1'],
-    // A host's word cut at 16 characters (`llama-box-server`) is dropped whole.
     ['openai-compatible', 'qwen3-coder:30b', 'qwen', 'https://llama-box-servers.example.com/v1'],
-    // OpenAI's own API: its host's word is a connection's too, so its models whose names hold no `gpt` are named.
     ...['whisper-1', 'dall-e-3', 'tts-1-hd', 'text-embedding-3-small', 'text-embedding-ada-002', 'davinci-002', 'babbage-002',
       'omni-moderation-latest', 'computer-use-preview', 'sora-2'].map((id) => ['openai-compatible', id, 'openai', 'https://api.openai.com/v1']),
     ['gemini', 'text-embedding-004', 'google'],
-    // The `vendor/` prefix decides, never the family word after it (the sheet's mark passes the listed id as upstream).
     ['openrouter', 'nvidia/llama-3.3-nemotron-super-49b-v1.5', 'nvidia'], ['openrouter', 'cohere/command-a', 'cohere'],
     ['openrouter', 'perplexity/sonar', 'perplexity'], ['openrouter', 'meta-llama/llama-3.1-8b-instruct', 'meta'],
   ];
@@ -339,8 +300,6 @@ test('modelMark: the vendor mark, else the worca mark on blue, else the plugin b
   assert.equal(markTile(doc, { kind: 'plugin', key: 'acme-models', size: 'lg' }).querySelector('.ic').style.width, '20px');
 });
 
-// ADD-2, FRM-1 (the whole-menu walk): "a select with marks". A native select keeps its options; the picked value's mark
-// sits inside its left edge, as the mock's closed select draws it, and follows every change.
 test('markedSelect: the picked value\'s mark inside the select, following each change; none for a value with no mark', () => {
   const doc = docOf();
   const selOf = (values, value) => {

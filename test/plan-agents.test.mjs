@@ -1,4 +1,3 @@
-// test/plan-agents.test.mjs — the three planning agents (Split, Plan, Sweep): their sidecars and their prompts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -151,8 +150,6 @@ test('the three planning prompts', async () => {
         assert.equal(/\bshaper\b/i.test(text), false, `${file} names the Shaper`);
         for (const key of keys) {
           if (key === own) continue;
-          // A camelCase key is matched as a whole word; a one-word key (planner, reviewer) is a common noun too, so
-          // only a code span naming it counts.
           const word = /[A-Z]/.test(key) && new RegExp(`(?<![A-Za-z0-9_-])${esc(key)}(?![A-Za-z0-9_-])`).test(text);
           const span = text.includes('`' + key + '`');
           assert.equal(word || span, false, `${file} names the agent key ${key}`);

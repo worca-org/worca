@@ -1,11 +1,6 @@
-// test/ask-script-tools.test.mjs
-// The four script tools (scripts-workbench-design.md §9.1, W19/W20): registration under the
-// toggle, paging, the pinned-project rule and redaction (the source scans that keep tools.mjs
-// import-free and write-free are rows of ask-tools' write-free guard). Fake bundle only — no store,
-// no bench, no claude.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createAskTools } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { savedRunNeedsCard } from '../src/core/ask/script-approval.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { redactAskText } from '../src/core/ask/redact.mjs';
@@ -33,7 +28,6 @@ function fakeTools({ enabled = true, scripts = true, pin = null, over = {} } = {
       cases: [{ id: 'c1', name: 'red', inputs: { plan: { text: `plan ${SECRET}` } } }], userCases: [{ id: 'u1', name: 'mine', inputs: { plan: { text: `mine ${SECRET}` } } }],
     } : null),
     save: async (input) => { saves.push(input); return { ok: true, key: input.key, created: true, path: '/h/.worca-cc/scripts/runTests.sh', link: `#scripts/${input.key}` }; },
-    // The real bundle's rule (script-approval.mjs savedRunNeedsCard) over this fake's read().
     async runNeedsCard(key, params) { return savedRunNeedsCard(await this.read(key), params); },
     test: async (input) => { tests.push(input); return { ok: true, result: RESULT }; },
     ...over,
@@ -48,7 +42,6 @@ function fakeTools({ enabled = true, scripts = true, pin = null, over = {} } = {
 }
 
 const SCRIPT_TOOLS = ['list_scripts', 'get_script', 'save_script', 'test_script'];
-// redactAskText keeps a token's prefix (`ghp_<redacted>`): the pin is that the VALUE is gone.
 const noSecret = (s, msg = 'every string the model reads is redacted') => assert.equal(String(s).includes(SECRET), false, msg);
 
 test('registration: all four with the toggle on, the two readers only with it off, none without a bundle', () => {
@@ -76,7 +69,6 @@ test('list_scripts / get_script: shapes, the #scripts link, paging and redaction
   noSecret(whole.meta.description);
   assert.equal(whole.cases[0].id, 'c1');
   assert.equal(whole.userCases[0].id, 'u1');
-  // B24 goes all the way down: a param default, a case's input text, a user-layer case.
   for (const s of [JSON.stringify(whole.meta), JSON.stringify(whole.cases), JSON.stringify(whole.userCases)]) noSecret(s);
   assert.equal(whole.meta.params[0].id, 'cmd', 'keys and shapes survive the walk');
   const page = await tools.call('get_script', { key: 'runTests', maxBytes: 8 });

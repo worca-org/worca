@@ -1,6 +1,3 @@
-// test/ask-away-switch.test.mjs — the parent's half of set_away_now / set_run_away_mode
-// (createAwaySwitch): it re-checks the child's request, writes the toggle or the run switch, and
-// returns the chat line (wording §3.7).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createAwaySwitch } from '../src/core/ask/away-deps.mjs';
@@ -22,7 +19,7 @@ function setup({ now = T15 } = {}) {
   const sw = createAwaySwitch({ liveRun: (id) => runs.get(id) || null, runs, emitChanged: (e) => emitted.push(e), now: () => now,
     setToggle: async (t, o) => { toggle = t === 'here' ? 'auto' : t; hereSince = t === 'here' ? o.now : null; }, readToggle: () => toggle, readHereSince: () => hereSince,
     userLayer: () => ({ window: '22:00-07:00', timeZone: 'UTC' }), effective: () => resolveNightConfig({}) });
-  return { sw, live, emitted, toggle: () => toggle };
+  return { sw, live, done, emitted, toggle: () => toggle };
 }
 
 test('global switch: sets the toggle, tells every surface; "I\'m back" inside the hours counts as here', async () => {
@@ -42,7 +39,6 @@ test('global switch: sets the toggle, tells every surface; "I\'m back" inside th
       await s.sw({ kind: 'global', toggle: 'on' });
       const r = await s.sw({ kind: 'global', toggle: 'here' });
       assert.equal(r.ok, true);
-      // The zone is named only when it differs from this machine's (a UTC CI runner shows none).
       const tag = Intl.DateTimeFormat().resolvedOptions().timeZone === 'UTC' ? '' : ' UTC';
       assert.equal(r.line, `Right now it is 23:00${tag}. You count as here because you said "I'm back". Your away hours apply again from 22:00.`);
       assert.equal(s.live.orch.changed, 2, 'every run re-checks');
@@ -67,4 +63,13 @@ test('run: a finished run, a missing run and a bogus request are refused, and no
   assert.equal(bad.ok, false);
   assert.equal(s.toggle(), 'auto');
   assert.deepEqual(s.emitted, []);
+});
+
+test('global: a run that throws on the switch does not keep the next run from hearing of it', async () => {
+  const s = setup();
+  let told = 0;
+  s.live.orch.nightConfigChanged = () => { throw new Error('gone'); };
+  s.done.orch.nightConfigChanged = () => { told += 1; };
+  assert.equal((await s.sw({ kind: 'global', toggle: 'on' })).ok, true);
+  assert.equal(told, 1);
 });

@@ -1,5 +1,3 @@
-// The shipped Shaper workflow (wf_plans) against the REAL agent sidecars: a sidecar that drifts from the graph's
-// wires breaks this file, not a run.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { validateGraph } from '../src/shared/graph/validate.mjs';
@@ -9,9 +7,9 @@ import { realPortsFn } from './helpers/graph-ports.mjs';
 import {
   GRAPH_SHAPER_WORKFLOW as G,
   SHAPER_WORKFLOW_ID,
-  shaperGraphFingerprint,
   SHAPER_SHIPPED_FINGERPRINTS,
 } from '../src/core/graph/shaper-workflow.mjs';
+import { presentationGraphFingerprint } from '../src/core/graph/presentation-workflow.mjs';
 
 const node = (id) => G.nodes.find((n) => n.id === id);
 const into = (nodeId, port) => G.wires.filter((w) => w.to.node === nodeId && w.to.port === port);
@@ -22,7 +20,6 @@ test('wf_plans validates against the real sidecars: 0 errors, 0 warnings', () =>
   const { ok, errors, warnings } = validateGraph(G, realPortsFn());
   assert.deepEqual(errors, [], JSON.stringify(errors, null, 1));
   assert.equal(ok, true);
-  // Sweep has two always-sourced payload inputs (plans, split): without awaitAll that is V18's double-fire warning.
   assert.deepEqual(warnings, [], JSON.stringify(warnings, null, 1));
 });
 
@@ -43,7 +40,6 @@ test('wf_plans: id wf_plans, name Shaper, domain coding, version 2, deep-frozen;
   assert.equal(node('n_sweep').key, 'planSweep');
   assert.equal(node('n_task').kind, 'task');
   assert.equal(node('n_end').kind, 'end');
-  // seedShippedWorkflow stores only nodes and wires: nothing else rides at the top.
   assert.deepEqual(Object.keys(G).sort(), ['createdAt', 'domain', 'id', 'name', 'nodes', 'updatedAt', 'version', 'wires']);
   const portsFn = realPortsFn();
   for (const n of G.nodes.filter((x) => x.key)) {
@@ -58,7 +54,6 @@ test("wf_plans: the task feeds Split, Plan and Sweep; Split's split feeds Plan's
   assert.deepEqual(from('n_plan', 'plan'), ['n_sweep.plans']);
   assert.deepEqual(from('n_sweep', 'index'), ['n_end.result']);
   assert.deepEqual(into('n_end', 'result').map((w) => w.from), [{ node: 'n_sweep', port: 'index' }]);
-  // Every wire lands on a declared port, and every required input is wired exactly once.
   const portsFn = realPortsFn();
   const byId = new Map(G.nodes.map((n) => [n.id, n]));
   for (const w of G.wires) {
@@ -95,11 +90,10 @@ test('n_split and n_sweep ask questions; no node pins a model, effort or engine'
 });
 
 test('wf_plans fingerprint: stable, and the current shape is not listed as a prior one', () => {
-  assert.equal(shaperGraphFingerprint(G), 'n_end,n_plan,n_split,n_sweep,n_task|w1,w2,w3,w4,w5,w6,w7');
-  // Geometry and config are not part of the shape.
+  assert.equal(presentationGraphFingerprint(G), 'n_end,n_plan,n_split,n_sweep,n_task|w1,w2,w3,w4,w5,w6,w7');
   const moved = { nodes: G.nodes.map((n) => ({ ...n, x: n.x + 7, config: {} })), wires: G.wires };
-  assert.equal(shaperGraphFingerprint(moved), shaperGraphFingerprint(G));
+  assert.equal(presentationGraphFingerprint(moved), presentationGraphFingerprint(G));
   assert.deepEqual([...SHAPER_SHIPPED_FINGERPRINTS], [], 'first ship: no prior shapes');
   assert.ok(Object.isFrozen(SHAPER_SHIPPED_FINGERPRINTS));
-  assert.ok(!SHAPER_SHIPPED_FINGERPRINTS.includes(shaperGraphFingerprint(G)));
+  assert.ok(!SHAPER_SHIPPED_FINGERPRINTS.includes(presentationGraphFingerprint(G)));
 });

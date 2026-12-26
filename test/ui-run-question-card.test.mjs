@@ -1,7 +1,3 @@
-// test/ui-run-question-card.test.mjs — plan 06 (C8): a run's question as its own chat card. Proposed: the heading, the
-// run page's own panel (mounted through controls.paintQuestion) and View run, repainted on the run's frames, answered
-// through the chat's own delegate (controls.answer); answered by you draws nothing (the "You answered" line is the one
-// line); answered elsewhere and closed read their receipt.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -67,12 +63,10 @@ test('proposed: the heading, the run page\'s panel and View run; the panel repai
   const view = el.querySelector('a.chat-run-q-run');
   assert.deepEqual([view.textContent, view.getAttribute('href')], ['View run', '#running/uuid-1']);
   assert.deepEqual(r.log.painted, [{ runId: 'uuid-1', pipelineId: '3f9a1c2e' }]);
-  // A frame of this run repaints; another run's frame does not.
   r.store.poke('uuid-1');
   assert.equal(r.log.painted.length, 2);
   r.store.poke('uuid-other');
   assert.equal(r.log.painted.length, 2);
-  // The run moved on to another question: this card's panel goes, the wait line shows.
   r.store.snaps.set('uuid-1', { runId: 'uuid-1', pipelineId: '3f9a1c2e', pendingQuestion: { ...PQ, id: 'q2' } });
   r.store.poke('uuid-1');
   assert.equal(r.log.painted.length, 2);
@@ -90,12 +84,21 @@ test('proposed while the tab does not hold the question: the heading and …, no
   assert.deepEqual([wait.textContent, wait.hidden], ['…', false]);
   assert.equal(el.querySelector('.qpanel').classList.contains('hidden'), true);
   assert.deepEqual(r.log.painted, []);
-  // The run arrives in this tab (its hello): the panel paints.
   r.store.snaps.set('uuid-1', { runId: 'uuid-1', pipelineId: '3f9a1c2e', pendingQuestion: PQ });
   r.store.poke('uuid-1');
   assert.equal(r.log.painted.length, 1);
   assert.equal(wait.hidden, true);
   assert.equal(el.querySelector('.qpanel').classList.contains('hidden'), false);
+});
+
+test('a card open while its run is resumed shows the question of the run that goes on, under its new id', () => {
+  const r = rig();
+  const { el } = buildRunQuestionCard(block(), r.ctx, r.controls);
+  r.store.snaps.clear();
+  r.store.snaps.set('uuid-2', { runId: 'uuid-2', pipelineId: '3f9a1c2e', pendingQuestion: PQ });
+  r.store.snaps.set('uuid-1', { runId: 'uuid-1', pipelineId: '3f9a1c2e', pendingQuestion: null });
+  r.store.poke('uuid-2');
+  assert.deepEqual([el.querySelector('.qpanel').classList.contains('hidden'), el.querySelector('.chat-run-q-wait').hidden], [false, true]);
 });
 
 test('the panel sits in the chat\'s question body (the red disc of a failed step keys on it); a card with its own head says its title once', () => {
@@ -114,7 +117,6 @@ test('the panel sits in the chat\'s question body (the red disc of a failed step
   own = true;
   r.store.poke('uuid-1');
   assert.equal(head.hidden, true, 'a gate, a failed step or an agreement says its title in its own head');
-  // The run moved on: the wait line and the card\'s heading again.
   r.store.snaps.set('uuid-1', { runId: 'uuid-1', pipelineId: '3f9a1c2e', pendingQuestion: { ...PQ, id: 'q2' } });
   r.store.poke('uuid-1');
   assert.deepEqual([head.hidden, head.textContent], [false, 'A question from Split']);
@@ -144,7 +146,6 @@ test('Submit makes one answer call with the card\'s ids; a false or failed answe
     assert.equal(err.hidden, !failed, name);
     if (failed) assert.equal(err.textContent, 'Answer not sent. It is still in the form; check the connection and send it again.');
   }
-  // Not held: a click sends nothing.
   const r = rig();
   const { el } = buildRunQuestionCard(block(), r.ctx, r.controls);
   r.store.snaps.set('uuid-1', { runId: 'uuid-1', pipelineId: '3f9a1c2e', pendingQuestion: { ...PQ, id: 'q2' } });
@@ -154,7 +155,7 @@ test('Submit makes one answer call with the card\'s ids; a false or failed answe
   assert.deepEqual(r.log.answered, []);
 });
 
-test("an answer refused with a reason shows Not sent and the reason on the card's error line", async () => {
+test("an answer refused with a reason shows Not sent and the reason on the card's error line; a lost one may have been sent", async () => {
   const REASON = 'the answer was not taken: the question is no longer pending';
   const r = rig({ answer: async () => REASON });
   const { el } = buildRunQuestionCard(block(), r.ctx, r.controls);
@@ -164,7 +165,11 @@ test("an answer refused with a reason shows Not sent and the reason on the card'
   const err = el.querySelector('.chat-rc-q-err');
   assert.equal(err.hidden, false);
   assert.equal(err.textContent, `Not sent: ${REASON}`);
-  // the same element is reused: a later throw reads the connection text again
+  r.controls.answer = async () => ({ lost: 'the server could not be reached' });
+  el.querySelector('[data-qpanel-submit]').click();
+  await settle();
+  assert.equal(err.hidden, false);
+  assert.equal(err.textContent, 'It may not have been sent: the server could not be reached');
   r.controls.answer = () => { throw new Error('offline'); };
   el.querySelector('[data-qpanel-submit]').click();
   await settle();
@@ -185,7 +190,6 @@ test('answered by you draws nothing; answered elsewhere reads Answered elsewhere
     assert.equal(c.querySelector('.chat-rc-receipt').textContent, CLOSED_WORDS[reason], reason);
   }
   assert.equal(buildRunQuestionCard(block('closed', { reason: 'nope' }), r.ctx, r.controls).el.querySelector('.chat-rc-receipt').textContent, 'Not answered.');
-  // v3 Δ9: the card route can dismiss it; it reads closed.
   assert.equal(buildRunQuestionCard(block('dismissed'), r.ctx, r.controls).el.querySelector('.chat-rc-receipt').textContent, CLOSED_WORDS.other);
   assert.deepEqual(r.log.painted, [], 'no settled card mounts a panel');
   assert.equal(r.store.subs.size, 0, 'no settled card listens to the run');
@@ -198,7 +202,6 @@ test('dispose drops the subscription and releases the panel', async () => {
   dispose();
   assert.equal(r.store.subs.size, 0);
   assert.ok(r.log.released.includes(el.querySelector('.chat-rc-qbody')));
-  // After dispose a click sends nothing (the delegate is gone).
   el.querySelector('[data-qpanel-submit]')?.click();
   await settle();
   assert.deepEqual(r.log.answered, []);

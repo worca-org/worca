@@ -1,4 +1,3 @@
-// test/ui-folder-runs-list.test.mjs — Projects, any way (P1b): a Folder project's group in the Runs list.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -9,8 +8,6 @@ const at = (h, m) => new Date(2026, 9, 17, h, m).toISOString();
 const hist = (id, over = {}) => ({ id, projectKey: 'tax-papers-1a2b3c4d', title: id, status: 'done', pauseReason: null, startedAt: at(14, 10), mtime: 0,
   groupName: 'Tax papers 2026', groupKind: 'folder', by: '', pr: 'PENDING', checks: null, files: 14, changes: { state: 'pending' }, ...over });
 
-// The list draws its row lines from the run model (runs redesign): a History row carries the run as `run` (app.js
-// histRun), whose work mode and changes word a finished Folder run.
 const frun = (state, n = 14) => ({ status: 'done', workMode: 'folder', changes: { state, counts: { added: n, modified: 0, deleted: 0 } } });
 
 test('a Folder project group: the Folder chip on its head; its finished rows read Finished / Applied / Discarded (Finished when nothing changed)', () => {

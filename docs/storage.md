@@ -80,6 +80,8 @@ project's working tree, so nothing is ever committed to your repo.
                                         before Implementation; an edited copy is left as it is.
                                         v118: pipelines.started_by_source (the identity source that named
                                         started_by: access, header, operator or local; NULL = unknown).
+                                        v119: old conflict-resolve runs are backfilled as by: 'resolve' rounds
+                                        of the run they fix (branch.roundOf).
   backup-<ts>/                          legacy JSON archived on first upgrade (see below)
   store/no-project-00000000/            runs without a project: one store, the History group "No project";
                                         a run's work/ moves into its pipeline folder as work/ when it ends
@@ -167,10 +169,20 @@ project's working tree, so nothing is ever committed to your repo.
                                         call (redacted URL, status, bytes); rotated to .1 at 5 MB
   runs/<pipelineId>/                    detached run roots: run.json, repos/<projectKey>/ worktrees (Git)
                                         or copies (Folder); a Folder run's copy is kept (run.json retain
-                                        "folder-apply") until Apply to folder, Discard or Archive, and a
+                                        "folder-apply") until Apply to folder, Discard or Archive (whose confirm
+                                        says that changes not applied are deleted), and a
                                         workspace run's root until each unapplied Folder member is applied
                                         or discarded; a run without a project works in
-                                        runs/<pipelineId>/work/ (its cwd, no git)
+                                        runs/<pipelineId>/work/ (its cwd, no git). An archive that a stop of the
+                                        server cut short is finished at the next start, and what it left here goes,
+                                        but for a checkout, a copy or files that were out of sight when the run was
+                                        archived and came back since: those stay until Restore and Discard.
+                                        A checkout with work that was never committed stays too, until it is committed
+                                        or the run is archived or deleted by a person who was asked about it
+  actions/patches/<pipelineId>/         patches that can be all that is left of a run's work: what a discarded checkout had
+                                        not committed, and, when the run's folder goes (Archive, Delete, the daily
+                                        clean-up, a deleted workspace), its checkout-discard-*, retained-work* and
+                                        e2b-unapplied-* patches. Worca never removes them
   metrics/
     repos/<owner~repo>/                  git worktree of the project repo, detached at origin/worca-metrics
     snapshots/<owner~repo>/              without git, or a typed GitHub repository: the branch's README.md and
@@ -268,6 +280,9 @@ project's working tree, so nothing is ever committed to your repo.
   proxy-login.json                      the saved corporate proxy login (domain, user, NT hash; 0600); with the
                                         secret vault on, the NT hash is a worca:vault:v1:… reference, and
                                         logout removes its vault entry
+  chat-marks.key                        the secret behind the tags Chat's masked text carries (`***#1f3a9c20`; 0600), made on
+                                        first use. Deleting it is safe: a chat then has to read a note or a script again
+                                        before it can save it back
   worca-vault.enc                       the encrypted secret vault (AES-256-GCM, 0600; docs/secrets.md); its key is
                                         in the OS key store
   worca-vault.key                       WSL2 without a Secret Service: the vault key, wrapped by Windows DPAPI (0600)
@@ -291,6 +306,22 @@ Everything that used to be a per-run `.json`/`.md` control file (
 `workflows/*.json`) is a **row in `worca-cc.db`** instead. Only the
 plan/review **markdown**, `prompt.md`, and `extras/` remain on disk (their
 existence is indexed in the database).
+
+### A JSON file with a typing error
+
+You can edit the files that hold what you set. When one of them (`settings.json`, `plugins/plugins.lock.json`, a
+plugin's `secrets.json`, a script's `<key>.tests.json`, …) is there but cannot be read, because of a missing comma, half
+a file or a missing read permission, Worca reads it as empty and **never writes over it**: a change that would is
+refused with a message that names the file (and the line, where the parser gives one), and nothing in the file is lost.
+Correct the file and the next change works, without a restart; or move it away to start with a new one. When the file
+cannot be read only for now (too many open files, a disk error), the message says to try again. An empty file is a fresh
+start, like a missing one. A list where Worca keeps an object, or the other way (`"models": {}`), is refused in the same
+way. Over the API such a change is refused with 409, or with 400 where settings and models are saved. `error` names the
+file; some 409 answers also have the code `JSON_UNREADABLE`. What Worca only keeps for itself (a run's `run.json`,
+caches) it writes anew.
+
+For `settings.json` the start of Worca, the `worca` commands (on stderr) and the Settings page say so too. Until the
+file is corrected, Worca goes by its defaults for what it cannot read, and has none of the keys saved there.
 
 ### Workflow history and versions (v102)
 

@@ -1,6 +1,3 @@
-// test/ask-title-options.test.mjs
-// P1/T2: generateTitle forwards the Ask Worca hardening options to runClaude —
-// and forwards NOTHING new when they are absent (pipeline title calls unchanged).
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -32,8 +29,6 @@ async function fakeBin(dir, outFile) {
 }
 function splitArgv(dump) { const parts = dump.split('\0'); parts.pop(); return parts; }
 
-// One generateTitle spawn per call shape: the hardened ask call carries every option at
-// once; the pipeline call only the no-tools pair (--tools "" + --strict-mcp-config).
 test('ask title call: --tools "" + strict-mcp/setting-sources/slash flags, --mcp-config and permissionMode dontAsk reach the spawned argv; the title still comes back', POSIX_SHIM, async () => {
   const dir = tmpDir('worca-ask-title-');
   const out = join(dir, 'argv.txt');

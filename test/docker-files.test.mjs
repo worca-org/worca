@@ -1,8 +1,3 @@
-// test/docker-files.test.mjs
-// The container packaging (docs/docker.md) without a docker daemon: the
-// shipped files hold the security posture the design promises, and the egress
-// proxy enforces its allowlist on a real socket. The image itself is proven by
-// tools/docker-smoke.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -13,11 +8,24 @@ import net from 'node:net';
 
 import { DEFAULT_ALLOW, parseAllow, isAllowed, createProxy } from '../src/core/egress-proxy.mjs';
 import { uiInstanceFile } from '../src/core/ui-instance.mjs';
+import { INFLIGHT_BODY_BYTES } from '../src/broker/service.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
+
+const VOLUME_CHECK = 'for d in "${WORCA_HOME:-/worca}" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; do';
+const CORPORATE_CA = 'if [ -n "${WORCA_CA_CERT_FILE:-}" ]; then';
+
+function part(text, from, to) {
+  const start = text.indexOf(from);
+  const end = text.indexOf(to, start + from.length);
+  assert.ok(start >= 0 && end > start, `not found, or not in this order: ${from} … ${to}`);
+  return text.slice(start, end);
+}
+
+const singleVolumeBlock = (entrypoint) => part(entrypoint, 'if [ -n "${WORCA_DATA_DIR:-}" ]', VOLUME_CHECK);
 
 test('Dockerfile and .dockerignore: non-root, pinned CLI, tini, healthcheck, tarball-only context', async () => {
   await checkRows([
@@ -27,17 +35,12 @@ test('Dockerfile and .dockerignore: non-root, pinned CLI, tini, healthcheck, tar
       assert.match(d, /DISABLE_AUTOUPDATER=1/, 'the image is immutable: no self-update');
       assert.match(d, /claude-code@\$\{CLAUDE_CODE_VERSION\}/, 'Claude Code is installed at the pinned version');
       assert.match(d, /test -n "\$\{CLAUDE_CODE_VERSION\}"/, 'a missing pin fails the build instead of installing latest');
-      // The packed tarball, never COPY of the source; `npm ci` in the unpacked package, because a
-      // global install of a local tarball ignores its npm-shrinkwrap.json (G20).
       assert.match(d, /tar -xzf \/tmp\/worca\.tgz -C "\$\{app\}" --strip-components=1/, 'installs the packed tarball, never COPY of the source');
       assert.match(d, /npm ci --prefix "\$\{app\}" --omit=dev /, 'installs the locked dependency tree');
       assert.match(d, /ln -s "\$\{app\}\/src\/cli\/worca-cc\.mjs" \/usr\/local\/bin\/worca/, 'the worca bin is on PATH');
-      // CI's hadolint fails on info: COPY of a tarball is DL3010 unless ignored on that COPY.
       assert.match(d, /^# hadolint ignore=DL3010\nCOPY \$\{WORCA_TARBALL\} \/tmp\/worca\.tgz$/m, 'the tarball COPY carries its DL3010 ignore');
       assert.doesNotMatch(d, /^COPY \. /m, 'no COPY of the whole tree');
       assert.match(d, /^ENTRYPOINT \["tini"/m, 'tini reaps orphaned children');
-      // Railway leaves a deployment RUNNING after deploymentStop when the container exits non-zero:
-      // the server's 143 after SIGTERM must reach the platform as 0.
       assert.match(d, /^ENTRYPOINT \["tini", "-s", "-e", "143", "--", "worca-entrypoint"\]$/m, 'a stop (exit 143) is a clean container exit');
       assert.match(d, /^HEALTHCHECK/m);
       assert.match(d, /WORCA_NO_NATIVE_DIALOG=1/);
@@ -51,8 +54,6 @@ test('Dockerfile and .dockerignore: non-root, pinned CLI, tini, healthcheck, tar
       const d = read('docker/Dockerfile');
       const full = d.slice(d.indexOf('if [ "${VARIANT}" = "full" ]'), d.indexOf('\n    fi', d.indexOf('if [ "${VARIANT}" = "full" ]')));
       assert.match(full, /^\s+chromium \\$/m, 'the -full variant installs Debian chromium (C4 JPEG/PNG, deck PDF, deck audit)');
-      // Docker's default seccomp refuses the sandbox's user namespaces to a non-root user, and
-      // /dev/shm is 64 MB: Debian's /usr/bin/chromium wrapper sources /etc/chromium.d/*.
       assert.match(full, /CHROMIUM_FLAGS --no-sandbox --disable-dev-shm-usage/);
       assert.match(full, /> \/etc\/chromium\.d\/worca-container/);
     } },
@@ -73,7 +74,7 @@ test('entrypoint.sh: strict shell, execs the command, never blocks on auth', () 
 
 test('entrypoint.sh: single-volume mode prepares the volume as root, then drops to worca', () => {
   const e = read('docker/entrypoint.sh');
-  const block = e.slice(e.indexOf('if [ -n "${WORCA_DATA_DIR:-}" ]'), e.indexOf('# 1. Volume ownership.'));
+  const block = singleVolumeBlock(e);
   assert.ok(block.length > 0, 'single-volume block runs before the ownership check');
   assert.match(block, /exec setpriv --reuid=worca --regid=worca --init-groups -- "\$0" "\$@"/, 'root only re-runs the entrypoint as worca');
   assert.match(block, /chown worca:worca "\$data" "\$data\/worca" "\$data\/projects" "\$data\/home" "\$data\/home\/\.claude"/,
@@ -105,18 +106,13 @@ test('agent isolation: a worca-agent user, sudo only to it, set up on single-vol
   assert.match(d, /visudo -cf \/etc\/sudoers\.d\/worca-agent/, 'a broken rule fails the build');
 
   const e = read('docker/entrypoint.sh');
-  const block = e.slice(e.indexOf('if [ -n "${WORCA_DATA_DIR:-}" ]'), e.indexOf('# 1. Volume ownership.'));
+  const block = singleVolumeBlock(e);
   assert.match(block, /WORCA_AGENT_ISOLATION:-1/, 'on by default, with an explicit off switch');
   assert.match(block, /chmod 2770 "\$data\/projects"/, 'shared dirs are setgid, not world-open');
-  // G19: the run store and run checkouts are sticky too: an agent cannot rename or delete another
-  // run's folder, and each run's own folder is its owner's group only (agent-pool.mjs claimRunDir).
   assert.match(block, /chmod 3770 "\$wh\/store" "\$wh\/runs"/, 'store/ and runs/ are setgid + sticky');
-  // Design P8 (L8.13): the design library joins the share every boot, setgid and sticky like runs/.
   assert.match(block, /mkdir -p "\$wh\/store" "\$wh\/runs" "\$wh\/design" "\$ah"/);
   assert.match(block, /chown worca:worca-share "\$wh\/store" "\$wh\/runs" "\$wh\/design" "\$data\/projects"/);
   assert.match(block, /chmod 3770 "\$wh\/store" "\$wh\/runs" "\$wh\/design"/, 'design/ is setgid + sticky every boot');
-  // V10: the Ask scratch dir holds each relayed turn's MCP config (its relay token): sticky, so no agent user
-  // or plugin code replaces another turn's file.
   assert.match(e, /chmod 3770 "\$wh\/ask" "\$wh\/tmp\/ask"/, "ask/ and tmp/ask are setgid + sticky (1.4)");
   assert.match(block, /getent group "\$u"/, 'each pool user\'s own group is looked up');
   assert.match(block, /export WORCA_AGENT_POOL="\$pool" WORCA_AGENT_HOMES="\$homes" WORCA_AGENT_RUN_GIDS="\$rungids"/);
@@ -129,9 +125,6 @@ test('agent isolation: a worca-agent user, sudo only to it, set up on single-vol
   assert.doesNotMatch(e, /gh auth setup-git >/, 'no global credential helper');
 });
 
-// Design P8 (L8.13): volumes prepared before the design library joined the share have already fired the
-// .agent-isolation marker, so design/ has its own. An existing design must not open to every pool agent through
-// worca-share: each closes to worca alone until its owner's next claim (agent-pool.mjs claimRunDir).
 test('entrypoint shares design on old volumes, closed per design', () => {
   const e = read('docker/entrypoint.sh');
   const iso = e.indexOf('if [ "${WORCA_AGENT_ISOLATION:-1}" != 0 ]');
@@ -151,9 +144,6 @@ test('entrypoint shares design on old volumes, closed per design', () => {
     'closed after the group gets rwX: in the other order every design would reopen to every pool agent');
 });
 
-// 1.2: an agent user owns its HOME, so ~/.gitconfig may be a link it left (to /usr/bin/id, say). The root entrypoint
-// must never write or chown through it: the old name goes, and the agent user writes the new file. Run for real in
-// sh, with a stand-in setpriv that drops the identity switch (the test is not root).
 test('1.2: the agent gitconfig is never written through a link the agent left, as root or otherwise', { skip: process.platform === 'win32' ? 'sh' : false }, async () => {
   const { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, lstatSync, chmodSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
@@ -161,7 +151,7 @@ test('1.2: the agent gitconfig is never written through a link the agent left, a
   const e = read('docker/entrypoint.sh');
   const fn = e.match(/^agent_gitconfig\(\) \{[\s\S]*?^\}$/m)?.[0];
   assert.ok(fn, 'agent_gitconfig is defined');
-  const block = e.slice(e.indexOf('if [ -n "${WORCA_DATA_DIR:-}" ]'), e.indexOf('# 1. Volume ownership.'));
+  const block = singleVolumeBlock(e);
   assert.match(block, /agent_gitconfig worca-agent "\$ah"/);
   assert.match(block, /agent_gitconfig "\$u" "\$homes\/\$u"/);
   assert.doesNotMatch(e, />\s*"[^"]*\/\.gitconfig"\s*$/m, 'no root redirect into a .gitconfig');
@@ -185,13 +175,11 @@ test('1.2: the agent gitconfig is never written through a link the agent left, a
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-// G12: connector and chat-channel children run as worca-plugin, which shares the code group but
-// owns its own HOME, so they can open neither plugins/*/data nor worca's home, nor the agents' HOME.
 test('plugin user: worca-plugin in the sudo alias, its own HOME, dropped when sudo refuses', () => {
   const d = read('docker/Dockerfile');
   assert.match(d, /useradd -l -u 1002 -g worca-share -M -d \/nonexistent -s \/bin\/bash worca-plugin/);
   const e = read('docker/entrypoint.sh');
-  const block = e.slice(e.indexOf('if [ -n "${WORCA_DATA_DIR:-}" ]'), e.indexOf('# 1. Volume ownership.'));
+  const block = singleVolumeBlock(e);
   assert.match(block, /chown worca-plugin:worca-share "\$ph"/);
   assert.match(block, /chmod 0700 "\$ph"/, "the plugin user's HOME is its own");
   assert.match(block, /export WORCA_PLUGIN_USER=worca-plugin WORCA_PLUGIN_HOME="\$ph"/);
@@ -270,7 +258,6 @@ test('egress allowlist: exact hosts, dot-prefixed subdomains, defaults', () => {
   assert.equal(isAllowed('', allow), false);
 });
 
-/** A local HTTP origin the proxy is (or is not) allowed to relay to. */
 function origin() {
   return new Promise((res) => {
     const s = http.createServer((req, r) => r.end(`origin saw ${req.url}`));
@@ -324,14 +311,12 @@ test('egress proxy survives a client that resets a denied CONNECT (the sidecar u
   await new Promise((r) => proxy.listen(0, '127.0.0.1', r));
   const pport = proxy.address().port;
   try {
-    // curl's behaviour after a 403: read the status line, then RST the connection.
     await new Promise((res, rej) => {
       const sock = net.connect(pport, '127.0.0.1', () => sock.write('CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n'));
       sock.once('data', () => { sock.resetAndDestroy(); res(); });
       sock.on('error', rej);
     });
     await new Promise((r) => setTimeout(r, 50));
-    // Still alive and still serving.
     const after = await rawRequest(pport, `GET http://127.0.0.1:${o.port}/still-up HTTP/1.1\r\nHost: 127.0.0.1:${o.port}\r\nConnection: close\r\n\r\n`);
     assert.match(after, /origin saw \/still-up/);
   } finally {
@@ -352,6 +337,11 @@ test('compose.broker.yml: worca gets the broker address and no key; the broker p
   assert.doesNotMatch(broker, /^\s+ports:/m, 'no published ports: worca reaches it on the compose network');
   assert.match(broker, /cap_drop:\s*\n\s*- ALL/);
   assert.match(broker, /\/healthz/, 'its own healthcheck (the image\'s targets worca\'s port)');
+});
+
+test('compose.broker.yml: the request bodies the broker holds at once fit four times into its memory limit', () => {
+  const [, mb] = /^ {4}mem_limit: (\d+)m$/m.exec(part(read('docker/compose.broker.yml'), '\n  broker:', '\nvolumes:'));
+  assert.ok(INFLIGHT_BODY_BYTES * 4 <= Number(mb) << 20, `${INFLIGHT_BODY_BYTES} bytes of bodies in ${mb} MB`);
 });
 
 test('compose.instance.yml: cloudflared only under the tunnel profile, in its own container, nothing published', () => {
@@ -391,10 +381,10 @@ test('entrypoint.sh: `worca broker` skips worca\'s preparation and drops to worc
   assert.match(e, /credential broker \(\$\{WORCA_BROKER_URL\}\); worca holds no model key/);
 });
 
-test('entrypoint.sh: plugin code is shared read-only with the agent users, plugin data never (MCP registry §14)', () => {
+test('entrypoint.sh: plugin code is shared read-only with the agent users, plugin data never', () => {
   const e = read('docker/entrypoint.sh');
   const iso = e.indexOf('if [ "${WORCA_AGENT_ISOLATION:-1}" != 0 ]');
-  const start = e.indexOf('# MCP registry (§14)');
+  const start = e.indexOf('mkdir -p "$wh/plugins"');
   assert.ok(iso > 0 && start > iso && start < e.indexOf('exec setpriv --reuid=worca', iso), 'inside the agent-isolation preparation, as root');
   assert.ok(start < e.indexOf('      umask 0007\n    fi\n', iso), 'before the isolation block closes: $wh is set only inside it');
   const block = e.slice(start, e.indexOf('\n      done\n', start));
@@ -420,11 +410,11 @@ test('compose.ca.yml mounts the CA read-only and the entrypoint builds the bundl
   assert.match(ca, /NODE_EXTRA_CA_CERTS: \/etc\/worca\/corporate-ca\.pem/);
   assert.match(ca, /WORCA_CA_CERT_FILE: \/etc\/worca\/corporate-ca\.pem/);
   const e = read('docker/entrypoint.sh');
-  const block = e.slice(e.indexOf('# 1b.'), e.indexOf('# 2. GitHub'));
+  const block = part(e, CORPORATE_CA, 'if git config --global --get-all credential.https://github.com.helper');
   assert.match(block, /mktemp -d \/tmp\/worca-ca\.XXXXXX/, 'a fresh dir an agent uid cannot pre-create or write');
   assert.match(block, /cat \/etc\/ssl\/certs\/ca-certificates\.crt "\$WORCA_CA_CERT_FILE"/, 'system trust plus the CA, not the CA alone');
   for (const v of ['SSL_CERT_FILE', 'GIT_SSL_CAINFO', 'CURL_CA_BUNDLE', 'REQUESTS_CA_BUNDLE']) assert.match(block, new RegExp(`${v}="\\$cadir/bundle\\.pem"`), v);
-  assert.ok(e.indexOf('# 1b.') < e.lastIndexOf('exec "$@"'), 'exported before the command runs');
+  assert.ok(e.indexOf(CORPORATE_CA) < e.lastIndexOf('exec "$@"'), 'exported before the command runs');
 });
 
 test('docs/docker.md: the drain command reads the token from where the server writes ui.json', () => {

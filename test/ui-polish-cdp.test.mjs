@@ -1,5 +1,3 @@
-// test/ui-polish-cdp.test.mjs — the pure parts of tools/ui-polish-cdp.mjs (UI/UX review 2026-10-19, D23): the screens it
-// visits, the theme × width matrix and the before/after Markdown table. The run itself needs Chrome (not in npm test).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SCREENS, MATRIX, table } from '../tools/ui-polish-cdp.mjs';

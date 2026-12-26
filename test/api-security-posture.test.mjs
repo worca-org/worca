@@ -1,12 +1,11 @@
-// test/api-security-posture.test.mjs — the server side of the security setups UI (#1619): GET /api/security/posture,
-// GET /api/settings' `box` and the Local sandbox (Docker) settings, POST /api/settings' Docker fields, and the hardened
-// box's clone-only Add project (POST /api/projects and /bulk refuse a folder there).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
+import { readFakeCalls } from './helpers/os-store-fake.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { fakeVault } from './helpers/vault-on.mjs';
 
 useTempHome(after);
 let homeDir, srv, base;
@@ -60,6 +59,19 @@ test('GET /api/security/posture follows the saved default and the hardened box',
     assert.equal(r.body.rows.find((x) => x.id === 'exec-env').status, 'on');
     await withBox('hardened', async () => { assert.equal((await call('GET', '/api/security/posture')).body.where, 'hardened'); });
   } finally { await call('POST', '/api/settings', { execEnv: null }); }
+});
+
+test('the security posture shows that the vault holds a secret without asking the OS key store', async () => {
+  const { state, vaultOn } = fakeVault(tmpDir('worca-cc-posture-vault-'));
+  await vaultOn(async () => {
+    assert.equal((await call('POST', '/api/proxy/login', { domain: 'ACME', user: 'jdoe', password: 'typed' })).status, 200);
+    const asked = readFakeCalls(state).length;
+    assert.ok(asked > 0, 'saving the login asked the store');
+    const { rows } = (await call('GET', '/api/security/posture')).body;
+    assert.equal(rows.find((x) => x.id === 'secrets').value, 'Vault');
+    assert.equal(readFakeCalls(state).length, asked);
+    assert.equal((await call('POST', '/api/proxy/logout', {})).status, 200);
+  });
 });
 
 test('GET /api/settings carries the box and the Docker settings (unset: null)', async () => {

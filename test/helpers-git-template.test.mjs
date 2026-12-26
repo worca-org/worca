@@ -1,10 +1,11 @@
-// test/helpers-git-template.test.mjs — the template-repo helpers hand out independent copies.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, rmSync, symlinkSync, readlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { gitDir, templateRepo, templateWorld } from './helpers/git-dir.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 const made = [];
 const g = (cwd, ...a) => {
@@ -32,14 +33,12 @@ test('templateRepo: freshRepo shape (main, stored identity, committed seed) and 
   assert.equal(g(r, 'config', 'user.email'), 't@t');
   assert.equal(g(r, 'ls-files'), 'README.md');
   assert.equal(g(r, 'status', '--porcelain'), '');
-  writeFileSync(join(r, 'x.txt'), 'x\n'); g(r, 'add', '-A'); g(r, 'commit', '-qm', 'x'); // works with no -c: identity stored
+  writeFileSync(join(r, 'x.txt'), 'x\n'); g(r, 'add', '-A'); g(r, 'commit', '-qm', 'x');
   const i = keep(templateRepo('tpl-init', { commit: false }));
   assert.equal(spawnSync('git', ['rev-parse', '--verify', '-q', 'HEAD'], { cwd: i }).status, 1);
   assert.equal(g(i, 'rev-parse', '--is-inside-work-tree'), 'true');
 });
 
-/** origin + clone a (absolute path: git stores it as given) + clone b (relative: git stores the
- *  REALPATH, /private/var/… on macOS) — both spellings must be rewritten. */
 function trio(root) {
   g(root, 'init', '-q', '--bare', '-b', 'dev', 'origin.git');
   g(root, 'clone', '-q', join(root, 'origin.git'), 'a');
@@ -48,7 +47,7 @@ function trio(root) {
   g(join(root, 'a'), '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'init');
   g(join(root, 'a'), 'push', '-q', 'origin', 'HEAD:dev');
   g(root, 'clone', '-q', 'origin.git', 'b');
-  g(join(root, 'b'), 'fetch', '-q', 'origin'); // FETCH_HEAD names the template origin
+  g(join(root, 'b'), 'fetch', '-q', 'origin');
   mkdirSync(join(root, 'links'));
   symlinkSync('../a/f.txt', join(root, 'links', 'f'));
 }
@@ -87,9 +86,7 @@ test('templateWorld: the key is required and distinct keys give distinct worlds'
   assert.deepEqual([readFileSync(join(x, 'one'), 'utf8'), readFileSync(join(y, 'two'), 'utf8')], ['1', '2']);
 });
 
-test('a template build starts no background git maintenance (it would race the copy)', () => {
-  // A commit normally starts `git maintenance run --auto --detach`, which takes .git/objects/maintenance.lock
-  // while copyOf is still copying the template; cpSync then fails with ENOENT on the vanished lock.
+test('a template build starts no background git maintenance (it would race the copy)', async () => {
   const before = process.env.GIT_CONFIG_COUNT;
   let trace = null;
   keep(templateWorld('no-maintenance', (root) => {
@@ -99,6 +96,9 @@ test('a template build starts no background git maintenance (it would race the c
   }));
   assert.equal(/maintenance run/.test(trace), false, trace);
   assert.equal(process.env.GIT_CONFIG_COUNT, before, 'the setting is scoped to the build');
-  keep(templateRepo('tpl-maint', { files: { 'a.md': 'a\n' } }));
+  const log = join(keep(tmpDir('worca-cc-git-trace-')), 'trace');
+  await withEnv({ GIT_TRACE: log }, () => keep(templateRepo('tpl-maint', { files: { 'a.md': 'a\n' } })));
+  assert.match(readFileSync(log, 'utf8'), /git commit/);
+  assert.doesNotMatch(readFileSync(log, 'utf8'), /maintenance run/);
   assert.equal(process.env.GIT_CONFIG_COUNT, before);
 });

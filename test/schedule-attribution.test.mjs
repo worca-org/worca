@@ -1,13 +1,10 @@
-// test/schedule-attribution.test.mjs — step 4: who made / last changed a schedule or scheduled run
-// (schedules/scheduled_runs created_by + updated_by, v39), its v39 backfill, the notification suffix,
-// Ask's schedule shapes and the CLI's "by" column.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { getDb, migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
 import {
-  createTicket, getTicket, updateTicket, cancelTicket, requestRunNow, createSchedule, getSchedule, updateSchedule,
+  createTicket, updateTicket, cancelTicket, requestRunNow, createSchedule, getSchedule, updateSchedule,
   pauseSchedule, resumeSchedule, skipNext, runScheduleNow, runDueTickets, lastChangedSuffix,
 } from '../src/core/scheduler.mjs';
 import { listNotifications } from '../src/core/notifications.mjs';
@@ -92,7 +89,7 @@ test('v39: a DB stamped 38 gains the columns and backfills created_by from inter
 });
 
 test('Chat: list/get_schedule carry createdBy / updatedBy (never "local"); its pause names the turn\'s person', async () => {
-  const { createAskTools } = await import('../src/core/ask/tools.mjs');
+  const { createAskTools } = await import('./helpers/ask-tools.mjs');
   const { defaultToolDeps } = await import('../src/core/ask/tool-deps.mjs');
   const { defaultScheduleDeps } = await import('../src/core/ask/schedule-deps.mjs');
   const { schedule } = createSchedule({ projectDir: DIR, title: 'Nightly', request: REQ, rule: nightly, createdBy: 'ada@example.com' });

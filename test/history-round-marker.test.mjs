@@ -1,6 +1,3 @@
-// test/history-round-marker.test.mjs — the History wire carries a round's marker (pr-fix-rounds-stacking plan Task 1):
-// rowToHistoryEntry's `roundOf` = { pipelineId, round, request, by?, kinds?, outcome? } from branch.roundOf, omitted for
-// round 1, a plain run and a malformed marker. The `lite` (archived) path keeps it too (D4).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -57,4 +54,12 @@ test('the archived (lite) feed keeps the marker (D4)', async () => {
   const r = rows.find((x) => x.id === round.id);
   assert.ok(r, 'the archived round lists');
   assert.deepEqual(r.roundOf, { pipelineId: origin.id, round: 2, request: 'merge dev in', by: 'watch', kinds: ['behind'] });
+});
+
+test('a backfilled resolve round reaches the wire with by: resolve', async () => {
+  const origin = await seedPipeline(projectDir, { title: 'resolve origin', status: 'done', branch: { source: 'dev', feature: 'f/r' } });
+  const marker = { pipelineId: origin.id, round: 2, request: 'Resolve conflicts with dev', by: 'resolve' };
+  const round = await seedPipeline(projectDir, { title: 'Resolve conflicts with dev: resolve origin', status: 'done', branch: { source: 'dev', feature: 'f/r', roundOf: marker } });
+  const rows = await listAllPipelines({ lite: true });
+  assert.deepEqual(rows.find((r) => r.id === round.id).roundOf, marker);
 });

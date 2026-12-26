@@ -1,4 +1,3 @@
-// test/folder-git-free-context.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync, existsSync, realpathSync, rmSync } from 'node:fs';
@@ -18,7 +17,6 @@ after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true });
 const tmp = (p) => { const d = tmpDir(`worca-ctxng-${p}-`); dirs.push(d); return d; };
 const repoOf = (tag) => { const d = templateRepo(tag, { branch: 'main', user: true, files: { 'a.txt': 'a\n' } }); dirs.push(d); return d; };
 const POSIX = { skip: process.platform === 'win32' ? 'POSIX shell fixtures' : false };
-/** Run `fn` against the real runner (not the mock) with the host guard off; env restored after. */
 async function realSpawn(fn) {
   const prev = { WORCA_MOCK: process.env.WORCA_MOCK, WORCA_HOST_GUARD: process.env.WORCA_HOST_GUARD };
   delete process.env.WORCA_MOCK; process.env.WORCA_HOST_GUARD = '0';
@@ -41,21 +39,20 @@ test('mcpjsonApproval { git: false }: no git asked; a local settings file approv
   const repo = repoOf('ctxng');
   const inner = join(repo, 'inner'); mkdirSync(join(inner, '.claude'), { recursive: true });
   writeFileSync(join(inner, '.claude', 'settings.local.json'), JSON.stringify({ enabledMcpjsonServers: ['s1'] }));
-  // Untracked: git answers 'approved'; { git: false } walks the folder's ancestors and stays conservative inside a repo.
-  // This row fails before the change (the option is ignored today and git answers untracked).
   assert.equal((await mcpjsonApproval(inner, home, () => {}, { managed: [] }))('s1'), 'approved');
   assert.equal((await mcpjsonApproval(inner, home, () => {}, { managed: [], git: false }))('s1'), 'unapproved');
   spawnSync('git', ['-C', repo, 'add', '-A']); spawnSync('git', ['-C', repo, 'commit', '-qm', 'track local settings']);
   assert.equal((await mcpjsonApproval(plain, home, () => {}, { managed: [], git: false }))('s1'), 'approved');
   assert.equal((await mcpjsonApproval(inner, home, () => {}, { managed: [], git: false }))('s1'), 'unapproved');
   assert.equal((await mcpjsonApproval(inner, home, () => {}, { managed: [] }))('s1'), 'unapproved', 'git on: tracked, as today');
-  const restore = withNoGit();                                      // git missing: P0's decided flip holds for { git: false } too
+  const restore = withNoGit();
   try { assert.equal((await mcpjsonApproval(inner, home, () => {}, { managed: [], git: false }))('s1'), 'approved'); } finally { restore(); }
 });
 
 test('shippedSkillNames: the folder\'s own skills, read from the copy-time manifest', () => {
   const files = ['.claude/skills/foo/SKILL.md', '.claude/skills/foo/notes.md', '.claude/skills/bar/SKILL.md', 'notes.txt', '.claude/skillsx/y.md'];
   assert.deepEqual([...shippedSkillNames(files, join('.claude', 'skills'))].sort(), ['bar', 'foo']);
+  assert.deepEqual([...shippedSkillNames(['own/SKILL.md', '.claude/skills'], '.')].sort(), ['.claude', 'own'], 'a skills folder linked to the top');
   assert.deepEqual([...shippedSkillNames(undefined, '.claude/skills')], []);
 });
 
@@ -69,11 +66,9 @@ test('writeCursorProjectFiles { git: false } inside an enclosing repo writes the
   assert.equal(existsSync(exclude) ? readFileSync(exclude, 'utf8') : '', before);
 });
 
-// The wiring rows: each one fails when one link of runOpts → runClaude → mcpjson-approval / engine.run → Cursor drops
-// the flag, or when run-context's two member gates are removed.
 test('runClaude { noGit }: the spawn judges the folder\'s approvals without git (inside a repo the local file counts as tracked)', POSIX, async () => {
   const real = join(repoOf('ctxng-runner'), 'site'); mkdirSync(join(real, '.claude'), { recursive: true });
-  writeFileSync(join(real, '.claude', 'settings.local.json'), JSON.stringify({ enabledMcpjsonServers: ['s1'] }));   // untracked
+  writeFileSync(join(real, '.claude', 'settings.local.json'), JSON.stringify({ enabledMcpjsonServers: ['s1'] }));
   const cwd = tmp('runner-cwd'); writeFileSync(join(cwd, '.mcp.json'), JSON.stringify({ mcpServers: { s1: { command: 's1' } } }));
   const shim = tmp('runner-bin'); const bin = join(shim, 'fake-claude.sh');
   const disabled = async (extra) => {
@@ -113,7 +108,7 @@ test('local-scope MCP key: a non-git member is keyed by its own path, never by t
 test('assembleRunContext: a non-git member\'s committed .mcp.json servers are judged without git (attachCommittedMcp)', async () => {
   const home = tmp('attach-home');
   const real = join(repoOf('ctxng-attach'), 'site'); mkdirSync(join(real, '.claude'), { recursive: true });
-  writeFileSync(join(real, '.claude', 'settings.local.json'), JSON.stringify({ enabledMcpjsonServers: ['s1'] }));   // untracked
+  writeFileSync(join(real, '.claude', 'settings.local.json'), JSON.stringify({ enabledMcpjsonServers: ['s1'] }));
   const names = async (extra) => {
     const runRoot = join(tmp('attach-runs'), 'abcd1234'); const copy = join(runRoot, 'repos', 'site-00000001'); mkdirSync(copy, { recursive: true });
     writeFileSync(join(copy, '.mcp.json'), JSON.stringify({ mcpServers: { s1: { command: 'node', args: ['s1.mjs'] } } }));
@@ -142,6 +137,6 @@ test('S31: on an engine that reads .agents/skills, a folder member\'s own skill 
   assert.equal(lstatSync(join(folder.copy, rel, 'own')).isSymbolicLink(), false);
   writeFileSync(join(folder.copy, rel, 'own', 'SKILL.md'), 'agent edit\n');
   assert.equal(readFileSync(join(real, '.claude', 'skills', 'own', 'SKILL.md'), 'utf8'), '---\nname: own\n---\nmine\n', 'only Apply writes the folder');
-  const git = await mount('git');                                          // a git member keeps the opt-in write-through
+  const git = await mount('git');
   assert.equal(git.out.records[0].mount, 'symlink');
 });

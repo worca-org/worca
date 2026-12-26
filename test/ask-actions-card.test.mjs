@@ -1,8 +1,3 @@
-// test/ask-actions-card.test.mjs
-// Ask Worca and Actions (docs/actions.md "Chat"): the card's validator (pure, over injected
-// readers), the event/notice text, the five tools (read-only + propose; no start/stop tool exists),
-// the registry's state file the tools read from another process, the deployment line,
-// and the card route over WORCA_MOCK — decline, apply a project config, apply stacks, a refusal.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, readFile } from 'node:fs/promises';
@@ -12,17 +7,16 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
 import {
-  createActionsChangeValidator, actionsEventPrompt, actionsNoticeText, actionsProposalInput, describeAction, ACTIONS_CHANGE_KINDS,
+  createActionsChangeValidator, actionsEventPrompt, actionsNoticeText, pin, describeAction, ACTIONS_CHANGE_KINDS,
 } from '../src/core/ask/actions-proposal.mjs';
 import { normalizeProjectActions } from '../src/core/actions/model.mjs';
 import { ActionRegistry, readActionsState } from '../src/core/actions/registry.mjs';
 import { redactAskText } from '../src/core/ask/redact.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
 useTempHome(after);
-
-// ── the validator (pure) ─────────────────────────────────────────────────────
 
 const PROJECTS = [{ key: 'web-0000aaaa', name: 'web', path: '/r/web' }, { key: 'api-0000bbbb', name: 'api', path: '/r/api' }];
 const RUN = { id: 'run', label: 'Run', kind: 'service', cmd: 'npm start', env: [{ name: 'PORT', type: 'port', value: 'auto' }],
@@ -96,6 +90,14 @@ test('project card: a first config adds setup + every action with its command; a
   ]);
 });
 
+test('the card shows a command, a Windows command and a setup command of 3,000 characters whole', async () => {
+  const long = (start) => `${start} ${'--flag '.repeat(430)}--end`;
+  const action = { ...TEST, cmd: long('npm test'), cmdWin32: long('npm.cmd test') };
+  const { card } = await validator()({ kind: 'project', projectKey: 'web-0000aaaa', setup: long('npm ci'), actions: [action] });
+  assert.equal(card.changes[0].after, long('npm ci'));
+  assert.deepEqual(card.changes[1].after.split('\n').slice(0, 2), [action.cmd, `Windows: ${action.cmdWin32}`]);
+});
+
 test('redaction: an action sent back redacted but unchanged keeps the stored secret; a changed one is refused', async () => {
   const secret = 'sk-ant-abcdefghijklmnopqrstuvwxyz012345';
   const SEEDED = { ...TEST, env: [{ name: 'ANTHROPIC_API_KEY', type: 'text', value: secret }] };
@@ -113,6 +115,79 @@ test('redaction: an action sent back redacted but unchanged keeps the stored sec
   assert.match(setup.errors[0], /setup command holds a redacted value/);
 });
 
+test('redaction: a login shown as *** is a marker only where the stored value was redacted; a command\'s own *** is kept', async () => {
+  const token = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789';
+  const CLONE = { ...TEST, id: 'clone', label: 'Clone', cmd: `git clone https://x:${token}@github.com/o/r` };
+  const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U';
+  const SIGNED = { ...TEST, id: 'signed', label: 'Signed', env: [{ name: 'SESSION', type: 'text', value: jwt }] };
+  const OWN = { ...TEST, id: 'banner', label: 'Banner', cmd: 'echo "*** build ***"' };
+  const stored = { 'web-0000aaaa': { setup: `git clone https://x:${token}@github.com/o/s`, actions: [CLONE, SIGNED, OWN] } };
+  const v = validator({ stored });
+  const shown = (x) => JSON.parse(redactAskText(JSON.stringify(x)));
+  assert.equal(shown(CLONE).cmd, 'git clone https://***@github.com/o/r');
+  await checkRows([
+    { name: 'a redacted login sent back unchanged keeps the stored command and setup', run: async () => {
+      const r = await v({ kind: 'project', projectKey: 'web-0000aaaa', setup: shown(stored['web-0000aaaa']).setup, actions: [shown(CLONE), SIGNED, OWN, RUN] });
+      assert.equal(r.ok, true, JSON.stringify(r));
+      assert.equal(r.card.change.config.actions[0].cmd, CLONE.cmd, 'the stored login, never the marker');
+      assert.equal(r.card.change.config.setup, stored['web-0000aaaa'].setup);
+    } },
+    { name: 'a changed action or setup holding the login marker is refused', run: async () => {
+      const changed = await v({ kind: 'project', projectKey: 'web-0000aaaa', actions: [{ ...shown(CLONE), cmd: `${shown(CLONE).cmd} && npm ci` }, SIGNED, OWN] });
+      assert.match(changed.errors?.[0] || '', /action "clone" holds a redacted value/);
+      const setup = await v({ kind: 'project', projectKey: 'web-0000aaaa', setup: `${shown(stored['web-0000aaaa']).setup} && npm ci`, actions: [CLONE, SIGNED, OWN] });
+      assert.match(setup.errors?.[0] || '', /setup command holds a redacted value/);
+    } },
+    { name: 'a JWT shown as <redacted-jwt> is a marker too', run: async () => {
+      assert.equal(shown(SIGNED).env[0].value, '<redacted-jwt>');
+      const changed = await v({ kind: 'project', projectKey: 'web-0000aaaa', actions: [CLONE, { ...shown(SIGNED), cmd: 'npm run test:ci' }, OWN] });
+      assert.match(changed.errors?.[0] || '', /action "signed" holds a redacted value/);
+    } },
+    { name: 'a command\'s own *** is no marker: a new action and a changed one are stored as sent', run: async () => {
+      const own = { ...TEST, id: 'stars', label: 'Stars', cmd: 'echo "*** done ***"' };
+      const r = await v({ kind: 'project', projectKey: 'web-0000aaaa', actions: [CLONE, SIGNED, { ...OWN, cmd: 'echo "*** built ***"' }, own] });
+      assert.equal(r.ok, true, JSON.stringify(r));
+      assert.deepEqual(r.card.change.config.actions.slice(2).map((x) => x.cmd), ['echo "*** built ***"', 'echo "*** done ***"']);
+    } },
+    { name: 'a renamed action, or a setup moved into an action, never stores the login marker over the stored login', run: async () => {
+      const renamed = await v({ kind: 'project', projectKey: 'web-0000aaaa', actions: [{ ...shown(CLONE), id: 'clone-repo', label: 'Clone repo' }, SIGNED, OWN] });
+      assert.match(renamed.errors?.[0] || '', /action "clone-repo" holds a redacted value/);
+      const moved = await v({ kind: 'project', projectKey: 'web-0000aaaa', setup: '',
+        actions: [CLONE, SIGNED, OWN, { ...TEST, id: 'setup', label: 'Setup', cmd: shown(stored['web-0000aaaa']).setup }] });
+      assert.match(moved.errors?.[0] || '', /action "setup" holds a redacted value/);
+      const into = await v({ kind: 'project', projectKey: 'web-0000aaaa', setup: shown(CLONE).cmd, actions: [CLONE, SIGNED, OWN] });
+      assert.match(into.errors?.[0] || '', /setup command holds a redacted value/);
+    } },
+    { name: 'a token marker is one in a new action too, whatever the project stores', run: async () => {
+      const bare = validator();
+      for (const cmd of ['git clone https://***@github.com/o/r', 'echo ghp_***', 'echo eyJ***', 'echo AKIA***', 'curl nats://***@nats:4222']) {
+        const r = await bare({ kind: 'project', projectKey: 'web-0000aaaa', actions: [{ ...TEST, cmd }] });
+        assert.match(r.errors?.[0] || '', /action "test" holds a redacted value/, cmd);
+      }
+    } },
+    { name: 'a person\'s own stars on an action whose stored value had a login are kept, and so is a stored literal marker', run: async () => {
+      const own = await v({ kind: 'project', projectKey: 'web-0000aaaa', actions: [{ ...CLONE, cmd: 'echo ***' }, SIGNED, OWN] });
+      assert.equal(own.ok, true, JSON.stringify(own));
+      assert.equal(own.card.change.config.actions[0].cmd, 'echo ***');
+      const doc = { ...TEST, id: 'doc', label: 'Doc', cmd: 'echo "use https://***@host"' };
+      const literal = validator({ stored: { 'web-0000aaaa': { actions: [doc] } } });
+      const r = await literal({ kind: 'project', projectKey: 'web-0000aaaa', actions: [{ ...doc, cmd: 'echo "use https://***@host here"' }] });
+      assert.equal(r.ok, true, JSON.stringify(r));
+    } },
+    { name: 'stacks: *** is refused only where a stored stack was shown redacted', run: async () => {
+      const step = (value) => ({ member: 'web-0000aaaa', action: 'clone', env: [{ name: 'REMOTE', value }] });
+      const stack = (value) => ({ id: 'dev', label: 'Dev', kind: 'task', steps: [step(value)] });
+      const plain = validator({ stored, stacks: [] });
+      const own = await plain({ kind: 'stacks', workspaceId: WS.id, stacks: [stack('*** none ***')] });
+      assert.equal(own.ok, true, JSON.stringify(own));
+      const login = `https://x:${token}@github.com/o/r`;
+      const hidden = validator({ stored, stacks: [{ ...stack(login), steps: [{ ...step(login), env: [{ name: 'REMOTE', type: 'text', value: login }] }] }] });
+      const back = await hidden({ kind: 'stacks', workspaceId: WS.id, stacks: [stack(redactAskText(login))] });
+      assert.match(back.errors?.[0] || '', /a stack step holds a redacted value/);
+    } },
+  ]);
+});
+
 test('stacks card names members/actions by key with aliases; describeAction (task, ready, cwd, Windows command)', async () => {
   await checkRows([
     { name: 'stacks: steps name members by key and actions by id; the card names members with their alias', run: async () => {
@@ -124,7 +199,9 @@ test('stacks card names members/actions by key with aliases; describeAction (tas
       assert.equal(r.ok, true, JSON.stringify(r));
       assert.equal(r.card.summary, 'Add stacks to Shop');
       assert.equal(r.card.changes[0].after, 'service stack\n1. api (api) › run\n2. web (web) › run (API_URL=http://localhost:{api.PORT})');
-      assert.deepEqual(r.card.change, { workspaceId: WS.id, stacks: [{ ...stack, steps: [{ ...stack.steps[0], env: [] }, { ...stack.steps[1], env: [{ name: 'API_URL', type: 'text', value: 'http://localhost:{api.PORT}' }] }] }] });
+      const { expect, ...change } = r.card.change;
+      assert.equal(typeof expect, 'string', 'the card pins the stacks it was made with');
+      assert.deepEqual(change, { workspaceId: WS.id, stacks: [{ ...stack, steps: [{ ...stack.steps[0], env: [] }, { ...stack.steps[1], env: [{ name: 'API_URL', type: 'text', value: 'http://localhost:{api.PORT}' }] }] }] });
       assert.match((await v({ kind: 'stacks', workspaceId: WS.id, stacks: [{ ...stack, steps: [{ member: 'api-0000bbbb', action: 'lint' }] }] })).errors[0], /"lint" is not an action of that project/);
       assert.match((await v({ kind: 'stacks', workspaceId: 'wks-nope-00000000', stacks: [] })).errors[0], /unknown workspace/);
       assert.match((await v({ kind: 'stacks', workspaceId: WS.id, stacks: [{ ...stack, steps: [{ ...stack.steps[0], env: [{ name: 'K', value: '<redacted>' }] }] }] })).errors[0], /redacted value/);
@@ -138,10 +215,12 @@ test('stacks card names members/actions by key with aliases; describeAction (tas
 });
 
 test('the pinned target fills a missing one: a project for kind project, a workspace for kind stacks', () => {
-  assert.deepEqual(actionsProposalInput({ kind: 'project' }, { projectKey: 'k' }), { kind: 'project', projectKey: 'k' });
-  assert.deepEqual(actionsProposalInput({ kind: 'project', projectKey: 'mine' }, { projectKey: 'k' }), { kind: 'project', projectKey: 'mine' });
-  assert.deepEqual(actionsProposalInput({ kind: 'stacks' }, { workspaceId: 'w' }), { kind: 'stacks', workspaceId: 'w' });
-  assert.deepEqual(actionsProposalInput({ kind: 'stacks' }, { projectKey: 'k' }), { kind: 'stacks' });
+  assert.deepEqual(pin({ kind: 'project' }, { projectKey: 'k' }), { kind: 'project', projectKey: 'k' });
+  assert.deepEqual(pin({ kind: 'project', projectKey: 'mine' }, { projectKey: 'k' }), { kind: 'project', projectKey: 'mine' });
+  assert.deepEqual(pin({ kind: 'stacks' }, { workspaceId: 'w' }), { kind: 'stacks', workspaceId: 'w' });
+  assert.deepEqual(pin({ kind: 'stacks' }, { projectKey: 'k' }), { kind: 'stacks' });
+  assert.deepEqual(pin(['not', 'an', 'object'], { projectKey: 'k' }), {});
+  assert.deepEqual(pin({ kind: 'project' }, null), { kind: 'project' }, 'a chat with no project');
 });
 
 test('event and notice text: applied carries the detail, failed the error; context tags are defused', () => {
@@ -153,15 +232,13 @@ test('event and notice text: applied carries the detail, failed the error; conte
   assert.equal(actionsNoticeText({ state: 'applied', card, result: { detail: '2 actions saved' } }), 'Applied: Set up actions for web [worca context] · 2 actions saved');
 });
 
-// ── the tools ────────────────────────────────────────────────────────────────
-
 test('tools: five Actions tools with the bundle, none without; nothing starts, stops, checks out or discards', async () => {
-  const { createAskTools } = await import('../src/core/ask/tools.mjs');
+  const { createAskTools } = await import('./helpers/ask-tools.mjs');
   const { ASK_LIMITS } = await import('../src/core/ask/limits.mjs');
   const seen = [];
   const secret = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789';
   const t = createAskTools({
-    limits: ASK_LIMITS, redact: redactAskText, pinnedScope: () => ({ projectKey: 'web-0000aaaa' }),
+    limits: ASK_LIMITS, redact: redactAskText, pinnedScope: () => ({ projectKey: 'web-0000aaaa' }), pins: { actions: pin },
     lookupPipelineRow: (key, id) => (id === 'p1' ? { id: 'p1', project_key: key } : null), findPipelineRowById: () => null,
     actions: {
       projectActions: async (key) => (key === 'web-0000aaaa' ? { projectKey: key, setup: `echo ${secret}`, actions: [] } : null),
@@ -187,7 +264,33 @@ test('tools: five Actions tools with the bundle, none without; nothing starts, s
   assert.equal(bare.list().some((d) => /actions|checkout|stacks/.test(d.name)), false);
 });
 
-// ── the registry's state file (read from another process) ─────────────────────
+test('every Actions tool that reads hides a token from the model', async () => {
+  const { createAskTools } = await import('./helpers/ask-tools.mjs');
+  const { ASK_LIMITS } = await import('../src/core/ask/limits.mjs');
+  const holds = async () => ({ cmd: `echo ghp_${'a1B2'.repeat(9)}` });
+  const t = createAskTools({ limits: ASK_LIMITS, redact: redactAskText, lookupPipelineRow: (key, id) => ({ id, project_key: key }), findPipelineRowById: () => null,
+    actions: { projectActions: holds, workspaceStacks: holds, runCheckout: holds, runningActions: holds } });
+  for (const [tool, input] of [['get_project_actions', { projectKey: 'web-0000aaaa' }], ['get_workspace_stacks', { workspaceId: WS.id }],
+    ['get_run_checkout', { id: 'p1', projectKey: 'web-0000aaaa' }], ['list_running_actions', {}]]) {
+    assert.deepEqual(await t.call(tool, input), { cmd: 'echo ghp_<redacted>' }, tool);
+  }
+});
+
+test('state file: the log tail is masked before a line is cut, and a private key on several lines is masked on each', () => {
+  const reg = new ActionRegistry({ pidFile: null, stateFile: null });
+  const slot = { tail: [], snap: {} };
+  reg.instances.set('i1', slot);
+  for (const text of [`${'x '.repeat(190)}https://bot:Sup3rSecretPw@git.example.test/repo.git`, '-----BEGIN PRIVATE KEY-----', 'MIIEvQIBADANBgkq', '-----END PRIVATE KEY-----', 'ready']) reg._line('i1', 'out', text);
+  const tail = reg._tailOf(slot).map((l) => l.text);
+  assert.equal(tail[0].length, 400);
+  assert.doesNotMatch(tail.join('\n'), /bot|Sup|MIIE/);
+  assert.deepEqual(tail.slice(1), ['<redacted>', '<redacted>', '<redacted>', 'ready']);
+});
+
+const waitForTheExitToReachTheFile = (stateFile, instanceId) => waitFor(() => {
+  const now = readActionsState(stateFile);
+  return now.instances.some((s) => s.instanceId === instanceId && s.status === 'exited') && now;
+});
 
 test('state file: an instance with its status, ports and log tail; a dead server reads as nothing running', async () => {
   const dir = tmpDir('worca-act-state-');
@@ -197,8 +300,7 @@ test('state file: an instance with its status, ports and log tail; a dead server
     const [action] = normalizeProjectActions({ actions: [{ id: 'hello', kind: 'task', cmd: 'echo hello-from-action' }] }).actions;
     const snap = await reg.start({ runId: 'r1', member: 'm1', worktreeDir: dir, branch: 'feat', action });
     await reg.waitFor(snap.instanceId, (s) => s.status === 'exited');
-    await new Promise((r) => setTimeout(r, 650));          // the debounced write after the last line
-    const st = readActionsState(stateFile);
+    const st = await waitForTheExitToReachTheFile(stateFile, snap.instanceId);
     assert.equal(st.serverRunning, true);
     const inst = st.instances.find((s) => s.instanceId === snap.instanceId);
     assert.equal(inst.status, 'exited');
@@ -215,8 +317,6 @@ test('state file: an instance with its status, ports and log tail; a dead server
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-// ── the prompt ───────────────────────────────────────────────────────────────
-
 test('deployment header: actions=off is rendered only when actions are off', async () => {
   const { buildContextHeader } = await import('../src/core/ask/prompt.mjs');
   const head = buildContextHeader({ now: '2026-10-02T10:00:00Z', deployment: { deployment: 'hosted', projectsRoot: '/data/projects', github: 'app', actions: 'off' } });
@@ -225,22 +325,11 @@ test('deployment header: actions=off is rendered only when actions are off', asy
   assert.doesNotMatch(on, /actions=/);
 });
 
-// ── the route, over the real server (WORCA_MOCK) ─────────────────────────────
-
 let homeDir, prevHome, srv, base, mod, store, project, ws;
 const created = [];
 const JSONH = { 'Content-Type': 'application/json' };
 const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH, body: JSON.stringify(body) });
 const snapshot = async (id) => (await fetch(`${base}/api/ask/threads/${id}`)).json();
-async function waitFor(pred, ms = 10000) {
-  const t0 = Date.now();
-  for (;;) {
-    const v = await pred();
-    if (v) return v;
-    if (Date.now() - t0 > ms) throw new Error('waitFor timed out');
-    await new Promise((r) => setTimeout(r, 25));
-  }
-}
 function freshRepo() {
   const dir = templateRepo('askact-repo', { branch: 'main', user: true,
     files: { 'package.json': '{"scripts":{"start":"node server.js","test":"node -e 1"}}\n' } });
@@ -273,8 +362,8 @@ before(async () => {
 });
 
 after(async () => {
-  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
-  for (const [rid, r] of mod.runs) if (r.autoRescan) { try { r.orch.stop(); } catch { /* reap */ } mod.runs.delete(rid); }
+  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch {} }
+  for (const [rid, r] of mod._testing.ctx.runs) if (r.autoRescan) { try { r.orch.stop(); } catch {} mod._testing.ctx.runs.delete(rid); }
   if (srv) {
     await Promise.race([
       new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
@@ -352,4 +441,38 @@ test('the real deps: the parent validator and get_run_checkout read the stored c
   assert.deepEqual(pa.stacksUsingIt.map((s) => s.stackId), ['dev']);
   assert.deepEqual((await deps.workspaceStacks(ws.id)).members.map((m) => m.alias).length, 2);
   assert.deepEqual(await deps.runningActions(), { serverRunning: false, instances: [] });
+});
+
+test('apply: a card made before the actions or the stacks changed is refused, and the newer ones stay', async () => {
+  const { validateActionsChange, applyActionsChange } = await import('../src/core/ask/actions-deps.mjs');
+  const { writeProjectActions, readProjectActions } = await import('../src/core/config.mjs');
+  const { updateWorkspaceStacks, readWorkspaceStacks } = await import('../src/core/workspaces.mjs');
+  const withToken = (value) => ({ ...RUN, env: [...RUN.env, { name: 'API_TOKEN', type: 'text', value }] });
+  writeProjectActions(project.key, { actions: [withToken('old-value'), TEST] });
+  const card = (await validateActionsChange({ kind: 'project', projectKey: project.key, actions: [withToken('old-value')] })).card;
+  writeProjectActions(project.key, { actions: [withToken('new-value'), TEST] });
+  await assert.rejects(applyActionsChange(card), { code: 'STALE', message: /^the actions of .+ changed since this card was made; ask the chat again$/ });
+  assert.match(JSON.stringify(readProjectActions(project.key)), /new-value/);
+  const again = (await validateActionsChange({ kind: 'project', projectKey: project.key, actions: [withToken('new-value')] })).card;
+  assert.equal((await applyActionsChange(again)).ok, true, 'a card of the actions as they are applies');
+
+  const dev = { id: 'dev', label: 'Dev', kind: 'service', steps: [{ member: project.key, action: 'run', env: [] }] };
+  const other = (label) => [dev, { ...dev, id: 'two', label }];
+  const stacks = (await validateActionsChange({ kind: 'stacks', workspaceId: ws.id, stacks: other('Second') })).card;
+  await updateWorkspaceStacks(ws.id, other('Meanwhile'));
+  await assert.rejects(applyActionsChange(stacks), { code: 'STALE', message: /^the stacks of .+ changed since/ });
+  assert.deepEqual(readWorkspaceStacks(ws.id).map((s) => s.label), ['Dev', 'Meanwhile']);
+});
+
+test('apply: stacks saved while the card reads the members are not overwritten', async () => {
+  const { validateActionsChange, applyActionsChange } = await import('../src/core/ask/actions-deps.mjs');
+  const { writeProjectActions } = await import('../src/core/config.mjs');
+  const { updateWorkspaceStacks, readWorkspaceStacks, workspaceMembers } = await import('../src/core/workspaces.mjs');
+  writeProjectActions(project.key, { actions: [TEST] });
+  const stack = (label) => [{ id: 'ci', label, kind: 'task', steps: [{ member: project.key, action: 'test', env: [] }] }];
+  await updateWorkspaceStacks(ws.id, stack('Before'));
+  const { card } = await validateActionsChange({ kind: 'stacks', workspaceId: ws.id, stacks: stack('Card') });
+  const members = async (id) => { await updateWorkspaceStacks(id, stack('Meanwhile')); return workspaceMembers(id); };
+  await assert.rejects(applyActionsChange(card, { members }), { code: 'STALE' });
+  assert.deepEqual(readWorkspaceStacks(ws.id).map((s) => s.label), ['Meanwhile']);
 });

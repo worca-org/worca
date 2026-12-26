@@ -1,9 +1,3 @@
-// test/legacy-steps-engines.test.mjs — the legacy per-role steps (project_config.steps, the built-in Default
-// workflow's storage, written by the New-Pipeline Advanced → Agents rows and the CLI's setStep) apply on ANY run
-// engine, not just Claude Code. `owned`/`modelForEngine` keep a pick only when the run's engine can run it, so a
-// stale Claude Code pick on an opencode run (or vice versa) is dropped exactly like a node pick — never silently
-// misapplied and never ignored. Before the fix these rows were claude-only: the run window saved them on any engine,
-// but an opencode run discarded every one of them and fell back to the run model.
 import { test, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
@@ -13,8 +7,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
-// Settings.json lives under HOME and listGlobalModels() is empty under the test runner unless HOME is sandboxed and
-// WORCA_TEST_ALLOW_HOME_FALLBACK says so — required to seed an opencode global model the catalog will hold.
 const prevEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
 const home = tmpDir('worca-legacy-steps-home-');
 process.env.HOME = home;
@@ -46,7 +38,7 @@ const REGISTRY = Object.fromEntries(
 beforeEach(() => {
   mkdirSync(join(home, '.worca-cc'), { recursive: true });
 });
-afterEach(() => { /* settings persist between tests on purpose: re-seed below */ });
+afterEach(() => {});
 
 test('a per-role opencode step pick is honored on an opencode run of the Default workflow', async () => {
   await addGlobalModel({ id: 'opencode/big-pickle', engine: 'opencode', efforts: [] });
@@ -60,7 +52,6 @@ test('a per-role opencode step pick is honored on an opencode run of the Default
 });
 
 test('a per-role pick the run engine cannot run is dropped, never misapplied', async () => {
-  // planner -> opencode-only; implementer -> a Claude Code built-in that opencode cannot run.
   await setStep(PROJECT, 'planner', { model: 'opencode/big-pickle' });
   await setStep(PROJECT, 'implementer', { model: 'claude-haiku-4-5' });
 

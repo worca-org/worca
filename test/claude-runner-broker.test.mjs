@@ -1,9 +1,3 @@
-// test/claude-runner-broker.test.mjs
-// runClaude with the credential broker on (plans/credential-broker-design.html §5.2,
-// §8.2): a token is minted per spawn, reaches the CLI as its only credential, is
-// revoked when the process exits, and never survives in anything worca keeps. The
-// "CLI" is a stub that calls ANTHROPIC_BASE_URL with ANTHROPIC_AUTH_TOKEN, the way
-// the real one does, and prints stream-json.
 import { test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, chmod } from 'node:fs/promises';
@@ -12,6 +6,7 @@ import { readBrokerConfig } from '../src/broker/config.mjs';
 import { builtinSlots, mergeSlots } from '../src/broker/slots.mjs';
 import { startBroker } from '../src/broker/main.mjs';
 import { runClaude, brokerRouteFor } from '../src/core/claude-runner.mjs';
+import { _testing as claudeTesting } from '../src/core/engines/claude.mjs';
 import { resetBrokerClient } from '../src/core/broker-client.mjs';
 import { withBillTo } from '../src/core/billing.mjs';
 import { probeClaudeAuth } from '../src/core/preflight.mjs';
@@ -22,6 +17,7 @@ import { E2bExecEnv } from '../src/core/exec-env/e2b-env.mjs';
 import { scratchDirs, fixture, makeEnvOpts } from './helpers/e2b-fixture.mjs';
 import { STREAM_TIMEOUT_ENV, STREAM_TIMEOUT_ENV_KEYS } from '../src/core/model-env.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 const POSIX = { skip: process.platform === 'win32' ? 'the stub CLI is a POSIX script' : false };
 const SECRET = 'r'.repeat(48);
@@ -47,8 +43,6 @@ before(async () => {
   multi = await brokerFor('multi');
   dir = tmpDir('worca-broker-runner-');
   stub = join(dir, 'claude-stub.mjs');
-  // The stub: report what credentials it can see, call the broker like the CLI does,
-  // echo its own token into the transcript (a prompt injection would), exit.
   await writeFile(stub, `#!/usr/bin/env node
 const base = process.env.ANTHROPIC_BASE_URL;
 const tok = process.env.ANTHROPIC_AUTH_TOKEN || '';
@@ -92,10 +86,8 @@ test('a spawn gets its own token, and the CLI sees no other credential', POSIX, 
   assert.deepEqual(seen.ado, [], 'no Azure DevOps or Bitbucket key reaches claude');
   assert.equal(seen.base, `${process.env.WORCA_BROKER_URL}/p/anthropic`);
   assert.equal(up.requests.at(-1).headers['x-api-key'], GOOD_KEY, 'the broker added the real key');
-  // Redaction: the token the stub printed is gone from the result and every event.
   assert.match(r.text, /done wbt_\[redacted\]/);
   assert.ok(!JSON.stringify(events).match(/wbt_[A-Za-z0-9_-]{20,}/), 'no live token in any event');
-  // Revoked on exit: the broker has it revoked.
   await new Promise((res) => setTimeout(res, 50));
   const row = single.store.db.prepare('SELECT revoked_at, bill_to, kind FROM tokens ORDER BY created_at DESC LIMIT 1').get();
   assert.ok(row.revoked_at, 'revoked after the process exited');
@@ -104,7 +96,6 @@ test('a spawn gets its own token, and the CLI sees no other credential', POSIX, 
 
 test('the person in the async context is who the broker bills (multi mode); no person is refused', POSIX, async () => {
   useBroker(multi);
-  // No key saved for ada: the broker's "no key" error comes back as an auth failure.
   const err = await withBillTo('ada@acme.dev', () => runClaude({ bin: stub, prompt: 'hi', model: 'claude-sonnet-5' })).catch((e) => e);
   assert.ok(err instanceof Error);
   assert.match(err.message, /worca-broker: no Anthropic API key or Claude subscription for ada@acme\.dev/);
@@ -120,8 +111,6 @@ test('the person in the async context is who the broker bills (multi mode); no p
 });
 
 test('runClaude forwards billTo, spawnKind, runId and threadId to the spawn token', POSIX, async () => {
-  // The facade's destructure and its engine.run call are a gate: an option named in
-  // only one of them never reaches the broker. Each of the four lands in the token row.
   useBroker(single);
   await runClaude({
     bin: stub, prompt: 'hi', model: 'claude-sonnet-5',
@@ -146,8 +135,6 @@ test('a model routed straight to a provider is refused (keys must not bypass the
   assert.equal(classifyError(err), 'auth');
 });
 
-// A remote spawn (plans/model-relay-design.md §4, §7): an E2B env on the loopback fake whose `claude`
-// calls the model through the relay the way the CLI does. Records every route opened and closed.
 const scratch = scratchDirs(); after(scratch.cleanup);
 async function remoteEnv(t, { serverEnv = {}, call = true } = {}) {
   const seen = [];
@@ -215,13 +202,28 @@ test('a remote spawn with no broker on a first-party model: tool search and the 
   assert.doesNotMatch(JSON.stringify(envs), /server-oauth/, 'the server credential stays in worca');
 });
 
+async function mintedFor(billTo, owner, opts) {
+  await withBillTo(billTo, () => runClaude({ prompt: 'hi', model: 'claude-sonnet-5', asAgent: true, ...opts }), { owner });
+  return single.store.db.prepare('SELECT bill_to, isolated FROM tokens ORDER BY created_at DESC, rowid DESC LIMIT 1').get();
+}
+
+test('a local agent counts as isolated only when the run owner pays and has an agent user of their own', POSIX, async () => {
+  useBroker(single);
+  claudeTesting.set({ superviseSpawn: (o) => { o.cleanup(); return Promise.resolve({ text: '' }); } });
+  const isolated = async (billTo, owner) => (await mintedFor(billTo, owner, { bin: stub })).isolated;
+  try {
+    await withEnv({ WORCA_HOME: join(dir, 'home'), WORCA_AGENT_USER: 'agent', WORCA_AGENT_HOME: '/h', WORCA_AGENT_POOL: 'agent1', WORCA_AGENT_HOMES: '/homes' }, async () => {
+      assert.equal(await isolated('a@x', 'a@x'), 1);
+      assert.equal(await isolated('b@x', 'a@x'), 0, 'a teammate pays');
+      assert.equal(await isolated('c@x', 'c@x'), 0, 'no agent user is left: c shares one with a');
+    });
+  } finally { claudeTesting.reset(); }
+});
+
 test('remote subscription isolation follows the run owner', POSIX, async (t) => {
   useBroker(single);
   const { env, f } = await remoteEnv(t);
-  const isolatedOf = async (billTo, owner) => {
-    await withBillTo(billTo, () => runClaude({ cwd: f.repo, prompt: 'hi', model: 'claude-sonnet-5', execEnv: env, asAgent: true }), { owner });
-    return single.store.db.prepare('SELECT bill_to, isolated FROM tokens ORDER BY created_at DESC, rowid DESC LIMIT 1').get();
-  };
+  const isolatedOf = (billTo, owner) => mintedFor(billTo, owner, { cwd: f.repo, execEnv: env });
   assert.deepEqual({ ...await isolatedOf('a@x', 'a@x') }, { bill_to: 'a@x', isolated: 1 }, 'the owner pays: the sandbox is theirs alone');
   assert.deepEqual({ ...await isolatedOf('b@x', 'a@x') }, { bill_to: 'b@x', isolated: 0 }, 'a teammate resumes: not isolated');
 });
@@ -254,15 +256,12 @@ test('run preflight: every node\'s model is checked against the paying person\'s
   useBroker(multi);
   const fake = { claude: { model: null, mock: false } };
   const manifest = { nodes: [{ kind: 'agent', model: 'claude-sonnet-5' }, { kind: 'agent', model: '' }] };
-  // Ada has no Anthropic key in this broker: refused, naming the key and the model.
   const err = await withBillTo('ada@acme.dev', () => RunHarness.prototype._brokerPreflight.call(fake, manifest, {})).catch((e) => e);
   assert.ok(err instanceof Error);
   assert.match(err.message, /^Preflight failed: missing credentials: Anthropic API key or Claude subscription \(not added; needed by claude-sonnet-5\)/);
   assert.equal(err.errorClass, 'auth');
-  // No person behind the run in multi mode: refused.
   const none = await RunHarness.prototype._brokerPreflight.call(fake, manifest, {}).catch((e) => e);
   assert.match(none.message, /no signed-in person to charge/);
-  // Single mode with the key: passes.
   useBroker(single);
   await RunHarness.prototype._brokerPreflight.call(fake, manifest, {});
 });
@@ -272,21 +271,15 @@ test('run preflight: a workflow of script cards only needs no key; an agent card
   useBroker(multi);
   const fake = { claude: { model: 'claude-sonnet-5', mock: false } };
   const graph = (...kinds) => ({ version: 2, graph: { nodes: kinds.map((kind, i) => ({ id: `n${i}`, kind, ...(kind === 'agent' ? { model: '' } : {}) })) } });
-  // Ada has no Anthropic key, and the run names a Claude model: a script-only graph still starts.
   await withBillTo('ada@acme.dev', () => RunHarness.prototype._brokerPreflight.call(fake, graph('task', 'script', 'end'), {}));
-  // Nobody to charge, and nothing to charge for: no refusal either.
   await RunHarness.prototype._brokerPreflight.call(fake, graph('task', 'script', 'end'), {});
   const withAgent = await withBillTo('ada@acme.dev', () => RunHarness.prototype._brokerPreflight.call(fake, graph('task', 'script', 'agent', 'end'), {})).catch((e) => e);
   assert.match(withAgent?.message || '', /^Preflight failed: missing credentials: Anthropic API key/);
   const auto = await withBillTo('ada@acme.dev', () => RunHarness.prototype._brokerPreflight.call(fake, { ...graph('task', 'end'), auto: { status: 'deciding' } }, {})).catch((e) => e);
   assert.match(auto?.message || '', /^Preflight failed: missing credentials/);
-  // A mock run never needs a key, agent card or not.
   await withBillTo('ada@acme.dev', () => RunHarness.prototype._brokerPreflight.call({ claude: { model: null, mock: true } }, graph('task', 'agent', 'end'), {}));
 });
 
-// PR #502 merge guard: the credential-broker path (runViaBroker → runReal({...opts})) must keep the
-// workspace-map run-level spawn env (wsmap D9: the fan-out concurrency cap, background tasks off)
-// and the run-scoped --agents definitions. Both arrive through runClaude's dispatch object.
 test('the broker path keeps the run-level spawn env and the --agents definitions', POSIX, async () => {
   useBroker(single);
   const probe = join(dir, 'claude-env-probe.mjs');

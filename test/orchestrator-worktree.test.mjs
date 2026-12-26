@@ -1,4 +1,3 @@
-// test/orchestrator-worktree.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, mkdir } from 'node:fs/promises';
@@ -15,13 +14,8 @@ import { templateRepo } from './helpers/git-dir.mjs';
 import { stopAt, afterStarts } from './helpers/engines.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-useTempHome(after); // store writes -> isolated temp home, not real ~/.worca-cc
+useTempHome(after);
 
-// §6 mode-pinning rule: this file is the LEGACY single-project contract guard —
-// in-project worktree placement, C1/C2 lifecycle, verbatim branch semantics
-// (§10 rollback contract). Pinned explicitly since the Phase-5 default flip;
-// the detached-mode siblings live in test/run-root-layout.test.mjs and
-// test/orchestrator-workspace.test.mjs.
 const prevRunRootMode = process.env.WORCA_RUN_ROOT;
 process.env.WORCA_RUN_ROOT = 'legacy';
 after(() => {
@@ -39,14 +33,11 @@ async function freshRepo() {
 }
 
 test('legacy single-project run: worktree off main with derived worca-cc/ branch, agent work committed to the kept branch, worktree removed, no workspace discriminators', async () => {
-  // One legacy single-project run serves four former tests (one row each), among them
-  // orchestrator-workspace.test.mjs's single-project back-compat guard (same run, same pin).
   const repo = await freshRepo();
   const mainSha = spawnSync('git', ['-C', repo, 'rev-parse', 'main']).stdout.toString().trim();
   const orch = createOrchestrator({
     projectDir: repo, prompt: 'Add login flow', auto: true, claude: { mock: true }, branch: { source: 'main' },
   });
-  // Simulate an agent editing a file inside the worktree as soon as it exists.
   let injected = false;
   orch.on('state', (s) => {
     if (!injected && s.branch && s.branch.worktreeDir && existsSync(s.branch.worktreeDir)) {
@@ -69,7 +60,6 @@ test('legacy single-project run: worktree off main with derived worca-cc/ branch
       assert.match(posix(state.branch.worktreeDir), /\.worca-cc\/worktrees\//);
       assert.equal(state.branch.reusedExisting, false);
 
-      // The plan/review name linkage is persisted so a later delete is exact.
       assert.equal(typeof state.baseName, 'string');
       assert.match(state.datePrefix, /^\d{2}-\d{2}-\d{2}$/);
 
@@ -86,7 +76,6 @@ test('legacy single-project run: worktree off main with derived worca-cc/ branch
       assert.ok(injected, 'precondition: a file was injected into the worktree');
       const feature = orch.getState().branch.feature;
 
-      // The kept branch must have advanced past main and contain the agent's file.
       const featSha = spawnSync('git', ['-C', repo, 'rev-parse', feature]).stdout.toString().trim();
       assert.notEqual(featSha, mainSha, 'feature branch should carry a new commit, not still equal main');
       const fileInCommit = spawnSync('git', ['-C', repo, 'show', `${feature}:agent-output.txt`]);
@@ -97,32 +86,21 @@ test('legacy single-project run: worktree off main with derived worca-cc/ branch
       const state = orch.getState();
       assert.equal(state.target, undefined, 'no workspace discriminator on a single-project run');
       assert.equal(state.workspaceKey, undefined);
-      // P1 (Review Focus #4): a git run's state stays byte-identical — no Folder-run keys
       assert.equal('workMode' in state, false, 'no workMode on a git run');
       assert.equal('projectKey' in state, false, 'no stored projectKey on a git run');
-      // Phase 1 (run-root plumbing): the per-member maps are initialized in the
-      // constructor state literal so getState()'s snapshot shape is stable across modes
-      // and targets — a single-project run now carries a ONE-entry map keyed by its own
-      // projectKey (previously undefined). Nothing else about the single-project shape
-      // moved: `target`/`workspaceKey` stay absent and the scalars below are unchanged.
       const onlyKey = projectKey(repo);
       assert.deepEqual(Object.keys(state.checkpointRefs), [onlyKey], 'one-entry per-member ref map');
       assert.deepEqual(Object.keys(state.branches), [onlyKey], 'one-entry per-member branches map');
-      // The single-project branch object shape is unchanged.
       assert.ok(state.branch && typeof state.branch === 'object');
       assert.equal('workMode' in state.branch, false, 'no workMode in a git run\'s branch record');
       assert.equal(state.branch.source, 'main');
       assert.match(state.branch.feature, /^worca-cc\//);
-      // Pipeline routes to the PROJECT store, never workspaces/.
       assert.doesNotMatch(state.pipelineDir, /\/store\/workspaces\//);
       assert.match(posix(state.pipelineDir), new RegExp(`/store/${projectKey(repo)}/pipelines/`));
     } },
   ]);
 });
 
-// The branch is resolved and checked out during setup, before the first agent dispatch, so
-// the naming tests (this one and the HEAD-default source below) stop there instead of
-// running every node.
 test('explicit featureBranch is honored verbatim (after sanitize)', async () => {
   const repo = await freshRepo();
   const orch = createOrchestrator({
@@ -136,7 +114,6 @@ test('explicit featureBranch is honored verbatim (after sanitize)', async () => 
   assert.equal(orch.getState().branch.feature, 'feat/my-thing');
 });
 
-// ── C1: worktree lifecycle (teardown actually runs) ──────────────────────────
 function branchList(dir) {
   return spawnSync('git', ['-C', dir, 'branch', '--format=%(refname:short)'])
     .stdout.toString().split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
@@ -148,7 +125,6 @@ test('C1: on stop the worktree dir is removed but the branch is KEPT with partia
   const orch = createOrchestrator({
     projectDir: repo, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' },
   });
-  // Simulate an agent writing partial work into the worktree, THEN stop the run.
   let injected = false;
   orch.on('state', (s) => {
     if (s.branch && s.branch.worktreeDir && existsSync(s.branch.worktreeDir) && !injected) {
@@ -164,7 +140,6 @@ test('C1: on stop the worktree dir is removed but the branch is KEPT with partia
   const wtDir = orch.getState().branch.worktreeDir;
   assert.ok(!existsSync(wtDir), 'worktree dir should be removed on stop');
   assert.ok(branchList(repo).includes(feature), `branch ${feature} should be KEPT on stop`);
-  // The kept branch must carry the partial work committed up to the stop point.
   const featSha = spawnSync('git', ['-C', repo, 'rev-parse', feature]).stdout.toString().trim();
   assert.notEqual(featSha, mainSha, 'kept branch should carry the partial-work commit');
   const fileInCommit = spawnSync('git', ['-C', repo, 'show', `${feature}:partial.txt`]);
@@ -172,8 +147,6 @@ test('C1: on stop the worktree dir is removed but the branch is KEPT with partia
   assert.match(fileInCommit.stdout.toString(), /work in progress/);
 });
 
-// ── C2 / #693: a projectDir nested in an enclosing repo is refused, never git-inited ──
-// (an UNREGISTERED nested dir: git mode, L4 — e.g. a CLI run in a sub-folder)
 test('C2 (#693): a projectDir nested in an enclosing repo ends the run with a clear error; nothing is git-inited', async () => {
   const parent = tmpDir('worca-cc-parent-');
   created.push(parent);
@@ -190,7 +163,7 @@ test('C2 (#693): a projectDir nested in an enclosing repo ends the run with a cl
   const errors = [];
   orch.on('error', (e) => errors.push(e.message));
   const result = await orch.run();
-  assert.equal(result.status, 'error', JSON.stringify(result));   // terminal: not "Paused after an error"
+  assert.equal(result.status, 'error', JSON.stringify(result));
   assert.match(errors.join('\n'), /is inside the git repository at .*Worca runs only on the top folder of a git repository\. Add .* as a project and run there\./);
   assert.equal(existsSync(join(sub, '.git')), false, 'sub must NOT be git-inited');
   assert.ok(!branchList(parent).some((b) => b.startsWith('worca-cc/')), 'parent repo must have no worca-cc/* branches');
@@ -204,7 +177,7 @@ test('C2 (#693): where git cannot see the enclosing repo (a ceiling, a "dubious 
   await writeFile(join(parent, 'root.txt'), 'root\n'); gp(['add', '-A']); gp(['commit', '-qm', 'init']);
   const sub = join(parent, 'sub'); await mkdir(sub, { recursive: true }); await writeFile(join(sub, 'app.txt'), 'app\n');
   const prev = process.env.GIT_CEILING_DIRECTORIES;
-  process.env.GIT_CEILING_DIRECTORIES = realpathSync(parent);             // rev-parse in sub no longer finds parent
+  process.env.GIT_CEILING_DIRECTORIES = realpathSync(parent);
   try {
     const orch = createOrchestrator({ projectDir: sub, prompt: 'x', auto: true, claude: { mock: true } });
     const errors = [];
@@ -223,7 +196,6 @@ test('#693: a repository an older worca git-inited inside the user\'s repository
   gp(['init', '-q', '-b', 'main']); gp(['config', 'user.email', 't@t']); gp(['config', 'user.name', 't']);
   await writeFile(join(parent, 'root.txt'), 'root\n'); gp(['add', '-A']); gp(['commit', '-qm', 'init']);
   const sub = join(parent, 'sub'); await mkdir(sub, { recursive: true }); await writeFile(join(sub, 'app.txt'), 'app\n');
-  // What 1.10.0 left behind (run-harness _ensureGitCheckpointFor's old !isOwnRepo branch).
   const gs = (a) => spawnSync('git', a, { cwd: sub });
   gs(['init', '-q', '-b', 'main']); gs(['config', 'user.email', 'orchestrator@local']); gs(['config', 'user.name', 'orchestrator']);
   gs(['add', '-A']); gs(['commit', '-qm', 'orchestrator: initial checkpoint']);
@@ -272,7 +244,6 @@ test('source branch defaults to actual HEAD when not "main"', async () => {
   assert.equal(orch.getState().branch.source, 'master');
 });
 
-// ── Smart run naming (flag smartRunNaming): derived names go through the pattern ──
 async function withFlag(on, fn) {
   const prev = process.env.WORCA_FLAGS;
   process.env.WORCA_FLAGS = on ? 'smartRunNaming' : '-smartRunNaming';
@@ -302,7 +273,6 @@ test('smart naming on: a derived name that already exists gets the short run id;
   await withFlag(true, async () => {
     const repo = await freshRepo();
     const first = await branchOf(repo, { branch: { source: 'main' } });
-    // C14 (07-3): the first run stopped before it wrote anything, so its empty branch was dropped; make it exist again.
     assert.ok(!branchList(repo).includes(first.feature));
     spawnSync('git', ['-C', repo, 'branch', first.feature, 'main']);
     assert.ok(branchList(repo).includes(first.feature));

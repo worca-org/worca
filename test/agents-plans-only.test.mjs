@@ -1,5 +1,3 @@
-// test/agents-plans-only.test.mjs — the planning workflow writes plans only: few, big, each a list of tasks; and the run
-// that builds a plan works from those tasks. No prompt an agent reads names a slice as a unit of work.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -34,7 +32,6 @@ test('plans only: few, big, made of tasks', async () => {
       assert.doesNotMatch(neighbours, /slice/i);
       const body = implementerBody({ mode: 'implement', planPath: '/plans/x.md', taskPath: '/run/tasks/p1-t1.md', siblings: sibs });
       assert.doesNotMatch(body, /slice/i);
-      // The task text phases.mjs builds is the implementer sidecar's task directive, word for word.
       const directive = JSON.parse(read('implementer.meta.json')).inputs.find((p) => p.id === 'task').directive;
       assert.ok(body.startsWith(`${directive}\n\n`), 'phases.mjs and implementer.meta.json say the same');
     } },
@@ -44,7 +41,6 @@ test('plans only: few, big, made of tasks', async () => {
       assert.ok(dec.includes('\n## Draft the tasks\n'));
       assert.ok(dec.includes('<task-rules>') && dec.includes('</task-rules>'));
       assert.ok(dec.includes('Without a task list in the plan, prefer several small tasks over one thick one.'));
-      // The paragraph about the plan's tasks comes before the drafting rules.
       assert.ok(dec.indexOf('its tasks are your starting list') < dec.indexOf('## Draft the tasks'));
       assert.ok(dec.indexOf('## Ports') < dec.indexOf('its tasks are your starting list'));
     } },

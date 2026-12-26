@@ -1,14 +1,9 @@
-// test/ask-panel-history.test.mjs — worca Chat P1: the History aside, which hosts the Chats column (#948, #952): the
-// toggle (aria-pressed, data-history, a stored choice, open by default from 1100px), the overlay below 1100px (scrim,
-// Escape, a pick closes it), setHistoryOpen for P4, a pick that loads and routes once, delete through confirm, the
-// keyboard focus around deletes and refreshes, and refreshes that wait while Chat is hidden. The column's own rows,
-// views and keys: test/ui-chats-column.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makePanel, key, deleteFromList } from './helpers/ask-panel-harness.mjs';
 import { notify, chatSubject } from '../ui/public/feedback.mjs';
 
-const NOW = Date.parse('2026-10-11T12:00:00');   // local noon: the groups follow the browser's own day
+const NOW = Date.parse('2026-10-11T12:00:00');
 const iso = (ms) => new Date(ms).toISOString();
 const row = (id, title, at, extra = {}) => ({ id, title, createdAt: at, updatedAt: at, model: null, effort: null, sessionId: null, context: null, totals: {}, runLinks: 0, inFlight: false, tracking: false, waiting: false, ...extra });
 const LIST = {
@@ -32,7 +27,6 @@ function api(rec, list = LIST) {
 }
 const ticks = async (ctx, n = 3) => { for (let i = 0; i < n; i += 1) await ctx.tick(); };
 const listFetches = (rec) => rec.calls.filter((c) => c.startsWith('GET /api/ask/threads?')).length;
-/** Chat `id`'s row link in the Chats column; a row in the folded Older section unfolds it first. */
 function rowOf(ctx, id) {
   const sel = `[data-chat-history] a.runs-row[data-row-key="chat:${id}"]`;
   if (!ctx.doc.querySelector(sel)) ctx.doc.querySelector('[data-chat-history] [data-section="older"] .runs-sec-head')?.click();
@@ -148,7 +142,7 @@ test('a row opens its chat once and routes there; picking the open chat again re
   assert.equal(loads(), 1);
   assert.deepEqual(routes, [['ask_00000003', { replace: false }]]);
   assert.equal(pick().getAttribute('aria-current'), 'true');
-  ctx.panel.open({ threadId: 'ask_00000003' });                       // the address echo
+  ctx.panel.open({ threadId: 'ask_00000003' });
   pick().click();
   await ticks(ctx);
   assert.equal(loads(), 1, 'no reload');
@@ -196,7 +190,7 @@ test('a refresh still pending when Chat is left (inside its debounce) runs on th
   ctx.panel.open();
   await ticks(ctx);
   ctx.panel.pushServerFrame({ type: 'ask-title', threadId: 'ask_00000002', title: 'Renamed' });
-  ctx.panel.close();                                                  // inside the 250 ms debounce
+  ctx.panel.close();
   await new Promise((r) => setTimeout(r, 320));
   assert.equal(listFetches(rec), 1, 'nothing while hidden');
   ctx.panel.open();
@@ -251,7 +245,6 @@ test('leaving Chat closes the overlay (never a stored choice); a push column sta
   assert.equal(wide.panel.root.dataset.history, 'open', 'a push column is the user\'s choice');
 });
 
-// ---- deleting from the column; the overlay and the keyboard ----
 const LA_A = 'ask_0000000a';
 const LA_X = 'ask_0000000b';
 const laRow = (id, title, at = Date.now() - 60e3) => ({ id, title, createdAt: 't', updatedAt: new Date(at).toISOString(), model: null, effort: null, sessionId: null, context: null, totals: {} });
@@ -295,7 +288,7 @@ test('a delete from the column keeps keyboard focus in it, Cancel or not; below 
       let docRef = null;
       const ctx = makePanel({
         innerWidth: width,
-        confirm: async () => {                                         // the real confirmModal (.viewer-modal) focuses its button, then hides
+        confirm: async () => {
           const modal = docRef.createElement('div');
           modal.className = 'viewer-modal';
           const okBtn = docRef.createElement('button');
@@ -325,7 +318,6 @@ test('a delete from the column keeps keyboard focus in it, Cancel or not; below 
       assert.ok(inColumn(ctx), `${label}: focus stays in the column`);
     }
   }
-  // Deleting the OPEN chat from the overlay: home, the overlay closes like a pick, the composer has the focus.
   const ctx = makePanel({
     innerWidth: 900,
     fetchHandler: (url) => {
@@ -421,7 +413,7 @@ test('a shared "Delete all" naming the open chat refetches the column (other cha
   cleared = true;
   ctx.panel.pushServerFrame({ type: 'ask-history-cleared', threadIds: [LA_A] });
   assert.equal(ctx.doc.querySelector('.ask-title').textContent, 'New chat', 'the open chat was one of them: home');
-  await new Promise((r) => setTimeout(r, 400));                        // past THREADS_REFRESH_MS
+  await new Promise((r) => setTimeout(r, 400));
   await ticks(ctx);
   assert.deepEqual([...ctx.doc.querySelectorAll('[data-chat-history] a.runs-row')].map((a) => a.dataset.rowKey), [`chat:${L}`]);
 });
@@ -444,11 +436,11 @@ test('a chat deleted while its reply was still running never lights the Chat row
   ctx.panel.open({ threadId: null });
   await ticks(ctx);
   ctx.doc.querySelector('textarea.ask-input').value = 'hello';
-  ctx.doc.querySelector('[data-ask-send]').click();                   // this tab asked in chat A
+  ctx.doc.querySelector('[data-ask-send]').click();
   await ticks(ctx, 5);
   ctx.flush();
   ctx.panel.pushServerFrame({ type: 'ask-message', threadId: LA_A, message: { id: 'askm_00000009', role: 'system', text: 'x' } });
-  await new Promise((r) => setTimeout(r, 320));                        // the column lists A
+  await new Promise((r) => setTimeout(r, 320));
   await ticks(ctx);
   await deleteFromList(ctx, LA_A);
   await ticks(ctx, 6);
@@ -538,8 +530,8 @@ test('a refresh that reorders the rows keeps keyboard focus on the same chat', a
   const pickOf = (id) => rowOf(ctx, id);
   pickOf(LA_C).focus();
   order = [laRow(LA_C, 'C', t0), laRow(LA_A, 'A', t0 - 60e3), laRow(LA_X, 'X', t0 - 120e3)];
-  ctx.panel.pushServerFrame({ type: 'ask-title', threadId: LA_C, title: 'C' });   // a refresh frame (C moved to the top)
-  await new Promise((r) => setTimeout(r, 320));                        // past THREADS_REFRESH_MS
+  ctx.panel.pushServerFrame({ type: 'ask-title', threadId: LA_C, title: 'C' });
+  await new Promise((r) => setTimeout(r, 320));
   await ticks(ctx);
   assert.equal(ctx.doc.querySelector('[data-chat-history] a.runs-row').dataset.rowKey, `chat:${LA_C}`, 'precondition: C leads now');
   assert.equal(ctx.doc.activeElement, pickOf(LA_C));
@@ -562,7 +554,6 @@ test('below 1100px the head\'s New chat + closes the overlay, as a pick does (ne
   assert.equal(ctx.doc.activeElement, ctx.doc.querySelector('textarea.ask-input'), 'focus goes to the composer');
 });
 
-// ---- a chat's composer draft goes with the chat -----------------------------------------------------------------
 const DRAFTS_KEY = 'worca-cc.ask.drafts';
 const GONE = LIST.threads.map((t) => t.id);
 const savedKeys = (ctx) => Object.keys(JSON.parse(ctx.storage.getItem(DRAFTS_KEY) || '{}')).sort();
@@ -571,7 +562,6 @@ function typeIn(ctx, text) {
   box(ctx).value = text;
   box(ctx).dispatchEvent(new ctx.window.Event('input', { bubbles: true }));
 }
-/** Every chat of LIST and New chat hold a draft "draft <key>"; the panel ends on `open`. */
 async function withDrafts({ open = GONE[0], fetchHandler = api({}), ...overrides } = {}) {
   const ctx = makePanel({ fetchHandler, innerWidth: 1700, ...overrides });
   ctx.panel.open({ threadId: null });
@@ -659,7 +649,6 @@ test('a chat gone elsewhere (404 on open) loses its draft', async () => {
   assert.equal(box(ctx).value, 'draft new');
 });
 
-// ---- toasts about a chat leave with it ------------------------------------------------------------------------------
 const toastNames = (doc) => [...doc.querySelectorAll('#toasts > .toast .tt')].map((n) => n.textContent);
 const raiseChatToasts = (doc) => {
   const raise = (title, subject) => notify({ tone: 'err', title, subject, timeout: 0 }, { doc });
@@ -678,9 +667,8 @@ test('ask-thread-deleted drops that chat\'s toasts, keeps others, and touches no
   const before = state();
   ctx.panel.pushServerFrame({ type: 'ask-thread-deleted', threadIds: [LA_A] });
   assert.deepEqual(toastNames(ctx.doc), ['about X', 'untagged']);
-  // Even for the open chat the frame only takes its toasts along.
   ctx.panel.pushServerFrame({ type: 'ask-thread-deleted', threadIds: ['ask_00000001'] });
-  await new Promise((r) => setTimeout(r, 320));                        // past THREADS_REFRESH_MS
+  await new Promise((r) => setTimeout(r, 320));
   await ticks(ctx);
   assert.deepEqual(state(), before);
 });

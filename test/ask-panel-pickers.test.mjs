@@ -1,5 +1,3 @@
-// test/ask-panel-pickers.test.mjs — model picker, run-info, thread actions
-// (spec §10.6, D8, D13/D14). Catalog and threads come from the injected fetch.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -50,8 +48,6 @@ test('ask-panel-pickers: the effort pane lists the model\'s efforts and persists
       const max = [...ctx.doc.querySelectorAll('.ask-pop-model [role="menuitem"]')].find((b) => b.textContent.includes('max'));
       max.click();
       assert.equal(ctx.doc.querySelector('.ask-model-btn-effort').textContent, 'max');
-      // The user changed the EFFORT only, so the model slot stays unclaimed (model:null)
-      // and the backend default keeps winning it on the next load (D11).
       assert.deepEqual(JSON.parse(ctx.storage.getItem('worca-cc.ask.model')), { model: null, effort: 'max' });
     } },
     { name: 'ask-panel-pickers: picking a model with fewer efforts coerces the effort', run: async () => {
@@ -102,7 +98,7 @@ test('ask-panel-pickers: catalog fallback rules — an unknown or vanished store
       assert.deepEqual(JSON.parse(ctx.storage.getItem('worca-cc.ask.model')), { model: 'claude-opus-5-5', effort: 'high' });
     } },
     { name: 'ask-panel-pickers: an unknown stored model resets to the BACKEND default, not a hardcoded id', run: async () => {
-      const seed = makePanel({ fetchHandler: handler() });   // never opened: builds a storage, fetches nothing
+      const seed = makePanel({ fetchHandler: handler() });
       seed.storage.setItem('worca-cc.ask.model', JSON.stringify({ model: 'claude-gone-1', effort: 'high' }));
       const ctx = makePanel({
         fetchHandler: wideHandler({ ...CATALOG_WIDE, default: { model: 'my-corp-model', effort: 'high' } }),
@@ -110,7 +106,6 @@ test('ask-panel-pickers: catalog fallback rules — an unknown or vanished store
       });
       ctx.panel.open();
       await ctx.tick(); await ctx.tick();
-      // A stored pick that no longer exists IS repaired on disk — otherwise the dead id sticks forever.
       assert.deepEqual(JSON.parse(seed.storage.getItem('worca-cc.ask.model')), { model: 'my-corp-model', effort: 'high' });
       assert.equal(ctx.doc.querySelector('.ask-model-btn-label').textContent, 'Corp');
     } },
@@ -122,13 +117,10 @@ test('ask-panel-pickers: catalog fallback rules — an unknown or vanished store
       await ctx.tick(); await ctx.tick();
       assert.equal(ctx.doc.querySelector('.ask-model-btn-label').textContent, 'Haiku 4.5');
       assert.equal(ctx.doc.querySelector('.ask-model-btn-effort').textContent, 'medium');
-      // D11: a default the user never chose must not be written, or a later change to
-      // ASK_LIMITS.defaultModel would lose to it forever.
       assert.equal(ctx.storage.getItem('worca-cc.ask.model'), null, 'the backend default is not persisted');
     } },
     { name: 'ask-panel-pickers: a payload without `default` still falls back to the cold-start pick', run: async () => {
-      // Guards the three ui-* suites, whose /api/ask/models stubs ship {models,efforts} only.
-      const ctx = makePanel({ fetchHandler: handler() }); // CATALOG has no `default`
+      const ctx = makePanel({ fetchHandler: handler() });
       ctx.panel.open();
       await ctx.tick(); await ctx.tick();
       assert.equal(ctx.doc.querySelector('.ask-model-btn-label').textContent, 'Opus 5.5');
@@ -148,7 +140,6 @@ test('ask-panel-pickers: catalog fallback rules — an unknown or vanished store
       assert.deepEqual(JSON.parse(ctx.storage.getItem('worca-cc.ask.model')), { model: 'claude-haiku-4-5', effort: 'medium' }, 'storage untouched');
       assert.deepEqual(h.patches, [], 'the thread is not patched — its next send stores what is used');
 
-      // Nothing stored: the chain continues to the backend default, still unwritten.
       const h2 = threadsHandler({ threads: [gone] });
       const bare = makePanel({ fetchHandler: h2.fetchHandler });
       bare.storage.setItem('worca-cc.ask.thread', TID_A);
@@ -161,7 +152,6 @@ test('ask-panel-pickers: catalog fallback rules — an unknown or vanished store
     { name: 'ask-panel-pickers: a thread loaded BEFORE the catalog keeps its model once the catalog lands', run: async () => {
       let release;
       const models = new Promise((r) => { release = r; });
-      // A stored pick the catalog-arrival repair would write if it thought the pick was the browser's.
       const seed = makePanel({ fetchHandler: handler() });
       seed.storage.setItem('worca-cc.ask.model', JSON.stringify({ model: 'claude-haiku-4-5', effort: 'medium' }));
       const h = threadsHandler({ threads: [threadRow(TID_A, 'Alpha', 'claude-haiku-4-5', 'max')], models });
@@ -180,7 +170,6 @@ test('ask-panel-pickers: catalog fallback rules — an unknown or vanished store
   ]);
 });
 
-// A catalog with plugin entries + a backend default (the widened /api/ask/models).
 const CATALOG_WIDE = {
   models: [
     { id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: ['medium', 'high', 'xhigh', 'max'], custom: false, hasEnv: false },
@@ -213,9 +202,6 @@ async function openPicker(ctx) {
 test('ask-panel-pickers: picks — an effort-only change never pins the model; an open thread PATCHes {model,effort}; no thread PATCHes nothing', async () => {
   await checkRows([
     { name: 'ask-panel-pickers: an effort-only change does not pin the model (D11)', run: async () => {
-      // Changing the effort is routine. If it persisted the whole pick, the backend
-      // default would be authoritative exactly once per browser — the failure D11 exists
-      // to prevent — so the stored record has to say "this effort, no model".
       const ctx = makePanel({
         fetchHandler: wideHandler({ ...CATALOG_WIDE, default: { model: 'claude-haiku-4-5', effort: 'high' } }),
       });
@@ -225,8 +211,6 @@ test('ask-panel-pickers: picks — an effort-only change never pins the model; a
       assert.equal(ctx.doc.querySelector('.ask-model-btn-effort').textContent, 'medium');
       assert.deepEqual(JSON.parse(ctx.storage.getItem('worca-cc.ask.model')), { model: null, effort: 'medium' });
 
-      // Same browser, same storage, an operator who has since moved ASK_LIMITS.defaultModel:
-      // the new default reaches it, and the effort the user DID choose survives.
       const later = makePanel({
         fetchHandler: wideHandler({ ...CATALOG_WIDE, default: { model: 'claude-opus-5-5', effort: 'high' } }),
         storage: ctx.storage,
@@ -239,13 +223,11 @@ test('ask-panel-pickers: picks — an effort-only change never pins the model; a
         'adopting the backend default still writes nothing');
     } },
     { name: 'ask-panel-pickers: an effort picked BEFORE the catalog lands does not pin the cold-start model', run: async () => {
-      // A slow /api/ask/models renders the popover with no model rows but a live Effort
-      // row; picking there must not persist FALLBACK_PICK — a model the user never saw.
       const ctx = makePanel({
         fetchHandler: wideHandler({ ...CATALOG_WIDE, default: { model: 'my-corp-model', effort: 'high' } }),
       });
       ctx.panel.open();
-      ctx.doc.querySelector('[data-ask-model-btn]').click();   // no tick: st.catalog is still null
+      ctx.doc.querySelector('[data-ask-model-btn]').click();
       assert.deepEqual([...ctx.doc.querySelectorAll('.ask-pop-model .ask-model-item')], [], 'no model rows yet');
       ctx.doc.querySelector('[data-ask-effort-row]').click();
       [...ctx.doc.querySelectorAll('.ask-pop-model [role="menuitem"]')].find((b) => b.textContent === 'xhigh').click();
@@ -364,7 +346,6 @@ test('ask-panel-pickers: the context popover\'s Agents section lists agents with
       assert.match(pop.textContent, /claude-haiku-4-5/);
       assert.match(pop.textContent, /5\.3k tok/);
       assert.match(pop.textContent, /≈\$0\.62/);
-      // empty
       const ctx2 = makePanel({ fetchHandler: handler() });
       ctx2.panel.open();
       await ctx2.tick(); await ctx2.tick();
@@ -429,9 +410,6 @@ test('ask-panel-pickers: New chat clears the thread; the next send creates a fre
   assert.ok(ctx.fetchCalls.some((c) => c.url === '/api/ask/threads' && c.opts.method === 'POST'), 'thread created on send');
 });
 
-// Settings → "Delete all chat history" broadcasts ask-history-cleared (seq-less,
-// threadId-less). The panel must not keep a dead st.threadId in memory: any open
-// popover closes and the active chat resets exactly like the "+" button.
 test('ask-panel-pickers: ask-history-cleared closes the popover and resets the active thread', async () => {
   const ctx = makePanel({ fetchHandler: handler() });
   ctx.storage.setItem('worca-cc.ask.thread', TID);
@@ -449,7 +427,6 @@ test('ask-panel-pickers: ask-history-cleared closes the popover and resets the a
   assert.equal(ctx.storage.getItem('worca-cc.ask.thread'), null, 'stored thread forgotten');
   assert.equal(ctx.doc.querySelector('.ask-title').textContent, 'New chat');
   assert.equal(ctx.fetchCalls.length, fetchesBefore, 'no fetch — the rows are gone server-side');
-  // With no active thread the frame is inert.
   ctx.panel.pushServerFrame({ type: 'ask-history-cleared' });
   ctx.flush();
   assert.equal(ctx.doc.querySelector('.ask-title').textContent, 'New chat');
@@ -488,7 +465,6 @@ test('ask-panel-pickers (#422): hidden built-ins leave the list (default falls t
         default: { model: 'my-corp-model', effort: 'high' },
       };
       const base = handler();
-      // The stored pick is read when the panel is BUILT — seed storage first.
       const storage = new Map();
       const storageApi = { getItem: (k) => (storage.has(k) ? storage.get(k) : null), setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k) };
       storageApi.setItem('worca-cc.ask.model', JSON.stringify({ model: 'claude-opus-5-5', effort: 'high' }));
@@ -504,11 +480,6 @@ test('ask-panel-pickers (#422): hidden built-ins leave the list (default falls t
   ]);
 });
 
-// ---- the picker follows the conversation -------------------------------------
-// Each thread row carries the model/effort of its last send (or of a pick made
-// while it was open). A SWITCH shows that pick; a row without one, and a new
-// chat, get the browser-level pick (worca-cc.ask.model + the catalog default).
-// Nothing a switch shows is ever written to worca-cc.ask.model.
 const TID_A = 'ask_0000000a';
 const TID_B = 'ask_0000000b';
 const TID_C = 'ask_0000000c';
@@ -517,11 +488,6 @@ function threadRow(id, title, model, effort) {
   return { id, title, createdAt: 't', updatedAt: 't', model, effort, sessionId: null, context: null, totals: {} };
 }
 
-/**
- * Serves threads A/B/C from a mutable table (a PATCH updates it the way the
- * server's row does) and records every PATCH / send body. `models` may be a
- * promise, to hold the catalog back.
- */
 function threadsHandler({ threads, models = CATALOG_WIDE } = {}) {
   const rows = new Map(threads.map((t) => [t.id, { ...t }]));
   const patches = [];
@@ -553,7 +519,6 @@ function threadsHandler({ threads, models = CATALOG_WIDE } = {}) {
 
 async function settle(ctx) { for (let i = 0; i < 4; i++) await ctx.tick(); }
 
-/** Switch to the chat titled `title` (Alpha, Beta, Gamma), as app.js routes to it. */
 async function pickThread(ctx, title) {
   await openChat(ctx, { Alpha: TID_A, Beta: TID_B, Gamma: TID_C }[title]);
   await settle(ctx);
@@ -584,7 +549,7 @@ test('ask-panel-pickers: thread switch shows each thread\'s stored model; a mode
       assert.deepEqual(h.patches, [], 'a switch PATCHes nothing');
     } },
     { name: 'ask-panel-pickers: a thread with no stored model gets the browser-level pick, not the previous thread\'s', run: async () => {
-      const seed = makePanel({ fetchHandler: handler() });   // never opened: builds a storage
+      const seed = makePanel({ fetchHandler: handler() });
       seed.storage.setItem('worca-cc.ask.model', JSON.stringify({ model: 'claude-haiku-4-5', effort: 'medium' }));
       const h = threadsHandler({ threads: [A_OPUS_MAX, C_NO_MODEL] });
       const ctx = makePanel({ fetchHandler: h.fetchHandler, storage: seed.storage });
@@ -623,8 +588,6 @@ test('ask-panel-pickers: thread switch shows each thread\'s stored model; a mode
 });
 
 test('ask-panel-pickers: a same-thread resync does not revert a fresh pick', async () => {
-  // The row still says opus/max: the PATCH is best-effort, and a resync can
-  // outrun it. Reloading the SAME thread must not re-apply the row's pick.
   const h = threadsHandler({ threads: [A_OPUS_MAX] });
   const fetchHandler = (url, opts) => (opts.method === 'PATCH' ? { ok: false, status: 500, json: async () => ({}) } : h.fetchHandler(url, opts));
   const ctx = makePanel({ fetchHandler });
@@ -636,7 +599,7 @@ test('ask-panel-pickers: a same-thread resync does not revert a fresh pick', asy
   assert.deepEqual(pickerShows(ctx), ['Haiku 4.5', 'high']);
   const gets = () => ctx.fetchCalls.filter((c) => c.url === `/api/ask/threads/${TID_A}` && !c.opts.method).length;
   const before = gets();
-  ctx.panel.onHello([]);                  // a reconnect: resync → loadThread(same id)
+  ctx.panel.onHello([]);
   await settle(ctx);
   assert.equal(gets(), before + 1, 'the thread really was reloaded');
   assert.deepEqual(pickerShows(ctx), ['Haiku 4.5', 'high'], 'the fresh pick stands');

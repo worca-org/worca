@@ -1,10 +1,4 @@
-// test/helpers/fake-azure-boards.mjs — a fake Azure DevOps (Boards REST 7.1) for azure-boards-source's Ticket updates
-// (plans/ticket-updates-pr2-plan.md): one organization ("acme"), in memory, every request recorded. The connector's host
-// (https://dev.azure.com) is fixed and it takes an injected `fetch`, so the fake is that fetch: it answers real `Response`
-// objects (status, headers, JSON body) and opens no port. Never a real Azure DevOps.
 const st = (name, category) => ({ name, category });
-/** An Agile-process project: its work item types and their states (category per state), a custom type with a state only it
- *  has, a hidden type and a disabled one (neither is listed). */
 export const AGILE = [
   { name: 'Bug', states: [st('New', 'Proposed'), st('Active', 'InProgress'), st('Resolved', 'Resolved'), st('Closed', 'Completed')] },
   { name: 'Task', states: [st('New', 'Proposed'), st('Active', 'InProgress'), st('Closed', 'Completed'), st('Removed', 'Removed')] },
@@ -17,17 +11,12 @@ export const AGILE = [
 ];
 const ORG = 'acme';
 
-/**
- * @param {{token?:string, projects?:string[], types?:Record<string,object[]>, hidden?:Record<string,string[]>,
- *   items?:Array<{id:number, project:string, type:string, state:string}>, refusePatch?:{status:number, body:any}|null}} o
- */
 export function fakeAzureBoards(o = {}) {
   const opt = { token: 'pat', projects: ['Shop'], types: { Shop: AGILE }, hidden: { Shop: ['Code Review Request'] }, items: [], refusePatch: null, ...o };
   const items = new Map(opt.items.map((w) => [w.id, { ...w, comments: [] }]));
   const requests = [];
   const auth = `Basic ${Buffer.from(`:${opt.token}`).toString('base64')}`;
   const answer = (status, body) => new Response(body == null ? null : JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
-  // Azure DevOps reads a project name case-insensitively in a URL
   const projectOf = (name) => Object.keys(opt.types).find((k) => k.toLowerCase() === String(name).toLowerCase());
   const view = (w) => ({ id: w.id, rev: 1, fields: { 'System.Id': w.id, 'System.Title': `Item ${w.id}`, 'System.State': w.state,
     'System.WorkItemType': w.type, 'System.TeamProject': w.project, 'System.Tags': '', 'System.ChangedDate': '2026-10-01T00:00:00Z' } });
@@ -39,13 +28,17 @@ export function fakeAzureBoards(o = {}) {
     const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
     requests.push({ method, path: u.pathname, query: Object.fromEntries(u.searchParams), body, headers });
     if (headers.authorization !== auth) return answer(401, null);
-    const seg = u.pathname.split('/').filter(Boolean).map(decodeURIComponent);   // [org, project | '_apis', …]
+    const seg = u.pathname.split('/').filter(Boolean).map(decodeURIComponent);
     if (seg[0] !== ORG) return answer(404, { message: `VS800001: The organization ${seg[0]} does not exist.` });
     if (seg[1] === '_apis' && seg[2] === 'projects') return answer(200, { count: opt.projects.length, value: opt.projects.map((name) => ({ name })) });
     const project = projectOf(seg[1]);
     if (!project) return answer(404, { message: `VS800075: The project with id '${seg[1]}' does not exist, or you do not have permission to access it.` });
     const types = opt.types[project];
     const rest = seg.slice(2).join('/');
+    const version = u.searchParams.get('api-version');
+    if (/\/(?:states|comments)$/i.test(rest) && !/-preview/.test(version)) {
+      return answer(400, { message: `The requested version "${version}" of the resource is under preview. The -preview flag must be supplied in the api-version for such requests.` });
+    }
     if (method === 'GET' && rest === '_apis/wit/workitemtypes') {
       return answer(200, { count: types.length, value: types.map((t) => ({ name: t.name, isDisabled: !!t.isDisabled, states: t.states.map((s) => ({ ...s, color: '007acc' })) })) });
     }

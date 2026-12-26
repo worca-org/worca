@@ -1,4 +1,3 @@
-// test/secrets-refs.test.mjs — vault references, the owner check and the fixed refusal messages.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {

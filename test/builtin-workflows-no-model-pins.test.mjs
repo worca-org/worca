@@ -1,6 +1,3 @@
-// test/builtin-workflows-no-model-pins.test.mjs — the built-in graphs pin no model: every model a built-in runs on comes
-// from a Models page home, else Worca's factory default (src/core/factory-models.mjs). Walks the graph OBJECTS
-// (readWorkflow), so a value built through a constant is caught too.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -17,12 +14,8 @@ import { nodeTimeLimits } from '../src/core/graph/executor.mjs';
 useTempHome(after);
 
 const MODEL_RE = /claude-|\bsonnet\b|\bopus\b|\bhaiku\b/i;
-// The one allowed pin, with its reason: Lean's planner research lanes. On a routed node the sub-agent alias is swapped
-// for the same endpoint (phases.mjs sameEndpointSubagentDirective) and the tier aliases map to it (model-env.mjs
-// withTierModelEnv), so it works on a Copilot-only, signed-out install and stays as it is.
 const ALLOW = new Set(['wf_lean_build/n_plan/subagentModel']);
 
-/** Every [path, key, value] under a config, at any depth. */
 function* walk(value, path) {
   if (!value || typeof value !== 'object') return;
   for (const [k, v] of Object.entries(value)) {
@@ -32,8 +25,6 @@ function* walk(value, path) {
 }
 
 test('no built-in agent config names a model or an effort (Lean\'s planner sub-agent alias excepted)', async () => {
-  // The seeded rows a fresh home holds (Build a plan, plan 03 C8; Shaper, plan 07 C15) are walked too: readWorkflow reads
-  // them from the DB.
   const ids = [...RESERVED_WORKFLOW_IDS.filter((id) => id !== AUTO_WORKFLOW_ID), BUILD_PLAN_WORKFLOW_ID, SHAPER_WORKFLOW_ID];
   const hits = [];
   let agents = 0;

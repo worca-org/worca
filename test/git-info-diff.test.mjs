@@ -1,10 +1,9 @@
-// test/git-info-diff.test.mjs
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { rm, writeFile, mkdir, chmod } from 'node:fs/promises';
+import { rm, readFile, writeFile, mkdir, chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { diffNameStatus, diffNumstat, diffPatch } from '../src/core/git-info.mjs';
+import { diffNameStatus, diffNumstat, diffPatch, uncommittedPatch, untrackedPatch, _testing } from '../src/core/git-info.mjs';
 import { splitUnifiedDiff } from '../src/core/ask/tools.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -21,11 +20,10 @@ before(async () => {
   await writeFile(join(repo, 'keep.txt'), 'one\n');
   await writeFile(join(repo, 'gone.txt'), 'bye\n');
   git(['add', '-A']); git(['commit', '-qm', 'base']);
-  // mutate working tree
-  await writeFile(join(repo, 'keep.txt'), 'one\ntwo\n');   // modify
-  await writeFile(join(repo, 'new.txt'), 'fresh\n');        // add
-  await rm(join(repo, 'gone.txt'));                          // delete
-  git(['add', '-A', '-N']);                                 // intent-to-add new file
+  await writeFile(join(repo, 'keep.txt'), 'one\ntwo\n');
+  await writeFile(join(repo, 'new.txt'), 'fresh\n');
+  await rm(join(repo, 'gone.txt'));
+  git(['add', '-A', '-N']);
 });
 
 after(async () => { await rm(repo, { recursive: true, force: true }); });
@@ -59,7 +57,6 @@ test('the three diff helpers: A/M/D, numstat, patch against the working tree; em
 });
 
 test('ALL THREE helpers keep non-ASCII paths literal (core.quotePath=false)', async () => {
-  // its own repo: this one must not disturb the shared fixture's index
   const dir = tmpDir('worca-cc-quote-');
   try {
     const g = (args) => spawnSync('git', args, { cwd: dir, encoding: 'utf8' });
@@ -70,12 +67,8 @@ test('ALL THREE helpers keep non-ASCII paths literal (core.quotePath=false)', as
     await writeFile(join(dir, 'clé.pem'), 'SECRET=hunter2\n');
     g(['add', '-A', '-N']);
     const p = await diffPatch(dir, 'HEAD');
-    // git's default C-quotes the header to `diff --git "a/cl\303\251.pem" ...`, which every
-    // `diff --git a/X b/X` parser downstream (the ask tools, the History diff view) then misses.
     assert.match(p, /^diff --git a\/clé\.pem b\/clé\.pem$/m);
     assert.doesNotMatch(p, /\\303\\251/);
-    // …and the two row parsers have to agree with it: results.json listing
-    // `"cl\303\251.pem"` while the patch says `clé.pem` is the same path twice.
     assert.deepEqual((await diffNameStatus(dir, 'HEAD')).map((r) => r.path), ['clé.pem']);
     assert.ok((await diffNumstat(dir, 'HEAD')).has('clé.pem'), 'numstat is keyed by the literal path');
   } finally {
@@ -83,17 +76,28 @@ test('ALL THREE helpers keep non-ASCII paths literal (core.quotePath=false)', as
   }
 });
 
-// The a/ … b/ prefixes are not a git constant: diff.noprefix, diff.mnemonicPrefix
-// (c/ … w/), diff.srcPrefix/dstPrefix and diff.external all change or remove them,
-// and they come from the user's own ~/.gitconfig, so they apply to every worca
-// worktree. Every `diff --git a/X b/X` parser downstream then reads no header at
-// all: the file's body is swallowed by the previous section and bypasses the
-// protected-path filter, so a credential file reaches the model whole.
-// color.diff/color.ui=always is the same class of setting: it wraps every header in
-// SGR escapes (`\x1b[1mdiff --git …`), so the parser yields one path:null section
-// (get_run_diff then fails closed but silently empty) and the persisted patch is
-// unreadable by ui/public/diff-view.mjs.
-test('diffPatch pins a/ … b/ against every prefix-changing git setting', async () => {
+test('every patch pins the diff flags a person\'s git config could change: tracked, untracked and uncommitted', async () => {
+  const pinned = ['--no-color', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/'];
+  const outFile = join(repo, '.git', 'every-flag.patch');
+  const flagsOf = async (patch) => {
+    const calls = [];
+    _testing.setRunner((cmd, args, o) => { calls.push(args); return _testing.defaultRun(cmd, args, o); });
+    try { await patch(); } finally { _testing.setRunner(null); }
+    const [args] = calls.filter((a) => a[2] === 'diff');
+    assert.deepEqual(args.slice(0, 2), ['-c', 'core.quotePath=false']);
+    return args.slice(3, args.indexOf('--')).filter((a) => a.startsWith('-')).sort();
+  };
+  try {
+    assert.deepEqual(await flagsOf(() => diffPatch(repo, 'HEAD')), ['-M', '-l0', '--submodule=short', ...pinned].sort());
+    assert.deepEqual(await flagsOf(() => untrackedPatch(repo, 'new.txt')), ['--no-index', ...pinned].sort());
+    assert.deepEqual(await flagsOf(() => uncommittedPatch(repo, { outFile })),
+      ['--cached', '--binary', '--no-textconv', '--submodule=short', `--output=${outFile}.part`, ...pinned].sort());
+  } finally {
+    await rm(outFile, { force: true });
+  }
+});
+
+test('every patch pins a/ … b/ against every prefix-changing git setting', async () => {
   const dir = tmpDir('worca-cc-prefix-');
   try {
     const g = (args) => spawnSync('git', args, { cwd: dir, encoding: 'utf8' });
@@ -105,6 +109,8 @@ test('diffPatch pins a/ … b/ against every prefix-changing git setting', async
     await writeFile(join(dir, 'secrets/db.json'), 'DB_PASSWORD=hunter2\n');
     await writeFile(join(dir, 'server.pem'), 'PRIVATE KEY\n');
     g(['add', '-A', '-N']);
+    await writeFile(join(dir, 'loose.txt'), 'loose\n');
+    const outFile = join(dir, '.git', 'worca-uncommitted.patch');
     for (const [key, value] of [
       ['diff.noprefix', 'true'], ['diff.mnemonicPrefix', 'true'],
       ['diff.srcPrefix', 'x/'], ['diff.dstPrefix', 'y/'], ['diff.external', 'echo'],
@@ -113,11 +119,18 @@ test('diffPatch pins a/ … b/ against every prefix-changing git setting', async
       g(['config', key, value]);
       const p = await diffPatch(dir, 'HEAD');
       const headers = p.split('\n').filter((l) => l.startsWith('diff --git '));
-      // diff.external replaces the patch wholesale and emits no `diff --git` at all
       assert.equal(headers.length, 2, `${key}=${value}: both new files still get a header`);
       for (const h of headers) assert.match(h, /^diff --git a\/\S+ b\/\S+$/, `${key}=${value}: ${h}`);
       assert.match(p, /^diff --git a\/secrets\/db\.json b\/secrets\/db\.json$/m, `${key}=${value}`);
       assert.doesNotMatch(p, /\x1b\[/, `${key}=${value}: no SGR escapes anywhere in the patch`);
+      const { patch: loose } = await untrackedPatch(dir, 'loose.txt');
+      assert.match(loose, /^diff --git a\/loose\.txt b\/loose\.txt$/m, `${key}=${value}: an untracked file`);
+      assert.doesNotMatch(loose, /\x1b\[/, `${key}=${value}: an untracked file`);
+      assert.equal((await uncommittedPatch(dir, { outFile })).ok, true, `${key}=${value}`);
+      const uncommitted = await readFile(outFile, 'utf8');
+      assert.deepEqual(uncommitted.split('\n').filter((l) => l.startsWith('diff --git ')),
+        ['loose.txt', 'secrets/db.json', 'server.pem'].map((f) => `diff --git a/${f} b/${f}`), `${key}=${value}: uncommitted work`);
+      assert.doesNotMatch(uncommitted, /\x1b\[/, `${key}=${value}: uncommitted work`);
       g(['config', '--unset', key]);
     }
   } finally {
@@ -125,14 +138,6 @@ test('diffPatch pins a/ … b/ against every prefix-changing git setting', async
   }
 });
 
-// `diff.submodule=diff` is the same class of user setting, one level down: git
-// spawns an INNER `git diff` inside the submodule and propagates NONE of the outer
-// pins into it — not `--no-ext-diff`, not `-M`, not `-c core.quotePath=false`. With
-// `diff.external` in the user's ~/.gitconfig (the documented difftastic/delta setup)
-// or GIT_EXTERNAL_DIFF in the server's env, the inner patch therefore carries no
-// `diff --git` header at all, so splitUnifiedDiff appends it to the last section
-// sorted before the submodule path: a credential file inside the submodule ships
-// under that harmless file's name and inflates its counts.
 test('diffPatch pins --submodule=short: an external diff tool cannot smuggle a submodule file into the previous section', POSIX_SHIM, async () => {
   const root = tmpDir('worca-cc-sub-');
   const prevExt = process.env.GIT_EXTERNAL_DIFF;
@@ -157,16 +162,10 @@ test('diffPatch pins --submodule=short: an external diff tool cannot smuggle a s
     const base = g(['rev-parse', 'HEAD']).stdout.trim();
     await writeFile(join(dir, 'aaa.txt'), 'a\ntop changed\n');
     const gi = (args) => spawnSync('git', args, { cwd: join(dir, 'sub'), encoding: 'utf8' });
-    // The submodule working copy is a fresh clone — it inherits NO user identity
-    // from `subsrc`. Without these, the inner commit fails on a machine with no
-    // global git identity (CI), the submodule stays dirty, and the patch reads
-    // "+Subproject commit <same-hash>-dirty" instead of the new recorded commit.
     gi(['config', 'user.email', 't@t']); gi(['config', 'user.name', 't']);
     await writeFile(join(dir, 'sub', '.env'), 'A=SK-LIVE-REALSECRET-0001\n');
     gi(['add', '-A']); gi(['commit', '-qm', 'secret']);
 
-    // an external diff tool that prints the two file bodies: the shape every such
-    // tool has, and the one git gives no `diff --git` line of its own
     const tool = join(root, 'ext.sh');
     await writeFile(tool, '#!/bin/sh\necho "--- $2"\necho "+++ $5"\necho "@@ -1 +1 @@"\nsed "s/^/-/" "$2"\nsed "s/^/+/" "$5"\n');
     await chmod(tool, 0o755);
@@ -180,7 +179,6 @@ test('diffPatch pins --submodule=short: an external diff tool cannot smuggle a s
         `${via}: the submodule is a section of its own, under its own path`);
       assert.doesNotMatch(p, /SK-LIVE-REALSECRET-0001/, `${via}: the submodule's .env body never reaches the patch`);
       assert.match(p, /^\+Subproject commit [0-9a-f]{40}$/m, `${via}: only the recorded commit does`);
-      // …and the row parsers name the same file the patch does
       assert.deepEqual((await diffNameStatus(dir, base)).map((r) => r.path), ['aaa.txt', 'sub'], `${via}: name-status agrees`);
     }
   } finally {
@@ -190,12 +188,6 @@ test('diffPatch pins --submodule=short: an external diff tool cannot smuggle a s
   }
 });
 
-// `diff.renameLimit` is a user setting too, and below it git skips exhaustive
-// rename detection: a rename+edit OUT of a credential file then arrives as a
-// delete plus an ADD under the new, harmless name, whose `+` lines are the
-// credential file's retained content. get_run_diff's old-path check can only fire
-// on a pairing git actually made, so the pairing has to be ours to pin: `-l0` is
-// unlimited (git falls back to its own ceiling only when the option is absent).
 test('diffPatch pins -l0: diff.renameLimit cannot un-pair a rename out of a credential file', async () => {
   const dir = tmpDir('worca-cc-rename-');
   try {
@@ -207,8 +199,6 @@ test('diffPatch pins -l0: diff.renameLimit cannot un-pair a rename out of a cred
     g(['add', '-A']); g(['commit', '-qm', 'base']);
     g(['mv', '.env', 'env.sample']);
     await writeFile(join(dir, 'env.sample'), [...keys.slice(0, 19), 'KEY19=SK-LIVE-REALSECRET-0002\n'].join(''));
-    // rename detection is exhaustive only while the file count stays under the
-    // limit, so the leak needs one more added file than the limit allows
     await writeFile(join(dir, 'p1.txt'), 'p\n');
     await writeFile(join(dir, 'p2.txt'), 'q\n');
     g(['add', '-A']);
@@ -218,19 +208,12 @@ test('diffPatch pins -l0: diff.renameLimit cannot un-pair a rename out of a cred
     assert.equal(splitUnifiedDiff(p).find((s) => s.path === 'env.sample')?.oldPath, '.env',
       'so the section still carries the protected OLD path get_run_diff filters on');
     assert.doesNotMatch(p, /^diff --git a\/env\.sample b\/env\.sample$/m, 'the new name is not an independent add');
-    // …and the row parsers pair it too, so results.json and the patch agree
     assert.deepEqual((await diffNameStatus(dir, 'HEAD')).find((r) => r.path === 'env.sample'),
       { status: 'R', from: '.env', path: 'env.sample' });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
-
-// ── Phase 1 (§8.8): the optional trailing `pathspecs` parameter ───────────────
-// The three helpers gain an optional pathspec array appended AFTER the bare '--',
-// so _buildResults can pass the same exclusion set _commitWork uses. Exclude-only
-// pathspecs are valid git; no-arg callers are byte-identical (asserted above by the
-// three working-tree rows that pass nothing and still see every path).
 
 test(':(exclude) pathspecs (one or several) filter paths out of all three diff helpers', async () => {
   await checkRows([
@@ -258,10 +241,6 @@ test(':(exclude) pathspecs (one or several) filter paths out of all three diff h
   ]);
 });
 
-// Review of PR #376: `-M -l0` (unlimited rename detection) had no spawn bound and
-// the three diff helpers run on the Stop/error terminal path — a huge diff could
-// hang a stop on git. Every diff helper now passes DIFF_TIMEOUT_MS, and the
-// default runner honours it.
 test('diff helpers pass a timeout to the runner; the default runner kills a hung command', async () => {
   const gi = await import('../src/core/git-info.mjs');
   const seam = gi._testing || gi;

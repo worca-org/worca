@@ -1,48 +1,19 @@
-// src/core/chat/channel-worker-child.mjs
-// Persistent channel-worker bootstrap (chat-connectivity-design.md §4.4) — the
-// long-lived analog of plugin-shim-child.mjs. Runs with a scrubbed env
-// ({PATH, HOME}, the proxy and CA variables), so it imports NOTHING from the worca
-// core graph except the dependency-free channel-protocol module and env-proxy
-// (node builtins and undici, no store). Protocol: JSON-lines both ways;
-// first host frame is `hello` (config+secrets+state via stdin ONLY, never
-// argv/env); the process stays up until `shutdown`/stdin-EOF or a crash
-// (nonzero exit -> the supervisor restarts with backoff).
-//
-// The plugin module must export:
-//   createChannelWorker(ctx) -> { start(), stop(), send(chatId, msg, options),
-//                                 handleWebhook?(req), onConfig?(config), replyInteraction?(interactionId, text),
-//                                 react?(chatId, messageId, emoji, on), history?(chatId, before, limit),
-//                                 typing?(chatId, on), fetchFile?(ref, {maxBytes, signal}) -> {data: Uint8Array, contentType?} }
-//   validateConfig?(config)  -> {ok:true, identity?} | {ok:false, errors:[...]}
-// ctx = { apiVersion, platform, mock, config, state:{get,set}, log,
-//         emitMessage, emitInteraction, setStatus, shutdownSignal }
-//
-// `--check` argv mode (doctor / `worca plugin channel --check`): read hello,
-// run validateConfig once, write ONE result line, exit 0.
-
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
-import { encodeFrame, decodeFrame, isValidIncoming, isValidMessage, isValidInteraction, isValidSendOptions, CONNECTION_STATES, withoutInboundContext, FILE_LIMITS } from './channel-protocol.mjs';
+import { encodeFrame, decodeFrame, isValidIncoming, isValidMessage, isValidInteraction, CONNECTION_STATES, withoutInboundContext, FILE_LIMITS } from './channel-protocol.mjs';
 import { useEnvProxy, proxyNotice } from '../env-proxy.mjs';
 
 const CHECK_MODE = process.argv.includes('--check');
-const MAX_LOG_CHARS = 8 * 1024;
+const MAX_LOG_CHARS = 24 * 1024;
 
 function writeFrame(frame) {
   try { process.stdout.write(encodeFrame(frame)); return true; }
-  catch { return false; /* oversize/broken pipe */ }
+  catch { return false; }
 }
 
-// The worker's fetch() (and WebSocket) honors HTTP(S)_PROXY / NO_PROXY like
-// worca's own: same NO_PROXY merge, loopback always direct, in --check too. A
-// proxy that can't be applied is a warn line in the channel's log instead of a
-// bare "fetch failed"; --check has no log (its one result line is all the host reads).
 const proxyLine = proxyNotice(useEnvProxy());
 if (proxyLine?.level === 'warn' && !CHECK_MODE) writeFrame({ type: 'log', level: 'warn', msg: proxyLine.text });
 
-// stdout is protocol-reserved: any stray console.* from plugin code becomes a
-// log frame instead of corrupting the stream (shim-child rule, made survivable
-// for a persistent process).
 function shimConsole() {
   const to = (level) => (...args) => {
     const msg = args.map((a) => (typeof a === 'string' ? a : (() => { try { return JSON.stringify(a); } catch { return String(a); } })())).join(' ');
@@ -82,8 +53,6 @@ async function main() {
     mock: hello.mock === true,
     config,
     state: {
-      // get() prefers writes made this session; set() RECORDS and emits — the
-      // HOST persists via writePluginState (shim stateDelta semantics).
       get: async (k) => (stateSnapshot[k] ?? null),
       set: async (k, v) => {
         stateSnapshot[k] = v;
@@ -94,8 +63,6 @@ async function main() {
     },
     log: (level, msg) => writeFrame({ type: 'log', level: String(level || 'info'), msg: String(msg).slice(0, MAX_LOG_CHARS) }),
     emitMessage: (msg) => {
-      // v2 chat context (attachments / replyTo / history) is optional: a refused context is dropped with a warning and
-      // the message itself still goes through, exactly as from an older worker.
       let m = msg;
       if (!isValidIncoming(m) && m && typeof m === 'object' && isValidIncoming(withoutInboundContext(m))) {
         ctx.log('warn', 'emitMessage: invalid reply, history or attachments dropped');
@@ -107,11 +74,8 @@ async function main() {
       const full = withContext ? { ...base, ...(m.attachments !== undefined ? { attachments: m.attachments } : {}),
         ...(m.replyTo !== undefined ? { replyTo: m.replyTo } : {}), ...(m.history !== undefined ? { history: m.history } : {}) } : base;
       if (writeFrame({ type: 'inbound', msg: full })) return;
-      // Over the 1 MiB frame cap: the message without its context still fits.
       if (withContext && writeFrame({ type: 'inbound', msg: base })) ctx.log('warn', 'emitMessage: chat context over the frame cap dropped');
     },
-    // v2 (interactive channels): a component click / select / modal submit the worker has ALREADY acknowledged to the
-    // platform. Only the opaque ref and the chosen values travel; the platform's interaction token stays in the worker.
     emitInteraction: (evt) => {
       if (!isValidInteraction(evt)) { ctx.log('warn', 'emitInteraction: invalid interaction dropped'); return; }
       writeFrame({ type: 'interaction', evt: {
@@ -154,15 +118,10 @@ async function main() {
     if (shuttingDown) return;
     shuttingDown = true;
     shutdownController.abort();
-    try { await worker.stop?.(); } catch { /* best effort */ }
+    try { await worker.stop?.(); } catch {}
     process.exit(0);
   };
 
-  // start() owns the platform connection; ready (with optional identity, e.g.
-  // '@worca_bot' from getMe) is emitted by the CHILD once start resolves.
-  // A start() failure is a crash: nonzero exit -> supervisor backoff, and auth
-  // failures should setStatus('disconnected', ...) + return instead of throwing
-  // when a restart cannot help.
   let startInfo;
   try {
     startInfo = await worker.start?.();
@@ -210,7 +169,6 @@ async function main() {
       case 'react': {
         (async () => {
           try {
-            // Optional: a worker without it answers a permanent refusal (the host never retries it).
             if (typeof worker.react !== 'function') throw Object.assign(new Error('worker cannot add reactions'), { kind: 'plugin', permanent: true });
             await worker.react(frame.chatId, frame.messageId, frame.emoji, frame.on);
             writeFrame({ type: 'send-result', id: frame.id, ok: true });
@@ -230,7 +188,6 @@ async function main() {
       case 'typing': {
         (async () => {
           try {
-            // Optional: a worker without it answers a permanent refusal (the host then shows no typing indicator).
             if (typeof worker.typing !== 'function') throw Object.assign(new Error('worker cannot show typing'), { kind: 'plugin', permanent: true });
             await worker.typing(frame.chatId, frame.on);
             writeFrame({ type: 'send-result', id: frame.id, ok: true });
@@ -250,7 +207,6 @@ async function main() {
       case 'history': {
         (async () => {
           try {
-            // Optional: a worker without it answers a permanent refusal (the host then starts the chat without history).
             if (typeof worker.history !== 'function') throw Object.assign(new Error('worker cannot read channel history'), { kind: 'plugin', permanent: true });
             const messages = await worker.history(frame.chatId, frame.before, frame.limit);
             writeFrame({ type: 'send-result', id: frame.id, ok: true, detail: { messages: Array.isArray(messages) ? messages : [] } });
@@ -270,7 +226,6 @@ async function main() {
       case 'file': {
         (async () => {
           try {
-            // Optional: a worker without it answers a permanent refusal (the host lists the file as not downloaded).
             if (typeof worker.fetchFile !== 'function') throw Object.assign(new Error('worker cannot download files'), { kind: 'plugin', permanent: true });
             const signal = AbortSignal.any([shutdownController.signal, AbortSignal.timeout(frame.timeoutMs)]);
             const r = await worker.fetchFile(frame.ref, { maxBytes: frame.maxBytes, signal });
@@ -340,7 +295,6 @@ async function main() {
         ctx.log('warn', `unexpected host frame "${frame.type}" ignored`);
     }
   }
-  // stdin EOF = host died or closed us: treat as shutdown.
   await shutdown();
 }
 

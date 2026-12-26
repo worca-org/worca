@@ -1,6 +1,3 @@
-// test/api-exec-env-project.test.mjs — the per-project sandbox environment routes (plans/e2b-execution-design.md §18):
-// GET /api/exec-envs lists the registry; the spec PUT/DELETE, the backend-field PATCH and the build POST (202 + a
-// pollable job) — refused to agent callers and to pages on another origin; reading stays open.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -29,14 +26,13 @@ const post = (p, b) => call('POST', p, b ?? {});
 const put = (p, b) => call('PUT', p, b ?? {});
 const patch = (p, b) => call('PATCH', p, b ?? {});
 const del = (p) => call('DELETE', p);
-/** http.request, not fetch: fetch drops a caller-set Host (host-guard-ignores-port rule). */
 function rawRequest(method, path, body, headers) {
   const text = JSON.stringify(body);
   return new Promise((resolveP, rejectP) => {
     const req = http.request({ host: '127.0.0.1', port, path, method,
       headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(text), ...headers } }, (res) => {
       let data = ''; res.setEncoding('utf8'); res.on('data', (d) => { data += d; });
-      res.on('end', () => { let parsed = null; try { parsed = JSON.parse(data); } catch { /* not JSON */ } resolveP({ status: res.statusCode, body: parsed }); });
+      res.on('end', () => { let parsed = null; try { parsed = JSON.parse(data); } catch {} resolveP({ status: res.statusCode, body: parsed }); });
     });
     req.on('error', rejectP); req.end(text);
   });
@@ -120,7 +116,6 @@ test('the e2b sandbox network field: PATCH takes open or allow and shows the cho
   assert.equal(bad.status, 400); assert.equal(bad.body.code, 'EXEC_ENV_CONFIG_INVALID');
   assert.equal((await patch(`/api/projects/${key}/exec-env/config`, { backend: 'e2b', values: { egress: null } })).status, 200);
 });
-// (The "already running" 409 is pinned deterministically in exec-env-project-env; over HTTP it would depend on timing.)
 test('POST build answers 202 and the job ends done; the log is pollable', async () => {
   const unregister = _registerExecBackendForTests(lb.backend);
   try {
@@ -141,21 +136,20 @@ test('POST build without a spec is 409 EXEC_ENV_NO_SPEC; an unknown backend is 4
 });
 test('POST build without a backend picks the first that can build (e2b); a failed e2b build keeps no record', async () => {
   await put(`/api/projects/${key}/exec-env/spec`, { tools: [{ name: 'node', version: '24.21.0' }] });
-  const r = await post(`/api/projects/${key}/exec-env/build`, {});   // no backend: must not throw
+  const r = await post(`/api/projects/${key}/exec-env/build`, {});
   assert.equal(r.status, 202, JSON.stringify(r.body)); assert.equal(r.body.job.backend, 'e2b');
-  // the file runs with WORCA_MOCK=1 (as test/api-run-exec-env.test.mjs): the e2b fake cannot build
   const s = await waitFor(async () => { const g = await get(`/api/exec-env/builds/${r.body.job.id}`); return g.body.job.state !== 'running' && g.body; });
   assert.equal(s.job.state, 'error'); assert.match(s.job.error, /cannot be built in mock mode/);
   assert.equal((await get(`/api/projects/${key}/exec-env`)).body.backends.find((b) => b.name === 'e2b').build, null);
 });
 test('agent isolation: an agent caller cannot set the spec, a backend field or start a build (403)', async () => {
   process.env.WORCA_AGENT_USER = 'worca-agent';
-  process.env.WORCA_AGENT_HOME = join(homeDir, 'agent');      // the test/api-actions.test.mjs pattern
+  process.env.WORCA_AGENT_HOME = join(homeDir, 'agent');
   try {
     for (const r of [await put(`/api/projects/${key}/exec-env/spec`, {}), await del(`/api/projects/${key}/exec-env/spec`),
       await patch(`/api/projects/${key}/exec-env/config`, { backend: 'e2b', values: { template: 'x' } }),
       await post(`/api/projects/${key}/exec-env/build`, {})]) {
-      assert.equal(r.status, 403); assert.equal(r.body.code, 'AGENT_CALLER_BLOCKED');   // G1: the global gate refuses it before the route's own check
+      assert.equal(r.status, 403); assert.equal(r.body.code, 'AGENT_CALLER_BLOCKED');
     }
     assert.equal((await get(`/api/projects/${key}/exec-env`)).status, 403, 'G1: an agent caller reads nothing either');
   } finally { delete process.env.WORCA_AGENT_USER; delete process.env.WORCA_AGENT_HOME; }
@@ -163,7 +157,7 @@ test('agent isolation: an agent caller cannot set the spec, a backend field or s
 test('a page on another localhost port cannot set the spec (403)', async () => {
   const r = await rawRequest('PUT', `/api/projects/${key}/exec-env/spec`, { tools: [] },
     { host: `127.0.0.1:${port}`, origin: 'http://127.0.0.1:4401' });
-  assert.equal(r.status, 403);   // G10: the global Origin check refuses it before the route's own check
+  assert.equal(r.status, 403);
   const same = await rawRequest('PUT', `/api/projects/${key}/exec-env/spec`, { tools: [] },
     { host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}` });
   assert.equal(same.status, 200, 'the same origin is accepted');

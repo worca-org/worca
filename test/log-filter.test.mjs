@@ -1,6 +1,3 @@
-// test/log-filter.test.mjs
-// Pure log-filtering rules for the run-card / history log panes: which lines a
-// {source, level, step} filter shows.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { logLineVisible, compileLogFilter } from '../ui/public/log-filter.mjs';
@@ -34,20 +31,16 @@ test('logLineVisible: empty filter, then each axis (level, source, step, cycle, 
       assert.equal(logLineVisible(L(), { step: '' }), true);
     } },
     { name: 'cycle filter matches rec.cycle; attribution-less lines only show under all', run: () => {
-      // cycle: the feedback-loop rewind counter, orthogonal to step
       assert.equal(logLineVisible(L({ cycle: 2 }), { cycle: '2' }), true);
       assert.equal(logLineVisible(L({ cycle: 1 }), { cycle: '2' }), false);
       assert.equal(logLineVisible(L(), { cycle: '1' }), false, 'no cycle → hidden when a cycle is chosen');
       assert.equal(logLineVisible(L(), { cycle: '' }), true);
     } },
     { name: 'node axis matches rec.nodeId; attribution-less lines only show under all', run: () => {
-      // node / execution: the v2 graph attribution
       assert.equal(logLineVisible(L({ nodeId: 'n_impl' }), { node: 'n_impl' }), true);
       assert.equal(logLineVisible(L({ nodeId: 'n_plan' }), { node: 'n_impl' }), false);
       assert.equal(logLineVisible(L(), { node: 'n_impl' }), false, 'no nodeId → hidden when a node is chosen');
       assert.equal(logLineVisible(L(), { node: '' }), true);
-      // The `== null` half of the guard is what keeps the literal ids 'null' /
-      // 'undefined' from matching an unattributed line (String(null) === 'null').
       assert.equal(logLineVisible(L({ nodeId: null }), { node: 'null' }), false, 'a null nodeId never matches the literal "null"');
       assert.equal(logLineVisible(L(), { node: 'undefined' }), false, 'a missing nodeId never matches the literal "undefined"');
     } },
@@ -89,8 +82,6 @@ test('logLineVisible: axes compose (AND); cycle and step are independent', async
   ]);
 });
 
-// ── search ──────────────────────────────────────────────────────────────────
-
 test('logLineVisible: search is a case-insensitive substring of text only, safe on text-less records', async () => {
   await checkRows([
     { name: 'search is a case-insensitive substring of the text', run: () => {
@@ -108,8 +99,6 @@ test('logLineVisible: search is a case-insensitive substring of text only, safe 
     } },
   ]);
 });
-
-// ── compiled filters ────────────────────────────────────────────────────────
 
 test('compileLogFilter matches logLineVisible on every axis', () => {
   const recs = [

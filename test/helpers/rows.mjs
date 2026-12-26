@@ -1,8 +1,3 @@
-// test/helpers/rows.mjs — table tests that fail per row without t.test() subtests
-// (subtests count as tests; the suite-reduction merges must not). Every row runs;
-// one AssertionError at the end names every failing row by its original test title,
-// each followed by that row's own error message. The message is built here, so it
-// never depends on how node renders a deepEqual diff.
 import assert from 'node:assert/strict';
 
 export async function checkRows(rows) {

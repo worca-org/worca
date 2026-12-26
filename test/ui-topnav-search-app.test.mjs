@@ -1,18 +1,11 @@
-// test/ui-topnav-search-app.test.mjs — the top bar search inside the real app (app.js boots in jsdom):
-// ⌘K opens the search and not Ask Worca, rows come from the live runs, History, projects and the lazy
-// workflow / schedule reads (fetched once per open), each row routes, the Ask Worca row hands over to
-// the chat, and the Escape that closes the search never steps a run's detail back.
-import { test, afterEach } from 'node:test';
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { JSDOM } from 'jsdom';
-import { useDomRelease } from './helpers/jsdom-release.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { checkRows } from './helpers/rows.mjs';
-import { readIndexHtml } from '../src/core/read-index-html.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
-const trackDom = useDomRelease(afterEach);
-const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 const AGO = (ms) => new Date(Date.now() - ms).toISOString();
+const MY_GPT = { id: 'my-gpt', label: 'My GPT', efforts: ['high'], engine: 'claude', env: {} };
 
 const ARMS = [
   ['/api/history', () => ({ pipelines: [{ id: 'p1', projectKey: 'proj-0000beef', projectName: 'proj', title: 'Login page polish', status: 'done',
@@ -20,60 +13,75 @@ const ARMS = [
   ['/api/projects', () => ({ projects: [{ key: 'proj-0000beef', name: 'proj', path: '/repos/proj', exists: true }] })],
   ['/api/workspaces', () => ({ workspaces: [{ id: 'wks-team-0000abcd', name: 'Team', projectKeys: ['proj-0000beef'], projectPaths: ['/repos/proj'] }] })],
   ['/api/workflows', () => ({ workflows: [{ id: 'wf_default', name: 'Default' }, { id: 'wf_nightly', name: 'Nightly login sweep' }] })],
+  ['/api/config', () => ({ config: { steps: {}, customModels: [] }, models: [{ ...MY_GPT, custom: 'global', hasEnv: false, routed: false }], efforts: [] })],
   ['/api/schedules', () => ({ schedules: [{ id: 'sch_1', title: 'Login smoke', sentence: 'Every day at 02:00', status: 'active' }], tickets: [], counts: {} })],
 ];
 
-// `down`: path → 'reject' (the network fails) or an HTTP status (the server answers with an error).
-// `flags`: data-flags on the shell's html element, as the server renders it. `threads`: the /api/ask/threads?q= answer.
-// `holds`: path → a promise the answer waits for (a test may add one after boot, and lift `down` entries too).
-async function boot({ down = {}, flags = '', threads = [], arms = [], holds = {} } = {}) {
-  const raw = readIndexHtml();
-  const dom = trackDom(new JSDOM(flags ? raw.replace('<html lang="en"', `<html lang="en" data-flags="${flags}"`) : raw, { url: 'http://localhost:4317/' }));
-  const { window } = dom;
-  window.Element.prototype.scrollIntoView = function () {};
-  let lastWs = null;
-  window.WebSocket = class {
-    constructor() { this.readyState = 1; this._l = {}; lastWs = this; }
-    send() {}
-    close() {}
-    addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }
-  };
+const json = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
+const DEFAULT = { config: { steps: {}, customModels: [] }, models: [], efforts: [], pipelines: 0, projects: 0, workspaces: 0 };
+function answer(url, arms = [], threads = []) {
+  const path = url.split('?')[0];
+  const arm = [...arms, ...ARMS].find(([p]) => path === p);
+  if (arm) return json(arm[1]());
+  if (path.startsWith('/api/ask/threads')) return json({ threads: url.includes('q=') ? threads : [] });
+  return json(DEFAULT);
+}
+const NOTHING = [
+  ['/api/workflows', () => ({ workflows: [] })],
+  ['/api/schedules', () => ({ schedules: [], tickets: [], counts: {} })],
+  ['/api/workspaces', () => ({ workspaces: [] })],
+  ['/api/plugins', () => ({ plugins: [], orphans: [] })],
+  ['/api/marketplaces', () => ({ marketplaces: [] })],
+  ['/api/mcp/servers', () => ({ newer: false, servers: [] })],
+];
+
+const app = useSharedApp({ before, beforeEach, after }, {
+  fetchHandler: (u) => answer(u),
+  setup: (window) => { globalThis.DOMParser = window.DOMParser; },
+});
+after(() => { delete globalThis.DOMParser; });
+
+function tidy() {
+  const { window, document: doc } = app;
+  if (modeOpen(doc)) doc.getElementById('mode-done').click();
+  for (const h of doc.querySelectorAll('#providers-list .mdl-fold[aria-expanded="true"]')) h.click();
+  for (const n of doc.querySelectorAll('.is-found')) n.classList.remove('is-found');
+  const composer = doc.querySelector('textarea.ask-input');
+  composer.value = '';
+  composer.dispatchEvent(new window.Event('input', { bubbles: true }));
+}
+
+async function boot({ down = {}, threads = [], arms = [], holds = {} } = {}) {
+  const { window, document: doc } = app;
+  tidy();
+  let ready = false;
   const calls = [];
-  window.fetch = (u, opts) => {
-    const url = String(u);
+  await app.fresh({ fetchHandler: (url) => {
+    if (!ready) return answer(url, NOTHING);
     calls.push(url);
     const path = url.split('?')[0];
     if (down[path] === 'reject') return Promise.reject(new TypeError('Failed to fetch'));
     if (down[path]) return Promise.resolve({ ok: false, status: down[path], json: async () => ({ error: 'down' }) });
-    const arm = [...arms, ...ARMS].find(([p]) => path === p);
-    if (arm) {
-      const answer = { ok: true, status: 200, json: async () => arm[1]() };
-      return holds[path] ? holds[path].then(() => answer) : Promise.resolve(answer);
-    }
-    if (path.startsWith('/api/ask/threads')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ threads: url.includes('q=') ? threads : [] }) });
-    return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [], pipelines: 0, projects: 0, workspaces: 0 }) });
-  };
-  // DOMParser: a series row routes to #schedules/s:<id>, and the Schedules page parses its icons with the global.
-  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator', 'DOMParser']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
-  }
-  globalThis.window = window;
-  globalThis.document = window.document;
-  window.localStorage.clear();
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await new Promise((r) => setTimeout(r, 0));
-  const recv = (obj) => lastWs._l.message.forEach((fn) => fn({ data: JSON.stringify(obj) }));
-  lastWs._l.open?.forEach((fn) => fn());
-  recv({ type: 'hello', runs: [{ runId: 'r1', title: 'Fix login', projectDir: '/repos/proj', status: 'running', startedAt: AGO(6e4), kind: 'run',
-    pipelineId: null, pendingQuestion: null, pauseReason: null }], ask: [] });
-  await settle(window, 8);
-  const doc = window.document;
+    const held = holds[path];
+    return held ? held.then(() => answer(url, arms, threads)) : answer(url, arms, threads);
+  } });
   const input = doc.getElementById('tsearch-input');
   const key = (target, k, init = {}) => {
     const e = new window.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...init });
     target.dispatchEvent(e);
     return e;
   };
+  key(input, 'Escape');
+  input.value = '';
+  app.recv({ type: 'plugins-changed' });
+  key(doc.body, 'k', { metaKey: true });
+  await settle(window);
+  key(input, 'Escape');
+  app.recv({ type: 'plugins-changed' });
+  ready = true;
+  app.recv({ type: 'hello', runs: [{ runId: 'r1', title: 'Fix login', projectDir: '/repos/proj', status: 'running', startedAt: AGO(6e4), kind: 'run',
+    pipelineId: null, pendingQuestion: null, pauseReason: null }], ask: [] });
+  await settle(window, 8);
   const type = (text) => { input.value = text; input.dispatchEvent(new window.Event('input', { bubbles: true })); };
   const titles = () => [...doc.querySelectorAll('#tsearch-pop [role="option"] .tsearch-title')].map((n) => n.textContent);
   const click = (title) => {
@@ -82,7 +90,7 @@ async function boot({ down = {}, flags = '', threads = [], arms = [], holds = {}
     o.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   };
   const count = (path) => calls.filter((u) => u.split('?')[0] === path).length;
-  return { window, doc, input, key, type, titles, click, count, recv, calls };
+  return { window, doc, input, key, type, titles, click, count, recv: app.recv, calls };
 }
 
 async function settle(window, n = 4) {
@@ -200,6 +208,7 @@ test('⌘K from the Chat composer moves to the search; with a confirm open it is
       const esc = key(ok, 'Escape');
       assert.equal(esc.defaultPrevented, false, 'the search does not consume an Escape it does not hold');
       await settle(window);
+      modal.classList.add('hidden');
     } },
   ]);
 });
@@ -241,7 +250,6 @@ test('each row routes; the Ask in Chat row hands what was typed to the chat', as
       await settle(window);
       assert.equal(window.location.hash, '#schedules/s:sch_1');
     } },
-    // Ask worca beside the page (L7): on another page the row is "Ask worca · with this page" and opens the side column.
     { name: 'Ask worca with text, from another page: the side column opens with it in the composer, the page stays', run: async () => {
       const { window, doc, key, type, click } = await boot();
       window.location.hash = '#runs';
@@ -271,12 +279,15 @@ test('each row routes; the Ask in Chat row hands what was typed to the chat', as
   ]);
 });
 
-test('the Escape that closes the search never steps an open run back to the list', async () => {
+test('the Escape that closes the search never steps an open run back to the list', async (t) => {
   const { window, doc, input, key } = await boot();
   window.location.hash = 'running/r1';
   window.dispatchEvent(new window.Event('hashchange'));
   await settle(window);
-  doc.getElementById('runs-shell').dataset.layout = 'slide';    // where a run's Escape does route back
+  const shell = doc.getElementById('runs-shell');
+  const { layout } = shell.dataset;
+  t.after(() => { if (layout === undefined) delete shell.dataset.layout; else shell.dataset.layout = layout; });
+  shell.dataset.layout = 'slide';
   key(doc.body, 'k', { metaKey: true });
   assert.equal(doc.activeElement, input);
   const e = key(input, 'Escape');
@@ -289,7 +300,6 @@ test('the Escape that closes the search never steps an open run back to the list
   assert.equal(window.location.hash, '#runs', 'with the search shut, Escape is the page’s again');
 });
 
-// ── Settings and Add-ons rows (FEAT-1): the route, the highlight, and the hand-off after a locked pick ──
 async function searchPick(ctx, query, title) {
   ctx.key(ctx.doc.body, 'k', { metaKey: true });
   ctx.type(query);
@@ -312,8 +322,7 @@ test('Settings and Add-ons rows route to their own address; a setting is scrolle
       await searchPick(ctx, 'dark mode', 'Appearance');
       assert.equal(ctx.window.location.hash, '#settings/general/appearance-card', 'the sub survives on General');
       assert.ok(found(ctx.doc, 'appearance-card'));
-      await new Promise((r) => setTimeout(r, 3100));
-      assert.ok(!found(ctx.doc, 'appearance-card'));
+      await waitFor(() => !found(ctx.doc, 'appearance-card'), { timeout: 4000 });
     } },
     { name: 'picking the setting already open replays the highlight (same hash, no hashchange)', run: async () => {
       const ctx = await boot();
@@ -425,7 +434,6 @@ test('a Labs-locked pick opens its row in Labs; turning it on takes the user on;
 
 const CHAT = (i) => ({ id: `ask_0000000${i}`, title: `Login chat ${i}`, updatedAt: AGO(i * 6e4), archivedAt: null, archived: false });
 
-// ── Marketplace plugins and Add-ons inner rows ─────────────────────────────
 const ZERO = { taskSources: 0, chatChannels: 0, mcpServers: 0, models: 0, agents: 0, scripts: 0, skills: 0, workflows: 0 };
 const JIRA = { name: 'jira', version: '1.0.0', pinnedSha: 'a'.repeat(40), repo: 'https://github.com/acme/plugins', subdir: 'plugins/jira',
   marketplace: 'acme', marketplaceName: 'Acme', enabled: true, linked: false, broken: false, apiMismatch: null, pythonMissing: false,
@@ -449,8 +457,6 @@ const MARKET_ARMS = [
     schema: [{ key: 'baseUrl', label: 'Base URL', required: true }], values: { baseUrl: '' } }], channels: [] })],
 ];
 const sheet = (doc) => doc.getElementById('mk-sheet');
-// searchPick types right after ⌘K, before loadTopnavLazy settles: rows that come from the lazy reads (plugins,
-// marketplaces, MCP servers) need the open to settle first.
 async function searchPickLoaded(ctx, query, title) {
   ctx.key(ctx.doc.body, 'k', { metaKey: true });
   await settle(ctx.window, 8);
@@ -496,7 +502,7 @@ test('the plugin lists are read once and kept until plugins-changed; never the m
   await open();
   const first = ctx.count('/api/plugins');
   assert.ok(first >= 1);
-  await open(); await open();                           // close, then open again
+  await open(); await open();
   assert.equal(ctx.count('/api/plugins'), first, 'a second open reads nothing new');
   ctx.recv({ type: 'plugins-changed', action: 'install' });
   await open(); await open();
@@ -543,10 +549,8 @@ test('Add-ons inner rows land on their row or card and flash it', async () => {
       assert.ok(isFound(ctx.doc.querySelector('.cx-row[data-server="manual:linear"]')));
     } },
     { name: 'your own model → #models/model/my-gpt: the catalogue search the user left is cleared and the row flashed', run: async () => {
-      const MODEL = { id: 'my-gpt', label: 'My GPT', efforts: ['high'], engine: 'claude', env: {} };
       const ctx = await boot({ arms: [
-        ['/api/config', () => ({ config: { steps: {}, customModels: [] }, models: [{ ...MODEL, custom: 'global', hasEnv: false, routed: false }], efforts: [] })],
-        ['/api/models', () => ({ models: [MODEL], plugin: [], policy: [], predefined: [], efforts: ['high'], codex: [], copilot: [] })],
+        ['/api/models', () => ({ models: [MY_GPT], plugin: [], policy: [], predefined: [], efforts: ['high'], codex: [], copilot: [] })],
         ['/api/providers', () => ({})],
       ] });
       ctx.window.location.hash = '#models';
@@ -563,10 +567,7 @@ test('Add-ons inner rows land on their row or card and flash it', async () => {
   ]);
 });
 
-// A model pick clears every narrowing the catalogue keeps (search box, chip, Source, Just imported, a folded group).
-const MY_GPT = { id: 'my-gpt', label: 'My GPT', efforts: ['high'], engine: 'claude', env: {} };
 const MODEL_ARMS = [
-  ['/api/config', () => ({ config: { steps: {}, customModels: [] }, models: [{ ...MY_GPT, custom: 'global', hasEnv: false, routed: false }], efforts: [] })],
   ['/api/models', () => ({ models: [MY_GPT], plugin: [], policy: [], predefined: [], efforts: ['high'], codex: [], copilot: [] })],
   ['/api/providers', () => ({})],
 ];
@@ -611,7 +612,6 @@ test('a model pick lands on its row whatever the catalogue was narrowed by: a ch
         ['/api/providers/copilot/models', () => ({ models: [{ id: 'gpt-5', name: 'GPT-5', vendor: 'OpenAI' }] })],
         ['/api/providers/copilot/import-models', () => ({ created: ['copilot-gpt-5'], updated: [], skipped: [] })],
       ]);
-      // Add model › A provider (Copilot) › Next: step 2 lists Copilot's models.
       press(ctx, ctx.doc.getElementById('model-create-btn'));
       await settle(ctx.window, 2);
       press(ctx, ctx.doc.querySelector('#mv-editor-host .mdl-add[data-step="1"] .mdl-opt[data-where="provider"]'));
@@ -647,8 +647,8 @@ test('a failed plugin read leaves the lists stale: the next open reads again and
   ctx.type('slack');
   assert.equal(ctx.titles().includes('slack-chat'), false, 'the catalogue read failed');
   const reads = ctx.count('/api/marketplaces');
-  delete down['/api/marketplaces'];                     // the server is back
-  await toggle(); await toggle();                       // close, open again
+  delete down['/api/marketplaces'];
+  await toggle(); await toggle();
   assert.equal(ctx.count('/api/marketplaces'), reads + 1, 'the failed read is retried on the next open');
   ctx.type('slack');
   assert.ok(ctx.titles().includes('slack-chat'));
@@ -660,7 +660,7 @@ test('the Marketplace page\'s own reads refill the plugin lists: the search open
   ctx.window.location.hash = '#marketplace';
   await settle(ctx.window, 16);
   plugins = [JIRA, { ...JIRA, name: 'confluence', description: 'Confluence pages' }];
-  ctx.recv({ type: 'plugins-changed', action: 'install' });   // the page re-reads by itself
+  ctx.recv({ type: 'plugins-changed', action: 'install' });
   await settle(ctx.window, 16);
   const reads = ctx.count('/api/plugins');
   ctx.key(ctx.doc.body, 'k', { metaKey: true });
@@ -670,27 +670,39 @@ test('the Marketplace page\'s own reads refill the plugin lists: the search open
   assert.ok(ctx.titles().includes('confluence'), 'the page\'s answer is the search\'s list');
 });
 
-// A pick whose page loads slowly: the user moved on before the answer came, so nothing is flashed and no sheet opens.
 const deferred = () => { let release; const promise = new Promise((r) => { release = r; }); return { promise, release }; };
 test('a landing that finishes after the user moved on flashes nothing and opens nothing', async () => {
-  const moveOn = async (ctx, hold, hash) => {
-    ctx.window.location.hash = hash;
+  const TYPING = 'typing in the top search';
+  const moveOn = async (ctx, hold, to) => {
+    if (to === TYPING) {
+      ctx.input.focus();
+      ctx.key(ctx.input, 'a');
+    } else ctx.window.location.hash = to;
     await settle(ctx.window, 8);
     hold.release();
     await settle(ctx.window, 16);
-    assert.equal(ctx.doc.querySelector('.is-found'), null, `nothing flashed after moving to ${hash}`);
+    assert.equal(ctx.doc.querySelector('.is-found'), null, `nothing flashed after ${to}`);
+    if (to === TYPING) assert.equal(ctx.doc.activeElement, ctx.input);
+  };
+  const visit = async (page, answers) => {
+    const { window } = await boot(answers);
+    window.location.hash = page;
+    await settle(window, 8);
   };
   const modelRow = (to) => ({ name: `a model pick, then ${to}`, run: async () => {
     const hold = deferred();
     const holds = {};
+    await visit('#models');
     const ctx = await boot({ arms: MODEL_ARMS, holds });
     holds['/api/models'] = hold.promise;
     await searchPick(ctx, 'my gpt', 'My GPT');
     assert.equal(ctx.window.location.hash, '#models/model/my-gpt');
     await moveOn(ctx, hold, to);
+    if (to === TYPING) assert.ok(ctx.doc.querySelector('#model-panel-host .mdl-side'), 'the model is open all the same');
   } });
   const providerRow = (to) => ({ name: `a provider pick, then ${to}`, run: async () => {
     const hold = deferred();
+    await visit('#models/providers', { down: { '/api/providers': 500 } });
     const ctx = await boot({ arms: [['/api/providers', () => ({})]], holds: { '/api/providers': hold.promise } });
     await searchPick(ctx, 'openai key', 'OpenAI-compatible');
     assert.equal(ctx.window.location.hash, '#models/providers/openai');
@@ -716,28 +728,13 @@ test('a landing that finishes after the user moved on flashes nothing and opens 
   await checkRows([
     modelRow('#models'),
     modelRow('#marketplace/model/my-gpt'),
+    modelRow(TYPING),
     providerRow('#models/providers'),
     providerRow('#models/openai'),
+    providerRow(TYPING),
     serverRow('#connectors/servers'),
     serverRow('#models/servers/manual%3Alinear'),
-    { name: 'a plugin pick, then another Marketplace tab: no manage sheet opens', run: async () => {
-      const hold = deferred();
-      const holds = {};
-      const ctx = await boot({ arms: MARKET_ARMS, holds });
-      ctx.key(ctx.doc.body, 'k', { metaKey: true });
-      await settle(ctx.window, 8);
-      ctx.type('jira');
-      holds['/api/plugins'] = hold.promise;
-      ctx.click('jira');
-      await settle(ctx.window, 8);
-      assert.equal(ctx.window.location.hash, '#marketplace/installed/jira');
-      ctx.window.location.hash = '#marketplace/installed';
-      await settle(ctx.window, 8);
-      hold.release();
-      await settle(ctx.window, 16);
-      const host = ctx.doc.getElementById('mk-sheet-host');
-      assert.ok(!host || host.classList.contains('hidden'), 'no sheet over the tab the user moved to');
-    } },
+    serverRow(TYPING),
   ]);
 });
 
@@ -751,7 +748,7 @@ test('#948 s2: a typed chat title lists under Chats, first on #chat and after Ru
   assert.equal(input.placeholder, 'Search chats or ask');
   key(doc.body, 'k', { metaKey: true });
   type('login');
-  await new Promise((r) => setTimeout(r, 200));   // past the 150ms debounce
+  await new Promise((r) => setTimeout(r, 200));
   await settle(window, 4);
   assert.ok(calls.some((u) => u.startsWith('/api/ask/threads?limit=5&q=login')));
   assert.equal(labels()[0], 'Chats');

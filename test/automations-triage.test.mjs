@@ -1,17 +1,14 @@
-// test/automations-triage.test.mjs — the triage rule (docs/git-automations.md "Comment and labels"): a "run a workflow"
-// rule whose result is ONE issue comment plus labels, its output values mapped to the repository's label names by the
-// rule, exclusive label groups, no approve-and-fix path; and the pictures of a private repository's issue, read from
-// GitHub's `full` media type and downloaded for the run (fabricated fixtures: nothing here reaches GitHub).
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { getDb } from '../src/core/db.mjs';
 import {
   createRule, issueEvent, listEvents, validateRule, optionsError, normalizeOptions, parseTriageOutput, labelsFromValues,
-  labelChanges, groupOf, triageInstructions, buildTask, picturesText, createAutomationEngine, AUTOMATION_MARKER,
+  labelChanges, groupOf, triageInstructions, buildTask, picturesText, createAutomationEngine, recordPostedComment, AUTOMATION_MARKER,
 } from '../src/core/automations.mjs';
 import { imageUrlsFromHtml, isAttachmentUrl, sniffImage, downloadIssueImages } from '../src/core/automation-images.mjs';
-import { AUTOMATION_TEMPLATES, TEMPLATE_FOR_ACTION } from '../src/core/automation-templates.mjs';
+import { AUTOMATION_TEMPLATES, TEMPLATE_FOR_ACTION, ensureAutomationTemplate } from '../src/core/automation-templates.mjs';
+import { readWorkflow, writeGraphWorkflow } from '../src/core/workflows.mjs';
 
 useTempHome(after, 'automations-triage-');
 
@@ -110,7 +107,6 @@ test('labels: the rule maps values (field=value first), groups are exclusive, ot
   assert.equal(groupOf('bug', GROUPS), null);
   assert.deepEqual(labelChanges(['bug', 'Status: Ready', 'size: S', 'status-page'], ['status: needs clarification', 'size: M'], GROUPS),
     { add: ['status: needs clarification', 'size: M'], remove: ['Status: Ready', 'size: S'] });
-  // Two of one group: the last wins. A label already there is kept, not added again.
   assert.deepEqual(labelChanges(['size: M'], ['size: S', 'size: M'], GROUPS), { add: [], remove: [] });
   assert.deepEqual(labelChanges([], ['x', 'y'], []), { add: ['x', 'y'], remove: [] });
 });
@@ -149,7 +145,6 @@ test('engine: a triage round posts ONE comment and sets the mapped labels; no PR
   const ev = listEvents()[0];
   assert.equal(ev.status, 'done');
   assert.equal(h.calls.draft.length, 0, 'no PR');
-  // /worca approve on the issue does nothing: there is no plan waiting.
   const n = await h.engine.handleItems([{ kind: 'comment', repo: REPO, number: 1,
     comment: { body: '/worca approve', author_association: 'MEMBER', user: { login: 'carol' }, created_at: iso(h.clock.t + MIN) } }]);
   assert.equal(n, 0);
@@ -192,7 +187,6 @@ test('engine: comment rounds on a triage rule give one comment per round; a skip
   h.finish(2);
   await h.engine.tick();
   assert.equal(h.gh.posted.length, 2, 'one comment per round');
-  // With the skip label on, the next round is skipped.
   h.gh.issues.set(3, issue(3, { labels: [{ name: 'status: in progress' }] }));
   h.clock.t += 5 * MIN;
   await h.engine.handleComment({ repo: REPO, number: 3, comment: { body: 'More', author_association: 'OWNER', user: { login: 'alice' },
@@ -216,7 +210,6 @@ test('engine: an issue\'s pictures go to the run as files, and the task names th
   assert.equal(cleaned, 1);
 });
 
-// ── Pictures in private repositories (fabricated `full+json` HTML) ──────────
 const SIGNED = 'https://private-user-images.githubusercontent.com/1/abc.png?jwt=eyJ0eXAi.fake.sig';
 const BODY_HTML = `<p>See below</p><p><a target="_blank" href="${SIGNED.replace(/&/g, '&amp;')}"><img src="${SIGNED}" alt="shot" style="max-width:100%"></a></p>`
   + '<p><img src="https://example.com/tracker.png"></p>'
@@ -263,13 +256,26 @@ test('pictures: downloaded at once within the limits; expired, oversize, wrong t
     'its link expired or is not available', 'it is larger than 5 MB', 'it is not a PNG, JPEG, GIF or WebP picture',
     'it is not a GitHub attachment', 'the outbound network policy does not allow objects.githubusercontent.com']);
   assert.ok(!asked.some((u) => u.includes('example.com') || u.includes('denied')), 'a refused or foreign host is never contacted');
-  // At most maxImages; the total size counts across pictures.
   const many = Array.from({ length: 4 }, (_, i) => ({ from: 'the issue', html: html(`https://private-user-images.githubusercontent.com/${i}/p.png?jwt=x`) }));
   const capped = await downloadIssueImages(many, { fetch: async () => resp(200, PNG), limits: { maxImages: 2, maxBytes: 100, maxTotalBytes: 1000, timeoutMs: 1000, maxRedirects: 1 } });
   assert.equal(capped.images.length, 2);
   assert.match(capped.skipped[0].why, /more than 2 pictures/);
   const total = await downloadIssueImages(many, { fetch: async () => resp(200, PNG), limits: { maxImages: 10, maxBytes: 100, maxTotalBytes: 20, timeoutMs: 1000, maxRedirects: 1 } });
   assert.equal(total.images.length, 1);
+});
+
+test('pictures: a redirect to a private address is never followed', async () => {
+  const start = 'https://private-user-images.githubusercontent.com/8/hop.png?jwt=x';
+  const inside = 'http://169.254.169.254/latest/meta-data';
+  const asked = [];
+  const likeFetch = async (url, init) => {
+    asked.push(url);
+    if (url !== start) return resp(200, PNG);
+    return init.redirect === 'manual' ? resp(302, null, { location: inside }) : likeFetch(inside, init);
+  };
+  const out = await downloadIssueImages([{ from: 'the issue', html: `<img src="${start}">` }], { fetch: likeFetch });
+  assert.deepEqual(asked, [start]);
+  assert.deepEqual([out.images, out.skipped.map((s) => s.why)], [[], ['it is not a GitHub attachment']]);
 });
 
 test('ghApi asks for the full media type only when told, and refuses any other Accept value', async () => {
@@ -302,7 +308,6 @@ test('security: pictures only from a trusted issue author, trusted commenters an
   assert.deepEqual(picked.sources.map((s) => s.from), ['a comment by @carol']);
   assert.deepEqual(picked.skipped, [{ from: 'the issue', why: 'its author is not trusted, not loaded' },
     { from: 'a comment by @mallory', why: 'untrusted commenter, not loaded' }]);
-  // End to end with a fake GitHub: the outsider's picture is never requested.
   const asked = [];
   const ghApi = async ({ path }) => (path.includes('/comments') ? { ok: true, json: comments } : { ok: true, json: issueJson });
   const get = createGithubIssuePictures({ ghApi, allowHost: () => true,
@@ -313,7 +318,6 @@ test('security: pictures only from a trusted issue author, trusted commenters an
     assert.ok(!asked.some((u) => u.includes('/2/')), 'the untrusted commenter\'s picture is not fetched');
     assert.match(picturesText(out.files, out.skipped), /a comment by @mallory could not be attached: untrusted commenter, not loaded/);
   } finally { await out.cleanup(); }
-  // The engine tells issuePictures the rule's trust: the issue author, the filter, Worca's logins.
   const h = harness();
   let seen = null;
   h.deps.issuePictures = async (a) => { seen = a; return { files: [], skipped: [] }; };
@@ -322,6 +326,27 @@ test('security: pictures only from a trusted issue author, trusted commenters an
   h.gh.issues.set(8, issue(8));
   await engine.handleEvent(issueEvent(REPO, issue(8)));
   assert.deepEqual([seen.issueTrusted, seen.filter.allowLogins, seen.ownLogins], [true, ['dave'], ['worca-bot']]);
+});
+
+test('security: no picture is loaded from a trusted bot or from a comment Worca posted: both can repeat an outsider\'s', async () => {
+  const { createGithubIssuePictures } = await import('../src/core/automation-github.mjs');
+  const said = (id, login, type) => ({ id, user: { login, type }, author_association: 'MEMBER',
+    body_html: `<img src="https://private-user-images.githubusercontent.com/${id}/p.png?jwt=x">` });
+  recordPostedComment(REPO, 92);
+  const comments = [said(91, 'helper', 'Bot'), said(92, 'carol', 'User'), said(93, 'carol', 'User')];
+  const asked = [];
+  const get = createGithubIssuePictures({ ghApi: async ({ path }) => ({ ok: true, json: path.includes('/comments') ? comments : {} }), allowHost: () => true,
+    fetch: async (url) => { asked.push(new URL(url).pathname); return resp(200, PNG); } });
+  const out = await get({ repo: REPO, number: 7 });
+  await out.cleanup();
+  assert.deepEqual(asked, ['/93/p.png']);
+});
+
+test('a workflow for automations that a person changed is used as it is', async () => {
+  const id = await ensureAutomationTemplate('triage');
+  await writeGraphWorkflow({ ...(await readWorkflow(id)), name: 'Our triage' });
+  assert.equal(await ensureAutomationTemplate('triage'), id);
+  assert.equal((await readWorkflow(id)).name, 'Our triage');
 });
 
 test('review: a failed label change is tried again; a failed add removes nothing; it is given up after a few tries', async () => {

@@ -1,4 +1,3 @@
-// test/metrics-ledger.test.mjs — per-run team-metrics status ledger (plan §5.3).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, mkdirSync, utimesSync } from 'node:fs';

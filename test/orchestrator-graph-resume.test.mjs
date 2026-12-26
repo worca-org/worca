@@ -1,4 +1,3 @@
-// test/orchestrator-graph-resume.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -8,36 +7,11 @@ import { buildGraphManifest } from '../src/shared/graph/manifest.mjs';
 import { GRAPH_DEFAULT_WORKFLOW } from '../src/core/graph/builtin-workflows.mjs';
 import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
+import { okClarifier, outsOf, pausingOnce } from './helpers/orchestrator-runners.mjs';
 
 useTempHome(after);
 
-/** The v2 executor ABI: one entry per declared output port. */
-function outsOf(ctx) {
-  const o = {};
-  for (const p of ctx.ports.outputs || []) o[p.id] = { path: ctx.outputs?.[p.id]?.path ?? null, type: p.type };
-  return o;
-}
 const okVerifier = async (ctx) => ({ outputs: outsOf(ctx), verdict: { issues: [], summary: '' }, summary: '' });
-const okClarifier = async (ctx) => ({ outputs: outsOf(ctx), verdict: null, summary: '' });
-
-/** A producer that emits a session id, asks for a pause ONCE, then hangs until aborted. */
-function pausingOnce(getOrch, seen) {
-  return async (ctx) => {
-    ctx.onEvent({ type: 'session', sessionId: `sess-${ctx.executionId}` });
-    if (seen.paused) {
-      seen.resumed.push({ executionId: ctx.executionId, resume: ctx.resumeSessionId || null });
-      return { outputs: outsOf(ctx), verdict: null, summary: 'ok' };
-    }
-    seen.paused = true;
-    seen.executionId = ctx.executionId;
-    queueMicrotask(() => getOrch().pause());
-    return new Promise((_r, rej) => {
-      const onAbort = () => { const e = new Error('aborted'); e.name = 'AbortError'; rej(e); };
-      if (ctx.signal.aborted) onAbort();
-      else ctx.signal.addEventListener('abort', onAbort, { once: true });
-    });
-  };
-}
 
 test('a v2 run pauses mid-execution and resumes from the frozen snapshot', { timeout: 120000 }, async () => {
   const dir = gitDir('gresume');
@@ -56,16 +30,11 @@ test('a v2 run pauses mid-execution and resumes from the frozen snapshot', { tim
   assert.ok(rp.manifest && rp.manifest.version === 2, 'the manifest is frozen into the point');
   assert.ok(rp.snapshot, 'a CLEAN scheduler snapshot was kept');
   assert.equal(rp.workflowId, 'wf_default');
-  // The snapshot is the last CLEAN one (taken at a completion): the execution the
-  // pause killed is either absent from it (it started after that completion) or
-  // NON-TERMINAL in it — never `done`. Its session id rides the point from the
-  // ledger row (the scheduler's paused rows carry none).
   const frozen = rp.snapshot.execs.find((e) => e.executionId === seen.executionId);
   assert.ok(!frozen || frozen.status !== 'done', 'the killed execution stays re-invokable');
   assert.ok(rp.nodes.some((n) => n.executionId === seen.executionId && n.sessionId === `sess-${seen.executionId}` && !n.completed));
   assert.equal(saved.steps.find((s) => s.key === seen.executionId).status, 'paused');
 
-  // A stale row must not be consulted: point the resume at a bogus workflow id.
   let orch2;
   orch2 = createOrchestrator({
     projectDir: dir, workflowId: 'nope_does_not_exist', auto: true, claude: { mock: true },
@@ -75,7 +44,6 @@ test('a v2 run pauses mid-execution and resumes from the frozen snapshot', { tim
   const second = await orch2.resume();
   assert.equal(second.status, 'done', second.error);
   assert.equal(orch2.getState().stepper.version, 2);
-  // The interrupted execution re-attached its session exactly once; later ones did not.
   assert.deepEqual(seen.resumed.filter((r) => r.executionId === seen.executionId).map((r) => r.resume), [`sess-${seen.executionId}`]);
   assert.ok(seen.resumed.filter((r) => r.executionId !== seen.executionId).every((r) => r.resume === null));
   assert.equal(readPipelineForResume(orch2.getState().id).row.resume_point, null, 'a finished run holds no point');
@@ -93,7 +61,6 @@ test('resume refuses a v1 resume point', async () => {
 test('resolvedFromManifest: port IDENTITY comes from the snapshot, executor meta from the live registry', () => {
   const registry = loadAgentRegistry(undefined, { userAgentsDir: null, includePlugins: false });
   const manifest = buildGraphManifest(GRAPH_DEFAULT_WORKFLOW, registry, { overlays: { nodes: {}, wires: { w9: { maxCycles: 5 } } } });
-  // A sidecar that drifted while the run sat paused: the reviewer lost its `pass` port.
   const drifted = { ...registry, reviewer: { ...registry.reviewer, outputs: registry.reviewer.outputs.filter((p) => p.id !== 'pass') } };
   const r = resolvedFromManifest(manifest, drifted);
   const ports = r.ports({ id: 'n_review', kind: 'agent', key: 'reviewer', config: {} });
@@ -146,7 +113,6 @@ test('E5: a resumed run keeps a resume point on its row from the start — befor
     projectDir: dir, workflowId: 'wf_default', auto: true, claude: { mock: true }, resume: saved,
     runners: {
       producer: async (ctx) => {
-        // The first re-invoked node: a crash here must still leave the run resumable.
         if (during === null) during = readPipelineForResume(orch2.getState().id).row.resume_point;
         return producer(ctx);
       },
@@ -164,27 +130,21 @@ test('E5: a resumed run keeps a resume point on its row from the start — befor
 test('3.2: the row\'s resume point advances at every completion, not one completion behind', { timeout: 120000 }, async () => {
   const dir = gitDir('gresume-32');
   const snaps = [];
-  let orch;
-  const producer = async (ctx) => {
-    const row = readPipelineForResume(orch.getState().id)?.row;
-    const rp = row?.resume_point ? JSON.parse(row.resume_point) : null;
-    snaps.push({ node: ctx.nodeId, done: (rp?.snapshot?.execs || []).filter((e) => e.status === 'done').map((e) => e.nodeId) });
-    return { outputs: outsOf(ctx), verdict: null, summary: 'ok' };
-  };
-  orch = createOrchestrator({
+  const orch = createOrchestrator({
     projectDir: dir, workflowId: 'wf_default', prompt: 'demo', auto: true, claude: { mock: true },
-    runners: { producer, verifier: okVerifier, clarifier: okClarifier },
+    runners: { producer: okClarifier, verifier: okVerifier, clarifier: okClarifier },
+  });
+  const doneIn = (steps) => (steps || []).filter((e) => e.status === 'done' && e.executionId !== 'x:preflight:1').map((e) => e.executionId).sort();
+  orch.on('exec', (e) => {
+    if (e.status !== 'start' || !e.executionId.startsWith('x:n_')) return;
+    const { resumePoint } = readPipelineForResume(orch.getState().id);
+    snaps.push({ node: e.nodeId, saved: doneIn(resumePoint?.snapshot?.execs), ended: doneIn(orch.getState().steps.map((s) => ({ ...s, executionId: s.key }))) });
   });
   assert.equal((await orch.run()).status, 'done');
-  // Every node after the first sees its predecessor's completion in the persisted point.
-  const later = snaps.slice(1);
-  assert.ok(later.length >= 1, JSON.stringify(snaps));
-  for (const s of later) assert.ok(s.done.length >= 1, `the point persisted before ${s.node} started: ${JSON.stringify(snaps)}`);
+  assert.ok(snaps.length > 2, JSON.stringify(snaps));
+  for (const s of snaps) assert.deepEqual(s.saved, s.ended, `what the point holds when ${s.node} starts`);
 });
 
-// ── node time limits (#1646): the pause message says the limit is "set on this node in the workflow editor, where it
-// can be raised or cleared", so Resume reads each agent node's CURRENT limits from the saved workflow. Only those two
-// keys: the rest of the frozen graph stays as it started.
 const LIMIT_GRAPH = (implConfig) => ({
   id: 'wf_resume_limits', name: 'Resume limits', domain: 'coding',
   nodes: [
@@ -227,7 +187,6 @@ async function resumeSeeing(dir, saved, seen) {
 test('resume reads an agent node\'s current time and idle limits from the saved workflow, and only those', { timeout: 120000 }, async () => {
   const { writeGraphWorkflow } = await import('../src/core/workflows.mjs');
   const { dir, seen, saved } = await pausedWithLimits('gresume-limits');
-  // In the editor: the time limit is cleared, the idle limit raised, and another setting changed.
   await writeGraphWorkflow(LIMIT_GRAPH({ idleLimitMinutes: 45, sessionLabel: 'edited' }));
   const configs = await resumeSeeing(dir, saved, seen);
   assert.equal(configs.length, 1, JSON.stringify(configs));
@@ -260,7 +219,6 @@ test('resume of a versioned workflow reads the limits of the version in use, not
     publish();
     const { dir, seen, saved } = await pausedWithLimits('gresume-limits-version', { keepRow: true });
     assert.equal(saved.resumePoint.manifest.workflowVersion?.no, 1, 'the run started from version 1');
-    // Raised and published as the version in use, then edited again in the draft without publishing.
     await writeGraphWorkflow(LIMIT_GRAPH({ timeLimitMinutes: 60 }));
     publish();
     await writeGraphWorkflow(LIMIT_GRAPH({ timeLimitMinutes: 5, idleLimitMinutes: 5 }));
@@ -272,8 +230,6 @@ test('resume of a versioned workflow reads the limits of the version in use, not
   }
 });
 
-// Run page restyle plan 2 (C13): the sandbox's files to review survive a resume. The first save after it rewrites the
-// outcome whole, so the harness restores the list before it, a copy.
 test('a resumed run keeps its execEnvReview', { timeout: 120000 }, async () => {
   const dir = gitDir('gresume-review');
   const review = [{ path: 'package.json', why: 'npm scripts' }];
@@ -323,7 +279,6 @@ test('a resumed run keeps its progress facts', { timeout: 120000 }, async () => 
   orch = createOrchestrator({
     projectDir: dir, workflowId: 'wf_default', prompt: 'demo', auto: true, claude: { mock: true },
     runners: {
-      // A fact the run learned before the pause, on the LIVE state (getState() is a copy): a decomposition of 8 tasks.
       producer: (ctx) => {
         if (!seen.paused) orch.state.progressFacts.tasks.n_impl = 8;
         return pausing(ctx);
@@ -343,14 +298,12 @@ test('a resumed run keeps its progress facts', { timeout: 120000 }, async () => 
     projectDir: dir, workflowId: 'wf_default', auto: true, claude: { mock: true }, resume: saved,
     runners: {
       producer: async (ctx) => {
-        // The paused n_plan runs again first: what the resumed run knows when its first node starts.
         if (during === null) during = orch2.getState().progressFacts ?? {};
         return producer(ctx);
       },
       verifier: okVerifier, clarifier: okClarifier,
     },
   });
-  // The resume's first write replaces the row's outcome whole: it must already carry the restored facts.
   let firstOutcome;
   let persisted = false;
   const persist = orch2._persist.bind(orch2);
@@ -363,4 +316,14 @@ test('a resumed run keeps its progress facts', { timeout: 120000 }, async () => 
   assert.ok(persisted, 'the resumed run persisted');
   assert.equal(JSON.parse(firstOutcome || 'null')?.progressFacts?.tasks?.n_impl, 8, 'the first persist keeps the facts');
   assert.equal(during?.tasks?.n_impl, 8, 'the resumed run reads the facts it had before the pause');
+});
+
+test('worca stops while a run is being resumed: the run pauses for that reason again, so the next start resumes it', { timeout: 120000 }, async () => {
+  const { dir, seen, saved } = await pausedWithLimits('gresume-drain');
+  const orch = createOrchestrator({ projectDir: dir, auto: false, claude: { mock: true }, resume: saved, runners: { producer: pausingOnce(() => null, seen) } });
+  const register = orch._registerEngineConfig.bind(orch);
+  orch._registerEngineConfig = async () => { await register(); orch.pauseForDrain(); };
+  const res = await orch.resume();
+  assert.deepEqual([res.status, res.reason], ['paused', 'drain']);
+  assert.equal(readPipelineForResume(orch.getState().id).resumePoint.pauseReason, 'drain');
 });

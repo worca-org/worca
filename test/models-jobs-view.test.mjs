@@ -1,7 +1,3 @@
-// test/models-jobs-view.test.mjs — drawing the Jobs tab (models-menu P6 Task 4, DESIGN JOB-1…JOB-10): the harness
-// tiles and the default button, the three role tiles, the Steps / Helper jobs / Design cards with their rows, the
-// more-line and the save bar, each block at its interface level; and the "Override a step / helper job" menu with
-// its search field, its groups and the jobs that already have a model of their own.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -13,7 +9,6 @@ const doms = [];
 afterEach(() => { for (const d of doms.splice(0)) d.window.close(); });
 const docOf = () => { const d = new JSDOM('<!doctype html><body></body>'); doms.push(d); return d.window.document; };
 
-// The fixtures of test/models-jobs-model.test.mjs (Task 3).
 const CAT = [
   { id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: ['medium', 'high', 'xhigh', 'max'] },
   { id: 'claude-opus-5', label: 'Opus 5', efforts: ['medium', 'high', 'xhigh', 'max'] },
@@ -56,7 +51,6 @@ test('1. blocks, order and interface levels', () => {
   assert.ok(root.matches('div.mdl-jobs'));
   assert.ok(root.querySelector('.mdl-hx [data-engine="claude"][aria-pressed="true"]'), 'the picked harness is pressed');
   assert.equal(root.querySelector('.mdl-hx [data-engine="claude"] .mdl-hx-state').textContent, 'Ready · Default for new runs', 'the tiles know the engines and the default');
-  // Harness, the harness line, Roles, the three cards, the save bar: in this order.
   const blocks = [...root.children].map((c) => c.id || c.className || c.firstElementChild.textContent);
   assert.deepEqual(blocks, ['Harness', 'mdl-jobs-line', 'jobs-roles', 'jobs-steps', 'jobs-helpers', 'jobs-design', 'mdl-savebar']);
   assert.equal(root.querySelector('.mdl-hx').parentElement.dataset.minLevel, 'expert');
@@ -67,12 +61,10 @@ test('1. blocks, order and interface levels', () => {
   assert.deepEqual(texts(root.querySelectorAll('#jobs-roles .mdl-tiles > button.mdl-tile .mdl-tile-role')), ['Deep thinking', 'Everyday tasks', 'Quick jobs']);
   assert.deepEqual([...root.querySelectorAll('section.card.drows.mdl-job-card')].map((c) => [c.dataset.section, c.querySelector('h2').textContent, c.dataset.minLevel]),
     [['steps', 'Steps', 'advanced'], ['helpers', 'Helper jobs', 'advanced'], ['design', 'Design', 'advanced']]);
-  // The default harness: pressed and not offered again.
   const def = root.querySelector('.mdl-jobs-line > button.btn.btn-sm.mdl-default-btn');
   assert.equal(def.textContent, 'Default for new runs');
   assert.equal(def.getAttribute('aria-pressed'), 'true');
   assert.equal(def.disabled, true);
-  // A role tile: its setting, the picker it opens, the model with its mark and chevron, the effort.
   const deep = root.querySelector('#jobs-roles .mdl-tile[data-setting="models.claude.roles.deep"]');
   assert.match(deep.getAttribute('aria-label'), /^Deep thinking: Opus 5\.5, xhigh effort\. Covers: the Plan, Plan review/);
   assert.equal(deep.getAttribute('aria-haspopup'), 'menu');
@@ -85,7 +77,6 @@ test('1. blocks, order and interface levels', () => {
   assert.equal(quick.querySelector('.mdl-tile-model').textContent, "Each job's own default");
   assert.equal(quick.querySelector('.mdl-tile-model .mdl-mark'), null, 'no mark without a model');
   assert.equal(quick.querySelector('.mdl-tile-eff').textContent, '');
-  // Design always shows both rows and says nothing about the rest: no more-line (no band, no stray hairline).
   assert.equal(root.querySelectorAll('#jobs-design .mdl-job-row').length, 2);
   assert.equal(root.querySelector('#jobs-design .mdl-more-line'), null);
   assert.equal(root.querySelector('#jobs-design .mdl-override'), null);
@@ -129,13 +120,11 @@ test('2. an overridden row and a following row', () => {
   const clear = rev.querySelector('.drow-control > button.btn.btn-quiet.btn-sm.btn-icon.mdl-job-clear[aria-label="Remove the override for Review"]');
   assert.ok(clear && clear.querySelector('.ic'), 'the clear button is an icon');
   assert.equal(clear.textContent.trim(), '', 'no glyph typed as text');
-  // An own effort with no model: no Test (nothing to test), still its clear button.
   const impl = rowOf(root, 'steps', 'models.claude.steps.implementer');
   assert.equal(impl.querySelector('.mdl-pick').getAttribute('aria-label'), "Model for Implement: The workflow's model, effort high");
   assert.equal(impl.querySelector('.mdl-pick .mdl-mark'), null);
   assert.equal(impl.querySelector('.mdl-job-test'), null);
   assert.ok(impl.querySelector('.mdl-job-clear'));
-  // A row that follows its role: dashed picker, the role's words, no sub, no Test, no clear.
   const plan = rowOf(root, 'steps', 'models.claude.steps.planner');
   assert.ok(plan.querySelector('.mdl-pick.inherit'));
   assert.equal(plan.querySelector('.mdl-pick').getAttribute('aria-label'), 'Model for Plan: From Deep thinking · Opus 5.5, effort xhigh');
@@ -143,7 +132,6 @@ test('2. an overridden row and a following row', () => {
   assert.equal(plan.querySelector('.mdl-job-sub').textContent, '');
   assert.equal(plan.querySelector('.mdl-job-test'), null);
   assert.equal(plan.querySelector('.mdl-job-clear'), null);
-  // Own rows first, then the rest in list order.
   assert.deepEqual([...root.querySelectorAll('#jobs-steps .mdl-job-row')].map((r) => r.dataset.setting.split('.').pop()),
     ['implementer', 'reviewer', 'planner', 'refiner', 'manualTestsChecklist']);
   const more = root.querySelector('#jobs-steps .mdl-more-line');
@@ -152,7 +140,6 @@ test('2. an overridden row and a following row', () => {
   assert.equal(toggle.textContent, 'Show less');
   assert.equal(toggle.dataset.minLevel, 'expert');
   assert.equal(root.querySelector('#jobs-steps').lastElementChild, more, 'the more-line ends the card');
-  // Folded: only the own rows, and the toggle offers them all.
   const folded = draw(build(SETTINGS)).root;
   assert.equal(folded.querySelectorAll('#jobs-steps .mdl-job-row').length, 2);
   assert.equal(folded.querySelector('#jobs-steps .mdl-show-all').textContent, 'Show all');
@@ -184,7 +171,6 @@ test('3. helper jobs on Cursor: the note, no override, no rows', () => {
   assert.equal(root.querySelector('#jobs-helpers .mdl-job-row'), null);
   assert.equal(root.querySelector('#jobs-helpers .mdl-more-line'), null);
   assert.equal(root.querySelector('#jobs-helpers .badge').textContent, '0');
-  // Claude's helper card has no note.
   assert.equal(draw(build(SETTINGS)).root.querySelector('#jobs-helpers .mdl-job-note'), null);
 });
 
@@ -227,32 +213,26 @@ test('5. the override menu groups, searches and disables what is taken', () => {
   assert.equal(field.placeholder, 'Find a step');
   assert.equal(field.getAttribute('aria-label'), 'Find a step');
   assert.equal(doc.activeElement, field, 'the field takes the focus');
-  // Headings: a non-empty ordered subset of the four, each with its count.
   const heads = visible(list, '.menu-h');
   const words = heads.map(headingWords);
   assert.ok(words.length > 0);
   assert.deepEqual(words, GROUPS.filter((g) => words.includes(g)));
   for (const h of heads) assert.match(h.querySelector('.mdl-over-n').textContent, /^\d+$/);
   assert.equal(heads.reduce((n, h) => n + Number(h.querySelector('.mdl-over-n').textContent), 0), 5, 'every step is listed');
-  // Plan follows Deep thinking (its role) and sits under that heading.
   const deepHead = heads.find((h) => headingWords(h) === 'Follow Deep thinking');
   assert.equal(deepHead.querySelector('.mdl-over-n').textContent, '3');
-  // Taken: disabled and says why.
   const review = itemNamed(list, 'Review');
   assert.equal(review.disabled, true);
   assert.equal(review.getAttribute('aria-disabled'), 'true');
   assert.match(review.textContent, /has its own model/);
   assert.equal(review.querySelector('.mdl-over-hint').textContent, 'has its own model');
   assert.equal(itemNamed(list, 'Plan').disabled, false);
-  // A synthetic click on a taken item does nothing.
   review.dispatchEvent(new doc.defaultView.MouseEvent('click', { bubbles: true }));
   assert.deepEqual(picks, []);
-  // Nothing matches.
   field.value = 'zzz';
   field.dispatchEvent(new doc.defaultView.Event('input', { bubbles: true }));
   assert.deepEqual(visible(list, '[role="menuitem"]'), []);
   assert.deepEqual(visible(list, '.menu-h').map((h) => h.textContent), ['No step matches']);
-  // "plan": only Plan and its heading, the count follows the filter.
   field.value = 'plan';
   field.dispatchEvent(new doc.defaultView.Event('input', { bubbles: true }));
   assert.deepEqual(texts(visible(list, '[role="menuitem"]')), ['Plan']);
@@ -280,7 +260,6 @@ test('5b. the override menu: keys, Escape, an outside press, the helper card has
   key(doc, doc.activeElement, 'ArrowUp');
   assert.equal(doc.activeElement, field, 'ArrowUp from the first item goes back to the field');
   assert.ok(pop.style.left && pop.style.top, 'placed at the button');
-  // Escape: removed, the focus back on the button, the key stops here.
   let later = 0;
   doc.addEventListener('keydown', () => { later += 1; });
   const ev = key(doc, doc.activeElement, 'Escape');
@@ -290,14 +269,12 @@ test('5b. the override menu: keys, Escape, an outside press, the helper card has
   assert.equal(doc.activeElement, anchor);
   assert.deepEqual(picks, []);
   handle.close();
-  // Closed: Escape is the page's again, and the button opens it again.
   key(doc, doc, 'Escape');
   assert.equal(later, 1);
   const again = openOverrideMenu({ doc, win: doc.defaultView, anchor, section: build(SETTINGS).sections[0], onPick() {} });
   assert.ok(doc.querySelector('.mdl-over-pop'), 'a closed menu is forgotten');
   again.close();
   assert.equal(doc.querySelector('.mdl-over-pop'), null);
-  // A press on its own button keeps it open; a second open on that button closes it (a toggle).
   ({ doc, anchor, pop } = openSteps());
   anchor.dispatchEvent(new doc.defaultView.MouseEvent('pointerdown', { bubbles: true }));
   assert.ok(doc.querySelector('.mdl-over-pop'));
@@ -305,14 +282,12 @@ test('5b. the override menu: keys, Escape, an outside press, the helper card has
   openOverrideMenu({ doc, win: doc.defaultView, anchor, section: steps, onPick() {} });
   assert.equal(doc.querySelector('.mdl-over-pop'), null);
   assert.equal(anchor.getAttribute('aria-expanded'), 'false');
-  // Focus moving outside closes it without moving the focus back.
   ({ doc, anchor, pop } = openSteps());
   const away = doc.createElement('button');
   doc.body.append(away);
   away.focus();
   assert.equal(doc.querySelector('.mdl-over-pop'), null);
   assert.equal(doc.activeElement, away);
-  // An outside press closes it without moving the focus.
   ({ doc, anchor, picks, pop } = openSteps());
   const elsewhere = doc.createElement('div');
   doc.body.append(elsewhere);
@@ -320,11 +295,9 @@ test('5b. the override menu: keys, Escape, an outside press, the helper card has
   assert.equal(doc.querySelector('.mdl-over-pop'), null);
   assert.notEqual(doc.activeElement, anchor, 'the focus is not moved back to the button');
   assert.equal(anchor.getAttribute('aria-expanded'), 'false');
-  // A press inside keeps it open.
   ({ doc, pop } = openSteps());
   pop.querySelector('.menu-h').dispatchEvent(new doc.defaultView.MouseEvent('pointerdown', { bubbles: true }));
   assert.ok(doc.querySelector('.mdl-over-pop'));
-  // Helper jobs: no field, the focus on the first enabled item, Titles is taken.
   const vm = build(SETTINGS, 'claude', { flags: {} });
   const drawn = draw(vm);
   const hAnchor = drawn.root.querySelector('#jobs-helpers .mdl-override');
@@ -339,8 +312,6 @@ test('5b. the override menu: keys, Escape, an outside press, the helper card has
 });
 
 test('5c. the override menu lists the four groups in one order, whatever order its choices come in', () => {
-  // The Memory defragmenter step is the one step that follows Quick jobs (model-roles.mjs QUICK_STEP_KEYS); the
-  // Second-opinion reviewer, a helper job, the one choice with no role ("Use Worca's default").
   const steps = [{ key: 'memoryDefragmenter', label: 'Memory defragment' }, ...STEPS];
   const vm = build(SETTINGS, 'claude', { extra: { steps } });
   const { doc, root } = draw(vm);
@@ -348,14 +319,12 @@ test('5c. the override menu lists the four groups in one order, whatever order i
   const own = vm.sections.find((s) => s.key === 'steps');
   const second = vm.sections.find((s) => s.key === 'helpers').choices.find((c) => c.group === null);
   assert.equal(second.name, 'Second-opinion reviewer');
-  // Backwards: the choices meet the groups as Everyday, Deep, Quick, none.
   const choices = [second, ...own.choices].reverse();
   assert.deepEqual(choices.map((c) => c.group), ['everyday', 'deep', 'everyday', 'deep', 'deep', 'quick', null]);
   openOverrideMenu({ doc, win: doc.defaultView, anchor, section: { ...own, choices }, onPick() {} });
   const list = doc.querySelector('.mdl-over-pop [role="menu"]');
   assert.deepEqual(visible(list, '.menu-h').map(headingWords), GROUPS);
   assert.deepEqual(visible(list, '.menu-h').map((h) => h.querySelector('.mdl-over-n').textContent), ['3', '1', '2', '1']);
-  // Each choice right under its own heading.
   const shown = [...list.children].filter((n) => !n.hidden).map((n) => (n.matches('.menu-h') ? `# ${headingWords(n)}` : n.firstElementChild.textContent));
   assert.deepEqual(shown, ['# Follow Deep thinking', 'Review', 'Refine', 'Plan', '# Follow Quick jobs', 'Memory defragment',
     '# Follow Everyday tasks', 'Manual tests checklist', 'Implement', "# Use Worca's default", 'Second-opinion reviewer']);

@@ -1,27 +1,14 @@
-// test/ui-running-routing.test.mjs
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { useAppTimers } from './helpers/app-timers.mjs';
+import { settle } from './helpers/wait.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
-
-// Behavior tests for the live run in the Runs pane: `#running/<runId>` routes
-// through the existing parseHash/showView machinery into `#run-detail`, inside
-// `#runs-pane`, beside the compact list (`#runs-list-pane`). Side by side (the
-// `split` layout, jsdom's default) nothing on the page closes the pane; in the
-// narrow `slide` layout (set by hand: jsdom has no ResizeObserver) `#runs`
-// (Back / Escape) slides the run away and returns to the list.
-//
-// boot() / settle() / go() are copied verbatim from test/ui-history-routing.test.mjs
-// (boot 25-84, settle 89-91, go 93-96), with the fetch handler collapsed to this
-// suite's two arms; the open() / recv() WebSocket drivers are copied verbatim from
-// test/ui-pipeline-tabs.test.mjs:31-33. No shared harness — the duplication is
-// the house convention.
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 
@@ -29,7 +16,6 @@ const PROJECT = '/tmp/proj';
 const ID = 'auth-fix';
 const OTHER = 'seo-pSEO';
 
-// `route(url)` may answer a request first (a Response-like object or a Promise); undefined falls through.
 async function boot({ url = 'http://localhost:4317/', storage = {}, route = null } = {}) {
   const dom = trackDom(new JSDOM(readIndexHtml(), { url }));
   const { window } = dom;
@@ -63,14 +49,11 @@ async function boot({ url = 'http://localhost:4317/', storage = {}, route = null
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
     try {
       Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true });
-    } catch {
-      /* read-only global already present — leave it */
-    }
+    } catch {}
   }
   globalThis.window = window;
   globalThis.document = window.document;
-  window.localStorage.clear();   // T4's density key must not leak between cases
-  // Seeded before app.js loads: the remembered run (worca-cc.runs.last) is read on routing.
+  window.localStorage.clear();
   for (const [k, v] of Object.entries(storage)) window.localStorage.setItem(k, v);
 
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
@@ -82,17 +65,11 @@ async function boot({ url = 'http://localhost:4317/', storage = {}, route = null
   return { window, calls, recv };
 }
 
-async function settle(window, n = 3) {
-  for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0));
-}
-
 function go(window, hash) {
   window.location.hash = hash;
   window.dispatchEvent(new window.Event('hashchange'));
 }
 
-// The narrow layout, by hand: jsdom has no ResizeObserver, so #runs-shell stays `split`
-// unless a test flips it (measureRunsLayout keeps the last value on a 0px width).
 function slide(window) {
   window.document.getElementById('runs-shell').dataset.layout = 'slide';
 }
@@ -108,10 +85,6 @@ async function bootWithRuns() {
   await settle(ctx.window);
   return ctx;
 }
-
-// ---------- structure ----------
-
-// ---------- open / close ----------
 
 test('#running/<id> opens the detail screen and paints its header', async () => {
   const ctx = await bootWithRuns();
@@ -135,9 +108,7 @@ test('#running/<id> opens the detail screen and paints its header', async () => 
   assert.ok(status.classList.contains('peach'), 'a running pipeline takes statusPill\'s peach family');
   assert.equal(status.querySelector('.rd-status-word').textContent, 'Running');
   assert.match(doc.querySelector('#run-detail .rd-meta').textContent, /proj/);
-  // startedLabel passes a bare time string through unchanged (app.js:10912-10917).
   assert.match(doc.querySelector('#run-detail .rd-meta').textContent, /started 10:00/);
-  // A run with no step yet reads Starting in the one run model (runs redesign slice 4): Stop, and Pause once a step runs.
   assert.equal(doc.querySelector('#run-detail .rd-pause').hidden, true, 'a starting run offers no Pause yet');
   assert.equal(doc.querySelector('#run-detail .rd-stop').hidden, false);
   ctx.recv({ type: 'state', runId: ID, status: 'running', steps: [{ executionId: 'x:n:1', nodeId: 'n', ordinal: 1, cycle: 1, kind: 'cycle',
@@ -160,7 +131,7 @@ test('slice 2: split layout: Back shows the list itself; a second settle does no
   await settle(window);
   assert.equal(window.location.hash.replace(/^#/, ''), 'runs');
   assert.equal(shell.classList.contains('detail-open'), false);
-  window.dispatchEvent(new window.Event('hashchange'));     // a hashchange echo
+  window.dispatchEvent(new window.Event('hashchange'));
   await settle(window);
   assert.equal(window.location.hash.replace(/^#/, ''), 'runs', 'the remembered run is not reopened');
   assert.equal(shell.classList.contains('detail-open'), false);
@@ -173,7 +144,7 @@ test('slice 2: split layout: Back shows the list itself; a second settle does no
   assert.equal(shell.classList.contains('detail-open'), false, 'a return from Chat does not reopen the run');
 });
 
-test('slide layout: Back returns to #runs, the closing detail stays mounted + inert until the guarded transitionend, and focus returns to the originating row', async () => {
+test('slide layout: Back returns to #runs, the closing detail stays mounted + inert until the guarded transitionend, and focus returns to the originating row', async (t) => {
   await checkRows([
     { name: 'slide layout: the Back button returns to #runs and closes the screen', run: async () => {
       const { window } = await bootWithRuns();
@@ -193,8 +164,6 @@ test('slide layout: Back returns to #runs, the closing detail stays mounted + in
     { name: 'slide layout: closing the detail restores focus to the originating row', run: async () => {
       const { window } = await bootWithRuns();
       slide(window);
-      // The list only paints while the Runs view is shown (the paint is gated on
-      // inRunsView()), so visit it before reading the row the focus comes home to.
       go(window, 'runs');
       await settle(window);
       const row = window.document.querySelector(`#runs-list .runs-row[data-run-id="${ID}"]`);
@@ -237,7 +206,6 @@ test('slide layout: Back returns to #runs, the closing detail stays mounted + in
         Object.defineProperty(e, 'propertyName', { value: propertyName });
         target.dispatchEvent(e);
       };
-      // transitionend BUBBLES: a descendant's own transition must not clear the DOM.
       fire(host.querySelector('.rd-header'), 'transform');
       assert.ok(host.children.length > 0, 'a descendant transition is ignored');
       fire(host, 'transform');
@@ -247,34 +215,27 @@ test('slide layout: Back returns to #runs, the closing detail stays mounted + in
       fire(pane, 'transform');
       assert.equal(host.children.length, 0, 'the pane\'s own transform end clears the screen');
     } },
-    // Moved from the removed Chat run panel's test (C14): closeRunDetail's deferred clear empties only a host that
-    // shows no run, so a run re-opened while the slide-out runs keeps its screen.
     { name: 'slide layout: going back to the list empties the live host after the slide; a run re-opened during the slide keeps its screen', run: async () => {
       const { window } = await bootWithRuns();
       const doc = window.document;
       slide(window);
-      go(window, `running/${ID}`);
-      await settle(window, 6);
-      go(window, 'runs');                               // the slide-out: #run-detail empties after transitionend or 600 ms
-      await settle(window);
-      await new Promise((r) => setTimeout(r, 650));
-      assert.equal(doc.querySelector('#run-detail').children.length, 0, 'no stale screen left in the page host');
-      go(window, `running/${ID}`);
-      await settle(window, 6);
-      go(window, 'runs');
-      await settle(window);
-      go(window, `running/${ID}`);                     // re-opened before the slide-out's clear runs
-      await settle(window, 6);
-      await new Promise((r) => setTimeout(r, 650));
-      assert.ok(doc.querySelector('#run-detail .rd'), 'the re-opened screen survives the earlier clear');
+      const timers = useAppTimers(t);
+      const hop = async (hash) => { go(window, hash); await timers.settle(); };
+      try {
+        await hop(`running/${ID}`);
+        await hop('runs');
+        assert.ok(doc.querySelector('#run-detail .rd'), 'the screen stays while it slides out');
+        await timers.advance(600);
+        assert.equal(doc.querySelector('#run-detail').children.length, 0, 'no stale screen left in the page host');
+        await hop(`running/${ID}`);
+        await hop('runs');
+        await hop(`running/${ID}`);
+        await timers.advance(600);
+        assert.ok(doc.querySelector('#run-detail .rd'), 'the re-opened screen survives the earlier clear');
+      } finally { t.mock.timers.reset(); }
     } },
   ]);
 });
-
-// ---------- header actions ----------
-// C7 hands `.rd-stop` to Task 10, which replaces the handler BODY in place and
-// rewrites the first case below (Task 10 Step 11b). Without these two, the
-// header's only two controls ship untested through Tasks 5-9.
 
 test('.rd-pause posts /api/pause, then becomes Resume when the run parks', async () => {
   const { window, calls, recv } = await bootWithRuns();
@@ -291,11 +252,6 @@ test('.rd-pause posts /api/pause, then becomes Resume when the run parks', async
   assert.deepEqual(JSON.parse(posts[0].opts.body), { runId: ID });
   assert.equal(btn().disabled, true, 'pauseRun disabled it for the duration of the request');
 
-  // C16 REGRESSION GUARD. The server has NOT answered yet: r.status is still
-  // 'running'. Frames keep arriving (a phase/subagent/cost frame routinely beats
-  // the `pausing` snapshot), and each one repaints this header. If paintRdHeader
-  // writes `disabled` unconditionally the button is re-armed inside the request
-  // window and a second click POSTs /api/pause twice.
   recv({ type: 'phase', runId: ID, phase: 'implement', status: 'start', cycle: 1 });
   await settle(window);
   assert.equal(btn().disabled, true, 'a repaint mid-request must NOT re-enable Pause');
@@ -304,7 +260,7 @@ test('.rd-pause posts /api/pause, then becomes Resume when the run parks', async
   assert.equal(calls.filter((c) => c.url.includes('/api/pause')).length, 1,
     'still exactly one pause POST');
 
-  recv({ type: 'done', runId: ID, status: 'paused' });   // a pause routes through finishRun
+  recv({ type: 'done', runId: ID, status: 'paused' });
   await settle(window);
   assert.equal(btn().dataset.action, 'resume', 'ONE control, two actions (C6) — there is no .rd-resume');
   assert.equal(btn().querySelector('.rd-btn-label').textContent, 'Resume');
@@ -312,8 +268,6 @@ test('.rd-pause posts /api/pause, then becomes Resume when the run parks', async
   assert.equal(btn().disabled, false,
     'the ACTION flipped, so the disable is re-evaluated and the control comes back');
 });
-
-// ---------- Escape ----------
 
 test('Escape with the detail open: side by side keeps the pane, in the slide navigates back; on another view it never touches the Runs track', async () => {
   await checkRows([
@@ -337,11 +291,9 @@ test('Escape with the detail open: side by side keeps the pane, in the slide nav
     } },
     { name: 'Escape on another view never touches the Running track', run: async () => {
       const { window } = await bootWithRuns();
-      slide(window);   // where a leaked Escape would navigate to #runs
+      slide(window);
       go(window, `running/${ID}`);
       await settle(window);
-      // Force the shell to stay open while the hash points elsewhere: the guard is
-      // currentView(), not the class, so a stale open shell must not swallow Escape.
       window.location.hash = 'new';
       window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       await settle(window);
@@ -349,10 +301,6 @@ test('Escape with the detail open: side by side keeps the pane, in the slide nav
     } },
   ]);
 });
-
-// ---------- transitionend cleanup ----------
-
-// ---------- detail -> detail ----------
 
 test('a detail->detail hop rebuilds in place and never runs the close path', async () => {
   const { window } = await bootWithRuns();
@@ -371,10 +319,6 @@ test('a detail->detail hop rebuilds in place and never runs the close path', asy
   assert.equal(window.document.querySelector('#run-detail .rd-title').textContent, OTHER,
     'the screen was rebuilt for the new run');
 });
-
-// ---------- animation gating ----------
-
-// ---------- deep link / unknown id ----------
 
 test('deep-link boot opens the detail before hello, then upgrades from it', async () => {
   const { window, recv } = await boot({ url: `http://localhost:4317/#running/${ID}` });
@@ -474,8 +418,6 @@ test('a #running/ link from chat history for a finished run opens its saved page
   ]);
 });
 
-// ---------- leave-guard ----------
-
 test('leaving the running view resets the track synchronously', async () => {
   const { window } = await bootWithRuns();
   go(window, `running/${ID}`);
@@ -488,5 +430,3 @@ test('leaving the running view resets the track synchronously', async () => {
   assert.equal(window.document.querySelector('#run-detail').children.length, 0,
     'the instant close path empties the screen synchronously');
 });
-
-// ---------- CSS ----------

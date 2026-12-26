@@ -33,7 +33,7 @@ test('one open picker per document: on <body>, the anchor expanded; the same anc
 test('Escape is taken on the window before the document: it closes, focuses the anchor, and a capture listener the page added first never hears it', () => {
   const r = rig();
   let heard = 0;
-  r.doc.addEventListener('keydown', (e) => { if (e.key === 'Escape') heard += 1; }, true);   // app.js's run-page arms, added at load
+  r.doc.addEventListener('keydown', (e) => { if (e.key === 'Escape') heard += 1; }, true);
   const { root, item } = r.open();
   item.focus();
   const e = r.key(item, 'Escape');

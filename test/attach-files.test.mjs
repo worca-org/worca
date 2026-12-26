@@ -1,11 +1,10 @@
-// test/attach-files.test.mjs — the browser's attachment rules, shared by the Ask panel and the Workflows chat dock.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as attachModule from '../ui/public/attach-files.mjs';
 import {
   ATTACH_TEXT_EXT, ATTACH_BINARY, ATTACH_MAX_TEXT_BYTES, ATTACH_MAX_BINARY_BYTES, ATTACH_MAX_MESSAGE_BYTES, ATTACH_MAX_FILES,
-  extOf, checkAttachment, bytesToBase64, carriesFiles, pastedFiles, createPasteNamer,
+  extOf, checkAttachment, bytesToBase64, carriesFiles, pastedFiles, createPasteNamer, sameFile, canReadFile,
   REQ_ATTACH, reqLimits,
 } from '../ui/public/attach-files.mjs';
 import { TEXT_EXTENSIONS, BINARY_EXTENSIONS, classifyExtension } from '../src/shared/artifact-kinds.mjs';
@@ -23,6 +22,13 @@ test('the tables and caps mirror the server (artifact-kinds allowlists, ASK_LIMI
   assert.equal('reqTypeMessage' in attachModule, false);
   assert.equal(extOf('Spec.v2.MD'), '.md');
   assert.equal(extOf('README'), '');
+});
+
+test('checkAttachment: a 0-byte .pdf in a Codex chat is accepted as text; a non-empty one is still refused', () => {
+  const empty = checkAttachment({ name: 'empty.pdf', size: 0 }, { engine: 'codex' });
+  assert.equal(empty.ok, true);
+  assert.deepEqual([empty.attKind, empty.mime], ['text', null]);
+  assert.equal(checkAttachment({ name: 'spec.pdf', size: 1 }, { engine: 'codex' }).ok, false);
 });
 
 test('checkAttachment: Ask\'s checks in Ask\'s order, with its messages; a same-name file replaces its pending one', () => {
@@ -56,6 +62,8 @@ test('checkAttachment: Ask\'s checks in Ask\'s order, with its messages; a same-
 test('bytesToBase64 matches Buffer across its 32 KB chunks', () => {
   const bytes = new Uint8Array(70_000).map((_, i) => (i * 31) % 256);
   assert.equal(bytesToBase64(bytes), Buffer.from(bytes).toString('base64'));
+  const large = new Uint8Array(1_000_000);
+  assert.equal(bytesToBase64(large), Buffer.from(large).toString('base64'), 'a file of 1 MB');
   assert.equal(bytesToBase64(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), (s) => btoa(s)), 'iVBORw==');
 });
 
@@ -83,8 +91,11 @@ test('createPasteNamer: generic clipboard names get unique pasted-<n> names; rea
 });
 
 test('the Ask panel takes its attachment rules from attach-files.mjs (one copy of the tables and checks)', () => {
-  const src = readFileSync(new URL('../ui/public/ask-panel.mjs', import.meta.url), 'utf8');
+  let src = readFileSync(new URL('../ui/public/ask-panel.mjs', import.meta.url), 'utf8');
   assert.match(src, /\} from '\.\/attach-files\.mjs';/);
+  for (const part of ['scroll-pin', 'mcp-picker', 'scope-menu', 'model-menu', 'queue', 'stream', 'transcript']) {
+    src += readFileSync(new URL(`../ui/public/chat/${part}.mjs`, import.meta.url), 'utf8');
+  }
   assert.doesNotMatch(src, /ASK_ATTACH_EXT|ASK_ATTACH_BINARY|ASK_MAX_(TEXT|BINARY|MESSAGE)_BYTES|lastPasteStamp|attachRefusal/);
 });
 test("A8: the Requirements page's limits and messages through `limits`; Ask's defaults unchanged", () => {
@@ -104,4 +115,35 @@ test("A8: the Requirements page's limits and messages through `limits`; Ask's de
   assert.deepEqual([REQ_ATTACH.maxFiles, REQ_ATTACH.maxBytes, REQ_ATTACH.maxRequestBytes], [10, 25 * MB, 100 * MB]);
   assert.equal('accept' in REQ_ATTACH, false);
   assert.equal(checkAttachment({ name: 'a.md', size: ATTACH_MAX_TEXT_BYTES + 1 }).error, `attachment over ${ATTACH_MAX_TEXT_BYTES} bytes: a.md`);
+});
+
+test('sameFile: the same name, size and time is the same file; another time is another file; an entry without a time compares by name', () => {
+  assert.equal(sameFile({ name: 'a.md', bytes: 3, lastModified: 5 }, { name: 'a.md', size: 3, lastModified: 5 }), true);
+  assert.equal(sameFile({ name: 'a.md', size: 3, lastModified: 5 }, { name: 'a.md', size: 3, lastModified: 5 }), true);
+  assert.equal(sameFile({ name: 'a.md', bytes: 3, lastModified: 5 }, { name: 'a.md', size: 3, lastModified: 6 }), false);
+  assert.equal(sameFile({ name: 'a.md', bytes: 3, lastModified: 5 }, { name: 'a.md', size: 4, lastModified: 5 }), false);
+  assert.equal(sameFile({ name: 'a.md', bytes: 3 }, { name: 'a.md', size: 9, lastModified: 6 }), true);
+  assert.equal(sameFile({ name: 'a.md', bytes: 3 }, { name: 'b.md', size: 3 }), false);
+});
+
+test('checkAttachment keeps a pending file of the same name but another time', () => {
+  const pending = [{ name: 'a.md', bytes: 3, lastModified: 5 }];
+  assert.equal(checkAttachment({ name: 'a.md', size: 3, lastModified: 6 }, { pending }).others.length, 1);
+  assert.equal(checkAttachment({ name: 'a.md', size: 3, lastModified: 5 }, { pending }).others.length, 0);
+});
+
+test('canReadFile: a readable file is true; a file whose read rejects is false; only its first byte is read', async () => {
+  const calls = [];
+  const ok = { slice: (a, b) => { calls.push([a, b]); return { arrayBuffer: async () => new ArrayBuffer(1) }; }, arrayBuffer: async () => assert.fail('whole file read') };
+  assert.equal(await canReadFile(ok), true);
+  assert.deepEqual(calls, [[0, 1]]);
+  const bad = { slice: () => ({ arrayBuffer: () => Promise.reject(new DOMException('gone', 'NotReadableError')) }) };
+  assert.equal(await canReadFile(bad), false);
+  assert.equal(await canReadFile({ slice: () => { throw new Error('x'); } }), false);
+});
+
+test('sameFile: a chat entry compares the picked name, not the shown one', () => {
+  const held = { name: 'notes-2.md', pickedName: 'notes.md', bytes: 3, lastModified: 5 };
+  assert.equal(sameFile(held, { name: 'notes.md', size: 3, lastModified: 5 }), true);
+  assert.equal(sameFile(held, { name: 'notes-2.md', size: 3, lastModified: 5 }), false);
 });

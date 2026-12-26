@@ -1,5 +1,3 @@
-// test/engine-readiness.test.mjs — which run engines are ready now (engines/readiness.mjs): each adapter's own
-// preflight, cached for the TTL; Claude always ready; mock reports every engine ready and spawns nothing.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, rmSync } from 'node:fs';
@@ -77,7 +75,6 @@ test('claude: an unspawnable Windows npm shim is not ready, with the same hint t
     assert.equal(claude.ready, false);
     assert.ok(tile.hint);
     assert.equal(claude.reason, tile.hint);
-    // the cache serves the second ask
     const again = (await engineReadiness({ preflights: idle, now: 2000, mock: false })).find((e) => e.name === 'claude');
     assert.equal(again.reason, tile.hint);
   } finally {

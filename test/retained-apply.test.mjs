@@ -1,7 +1,3 @@
-// test/retained-apply.test.mjs — Apply to branch (core): commit the work a failed end-of-run commit left
-// in the retained worktree, then do what teardown does after a good commit — record it, finish the merge
-// back of a run on its source branch (fast-forward only), release the worktree. A commit that fails again
-// keeps everything, with git's new message on the stamp.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile, rm, chmod, mkdir } from 'node:fs/promises';
@@ -11,9 +7,12 @@ import { spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipeline, seedPipelineRow } from './helpers/db-seed.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
+import { withGitAnswering } from './helpers/git-off.mjs';
+import { checkRows } from './helpers/rows.mjs';
 import { createWorktree, listLocalBranches } from '../src/core/worktree.mjs';
 import { lookupPipelineRow, retainedWorkFor, branchRecordsOf, recordArtifact } from '../src/core/artifacts.mjs';
-import { updateBranchRecords } from '../src/core/checkout.mjs';
+import { updateBranchRecords, withRunLock } from '../src/core/checkout.mjs';
+import { getDb } from '../src/core/db.mjs';
 import { applyRetainedWork } from '../src/core/pipeline-delete.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { writeRunManifest, readRunManifest } from '../src/core/run-manifest.mjs';
@@ -26,7 +25,6 @@ const git = (cwd, args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
 const POSIX = { skip: process.platform === 'win32' ? 'hook scripts are POSIX shell' : false };
 const FAILED = { code: 'commit_failed', step: 'commit', message: 'hook failed', at: '2026-10-14T10:00:00Z' };
 
-/** A finished run whose end-of-run commit failed: the worktree holds staged work, the record the stamp. */
 async function retainedRun({ status = 'done', sameAsSource = false, runRootMode = 'legacy', files = {} } = {}) {
   const repo = templateRepo('apply', { branch: 'main', user: true, files: { 'README.md': '# hi\n', ...files } });
   created.push(repo);
@@ -157,7 +155,6 @@ test('a project that tracks .claude/rules/worca keeps those files: Apply commits
 
 test('a project that does not track .claude/rules/worca: a memory mount teardown failed to remove stays out of the commit', async () => {
   const { repo, id, key, wt } = await retainedRun();
-  // Teardown's own staging already took the mount out of the index; only removeInjectedPaths can leave files behind.
   const mount = join(wt.worktreeDir, '.claude', 'rules', 'worca');
   await mkdir(mount, { recursive: true });
   await writeFile(join(mount, 'note.md'), '# memory\n');
@@ -165,6 +162,42 @@ test('a project that does not track .claude/rules/worca: a memory mount teardown
   assert.equal(report.applied.length, 1, JSON.stringify(report));
   assert.doesNotMatch(git(repo, ['ls-tree', '-r', '--name-only', wt.branch]).stdout, /rules\/worca/);
   assert.equal(git(repo, ['cat-file', '-e', `${wt.branch}:login.js`]).status, 0);
+});
+
+test('Apply waits for the action that has the run, and refuses when that one resumed it', async () => {
+  const { repo, id, key, wt } = await retainedRun();
+  let refused;
+  await withRunLock(id, async () => {
+    refused = assert.rejects(applyRetainedWork({ key, id }), { code: 'RUNNING' });
+    getDb().prepare("UPDATE pipelines SET status = 'running' WHERE id = ?").run(id);
+  });
+  await refused;
+  assert.equal(existsSync(wt.worktreeDir), true);
+  assert.notEqual(git(repo, ['cat-file', '-e', `${wt.branch}:login.js`]).status, 0, 'nothing was committed');
+});
+
+test('Apply commits the work of a run in a sandbox without the hooks of the project', POSIX, () => checkRows([
+  { name: 'a run on this machine', execEnv: 'local', hookRuns: true },
+  { name: 'a run in a sandbox', execEnv: 'e2b', hookRuns: false },
+].map(({ name, execEnv, hookRuns }) => ({ name, run: async () => {
+  const { repo, id, key } = await retainedRun();
+  getDb().prepare('UPDATE pipelines SET outcome = ? WHERE id = ?').run(JSON.stringify({ execEnv }), id);
+  const ran = join(repo, '.git', 'hook-ran');
+  const hook = join(repo, '.git', 'hooks', 'pre-commit');
+  await writeFile(hook, `#!/bin/sh\n: > '${ran}'\n`);
+  await chmod(hook, 0o755);
+  assert.equal((await applyRetainedWork({ key, id })).applied[0]?.committed, true);
+  assert.equal(existsSync(ran), hookRuns);
+} }))));
+
+test('Apply fails when git cannot say whether the branch has a skill that Worca had mounted, and the branch keeps it', POSIX, async () => {
+  const SKILL = '.claude/skills/local/SKILL.md';
+  const { repo, id, key, wt } = await retainedRun({ files: { [SKILL]: 'the project\'s own\n' } });
+  updateBranchRecords(id, [key], (br) => { br.commitFailed.mountsLeft = [{ path: dirname(SKILL), source: join(repo, dirname(SKILL)), kind: 'skill' }]; });
+  const report = await withGitAnswering("*' ls-tree '*) exit 1;;", () => applyRetainedWork({ key, id }));
+  assert.deepEqual([report.applied, report.failed.map((f) => f.message)], [[], ['git cannot tell whether the branch has .claude/skills/local']]);
+  assert.equal((await applyRetainedWork({ key, id })).applied.length, 1, 'and it works once git answers');
+  assert.equal(git(repo, ['show', `${wt.branch}:${SKILL}`]).stdout, 'the project\'s own\n');
 });
 
 test('nothing retained: an idempotent empty report; unknown id: null', async () => {
@@ -189,7 +222,7 @@ test('a workspace applies member by member: a member whose commit fails again ke
   git(wtA.worktreeDir, ['add', '-A']);
   await writeFile(join(wtB.worktreeDir, 'b.js'), 'export const b = 1;\n');
   git(wtB.worktreeDir, ['add', '-A']);
-  const hook = join(repoB, '.git', 'hooks', 'pre-commit');           // member B only
+  const hook = join(repoB, '.git', 'hooks', 'pre-commit');
   await writeFile(hook, '#!/bin/sh\necho "member B: lint failed" >&2\nexit 1\n');
   await chmod(hook, 0o755);
   const projects = [
@@ -232,7 +265,7 @@ test('a worktree removal that fails after a good commit: the DB stamp and the ru
   await writeRunManifest(runRoot, { retain: { reason: 'commit_failed', at: FAILED.at,
     members: [{ projectKey: key, worktreeDir: wt.worktreeDir, branch: wt.branch, step: 'commit', message: 'hook failed', at: FAILED.at }] } });
   const parent = dirname(wt.worktreeDir);
-  await chmod(parent, 0o555);                                   // the worktree folder cannot be removed
+  await chmod(parent, 0o555);
   let report;
   try {
     report = await applyRetainedWork({ key, id });

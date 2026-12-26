@@ -1,7 +1,3 @@
-// test/secrets-vault-actions-api.test.mjs — Settings › General › Secret vault's routes, in process over the file-backed
-// OS-store fake: the status carries the counts by kind (never a value or a name), and the actions (check, enable,
-// reset) need a same-origin JSON request with a confirm. In a container every action answers 409 and the status is
-// "not available" with no key store call.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -25,7 +21,7 @@ before(async () => {
   root = tmpDir('worca-vault-actions-');
   for (const k of KEYS) prev[k] = process.env[k];
   userHome = join(root, 'home');
-  const worca = userHome;   // the default Worca home owns settings.json (settings-vault.mjs ownsSettingsHome)
+  const worca = userHome;
   mkdirSync(join(userHome, '.worca-cc'), { recursive: true });
   writeFileSync(settingsFile(), JSON.stringify({ providers: { openai: { apiKey: KEY } } }, null, 2) + '\n', { mode: 0o600 });
   state = join(root, 'fake', 'state.json');
@@ -72,6 +68,20 @@ test('actions: a confirm, JSON and the same origin are required', async () => {
   assert.equal(JSON.parse(readFileSync(settingsFile(), 'utf8')).providers.openai.apiKey, KEY, 'nothing moved');
 });
 
+test('Turn on over a settings file that cannot be read: 409 with the reason, nothing checked, moved or written', async () => {
+  const good = readFileSync(settingsFile(), 'utf8');
+  const bad = good.replace(/\}\s*$/, ',}\n');
+  writeFileSync(settingsFile(), bad);
+  const r = await post('/api/secrets/enable', { confirm: true });
+  assert.equal(r.status, 409);
+  const body = await r.json();
+  assert.equal(body.code, 'JSON_UNREADABLE');
+  assert.match(body.error, /settings\.json is not valid JSON/);
+  assert.ok(!body.error.includes(KEY));
+  assert.equal(readFileSync(settingsFile(), 'utf8'), bad);
+  writeFileSync(settingsFile(), good);
+});
+
 test('Check now, then Turn on: the check passes, the key moves, the counts follow; Reset refuses a readable vault', async () => {
   const c = await (await post('/api/secrets/check', {})).json();
   assert.equal(c.ok, true);
@@ -88,7 +98,7 @@ test('Check now, then Turn on: the check passes, the key moves, the counts follo
 
 test('Reset from Settings: its own route and confirm (no terminal prompt) move an unreadable vault aside; an agent caller is refused', async () => {
   const home = join(userHome, '.worca-cc');
-  dropItem(state, osItemName(home));                   // the key item is gone: the vault cannot be opened
+  dropItem(state, osItemName(home));
   const keep = { WORCA_AGENT_USER: process.env.WORCA_AGENT_USER, WORCA_AGENT_HOME: process.env.WORCA_AGENT_HOME };
   Object.assign(process.env, { WORCA_AGENT_USER: 'worca-agent', WORCA_AGENT_HOME: join(root, 'agent') });
   try {
@@ -110,7 +120,7 @@ const settingsNow = () => JSON.parse(readFileSync(settingsFile(), 'utf8'));
 const exported = () => writeFileSync(settingsFile(), JSON.stringify({ providers: { openai: { apiKey: KEY } }, secretVault: { enabled: false } }), { mode: 0o600 });
 
 test('after an export: status off with no store call; a failed check keeps it off; Turn on turns it on and moves', async () => {
-  _resetSettingsVaultForTests();   // the Reset case above dropped the key item this process had primed
+  _resetSettingsVaultForTests();
   exported();
   const calls = readFakeCalls(state).length;
   const s = await status();

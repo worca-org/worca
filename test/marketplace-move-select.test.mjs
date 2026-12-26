@@ -1,5 +1,3 @@
-// test/marketplace-move-select.test.mjs — Ticket updates' move select (plans/ticket-updates-design.md board 4, §10 C/D, §11):
-// the combobox and its listbox, the groups and dots, the keyboard, loading and failure.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -53,7 +51,6 @@ test('board 4: the combobox and the listbox "CRM statuses": the two options, a s
   assert.equal(m.options()[1].querySelector('.mk-tu-opt-s').textContent, 'One this ticket can reach');
   assert.deepEqual([...m.list().querySelectorAll('[role="presentation"]')].map((n) => n.textContent),
     ['', "Done · CRM's workflow", 'In progress', 'To do', 'Cancelled']);
-  // §11 (decided 2026-10-30): a screen reader hears each status's category from its group
   const groups = [...m.list().querySelectorAll('[role="group"]')];
   assert.deepEqual(groups.map((g) => [g.getAttribute('aria-label'), [...g.querySelectorAll('[role="option"]')].map((o) => o.querySelector('.mk-tu-opt-t').textContent)]),
     [["Done · CRM's workflow", ['Done', 'Released']], ['In progress', ['In Progress', 'Waiting for customer']], ['To do', ['Open']], ['Cancelled', ["Won't Fix"]]]);
@@ -80,11 +77,11 @@ test('the active option survives the statuses arriving only after the person mov
   await settle();
   assert.equal(m.active(), 'Released', 'not moved: the repaint opens on the selected option');
   m.key('Escape');
-  m.ms.button.click();   // the statuses are cached now; open again and move before a repaint
+  m.ms.button.click();
   m.key('Home');
   m.key('ArrowDown');
   assert.equal(m.active(), 'Any Done status');
-  m.ms.set(RELEASED);   // a repaint while open
+  m.ms.set(RELEASED);
   assert.equal(m.active(), 'Any Done status', 'moved: the repaint keeps it');
   m.key('Escape');
   let resolve2;
@@ -155,6 +152,16 @@ test('keyboard (§11): ↓ opens; ↑ ↓ Home End move; type-ahead; Enter picks
   assert.equal(m.key('Escape'), true, 'closed: Esc is left to the sheet');
 });
 
+test('the Space that opens the list is used up on keyup too: no browser makes a click of it that closes the list at once', async () => {
+  const m = mount();
+  m.ms.button.focus();
+  m.key(' ');
+  await settle();
+  const up = new m.window.KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true });
+  m.ms.button.dispatchEvent(up);
+  assert.deepEqual([up.defaultPrevented, m.ms.isOpen()], [true, true]);
+});
+
 test("C: the list opens at once with \"Getting CRM's statuses…\"; D: A6's sentence and Try again; a failed load is asked again on the next open", async () => {
   let n = 0;
   let reject;
@@ -221,7 +228,6 @@ test('the list is placed again once the statuses arrive: never over the select (
   const scrolled = [];
   const m = mount({ value: RELEASED });
   const { window } = m;
-  // the select sits near the bottom of a 768 px window; the list is 80 px while loading, 300 px with the statuses
   Object.defineProperty(window.HTMLElement.prototype, 'offsetHeight', {
     configurable: true, get() { return this.classList.contains('mk-tu-movepop') ? (this.querySelectorAll('[role="option"]').length > 2 ? 300 : 80) : 0; } });
   window.HTMLElement.prototype.getBoundingClientRect = () => ({ left: 400, right: 620, top: 700, bottom: 732, width: 220, height: 32 });
@@ -257,7 +263,7 @@ test('a scroll of the sheet or a resize closes the popup (it is fixed); its own 
   await settle();
   m.window.dispatchEvent(new m.window.Event('resize'));
   assert.equal(m.list(), null, 'a resize closes it');
-  m.doc.body.dispatchEvent(new m.window.Event('scroll'));   // no listener left: nothing throws, nothing reopens
+  m.doc.body.dispatchEvent(new m.window.Event('scroll'));
   assert.equal(m.list(), null);
 });
 

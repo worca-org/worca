@@ -1,9 +1,3 @@
-// test/clarify-node-forms.test.mjs
-// The clarifier publishes its ask on its `answers` PORT (D7), so the form arm
-// lives in runClarifierExecution, not in _questionsLoop. Driven against the real
-// executor with a stubbed spawn — the `runClaude` seam is claude-runner's mock,
-// reached through MOCK_ASK_FORM on the node's agentPrompt (which resolveAgentBody
-// turns into the system prompt, and parseMarkers reads system prompts too).
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile, writeFile, mkdir } from 'node:fs/promises';
@@ -56,9 +50,6 @@ const PORTS = {
   outputs: [{ id: 'answers', type: 'json', when: 'always', filename: 'clarify.json', store: 'run', artifactKind: 'answers' }],
 };
 
-/** Build a ctx for the clarifier executor: the offline mock is the spawn, and
- *  `agentPrompt` carries the MOCK markers (resolveAgentBody -> systemPrompt).
- *  `events` collects every runner event (runOpts stamps `role` and forwards them). */
 async function ctxFor({ payload, askImpl, forms = { 'pick-one': FORM }, events = null }) {
   const projectDir = await tmp();
   const pipelineDir = await tmp();
@@ -116,7 +107,7 @@ test('a clarifier ask form refused twice downgrades to one free-text question �
   const seen = [];
   const events = [];
   const ctx = await ctxFor({
-    payload: { form: 'pick-one', data: {} },                    // `images` is required, always
+    payload: { form: 'pick-one', data: {} },
     askImpl: async (q) => { seen.push(q); return { answers: [{ id: q.questions[0].id, choice: 'A' }] }; },
     events,
   });
@@ -129,9 +120,6 @@ test('a clarifier ask form refused twice downgrades to one free-text question �
   assert.ok(Array.isArray(written.questions) && Array.isArray(written.answers), 'the legacy rewrite shape');
   assert.equal(written.answers[0].choice, 'A');
   assert.ok(out.warnings.some((w) => /downgrad/i.test(w)), 'the downgrade is a run warning');
-  // E6: the ONE repair spawn re-attaches the FIRST spawn's session — exactly as _questionsLoop
-  // resumes a producer. The mock logs `[mock] resumed session <id>` only when handed an id, so
-  // the first spawn logs none and the repair logs the first's id; a fresh-session repair logs nothing.
   const sessions = events.filter((e) => e.type === 'session').map((e) => e.sessionId);
   assert.equal(sessions.length, 2, 'the first spawn and ONE repair spawn');
   assert.deepEqual(events.filter((e) => e.type === 'text' && /\[mock\] resumed session/.test(e.text)).map((e) => e.text),
@@ -158,7 +146,7 @@ test('REGRESSION: a legacy {questions} clarifier payload is byte-for-byte what i
 test('with NO gate (auto / no ctx.ask) a form ask still resolves — the auto answer, never a hang', async () => {
   const ctx = await ctxFor({
     payload: { form: 'pick-one', data: { images: [{ id: 'a', file: 'mockups/a.png' }] } },
-    askImpl: undefined,                                  // exactly what the scheduler passes in auto
+    askImpl: undefined,
   });
   const out = await runClarifierExecution(ctx);
   const written = JSON.parse(await readFile(ctx.outputs.answers.path, 'utf8'));
@@ -168,18 +156,8 @@ test('with NO gate (auto / no ctx.ask) a form ask still resolves — the auto an
 });
 
 test('GRAPH RUN: a user-layer clarifier declaring a form — real mock, the DB branch, History payload, E18 downstream', { timeout: 60000 }, async () => {
-  // runClarifierExecution above runs with pipelineId: null, so its writeClarify /
-  // writeStepQuestions branch never executes there. This drives the SAME arm through
-  // the orchestrator: registry -> baseInstruction forms section -> mockClarify writes
-  // {form,data} to the answers port -> gate 2 -> _ask -> DB -> readPipelineExtras
-  // (what History and get_run_progress read) -> a downstream `as:'answers'` port.
   const userDir = join(worcaHome(), 'agents');
   await mkdir(userDir, { recursive: true });
-  // NOT this file's FORM: `pick-one` cannot auto-answer its own `example` (an empty
-  // `images` leaves the required `picked` with a closed, empty enum → `bad-auto`), so the
-  // registry's gate 1 DROPS it and the agent "declares none". The executor tests above
-  // graft it straight onto ctx.meta and never meet gate 1. A sidecar fixture needs a form
-  // whose example auto-answers — here a `default` on the one required field.
   const GRAPH_FORM = {
     version: 1, title: 'Review mockups',
     data: { type: 'object', required: ['images'], properties: {
@@ -227,11 +205,7 @@ test('GRAPH RUN: a user-layer clarifier declaring a form — real mock, the DB b
   const projectDir = gitDir('cf1');
   await mkdir(join(projectDir, 'mockups'), { recursive: true });
   await writeFile(join(projectDir, 'mockups', 'a.png'), PNG);
-  // The agent runs in the run's WORKTREE, cut from HEAD: commit the file it references.
   execSync('git add -A && git -c user.email=t@t -c user.name=t commit -q -m mockups', { cwd: projectDir });
-  // The consumer runs through the REAL executor (the injection only captures its prompt):
-  // an injected runner sees the ctx BEFORE readPriorAnswers, so the E18 projection is
-  // only visible in the prompt runAgentExecution returns.
   const prompts = [];
   const producer = async (ctx) => { const r = await runAgentExecution(ctx); prompts.push(r.prompt || ''); return r; };
   const orch = createOrchestrator({ projectDir, workflowId: G.id, prompt: 'demo', claude: { mock: true }, auto: false, runners: { producer } });

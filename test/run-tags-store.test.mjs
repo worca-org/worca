@@ -59,7 +59,7 @@ test('lastUsedTags: this person\'s newest tagged pipeline in the project; others
     VALUES (?, ?, 'project', 't', 'done', 'done', 1, ?, ?, ?)`).run(id, key, at, at, by);
   row('lu000001', 'web-1', 'ana@x.io', '2026-10-01T10:00:00Z'); insertRunTags('lu000001', ['cc:4410']);
   row('lu000002', 'web-1', 'ana@x.io', '2026-10-02T10:00:00Z'); insertRunTags('lu000002', ['cc:4420', 'spike']);
-  row('lu000003', 'web-1', 'ana@x.io', '2026-10-03T10:00:00Z');                                   // newer, untagged
+  row('lu000003', 'web-1', 'ana@x.io', '2026-10-03T10:00:00Z');
   row('lu000004', 'web-1', 'bo@x.io', '2026-10-04T10:00:00Z'); insertRunTags('lu000004', ['cc:9999']);
   row('lu000005', 'api-2', 'ana@x.io', '2026-10-05T10:00:00Z'); insertRunTags('lu000005', ['cc:1111']);
   assert.deepEqual(lastUsedTags('web-1', 'ana@x.io'), ['cc:4420', 'spike']);
@@ -69,7 +69,7 @@ test('lastUsedTags: this person\'s newest tagged pipeline in the project; others
 
 test('editRunTags: new tags must be key:value; a bare key already on the run is kept', () => {
   seedPipelineRow({ id: 'bbbbbbb2' });
-  insertRunTags('bbbbbbb2', ['client:acme', 'urgent']);            // stored before the rule (lenient insert)
+  insertRunTags('bbbbbbb2', ['client:acme', 'urgent']);
   assert.deepEqual(editRunTags('bbbbbbb2', ['urgent', 'client:globex']).tags, ['client:globex', 'urgent']);
   assert.throws(() => editRunTags('bbbbbbb2', ['urgent', 'spike']),
     (e) => e.code === 'BAD_TAGS' && e.message === '"spike": a tag is key:value, for example client:acme');
@@ -112,7 +112,6 @@ test('changeRunTag: one event per change, none on a no-op; remove drops a bare k
   assert.throws(() => changeRunTag('d0000001', { set: 'client:' }), (e) => e.code === 'BAD_TAGS');
   assert.throws(() => changeRunTag('d0000001', { set: 'bare' }), (e) => e.code === 'BAD_TAGS');
   assert.equal(readTagEvents('d0000001').length, 2);
-  // a grandfathered bare key survives another key's change and can be removed
   getDb().prepare("INSERT INTO run_tags (pipeline_id, key, value) VALUES ('d0000001', 'legacy', '')").run();
   assert.deepEqual(changeRunTag('d0000001', { set: 'team:ui' }).tags, ['client:globex', 'legacy', 'team:ui']);
   assert.deepEqual(changeRunTag('d0000001', { remove: 'legacy' }).tags, ['client:globex', 'team:ui']);

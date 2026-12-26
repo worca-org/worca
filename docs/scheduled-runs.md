@@ -101,7 +101,7 @@ one left.
   resumed, keep the dependent waiting under either policy until they really end; there is no grace
   and no missed-slot policy on an after-run.
 - **Source branch from the run before it.** Pick *Branch of the run before it* in New
-  pipeline (or `sourceFromPrevious: true`): when the ticket fires, the predecessor's feature
+  run (or `sourceFromPrevious: true`): when the ticket fires, the predecessor's feature
   branch (per member project for a workspace) becomes this run's source branch. Feature
   branches always survive a run, so a `done` predecessor always has one. Any scheduled run,
   timed or not, may also pick a finished run's branch from the *Run branches* group of the
@@ -316,7 +316,8 @@ the caller's zone) and so is a time in the past.
   example**, with Done under it once a run has started. Every row names its project or workspace.
   Problems (missed, failed, paused itself, run error) count towards the amber unread
   badge and resolve themselves when you act on them; a repeating schedule's misses and start failures also resolve
-  when it starts a run again, and its run errors when a run of it finishes. The unread badge still counts a problem
+  when it starts a run again, and its run errors when a run of it finishes. A "paused" problem resolves itself once
+  its run was stopped or finished. The unread badge still counts a problem
   that is no card any more (one older than 7 days) until it is read: it is an unread row in Done, and **Mark all
   read** clears it. Completed, late and skipped items arrive read. Notifications are purged after 90 days, ended tickets after 30.
 - **Links**: `#schedules/t:<ticketId>` opens one one-off run, chain member or chain head in place, and
@@ -379,7 +380,7 @@ the issue as it is when it starts, and can write its result back.
   server re-validates the tool input against the live rows before a card appears; a
   change the rows no longer allow becomes a notice, never a card. Applying a schedule
   card runs the same code as the matching button on the Schedules page
-  (`scheduleVerb` in `ui/server.mjs`), then Chat gets a
+  (`scheduleVerb` in `ui/server/schedules.mjs`), then Chat gets a
   `[worca event] schedule card <id> applied | declined | failed` turn and confirms.
 - **A repeating card follows its series** (#1567). Every occurrence of a series made
   from a card starts and is linked to the chat through the card, timed or Run now. The

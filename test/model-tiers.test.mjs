@@ -1,5 +1,3 @@
-// test/model-tiers.test.mjs — the picking facts of every catalog model (src/core/model-tiers.mjs): vendor, price tier,
-// list price, free, ready, prompt window, engines and efforts — one pure source for Ask and the Auto classifier.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -133,6 +131,17 @@ test('claude-mythos-5-2 and claude-mythos-5-1 are premium-tier Anthropic built-i
   assert.deepEqual([m51.vendor, m51.tier, m51.price, m51.context], ['anthropic', 'premium', { input: 10, output: 50 }, 1_000_000]);
 });
 
+test('claude-opus-5-6 and claude-sonnet-5-6 are Anthropic built-ins with a 1M window, not premium', async () => {
+  const { isPremiumModel } = await import('../src/core/model-tiers.mjs');
+  const [o, s] = modelFacts([row('claude-opus-5-6'), row('claude-sonnet-5-6')]);
+  assert.deepEqual([o.vendor, o.price, o.context, o.contextFrom], ['anthropic', { input: 4, output: 20 }, 1_000_000, 'built-in']);
+  assert.deepEqual([s.vendor, s.price, s.context, s.contextFrom], ['anthropic', { input: 2, output: 10 }, 1_000_000, 'built-in']);
+  assert.equal(o.tier, modelFacts([row('claude-opus-5-5')])[0].tier, 'Opus 5.6 sits in Opus 5.5\'s tier');
+  assert.equal(s.tier, modelFacts([row('claude-sonnet-5-5')])[0].tier, 'Sonnet 5.6 sits in Sonnet 5.5\'s tier');
+  assert.equal(isPremiumModel('claude-opus-5-6'), false);
+  assert.equal(isPremiumModel('claude-sonnet-5-6'), false);
+});
+
 test('isPremiumModel: Fable and Mythos 5.1/5.2 are premium, Opus 5.5 and unknown ids are not, a costOf override wins', async () => {
   const { isPremiumModel } = await import('../src/core/model-tiers.mjs');
   assert.equal(isPremiumModel('claude-fable-5-1'), true);
@@ -148,7 +157,7 @@ test('isPremiumModel: Fable and Mythos 5.1/5.2 are premium, Opus 5.5 and unknown
   assert.equal(isPremiumModel('my-model', { costOf: () => ({ perMtok: { input: 10, output: 60 } }) }), true);
 });
 
-test('CODEX_DEFAULT_MODEL lives in the zero-import list-prices leaf; the codex adapter re-exports it', async () => {
+test('CODEX_DEFAULT_MODEL lives in the list-prices leaf; the codex adapter re-exports it', async () => {
   const lp = await import('../src/core/list-prices.mjs');
   const cx = await import('../src/core/engines/codex.mjs');
   assert.equal(lp.CODEX_DEFAULT_MODEL, 'gpt-6.2-sol');

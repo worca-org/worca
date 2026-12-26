@@ -1,10 +1,8 @@
-// test/ask-mcp-stdio.test.mjs
-// P1/T13: the hand-rolled MCP stdio server (ask-worca-design.md §6.4, D11):
-// unit tests over a fake tool set, then the REAL child spawned against a temp
-// home with seeded rows. stdout must carry nothing but JSON-RPC lines.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import http from 'node:http';
 import { mkdirSync, writeFileSync, realpathSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -15,7 +13,8 @@ import { addProject } from '../src/core/projects.mjs';
 import { createThread, appendMessage, addAttachment, updateThread, getAttachment, attachmentPath, attachmentSourcePath, askOutDir, attachmentsDir } from '../src/core/ask/store.mjs';
 import { createRpcServer, parseArgv, main } from '../src/core/ask/mcp-stdio.mjs';
 import { scriptBaseEnv } from '../src/core/graph/script-runner.mjs';
-import { Readable, Writable } from 'node:stream';
+import { createScript } from '../src/core/script-store.mjs';
+import { PassThrough, Readable, Writable } from 'node:stream';
 import { AskToolError } from '../src/core/ask/tools.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -28,6 +27,7 @@ const FAKE_TOOLS = {
     if (name === 'echo') {
       if (input.text === 'boom') throw new AskToolError('echo: boom');
       if (input.text === 'crash') throw new TypeError('unexpected');
+      if (input.text === 'leak') throw new TypeError('no list at https://svc:q0pw@git.example.test/v1');
       return { echoed: input.text };
     }
     throw new AskToolError(`unknown tool: ${name}`);
@@ -64,6 +64,14 @@ test('handshake: initialize echoes a supported protocolVersion, falls back other
   assert.equal(out.length, 3);
 });
 
+test('a crash is logged redacted: the stack repeats what the tool threw', async () => {
+  const { server, logs } = harness();
+  await server.feed(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'echo', arguments: { text: 'leak' } } }));
+  assert.equal(logs.length, 1);
+  assert.match(logs[0], /echo failed: TypeError: no list at https:\/\/\*\*\*@git\.example\.test\/v1\n\s+at /);
+  assert.equal(logs[0].includes('q0pw'), false);
+});
+
 test('tools/list, tools/call success, tool errors as isError text, crashes logged, protocol errors as JSON-RPC errors', async () => {
   const { server, logs, parsed } = harness();
   const lines = [
@@ -96,7 +104,6 @@ test('tools/list, tools/call success, tool errors as isError text, crashes logge
   assert.deepEqual(m[8], { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
 });
 
-// ── the real child against the temp home ────────────────────────────────────
 function rpc(child, msg) { child.stdin.write(`${JSON.stringify(msg)}\n`); }
 function runChild(args, lines, { env = {} } = {}) {
   return new Promise((resolve, reject) => {
@@ -116,6 +123,7 @@ test('real child: handshake, seeded rows readable, thread-scoped attachment, pro
   const [project] = await addProject({ name: 'mcpdemo', path: projectDir });
   const seeded = await seedPipeline(projectDir, { title: 'Seeded', status: 'done', prompt: 'seed prompt' });
   await writeFile(join(seeded.dir, 'diff-patch.patch'), 'diff --git a/a.txt b/a.txt\n+++ b/a.txt\n+hello\n', 'utf8');
+  await writeFile(join(seeded.dir, 'live-log.ndjson'), '{"ts":"2026-01-01T00:00:01Z","source":"planner","level":"info","text":"I read the code"}\n', 'utf8');
   const thread = createThread();
   updateThread(thread.id, { context: { pinned: true, projectKey: project.key } });
   const msg = appendMessage(thread.id, { role: 'user', text: 'x' });
@@ -135,17 +143,17 @@ test('real child: handshake, seeded rows readable, thread-scoped attachment, pro
     { jsonrpc: '2.0', id: 8, method: 'foo/bar' },
     { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'propose_workflow', arguments: { projectKey: project.key, shape: { name: 'Two step', taskKind: 'plan-complete-small', stages: [{ agent: 'implementer' }] } } } },
     { jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'list_memory', arguments: {} } },
+    { jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'get_run_logs', arguments: { runId: seeded.id } } },
   ];
-  // argv wins over env: env points at a bogus base, argv at the real one
-  const r = await runChild(['--home', home, '--thread', thread.id], calls, { env: { WORCA_HOME: '/nonexistent/base', WORCA_ASK_THREAD_ID: other.id, WORCA_ASK_WEB: '', WORCA_ASK_COMMANDS: '', ASK_COMMAND_TOKEN: '', WORCA_ASK_TABS: '', ASK_TABS_TOKEN: '', WORCA_ASK_WIDGETS: '', WORCA_ASK_TURN: '' } });   // a shell's WORCA_ASK_WEB / command or tab bridge / widget switch must not grow the pin
+  const r = await runChild(['--home', home, '--thread', thread.id], calls, { env: { WORCA_HOME: '/nonexistent/base', WORCA_ASK_THREAD_ID: other.id, WORCA_ASK_WEB: '', WORCA_ASK_COMMANDS: '', ASK_COMMAND_TOKEN: '', WORCA_ASK_TABS: '', ASK_TABS_TOKEN: '', WORCA_ASK_WIDGETS: '', WORCA_ASK_TURN: '' } });
   assert.equal(r.code, 0, `exit 0 (stderr: ${r.err})`);
   const msgs = r.out.split('\n').filter(Boolean).map((l) => JSON.parse(l));
-  assert.deepEqual(msgs.map((m) => m.id), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  assert.deepEqual(msgs.map((m) => m.id), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
   assert.equal(msgs[0].result.protocolVersion, '2025-11-25');
   assert.deepEqual(msgs[1].result.tools.map((t) => t.name), ['list_projects', 'list_branches', 'list_workflows', 'list_runs', 'list_people', 'get_run', 'get_run_diff', 'track_run', 'propose_run', 'propose_workflow', 'propose_scope_switch', 'read_attachment',
     'list_diff_comments', 'add_diff_comment', 'reply_to_diff_comment', 'resolve_diff_comment', 'delete_diff_comment',
     'open_worktree', 'list_worktrees', 'remove_worktree', 'git',
-    'list_run_artifacts', 'read_run_artifact', 'get_run_progress',
+    'list_run_artifacts', 'read_run_artifact', 'get_run_progress', 'get_run_logs', 'get_step_transcript', 'get_run_timeline',
     'get_team_metrics', 'list_team_metrics_runs', 'push_team_metrics', 'propose_metrics_change',
     'get_team_policy', 'propose_policy_change', 'get_away_mode', 'set_away_now', 'set_run_away_mode', 'propose_away_mode_change',
     'list_memory', 'read_memory', 'remember', 'forget',
@@ -170,11 +178,11 @@ test('real child: handshake, seeded rows readable, thread-scoped attachment, pro
   assert.equal(diff.available, true);
   assert.deepEqual(diff.files, [{ path: 'a.txt', added: 1, removed: 0 }]);
   assert.equal(JSON.parse(msgs[5].result.content[0].text).text, 'attached text', 'argv thread wins over the env thread');
-  // P4: the chat's project fills list_memory's project scope (I2-#9: pin the value)
   assert.deepEqual(JSON.parse(msgs[10].result.content[0].text), { global: [], project: { projectKey: project.key, files: [] } });
   const proposal = JSON.parse(msgs[6].result.content[0].text);
   assert.equal(proposal.ok, true);
   assert.equal(proposal.card.projectKey, project.key);
+  assert.match(JSON.parse(msgs[11].result.content[0].text).text, /\[planner\] I read the code/, 'the child brings the readers of the run log');
   assert.deepEqual(msgs[7].result, { content: [{ type: 'text', text: 'error: get_run: run not found' }], isError: true });
   assert.equal(msgs[8].error.code, -32601);
   const wf = JSON.parse(msgs[9].result.content[0].text);
@@ -227,6 +235,48 @@ test('main() drops every MCPSECRET_* (any case) before the relay branch, so test
     delete process.env.MCPSECRET_AAAA1111;
     delete process.env.mcpsecret_bbbb2222;
   }
+});
+
+const call = (id, method, params) => `${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`;
+const ticks = async (n) => { for (let i = 0; i < n; i++) await new Promise(setImmediate); };
+
+test('a script that test_script runs is stopped when the chat closes the pipe, and main() ends', async (t) => {
+  let ran; const running = new Promise((done) => { ran = done; });
+  const never = http.createServer(() => ran()).listen(0, '127.0.0.1');
+  await once(never, 'listening');
+  t.after(() => { never.closeAllConnections(); never.close(); });
+  await createScript({ meta: { key: 'waitsForever', metaVersion: 2, displayName: 'Waits', description: 'Waits.', runtime: 'node', inputs: [], outputs: [] },
+    source: `export default async function () { await fetch('http://127.0.0.1:${never.address().port}/'); }\n`, by: 'ui' });
+  const stdin = new PassThrough();
+  let out = '';
+  const ended = main({ argv: ['--thread', createThread().id], env: { ...process.env }, stdin, stdout: new Writable({ write(c, _e, cb) { out += c; cb(); } }) });
+  stdin.write(call(1, 'tools/call', { name: 'test_script', arguments: { key: 'waitsForever', timeoutSec: 10 } }));
+  await Promise.race([running, ended]);
+  stdin.end();
+  await ended;
+  assert.equal(JSON.parse(JSON.parse(out).result.content[0].text).result?.status, 'stopped', out);
+});
+
+test('main() ends only after a slow reader has taken the last answer, with and without the relay', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ out: [call(1, 'answer')] }));
+  for (const argv of [[], ['--relay', 'http://relay.test/']]) {
+    let taken = '';
+    await main({ argv, env: { ...process.env }, stdin: Readable.from([call(1, 'ping')]), stdout: new Writable({ write(c, _e, cb) { ticks(50).then(() => { taken += c; cb(); }); } }) });
+    assert.equal(JSON.parse(taken || '{}').id, 1, argv[0] ?? 'no relay');
+  }
+});
+
+test('the relay sends a call only after the one before it was answered', async (t) => {
+  const seen = [];
+  t.mock.method(globalThis, 'fetch', async (_url, { body }) => {
+    const { id } = JSON.parse(JSON.parse(body).line);
+    seen.push(`sent ${id}`);
+    await ticks(id === 1 ? 20 : 1);
+    seen.push(`answered ${id}`);
+    return Response.json({ out: [] });
+  });
+  await main({ argv: ['--relay', 'http://relay.test/'], env: {}, stdin: Readable.from([call(1, 'ping') + call(2, 'ping')]), stdout: new PassThrough() });
+  assert.deepEqual(seen, ['sent 1', 'answered 1', 'sent 2', 'answered 2']);
 });
 
 test('real child: show_files snapshots a $WORCA_ASK_OUT file into this thread\'s attachment store (no message id), and refuses outside paths', async () => {

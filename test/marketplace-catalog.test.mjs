@@ -1,4 +1,3 @@
-// test/marketplace-catalog.test.mjs — the Browse catalogue model (marketplace P3, CONTRACT §3.4).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildCatalog, filterCatalog, groupCatalog, facetCounts, marketplaceHealth, shortDate, noteText } from '../ui/public/marketplace/catalog.mjs';
@@ -16,7 +15,7 @@ test('buildCatalog: one item per snapshot plugin in marketplace order; versions,
     webUrl: `https://github.com/worca-org/worca/tree/${OFF.lastSync.sha}/plugins/github-source` });
   assert.equal(gh.entry, OFF.plugins[0]);
   const [snap] = buildCatalog([OFF], [{ ...ROWS[0], contributions: { ...ROWS[0].contributions, agents: 2 } }]);
-  assert.deepEqual([snap.iconKind, snap.counts.agents], ['taskSources', 0]);   // counts come from the snapshot, never the row
+  assert.deepEqual([snap.iconKind, snap.counts.agents], ['taskSources', 0]);
 });
 
 test('buildCatalog: the update shows only on the provenance marketplace; thin entries are tolerated', () => {
@@ -60,8 +59,8 @@ test('marketplaceHealth (SM4: lastError non-null), shortDate and noteText (SM5)'
   assert.deepEqual(marketplaceHealth([OFF, EXAMPLE]), { unreachable: 1, syncedAt: '2026-09-03T12:00:00.000Z' });
   assert.deepEqual(marketplaceHealth([OFF, { ...EXAMPLE, lastError: { message: 'branch "x" not found', code: 'SYNC_FAILED', at: 'z' } }]).unreachable, 1);
   assert.deepEqual(marketplaceHealth([{ id: 'n', plugins: [] }]), { unreachable: 0, syncedAt: null });
-  const at = (y, m, d) => new Date(y, m - 1, d, 12).toISOString();   // local noon: the same calendar day in every zone
-  const now = new Date(2031, 9, 20, 12).getTime();                    // a year the real clock is not in
+  const at = (y, m, d) => new Date(y, m - 1, d, 12).toISOString();
+  const now = new Date(2031, 9, 20, 12).getTime();
   assert.deepEqual([shortDate(at(2031, 9, 3), now), shortDate(at(2030, 9, 3), now), shortDate(null, now), shortDate('nope', now)], ['Sep 3', 'Sep 3, 2030', '', '']);
   assert.equal(noteText('plugins/example-models/worca-cc-plugin.json: models[0] ("example-stable"): env key "CLAUDE_CODE_SUBAGENT_MODEL" is reserved — ignored'),
     'models[0] ("example-stable"): env key "CLAUDE_CODE_SUBAGENT_MODEL" is reserved — ignored');

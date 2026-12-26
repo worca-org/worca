@@ -1,4 +1,3 @@
-// test/ask-turn-codex-caps.test.mjs — D14's watchdog and D13's shell guard (§8 test 16).
 import { test, after } from 'node:test';
 import { rmSync } from 'node:fs';
 import assert from 'node:assert/strict';
@@ -8,7 +7,6 @@ import { createThread, appendMessage, getMessage, addThreadTotals } from '../src
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-// settings.json lives under $HOME/.worca-cc: HOME is a scratch dir too.
 const prevHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
 const scratchHome = tmpDir('worca-2b-home-');
 process.env.HOME = scratchHome; process.env.USERPROFILE = scratchHome; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
@@ -57,7 +55,6 @@ test('a capped Codex turn books what it spent (the adapter\'s late result) and s
     o.onEvent({ type: 'session', sessionId: 'codex:t', init: true });
     call(o, 'a'); call(o, 'b');
     await waitAbort(o.signal);
-    // The adapter reads the stopped turn's usage from codex's session file and books it before it throws.
     o.onEvent({ type: 'result', subtype: 'error_during_execution', isError: true, text: '', usage: { input_tokens: 900, output_tokens: 9 }, costUsd: 0.02 });
     throw abortErr();
   });
@@ -99,8 +96,6 @@ test('askMaxBudgetUsd: a reported cost over the cap stops the turn with the budg
   assert.ok(getMessage(s.asst.id).blocks.some((b) => b.text === 'Stopped: reached the $0.5 per-turn cap (Settings → Chat)'));
 });
 
-// Defensive only: no locked-down engine flags cumulativeCost today, so these events are hand-made. The real chat cap on a
-// resumed Claude session is the --max-budget-usd flag (ask-turn.test.mjs, #1479).
 test('watchdog (defensive): a result flagged as a session\'s running total adds only its share to the turn\'s spend (#1479)', async () => {
   const s = seed();
   addThreadTotals(s.thread.id, { costUsd: 0.4, usage: null, sessionCost: { sessionId: 'codex:t', usd: 0.4 } });

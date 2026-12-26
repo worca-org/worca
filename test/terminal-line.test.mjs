@@ -1,4 +1,3 @@
-// test/terminal-line.test.mjs — the pipes-mode line editor (#573, D10).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createLineEditor, cellWidth } from '../ui/public/terminal-line.mjs';
@@ -57,6 +56,8 @@ test('Backspace erases a whole cluster, as many cells as the terminal drew', () 
   ed.feed('👨\u200d👩');
   ed.feed('\x7f');
   assert.equal(ed.pending, 'a', 'a ZWJ sequence is one cluster');
+  ed.feed('😀');
+  assert.equal(ed.feed('\x7f').echo, '\b \b', 'an emoji is drawn in one cell, so only that one is wiped');
   ed.feed('日本');
   assert.equal(ed.feed('\x15').echo, '\b \b'.repeat(5));
 });

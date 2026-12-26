@@ -1,8 +1,3 @@
-// test/ui-schedule-dialog-sync.test.mjs
-// Sync before run (#527, plan D16) in the New schedule dialog's `when` mode (the New run form's Schedule… and
-// Change…): the Sync block is opt-in, inside the rules panel. Only a caller that passes `sync` gets it, and the result
-// carries only the controls the person actually set, so a scheduled workspace run never overrides a member's own
-// onDiverged / beforeRun. (The dialog counterpart of the schedule sheet's sync rows.)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -77,7 +72,6 @@ test('reopening: initial.sync wins over the form and is carried again', async ()
 });
 
 test('no Sync block and no sync key without the option or with show:false', async () => {
-  // Each row opens its own dialog.
   await checkRows([
     { name: 'without the option: no Sync block and no sync key (every result shape unchanged)', run: async () => {
       const { doc, done } = await open({ initial: { scheduledFor: later } });
@@ -105,7 +99,6 @@ test('no Sync block and no sync key without the option or with show:false', asyn
 });
 
 test('workspace sync (onDiverged null): untouched opens on Project setting with no key; picking a policy carries it; picking Project setting again carries nothing', async () => {
-  // Each row opens its own dialog.
   await checkRows([
     { name: 'workspace (onDiverged null), dialog untouched: select opens on Project setting, result has no sync key', run: async () => {
       const { doc, done } = await open({ initial: { scheduledFor: later },

@@ -1,7 +1,6 @@
-// tools/parity/shape.mjs — #919 slice 2: the JSON "shape" of a response (types + keys, never values).
 const typeOf = (v) => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v);
-const KEY_RE = /^[A-Za-z_$][\w$]{0,63}$/;   // identifier-like: a field name, not data
-const ID_RE = /[0-9a-f]{8,}|[0-9a-f]{8}_[0-9a-f]{4}_/i; // a hex run or a uuid-like tail: an id used as a key
+const KEY_RE = /^[A-Za-z_$][\w$]{0,63}$/;
+const ID_RE = /[0-9a-f]{8,}|[0-9a-f]{8}_[0-9a-f]{4}_/i;
 const MAX_KEYS = 50;
 const isDataKey = (k) => !KEY_RE.test(k) || ID_RE.test(k);
 
@@ -25,7 +24,6 @@ function merge(a, b) {
   return [...new Set([...parts(a), ...parts(b)])].sort().join('|');
 }
 
-/** Shape of a parsed JSON value; `contentType` is used when the body was not JSON. */
 export function shapeOf(value, contentType) {
   if (value === undefined) return `body:${String(contentType || 'none').split(';')[0].trim()}`;
   const t = typeOf(value);

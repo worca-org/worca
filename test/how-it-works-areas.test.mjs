@@ -1,6 +1,3 @@
-// test/how-it-works-areas.test.mjs
-// The shared "How it works" area registry and the seen rule used by the
-// server (validation) and the UI (marks).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { GUIDE_AREA_IDS, isGuideAreaId, isGuideSeen } from '../src/shared/how-it-works/areas.mjs';

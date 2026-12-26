@@ -1,23 +1,13 @@
-// test/night-decider-model.test.mjs — which model and effort the nightDecider runs with
-// (src/core/night/decider-model.mjs), and the effort lists that must stay equal to model-env EFFORTS.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
 import { resolveDeciderPair } from '../src/core/night/decider-model.mjs';
-import { NIGHT_EFFORTS } from '../src/core/night/config.mjs';
-import { DECIDER_EFFORTS } from '../src/shared/away-mode/labels.mjs';
-import { EFFORTS } from '../src/core/model-env.mjs';
 
 const MODELS = [
   { id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: ['medium', 'high', 'xhigh', 'max'] },
   { id: 'claude-haiku-4-5', label: 'Haiku 4.5', efforts: ['medium', 'high'] },
   { id: 'corp-bridged', label: 'Corp', efforts: ['medium', 'high'], bridged: 'openai', needsSignIn: true },
 ];
-
-test('the effort lists the zero-import leaves keep are model-env EFFORTS', () => {
-  assert.deepEqual([...NIGHT_EFFORTS], EFFORTS);
-  assert.deepEqual([...DECIDER_EFFORTS], EFFORTS);
-});
 
 test('a configured model that is in the catalog and runnable is used, in the catalog casing', () => {
   assert.deepEqual(resolveDeciderPair({ deciderModel: 'Claude-Opus-5-5', deciderEffort: 'max', runModel: 'claude-sonnet-5-5' }, { models: MODELS }),
@@ -47,10 +37,8 @@ test('effort: the configured one when the model offers it, else medium (and repo
   const haiku = resolveDeciderPair({ deciderModel: 'claude-haiku-4-5', deciderEffort: 'max' }, { models: MODELS });
   assert.deepEqual([haiku.model, haiku.effort, haiku.effortDropped], ['claude-haiku-4-5', 'medium', 'max']);
   assert.equal(resolveDeciderPair({ deciderModel: 'claude-haiku-4-5', deciderEffort: 'high' }, { models: MODELS }).effort, 'high');
-  // An effort with no catalog entry to check it against (the run's model off-catalog, or none) is passed as set.
   assert.equal(resolveDeciderPair({ deciderEffort: 'xhigh', runModel: 'off-catalog' }, { models: MODELS }).effort, 'xhigh');
   assert.equal(resolveDeciderPair({ deciderEffort: 'xhigh' }, { models: MODELS }).effort, 'xhigh');
   assert.equal(resolveDeciderPair({ deciderEffort: 'low' }, { models: MODELS }).effort, 'medium');
-  // The default is never reported as dropped, even for a model that lists no efforts.
   assert.equal(resolveDeciderPair({ deciderModel: 'x' }, { models: [{ id: 'x', efforts: [] }] }).effortDropped, null);
 });

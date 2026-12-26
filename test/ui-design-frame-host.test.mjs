@@ -1,6 +1,3 @@
-// The Design stage's frame host (ui/public/design/frame-host.mjs): the preview iframe's attributes, the C-6 message
-// gate (source, origin, nonce, shape), the swap to a new doc, the lost frame (P3, R16), and the shared fake clock
-// (test/helpers/design-clock.mjs) that Tasks 9, 11 and 14 drive too.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -10,11 +7,8 @@ import { checkRows } from './helpers/rows.mjs';
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-// `refuse`: how many of the first mints reject (a server that answers 404 or is down). `hold`: every mint waits until
-// the test calls `held[i](base)`.
-function rig({ refuse = 0, hold = false } = {}) {
+function rig({ refuse = 0, hold = false, answer = () => {} } = {}) {
   const clock = fakeClock();
-  // With a URL and no resource loader, JSDOM gives each iframe a real contentWindow and fires no `load` of its own.
   const dom = new JSDOM('<!doctype html><html><body><div class="frame-box"></div></body></html>', { url: 'http://localhost/' });
   const doc = dom.window.document;
   const mount = doc.querySelector('.frame-box');
@@ -33,7 +27,7 @@ function rig({ refuse = 0, hold = false } = {}) {
       if (hold) return new Promise((resolve) => held.push((base) => resolve({ ...token, base })));
       return token;
     },
-    onMessage: (m) => msgs.push(m), onSwap: (s) => swaps.push(s), onLost: (l) => lost.push(l),
+    onMessage: (m) => { msgs.push(m); answer(m, host); }, onSwap: (s) => swaps.push(s), onLost: (l) => lost.push(l),
   });
   const patched = new WeakSet();
   const frames = () => [...mount.querySelectorAll('iframe')].map((f) => {
@@ -160,7 +154,6 @@ test('destroy removes the listener, the frames and the timers', async () => {
   assert.equal(msgs.length, 0);
 });
 
-// Beyond the plan's list: the branches the host adds around it.
 test('after destroy: no message listener on the window, and a load makes nothing', async () => {
   const { host, frames, mints, listeners } = rig();
   assert.deepEqual([...listeners], ['message']);
@@ -313,14 +306,13 @@ test('the fake clock: tick fires due timers in order, also ones set while tickin
   assert.deepEqual([seen.slice(1), late.pending()], [['frame 1000'], 2]);
 });
 
-// Review fix cycle 2.
 test('R16 (review M4): a page that leaves after its ready (a DOMContentLoaded-time navigation) is caught by its one unreported load', async () => {
   const { host, frames, nonce, fire, clock, lost, msgs, mints } = rig();
   await host.load('run');
   const f = frames()[0]; const sent = []; f.contentWindow.postMessage = (m) => sent.push(m.t);
   fire(f, env(nonce(f), 'ready', { mode: 'run', vw: 1, vh: 1, dpr: 1 }));
   assert.equal(host.send('hello', {}), true);
-  loadEvent(f);   // the foreign page's load: the doc's own load was aborted, so no loaded came
+  loadEvent(f);
   const n = msgs.length;
   fire(f, env(nonce(f), 'picked', { id: 'hero', path: 'p', tag: 'h1', text: 'x', html: '<h1>', rect: R }));
   fire(f, env(nonce(f), 'rects', { scrollX: 0, scrollY: 0, vw: 1, vh: 1, docH: 1, sections: [] }));
@@ -340,7 +332,7 @@ test('R16 (review cycle 2): load, ready, loaded, then a page that leaves after i
   loadEvent(f); fire(f, env(nonce(f), 'ready', { mode: 'run', vw: 1, vh: 1, dpr: 1 })); fire(f, env(nonce(f), 'loaded', { mode: 'run' }));
   assert.equal(host.send('hello', {}), true);
   assert.deepEqual(posted.map(([m]) => m.t), ['hello'], 'the report paid for the doc\'s own load: believed');
-  loadEvent(f);   // a section script set `location` after the page loaded: the foreign page's load
+  loadEvent(f);
   const n = msgs.length;
   fire(f, env(nonce(f), 'picked', { id: 'hero', path: 'p', tag: 'h1', text: 'x', html: '<h1>', rect: R }));
   fire(f, env(nonce(f), 'visible', { id: 'hero' }));
@@ -358,7 +350,7 @@ test('R16 (review cycle 3 M1): load, ready, a foreign load while the report is o
   loadEvent(f); fire(f, env(nonce(f), 'ready', { mode: 'run', vw: 1, vh: 1, dpr: 1 }));
   assert.equal(host.send('hello', {}), true);
   clock.tick(1000);
-  loadEvent(f);   // the foreign page's load, before the old doc's loaded
+  loadEvent(f);
   fire(f, env(nonce(f), 'loaded', { mode: 'run' }));
   const n = msgs.length;
   fire(f, env(nonce(f), 'visible', { id: 'hero' }));
@@ -374,9 +366,9 @@ test('R16 (review cycle 4 M1): a self-reload that leaves at its DOMContentLoaded
   await host.load('run');
   const f = frames()[0]; const sent = []; f.contentWindow.postMessage = (m) => sent.push(m.t);
   const ok = env(nonce(f), 'ready', { mode: 'run', vw: 1, vh: 1, dpr: 1 });
-  fire(f, ok); fire(f, env(nonce(f), 'loaded', { mode: 'run' })); loadEvent(f);   // doc0, believed
-  loadEvent(f);   // the foreign page's load: doc1 left at its DOMContentLoaded, so it has no load and no report
-  fire(f, ok);    // doc1's ready, delivered after that load
+  fire(f, ok); fire(f, env(nonce(f), 'loaded', { mode: 'run' })); loadEvent(f);
+  loadEvent(f);
+  fire(f, ok);
   const n = msgs.length;
   fire(f, env(nonce(f), 'rects', { scrollX: 0, scrollY: 0, vw: 1, vh: 1, docH: 999, sections: [] }));
   host.send('scroll', { y: 1 });
@@ -391,10 +383,10 @@ test('R16 (review cycle 4 M1): a self-reload whose load beat its ready, then a f
   await host.load('run');
   const f = frames()[0]; const sent = []; f.contentWindow.postMessage = (m) => sent.push(m.t);
   const ok = env(nonce(f), 'ready', { mode: 'run', vw: 1, vh: 1, dpr: 1 }); const done = env(nonce(f), 'loaded', { mode: 'run' });
-  fire(f, ok); fire(f, done); loadEvent(f);   // doc0, believed
-  loadEvent(f);   // doc1's own load, before its ready
-  loadEvent(f);   // doc1 left after its load: the foreign page's load, before doc1's messages
-  fire(f, ok); fire(f, done);   // doc1's ready and report, late
+  fire(f, ok); fire(f, done); loadEvent(f);
+  loadEvent(f);
+  loadEvent(f);
+  fire(f, ok); fire(f, done);
   const n = msgs.length;
   fire(f, env(nonce(f), 'rects', { scrollX: 0, scrollY: 0, vw: 1, vh: 1, docH: 999, sections: [] }));
   host.send('scroll', { y: 1 });
@@ -409,9 +401,9 @@ test('a trip away that comes back within the grace (Back) reloads when the grace
   await host.load('run');
   const f = frames()[0];
   const ok = env(nonce(f), 'ready', { mode: 'run', vw: 1, vh: 1, dpr: 1 }); const done = env(nonce(f), 'loaded', { mode: 'run' });
-  fire(f, ok); fire(f, done); loadEvent(f);   // doc0, believed
-  loadEvent(f);   // the foreign page's load
-  loadEvent(f); fire(f, ok); fire(f, done);   // the doc again, its load first
+  fire(f, ok); fire(f, done); loadEvent(f);
+  loadEvent(f);
+  loadEvent(f); fire(f, ok); fire(f, done);
   clock.tick(1500); await tick();
   assert.equal(mints.length, 2, 'the trip\'s load is never paid: one reload');
 });
@@ -421,7 +413,7 @@ test('a loaded report that lost the race with its load brings the frame back wit
   const f = frames()[0]; const done = env(nonce(f), 'loaded', { mode: 'build' });
   const sent = []; f.contentWindow.postMessage = (m) => sent.push(m.t === 'scroll' ? `scroll:${m.y}` : m.t);
   fire(f, env(nonce(f), 'ready', { mode: 'build', vw: 1, vh: 1, dpr: 1 }));
-  loadEvent(f);   // Chrome: the frame's load before its doc's report
+  loadEvent(f);
   assert.equal(host.send('scroll', { y: 1 }), true, 'held while its report is owed');
   host.send('scroll', { y: 2 });
   fire(f, env(nonce(f), 'visible', { id: 'hero' }));
@@ -432,7 +424,7 @@ test('a loaded report that lost the race with its load brings the frame back wit
   assert.deepEqual([sent, msgs.map((m) => m.t)], [['scroll:1', 'scroll:2'], ['ready', 'visible']], 'the report delivers both, in order');
   host.send('x', {});
   assert.equal(sent.at(-1), 'x', 'believed again');
-  fire(f, done); loadEvent(f);   // a later load its doc reported, in order
+  fire(f, done); loadEvent(f);
   assert.deepEqual(msgs.map((m) => m.t), ['ready', 'visible'], 'loaded is the host\'s own: it never reaches the stage');
   clock.tick(5000); await tick();
   assert.equal(mints.length, 1);
@@ -460,26 +452,26 @@ test('a self-reload whose load beat its ready is believed at its report, not its
   const ok = env(nonce(f), 'ready', { mode: 'run', vw: 1, vh: 1, dpr: 1 });
   const done = env(nonce(f), 'loaded', { mode: 'run' });
   fire(f, ok); fire(f, done); loadEvent(f);
-  loadEvent(f); fire(f, ok);   // a self-reload whose ready lost the race with its load: the stage still gets the ready
+  loadEvent(f); fire(f, ok);
   assert.equal(host.send('hello', {}), true, 'held while its load is owed its report');
   fire(f, env(nonce(f), 'visible', { id: 'hero' }));
   assert.deepEqual([sent, msgs.map((m) => m.t)], [[], ['ready', 'ready']], 'not believed before its report: both wait');
-  fire(f, done);               // its report pays that load, and nothing more
+  fire(f, done);
   assert.deepEqual([sent, msgs.map((m) => m.t)], [['hello'], ['ready', 'ready', 'visible']], 'believed again: what waited lands');
   clock.tick(9000); await tick();
   assert.deepEqual([mints.length, lost], [1, []], 'no reload');
-  loadEvent(f);                // then the page leaves
+  loadEvent(f);
   clock.tick(1500); await tick();
   assert.equal(mints.length, 2);
 });
 test('a current doc that fails while a newer one waits leaves the swap to it (review M5)', async () => {
   const { host, frames, nonce, fire, clock, mints, lost } = rig();
   await host.load('build');
-  const a = frames()[0];        // a slow build doc: no ready yet
+  const a = frames()[0];
   clock.tick(3000);
   await host.load('run');
   const b = frames()[1];
-  clock.tick(3000); await tick();   // the build doc's READY_TIMEOUT_MS
+  clock.tick(3000); await tick();
   assert.deepEqual([frames(), modes(frames()), host.pendingMode(), mints.length, lost], [[a, b], ['build', 'run'], 'run', 1, []]);
   fire(b, env(nonce(b), 'ready', { mode: 'run', vw: 1, vh: 1, dpr: 1 }));
   assert.deepEqual([frames(), host.mode()], [[b], 'run']);
@@ -487,9 +479,31 @@ test('a current doc that fails while a newer one waits leaves the swap to it (re
 test('a current doc that fails with nothing waiting reloads the mode asked for last', async () => {
   const { host, frames, clock, held } = rig({ hold: true });
   const first = host.load('build'); await tick(); held[0]('/design-preview/TOK'); await first;
-  const second = host.load('run', { fresh: true }); await tick();   // its mint is still out
+  const second = host.load('run', { fresh: true }); await tick();
   clock.tick(6000); await tick();
   assert.equal(held.length, 3, 'the retry mints');
   held[2]('/design-preview/TOK'); held[1]('/design-preview/TOK'); await second; await tick();
   assert.deepEqual([modes(frames()), host.pendingMode()], [['build', 'run'], 'run']);
+});
+
+test('what the stage sends in answer to a message that waited lands after what it sent before', async () => {
+  const { host, frames, nonce, fire, posted } = rig({ answer: (m, h) => { if (m.t === 'visible') h.send('scroll', { y: 1 }); } });
+  await host.load('build');
+  const f = frames()[0];
+  loadEvent(f); fire(f, env(nonce(f), 'ready', { mode: 'build', vw: 1, vh: 1, dpr: 1 }));
+  host.send('hello', {});
+  fire(f, env(nonce(f), 'visible', { id: 'hero' }));
+  fire(f, env(nonce(f), 'loaded', { mode: 'build' }));
+  assert.deepEqual(posted.map(([m]) => m.t), ['hello', 'scroll']);
+});
+test('what the stage sends in answer to a ready waits for that page\'s loaded report, at the first ready and after a self-reload', async () => {
+  const { host, frames, nonce, fire, posted } = rig({ answer: (m, h) => { if (m.t === 'ready') h.send('hello', {}); } });
+  await host.load('run');
+  const f = frames()[0];
+  for (const [at, before, after] of [['the first ready', 0, 1], ['a self-reload', 1, 2]]) {
+    loadEvent(f); fire(f, env(nonce(f), 'ready', { mode: 'run', vw: 1, vh: 1, dpr: 1 }));
+    assert.equal(posted.length, before, `${at}: not sent to a page that may be another one`);
+    fire(f, env(nonce(f), 'loaded', { mode: 'run' }));
+    assert.equal(posted.length, after, `${at}: not lost`);
+  }
 });

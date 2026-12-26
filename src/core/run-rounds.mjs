@@ -1,11 +1,8 @@
-// src/core/run-rounds.mjs — rounds of a run. The marker is branch.roundOf on the round's own row
-// ({pipelineId: round 1's id, round: n, request}); idx_pipelines_round_of (v67) finds them. A Watch PR fix round
-// (D20, D21) also carries `by: 'watch'` and a conflict-fix run `by: 'resolve'`, its trigger `kinds` and, once the watch lets go, its `outcome`.
 import { getDb, ROUND_OF_EXPR } from './db.mjs';
+import { roundHead } from '../shared/run-landing.mjs';
 
 const j = (t) => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
 
-/** @returns {Map<string, Array<{round: number, pipelineId: string, status: string, request: string, by?: 'watch', kinds?: string[], outcome?: object}>>} */
 export function roundsOf(pipelineIds) {
   const ids = [...new Set((pipelineIds || []).filter(Boolean).map(String))];
   const out = new Map();
@@ -25,19 +22,14 @@ export function roundsOf(pipelineIds) {
   return out;
 }
 
-/** Round 1's pipeline id for any round (the marker always names round 1), else the id itself. */
 export function roundOrigin(pipelineId) {
   const row = getDb().prepare('SELECT branch FROM pipelines WHERE id = ?').get(String(pipelineId));
   return j(row && row.branch)?.roundOf?.pipelineId || String(pipelineId);
 }
 
-// Numbers handed out but not yet on a row: a round's marker reaches the DB only once its worktree is set up, seconds
-// after the number was taken, so two starts in that window would both read the same highest round.
 const RESERVED_MS = 5 * 60 * 1000;
-const reserved = new Map();   // origin → Map<round, expiresAt>
+const reserved = new Map();
 
-/** The next round number of `origin`: one past its highest round (stored or just handed out), 2 when it has none.
- *  The number is held for a few minutes, so a second caller before the row exists gets the one after it. */
 export function nextRound(origin, now = Date.now()) {
   const key = String(origin);
   const list = roundsOf([key]).get(key) || [];
@@ -49,28 +41,45 @@ export function nextRound(origin, now = Date.now()) {
   return n;
 }
 
-/** Give back a number whose start failed, so it is not skipped. */
+export function isConflictFixText(text) {
+  const t = String(text || '').slice(0, 4000);
+  return /\bconflict(s|ed|ing)?\b/i.test(t) && /\b(merg\w*|rebas\w*|resolv\w*)\b/i.test(t);
+}
+
+export function continuedRoundOf({ projectKey, head, baseBranch, text, now = Date.now() }) {
+  if (typeof projectKey !== 'string' || typeof head !== 'string' || !head || head === baseBranch || !isConflictFixText(text)) return null;
+  try {
+    const rows = getDb().prepare(`SELECT id, branch FROM pipelines
+      WHERE project_key = ? AND target = 'project' AND archived_at IS NULL AND is_test IS NULL
+      ORDER BY started_at DESC LIMIT 50`).all(projectKey);
+    const branches = rows.map((r) => ({ id: r.id, b: j(r.branch) }));
+    if (branches.some(({ b }) => b && !b.sameAsSource && b.source === head)) return null;
+    const hit = branches.find(({ b }) => b && roundHead(b) === head && !b.branchDeleted);
+    if (!hit) return null;
+    const origin = roundOrigin(hit.id);
+    const first = String(text).trim().split('\n').find(Boolean) || '';
+    return { pipelineId: origin, round: nextRound(origin, now), request: first.slice(0, 200) || 'Resolve conflicts', by: 'resolve' };
+  } catch { return null; }
+}
+
 export function releaseRound(origin, round) {
   const held = reserved.get(String(origin));
   if (held) held.delete(round);
 }
 
-/** Test hook: forget every held number. */
 export function _resetRounds() { reserved.clear(); }
 
 const OUTCOME_KINDS = new Set(['pushed', 'ended', 'failed']);
-/** D21: the stored shape of a fix round's outcome (src/core/pr-watch.mjs fixOutcome), or null. */
 export function cleanOutcome(o) {
   if (!o || typeof o !== 'object' || !OUTCOME_KINDS.has(o.kind)) return null;
   return { kind: o.kind, ...(o.sha ? { sha: String(o.sha).slice(0, 7) } : {}),
     ...(o.reason ? { reason: String(o.reason).slice(0, 60) } : {}), ...(o.stopped ? { stopped: String(o.stopped).slice(0, 60) } : {}) };
 }
 
-/** D21: write a fix round's outcome onto its marker, once. → true when written. */
 export function setRoundOutcome(pipelineId, outcome) {
   const o = cleanOutcome(outcome);
   if (!pipelineId || !o) return false;
-  // Every json_extract on branch goes through the json_valid guard: SQLite does not promise AND-term order.
+  // Why: SQLite may check either condition first, and json_extract throws on a branch that is not JSON.
   const safe = 'CASE WHEN json_valid(branch) THEN branch END';
   const r = getDb().prepare(`UPDATE pipelines SET branch = json_set(branch, '$.roundOf.outcome', json(?))
     WHERE id = ? AND ${ROUND_OF_EXPR} IS NOT NULL AND json_extract(${safe}, '$.roundOf.outcome') IS NULL`)

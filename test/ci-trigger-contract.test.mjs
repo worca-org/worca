@@ -1,17 +1,10 @@
-// test/ci-trigger-contract.test.mjs
-// The workflow trigger contract: the repo has no merge queue (a user-owned repository; queues need an
-// organization), so no gating workflow (one with a pull_request trigger) may run on merge_group. If a queue
-// is ever chosen, flip MERGE_QUEUE and every gating workflow must then have merge_group (R-arch-6).
-// The helpers are pure and exported by this file; the tests fail until they exist.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import YAML from 'yaml';
 
-// This repo is a user-owned repository, and merge queues need an organization, so there is no queue.
 const MERGE_QUEUE = false;
 
-// The events a workflow starts on: `on` may be one event name, a list of them, or a map keyed by event.
 export function triggersOf(doc) {
   const on = doc?.on;
   if (typeof on === 'string') return [on];
@@ -19,7 +12,6 @@ export function triggersOf(doc) {
   return on && typeof on === 'object' ? Object.keys(on) : [];
 }
 
-// The gating workflows: every one with a pull_request trigger (pull_request_target does not count).
 export function gatingWorkflows(docsByFile) {
   return Object.keys(docsByFile).filter((f) => triggersOf(docsByFile[f]).includes('pull_request')).sort();
 }

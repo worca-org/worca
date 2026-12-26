@@ -1,5 +1,3 @@
-// test/mcp-secrets.test.mjs
-// Literal secrets in the MCP servers a run hands its agents (src/core/mcp-secrets.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mcpSecretsMode, mcpSecretFindings, screenMcpSecrets } from '../src/core/mcp-secrets.mjs';

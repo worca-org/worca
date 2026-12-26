@@ -1,5 +1,3 @@
-// test/requirements-9c-api.test.mjs — the model choice API (plans/requirements-9c-design.md §5, D2, D6-D10, D14, D18): the harness
-// list, the estimates, the choice at create, the switch, the brief's choice, the costs. A bare express app, fake runner only.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -110,7 +108,7 @@ test('flag off: the new routes answer the flag gate 404', async () => {
 
 test('GET /models: the offered harnesses (never Cursor), a broker-locked one marked, the catalog, the defaults and the recommended models', async () => {
   state.readiness = [{ name: 'claude', ready: true }, { name: 'codex', ready: false, reason: 'broker', broker: true }, { name: 'copilot', ready: false, reason: 'not signed in' }];
-  state.engines = ['claude', 'codex', 'copilot', 'cursor'];   // even a source that offered Cursor would not list it
+  state.engines = ['claude', 'codex', 'copilot', 'cursor'];
   const r = await call('GET', `${P}/models`);
   state.engines = ['claude', 'codex', 'copilot'];
   assert.equal(r.status, 200);
@@ -194,7 +192,6 @@ test('N2: POST without a model is refused (503) when the default pick fails, nev
     const r = await call('POST', P, body);
     assert.deepEqual([r.status, r.json.error], [503, 'The models could not be loaded. Try again.']);
   } finally { state.engineThrows = false; }
-  // the Default engine is Codex but no Codex model can be named: refused, not stored as model null (= Claude)
   state.engine = 'codex';
   state.catalog = async () => ({ models: [], defaults: {} });
   try {
@@ -290,9 +287,7 @@ test('GET /:seq/costs: rows with labels and ran-on, billed, estimated and unknow
   assert.deepEqual([r.json.billedUsd, r.json.estimatedUsd, r.json.unknownSteps, r.json.totalUsd, r.json.anyEstimated], [0.04, 0.04, 1, 0.08, true]);
   assert.equal((await call('GET', `${P}/${f.seq}`)).json.feature.anyEstimated, true);
   assert.equal((await call('GET', `${P}/999999/costs`)).status, 404);
-  // the dialog's budget sentence: the limit (null: none) and the period
   assert.ok('limitUsd' in r.json && ['weekly', 'monthly'].includes(r.json.resetPeriod));
-  // each turn names its model label and cost kind (null: nothing booked)
   const turns = (await call('GET', `${P}/${f.seq}`)).json.turns;
   assert.deepEqual(turns.map((t) => [t.id, t.modelLabel, t.costKind]), [[look, null, 'billed'], [r1, null, 'estimated'], [r2, null, 'unknown']]);
 });
@@ -300,7 +295,7 @@ test('GET /:seq/costs: rows with labels and ran-on, billed, estimated and unknow
 test('GET /:seq/helper: each reply carries its engine, notices, model label and cost kind', async () => {
   const f = featureOn('codex', 'gpt-everyday');
   appendTurn(f.seq, { kind: 'round', payload: {}, model: 'gpt-everyday', engine: 'codex' });
-  await call('GET', `${P}/${f.seq}`);   // a feature view remembers the labels of the models its turns ran on
+  await call('GET', `${P}/${f.seq}`);
   const { id } = insertHelperMessage({ featureSeq: f.seq, role: 'worca', text: 'Hi', costUsd: 0.04, model: 'gpt-everyday', engine: 'codex',
     notices: ['Cost estimated: OpenAI Codex reports none.'] });
   recordRequirementsCostDelta({ featureSeq: f.seq, turnId: null, helperMessageId: id, amountUsd: 0.04, model: 'gpt-everyday', engine: 'codex', step: 'chat', costKind: 'estimated' });

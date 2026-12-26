@@ -1,4 +1,3 @@
-// test/phases-cold-redispatch.test.mjs — a cold sub-agent is told what happened, never "this session was resumed".
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';

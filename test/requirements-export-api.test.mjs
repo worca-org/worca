@@ -1,6 +1,3 @@
-// test/requirements-export-api.test.mjs — the export routes (plans/requirements-a6-design.md §6) on a bare express app with the
-// requirements routes, in mock mode with jira-source linked; frames, statuses, the feature's `export`, no config value out, and
-// an export turn never hiding the error line or changing what Try again runs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
@@ -183,7 +180,6 @@ test('an Update raced by an edit in Jira is 409 with edited and its sentence; no
   const u = await call('POST', `${P}/${f.seq}/export/preview`, { mode: 'update' });
   assert.equal(u.status, 200, JSON.stringify(u.json));
   const before = (await call('GET', `${P}/${f.seq}`)).json;
-  // the ticket changes in Jira between the preview and the Update: its fingerprint is no longer the stored one
   setMockSourceResponses({ ticketState: (a) => ({ exists: true, url: `https://mock.test/browse/${a.key}`, fingerprint: 'edited-in-jira' }) });
   try {
     const e = await call('POST', `${P}/${f.seq}/export`, { mode: 'update', previewHash: u.json.previewHash });

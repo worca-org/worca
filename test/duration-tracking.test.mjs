@@ -1,12 +1,8 @@
-// test/duration-tracking.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { resumedElapsedMs } from '../src/core/run-harness.mjs';
 
-// Deterministic clock for Date.now (epoch ms). Only the millisecond clock used
-// for durations is stubbed; new Date().toISOString() (a separate real-clock
-// call) is untouched. ASYNC + awaited so the stub survives await points.
 async function withClock(fn) {
   const real = Date.now;
   let t = 1_000_000;
@@ -48,14 +44,14 @@ test('cycles of the same phase aggregate into per-stage active time', async () =
 
 test('time blocked on a question is excluded; active work before and after counts', async () => {
   await withClock(async (tick) => {
-    const orch = fresh(); // NON-auto (auto defaults false): _ask returns a pending promise we resolve by hand
+    const orch = fresh();
     orch._phase('clarify', 1, 'start');
-    tick(1000);                                   // 1s active (planner work)
+    tick(1000);
     const p = orch._ask({ id: 'q1', kind: 'clarify', questions: [] });
-    tick(10_000);                                 // 10s idle — pipeline is blocked on the user
-    orch.answer('q1', { answers: [] });           // unblock; _ask's finally resumes the clock
+    tick(10_000);
+    orch.answer('q1', { answers: [] });
     await p;
-    tick(2000);                                   // 2s more active work after the answer
+    tick(2000);
     orch._phase('clarify', 1, 'done');
     const step = orch.getState().steps.find((s) => s.key === 'clarify#1');
     assert.equal(step.activeMs, 3000, '1s + 2s active; the 10s idle is excluded');
@@ -76,7 +72,7 @@ test('a terminal status folds a still-running clock (no dangling runningSince)',
     const orch = fresh();
     orch._phase('implement', 0, 'start');
     tick(5000);
-    orch._setStatus('stopped');                   // interrupted mid-phase
+    orch._setStatus('stopped');
     const step = orch.getState().steps.find((s) => s.key === 'implement');
     assert.equal(step.runningSince, null, 'clock folded on terminal status');
     assert.equal(step.activeMs, 5000, 'in-progress tail captured');
@@ -84,10 +80,6 @@ test('a terminal status folds a still-running clock (no dangling runningSince)',
   });
 });
 
-// ── The run clock: elapsed time as a clock (1 s per real second while the run works) ──
-// state.elapsedMs (folded) + state.elapsedSince (anchor), the same shape as a step's clock.
-
-/** Two step rows whose clocks both run (`_phase` start closes the others, so reopen the first). */
 function twoRunningSteps(orch) {
   orch._phase('a', 0, 'start');
   orch._phase('b', 0, 'start');
@@ -113,9 +105,9 @@ test('run clock: ticks through the gap between steps', async () => {
   await withClock((tick) => {
     const orch = fresh();
     orch._setStatus('running');
-    tick(500);                                              // set-up before the first step
+    tick(500);
     orch._phase('plan', 0, 'start'); tick(2000); orch._phase('plan', 0, 'done');
-    tick(3000);                                             // no step clock runs
+    tick(3000);
     orch._phase('implement', 0, 'start'); tick(1000); orch._phase('implement', 0, 'done');
     assert.equal(orch.liveElapsedMs(), 6500);
     assert.equal(orch.getState().totalActiveMs, 3000);
@@ -165,7 +157,7 @@ test('two waiting questions: the clock restarts after the last answer', async ()
     tick(1000);
     const p1 = orch._ask({ id: 'q1', kind: 'clarify', questions: [] });
     const first = orch.pendingQuestion;
-    const p2 = orch._ask({ id: 'q2', kind: 'clarify', questions: [] });   // a parallel execution's ask
+    const p2 = orch._ask({ id: 'q2', kind: 'clarify', questions: [] });
     tick(5000);
     first.resolve({ answers: [] });
     await p1;
@@ -185,7 +177,7 @@ test('run clock: paused time is excluded; `pausing` still counts', async () => {
     orch._setStatus('running');
     tick(1000);
     orch._setStatus('pausing');
-    tick(500);                                              // nodes still unwinding: work
+    tick(500);
     assert.equal(orch.liveElapsedMs(), 1500);
     orch._setStatus('paused');
     assert.equal(orch.getState().elapsedSince, null);

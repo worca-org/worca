@@ -1,8 +1,3 @@
-// test/ui-chat-run-card-view.test.mjs — a followed run's card beside the chat (chat flow plan C12; the square card of the
-// redesign, 2026-12-09): the painter alone, in its own JSDOM, over RunCards from src/shared/run-card.mjs (the run line's
-// own fixtures) and hand-made ones. The top row (the run's name is the card's heading and its fold button), the state in
-// the large type, six states, the one action at the card's foot in each of its forms, the folded card (its top row
-// alone), the card with no facts yet and the repaint that writes nothing.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -15,7 +10,6 @@ import { paintRunCard, clockWords, stateWords } from '../ui/public/chat/run-card
 const NOW = Date.parse('2026-12-05T12:00:00.000Z');
 const URL_PR = 'https://github.com/acme/app/pull/1852';
 
-/** A moment of the run line's fixture as the column builds its card: the page's model and line. */
 function cardOf(n) {
   const run = moment(n);
   const model = runModel(run, { now: NOW });
@@ -43,12 +37,8 @@ function paint(m, c, opts = {}, el = null) {
 const q = (el, sel) => el.querySelector(sel);
 const shown = (el, sel) => { const n = q(el, sel); return !!n && !n.hidden; };
 const click = (m, el) => el.dispatchEvent(new m.win.MouseEvent('click', { bubbles: true, cancelable: true }));
-/** The three faces of the actions' row, as [Open, the main action, the link]: true where one shows. */
 const acts = (el) => ['.chat-run-act-open', '.chat-run-act-main', '.chat-run-act-link'].map((sel) => shown(el, sel));
-/** Everything a card holds under its top row. */
 const UNDER_TOP = ['.chat-run-state', '.chat-run-line', '.chat-run-strip', '.chat-run-wait', '.chat-run-foot'];
-/** What the square card dropped: the old head and its words, the avatars, an agent's own clock, the wait's button and
- *  the result's row. */
 const GONE = ['.chat-run-head', '.chat-run-words', '.chat-run-ava', '.chat-run-agent-top', '.chat-run-agent-time',
   '.chat-run-wait-act', '.chat-run-result', '.chat-run-result-link', '.chat-run-result-act', '.chat-run-result-open',
   '.chat-run-result-text', '.chat-run-sum'];
@@ -74,11 +64,9 @@ test('working, one agent: the top row (name and clock), one state line (the word
   assert.deepEqual([...el.children].map((n) => n.className),
     ['chat-run-top', 'chat-run-state', 'chat-run-change', 'chat-run-wait', 'chat-run-line', 'chat-run-strip', 'chat-run-foot'],
     'the card, top to foot: the wait stands above the line');
-  // The top row: the run's name (the heading, the fold button) and the clock.
   assert.equal(q(el, '.chat-run-top > h3.chat-run-title .chat-run-name').textContent, 'Fix the login');
   assert.equal(q(el, '.chat-run-top > span.chat-run-time').textContent, '0:00');
   assert.equal(shown(el, '.chat-run-time'), true);
-  // The state word and its detail are two spans of one line: the detail carries no " · " before it.
   const word = q(el, 'p.chat-run-state > span.chat-run-word');
   assert.equal(word.textContent, 'Building');
   assert.equal(word.hasAttribute('data-tone'), false, 'a working word is in --ink');
@@ -86,13 +74,11 @@ test('working, one agent: the top row (name and clock), one state line (the word
   assert.equal(q(el, 'p.chat-run-state > span.chat-run-sub').textContent, 'task 3 of 8');
   assert.equal(shown(el, '.chat-run-sub'), true);
   assert.equal(shown(el, '.chat-run-state'), true);
-  // The state's mark and short word are the folded card's: painted, not shown.
   assert.equal(q(el, '.chat-run-mark > .status-dot').dataset.state, 'working');
   assert.equal(shown(el, '.chat-run-mark'), false);
   assert.equal(shown(el, '.chat-run-short'), false);
   assert.ok(q(el, '.chat-run-line .rl'), 'the run page\'s own status line');
   assert.equal(shown(el, '.chat-run-line'), true);
-  // The foot: who works on what, on one line (the doing carries its own space after the name).
   assert.equal(shown(el, '.chat-run-foot'), true);
   const rows = [...el.querySelectorAll('.chat-run-foot > .chat-run-agent')];
   assert.deepEqual(rows.map((r) => r.hidden), [false, true], 'one agent row');
@@ -116,7 +102,6 @@ test('an agent row has no avatar and no clock of its own (both left with the squ
   const rows = [...el.querySelectorAll('.chat-run-agent')];
   assert.equal(rows.length, 2, 'two rows at most: the card counts the rest in its more line');
   assert.deepEqual(rows.map((r) => r.hidden), [false, false]);
-  // The removed avatar: no family class, no glyph, nothing of the agent's `fam` and `icon` reaches the card.
   assert.equal(el.querySelector('.chat-run-ava'), null);
   for (const sel of ['script', 'img', 'i', '.chat-run-agent svg', '.chat-run-agent-time', '.chat-run-agent-top']) {
     assert.equal(el.querySelector(sel), null, sel);
@@ -130,7 +115,6 @@ test('an agent row has no avatar and no clock of its own (both left with the squ
   assert.equal(rows[1].classList.contains('is-idle'), false);
   assert.equal(q(rows[1], '.chat-run-agent-doing').textContent, '', 'nothing done yet adds no space after the name');
   assert.ok(!el.textContent.includes('Third'));
-  // An agent that left takes its row; one that woke loses the class.
   paint(m, card({ agents: [{ key: 'a', name: 'Odd', doing: 'x', time: null, fam: 'blue', icon: '', idle: false }] }), {}, el);
   assert.deepEqual(rows.map((r) => r.hidden), [false, true]);
   assert.equal(rows[0].classList.contains('is-idle'), false);
@@ -140,7 +124,6 @@ test('needs you: the wait block asks and holds no button now; Answer is the card
   const m = mount();
   const el = paint(m, card({ state: 'needs-you', word: 'Waiting for your answer', sub: '1 question',
     wait: { kind: 'ask', title: 'Plan asks', text: 'Which database?', act: { id: 'answer', label: 'Answer' } } }));
-  // The ask block says what is asked: the word is the state's short word, the sub the quiet detail.
   assert.equal(q(el, '.chat-run-word').textContent, 'Needs you');
   assert.equal(q(el, '.chat-run-word').dataset.tone, 'ask');
   assert.equal(q(el, '.chat-run-sub').textContent, '1 question');
@@ -150,14 +133,13 @@ test('needs you: the wait block asks and holds no button now; Answer is the card
   assert.equal(q(el, '.chat-run-wait-dot').getAttribute('aria-hidden'), 'true');
   assert.equal(q(el, '.chat-run-wait-title').textContent, 'Plan asks');
   assert.equal(q(el, '.chat-run-wait-text').textContent, 'Which database?');
-  // The wait's button left the block (.chat-run-wait-act): what it waits on has the card's one action, at the foot.
   assert.equal(el.querySelector('.chat-run-wait button, .chat-run-wait a, .chat-run-wait-act'), null);
   const row = q(el, '.chat-run-foot > .chat-run-acts');
   assert.equal(row.hidden, false);
   assert.equal(row.dataset.act, 'answer');
   assert.deepEqual(acts(el), [false, true, false], 'the main action alone');
   const btn = q(row, 'button.chat-run-act-main');
-  assert.equal(btn.className, 'btn btn-primary chat-run-act chat-run-act-main');
+  assert.equal(btn.className, 'btn btn-primary btn-pill btn-accent chat-run-act chat-run-act-main');
   assert.equal(btn.type, 'button');
   assert.equal(q(btn, '.chat-run-act-label').textContent, 'Answer');
   assert.equal(btn.textContent, 'Answer', 'the arrow is a picture, not a word');
@@ -204,7 +186,6 @@ test('waiting for a slot: the clock icon, no action: the card has no actions row
   assert.equal(q(el, '.chat-run-wait-title').textContent, 'Waiting for a free slot');
   assert.equal(shown(el, '.chat-run-acts'), false);
   assert.equal(shown(el, '.chat-run-wait-text'), false, 'no text, no line');
-  // A wait that goes takes its block; one that gains an action gains the row.
   paint(m, card(), {}, el);
   assert.equal(shown(el, '.chat-run-wait'), false);
   paint(m, card({ state: 'paused', wait: { kind: 'pause', title: 'Paused', text: '', act: { id: 'resume', label: 'Resume' } } }), {}, el);
@@ -224,7 +205,7 @@ test('failed: "!" in the wait mark, the word names its tone (ink, not red: the c
   assert.equal(q(el, '.chat-run-acts').dataset.act, 'open');
   assert.deepEqual(acts(el), [true, false, false], 'Open alone');
   const open = q(el, 'button.chat-run-act-open');
-  assert.equal(open.className, 'btn chat-run-act chat-run-act-open');
+  assert.equal(open.className, 'btn btn-pill btn-soft chat-run-act chat-run-act-open');
   assert.equal(open.type, 'button');
   assert.equal(open.textContent, 'Open');
   click(m, open);
@@ -237,7 +218,6 @@ test('done: the actions row links the pull request and holds nothing else; viewP
     result: { text: 'Opened pull request 1852', act: { id: 'view-pr', label: 'View PR', href: URL_PR } } }));
   assert.equal(q(el, '.chat-run-word').dataset.tone, 'done');
   assert.equal(q(el, '.chat-run-time').textContent, '31m 02s');
-  // The row holds its action and nothing else: no words beside it, whatever the result carries.
   const row = q(el, '.chat-run-foot > .chat-run-acts');
   assert.equal(row.hidden, false);
   assert.equal(row.dataset.act, 'view-pr');
@@ -245,7 +225,7 @@ test('done: the actions row links the pull request and holds nothing else; viewP
   assert.ok(!el.textContent.includes('Opened pull request'), 'the result\'s words are never painted');
   assert.deepEqual(acts(el), [false, false, true], 'the link alone: Open only beside an Advanced action');
   const a = q(row, 'a.chat-run-act-link');
-  assert.equal(a.className, 'btn chat-run-act chat-run-act-link');
+  assert.equal(a.className, 'btn btn-pill btn-soft chat-run-act chat-run-act-link');
   assert.deepEqual([a.hidden, a.getAttribute('href'), a.target, a.rel, a.textContent],
     [false, URL_PR, '_blank', 'noopener noreferrer', 'View PR']);
   assert.equal(q(a, '.chat-run-act-label').textContent, 'View PR');
@@ -254,7 +234,6 @@ test('done: the actions row links the pull request and holds nothing else; viewP
   a.dispatchEvent(ev);
   assert.equal(ev.defaultPrevented, true);
   assert.deepEqual(m.calls, [['viewPr', URL_PR]]);
-  // Without a viewPr handler the link opens the pull request itself.
   const m2 = mount();
   delete m2.handlers.viewPr;
   const el2 = paint(m2, card({ result: { act: { id: 'view-pr', label: 'View PR', href: URL_PR } } }));
@@ -273,9 +252,8 @@ test('Create PR and Fix conflicts are Advanced, with Open beside them at every l
   const open = q(el, '.chat-run-act-open');
   assert.equal(row.dataset.act, 'create-pr');
   assert.deepEqual([btn.hidden, q(btn, '.chat-run-act-label').textContent, btn.dataset.minLevel], [false, 'Create PR', 'advanced']);
-  assert.equal(btn.className, 'btn btn-primary chat-run-act chat-run-act-main');
+  assert.equal(btn.className, 'btn btn-primary btn-pill btn-accent chat-run-act chat-run-act-main');
   assert.equal(shown(btn, '.chat-run-act-go'), false, 'no arrow: it is Answer\'s');
-  // O6: at Simple the Advanced action is not drawn, so the row still ends in an action for every level.
   assert.equal(open.hidden, false);
   assert.equal(open.hasAttribute('data-min-level'), false);
   assert.deepEqual([...row.children], [open, btn, q(el, '.chat-run-act-link')], 'Open first, the main action at the right');
@@ -291,7 +269,6 @@ test('Create PR and Fix conflicts are Advanced, with Open beside them at every l
   click(m, btn);
   assert.deepEqual(m.calls, [['open']], 'Fix conflicts opens the run');
   m.calls.length = 0;
-  // A plain Open is the Open button alone, for every level: the main action goes and loses its level.
   paint(m, card({ state: 'stopped', word: 'Stopped', result: { act: { id: 'open', label: 'Open' } } }), {}, el);
   assert.equal(row.dataset.act, 'open');
   assert.deepEqual(acts(el), [true, false, false]);
@@ -325,7 +302,6 @@ test('one action per card: what the run waits on has it (Answer, Resume, a faile
   click(m, btn);
   assert.deepEqual(m.calls, [['answer']]);
   m.calls.length = 0;
-  // A wait with no action of its own leaves the row to the result.
   paint(m, card({ state: 'ready', word: 'Ready to ship', result,
     wait: { kind: 'clock', title: 'Waiting for checks', text: '', act: null } }), {}, el);
   assert.equal(q(el, '.chat-run-acts').dataset.act, 'create-pr');
@@ -334,11 +310,9 @@ test('one action per card: what the run waits on has it (Answer, Resume, a faile
   click(m, btn);
   assert.deepEqual(m.calls, [['createPr']]);
   m.calls.length = 0;
-  // A failed run's Open wins over a result's link.
   paint(m, card({ state: 'failed', word: 'Failed', result: { act: { id: 'view-pr', label: 'View PR', href: URL_PR } },
     wait: { kind: 'failed', title: 'npm test exited 1', text: '', act: { id: 'open', label: 'Open' } } }), {}, el);
   assert.deepEqual(acts(el), [true, false, false]);
-  // No action anywhere: no row.
   paint(m, card(), {}, el);
   assert.equal(shown(el, '.chat-run-acts'), false);
 });
@@ -351,7 +325,6 @@ test('the newest file: a quiet row at the foot with the file\'s bare name giving
   assert.equal(pill.className, 'row-btn chat-run-file');
   assert.equal(pill.type, 'button');
   assert.equal(pill.hidden, false);
-  // The name alone is drawn, in two parts: the head gives way, the tail stays whole; "Open" is in the accessible name.
   const name = q(pill, '.chat-run-file-name');
   assert.deepEqual([...name.children].map((n) => [n.className, n.textContent]),
     [['chat-run-file-head', '10-12-26-tracker-runs-chat-outside'], ['chat-run-file-tail', '-review.md']]);
@@ -371,7 +344,6 @@ test('the newest file: a quiet row at the foot with the file\'s bare name giving
   assert.equal(q(pill, '.chat-run-file-tail').textContent, '');
   assert.equal(pill.getAttribute('aria-label'), 'Open a.md');
   assert.equal(shown(el, '.chat-run-file-more'), false);
-  // No file, or one with no path: no pill.
   paint(m, card({ file: { path: '', name: 'ghost.md', more: 0 } }), {}, el);
   assert.equal(pill.hidden, true);
   paint(m, card(), {}, el);
@@ -385,7 +357,6 @@ test('a card whose file has a list hands the list on with its path: the viewer w
   const el = paint(m, card({ file: { path: 'p1t1-plan.md', name: 'p1t1-plan.md', more: 1, list } }));
   click(m, q(el, '.chat-run-foot > button.chat-run-file'));
   assert.deepEqual(m.calls, [['openFile', 'p1t1-plan.md', list]]);
-  // An empty list is no list: the path alone, as before.
   paint(m, card({ file: { path: 'a.md', name: 'a.md', more: 0, list: [] } }), {}, el);
   click(m, q(el, '.chat-run-foot > button.chat-run-file'));
   assert.deepEqual(m.calls[1], ['openFile', 'a.md']);
@@ -400,7 +371,6 @@ test('the checks strip: one cell per check, in its state; what the run waits on 
   assert.deepEqual(cells.map((c) => c.dataset.state), ['done', 'done', 'work', 'failed']);
   assert.equal(q(el, '.chat-cells').getAttribute('aria-label'), '2 of 4 checks passed');
   assert.equal(q(el, '.chat-cells').getAttribute('role'), 'img');
-  // The note: the wait's title · its text. The block that would say the same is hidden.
   assert.equal(q(el, '.chat-run-strip > .chat-run-strip-note').textContent, 'Waiting for checks · 2 of 4 passed');
   assert.equal(shown(el, '.chat-run-wait'), false);
   paint(m, card({ state: 'in-review', strip: ['done', 'work'], wait: { ...wait, text: '' } }), {}, el);
@@ -408,12 +378,10 @@ test('the checks strip: one cell per check, in its state; what the run waits on 
   paint(m, card({ strip: ['done', 'done'] }), {}, el);
   assert.equal(el.querySelectorAll('.chat-cell').length, 2, 'cells go with the checks');
   assert.equal(q(el, '.chat-run-strip-note').textContent, '', 'nothing waits: an empty note (the stylesheet hides it)');
-  // The wait's action is still the card's: the note takes the block's words, not its button.
   paint(m, card({ state: 'failed', strip: ['done', 'failed'],
     wait: { kind: 'failed', title: 'A check failed', text: '', act: { id: 'open', label: 'Open' } } }), {}, el);
   assert.equal(shown(el, '.chat-run-wait'), false);
   assert.deepEqual(acts(el), [true, false, false]);
-  // No checks: no strip, and the wait block is drawn again.
   paint(m, card({ wait }), {}, el);
   assert.equal(shown(el, '.chat-run-strip'), false);
   assert.equal(shown(el, '.chat-run-wait'), true);
@@ -440,7 +408,6 @@ test('the fold button: the run\'s name is the card\'s heading and its fold; it s
   click(m, fold);
   assert.deepEqual(m.calls, [['fold']], 'the column folds the group: the card only says it was pressed');
   assert.equal(el.hasAttribute('data-folded'), false, 'a press alone folds nothing: the next paint says so');
-  // Folded by the next paint: the same button, so the focus stays on it.
   fold.focus();
   paint(m, c, { folded: true }, el);
   assert.equal(q(el, '.chat-run-fold'), fold);
@@ -448,25 +415,20 @@ test('the fold button: the run\'s name is the card\'s heading and its fold; it s
   assert.deepEqual([fold.getAttribute('aria-expanded'), fold.getAttribute('aria-label')], ['false', 'Unfold Fix the login']);
   click(m, fold);
   assert.deepEqual(m.calls, [['fold'], ['fold']], 'one handler for both ways');
-  // A new title renames the card, its heading and the button.
   paint(m, c, { title: 'Team invites' }, el);
   assert.equal(el.getAttribute('aria-label'), 'Team invites');
   assert.equal(q(fold, '.chat-run-name').textContent, 'Team invites');
   assert.equal(fold.getAttribute('aria-label'), 'Fold Team invites');
-  // No title: the card is named by its word, the heading reads Run.
   paint(m, c, { title: '' }, el);
   assert.equal(el.getAttribute('aria-label'), 'Building');
   assert.equal(q(fold, '.chat-run-name').textContent, 'Run');
   assert.equal(fold.getAttribute('aria-label'), 'Fold run');
-  // No fold handler: a press does nothing and throws nothing.
   const m2 = mount();
   delete m2.handlers.fold;
   click(m2, q(paint(m2, c), '.chat-run-fold'));
   assert.deepEqual(m2.calls, []);
 });
 
-// Chat widgets fixes C13: the fold says how many docked cards it hides now, or would hide; a folded card that hides
-// cards shows +N before the arrow.
 test('the fold names the cards it hides: none, 1 card, 2 cards; +N only on a folded card that hides some', () => {
   const m = mount();
   const c = cardOf(3);
@@ -498,7 +460,6 @@ test('folded: the top row alone (this replaces "the head, the line, the wait and
   assert.equal(el.hasAttribute('data-empty'), false);
   assert.equal(shown(el, '.chat-run-top'), true);
   assert.equal(q(el, '.chat-run-fold').getAttribute('aria-expanded'), 'false');
-  // The row: the mark (the state's own dot), the name, the short word.
   assert.equal(shown(el, '.chat-run-mark'), true);
   assert.equal(q(el, '.chat-run-mark > .status-dot').dataset.state, 'working');
   assert.equal(q(el, '.chat-run-name').textContent, 'Fix the login');
@@ -510,10 +471,8 @@ test('folded: the top row alone (this replaces "the head, the line, the wait and
     false, 'the facts line is under the row too');
   assert.equal(el.querySelector('.chat-run-sum'), null);
   assert.ok(!el.textContent.includes('Plans 1 of 4 built'), 'a sum handed in is not painted');
-  // The strip is under the row too.
   const el2 = paint(m, { ...c, strip: ['done', 'work'] }, { folded: true });
   for (const sel of UNDER_TOP) assert.equal(shown(el2, sel), false, `${sel} is hidden`);
-  // Unfolded again: the card comes back whole, and the mark and the short word go.
   paint(m, c, { folded: false }, el);
   assert.equal(el.hasAttribute('data-folded'), false);
   assert.equal(q(el, '.chat-run-fold').getAttribute('aria-expanded'), 'true');
@@ -528,7 +487,6 @@ test('the folded card\'s mark and short word, by state: the check for a run that
   const m = mount();
   let el = null;
   const fold = (over) => { el = paint(m, card(over), { folded: true }, el); return el; };
-  // [state, the short word, its tone, a check]
   const rows = [
     ['working', 'Working', undefined, false], ['paused', 'Paused', undefined, false], ['stopped', 'Stopped', undefined, false],
     ['needs-you', 'Needs you', 'ask', false], ['failed', 'Failed', 'failed', false],
@@ -546,7 +504,6 @@ test('the folded card\'s mark and short word, by state: the check for a run that
       [true, word, tone], state);
   }
   assert.equal(q(el, '.chat-run-mark').getAttribute('aria-hidden'), 'true', 'the check is not read twice: Done stands beside it');
-  // A state the app does not know: no dot, no word; the row is the name.
   fold({ state: 'odd', word: 'Odd' });
   assert.equal(shown(el, '.chat-run-mark'), false);
   assert.equal(shown(el, '.chat-run-short'), false);
@@ -554,7 +511,6 @@ test('the folded card\'s mark and short word, by state: the check for a run that
   assert.equal(q(el, '.chat-run-short').hasAttribute('data-tone'), false);
 });
 
-// Chat widgets fixes C5: the folded card's word is the card's `short` (the model's word); the state's word only without one.
 test('a folded Done card reads Done, not Ready: the card\'s short word wins over the state\'s', () => {
   const m = mount();
   const run = { ...moment(7), branch: { source: 'main', feature: 'f', branchDeleted: { reason: 'unchanged', at: 'x' } } };
@@ -586,14 +542,11 @@ test('no facts yet ({}): the card is its top row alone, the run\'s name and the 
   assert.equal(el.textContent, 'Fix the loginOpen', 'the name, and the hidden Open\'s fixed word: nothing else');
   click(m, q(el, '.chat-run-fold'));
   assert.deepEqual(m.calls, [['fold']], 'it folds before its facts come');
-  // Folded with no facts: both marks, still the row alone.
   paint(m, {}, { folded: true }, el);
   assert.deepEqual([el.dataset.empty, el.dataset.folded], ['true', 'true']);
   assert.equal(shown(el, '.chat-run-mark'), false);
-  // Not an object: the same card.
   const el2 = paint(m, null);
   assert.equal(el2.dataset.empty, 'true');
-  // The facts come: the same element, no longer empty.
   assert.equal(paint(m, cardOf(3), {}, el), el);
   assert.equal(el.hasAttribute('data-empty'), false);
   assert.equal(el.dataset.state, 'working');
@@ -616,7 +569,6 @@ test('the state is one line: the word, then the detail, which is hidden when emp
   assert.equal(shown(el, '.chat-run-sub'), false, 'no detail: hidden');
   assert.equal(shown(el, '.chat-run-state'), true);
   assert.equal(q(line, '.chat-run-word').hasAttribute('data-fit'), false);
-  // Every part is text: a word or a detail with markup stays text.
   paint(m, card({ word: '<b>x</b>', sub: '<img src=x onerror=1>' }), {}, el);
   assert.equal(q(line, '.chat-run-word').textContent, '<b>x</b>');
   assert.equal(q(line, '.chat-run-sub').textContent, '<img src=x onerror=1>');
@@ -639,7 +591,6 @@ test('stateWords: the word, its detail and the facts', () => {
       ['Checks failing', '', 'PR #12', 'PR #12']],
     [{ state: 'in-review', word: 'Pull request open', sub: 'PR #12 \u00b7 checks passing', prRef: '' },
       ['Pull request open', 'PR #12 \u00b7 checks passing', '', '']],
-    // A word that starts with the short word but goes on with another word is not split.
     [{ state: 'ready', word: 'Ready to ship', short: 'Ready', sub: '' }, ['Ready to ship', '', '', '']],
     [{ state: 'merged', word: 'Merged with main', short: 'Merged', sub: '' }, ['Merged', 'with main', '', '']],
     [{}, ['', '', '', '']],
@@ -698,7 +649,6 @@ test('a repaint with nothing new writes nothing; a new now moves the clock alone
   assert.ok(recs.every((r) => r.target === q(el, '.chat-run-time') || r.target.parentNode === q(el, '.chat-run-time')),
     'only the clock changed');
   assert.equal(q(el, '.chat-run-time').textContent, '1:06');
-  // A folded card's clock is not shown, and a tick still writes nothing but its text.
   paint(m, { ...ended, clock: { ms: 60000, since: NOW - 5000 } }, { folded: true }, el2);
   mo.takeRecords();
   paint(m, { ...ended, clock: { ms: 60000, since: NOW - 5000 } }, { folded: true, now: NOW + 1000 }, el2);
@@ -706,7 +656,6 @@ test('a repaint with nothing new writes nothing; a new now moves the clock alone
   assert.equal(shown(el2, '.chat-run-time'), false);
 });
 
-// Chat widgets fixes C5: an ended run says how big its change is, on one quiet line of its own.
 test('the facts line: under the state line, "14 files · +1,204 −318", named in full for a reader; 1 file; hidden folded, without a change and with no facts', () => {
   const m = mount();
   const c = card({ state: 'ready', word: 'Ready to ship', sub: 'in main', clock: { ms: 1862000, since: null },
@@ -725,7 +674,6 @@ test('the facts line: under the state line, "14 files · +1,204 −318", named i
   paint(m, { ...c, changes: { files: 2, added: 12345, removed: 1 } }, {}, el);
   assert.equal(line.textContent, '2 files \u00b7 +12,345 \u22121');
   assert.equal(line.getAttribute('aria-label'), '2 files changed, 12,345 lines added, 1 removed');
-  // Folded, the card is its top row alone; unfolded, the line is back.
   paint(m, c, { folded: true }, el);
   assert.equal(shown(el, '.chat-run-change'), false, 'hidden on a folded card');
   paint(m, c, {}, el);
@@ -737,22 +685,18 @@ test('the facts line: under the state line, "14 files · +1,204 −318", named i
   assert.equal(shown(el, '.chat-run-change'), false, 'no file changed: no line');
   paint(m, {}, {}, el);
   assert.equal(shown(el, '.chat-run-change'), false, 'no facts yet');
-  // A card from the run's own data: the results of an ended run.
   const done = paint(m, { ...cardOf(3), state: 'ready', changes: { files: 3, added: 40, removed: 2 } });
   assert.equal(q(done, '.chat-run-change').textContent, '3 files \u00b7 +40 \u22122');
-  // The pull request's ref leads the line, and leaves the detail.
   paint(m, { ...c, state: 'merged', word: 'Merged into main', short: 'Merged', sub: 'PR #1913', prRef: 'PR #1913' }, {}, el);
   assert.equal(line.textContent, 'PR #1913 \u00b7 14 files \u00b7 +1,204 \u2212318');
   assert.equal(line.getAttribute('aria-label'), 'PR #1913, 14 files changed, 1,204 lines added, 318 removed');
   assert.equal(line.getAttribute('role'), 'img');
   assert.equal(q(el, '.chat-run-sub').textContent, 'into main', 'the ref is not said twice');
-  // A ref alone.
   paint(m, { ...c, state: 'needs-you', word: 'Checks failing', sub: 'PR #12', prRef: 'PR #12', changes: null }, {}, el);
   assert.equal(line.textContent, 'PR #12');
   assert.equal(line.getAttribute('aria-label'), 'PR #12');
   assert.equal(shown(el, '.chat-run-change'), true);
   assert.equal(shown(el, '.chat-run-sub'), false);
-  // Neither: hidden.
   paint(m, { ...c, prRef: '', changes: null }, {}, el);
   assert.equal(shown(el, '.chat-run-change'), false);
 });
@@ -788,14 +732,12 @@ test('a card with no state and no clock still paints: it is named by its word, w
 });
 
 test('a card with no line hides the line host, folded or not: the status line\'s painter hides a host it has no line for, and the card does not show it again', () => {
-  // An empty host that shows would hold the line's own space between the sub-line and what follows.
   const m = mount();
   const el = paint(m, { word: 'Run' }, { title: '' });
   assert.equal(q(el, '.chat-run-line').children.length, 0, 'precondition: no line is drawn');
   assert.equal(shown(el, '.chat-run-line'), false, 'no line, no host');
   const el2 = paint(m, card({ line: null }));
   assert.equal(shown(el2, '.chat-run-line'), false, 'a working card whose line has not come');
-  // Folded and unfolded again, it stays hidden; a line that comes shows it.
   paint(m, card({ line: null }), { folded: true }, el2);
   paint(m, card({ line: null }), { folded: false }, el2);
   assert.equal(shown(el2, '.chat-run-line'), false);
@@ -820,7 +762,6 @@ test('the fold button is described by the short word, so a folded card\'s state 
   assert.notEqual(q(a, '.chat-run-short').id, q(b, '.chat-run-short').id);
 });
 
-// Chat widgets fixes C12: the name and the file's name take two lines at most; the whole text is their title.
 test('the run\'s name and the file\'s name carry their whole text as a title, written only when it changes', () => {
   const m = mount();
   const long = 'Tracker runs mark the chat as outside, and the follows line says so';
@@ -831,10 +772,8 @@ test('the run\'s name and the file\'s name carry their whole text as a title, wr
   assert.equal(name.textContent, long);
   assert.equal(name.getAttribute('title'), long);
   assert.equal(fileName.getAttribute('title'), 'tracker-runs-mark-the-chat.md');
-  // A card with no title says Run, and so does its title.
   const bare = paint(m, card(), { title: '' });
   assert.equal(q(bare, '.chat-run-name').getAttribute('title'), 'Run');
-  // An equal paint writes nothing; a new name rewrites the title (and the text) alone.
   const mo = new m.win.MutationObserver(() => {});
   mo.observe(m.host, { subtree: true, childList: true, attributes: true, characterData: true });
   paint(m, card({ file: { ...file } }), { title: long }, el);
@@ -845,7 +784,6 @@ test('the run\'s name and the file\'s name carry their whole text as a title, wr
   assert.ok(recs.some((r) => r.type === 'attributes' && r.attributeName === 'title' && r.target === fileName));
   assert.equal(name.getAttribute('title'), 'Plan: tracker runs');
   assert.equal(fileName.getAttribute('title'), 'b.md');
-  // Folded, the name is the same element with the same title.
   paint(m, card({ file: { ...file, name: 'b.md' } }), { title: 'Plan: tracker runs', folded: true }, el);
   assert.deepEqual(mo.takeRecords().filter((r) => r.target === name && r.attributeName === 'title'), []);
   assert.equal(name.getAttribute('title'), 'Plan: tracker runs');

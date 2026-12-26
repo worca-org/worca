@@ -1,8 +1,3 @@
-// src/core/policy/scope.mjs
-// One scope's team policy, resolved and folded against THIS machine (team-policy design §11):
-// the reader behind GET /api/policy (the Team policy page) and Ask Worca's get_team_policy /
-// propose_policy_change, so the page and the chat can never disagree about what applies.
-
 import { existsSync } from 'node:fs';
 import { listProjects } from '../projects.mjs';
 import { readWorkspace } from '../workspaces.mjs';
@@ -13,11 +8,6 @@ import { localSnapshot, installedPluginsMap, pluginRequirements, blockedPluginFi
 import { readTeamMetricsPrefs } from '../config.mjs';
 import { FIELDS } from './registry.mjs';
 
-/**
- * Resolve a `{kind:'project'|'workspace', id}` scope to its policy and the run kind it governs.
- * Throws NOT_FOUND for an unknown project or workspace; a scope WITHOUT a policy resolves with
- * `r.ok === false` (the caller decides how to say so).
- */
 export async function policyForScope(scope) {
   if (scope.kind === 'project') {
     const p = (await listProjects()).find((x) => x.key === scope.id);
@@ -31,14 +21,10 @@ export async function policyForScope(scope) {
   return { meta: { kind: 'workspace', id: ws.id, name: ws.name, policyProject: ws.policyProject ?? null }, r, workspaceRun: true, projectDir: ws.policyProject ?? null };
 }
 
-/** The local machine's answer to a resolved policy: the fold, the plugin gaps, the blocked plugins. */
 export async function policyPayload(meta, r, { workspaceRun, projectDir }) {
-  // localSnapshot is home-agnostic; mcp.required's "Yours" is the Team set of r.home (MCP registry spec §11.3).
   const local = await withMcpLocal(localSnapshot(workspaceRun ? null : projectDir), { slug: r.home, sha: r.sha, doc: r.doc });
   const homeKey = r.homeDir ? projectKey(r.homeDir) : null;
   const homes = [{ slug: r.home, doc: r.doc }];
-  // The machine-level deviations (no run yet: no guardrail set, no picked models) — what the page's
-  // "off-policy here" card and Ask Worca's get_team_policy both report.
   const deviations = deviationsFor(fieldsForRun(r.doc, { workspaceRun }), {
     installed: installedPluginsMap(), worcaVersion: WORCA_VERSION,
     metricsRecord: meta.kind === 'project' ? (readTeamMetricsPrefs(meta.id) ? readTeamMetricsPrefs(meta.id).record !== false : null) : null,
@@ -56,7 +42,6 @@ export async function policyPayload(meta, r, { workspaceRun, projectDir }) {
     blockedPlugins: blockedPluginFindings(homes),
     worcaVersion: WORCA_VERSION,
     registry: FIELDS,
-    // Publishing needs the home checkout on THIS machine and a document (not a marker).
     canPublish: !!r.homeDir && existsSync(r.homeDir),
   };
 }

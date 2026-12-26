@@ -1,13 +1,9 @@
-// test/helpers/upgrade-snapshot.mjs — load test/fixtures/upgrade-snapshot/dev-v60.json into the current DB as a v60
-// database and run the real migration, as an upgrade does.
 import { readFileSync } from 'node:fs';
 import { getDb, migrate, SCHEMA_VERSION } from '../../src/core/db.mjs';
 
 export const SNAPSHOT = JSON.parse(readFileSync(new URL('../fixtures/upgrade-snapshot/dev-v60.json', import.meta.url), 'utf8'));
 const ORDER = ['pipelines', 'pipeline_steps', 'schedules', 'scheduled_runs', 'shape_features', 'shape_feature_slices'];
 
-/** The old Shaper's tables and run columns as a v60 database had them (plan 08, 08-12a: the ladder no longer makes them,
- *  so a fresh database lacks them). A recorded dev database still carries them, rows and all. */
 export const V60_SHAPER_DDL = `
 CREATE TABLE IF NOT EXISTS shape_features (
   id TEXT PRIMARY KEY, title TEXT NOT NULL, project_dir TEXT NOT NULL, origin_pipeline_id TEXT NOT NULL, source_branch TEXT,
@@ -24,7 +20,6 @@ CREATE TABLE IF NOT EXISTS shape_plans (thread_id TEXT NOT NULL, card_id TEXT NO
 `;
 export const V60_SHAPER_RUN_COLUMNS = ['shape_stats', 'run_size'];
 
-/** Puts the v60 Shaper tables and run columns into `db` where they are missing. */
 export function addV60Shaper(db) {
   db.exec(V60_SHAPER_DDL);
   const have = new Set(db.prepare('PRAGMA table_info(pipelines)').all().map((c) => c.name));
@@ -32,8 +27,7 @@ export function addV60Shaper(db) {
 }
 
 export function loadUpgradeSnapshot(snap = SNAPSHOT) {
-  const db = getDb();                                  // a fresh temp home: migrated to SCHEMA_VERSION
-  // Back to the recorded version (the test/db-migrate-v61.test.mjs recipe), so migrate() runs the real v61 step.
+  const db = getDb();
   if (snap.schemaVersion === 60 && SCHEMA_VERSION >= 61) db.exec('DROP TABLE run_group_members; DROP TABLE run_groups; PRAGMA user_version = 60');
   if (snap.schemaVersion === 60) addV60Shaper(db);
   for (const t of ORDER) {

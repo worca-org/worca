@@ -1,7 +1,3 @@
-// test/ui-chat-route.test.mjs — worca Chat P1 routing inside the real app (app.js boots in jsdom): the Chat row leads the
-// sidebar, Chat is the boot page and the logo's target, #chat[/<thread>] reaches enterChatView (an old
-// #chat/<thread>/run/<run> address is replaced, C14), getPageContext on Chat is the page alone, chatDeps.openRun opens
-// the run on the Runs page, and openChat routes to Chat and stacks text in the composer.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -41,12 +37,12 @@ async function boot(hash = '') {
     return ok({ config: { steps: {}, customModels: [] }, models: [], efforts: [], pipelines: 0, projects: 0, workspaces: 0 });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window;
   globalThis.document = window.document;
   window.localStorage.clear();
-  window.localStorage.setItem('worca-cc.lastProject', 'proj');   // a dropdown project the Chat context must NOT carry
+  window.localStorage.setItem('worca-cc.lastProject', 'proj');
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
   await settle();
   lastWs._l.open?.forEach((fn) => fn());
@@ -72,7 +68,7 @@ test('the Chat row leads the sidebar (simple, "Chat", an unread dot that starts 
   for (const sel of ['.brand a.logo', '.brand a.logo-mark']) {
     const a = doc.querySelector(sel);
     assert.ok(a, sel);
-    assert.equal(a.getAttribute('href'), '#chat/new', sel);   // home: a new chat, never a restored one
+    assert.equal(a.getAttribute('href'), '#chat/new', sel);
     assert.equal(a.getAttribute('aria-label'), 'worca: Chat', sel);
   }
   assert.equal(pageTitle('chat'), 'Chat');
@@ -123,7 +119,7 @@ test('the route reaches enterChatView: an old run address is replaced (no run re
   window.location.hash = '#chat/not-a-chat';
   await settle();
   assert.equal(window.location.hash, '#chat', 'a first segment that is no chat id lands on home');
-  window.location.hash = '#chat/new';                                  // the worca logo
+  window.location.hash = '#chat/new';
   await settle();
   assert.equal(window.location.hash, '#chat', 'home\'s own address');
 });
@@ -147,14 +143,13 @@ test('chatDeps.openRun opens the Runs page (C14): a saved run by its key and pip
   await settle();
   chat.deps.openRun({ pipelineId: 'cccc3333', projectKey: 'proj-0000beef' }, { tab: 'clarify' });
   assert.equal(window.location.hash, '#running/r1/details/qa', 'a live run opens by its run id; the live page names Q&A qa');
-  // P5 points openArtifact at the popup viewer (its test: ui-run-artifacts "the Chat opens an artifact…").
   chat.deps.openArtifact({ pipelineId: 'cccc3333' }, { relPath: 'plan.md' });
   assert.equal(window.location.hash, '#running/r1/details/qa', 'openArtifact opens the popup, it does not navigate');
   assert.ok(window.document.querySelector('.apv'), 'the popup viewer');
 });
 
 test('openChat routes to Chat and stacks text in the composer without sending; a thread id opens that chat', async () => {
-  const { window, doc, chat, calls } = await boot('#workflows');   // Ask worca beside the page (L7): #runs would open the side column
+  const { window, doc, chat, calls } = await boot('#workflows');
   chat.openChat({ text: '[diff comment dc_1 — a.js:3 (new)] "why?"' });
   await settle();
   assert.equal(window.location.hash, '#chat');

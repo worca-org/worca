@@ -1,12 +1,7 @@
-// test/git-guard-proxy.test.mjs — security G2 and the corporate proxy: a guarded git call still goes through the
-// proxy git would use without the guard. Git reads an empty http.proxy as "no proxy, ignore HTTPS_PROXY", so the
-// guard pins the proxy keys only when the repository sets them, to the trusted value or else the env proxy. The
-// real-git case runs `git ls-remote` under guardedGitEnv against a fake CONNECT proxy that records each target.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { realpathSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
 import { execFile, spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { envProxy, guardEntries, guardedGitEnv } from '../src/core/git-guard.mjs';
@@ -31,6 +26,11 @@ test('envProxy: git\'s own order, lower case first; http_proxy only for an http 
   assert.equal(envProxy({ ALL_PROXY: 'http://A', all_proxy: 'http://a' }, 'http://x.example'), 'http://a');
 });
 
+test('envProxy: HTTP_PROXY in capitals is no proxy, as for git: a web request can set that name', () => {
+  assert.equal(envProxy({ HTTP_PROXY: 'http://a' }, 'http://x.example'), '');
+  assert.equal(envProxy({ HTTP_PROXY: 'http://a', ALL_PROXY: 'http://all' }, 'http://x.example'), 'http://all');
+});
+
 test('guardEntries: no proxy pin unless the repository sets one, so git keeps the env and trusted proxy', () => {
   const env = { HTTPS_PROXY: PROXY };
   for (const list of [[], [G('http.proxy', 'http://corp:8080')], [G('http.https://x.example.proxy', 'http://corp:8080')]]) {
@@ -46,7 +46,6 @@ test('guardEntries: a repository proxy is replaced by the trusted value, else th
   assert.deepEqual(pinned([G('http.proxy', 'http://corp:8080'), L('http.proxy', 'http://evil')], 'http.proxy'), ['http://corp:8080']);
   assert.deepEqual(pinned([G('http.proxy', ''), L('http.proxy', 'http://evil')], 'http.proxy'), [''], 'a person\'s own "no proxy" stays');
   assert.deepEqual(pinned([L('http.proxy', 'http://evil')], 'http.proxy', {}), ['']);
-  // A per-URL key: the trusted same key, else the trusted http.proxy (what git would have used), else the env.
   const url = 'http.https://x.example.proxy';
   assert.deepEqual(pinned([L(url, 'http://evil')], url), [PROXY]);
   assert.deepEqual(pinned([G('http.proxy', 'http://corp:8080'), L(url, 'http://evil')], url), ['http://corp:8080']);
@@ -60,7 +59,6 @@ const git = (cwd, ...args) => {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8' });
   assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
 };
-/** A proxy that records each CONNECT target and refuses it, so git fails fast after asking. */
 async function fakeProxy() {
   const seen = [];
   const server = http.createServer((req, res) => { seen.push(req.url); res.writeHead(502).end(); });
@@ -77,7 +75,6 @@ test('a guarded git call goes through HTTPS_PROXY, and through it when the repos
     const repo = realpathSync(tmpDir('worca-cc-g2-proxy-'));
     created.push(repo);
     git(repo, 'init', '-q');
-    // Only the env proxy: no global or system http.proxy may get in the way (the temp HOME has no ~/.gitconfig).
     const env = { ...process.env, HTTPS_PROXY: proxy.url, https_proxy: proxy.url, NO_PROXY: '', no_proxy: '', GIT_CONFIG_NOSYSTEM: '1',
       GIT_TERMINAL_PROMPT: '0' };
     await lsRemote(repo, await guardedGitEnv(repo, { env }));

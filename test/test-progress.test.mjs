@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PROGRESS_VERSION, countsFile, createProgress, notification, openProgressFile, progressDir, progressOptions, readCounts, saveCounts, sendNotification } from '../tools/test-progress.mjs';
+import { PROGRESS_VERSION, countsFile, createProgress, notification, openProgressFile, progressDir, progressOptions, readCounts, saveCounts, sendNotification, trackProgress } from '../tools/test-progress.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -33,7 +34,7 @@ test('createProgress: percent follows the expected seconds, the total follows ea
   assert.deepEqual(p.snapshot(0), { percent: 0, done: 0, total: 105, failed: 0, etaSec: null });
   p.fileDone('a', true);
   assert.deepEqual(p.snapshot(10_000), { percent: 10, done: 100, total: 105, failed: 0, etaSec: 90 });
-  p.fileDone('b', false); // its counts still wait behind `long`
+  p.fileDone('b', false);
   assert.deepEqual(p.snapshot(20_000), { percent: 20, done: 100, total: 105, failed: 1, etaSec: 80 });
   p.fileCounts('b', { tests: 7, failed: 3 });
   assert.deepEqual(p.snapshot(20_000), { percent: 20, done: 107, total: 112, failed: 3, etaSec: 80 });
@@ -99,9 +100,18 @@ test('sendNotification: macOS only, and the words are arguments, never script te
   assert.equal(cmd, '/usr/bin/osascript');
   assert.deepEqual(args.slice(6), ['B', 'T', words.subtitle, 'Basso']);
   assert.ok(!args.slice(0, 6).join(' ').includes('boom'));
+  assert.equal(sendNotification(words, { platform: 'darwin', run: () => { throw new Error('no osascript'); } }), false);
 });
 
-// A throwaway repo with a copy of the runner: a whole suite there is three tiny files.
+test('trackProgress: a progress or result file that cannot be written does not end the suite', () => withDir((d) => {
+  const gone = join(d, 'missing');
+  const stream = new EventEmitter();
+  trackProgress(stream, { file: join(gone, 'p.json'), resultFile: join(gone, 'r.json'), head: { startedAt: 0 }, files: ['a'] }, { rel: String, isFileLevel: () => true });
+  stream.emit('test:complete', { nesting: 0, file: 'a' });
+  assert.doesNotThrow(() => stream.emit('close'));
+  assert.equal(existsSync(gone), false);
+}));
+
 const suiteRepo = (d) => {
   const root = join(d, 'repo');
   mkdirSync(join(root, 'test', 'helpers'), { recursive: true });
@@ -122,7 +132,7 @@ test('a real suite run: the file appears while it runs, names the failure early,
   const child = spawn(process.execPath, [join(root, 'tools', 'test.mjs'), '--concurrency', '3'], { cwd: root, env: { ...env, WORCA_TEST_PROGRESS: '1' }, stdio: 'ignore' });
   const closed = new Promise((r) => child.on('close', r));
   const seen = [];
-  const poll = setInterval(() => { try { seen.push(JSON.parse(readFileSync(join(dir, `${child.pid}.json`), 'utf8'))); } catch { /* not there yet */ } }, 100);
+  const poll = setInterval(() => { try { seen.push(JSON.parse(readFileSync(join(dir, `${child.pid}.json`), 'utf8'))); } catch {} }, 100);
   const code = await closed;
   clearInterval(poll);
   assert.equal(code, 1);
@@ -130,7 +140,6 @@ test('a real suite run: the file appears while it runs, names the failure early,
   assert.equal(seen[0].v, PROGRESS_VERSION);
   assert.equal(seen[0].pid, child.pid);
   assert.equal(seen[0].percent, 0);
-  // The red file ends while the slow one, listed first, still runs.
   const late = seen.at(-1);
   assert.equal(late.failed, 1);
   assert.ok(late.percent > 0 && late.percent < 100, String(late.percent));
@@ -141,6 +150,16 @@ test('a real suite run: the file appears while it runs, names the failure early,
   const off = spawnSync(process.execPath, [join(root, 'tools', 'test.mjs')], { cwd: root, env, encoding: 'utf8' });
   assert.equal(off.status, 1, off.stdout + off.stderr);
   assert.equal(existsSync(dir), false);
+}));
+
+test('a green suite stays green when its counts cache cannot be written', () => withDir((d) => {
+  const { root, env } = suiteRepo(d);
+  for (const f of ['slow', 'red']) rmSync(join(root, 'test', `${f}.test.mjs`));
+  const notAFolder = join(d, 'file');
+  writeFileSync(notAFolder, '');
+  const r = spawnSync(process.execPath, [join(root, 'tools', 'test.mjs')], { cwd: root, env: { ...env, WORCA_TEST_PROGRESS: '1', XDG_CACHE_HOME: notAFolder }, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /pass 1\b/);
 }));
 
 const canRunSnippet = process.platform !== 'win32' && spawnSync('jq', ['--version']).status === 0 && spawnSync('bash', ['--version']).status === 0;

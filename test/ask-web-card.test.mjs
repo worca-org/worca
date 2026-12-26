@@ -1,18 +1,11 @@
-// test/ask-web-card.test.mjs
-// Ask Worca's web card (src/core/ask/web-proposal.mjs + the card route in ui/server.mjs): the model
-// asks to read a host that is not allowed yet, the user answers "for this chat", "always" or declines.
-// The validator the MCP child and the parent share, the event/notice text, the tool, and the route
-// over WORCA_MOCK — decline, allow for this chat (the card itself is the record), always (the host
-// joins settings), and a team cap that refuses the card.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
-import { join } from 'node:path';
 
 import { useTempHome } from './helpers/temp-home.mjs';
 import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
 import { createWebValidator, webEventPrompt, webNoticeText, chatWebHosts } from '../src/core/ask/web-proposal.mjs';
-import { createAskTools } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { defaultWebDeps } from '../src/core/ask/web-deps.mjs';
 import { redactAskText } from '../src/core/ask/redact.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
@@ -20,8 +13,6 @@ import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-
-// ── the validator (pure) ─────────────────────────────────────────────────────
 
 test('validator: a new host becomes a card (URL rules apply); an allowed host needs none; a host outside the team cap is refused', async () => {
   await checkRows([
@@ -79,8 +70,6 @@ test('chatWebHosts: only cards applied "for this chat" count', () => {
   ]), ['a.dev', 'e.dev']);
 });
 
-// ── the tool (MCP child) ─────────────────────────────────────────────────────
-
 const fake = {
   buildCatalog: async () => ({ projects: [], workspaces: [], workflows: [] }),
   listAllPipelines: async () => [], lookupPipelineRow: () => null, findPipelineRowById: () => null,
@@ -111,8 +100,6 @@ test('tool: with web on (even an empty list) propose_web_access is listed and va
   ]);
 });
 
-// ── the route, over the real server (WORCA_MOCK) ─────────────────────────────
-
 let homeDir, osHome, prevHome, prevOs, srv, base, mod, store, settings;
 const JSONH = { 'Content-Type': 'application/json' };
 const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH, body: JSON.stringify(body) });
@@ -129,7 +116,7 @@ async function waitFor(pred, ms = 10000) {
 
 before(async () => {
   homeDir = tmpDir('worca-cc-askweb-');
-  osHome = tmpDir('worca-cc-askweb-os-');   // settings.json lives under the OS home
+  osHome = tmpDir('worca-cc-askweb-os-');
   prevHome = process.env.WORCA_HOME;
   prevOs = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
   process.env.WORCA_HOME = homeDir;
@@ -145,7 +132,7 @@ before(async () => {
 });
 
 after(async () => {
-  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
+  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch {} }
   if (srv) {
     await Promise.race([
       new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
@@ -159,7 +146,6 @@ after(async () => {
   for (const d of [homeDir, osHome]) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => {});
 });
 
-/** A thread with one assistant message holding a proposed web card for `host`. */
 async function seedCard(host, { state = 'proposed' } = {}) {
   const thread = (await (await post('/api/ask/threads', {})).json()).thread;
   await post(`/api/ask/threads/${thread.id}/messages`, { text: 'hello', model: 'claude-opus-5-5', effort: 'high' });
@@ -203,6 +189,20 @@ test('route apply: "for this chat" is recorded on the card and joins this chat\'
       assert.deepEqual(settings.askWeb().allowedDomains, ['a.com', 'always.example']);
     } },
   ]);
+});
+
+test('route: a failed card holds its error without credentials, for the chat model\'s next turn too', async () => {
+  const thread = (await (await post('/api/ask/threads', {})).json()).thread;
+  const card = { type: 'schedule', action: 'push https://bot:Sup3rSecretPw@git.example.test/x', id: 'sch_none', title: 'T', summary: 'Change T' };
+  store.appendMessage(thread.id, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id: 'card_5ec4e700', state: 'proposed', card }] });
+  const r = await post(`/api/ask/threads/${thread.id}/cards/card_5ec4e700`, { state: 'applied' });
+  assert.equal(r.status, 200, await r.clone().text());
+  const { block } = await r.json();
+  assert.equal(block.state, 'failed');
+  assert.equal(block.error, 'unknown schedule action "push https://***@git.example.test/x"');
+  assert.equal(block.card.result.error, block.error);
+  const [notice] = await waitFor(async () => { const n = await noticeOf(thread.id); return n.length ? n : null; });
+  assert.doesNotMatch(notice, /Sup3rSecretPw/);
 });
 
 test('route: with web access switched off since the proposal, the card fails and nothing is stored', async () => {

@@ -1,6 +1,3 @@
-// test/design-kit-document.test.mjs — the document kit's worca look (assets/design-kit/document/): its colours come
-// from the shipped UI's own palette, global.css reads tokens only, every class and token the contract names exists,
-// its fonts load only from assets/worca/, and the licences are the fonts' own. Pure file reads.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -12,9 +9,7 @@ const LOOK = 'assets/design-kit/document/worca-look/';
 const tokens = text(`${LOOK}tokens.css`);
 const global = text(`${LOOK}global.css`);
 const contract = text('assets/design-kit/document/CONTRACT.md');
-/** CSS without its comments. */
 const code = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
-/** CSS without var(...) calls (their fallbacks included), innermost first. */
 const noVars = (css) => { let s = code(css); for (let prev = ''; prev !== s;) { prev = s; s = s.replace(/var\([^()]*\)/g, ''); } return s; };
 
 test('every colour in tokens.css is a colour of the shipped UI', () => {

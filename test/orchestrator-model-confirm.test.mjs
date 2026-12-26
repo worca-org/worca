@@ -1,16 +1,12 @@
-// test/orchestrator-model-confirm.test.mjs — the premium-model guard on the real orchestrator in mock mode (#1450):
-// the [init] guard's model_confirm error and the pre-step gate both PAUSE the run (never an ask: --yes would answer it);
-// the resume point carries what it waits on; a resume that confirms the model runs the step and keeps the confirmation.
-// Orchestrator level because the pause and persist path spans the harness and the orchestrator.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
-import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { readPipelineForResume } from '../src/core/artifacts.mjs';
 import { getDb } from '../src/core/db.mjs';
+import { outsOf } from './helpers/orchestrator-runners.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -25,10 +21,8 @@ after(() => {
 });
 
 const FABLE = 'claude-fable-5-2';
-const outsOf = (ctx) => Object.fromEntries((ctx.ports.outputs || []).map((p) => [p.id, { path: ctx.outputs?.[p.id]?.path ?? null, type: p.type }]));
 const done = (ctx, verdict = null) => ({ outputs: outsOf(ctx), verdict, summary: '' });
 
-/** The default workflow, --yes; the planner's runner is `producer`. `patch(nodes)` edits the resolved graph. */
 function start({ dir = gitDir('model-confirm'), producer, patch = null, resume = null, confirmModel = null, getOrch = null } = {}) {
   const runners = { clarifier: async (ctx) => done(ctx), verifier: async (ctx) => done(ctx, { issues: [], summary: '' }), producer };
   const orch = createOrchestrator({ projectDir: dir, workflowId: 'wf_default', prompt: 'demo', auto: true, guardrailsId: 'permissive',
@@ -64,7 +58,6 @@ test('the [init] guard: the step pauses model_confirm, the resume point says wha
   assert.equal(step.sessionId ?? null, null, 'an [init] pause starts the resume in a fresh session');
   assert.equal(h.orch.getState().modelConfirm.model, FABLE);
 
-  // Resume with "Continue on Fable 5.2": the step runs; the confirmation is kept on the next point, the wait is cleared.
   const ref = {};
   let ran = 0;
   const r2 = start({ dir: h.dir, resume: saved, confirmModel: FABLE, getOrch: ref, producer: async (ctx) => {
@@ -97,7 +90,6 @@ test('pre-step gate: an Auto pick on a premium model pauses before the producer 
   assert.equal(saved.resumePoint.modelConfirm.at, 'pre');
   assert.match(saved.resumePoint.pauseDetail, /^Paused before Plan: it would run on claude-fable-5-2, a premium model nobody chose\.$/);
 
-  // A resume that confirms the model passes the gate (the step runs), and is never asked again for it.
   let ran = 0;
   const r2 = start({ dir: auto.dir, resume: saved, confirmModel: FABLE,
     producer: async (ctx) => { if (ctx.node?.key === 'planner') ran += 1; return done(ctx); } });

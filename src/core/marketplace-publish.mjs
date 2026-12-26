@@ -1,12 +1,3 @@
-// src/core/marketplace-publish.mjs
-// Export → Worca plugin → Marketplace (#717). Builds the plugin in a scratch clone of a
-// registered GitHub / Azure DevOps marketplace, lists it in worca-cc-marketplace.json, validates
-// it (lint, shipped script cases, .gitignore, the marketplace's OWN discovery on the new commit),
-// then pushes ONE commit to worca/plugin/<name> — on a fork when the credential cannot push — and
-// opens (or reuses) the pull request. Never pushes to the base branch; never writes the stored
-// marketplace URL (userinfo) anywhere: the clone URL is rebuilt from its parsed parts.
-// Every git/forge call goes through `_deps` (tests: local bare repos + a scripted forge).
-
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -28,31 +19,25 @@ import { BITBUCKET_CREDENTIAL_KEYS, readBitbucketCredentials } from './bitbucket
 import { BITBUCKET_SERVER_CREDENTIAL_KEYS, readBitbucketServerCredentials } from './bitbucket-server-credentials.mjs';
 import { parseCloneAllow, cloneAllowed } from './clone-project.mjs';
 import { hasTokenShape } from './mcp-secrets.mjs';
+import { readJsonFile } from './json-file.mjs';
 import { createPr, editPrBody, ghRepoAccess, ghForkRepo, prProviderFor } from './git-info.mjs';
-import { hookFreeArgs, isSafeBranchName, scrubGitText, classifyFetchError } from './git-sync.mjs';
+import { GIT_ENV_DROP } from './git-run.mjs';
+import { hookFreeArgs, isSafeBranchName, scrubGitTail, scrubGitText, classifyFetchError } from './git-sync.mjs';
 
 export const INDEX_FILE = 'worca-cc-marketplace.json';
 export const BRANCH_PREFIX = 'worca/plugin/';
 
 const err = (message, code, extra = {}) => Object.assign(new Error(message), { code, ...extra });
 
-/** worca/plugin/<name>: one branch — and so one pull request — per plugin. */
 export function pluginBranchName(name) { return `${BRANCH_PREFIX}${name}`; }
 
-/** plugins/<name> when the marketplace has an index; <name> at the root otherwise (discovery scans depth 0-1 only). */
 export function pluginSubdir(name, hasIndex) { return hasIndex ? `plugins/${name}` : name; }
 
-/** A kebab-case plugin name from free text (the pipeline name when none is typed); '' when none can be made. */
 export function derivePluginName(raw) {
   const s = String(raw || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64).replace(/-+$/, '');
   return PLUGIN_NAME_RE.test(s) ? s : '';
 }
 
-/**
- * The PR target of a marketplace entry, or null when it cannot take one: only github.com and Azure DevOps remotes (a
- * local folder, file://, GHE, Bitbucket or another host has no PR API worca drives here — D6).
- * `cloneUrl` is REBUILT from the parsed parts (D7). Pure.
- */
 export function publishTargetOf(entry) {
   if (!entry || typeof entry.url !== 'string') return null;
   const parsed = parseRemoteUrl(entry.url);
@@ -70,23 +55,17 @@ export function publishTargetOf(entry) {
   };
 }
 
-/**
- * Why marketplace `entry` cannot take a pull request from this Worca, or null. Not a github.com /
- * Azure DevOps remote (D6), or outside WORCA_CLONE_ALLOW when the deployment sets it (D17: the
- * same rule a hosted project clone applies, clone-project.mjs). Pure.
- */
 export function publishRefusal(entry, { env = process.env } = {}) {
   if (typeof entry?.url === 'string' && forgeOf(parseRemoteUrl(entry.url)) === 'bitbucket') {
     return 'Bitbucket marketplaces are not supported yet: publish to a GitHub or Azure DevOps marketplace';
   }
   const t = publishTargetOf(entry);
   if (!t) return 'not a GitHub or Azure DevOps repository';
-  const { host, owner, repo } = t.parsed;                 // Azure: owner = "org/project", decoded
+  const { host, owner, repo } = t.parsed;
   if (!cloneAllowed(parseCloneAllow(env.WORCA_CLONE_ALLOW), { host, owner, repo })) return `${host}/${owner}/${repo} is not in WORCA_CLONE_ALLOW`;
   return null;
 }
 
-/** Registered marketplaces split into PR targets and the rest (with why). No network. */
 export function listPublishTargets(entries = listMarketplaces(), { env = process.env } = {}) {
   const targets = [];
   const skipped = [];
@@ -99,14 +78,6 @@ export function listPublishTargets(entries = listMarketplaces(), { env = process
   return { targets, skipped };
 }
 
-/**
- * The folder plugin `name` goes to: `subdir` (pluginSubdir's default), unless the marketplace's own
- * discovery lists the same name in another folder — then THAT folder, so a plugin kept at e.g.
- * `tools/<name>` is updated in place (renaming it would fork the plugin's identity). The same name at
- * the repository root (a marketplace that IS one plugin, no index) → CONFLICT: exporting into the
- * root would rewrite the repository itself. Pure; the caller runs this BEFORE the symlink guard and
- * every read, so the guard covers the folder the export really writes into.
- */
 export function placementSubdir({ name, subdir, discovered }) {
   const elsewhere = discovered.find((d) => d.name === name && d.subdir !== subdir);
   if (!elsewhere) return subdir;
@@ -116,14 +87,6 @@ export function placementSubdir({ name, subdir, discovered }) {
   return elsewhere.subdir;
 }
 
-/**
- * Where plugin `name` goes and whether that is an update (#717 §3-4): `{ subdir, update }` with
- * `subdir` resolved by placementSubdir (the default folder, or the one discovery already lists the
- * name at — an update in place; the root → CONFLICT). `folderManifestName` is the manifest read from
- * THAT folder: a folder holding another plugin (or an unreadable manifest), or a folder (or file)
- * that is not a plugin → CONFLICT; an index the marketplace's own discovery would ignore →
- * MARKETPLACE_INVALID. Idempotent over its own result. Pure.
- */
 export function placePlugin({ name, subdir, paths, index, discovered, folderManifestName }) {
   if (index.present && !index.ok) {
     throw err(`${INDEX_FILE} in this marketplace is invalid (${(index.errors || []).join('; ')}). Fix it there first`, 'MARKETPLACE_INVALID');
@@ -139,11 +102,6 @@ export function placePlugin({ name, subdir, paths, index, discovered, folderMani
   return { subdir: target, update: hasManifest };
 }
 
-/**
- * `git ls-tree -r -z HEAD` → { paths, symlinks }: every committed file, and those of them that are
- * symbolic links (mode 120000). `-z`: NUL-separated and unquoted (a non-ASCII name would otherwise
- * come back C-quoted). Each row is `<mode> SP <type> SP <sha> TAB <path>`. Pure.
- */
 export function parseLsTree(text) {
   const paths = [];
   const symlinks = [];
@@ -157,13 +115,6 @@ export function parseLsTree(text) {
   return { paths, symlinks };
 }
 
-/**
- * A marketplace is someone else's repository: a committed symlink checks out as a real one, and every
- * mkdir / file write / index rewrite after it follows the link out of the scratch clone. Refuse —
- * before anything is read or written — when one sits at the index file, at or above the plugin
- * folder (an ancestor shows up in the tree as ONE blob path, never as `plugins/…`), or inside it.
- * The same distrust plugin-repo's install path applies (exportSkillsAt, findEscapingSymlinks). Pure.
- */
 export function assertNoSymlinkOnPath(symlinks, subdir) {
   const parts = subdir.split('/');
   const onPath = new Set([INDEX_FILE, ...parts.map((_, i) => parts.slice(0, i + 1).join('/'))]);
@@ -171,8 +122,6 @@ export function assertNoSymlinkOnPath(symlinks, subdir) {
   if (hit) throw err(`${hit} is a symbolic link in this marketplace. Worca will not write through it; replace it with a real file or folder there first`, 'MARKETPLACE_INVALID');
 }
 
-/** Append `subdir` to the index's `plugins` (others, other keys and the file's indent untouched;
- *  trailing newline). Idempotent. Pure. → { text, changed } */
 export function addToIndex(text, subdir) {
   const raw = JSON.parse(text);
   if (raw.plugins.some((p) => typeof p === 'string' && p.replace(/\/+$/, '') === subdir)) return { text, changed: false };
@@ -180,32 +129,23 @@ export function addToIndex(text, subdir) {
   return { text: JSON.stringify({ ...raw, plugins: [...raw.plugins, subdir] }, null, indent) + '\n', changed: true };
 }
 
-/** `update` = the folder already held this plugin at the base (placePlugin). Versions may be null
- *  (a hand-authored manifest without one) — never print "vnull". */
 export function buildPrTitle({ name, update, oldVersion, newVersion }) {
   if (!update) return newVersion ? `Add plugin ${name} v${newVersion}` : `Add plugin ${name}`;
   if (oldVersion && newVersion && oldVersion !== newVersion) return `Update plugin ${name} ${oldVersion} → ${newVersion}`;
-  if (oldVersion && oldVersion === newVersion) return `Update plugin ${name} (list it in the marketplace index)`;   // index-only PR
+  if (oldVersion && oldVersion === newVersion) return `Update plugin ${name} (list it in the marketplace index)`;
   return `Update plugin ${name}`;
 }
 
-/** D18: the version, worded once for the PR body, the CLI and the done screen — never "null". Pure. */
 export function describeVersion({ update, oldVersion, newVersion }) {
   if (!update) return `new, ${newVersion || 'unversioned'}`;
   if (oldVersion && newVersion && oldVersion !== newVersion) return `${oldVersion} → ${newVersion}`;
   return `${newVersion || oldVersion || 'unversioned'} (unchanged)`;
 }
 
-const USERINFO_URL_RE = /\b[a-z][a-z0-9+.-]*:\/\/[^\s/@:]+:[^\s/@]+@/i;
+const USERINFO_URL_RE = /(?<=\b[a-z][a-z0-9+.-]*):\/\/[^\s/@:]+:[^\s/@]+@/i;
 const PRIVATE_KEY_RE = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/;
 const MAX_SCAN_BYTES = 2 * 1024 * 1024;
 
-/**
- * D15: the staged plugin files that hold a credential — a token shape (mcp-secrets hasTokenShape,
- * linear on untrusted text), a PEM private key, a URL with userinfo, or the exact value of a
- * credential this Worca holds (≥ 8 chars; shorter ones would match ordinary text).
- * → [{ rel, kind }] — never the value. Pure.
- */
 export function findCredentialLeaks(files, liveValues = []) {
   const values = [...new Set(liveValues.filter((v) => typeof v === 'string' && v.length >= 8))];
   const hits = [];
@@ -221,7 +161,6 @@ export function findCredentialLeaks(files, liveValues = []) {
 
 const KINDS = [['workflows', 'Workflows'], ['agents', 'Agents'], ['scripts', 'Scripts'], ['skills', 'Skills']];
 
-/** [label, rels[]] groups of plugin files by top folder; anything else (the manifest) is "Manifest". */
 function groupByKind(paths, subdir) {
   const groups = new Map([...KINDS.map(([, label]) => [label, []]), ['Manifest', []]]);
   for (const p of paths) {
@@ -232,10 +171,6 @@ function groupByKind(paths, subdir) {
   return [...groups].filter(([, list]) => list.length);
 }
 
-/**
- * The generated PR description (#717 §6). Repo-relative paths, names and versions only — never a
- * local path, URL or credential. Azure trims it to 4,000 chars itself (pr/azure.mjs fitDescription).
- */
 export function buildPrBody({ name, subdir, update, oldVersion, newVersion, workflow, created, updated, builtins = [], skippedSkills = [], indexAdded, validation }) {
   const L = ['## Plugin', '', `- **Name:** \`${name}\``,
     `- **Version:** ${describeVersion({ update, oldVersion, newVersion })}`,
@@ -259,15 +194,9 @@ export function buildPrBody({ name, subdir, update, oldVersion, newVersion, work
 
 const execFileP = promisify(execFile);
 const GIT_TIMEOUT_MS = 120_000;
-// Never from the ambient env: a hook/CI GIT_DIR would retarget the repo; GIT_AUTHOR_* beat -c user.* (D14).
-const STRIP_ENV = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_COMMON_DIR', 'GIT_PREFIX',
+const STRIP_ENV = [...GIT_ENV_DROP,
   'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_AUTHOR_DATE', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL', 'GIT_COMMITTER_DATE'];
 
-/**
- * git in `cwd` → { ok, stdout, stderr, code }. Never throws. `env` is the full env for a network
- * call (a gitEnvFor result: the token rides a credential helper, never argv or the URL); local calls
- * get every host credential stripped. Hook-free (git-sync hookFreeArgs) and unsigned.
- */
 function defaultGit(cwd, args, { env = null, timeoutMs = GIT_TIMEOUT_MS } = {}) {
   const base = { ...(env || stripHostCredentials(process.env)) };
   for (const k of STRIP_ENV) delete base[k];
@@ -283,7 +212,6 @@ function defaultGit(cwd, args, { env = null, timeoutMs = GIT_TIMEOUT_MS } = {}) 
   });
 }
 
-/** plugin-repo's discovery over the scratch clone: local commands only, no credential. */
 const localExec = (cmd, args) => execFileP(cmd, args, {
   maxBuffer: 16 * 1024 * 1024, timeout: 60_000, killSignal: 'SIGKILL',
   env: { ...stripHostCredentials(process.env), GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' },
@@ -291,9 +219,7 @@ const localExec = (cmd, args) => execFileP(cmd, args, {
 
 const DEFAULT_DEPS = Object.freeze({
   git: defaultGit,
-  /** {env, error} for a network git call against a HOSTED url (role read|write) — Ship it?'s path (D1). */
   gitEnv: (role, url) => gitEnvFor(role, url),
-  /** The URL git actually talks to for a hosted URL: itself (tests map it to a local bare repo). */
   transport: (url) => url,
   access: (target) => (target.forge === 'github' ? ghRepoAccess({ repo: target.slug }) : Promise.resolve({ ok: true, canPush: null })),
   fork: (target) => ghForkRepo({ repo: target.slug }),
@@ -320,8 +246,6 @@ async function mustGit(d, cwd, args, scrub, opts) {
   return r.stdout.trim();
 }
 
-/** Run `fn`; a throw keeps its .code (and .problems/.errors) but its message is scrubbed — an
- *  exportWorkflowPlugin / discovery error names scratch paths (`${dir} is plugin …`, git stderr). */
 async function scrubbed(scrub, fn) {
   try { return await fn(); } catch (e) {
     const out = err(scrub(e && e.message ? e.message : String(e)), (e && e.code && typeof e.code === 'string') ? e.code : 'GIT_FAILED');
@@ -331,27 +255,21 @@ async function scrubbed(scrub, fn) {
   }
 }
 
-// D15: the token-VALUED credential variables (an App id, installation id or key-file path is not a secret
-// and would match ordinary numbers/paths). WORCA_GIT_TOKEN / GH_TOKEN carry a minted or push-as-me token.
 const TOKEN_ENV_KEYS = [...GITHUB_CREDENTIAL_KEYS, ...AZURE_DEVOPS_CREDENTIAL_KEYS, 'WORCA_ADO_BOARDS_TOKEN', ...BITBUCKET_CREDENTIAL_KEYS, ...BITBUCKET_SERVER_CREDENTIAL_KEYS]
   .filter((k) => !/_APP_ID$|_INSTALLATION_ID$|_KEY_FILE$|^WORCA_BB_EMAIL$|^WORCA_BB_GIT_USER$/.test(k));
-/** D15: the credential VALUES this Worca holds (never logged; only compared). */
 function liveCredentialValues(...envs) {
   const az = readAzureCredentials();
   const bb = readBitbucketCredentials();
   const bs = readBitbucketServerCredentials();
-  const trackers = (e) => Object.keys(e || {}).filter(isTrackerTokenKey).map((k) => e[k]);   // WORCA_JIRA_TOKEN(_*)
+  const trackers = (e) => Object.keys(e || {}).filter(isTrackerTokenKey).map((k) => e[k]);
   return [...[process.env, ...envs].flatMap((e) => [...TOKEN_ENV_KEYS.map((k) => e && e[k]), ...trackers(e)]), az.read, az.write, bb.read, bb.write, bs.read, bs.write]
     .filter((v) => typeof v === 'string' && v);
 }
 
-/** D15/D16: the staged plugin files — {rel, status} from the index vs the base, text when scannable.
- *  `-z`: NUL-separated and unquoted (a non-ASCII name would otherwise come back C-quoted, fail the
- *  read and go unscanned). With --name-status -z each row is `<status>\0<path>\0`. */
 async function stagedFiles(d, repo, baseSha, subdir, scrub) {
   const diff = await d.git(repo, ['diff', '--cached', '-z', '--name-status', '--no-renames', baseSha, '--', subdir]);
   if (!diff.ok) throw err(`git diff failed: ${scrub(diff.stderr)}`, 'GIT_FAILED');
-  const parts = diff.stdout.split('\0');                  // NOT trimmed: a path may end in a space
+  const parts = diff.stdout.split('\0');
   const rows = [];
   for (let i = 0; i + 1 < parts.length; i += 2) if (parts[i]) rows.push({ status: parts[i][0], rel: parts[i + 1] });
   for (const r of rows) {
@@ -359,13 +277,9 @@ async function stagedFiles(d, repo, baseSha, subdir, scrub) {
     try {
       const buf = await readFile(join(repo, ...r.rel.split('/')));
       if (buf.length <= MAX_SCAN_BYTES && !buf.includes(0)) r.text = buf.toString('utf8');
-    } catch { /* unreadable: nothing to scan */ }
+    } catch {}
   }
   return rows;
-}
-
-async function readJsonOrNull(path) {
-  try { return JSON.parse(await readFile(path, 'utf8')); } catch { return null; }
 }
 
 async function readIndex(repo, paths) {
@@ -376,8 +290,6 @@ async function readIndex(repo, paths) {
   return mp.ok ? { present: true, ok: true, text } : { present: true, ok: false, errors: mp.errors, text };
 }
 
-/** The remote's default branch: `ls-remote --symref <url> HEAD` (the bare plugin cache's HEAD is
- *  frozen at clone time — never read it for this). */
 async function remoteDefaultBranch(d, cwd, url, env, scrub) {
   const r = await d.git(cwd, ['ls-remote', '--symref', url, 'HEAD'], { env });
   const m = /^ref:\s+refs\/heads\/(\S+)\s+HEAD$/m.exec(r.stdout || '');
@@ -391,7 +303,6 @@ async function identityArgs(d, repo) {
   return n.ok && n.stdout.trim() && e.ok && e.stdout.trim() ? [] : ['-c', 'user.name=Worca', '-c', 'user.email=worca@local'];
 }
 
-/** No push access: a GitHub fork (created or found); Azure DevOps cannot take a cross-repo PR (D5). */
 async function forkTarget(d, target, scrub) {
   if (target.forge !== 'github') {
     throw err(`no push access to ${target.slug}, and ${target.label} pull requests cannot come from a fork. Ask for push access to the marketplace`, 'FORK_FAILED');
@@ -401,12 +312,6 @@ async function forkTarget(d, target, scrub) {
   return { realUrl: `https://github.com/${f.slug}.git`, fork: { ...f, parsed: { host: 'github.com', owner: f.owner, repo: f.repo } } };
 }
 
-/**
- * Put `sha` on `branch` of the push remote (D9): skipped when its tip already has this tree; else
- * --force-with-lease against the tip seen (empty = must not exist), so a stale branch from a merged
- * or closed PR is replaced and a concurrent push is never clobbered.
- * → { ok:true, pushed } | { ok:false, kind, error }
- */
 async function pushOnce(d, repo, push, branch, sha, scrub) {
   const cred = await d.gitEnv('write', push.realUrl);
   if (cred.error) return { ok: false, kind: 'auth', error: scrub(cred.error) };
@@ -423,19 +328,10 @@ async function pushOnce(d, repo, push, branch, sha, scrub) {
     }
   }
   const r = await d.git(repo, ['push', '--quiet', '--no-verify', `--force-with-lease=refs/heads/${branch}:${tip}`, url, `${sha}:refs/heads/${branch}`], { env: cred.env });
-  if (!r.ok) return { ok: false, kind: classifyFetchError(r.stderr), error: scrub(r.stderr) };
+  if (!r.ok) return { ok: false, kind: classifyFetchError(r.stderr), error: scrub(scrubGitTail(r.stderr)) };
   return { ok: true, pushed: true };
 }
 
-/**
- * Export workflow `workflowId` as plugin `pluginName` into marketplace `marketplaceId` through a PR.
- * status: 'dry-run' | 'unchanged' (the base already has it — no PR) | 'up-to-date' (the open PR's
- * branch already has it) | 'opened' | 'updated' (pushed to the open PR's branch).
- * Errors (err.code): BAD_REQUEST | NOT_FOUND | UNSUPPORTED | CONFLICT | MARKETPLACE_INVALID |
- * VALIDATION_FAILED (+ .problems) | DISCOVERY_FAILED | GIT_FAILED | FORK_FAILED | PUSH_FAILED |
- * PR_FAILED, plus every exportWorkflowPlugin code. Nothing is pushed before every check passed.
- * `use` (D17): what is exported, 'draft' (the default) or a saved version number.
- */
 export async function exportWorkflowToMarketplace({ workflowId, marketplaceId, pluginName, draft = false, dryRun = false, repoRoot, use = 'draft' } = {}) {
   const d = _deps;
   if (!workflowId || typeof workflowId !== 'string') throw err('workflowId is required', 'BAD_REQUEST');
@@ -445,7 +341,6 @@ export async function exportWorkflowToMarketplace({ workflowId, marketplaceId, p
   const refusal = publishRefusal(entry);
   if (refusal) throw err(`marketplace "${entry.name || entry.id}" cannot take a pull request from this Worca: ${refusal}`, 'UNSUPPORTED');
   const target = publishTargetOf(entry);
-  // D17: `use` picks the content only; the plugin name and its PR branch come from the stored workflow.
   const tpl = await readWorkflow(workflowId);
   if (!exportContentOf(tpl, use)) throw err(`workflow not found: ${workflowId}`, 'NOT_FOUND');
   const asked = typeof pluginName === 'string' ? pluginName.trim() : '';
@@ -462,46 +357,39 @@ export async function exportWorkflowToMarketplace({ workflowId, marketplaceId, p
 
   const work = await mkdtemp(join(tmpdir(), 'worca-mkt-publish-'));
   let realWork = work;
-  try { realWork = realpathSync(work); } catch { /* keep work */ }
+  try { realWork = realpathSync(work); } catch {}
   const scrub = (s) => scrubGitText(String(s ?? '').split(realWork).join('<scratch>').split(work).join('<scratch>'));
   const repo = join(work, 'repo');
   try {
-    // 1. Base branch + a fresh single-branch clone of it (D8).
     const read = await d.gitEnv('read', target.cloneUrl);
     if (read.error) throw err(`no credential for ${target.slug}: ${scrub(read.error)}`, 'GIT_FAILED');
     const remote = d.transport(target.cloneUrl);
     const base = target.ref || await remoteDefaultBranch(d, work, remote, read.env, scrub);
     if (!isSafeBranchName(base)) throw err(`unusable base branch name "${base}"`, 'GIT_FAILED');
-    // core.symlinks=false (persisted in the clone): should a committed link slip past the check below, it is a plain file there, never a link to follow.
     const cl = await d.git(work, ['clone', '--quiet', '--no-tags', '--single-branch', '-c', 'core.symlinks=false', '--branch', base, remote, repo], { env: read.env });
     if (!cl.ok) throw err(`could not clone ${target.slug} (${base}): ${scrub(cl.stderr)}`, 'GIT_FAILED');
     const baseSha = await mustGit(d, repo, ['rev-parse', 'HEAD'], scrub);
     const gitDirAbs = await mustGit(d, repo, ['rev-parse', '--absolute-git-dir'], scrub);
 
-    // 2. Placement, by the marketplace's own discovery at the base. discoverAtCommit reads the commit
-    //    through git (ls-tree, show), never the checkout, so it runs before the symlink guard; the
-    //    guard then covers the RESOLVED folder — the default one, or the one the plugin already lives in.
     const lsTree = await d.git(repo, ['ls-tree', '-r', '-z', 'HEAD']);
     if (!lsTree.ok) throw err(`git ls-tree failed: ${scrub(lsTree.stderr)}`, 'GIT_FAILED');
     const { paths, symlinks } = parseLsTree(lsTree.stdout);
     const atBase = await scrubbed(scrub, () => d.discover(gitDirAbs, baseSha));
     const subdir = placementSubdir({ name, subdir: pluginSubdir(name, paths.includes(INDEX_FILE)), discovered: atBase.discovered });
-    assertNoSymlinkOnPath(symlinks, subdir);                // before ANY read of, or write into, the checkout
+    assertNoSymlinkOnPath(symlinks, subdir);
     const index = await readIndex(repo, paths);
     const pluginDir = join(repo, ...subdir.split('/'));
-    const folderManifest = await readJsonOrNull(join(pluginDir, 'worca-cc-plugin.json'));
+    const folderManifest = await readJsonFile(join(pluginDir, 'worca-cc-plugin.json'), null);
     const { update } = placePlugin({ name, subdir, paths, index, discovered: atBase.discovered,
       folderManifestName: folderManifest && typeof folderManifest.name === 'string' ? folderManifest.name : null });
     const oldVersion = update && typeof folderManifest.version === 'string' ? folderManifest.version : null;
 
-    // 3. Branch + the export itself (the clone is scratch: even a dry run applies here).
     await mustGit(d, repo, ['checkout', '-q', '-b', branch], scrub);
     const plan = await scrubbed(scrub, () => exportWorkflowPlugin({ workflowId, targetDir: pluginDir, pluginName: name, repoRoot, use }));
     const manifestPath = join(pluginDir, 'worca-cc-plugin.json');
     const rel = (p) => relative(repo, p).split(sep).join('/');
     const contentChanged = [...plan.created, ...plan.updated].some((p) => p !== manifestPath);
 
-    // 4. The index entry (index present only; without one the depth-1 scan finds <name>/).
     let indexAdded = false;
     if (index.present) {
       const next = addToIndex(index.text, subdir);
@@ -526,7 +414,6 @@ export async function exportWorkflowToMarketplace({ workflowId, marketplaceId, p
       return { ...result, status: 'unchanged', newVersion: v, versionText: v || 'unversioned' };
     }
 
-    // 5. Validation — every check before anything leaves this machine.
     if (contentChanged && oldVersion && plan.version === oldVersion) {
       throw err(`the plugin's version "${oldVersion}" was not bumped (it is not plain x.y.z); set a plain x.y.z version in the marketplace first`, 'VALIDATION_FAILED');
     }
@@ -545,8 +432,6 @@ export async function exportWorkflowToMarketplace({ workflowId, marketplaceId, p
     if (ignored.length) {
       throw err(`the marketplace's .gitignore drops ${ignored.slice(0, 5).join(', ')}${ignored.length > 5 ? ', …' : ''}; the plugin would ship without them`, 'VALIDATION_FAILED');
     }
-    // D15: no credential in any staged plugin file. The write env is read here (not only at push
-    // time) so a push-as-me token is compared too; a dry run, which never pushes, skips that call.
     const staged = await stagedFiles(d, repo, baseSha, subdir, scrub);
     const writeEnv = dryRun ? null : await d.gitEnv('write', target.cloneUrl);
     const leaks = findCredentialLeaks(staged.filter((f) => f.text !== undefined), liveCredentialValues(read.env, writeEnv?.env));
@@ -555,7 +440,6 @@ export async function exportWorkflowToMarketplace({ workflowId, marketplaceId, p
         + 'Remove it from the agent/script/skill and export again', 'VALIDATION_FAILED');
     }
 
-    // 6. ONE commit, then the marketplace's own discovery on it.
     const title = buildPrTitle({ name, update, oldVersion, newVersion: plan.version });
     await mustGit(d, repo, [...await identityArgs(d, repo), 'commit', '-q', '--no-verify', '-m', title], scrub);
     const sha = await mustGit(d, repo, ['rev-parse', 'HEAD'], scrub);
@@ -577,7 +461,6 @@ export async function exportWorkflowToMarketplace({ workflowId, marketplaceId, p
     result.title = title;
     result.body = buildPrBody({
       name, subdir, update, oldVersion, newVersion: plan.version, workflow: tpl.name,
-      // D16: what the commit really changes (a copied skill folder's every file included)
       created: staged.filter((f) => f.status === 'A').map((f) => f.rel),
       updated: staged.filter((f) => f.status === 'M').map((f) => f.rel),
       builtins: [...(plan.builtins?.agents || []), ...(plan.builtins?.scripts || [])],
@@ -585,7 +468,6 @@ export async function exportWorkflowToMarketplace({ workflowId, marketplaceId, p
       indexAdded, validation: result.validation,
     });
 
-    // 7. Dry run stops here: no fork, no push, no PR.
     const access = await d.access(target);
     if (dryRun) {
       const pushTo = !access.ok ? 'unknown' : access.canPush === false ? 'fork' : 'marketplace';
@@ -593,9 +475,6 @@ export async function exportWorkflowToMarketplace({ workflowId, marketplaceId, p
     }
     if (!access.ok) throw err(`could not check push access to ${target.slug}: ${scrub(access.error)}`, 'GIT_FAILED');
 
-    // 8. Push: the marketplace, or a fork when the credential cannot push (or, unknown, was refused).
-    //    Azure access is always unknown (no probe): its auth refusal reaches forkTarget too, which
-    //    answers FORK_FAILED "cannot come from a fork" (D5) instead of a bare PUSH_FAILED.
     let push = { realUrl: target.cloneUrl, fork: null };
     if (access.canPush === false) push = await forkTarget(d, target, scrub);
     let pushed = await pushOnce(d, repo, push, branch, sha, scrub);
@@ -605,7 +484,6 @@ export async function exportWorkflowToMarketplace({ workflowId, marketplaceId, p
     }
     if (!pushed.ok) throw err(`git push to ${push.fork ? push.fork.slug : target.slug} failed: ${pushed.error}`, 'PUSH_FAILED');
 
-    // 9. The PR — new, or the one already open for this branch (createPr recovers it on "already exists").
     const pr = await d.createPr({
       projectDir: repo, base, head: branch, title, body: result.body, repo: target.slug,
       headOwner: push.fork ? push.fork.owner : null, draft: draft === true,

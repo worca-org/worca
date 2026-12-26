@@ -17,7 +17,6 @@
 
 services:
   worca:
-    # The drain waits up to WORCA_DRAIN_TIMEOUT_MS (20 s); give it room before SIGKILL.
     stop_grace_period: 60s
     environment:
       # ── Hosted mode (docs/instance-contract.md "Variables"). Uncomment together. ──
@@ -57,12 +56,10 @@ services:
   cloudflared:
     profiles: ["tunnel"]
     image: cloudflare/cloudflared:${CLOUDFLARED_TAG:-2026.10.3}
-    # The image's ENTRYPOINT is `cloudflared --no-autoupdate`; `tunnel run` reads TUNNEL_TOKEN.
     command: ["tunnel", "run"]
     environment:
       TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
-    # Its own container, never worca's network namespace: worca would take its requests for local
-    # ones (docs/remote-access.md "Callers inside the box").
+    # Why: in worca's own network namespace the tunnel's requests would count as local and skip the sign-in.
     depends_on:
       - worca
       - broker

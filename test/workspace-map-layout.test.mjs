@@ -1,6 +1,3 @@
-// test/workspace-map-layout.test.mjs — the Map tab's pure layout (spec D17, index P6):
-// pairsOf folds effective edges into drawn pairs (rejected and missing never drawn), layoutMap
-// puts providers left of consumers and keeps cycles in one layer.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { layoutMap, pairsOf, MAP_LAYOUT } from '../src/shared/workspace-map/layout.mjs';
@@ -9,7 +6,6 @@ import { checkRows } from './helpers/rows.mjs';
 
 const AT = '2026-09-25T11:00:00.000Z';
 const M = (key, level = 'rich') => ({ key, name: key.toUpperCase(), coverage: { level } });
-// Real ids (x_ / m_ + 12 hex), like the GET /map payload. MAN = P1 v2's synthetic manual edge (confidence null).
 const E = (from, to, kind, extra = {}) => ({ id: edgeId(from, to, kind, `${kind}:${to}`), from, to, kind, display: `${kind} ${to}`, confidence: 'exact', state: 'auto', ...extra });
 const MAN = (from, to, kind, extra = {}) => E(from, to, kind, { id: manualEdgeId(from, to, kind, `${kind} ${to}`, AT), norm: null, confidence: null, sources: ['manual'], state: 'manual', ...extra });
 
@@ -22,7 +18,7 @@ test('pairsOf: one pair per (from, to); rejected/missing never drawn; confirmed 
         E('web', 'api', 'topic', { confidence: 'verified' }),
         E('web', 'lib', 'pkg', { state: 'rejected' }),
         E('api', 'lib', 'pkg', { state: 'missing', confidence: 'verified' }),
-        MAN('api', 'lib', 'db', { confidence: 'verified' }),   // P1 v1 stamped manual edges 'verified': still no confidence
+        MAN('api', 'lib', 'db', { confidence: 'verified' }),
       ]);
       assert.deepEqual(pairs, [
         { from: 'api', to: 'lib', kinds: ['db'], confidence: null, count: 1, state: 'manual' },

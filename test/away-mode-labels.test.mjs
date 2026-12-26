@@ -41,7 +41,6 @@ test('a Shaper stop names itself in Q&A, says what Away did, and lists each deci
     { q: 'Which store?', a: 'SQLite', why: 'The recommended option.', check: true },
   ]);
   assert.deepEqual(awayAnswerCounts([req]), { answers: 2, checks: 2 });
-  // The caption names the stop once; the row says what Away did, on one line.
   const rec = (choice, ask) => ({ kind: 'plan', choice, flagged: true, meta: { ask }, rationale: 'x' });
   assert.deepEqual([askShort(rec('revise', 'outline')), awayAnswerRows(rec('revise', 'outline'))[0].a], ['Slice outline', 'Asked for changes']);
   assert.deepEqual([askShort(rec('retry', 'requirements')), awayAnswerRows(rec('retry', 'requirements'))[0].a], ['Requirements', 'Tried again']);
@@ -113,7 +112,6 @@ test('awayAnswersSummary: the one line every end-of-run channel uses', () => {
   assert.equal(awayAnswersSummary({ decisions: 0, flagged: 0 }), null);
   assert.equal(awayAnswersSummary(null), null);
   assert.equal(awayAnswersSummary({ decisions: 2, flagged: 9 }), '2 answers while you were away, 2 to check', 'never more to check than answers');
-  // Per-question counts win over the per-ask ones when the run has them.
   assert.equal(awayAnswersSummary({ decisions: 1, flagged: 1, answers: 7, checks: 2 }), '7 answers while you were away, 2 to check');
   assert.equal(awayAnswersSummary({ decisions: 1, flagged: 0, answers: 3, checks: 0 }), '3 answers while you were away, nothing to check');
 });
@@ -123,7 +121,6 @@ test('awayAnswerCounts: counts the rows the answers list shows, not the stored a
     { id: 'q1', choice: 'a', flagged: false }, { id: 'q2', choice: 'b', flagged: true }, { id: 'q3', choice: 'c', flagged: true },
   ] };
   assert.deepEqual(awayAnswerCounts([clarify]), { answers: 3, checks: 2 });
-  // A pause is a row but not an answer; a flagged form with no question marked marks them all.
   const pause = { kind: 'clarify', choice: null, guardrail: 'maxDecisions' };
   const form = { kind: 'form', choice: 'defaults', flagged: true, questions: [{ id: 'a', choice: 'x' }, { id: 'b', choice: 'y' }] };
   const gate = { kind: 'gate', choice: 'continue', flagged: false };
@@ -199,11 +196,8 @@ test('awayAnswerRows: only an answer the review gave names its model (judged per
   assert.deepEqual(rows.map((r) => r.by), ['claude-opus-5-5', undefined, undefined]);
   assert.equal('by' in rows[1], false, 'no key at all on a row the review did not give');
   assert.equal('by' in rows[2], false, 'a review that failed gave no answer');
-  // The review ran with no model named (no run model, nothing set): null = the CLI default.
   assert.equal(awayAnswerRows({ kind: 'clarify', choice: 'Redis', model: null, effort: 'medium', questions: [qs[0]] })[0].by, null);
-  // A record stored before the model was kept shows none, even for an answer the review gave.
   assert.equal('by' in awayAnswerRows({ kind: 'clarify', choice: 'Redis', questions: [qs[0]] })[0], false);
-  // Rule-based answers never show one.
   assert.equal('by' in awayAnswerRows({ kind: 'gate', choice: 'continue', strategy: 'rule', model: 'claude-opus-5-5' })[0], false);
 });
 

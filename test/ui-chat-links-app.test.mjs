@@ -1,4 +1,3 @@
-// test/ui-chat-links-app.test.mjs — chat links in the real app (issue 1064 §2–§4): app.js + index.html under jsdom. Part 2: ui-chat-links-app-panel.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PK, TID, wait, until, boot, KIND_ITEMS, KIND_CARD, clickEveryKind } from './helpers/chat-links-boot.mjs';
@@ -79,6 +78,9 @@ test('row 8 + 16: setting off (late answer): no file link, no resolve POST, no l
   assert.equal(off.rec.resolve.length, 0, 'never asked');
   assert.deepEqual(['the docs', 'dev', 'repo', 'pdf', 'home', 'mail'].map((t) => off.link(t).getAttribute('aria-label')), [null, null, null, null, null, null]);
   assert.equal(off.clickLink('the docs').defaultPrevented, false);
+  off.window.location.hash = '#settings/ask';
+  assert.ok(await until(() => off.doc.getElementById('chatLinksInPanel')), 'the switch of the setting');
+  assert.equal(off.doc.getElementById('chatLinksInPanel').checked, false, 'and it shows the choice');
   const on = await boot({ settings: () => ({}), settingsDelay: 50 });
   await wait(120);
   assert.ok(await until(() => on.doc.querySelector('.ask-md button.ask-file-link')), 'the file link appears once the setting lands');
@@ -119,9 +121,9 @@ test('row 11 + 11b: a focus frame brings the chat\'s tab forward at the new line
   await a.settle(8);
   assert.equal(a.model().tabs.find((t) => t.id === id).state.line, 44);
   assert.notEqual(a.doc.querySelector('.tool-panel .tool-tab[aria-selected="true"]')?.closest('.tool-tab-item')?.dataset.tabId, id);
-  await wait(600);
-  const put = a.rec.puts.findLast((p) => p.q.includes(`threadId=${TID}`) && p.tabs.some((t) => t.id === id));   // another window's debounced PUT can land here (global fetch)
-  assert.ok(put, 'a PUT for the chat');
+  const putOf = () => a.rec.puts.findLast((p) => p.q.includes(`threadId=${TID}`) && p.tabs.some((t) => t.id === id));
+  assert.ok(await until(putOf), 'a PUT for the chat');
+  const put = putOf();
   assert.ok(put.tabs.find((t) => t.id === id), JSON.stringify({ id, puts: a.rec.puts, model: a.model().tabs.map((t) => [t.id, t.kind, t.scope]) }));
   assert.deepEqual(put.tabs.find((t) => t.id === id).target, { path: 'src/a.js', line: 44 });
 });
@@ -142,12 +144,12 @@ test('row 12d: a card click before the settings read lands (setting unset) opens
   const block = { kind: 'card', id: 'card_00000001', state: 'shown', card: { type: 'files', items: [{ attId: 'att_00000001', name: 'report.pdf', kind: 'pdf', bytes: 120, mime: 'application/pdf' }] } };
   const a = await boot({ blocks: [block], settings: () => ({}), settingsDelay: 400 });
   assert.ok(await until(() => a.doc.querySelector('.ask-filescard-name')), 'the file row is there');
-  a.doc.querySelector('.ask-filescard-name').click();   // the settings read is still held
+  a.doc.querySelector('.ask-filescard-name').click();
   await a.settle(12);
   const files = a.model().tabs.filter((t) => t.kind === 'files');
   assert.deepEqual(files.map((t) => [t.state.att, t.state.attKind]), [['att_00000001', 'pdf']], JSON.stringify(a.model().tabs));
   assert.equal(a.doc.querySelector('.viewer-modal.apv:not(.hidden)'), null, 'no pop-up');
-  await wait(450);   // the held arm resolves inside the test
+  await wait(450);
 });
 
 test('row 12b: setting unset and on: each non-image name opens its own Files tab with the card\'s kind; image and svg tiles open the pop-up', async () => {

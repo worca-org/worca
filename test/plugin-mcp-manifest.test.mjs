@@ -1,6 +1,3 @@
-// test/plugin-mcp-manifest.test.mjs — the manifest `mcpServers` block and the API-5 gate
-// (MCP registry spec §4.1). Module reads + fs fixtures; the connector row reads a temp home's
-// plugin lock. No MCP store.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';

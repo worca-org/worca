@@ -1,5 +1,3 @@
-// test/api-run-no-project.test.mjs — P3: POST /api/run { noProject: true } — the refusals (400, nothing created), a mock
-// run in its own folder with its work/ files as artifacts, the same with git missing, and resumeTargetDirs' reserved key.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -16,7 +14,7 @@ import { graphResumePoint } from './helpers/graph-templates.mjs';
 import { createTicket, cancelTicket } from '../src/core/scheduler.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-useTempHome(after);   // outer isolation: /api/run finishes ASYNC in-process (api-run-memory-scope pattern)
+useTempHome(after);
 
 let homeDir, prevHome, srv, base, runs, _testing;
 const JSONH = { 'Content-Type': 'application/json' };
@@ -32,11 +30,8 @@ async function rmWithRetry(dir, { attempts = 12, stepMs = 25 } = {}) {
     }
   }
 }
-// A mock run parks at wf_default's HITL gates: answer them as auto mode would (the api-run-tags / api-schedules pattern).
-// And wait for entry.settled, not for entry.status: the status reads 'done' from the state frame BEFORE the harness's
-// finally tears the run root down, and the work/ harvest (the `work` artifacts) happens in that teardown.
 const answered = new Set();
-async function untilLanded(runId, ms = 120000) {
+async function untilTeardownSavedTheFiles(runId, ms = 120000) {
   const t0 = Date.now();
   while (Date.now() - t0 < ms) {
     const e = runs.get(runId);
@@ -60,8 +55,8 @@ before(async () => {
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
-  const mod = await import('../ui/server.mjs');   // imported ⇒ no port bind
-  ({ runs, _testing } = mod);
+  const mod = await import('../ui/server.mjs');
+  ({ _testing, _testing: { ctx: { runs } } } = mod);
   srv = appServer(mod.app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -113,7 +108,7 @@ test('a mock default run with no project: its own folder, the No project History
   assert.match(pipelineId, /^[0-9a-f]{8}$/, 'the server minted the pipeline id before the harness existed (P3-D2)');
   assert.equal(runs.get(runId).projectDir, noProjectWorkDir(pipelineId));
   assert.equal(runs.get(runId).pipelineId, pipelineId);
-  const done = await untilLanded(runId);
+  const done = await untilTeardownSavedTheFiles(runId);
   assert.equal(done.status, 'done', JSON.stringify({ status: done.status, reason: done.pauseReason, detail: done.pauseDetail }));
   const arts = await (await fetch(`${base}/api/runs/${pipelineId}/artifacts`)).json();
   assert.ok(arts.artifacts.some((a) => a.kind === 'work' && a.relPath === 'work/src/feature.mjs'), JSON.stringify(arts.artifacts.map((a) => a.relPath)));
@@ -122,11 +117,9 @@ test('a mock default run with no project: its own folder, the No project History
   const detail = await fetch(`${base}/api/history/${NO_PROJECT_KEY}/${pipelineId}`);
   assert.equal(detail.status, 200);
   assert.equal((await detail.json()).state.workMode, 'none');
-  // No repository: the PR and branch routes never run git for (or in) a run's work folder.
   const remotes = await fetch(`${base}/api/pr/remotes?id=${pipelineId}&projectKey=${NO_PROJECT_KEY}`);
   assert.deepEqual([remotes.status, (await remotes.json()).error], [400, 'pipeline has no project directory']);
-  await mkdir(noProjectWorkDir('abcd0001'), { recursive: true });   // a live run's work folder
-  // … under a repository (a worcaHome inside a checkout): a git walk-up from work/ would list that repository's branches
+  await mkdir(noProjectWorkDir('abcd0001'), { recursive: true });
   const up = dirname(noProjectWorkDir('abcd0001'));
   execFileSync('git', ['init', '-q', up]);
   execFileSync('git', ['-C', up, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'x']);
@@ -146,16 +139,17 @@ test('the noProject arm passes the run options through: guardrails, human in the
   const { runId } = JSON.parse(text);
   const o = runs.get(runId).orch.opts;
   assert.deepEqual([o.guardrailsId, o.humanInLoop, o.source?.type, o.title], ['normal', false, 'markdown', 'Hello page']);
-  assert.equal((await untilLanded(runId)).status, 'done');
+  assert.equal((await untilTeardownSavedTheFiles(runId)).status, 'done');
 });
 
 test('a machine without git: POST /api/run { noProject: true } still starts and ends done (no git guard on this path)', { timeout: 180000 }, async (t) => {
   withNoGit(t);
-  const r = await post('/api/run', { noProject: true, prompt: 'Make a hello page', workflowId: 'wf_default', mock: true });
+  const r = await post('/api/run', { noProject: true, prompt: 'Add bearer authentication to a hello page', workflowId: 'wf_default', mock: true });
   const text = await r.text();
   assert.equal(r.status, 200, text);
   const { runId } = JSON.parse(text);
-  assert.equal((await untilLanded(runId)).status, 'done');
+  assert.equal(runs.get(runId).title, 'Add bearer authentication to a hello page', 'the name of a run with no title is its own words');
+  assert.equal((await untilTeardownSavedTheFiles(runId)).status, 'done');
 });
 
 test('resumeTargetDirs: the reserved key is the row\'s own work folder', async () => {
@@ -181,7 +175,7 @@ test('Memory defragment with no project (U13): global memory runs; project memor
   const text = await r.text();
   assert.equal(r.status, 200, text);
   const { runId, pipelineId } = JSON.parse(text);
-  assert.equal((await untilLanded(runId)).status, 'done');
+  assert.equal((await untilTeardownSavedTheFiles(runId)).status, 'done');
   const detail = await (await fetch(`${base}/api/history/${NO_PROJECT_KEY}/${pipelineId}`)).json();
   assert.equal(detail.state.workMode, 'none');
 });
@@ -202,7 +196,7 @@ test('Memory defragment with no project: one live defragment per scope (409); th
   assert.equal(r.status, 200, text);
   const { runId } = JSON.parse(text);
   const entry = runs.get(runId);
-  assert.equal((await untilLanded(runId)).status, 'done');
+  assert.equal((await untilTeardownSavedTheFiles(runId)).status, 'done');
   const node = entry.orch.getState().stepper.graph.nodes.find((n) => n.id === 'n_defrag');
   assert.deepEqual([node.model, node.effort], ['claude-opus-5-5', 'medium'], 'the pair named at start, in the catalog\'s casing');
 });

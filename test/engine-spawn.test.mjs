@@ -1,12 +1,13 @@
-// test/engine-spawn.test.mjs — the engine-agnostic spawn supervisor
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, chmodSync, rmSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { writeFileSync, chmodSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { superviseSpawn, buildSpawnEnv, composeSpawnEnv, agentHome } from '../src/core/engines/spawn.mjs';
+import childProcess from 'node:child_process';
+import { superviseSpawn, buildSpawnEnv, composeSpawnEnv, agentHome, DEFAULT_SIGKILL_GRACE_MS } from '../src/core/engines/spawn.mjs';
 import { GENERIC_CLI } from '../src/core/cli-resolve.mjs';
 import { withEnv } from './helpers/with-env.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
 
 const POSIX = process.platform === 'win32' ? { skip: 'POSIX shell fixtures' } : {};
 const dirs = [];
@@ -38,9 +39,14 @@ test('stdout lines reach onStdoutLine, stderr lines become stderr events', POSIX
   assert.deepEqual(events, [{ type: 'stderr', stream: 'err', text: 'warn' }]);
 });
 
+test('a listener that throws on a stderr line does not break the run', POSIX, async () => {
+  const file = script('echo warn 1>&2; echo one');
+  const seen = [];
+  const r = await superviseSpawn(base({ file, args: [], onStdoutLine: (l) => seen.push(l), onEvent: () => { throw new Error('listener'); } }));
+  assert.deepEqual([r, seen], [{ code: 0 }, ['one']]);
+});
+
 test('an Error returned from onStdoutLine terminates the child and rejects with that error', POSIX, async () => {
-  // Ignore SIGTERM so this also pins the grace -> SIGKILL escalation used for
-  // a genuinely wedged harness, not only the cooperative shutdown path.
   const file = script("trap '' TERM; echo fatal; exec sleep 30");
   const expected = Object.assign(new Error('terminal stream event'), { errorClass: 'usage_limit' });
   let cleaned = 0;
@@ -79,6 +85,20 @@ test('non-zero exit with stderr uses the strongest stderr class and tags stream:
   assert.equal(err.stream, 'err');
 });
 
+test('a rate limit reported on stdout is the failure\'s class, whatever stderr says', POSIX, async () => {
+  const file = script('echo "starting up" 1>&2; exit 1');
+  const err = await superviseSpawn(base({ file, args: [], stdoutErrorDetail: () => '429 rate limited', classify: (m) => (/429/.test(m) ? 'rate_limit' : null) })).then(() => null, (e) => e);
+  assert.equal(err.message, 'fake exited with code 1: starting up');
+  assert.equal(err.errorClass, 'rate_limit');
+});
+
+test('a secret that the cut of a long stdout error splits is redacted from the thrown error', POSIX, async () => {
+  const secret = 'tok-9f8e7d6c5b4a39281706';
+  const err = await superviseSpawn(base({ file: script('exit 1'), args: [], stdoutErrorDetail: () => `bad ${secret}${'y'.repeat(1990)}`, redactText: (s) => s.replaceAll(secret, '[redacted]') })).then(() => null, (e) => e);
+  assert.match(err.message, /exited with code 1: … .*y$/);
+  assert.ok(!err.message.includes(secret.slice(-8)), err.message.slice(0, 80));
+});
+
 test('abort rejects with AbortError and runs cleanup once', POSIX, async () => {
   const file = script('sleep 5');
   const ac = new AbortController();
@@ -96,7 +116,6 @@ const waitDead = async (pid, ms = 3000) => { const t = Date.now(); while (alive(
 test('E3: a stop kills the agent\'s whole process group — a background job dies with it', POSIX, async () => {
   const d = tmp();
   const pidFile = join(d, 'bg.pid');
-  // A background job that outlives a plain SIGTERM to the parent (the run_in_background test suite).
   const file = script(`sleep 30 & echo $! > ${pidFile}; echo started; wait`);
   const ac = new AbortController();
   const p = superviseSpawn(base({ file, args: [], signal: ac.signal, onStdoutLine: (l) => { if (l === 'started') ac.abort(); } }))
@@ -106,6 +125,30 @@ test('E3: a stop kills the agent\'s whole process group — a background job die
   const { readFileSync } = await import('node:fs');
   const bg = Number(readFileSync(pidFile, 'utf8'));
   assert.ok(await waitDead(bg), `background job ${bg} was killed with the group`);
+});
+
+test('a stop ends although the agent is gone and a job it left ignores SIGTERM and keeps its output open', POSIX, async (t) => {
+  const file = script(`( trap '' TERM; echo started; while kill -0 $$ 2>/dev/null; do sleep 0.02; done; sleep 5 & echo gone; wait; echo "still there" ) &\nwait`);
+  const ac = new AbortController();
+  const seen = [];
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const err = await superviseSpawn(base({ file, args: [], signal: ac.signal, onStdoutLine: (l) => {
+    seen.push(l);
+    if (l === 'started') ac.abort();
+    if (l === 'gone') t.mock.timers.tick(DEFAULT_SIGKILL_GRACE_MS);
+  } })).then(() => null, (e) => e);
+  assert.equal(err?.name, 'AbortError');
+  assert.deepEqual(seen, ['started', 'gone']);
+});
+
+test('a Worca that exits takes the agents it still runs with it', POSIX, async () => {
+  const file = script('echo $$; exec sleep 30');
+  const host = `import { superviseSpawn } from ${JSON.stringify(new URL('../src/core/engines/spawn.mjs', import.meta.url).href)};
+    superviseSpawn({ file: ${JSON.stringify(file)}, args: [], cleanup() {}, onStdoutLine: (pid) => { console.log(pid); process.exit(0); } });`;
+  const r = childProcess.spawnSync(process.execPath, ['--input-type=module', '-e', host], { env: { ...process.env, WORCA_HOME: tmp() }, encoding: 'utf8' });
+  const agent = Number(r.stdout);
+  assert.ok(agent > 1, r.stderr);
+  try { assert.ok(await waitDead(agent), `agent ${agent} was killed`); } finally { try { process.kill(agent, 'SIGKILL'); } catch {} }
 });
 
 test('E3: background jobs an agent left behind are reaped when it exits normally', POSIX, async () => {
@@ -124,6 +167,38 @@ test('stdin is written when given', POSIX, async () => {
   const file = script('cat');
   await superviseSpawn(base({ file, args: [], stdin: 'hello', onStdoutLine: (l) => seen.push(l) }));
   assert.deepEqual(seen, ['hello']);
+});
+
+test('a CLI that ends before it has read its prompt fails that step with its own error, never the server', POSIX, async () => {
+  const file = script('echo "unknown option" 1>&2; exit 2');
+  const err = await superviseSpawn(base({ file, args: [], stdin: 'x'.repeat(4_000_000) })).then(() => null, (e) => e);
+  assert.equal(err?.message, 'fake exited with code 2: unknown option');
+});
+
+test('an agent of another OS user that has ended is not killed again: its process group may belong to a stranger by then', POSIX, async (t) => {
+  const release = join(tmp(), 'release');
+  const file = script(`( while kill -0 $$ 2>/dev/null; do sleep 0.02; done; echo gone; while [ ! -e "${release}" ]; do sleep 0.02; done ) &\nexit 0`);
+  const kills = [];
+  const unpatch = patchFs('spawn', (real) => (bin, args, ...rest) => {
+    if (bin !== 'sudo') return real(bin, args, ...rest);
+    const cmd = args.slice(args.indexOf('--') + 1);
+    if (cmd[0] !== 'kill') return real(cmd[0], cmd.slice(1), ...rest);
+    kills.push(cmd);
+    return { on() {}, unref() {} };
+  }, childProcess);
+  const ac = new AbortController();
+  try {
+    await withEnv({ WORCA_AGENT_USER: 'worca-agent', WORCA_AGENT_HOME: tmp(), WORCA_AGENT_GID: undefined, WORCA_AGENT_POOL: undefined }, async () => {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      const err = await superviseSpawn(base({ file, args: [], env: { ...process.env }, asAgent: true, signal: ac.signal, onStdoutLine: () => {
+        ac.abort();
+        t.mock.timers.tick(DEFAULT_SIGKILL_GRACE_MS);
+        writeFileSync(release, '');
+      } })).then(() => null, (e) => e);
+      assert.equal(err?.name, 'AbortError');
+    });
+  } finally { t.mock.timers.reset(); unpatch(); }
+  assert.deepEqual(kills, []);
 });
 
 test('a spawn failure runs cleanup and rejects through spawnError', async () => {
@@ -147,6 +222,33 @@ test('buildSpawnEnv keeps the adapter prefixes under scrub and is undefined when
   } finally { delete process.env.CODEX_TEST_KEEP; delete process.env.ANTHROPIC_TEST_KEEP; }
 });
 
+test('the key scrub keeps every cloud credential from the agent; a project that needs one allowlists it', async () => {
+  const names = ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN', 'AWS_PROFILE', 'AWS_SHARED_CREDENTIALS_FILE', 'AWS_CONFIG_FILE', 'AWS_WEB_IDENTITY_TOKEN_FILE',
+    'GOOGLE_APPLICATION_CREDENTIALS', 'GOOGLE_API_KEY', 'GOOGLE_CLOUD_PROJECT', 'CLOUDSDK_CONFIG', 'AZURE_CLIENT_ID', 'AZURE_CLIENT_SECRET', 'AZURE_TENANT_ID', 'AZURE_CONFIG_DIR'];
+  await withEnv(Object.fromEntries(names.map((n) => [n, 'x'])), () => {
+    const passed = (allowlist) => names.filter((n) => n in buildSpawnEnv(true, allowlist));
+    assert.deepEqual(passed([]), []);
+    assert.deepEqual(passed(['AWS_PROFILE']), ['AWS_PROFILE']);
+  });
+});
+
+test('an agent still starts when the temp folder cannot be written', async () => {
+  await withEnv({ TMPDIR: join(tmp(), 'missing'), TEMP: undefined, TMP: undefined }, async () => {
+    const fresh = await import('../src/core/engines/spawn.mjs?no-temp');
+    assert.equal(fresh.composeSpawnEnv().env.WORCA_HOME, fresh.agentHome());
+  });
+});
+
+test('composeSpawnEnv: the scratch settings file reaches the agent, even scrubbed', async () => {
+  await withEnv({ WORCA_SETTINGS_FILE: '/s/settings.json' }, () => {
+    assert.equal(composeSpawnEnv({ envScrub: true }).env.WORCA_SETTINGS_FILE, '/s/settings.json');
+    assert.equal(composeSpawnEnv({ envScrub: false }).env.WORCA_SETTINGS_FILE, '/s/settings.json');
+  });
+  await withEnv({ WORCA_SETTINGS_FILE: undefined }, () => {
+    assert.equal('WORCA_SETTINGS_FILE' in composeSpawnEnv({ envScrub: true }).env, false);
+  });
+});
+
 test('composeSpawnEnv: overlay wins, host pid added last, GitHub credentials stripped', () => {
   process.env.GH_TOKEN = 'ghp_test';
   try {
@@ -158,18 +260,21 @@ test('composeSpawnEnv: overlay wins, host pid added last, GitHub credentials str
   } finally { delete process.env.GH_TOKEN; }
 });
 
+test('composeSpawnEnv: the child gets a throwaway WORCA_HOME also when the host has none: its worca commands never write the person\'s live data', async () => {
+  await withEnv({ WORCA_HOME: undefined }, () => {
+    assert.equal(composeSpawnEnv({ overlay: { WORCA_TEST_CONCURRENCY: '2' } }).env.WORCA_HOME, agentHome());
+  });
+});
+
 test('composeSpawnEnv: the host WORCA_HOME never reaches the child, scrubbed or not, even when allowlisted', () => {
-  // Set here: an agent running this file directly has no WORCA_HOME of its own.
   const saved = process.env.WORCA_HOME;
   process.env.WORCA_HOME = '/live/store';
   try {
     for (const envScrub of [false, true]) {
       const home = composeSpawnEnv({ envScrub, envAllowlist: ['WORCA_HOME'] }).env.WORCA_HOME;
-      // A throwaway home, not none: without one a `worca` command the agent runs falls back to ~/.worca-cc.
       assert.equal(home, agentHome(), `scrub ${envScrub}`);
       assert.ok(home.startsWith(tmpdir()), home);
     }
-    // A value set on purpose (an Ask chat's codex MCP server through the run env, a model overlay) still wins.
     assert.equal(composeSpawnEnv({ envScrub: false, runEnv: { WORCA_HOME: '/chat/home' } }).env.WORCA_HOME, '/chat/home');
     assert.equal(composeSpawnEnv({ envScrub: true, overlay: { WORCA_HOME: '/chat/home' } }).env.WORCA_HOME, '/chat/home');
   } finally {
@@ -191,7 +296,6 @@ test('composeSpawnEnv: a proxy URL with a login never reaches the child; NO_PROX
     }
     process.env.HTTPS_PROXY = 'http://127.0.0.1:3128';
     assert.equal(composeSpawnEnv({ envScrub: true }).env.HTTPS_PROXY, 'http://127.0.0.1:3128');
-    // ALL_PROXY and tool-specific names go too, even when HTTP(S)_PROXY carries none.
     Object.assign(process.env, { ALL_PROXY: 'http://u:s3cret@proxy:8080', npm_config_https_proxy: 'http://u:s3cret@proxy:8080', FTP_PROXY: 'http://proxy:21' });
     const env = composeSpawnEnv({ envScrub: false, envAllowlist: [] }).env;
     for (const [k, v] of Object.entries(env)) assert.doesNotMatch(String(v), /s3cret/, k);
@@ -210,7 +314,6 @@ test('composeSpawnEnv: no E2B credential reaches a local agent, scrub on or off,
   });
 });
 
-// ── the Claude adapter on top of the supervisor ───────────────────────────────
 import { runClaudeProcess } from '../src/core/engines/claude.mjs';
 import { readdirSync } from 'node:fs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -226,17 +329,17 @@ test('a staged invocation removes its temp dir when the spawn fails', async () =
   assert.deepEqual(after, [], 'no staged dir left behind');
 });
 
+const LIMIT_LINE = "You've hit your session limit · resets 6pm (Europe/Sofia)";
+
 test('Claude synthetic usage-limit frame terminates a lingering CLI with a graceful-pause class', POSIX, async () => {
-  const line = "You've hit your session limit · resets 6pm (Europe/Sofia)";
   const frame = JSON.stringify({
     type: 'assistant',
     isApiErrorMessage: true,
-    message: { model: '<synthetic>', content: [{ type: 'text', text: line }] },
+    message: { model: '<synthetic>', content: [{ type: 'text', text: LIMIT_LINE }] },
     error: 'rate_limit',
   });
   const file = script([
     `printf '%s\\n' ${JSON.stringify(frame)}`,
-    // Production failure mode: an async tool keeps Claude alive after the limit frame.
     'exec sleep 30',
   ].join('\n'));
   const events = [];
@@ -251,10 +354,10 @@ test('Claude synthetic usage-limit frame terminates a lingering CLI with a grace
   assert.ok(events.some((e) => e.raw?.message?.model === '<synthetic>'), 'emits the limit event before termination');
 });
 
-test('Claude model text mentioning a session limit is not terminal', POSIX, async () => {
+test('Claude model text that quotes the usage-limit line does not end the run', POSIX, async () => {
   const frame = JSON.stringify({
     type: 'assistant',
-    message: { model: 'claude-sonnet', content: [{ type: 'text', text: 'The phrase "session limit" appears in this code.' }] },
+    message: { model: 'claude-sonnet', content: [{ type: 'text', text: LIMIT_LINE }] },
   });
   const file = script([
     `printf '%s\\n' ${JSON.stringify(frame)}`,
@@ -269,9 +372,6 @@ test('Claude model text mentioning a session limit is not terminal', POSIX, asyn
   assert.equal(out.text, 'done');
 });
 
-// ── a Windows npm .cmd shim is resolved by superviseSpawn itself ─────────────
-// process.platform is faked to win32 (as preflight-npm-claude-resolve does): the resolver then walks
-// PATH for the shim in a temp dir, and the "node.exe" it picks is process.execPath.
 async function onFakedWindows(dir, fn) {
   const platformDesc = Object.getOwnPropertyDescriptor(process, 'platform');
   const prevPath = process.env.PATH;

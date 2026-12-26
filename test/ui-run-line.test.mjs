@@ -1,8 +1,3 @@
-// test/ui-run-line.test.mjs — the run page's one-line status bar painter (ui/public/run-line.mjs, run page restyle
-// plan 1, slice 4): the geometry (C13), the skeleton and its values (C12, C14), the class table and the motion (C15),
-// the width, narrowness and fonts, the line cache, and what a screen reader reads (C16). The painter alone, in its own
-// JSDOM (frames run: pretendToBeVisual), no app boot. Layout and motion a browser draws are proved by
-// tools/verify-run-line-cdp.mjs (npm run verify:run-line).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -11,16 +6,13 @@ import { runLine } from '../src/shared/run-line.mjs';
 import { cssRules } from './helpers/css-rules.mjs';
 import { pipeline, at, moment, chain, ledger, shipped, fixerFirst } from './helpers/run-line-fixtures.mjs';
 
-// Loaded per test, so each test reports a missing module itself.
 const painter = () => import('../ui/public/run-line.mjs');
 
 const nine = (v, n) => Array.from({ length: n }, () => v);
 
-// ---- the lines (test/run-line.test.mjs's constructions)
 const act = (...ids) => ids.map((executionId) => ({ nodeId: executionId.split(':')[1], executionId }));
 const L = (run, over = {}) => runLine({ run, ...over });
 const M = (n, over) => L(moment(n), over);
-/** The fix in flight with no row of its own (the scheduler lists it in `active` first), with moment 5's facts. */
 function gapFrame() {
   const p = pipeline();
   const since = Date.parse(p.steps.find((r) => r.executionId === 'x:n_reviewer:1').startedAt);
@@ -32,24 +24,20 @@ const taskDone = () => L(at(pipeline(), 'x:n_implementer:1:p2t1', { progressFact
 const SHEET = ['Plan', 'Plan Review', 'Decompose', 'Implementation', 'Review Implementation', 'Verifier'];
 const chainLine = (n = 6, labels = SHEET) => L(at({ stepper: chain(n, labels), steps: ledger([{ node: 'n_s1' }, { node: 'n_s2' },
   { node: 'n_s3' }]) }, 'x:n_s3:1'));
-/** Impl, Fix, Review: the ink passes Fix, which never ran. */
 const skipLine = () => L(at({ stepper: fixerFirst(), steps: ledger([{ node: 'n_task' }, { node: 'n_impl' }, { node: 'n_review' }]) },
   'x:n_review:1'));
-/** Promo: explore carries the bubble, Promo: voice runs beside it (Q1), Promo: voices finished ahead of the bubble. */
 function alsoLine(narrate = false) {
   const specs = [{ node: 'n_setup' }, { node: 'n_explore', status: 'start' }, { node: 'n_voices' }, { node: 'n_voice', status: 'start' },
     ...(narrate ? [{ node: 'n_narrate', status: 'start' }] : [])];
   return L({ stepper: shipped('wf_promo_video'), status: 'running', steps: ledger(specs),
     active: act('x:n_voice:1', 'x:n_explore:1', ...(narrate ? ['x:n_narrate:1'] : [])) });
 }
-/** Moment 3's line, the implementer fanned out to 40 tasks: the strip merges. */
 function mergedLine() {
   const l = M(3);
   const cells = [...nine('done', 20), 'fail', 'fail', 'now', ...nine('todo', 17)];
   return { ...l, steps: l.steps.map((s, i) => (i === 2 ? { ...s, tasks: { total: 40, done: 20, cells } } : s)) };
 }
 
-// ---- a host, frames and what the painter wrote
 const tw = (s, where) => s.length * (where === 'nm' ? 7.5 : 6.5);
 const WIDE = { width: 1150, textWidth: tw };
 const CARD = { width: 350, narrow: true, textWidth: tw };
@@ -61,7 +49,6 @@ function mount() {
   mo.observe(host, { subtree: true, childList: true, attributes: true, characterData: true });
   return { dom, win: dom.window, doc, host, records: () => mo.takeRecords() };
 }
-/** Two animation frames: the still paint's release has run. */
 const settle = (win) => new Promise((r) => win.requestAnimationFrame(() => win.requestAnimationFrame(() => setTimeout(r, 0))));
 const all = (host, sel) => [...host.querySelectorAll(sel)];
 const cls = (host, sel) => all(host, sel).map((e) => e.className);
@@ -78,37 +65,30 @@ test('layoutRunLine: names fit by their boxes (the check reserved, 12px apart, i
   assert.equal(L({ narrow: true }).names, false, 'narrow, even where they would fit');
   assert.equal(L({ nameW: [300, 90, 90, 90] }).names, false, 'a 300px name at the first of 4 stops leaves the zone');
   assert.equal(L({ nameW: [90, 90, 90, 300] }).names, false, 'and at the last');
-  // The limit per name at 1150px for 4 steps is 258.5px: the boxes (name + 17) must stay 12px apart.
   assert.equal(L({ nameW: nine(258, 4) }).names, true, '258px names fit');
   assert.equal(L({ nameW: nine(260, 4) }).names, false, '260px names come within 12px of each other');
 });
 
 test('layoutRunLine: a waiting bubble keeps its name only where it has room (the canvas rule)', async () => {
   const { layoutRunLine } = await painter();
-  // A 214px bubble at the last of 4 stops on a 350px card starts left of 14px past its target's dot: compact.
   const card = layoutRunLine({ n: 4, W: 350, narrow: true, nameW: nine(90, 4), nmW: [90, 90, 90, 166], cur: 2,
     parked: [{ j: 3, t: 2 }], arrow: { j: 3, t: 2 }, tasks: 0 });
   assert.deepEqual(card.compact, [3]);
   const wide = layoutRunLine({ n: 4, W: 1150, narrow: false, nameW: nine(90, 4), nmW: [90, 90, 90, 166], cur: 2,
     parked: [{ j: 3, t: 2 }], arrow: { j: 3, t: 2 }, tasks: 0 });
   assert.deepEqual(wide.compact, [], 'room enough at 1150');
-  // Two waiting bubbles 4px apart both go compact; 16px apart, neither.
   const two = (nm) => layoutRunLine({ n: 8, W: 1150, narrow: false, nameW: nine(60, 8), nmW: nine(nm, 8), cur: 1,
     parked: [{ j: 5, t: 1 }, { j: 6, t: 1 }], arrow: null, tasks: 0 });
   assert.deepEqual(two(91.75).compact, [5, 6]);
   assert.deepEqual(two(80).compact, []);
-  // The name is capped at 260 before the bubble's width is taken (a 400px name is a 308px bubble).
   const capped = layoutRunLine({ n: 4, W: 1150, narrow: false, nameW: nine(90, 4), nmW: [90, 90, 90, 400], cur: 2,
     parked: [{ j: 3, t: 2 }], arrow: { j: 3, t: 2 }, tasks: 0 });
   assert.deepEqual(capped.compact, [], 'a 308px bubble starts at 842, clear of 732.75 (448px wide, it would start at 702)');
-  // On a 700px zone, the last stop's bubble is held inside the zone (left = W - w), and goes compact when that left edge
-  // is under 14px past its target's dot (437.5 + 14).
   const edge = (nm) => layoutRunLine({ n: 4, W: 700, narrow: false, nameW: nine(60, 4), nmW: [60, 60, 60, nm], cur: 2,
     parked: [{ j: 3, t: 2 }], arrow: { j: 3, t: 2 }, tasks: 0 }).compact;
   assert.deepEqual(edge(150), [], 'a 198px bubble starts at 502');
   assert.deepEqual(edge(210), [3], 'a 258px bubble starts at 442: within 14px of the target\'s dot');
   assert.deepEqual(edge(252), [3], 'a 300px bubble starts at 400, not 462.5: held inside the zone');
-  // A compact bubble is 32px wide: a name 6px clear of it stays (n 8 at 1150, the bubble at stop 5 spans 774.6 to 806.6).
   const gone6 = (w6) => layoutRunLine({ n: 8, W: 1150, narrow: false, nameW: [60, 60, 60, 60, 60, 60, w6, 60],
     nmW: [60, 60, 60, 60, 60, 220, 60, 60], cur: 4, parked: [{ j: 5, t: 4 }], arrow: { j: 5, t: 4 }, tasks: 0 });
   assert.deepEqual(gone6(220).compact, [5]);
@@ -139,9 +119,7 @@ test('layoutRunLine: names that go', async () => {
     arrow: null, tasks: 0, ...over });
   assert.deepEqual(L({ cur: 2 }).gone, [false, false, true, false, false, false], 'the bubble\'s step');
   assert.deepEqual(L({ cur: 1, parked: [{ j: 3, t: 1 }] }).gone, [false, true, false, true, false, false], 'the waiting step\'s');
-  // Strictly between the arrow's ends: 3 and 4 go, not 2 or 5 (here neither waits nor carries the bubble).
   assert.deepEqual(L({ arrow: { j: 5, t: 2 } }).gone, [true, false, false, true, true, false]);
-  // A name whose box comes within 6px of a waiting bubble's span goes: the bubble at 81.25% of 1150 spans 870 to 998.
   const near = (w5) => layoutRunLine({ n: 8, W: 1150, narrow: false, nameW: [60, 60, 60, 60, 60, w5, 60, 60], nmW: nine(80, 8),
     cur: 1, parked: [{ j: 6, t: 1 }], arrow: null, tasks: 0 }).gone[5];
   assert.equal(near(120), false, 'a 137px box ends at 859: 11px clear');
@@ -188,13 +166,10 @@ test('the skeleton: one dot, name, hover slot and bubble box per step; the tone,
   assert.equal(m.host.querySelector('.rl-knob').style.left, '62.5%');
   assert.equal(has(m.host.querySelector('.rl-knob'), 'is-gone'), false);
   assert.equal(m.host.querySelector('.rl-zone').style.height, '84px');
-  // The bubble's step's name goes (C13.5): the layout's `gone` reaches the paint.
   assert.deepEqual(cls(m.host, '.rl-name'), ['rl-name is-done', 'rl-name is-done', 'rl-name is-gone', 'rl-name is-up']);
   assert.deepEqual(all(m.host, '.rl-lb').map((e) => e.textContent), ['Refine Plan', 'Decompose', 'Implementation', 'Review Implementation']);
   assert.deepEqual(all(m.host, '.rl-pill').map((p) => p.title), all(m.host, '.rl-hit').map((h) => h.title));
-  // The name's check folds to 0 in the stylesheet: no inline size of its own.
   for (const ck of all(m.host, '.rl-ck')) assert.deepEqual([ck.style.width, ck.style.height, !!ck.querySelector('svg')], ['', '', true]);
-  // Each step's own icon in its colour pair; the refiner's family is green, the implementer's peach.
   assert.deepEqual(cls(m.host, '.rl-ava'), ['rl-ava h-green', 'rl-ava h-blue', 'rl-ava h-peach', 'rl-ava h-blue']);
   assert.ok(all(m.host, '.rl-ava').every((a) => a.firstElementChild?.tagName.toLowerCase() === 'svg' && a.querySelector('path, circle, rect')));
 });
@@ -215,12 +190,10 @@ test('the bubble: the running step\'s pill, its strip of 8 tasks, no round chip'
     assert.equal(pills[i].querySelector('.rl-rc').hidden, true, `pill ${i}: no chip`);
   }
   assert.equal(pills[2].querySelector('.rl-nm').textContent, 'Implementation');
-  // One task draws no strip.
   const l = M(3);
   const one = { ...l, steps: l.steps.map((s, i) => (i === 2 ? { ...s, tasks: { total: 1, done: 0, cells: ['now'] } } : s)) };
   paintRunLine(m.host, one, WIDE);
   assert.equal(pills[2].querySelector('.rl-cells').hidden, true);
-  // Moment 4: Implementation still holds its 8 tasks, but the bubble moved on to the review: no strip anywhere.
   paintRunLine(m.host, M(4), WIDE);
   assert.deepEqual(all(m.host, '.rl-cells').map((s) => s.hidden), [true, true, true, true], 'the strip on the bubble\'s pill only');
 });
@@ -237,7 +210,6 @@ test('"3 · last": the last allowed round\'s chip, its glyph kept', async () => 
   assert.equal(rc.querySelector('.rl-rn').textContent, '3 · last');
   assert.ok(rc.querySelector('.ic svg path'), 'the rotate-ccw glyph is still there');
   assert.equal(pill.querySelector('.rl-cells').hidden, true, 'a fix run never fans out');
-  // Moment 5: round 2, not the last.
   paintRunLine(m.host, M(5), WIDE);
   assert.equal(rc.querySelector('.rl-rn').textContent, '2');
   assert.equal(has(rc, 'is-last'), false);
@@ -262,7 +234,6 @@ test('each tone: the live tones keep the bubble; the full tones have none, the k
     assert.equal(m.host.querySelector('.rl-ink').style.width, '100%', tone);
     assert.equal(m.host.querySelector('.rl-knob').style.left, '100%', tone);
   }
-  // Starting: no bubble yet, so no knob either.
   const s = mount();
   paintRunLine(s.host, M(1, { model: { state: 'starting' } }), WIDE);
   assert.equal(all(s.host, '.rl-pill.is-cur').length, 0);
@@ -276,7 +247,6 @@ test('a step the ink passed without running: a to-go dot on the ink, no check on
   assert.deepEqual(cls(m.host, '.rl-dot'), ['rl-dot is-on', 'rl-dot is-skip', 'rl-dot is-on']);
   assert.equal(has(all(m.host, '.rl-name')[1], 'is-done'), false);
   assert.equal(has(all(m.host, '.rl-name')[0], 'is-done'), true);
-  // Finished, Fix never ran (`skipped`): the whole line is on the ink, and its dot still reads as never run.
   const run = at({ stepper: fixerFirst(), steps: ledger([{ node: 'n_task' }, { node: 'n_impl' }, { node: 'n_review' }]) }, 'x:n_review:1',
     { row: 'done', status: 'done', active: [], endReached: true });
   const d = mount();
@@ -295,7 +265,6 @@ test('Q1 on the line: another running step shows the knob\'s look on its dot, a 
   assert.deepEqual(dots.slice(0, 2), ['rl-dot is-on', 'rl-dot is-on']);
   assert.equal(has(all(m.host, '.rl-name')[4], 'is-also'), true);
   assert.equal(all(m.host, '.rl-pill.is-cur').length, 1, 'one bubble');
-  // Another step starts beside the bubble: the snapshot (bubble, waits, arrow, tone) is the same, the dot and name are not.
   paintRunLine(m.host, alsoLine(true), WIDE);
   assert.equal(cls(m.host, '.rl-dot')[5], 'rl-dot is-run', 'Promo: narrate');
   assert.equal(has(all(m.host, '.rl-name')[5], 'is-also'), true);
@@ -319,13 +288,11 @@ test('the strip, merged: four joined parts sized by the counts, never one cell p
   const parts = all(strip, '.rl-cell');
   assert.deepEqual(parts.map((p) => [p.className, p.style.flexGrow]),
     [['rl-cell is-done', '20'], ['rl-cell is-fail', '2'], ['rl-cell is-now', '1'], ['rl-cell is-todo', '17']]);
-  // No task failed: three parts, none for the count of 0.
   const l = mergedLine();
   const cells = [...nine('done', 10), 'now', ...nine('todo', 19)];
   paintRunLine(m.host, { ...l, steps: l.steps.map((s, i) => (i === 2 ? { ...s, tasks: { total: 30, done: 10, cells } } : s)) }, WIDE);
   assert.deepEqual(all(strip, '.rl-cell').map((p) => [p.className, p.style.flexGrow]),
     [['rl-cell is-done', '10'], ['rl-cell is-now', '1'], ['rl-cell is-todo', '19']]);
-  // Back to 8 tasks: one cell each, not merged.
   paintRunLine(m.host, M(3), WIDE);
   assert.equal(has(strip, 'is-merged'), false);
   assert.equal(all(strip, '.rl-cell').length, 8);
@@ -347,7 +314,6 @@ test('the footer: hidden while names show; the previous step with its check, the
   assert.equal(half('.rl-next .rl-fw').textContent.trim(), 'Next:');
   assert.equal(half('.rl-next .rl-fl').textContent, 'Review Implementation');
   assert.deepEqual([has(half('.rl-prev'), 'is-gone'), has(half('.rl-next'), 'is-gone')], [false, false]);
-  // A failed run: the next step was not reached.
   paintRunLine(m.host, M(3, { model: { state: 'failed' } }), CARD);
   assert.equal(half('.rl-next').textContent, 'Not reached: Review Implementation');
   const s = mount();
@@ -360,7 +326,6 @@ test('the footer: hidden while names show; the previous step with its check, the
   assert.equal(a.host.querySelector('.rl-next').textContent, 'Also running: Promo: voice');
   paintRunLine(a.host, alsoLine(true), CARD);
   assert.equal(a.host.querySelector('.rl-next').textContent, 'Also running: 2 steps');
-  // Finished: the last step on the left, nothing on the right.
   const f = mount();
   paintRunLine(f.host, M(7), CARD);
   assert.equal(f.host.querySelector('.rl-prev').textContent, 'Review Implementation');
@@ -383,7 +348,6 @@ test('no markup from a name: labels are text; an icon that is not an icon falls 
   const { USER_AGENT_ICON } = await import('../ui/public/graph/view.mjs');
   const glyph = new JSDOM(`<svg>${USER_AGENT_ICON}</svg>`).window.document.querySelector('svg').innerHTML;
   assert.equal(h.host.querySelector('.rl-ava svg').innerHTML, glyph);
-  // A script with no icon and a colour the stylesheet does not know: the script glyph, in amber (an agent's is blue).
   const { SCRIPT_GLYPH } = await import('../src/shared/graph/script-icons.mjs');
   const odd = { ...bad, steps: bad.steps.map((s, i) => (i === 0 ? { ...s, kind: 'script', icon: '', fam: 'nope' }
     : i === 1 ? { ...s, fam: 'nope' } : s)) };
@@ -413,8 +377,6 @@ test('the stylesheet: tokens only, one reduced-motion block, the containers, the
   const glides = rules.filter((r) => /\.in-[lr]\b/.test(r.sel));
   assert.ok(glides.length >= 2);
   for (const r of glides) for (const s of r.sel.split(',')) assert.match(s.trim(), /^\.rl\[data-tone/, s);
-  // One halo, with or without a glide class: the class goes when its glide ends (glideEnded), and Chrome keeps the
-  // running `rl-halo` with the new rule's delay, so a different delay there jumps the ring by that much in one frame.
   const halo = (sel) => (body(sel).match(/rl-halo\s+[^,;]+/) || [''])[0].trim();
   const plain = halo('.rl[data-tone="running"] .rl-pill.is-cur');
   assert.equal(plain, 'rl-halo 2s ease-in-out .65s infinite', 'the halo starts once a glide is over');
@@ -446,7 +408,6 @@ test('a send-back: the sender drops under the line, the target rises with its ro
   assert.equal(all(m.host, '.rl-dot')[3].className, 'rl-dot is-held');
   assert.equal(m.host.querySelector('.rl-zone').style.height, '84px');
   assert.deepEqual(moving(m.host), [], 'a drop and a rise, no glide');
-  // Frames missed (moment 2, then moment 5): the bubble moves one stop with the arrow up, which is no glide either.
   const j = mount();
   paintRunLine(j.host, M(2), WIDE);
   await settle(j.win);
@@ -489,10 +450,8 @@ test('a glide: any distance, either way, by a CSS distance of k stops over n', a
   const back = await glide(M(3), M(1));
   assert.deepEqual([back[0], back[2]], [['rl-pill is-cur in-r', 'calc(100cqi * 2 / 4)'], ['rl-pill is-off out-l', 'calc(100cqi * 2 / 4)']],
     'back: the stops moved, never a negative distance (the keyframes give the direction)');
-  // From a starting line (no bubble), the first bubble rises: no glide.
   const rise = await glide(M(1, { model: { state: 'starting' } }), M(1));
   assert.deepEqual(rise.map(([c]) => c), ['rl-pill is-cur', 'rl-pill is-off', 'rl-pill is-off', 'rl-pill is-off']);
-  // The pure table: another set of steps, or the same stop, glides nowhere.
   const layout = { gone: nine(false, 4), compact: [] };
   const snap = { key: M(1).key, cur: 0, parked: [], arrow: null, tone: 'running', full: false };
   assert.deepEqual(lineClasses(snap, M(2), layout).glide, { from: 0, to: 1, k: 1 });
@@ -509,12 +468,10 @@ test('each tone: a tone change on the same step fades the ring (tone-step); a dr
   paintRunLine(m.host, M(3, { model: { state: 'paused' } }), WIDE);
   assert.equal(all(m.host, '.rl-pill')[2].className, 'rl-pill is-cur tone-step');
   assert.equal(m.host.querySelector('.rl').dataset.tone, 'paused');
-  // It stays while nothing else changes, and goes with the next change.
   paintRunLine(m.host, M(3, { model: { state: 'paused' } }), WIDE);
   assert.equal(all(m.host, '.rl-pill')[2].className, 'rl-pill is-cur tone-step');
   paintRunLine(m.host, M(4), WIDE);
   assert.deepEqual(moving(m.host), ['rl-pill is-off out-r', 'rl-pill is-cur in-l'], 'the next change: a glide, no tone-step');
-  // The same step, the same tone, only who waits changed (frames missed: moment 3, then moment 5): no tone-step.
   const w = mount();
   paintRunLine(w.host, M(3), WIDE);
   await settle(w.win);
@@ -526,7 +483,6 @@ test('each tone: a tone change on the same step fades the ring (tone-step); a dr
   paintRunLine(d.host, M(5, { model: { state: 'paused' } }), CARD);
   const pills = all(d.host, '.rl-pill');
   assert.deepEqual([pills[2].className, pills[3].className], ['rl-pill is-cur has-rc', 'rl-pill is-park is-compact']);
-  // Only the way back changed (a hand-made line): a snapshot change all the same, so the tone-step goes.
   const a = mount();
   paintRunLine(a.host, M(5), WIDE);
   await settle(a.win);
@@ -545,7 +501,6 @@ test('idempotent: a frame that changes nothing writes nothing, and never restart
   paintRunLine(m.host, M(3), WIDE);
   assert.deepEqual(m.records(), []);
   assert.deepEqual(moving(m.host), [], 'no glide from a step to itself');
-  // A glide, then the same frame again: the glide's classes stay as they were (written once).
   paintRunLine(m.host, M(4), WIDE);
   assert.deepEqual(moving(m.host), ['rl-pill is-off out-r', 'rl-pill is-cur in-l']);
   await settle(m.win);
@@ -577,7 +532,6 @@ test('the awkward frame, then the next: one drop and one rise, no glide', async 
   assert.deepEqual(seen, [['rl-pill is-off', 'rl-pill is-cur'], ['rl-pill is-cur has-rc', 'rl-pill is-park'],
     ['rl-pill is-cur has-rc', 'rl-pill is-park']]);
   assert.deepEqual(m.records().filter((r) => r.target.classList?.contains('rl-pill')), [], 'moment 5 changes no pill');
-  // A drop with no arrow (a hand-made line): the old bubble waits, so it is no glide either.
   const h = mount();
   paintRunLine(h.host, M(4), WIDE);
   await settle(h.win);
@@ -618,14 +572,12 @@ test('a new set of steps rebuilds, without motion; the first width lands without
   assert.deepEqual(moving(m.host), []);
   await settle(m.win);
   assert.equal(has(m.host.querySelector('.rl'), 'is-still'), false);
-  // A glide paint that is also the first with a width: still, no glide.
   const w = mount();
   paintRunLine(w.host, M(1));
   await settle(w.win);
   paintRunLine(w.host, M(2), WIDE);
   assert.equal(has(w.host.querySelector('.rl'), 'is-still'), true);
   assert.deepEqual(moving(w.host), []);
-  // A newer still paint re-arms the release: the older one's frames lift nothing.
   const frame = (win) => new Promise((r) => win.requestAnimationFrame(r));
   const r = mount();
   paintRunLine(r.host, M(1));
@@ -644,12 +596,10 @@ test('runScreenNarrow: the run screen under 760px is narrow; a zero width or no 
   assert.deepEqual([759, 760, 0].map((w) => runScreenNarrow(el(w))), [true, false, false]);
   assert.equal(runScreenNarrow(null), false);
   const { paintRunLine } = await painter();
-  // opts.narrow replaces the read: names off, the strip 54px.
   const m = mount();
   paintRunLine(m.host, M(3), { ...WIDE, narrow: true });
   assert.equal(m.host.querySelector('.rl').dataset.names, '0');
   assert.equal(all(m.host, '.rl-pill')[2].querySelector('.rl-cells').style.width, '54px');
-  // Without it, the painter asks for the host's run screen (.rd or .hd).
   for (const [width, names, strip] of [[500, '0', '54px'], [1150, '1', '149px']]) {
     const r = mount();
     const screen = r.doc.body.appendChild(r.doc.createElement('div'));
@@ -688,7 +638,6 @@ test('a hidden host keeps its layout; the first width lands without motion; a na
   assert.equal(z.host.querySelector('.rl').dataset.names, '1');
   paintRunLine(z.host, M(3), { width: 1150, textWidth: (l, w) => { asked += 1; return tw(l, w); } });
   assert.equal(asked, 8, 'measured once');
-  // A label of spaces draws nothing (Chrome reads 0 for it): it counts as empty, so the others are measured once.
   const sp = mount();
   let spaced = 0;
   const blank = (l, w) => { spaced += 1; return l.trim() ? tw(l, w) : 0; };
@@ -701,7 +650,6 @@ test('a hidden host keeps its layout; the first width lands without motion; a na
   assert.equal(spaced, 8, 'not read again on every frame');
 });
 
-/** A host whose window has a ResizeObserver the test fires, and labels as wide as 7px a character. */
 function observed() {
   const m = mount();
   const observers = [];
@@ -742,7 +690,6 @@ test('the observer and the fonts: one observer on the track, a width read only w
   assert.deepEqual(cls(m.host, '.rl-pill'), pills, 'a resize moves nothing else');
   await settle(m.win);
   m.records();
-  // The same width does nothing, not even a repaint of the last line (its steps are not read).
   let reads = 0;
   const counted = M(3);
   const steps = counted.steps;
@@ -752,27 +699,22 @@ test('the observer and the fonts: one observer on the track, a width read only w
   m.resize(200);
   assert.equal(reads, 0, 'no repaint');
   assert.deepEqual(m.records(), [], 'the same width writes nothing');
-  // The fonts arrive: the names are read again.
   const before = m.reads();
   ready();
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(m.reads() - before, 8);
-  // A new set of steps at a width already known: its names are written, then measured, on that paint.
   m.resize(1150);
   paintRunLine(m.host, chainLine());
   assert.equal(m.host.querySelector('.rl').dataset.names, '1');
   assert.deepEqual(m.watching().map((o) => [...o.targets][0]), [m.host.querySelector('.rl-track')], 'the new track, alone');
-  // A null line lets go of the observer; a line after it watches again.
   paintRunLine(m.host, null);
   assert.equal(m.watching().length, 0);
   paintRunLine(m.host, M(3));
   assert.equal(m.watching().length, 1);
-  // A new set of steps painted at a given width: the old track's observer is let go (and none is made for that paint).
   paintRunLine(m.host, chainLine(), WIDE);
   assert.equal(m.watching().length, 0);
   paintRunLine(m.host, chainLine());
   assert.equal(m.watching().length, 1);
-  // The host left the page: the next answer lets go.
   m.host.remove();
   m.resize(900);
   assert.equal(m.watching().length, 0);
@@ -780,7 +722,6 @@ test('the observer and the fonts: one observer on the track, a width read only w
 
 test('after a null line: the fonts repaint nothing, the same steps are watched again; a glide before the first width never plays', async () => {
   const { paintRunLine } = await painter();
-  // The fonts arrive after a null line: the old line is not painted again, so the host stays hidden.
   const f = mount();
   let ready;
   Object.defineProperty(f.doc, 'fonts', { configurable: true, value: { ready: new Promise((r) => { ready = r; }) } });
@@ -789,7 +730,6 @@ test('after a null line: the fonts repaint nothing, the same steps are watched a
   ready();
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(f.host.hidden, true);
-  // The same steps after a null line keep their skeleton: they are watched again, and the width still reaches them.
   const m = observed();
   paintRunLine(m.host, M(3));
   paintRunLine(m.host, null);
@@ -797,7 +737,6 @@ test('after a null line: the fonts repaint nothing, the same steps are watched a
   assert.equal(m.watching().length, 1);
   m.resize(1150);
   assert.equal(m.host.querySelector('.rl').dataset.names, '1');
-  // A glide recorded before the first width (moment 1, then 2, both at width 0): the first width is still, so it never plays.
   const g = mount();
   paintRunLine(g.host, M(1));
   paintRunLine(g.host, M(2));
@@ -830,14 +769,12 @@ test('late fonts measure only the skeleton on the page: not one the steps replac
   assert.equal(g.reads() - was, 0);
 });
 
-/** Split, Plan, Sweep and one plan's stop (a sequence's line in the chat card): the same step ids, the last name given. */
 const planLine = (last) => L(at({ stepper: chain(4, ['Split', 'Plan', 'Sweep', last]), steps: ledger([{ node: 'n_s1' },
   { node: 'n_s2' }]) }, 'x:n_s2:1'));
 const PLAN_TITLE = 'Remove worca levels and the leaderboard from the product';
 
 test('a caller\'s width and narrowness hold when the painter repaints by itself: the fonts watch nothing, the names stay off', async () => {
   const { paintRunLine } = await painter();
-  // The chat card's paint: a width and `narrow` given. Names this short would fit the run page's rule at 378px.
   const m = observed();
   let ready;
   Object.defineProperty(m.doc, 'fonts', { configurable: true, value: { ready: new Promise((r) => { ready = r; }) } });
@@ -850,7 +787,6 @@ test('a caller\'s width and narrowness hold when the painter repaints by itself:
   assert.equal(m.host.querySelector('.rl').dataset.names, '0', 'narrow holds');
   assert.equal(m.host.querySelector('.rl-foot').hidden, false, 'the footer stays');
   assert.equal(m.host.querySelector('.rl-zone').style.height, '52px');
-  // The run page's paint (no width given) is still watched, and the fonts' repaint keeps it so.
   const p = observed();
   let go;
   Object.defineProperty(p.doc, 'fonts', { configurable: true, value: { ready: new Promise((r) => { go = r; }) } });
@@ -886,8 +822,6 @@ test('a name that changes under the same steps is measured again: one that no lo
 
 test('a glide never replays: a host shown again lands still, and a glide\'s classes go once its own animation ended', async () => {
   const { paintRunLine } = await painter();
-  // A glide, then the host hidden (the observer answers 0) and shown again: a CSS animation would start over on the show,
-  // so the show is a still paint and the glide's classes go.
   const m = observed();
   paintRunLine(m.host, M(1));
   m.resize(1150);
@@ -900,14 +834,11 @@ test('a glide never replays: a host shown again lands still, and a glide\'s clas
   assert.equal(has(m.host.querySelector('.rl'), 'is-still'), true);
   await settle(m.win);
   assert.equal(has(m.host.querySelector('.rl'), 'is-still'), false);
-  // A glide painted while the host is hidden does not play when it shows.
   m.resize(0);
   paintRunLine(m.host, M(3));
   m.resize(1150);
   assert.deepEqual(moving(m.host), []);
   assert.equal(all(m.host, '.rl-pill')[2].className, 'rl-pill is-cur');
-  // A glide's own animation ends: that class goes from that pill (never earlier: a class removed mid-glide jumps the
-  // bubble to its end), and the same frame after it writes nothing and brings no glide back.
   const g = mount();
   paintRunLine(g.host, M(1), WIDE);
   await settle(g.win);
@@ -929,8 +860,6 @@ test('a glide never replays: a host shown again lands still, and a glide\'s clas
   paintRunLine(g.host, M(2), WIDE);
   assert.deepEqual(g.records(), []);
   assert.deepEqual(moving(g.host), []);
-  // A null line mid-glide hides the host itself: the glide is cancelled (no end event) and the observer let go (no 0
-  // width), so the same line after it lands still.
   const z = mount();
   paintRunLine(z.host, M(1), WIDE);
   await settle(z.win);
@@ -939,7 +868,6 @@ test('a glide never replays: a host shown again lands still, and a glide\'s clas
   paintRunLine(z.host, M(2), WIDE);
   assert.deepEqual(moving(z.host), []);
   assert.equal(has(z.host.querySelector('.rl'), 'is-still'), true);
-  // An end event from a skeleton new steps replaced touches nothing of the new one's glide.
   const o = mount();
   paintRunLine(o.host, M(1), WIDE);
   await settle(o.win);
@@ -993,12 +921,10 @@ test('the list and the sentence: every step with its text, the bubble\'s current
   assert.equal(say.textContent, 'Step 2 of 4: Decompose, running');
   assert.equal(all(list, 'li')[1].getAttribute('aria-current'), 'step');
   assert.equal(all(list, 'li')[0].getAttribute('aria-current'), null);
-  // A task finishing does not speak: the same sayKey, another say.
   const t = mount();
   paintRunLine(t.host, M(3), WIDE);
   paintRunLine(t.host, taskDone(), WIDE);
   assert.equal(t.host.querySelector('.rl-say').textContent, '');
   assert.equal(all(t.host, '.rl-steps li')[2].textContent, 'Implementation · running, task 4 of 8');
-  // The bar has nothing to operate: no Tab stop.
   assert.equal(m.host.querySelectorAll('[tabindex], a, button, input, select, textarea').length, 0);
 });

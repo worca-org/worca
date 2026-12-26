@@ -1,4 +1,3 @@
-// test/workflow-test-answers.test.mjs — D24: every question a try meets gets the example's answer, or its rule.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -75,7 +74,6 @@ test('attachAnswerer answers on the next turn, reports help, fails once, and det
 test('a gate still answers continue, and tells onLoopLimit which loop ran out and how many times the checker sent it back', async () => {
   const orch = new EventEmitter(); const sent = []; const limits = []; const fails = [];
   attachAnswerer(orch, example, { answer: (id, p) => { sent.push([id, p]); return true; }, onLoopLimit: (l) => limits.push(l), onFail: (r) => fails.push(r) });
-  // The hold stands in for delivery deliveryNo; deliveryNo - 1 send-backs were already made.
   orch.emit('question', { id: 'gate-w1-3', kind: 'gate', nodeId: 'n_check', wireId: 'w1', deliveryNo: 3, holdNo: 1 });
   await tick();
   assert.deepEqual(sent, [['gate-w1-3', { decision: 'continue' }]]);
@@ -123,7 +121,6 @@ test('U-T2: the answerer\'s own failures say { worca: true }; the workflow\'s ow
   ]);
 });
 
-// U-T12 (F23, board 47): what Worca asked in a try, in the order asked, with how it was answered.
 test('U-T12: every question the workflow asked is listed in order, with the example\'s answer, Worca\'s pick, or none', () => {
   const long = `Should the brief also cover what happens when one flatmate moves out halfway through the month?${' And then?'.repeat(20)}`;
   const q = { kind: 'clarify', questions: [
@@ -179,7 +176,6 @@ test('D24 (2026-11-10): an unusable example answer under "the try counts as fail
   const noFree = { kind: 'questions', questions: [{ id: 'q3', question: 'Which file formats should the export have?', options: ['PDF', 'CSV'], allowFreeText: false }] };
   const f = planAnswer(noFree, { ...example, otherwise: 'fail' });
   assert.deepEqual([f.kind, f.help.length, f.asked], ['fail', 1, [{ question: 'Which file formats should the export have?', answer: null, how: 'unusable' }]]);
-  // The example has an answer, so the reason must not say it has none.
   assert.equal(f.reason, 'Worca asked "Which file formats should the export have?", and this example\'s answer could not be used for it.');
   const empty = planAnswer({ kind: 'form', form: 'x', title: 'Nothing to fill', autoValues: {} }, example);
   assert.deepEqual([empty.asked, empty.help], [[{ question: 'Nothing to fill', answer: '', how: 'picked' }], []]);

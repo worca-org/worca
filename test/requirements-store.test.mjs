@@ -1,4 +1,3 @@
-// test/requirements-store.test.mjs — FEAT ids, the thread, contexts, section normalizing (design §3, D3, D10).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -31,7 +30,7 @@ test('normalizeSection: goal and lists, trimmed, deduplicated, capped', () => {
   assert.deepEqual(normalizeSection('actors', ' Customer \n\nSupport agent\ncustomer'), ['Customer', 'Support agent']);
   assert.deepEqual(normalizeSection('flow', ['a', '', 7, 'b']), ['a', '7', 'b']);
   assert.equal(normalizeSection('rules', Array.from({ length: 50 }, (_, i) => `r${i}`)).length, LIMITS.items);
-  assert.equal(normalizeSection('rules', ['x'.repeat(LIMITS.item + 400)])[0].length, LIMITS.item);   // one long word: cut with "…"
+  assert.equal(normalizeSection('rules', ['x'.repeat(LIMITS.item + 400)])[0].length, LIMITS.item);
   assert.ok(normalizeSection('rules', ['x'.repeat(LIMITS.item + 400)])[0].endsWith('…'));
   assert.throws(() => normalizeSection('nope', []), (e) => e instanceof RequirementsError && e.code === 'BAD_REQUEST');
 });
@@ -159,8 +158,6 @@ test('recentLookCosts: orientation turns with a positive cost, newest first, lim
   assert.deepEqual(recentLookCosts(1), [0.25]);
 });
 
-// ---- product briefs (A7) ----
-
 test('briefs: one row per scope; beginBrief twice is BUSY; JSON round trips; usableBrief is null until saved', () => {
   assert.equal(getBrief('project', 'bp1'), null);
   const b = beginBrief('project', 'bp1', { by: 'ann' });
@@ -182,7 +179,6 @@ test('briefs: one row per scope; beginBrief twice is BUSY; JSON round trips; usa
   assert.equal(usableBrief('project', 'bp1').id, b.id);
   assert.deepEqual(listBriefs().find((x) => x.scopeKey === 'bp1'), { scopeType: 'project', scopeKey: 'bp1', status: 'ready', madeAt: saved.madeAt });
   assert.equal(listMakingBriefs().length, 0);
-  // refresh keeps the row, stays usable while making, clears the error
   const again = beginBrief('project', 'bp1');
   assert.equal(again.id, b.id);
   assert.equal(again.status, 'making');
@@ -231,9 +227,9 @@ test('briefUsers counts only rounds naming the current brief id; archived featur
   const f3 = createFeature({ scopeType: 'project', scopeKey: 'bu1', title: 'three', description: 'd' });
   const f4 = createFeature({ scopeType: 'project', scopeKey: 'bu1', title: 'four', description: 'd' });
   appendTurn(f1.seq, { kind: 'round', payload: { brief: { id: b.id, madeAt: 'x' } } });
-  appendTurn(f1.seq, { kind: 'round', payload: { brief: { id: b.id } } });        // counted once
-  appendTurn(f2.seq, { kind: 'round', payload: { brief: { id: b.id + 100 } } });   // another (deleted) brief
-  appendTurn(f3.seq, { kind: 'round', payload: {} });                              // no brief
+  appendTurn(f1.seq, { kind: 'round', payload: { brief: { id: b.id } } });
+  appendTurn(f2.seq, { kind: 'round', payload: { brief: { id: b.id + 100 } } });
+  appendTurn(f3.seq, { kind: 'round', payload: {} });
   appendTurn(f4.seq, { kind: 'round', payload: { brief: { id: b.id } } });
   updateFeature(f4.seq, { status: 'archived' });
   assert.deepEqual(briefUsers('project', 'bu1'), [{ seq: f1.seq, id: `FEAT-${f1.seq}` }]);
@@ -241,7 +237,7 @@ test('briefUsers counts only rounds naming the current brief id; archived featur
 });
 
 test('recentBriefCosts: the newest ledger rows with a brief id', () => {
-  recordRequirementsCostDelta({ featureSeq: 1, amountUsd: 9 });                 // a feature row is not a brief look
+  recordRequirementsCostDelta({ featureSeq: 1, amountUsd: 9 });
   recordRequirementsCostDelta({ briefId: 1, amountUsd: 0.1 });
   recordRequirementsCostDelta({ briefId: 2, amountUsd: 0.3 });
   assert.deepEqual(recentBriefCosts(2), [0.3, 0.1]);
@@ -260,8 +256,6 @@ test('recentLookCosts: with a model, only the looks made on that model', () => {
   assert.deepEqual(recentLookCosts(10, { model: 'rl-model-none' }), []);
   assert.ok(recentLookCosts(10).includes(0.7), 'without a model, every model counts');
 });
-
-// ---- 9c (schema v89): the harness a feature and each step ran on ----
 
 test('9c: a feature round-trips its model; none (a feature from before 9c) reads null', () => {
   const none = createFeature({ scopeType: 'project', scopeKey: '9c1', title: 'A', description: 'd' });
@@ -308,7 +302,7 @@ test('9c: recentStepCosts reads one step on one model, newest first, only above 
   recordRequirementsCostDelta({ briefId: 31, amountUsd: 0.1, model: 'sc-b' });
   recordRequirementsCostDelta({ briefId: 32, amountUsd: 0.3, model: 'sc-b' });
   recordRequirementsCostDelta({ briefId: 33, amountUsd: 0.9, model: 'sc-other' });
-  recordRequirementsCostDelta({ featureSeq: f.seq, amountUsd: 0.8, model: 'sc-b' });   // a feature row is not a brief step
+  recordRequirementsCostDelta({ featureSeq: f.seq, amountUsd: 0.8, model: 'sc-b' });
   assert.deepEqual(recentStepCosts('brief', { model: 'sc-b' }), [0.3, 0.1]);
   assert.throws(() => recentStepCosts('nope', { model: 'sc-b' }));
 });
@@ -316,10 +310,10 @@ test('9c: recentStepCosts reads one step on one model, newest first, only above 
 test('9c: recentStepTokens, featureCostRows and unknownCostCount read the ledger', () => {
   const f = createFeature({ scopeType: 'project', scopeKey: '9c4', title: 'A', description: 'd' });
   const t1 = appendTurn(f.seq, { kind: 'round', payload: { n: 1 }, model: 'tk', costUsd: 0.2 });
-  const t0 = Date.now() + 10 * 60 * 1000;   // after every row an earlier test wrote
+  const t0 = Date.now() + 10 * 60 * 1000;
   recordRequirementsCostDelta({ featureSeq: f.seq, turnId: t1, amountUsd: 0.2, model: 'tk', engine: 'claude', step: 'round', inputTokens: 100, outputTokens: 40, tsMs: t0 });
   recordRequirementsCostDelta({ featureSeq: f.seq, turnId: t1, amountUsd: 0, model: 'tk', engine: 'gemini', step: 'round', costKind: 'unknown', inputTokens: 7, outputTokens: 3, tsMs: t0 + 1 });
-  recordRequirementsCostDelta({ featureSeq: f.seq, amountUsd: 0.1, model: 'tk', step: 'round', tsMs: t0 + 2 });   // no tokens
+  recordRequirementsCostDelta({ featureSeq: f.seq, amountUsd: 0.1, model: 'tk', step: 'round', tsMs: t0 + 2 });
   assert.deepEqual(recentStepTokens('round').slice(0, 2), [{ input: 7, output: 3 }, { input: 100, output: 40 }]);
   assert.deepEqual(recentStepTokens('round', 1), [{ input: 7, output: 3 }]);
   const rows = featureCostRows(f.seq);

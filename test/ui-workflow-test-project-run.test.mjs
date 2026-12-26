@@ -1,5 +1,3 @@
-// test/ui-workflow-test-project-run.test.mjs — workflow tests 3a: Test a version on a project (board 34) and the page while
-// it runs (board 35): disk and time, the lock line, examples left out, the phases, the Now column, a setup that failed.
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -12,7 +10,7 @@ const click = (el) => el.dispatchEvent(new el.ownerDocument.defaultView.MouseEve
 const texts = (root, sel) => [...root.querySelectorAll(sel)].map((n) => n.textContent);
 const side = (use, short, n) => ({ use, label: short, short, want: n, reusable: 0, reusableAt: null, perTryUsd: 1, savesUsd: 0 });
 const plan = (over = {}) => ({
-  a: side(2, 'v2', 15), b: side('draft', 'v3 draft', 15), examples: 5, tries: 3, perTryMs: 7 * 60000,   // 30 tries, 3 at once: 10 rounds of 7 minutes
+  a: side(2, 'v2', 15), b: side('draft', 'v3 draft', 15), examples: 5, tries: 3, perTryMs: 7 * 60000,
   connectors: { mode: 'pretend', pretend: ['github'], off: [], scripts: [], quickScripts: [], engines: [] },
   project: { names: ['worca-cc'], leftOut: ['Ticket 497'], disk: { needBytes: 1.2 * GB, freeBytes: 48 * GB, enough: true, text: null }, setupCmd: 'npm ci', setupMs: 2 * 60000 },
   ...over,
@@ -140,7 +138,6 @@ test('P36: the setup failed and an example was edited since: Start a new test re
   assert.equal(root.querySelector('.wft-setup-fix').textContent, 'Something this test uses changed since it started (an example or a version). Start a new test to try it again.');
   click([...root.querySelectorAll('button')].find((b) => b.textContent === 'Start a new test'));
   assert.deepEqual(calls, [['new']]);
-  // The command printed nothing: a sentence, not an empty box.
   const see = [...root.querySelectorAll('button')].find((b) => b.textContent === 'See the setup output');
   click(see);
   assert.equal(root.querySelector('.wft-outlog').textContent, 'The command printed nothing.');
@@ -186,7 +183,6 @@ test('board 34: Part 2 examples (no project): "All N", no lock line, the shield 
   assert.match(doc.querySelector('.wft-est-row.is-total span').textContent, /^Total · ready in about \d+ minutes$/);
 });
 
-// ── Task 11 review, Fix 1 ──
 function openWith(examples, p = plan()) {
   const { window } = new JSDOM('<!doctype html><body></body>');
   let asked = 0;
@@ -210,7 +206,6 @@ test('Fix 1 (P28): no example can be tried: "All 0", nothing planned, Start disa
   assert.equal(doc.querySelector('#wft-tv-cap').closest('.field').hidden, true);
   assert.equal(doc.querySelector('.wft-tv-left').textContent,
     'Ticket 497 is left out: pick its project first. Ticket 471 is left out: it cannot be tried yet. See the Tests list.');
-  // Only the selects, "All 0" with its hint, the note and the disabled Start stay: no tries, connectors or quick check.
   assert.equal(doc.querySelector('.wft-tv-tries').hidden, true);
   assert.equal(doc.querySelector('#wft-tv-quick').closest('.wft-tv-chk').hidden, true);
   assert.equal(doc.querySelector('#wft-tv-conn-pretend').closest('fieldset').hidden, true);
@@ -244,7 +239,7 @@ test('Fix 1: "for N minutes" repaints once a minute while a try works; a newer p
     assert.equal(cell(), 'Try 1 · Workingfor 7 minutes');
     mock.timers.tick(60000);
     assert.equal(cell(), 'Try 1 · Workingfor 8 minutes');
-    root.replaceChildren();   // the page closed
+    root.replaceChildren();
     mock.timers.tick(60000);
     assert.equal(root.children.length, 0, 'no repaint over another page');
     const quiet = page(progress({ rows: [{ exampleId: 1, name: 'A', label: null, dots: ['running'], summary: 'Trying', now: { tryNo: 1, phase: 'setup', setupCmd: 'npm ci', checking: null, startedMs: 1 } }] }));

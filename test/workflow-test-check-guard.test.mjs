@@ -1,7 +1,3 @@
-// test/workflow-test-check-guard.test.mjs — workflow tests 3a, final review I1 and I3: a try's checks run under the try's
-// outward guard (D56). A Library script check (the script bench) gets the stand-ins first on PATH, git with no sign-in and
-// no forge, publish or registry token; and the guard never fails open: with no log file (a try whose run folder is gone)
-// the setup and command checks and the script checks are still guarded, writing to a scratch log.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -28,7 +24,6 @@ function withTokens(fn) {
   return Promise.resolve().then(fn).finally(restore);
 }
 
-/** A Library node script that writes what its env looks like into its cwd (the try's checkout). */
 function writeEnvProbe(key) {
   const dir = userScriptsDir();
   mkdirSync(dir, { recursive: true });
@@ -41,7 +36,7 @@ function writeEnvProbe(key) {
     "  writeFileSync(join(ctx.cwd, 'env.json'), JSON.stringify({ first: String(process.env[pathKey] || '').split(delimiter)[0],",
     "    tokens: keys.filter((k) => process.env[k] !== undefined), ssh: process.env.GIT_SSH_COMMAND || null,",
     `    log: process.env.${TRY_GUARD_LOG_ENV} || null, prompt: process.env.GIT_TERMINAL_PROMPT || null }));`,
-    "  return { verdict: { issues: [], summary: 'clean' }, summary: 'ok' };",   // a clean verdict: a check that returns none is not met (U-T10)
+    "  return { verdict: { issues: [], summary: 'clean' }, summary: 'ok' };",
     '}',
     '',
   ].join('\n'));
@@ -132,7 +127,7 @@ test('final review I2: the harness gives its git the try env only on a try (opts
   const tryRun = createOrchestrator({ projectDir: dir, claude: { mock: true }, workflowTest: true });
   assert.equal(tryRun._tryGitEnv().GIT_SSH_COMMAND, 'exit 1 #');
   const stopped = createOrchestrator({ projectDir: dir, claude: { mock: true } });
-  stopped.resumeOpts = { row: { id: 'abcd1234', is_test: 1 } };   // what stopPausedRun hands a stopped paused try
+  stopped.resumeOpts = { row: { id: 'abcd1234', is_test: 1 } };
   assert.equal(stopped._isTestTry(), true);
   assert.ok(stopped._tryGitEnv());
 });

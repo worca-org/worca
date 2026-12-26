@@ -1,5 +1,3 @@
-// test/ui-proposal-host.test.mjs — the chat's proposal well (ui/public/graph/proposal-host.mjs): a proposed workflow drawn
-// as the Workflows canvas draws it, in a pannable chat-card well. jsdom has no layout: `viewport` injects the well's box.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -15,7 +13,6 @@ import { readStyleCss } from '../src/core/read-style-css.mjs';
 
 const trackDom = useDomRelease(afterEach);
 
-/** Four agents in a row, 320 px apart (wider than a 700 px well), and a loop wire D.review → B.fix (≤3). */
 const agentCell = (id, x, label) => ({ id, kind: 'agent', key: `k${id.slice(2)}`, x, y: 60, label, color: 'blue', icon: '',
   ports: { inputs: [{ id: 'task', type: 'md', required: true }, { id: 'fix', type: 'md', required: false, loop: true }],
     outputs: [{ id: 'plan', type: 'md', when: 'always' }, { id: 'review', type: 'md', when: 'blocking' }], await: true } });
@@ -28,7 +25,6 @@ const LINE = { version: 2, template: { id: '', name: 'Line' }, graph: {
     { id: 'w4', from: { node: 'n_d', port: 'review' }, to: { node: 'n_b', port: 'fix' }, loop: true, maxCycles: 3 },
   ] } };
 
-/** Task → two agents in ONE column, laid out the way assemble.mjs lays an Auto proposal out (no footer, no band). */
 function stackManifest() {
   const ag = (id) => ({ id, kind: 'agent', key: 'kpar', x: 0, y: 0, label: id, color: 'blue', icon: '',
     ports: { inputs: [{ id: 'task', type: 'md', required: true }], outputs: [{ id: 'out', type: 'md', when: 'always' }], await: true } });
@@ -62,7 +58,6 @@ const xform = (world) => {
   return m ? { x: Number(m[1]), y: Number(m[2]), z: Number(m[3]) } : null;
 };
 const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-6, `${msg}: ${a} ≠ ${b}`);
-/** The well height at zoom `z` (#959: the zoom the first measured placement uses; 1 while unmeasured). */
 const wellHOf = (b, z = 1) => Math.min(WELL_MAX_H, Math.max(WELL_MIN_H, Math.ceil(b.h * z)));
 const wheel = (window, init) => new window.WheelEvent('wheel', { bubbles: true, cancelable: true, ...init });
 
@@ -155,7 +150,6 @@ test('the chat\'s wheel policy: a plain vertical wheel scrolls the chat, shift /
   const { window, well, world } = mount(LINE, { width: 700 });
   const stage = well.view.stage;
   const b = well.view.bounds(WELL_PAD);
-  // #959: the well opens fitted; a user who zoomed in to 1 (Zoom in) has the start edge at zoom 1 to pan from.
   well.view.setTransform({ x: -b.x, y: (wellHOf(b) - b.h) / 2 - b.y, z: 1 });
   const start = xform(world());
   const plain = wheel(window, { deltaY: 120 });
@@ -173,7 +167,6 @@ test('the chat\'s wheel policy: a plain vertical wheel scrolls the chat, shift /
   for (let i = 0; i < 50; i += 1) stage.dispatchEvent(wheel(window, { deltaX: 400 }));
   near(xform(world()).x, (700 - NAV_INSET) - (b.x + b.w), 'never past the far end (the cluster\'s column stays clear)');
   near(xform(world()).y, start.y, 'a vertical axis that fits stays centred');
-  // a drag back past the start edge is clamped there
   stage.dispatchEvent(new window.PointerEvent('pointerdown', { pointerId: 1, button: 0, clientX: 100, clientY: 40, bubbles: true }));
   window.document.dispatchEvent(new window.PointerEvent('pointermove', { pointerId: 1, buttons: 1, clientX: 3000, clientY: 400, bubbles: true }));
   window.document.dispatchEvent(new window.PointerEvent('pointerup', { pointerId: 1, clientX: 3000, clientY: 400, bubbles: true }));
@@ -249,7 +242,7 @@ test('relayout (a width change) never moves a node: an untouched view is placed 
   const f = xform(world());
   assert.ok(f.z < 1, 'narrow again: fitted again');
   near(f.x, (700 - NAV_INSET - b.w * f.z) / 2 - b.x * f.z, 'narrow again: fitted again, centred');
-  well.view.setTransform({ x: -b.x, y: (wellHOf(b) - b.h) / 2 - b.y, z: 1 });   // the user zoomed in to 1 (#959)
+  well.view.setTransform({ x: -b.x, y: (wellHOf(b) - b.h) / 2 - b.y, z: 1 });
   well.view.stage.dispatchEvent(wheel(window, { deltaY: 100, shiftKey: true }));
   box.width = 800; well.relayout();
   near(xform(world()).x, -b.x - 100, 'a panned view keeps its pan');
@@ -308,7 +301,7 @@ test('style.css: the well pans with a grab cursor and selects no text, its clust
   for (const rule of [
     '.gv-well{user-select:none;-webkit-user-select:none;}',
     '.gv-well .gv-stage,.gv-well .gv-world .node{cursor:grab;}',
-    '.gv-well .gv-stage.panning,.gv-well .gv-stage.panning *{cursor:grabbing !important;}',
+    '.gv-stage.panning,.gv-stage.panning *{cursor:grabbing !important;}',
     '.gv-well > .gv-nav{right:12px;bottom:12px;}',
   ]) assert.ok(css.includes(rule), `missing: ${rule}`);
   assert.doesNotMatch(css, /\.chat-convo \.ask-msg \.gv-well\{/, 'no rule widens a chat graph well past its card');

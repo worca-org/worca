@@ -1,7 +1,6 @@
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import {
   memoryCaps, setWorcaRoot, settingsFile,
   DEFAULT_MEMORY_HOOK_MAX_CHARS,
@@ -11,8 +10,6 @@ import {
 } from '../src/core/settings.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
-// settingsFile() resolves under HOME (not WORCA_HOME): sandbox HOME like
-// test/run-root-layout.test.mjs does for the runRootMode precedence test.
 let home; const prev = {};
 before(async () => {
   home = tmpDir('worca-mem-settings-');
@@ -27,7 +24,7 @@ after(async () => {
 });
 
 test('memoryCaps: settings.memory overrides each key; invalid values fall back WITH a warning', async () => {
-  await setWorcaRoot('');                                   // creates settings.json
+  await setWorcaRoot('');
   const cur = JSON.parse(await readFile(settingsFile(), 'utf8'));
   await writeFile(settingsFile(), JSON.stringify({ ...cur, memory: { maxBytesPerFile: 1000, softBytesPerFile: 500, maxFilesPerScope: 7, indexMaxBytes: 4096, hookMaxChars: 0, defrag: { alwaysOnBytes: 'lots' } } }, null, 2));
   const warnings = []; const orig = console.warn; console.warn = (...a) => warnings.push(a.join(' '));
@@ -77,11 +74,8 @@ test('memoryCaps.defrag: per-threshold overrides, bytesPct 1..100, bad values wa
   ]);
 });
 
-// ── Settings › Memory: the defragment model (memory.defrag.model / memory.defrag.effort) ──
-
-/** Overwrite settings.json wholesale — the hand-edited-file path. */
 async function writeSettingsJson(obj) {
-  await setWorcaRoot('');                                   // creates the bootstrap dir + file
+  await setWorcaRoot('');
   await writeFile(settingsFile(), JSON.stringify(obj, null, 2));
 }
 const readSettingsJson = async () => JSON.parse(await readFile(settingsFile(), 'utf8'));

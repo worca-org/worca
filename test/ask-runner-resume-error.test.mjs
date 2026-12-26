@@ -1,6 +1,3 @@
-// P1/T17: the real parser path for a bogus --resume (probe F9 / call-bogus.txt,
-// claude 2.1.239): exit 1, the `result` frame on stdout, the message on stderr.
-// Technique: test/claude-runner-session.test.mjs:38-49 (canned fake bin).
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile, chmod } from 'node:fs/promises';

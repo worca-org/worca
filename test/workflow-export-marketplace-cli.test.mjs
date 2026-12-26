@@ -1,8 +1,3 @@
-// test/workflow-export-marketplace-cli.test.mjs
-// `worca workflow export <id> --format plugin --marketplace <id> [--name] [--draft] [--dry-run]` (#717),
-// spawned like workflow-share-cli.test.mjs. A spawned process cannot reach in-process stubs, so it
-// preloads test/helpers/marketplace-publish-stub.mjs with `node --import` (ESM modules are singletons
-// per process: the CLI's dynamic import gets the already-stubbed instance).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';

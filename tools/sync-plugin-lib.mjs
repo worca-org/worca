@@ -1,0 +1,36 @@
+#!/usr/bin/env node
+import { copyFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { flagArgs } from '../src/cli/args.mjs';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const PLUGINS = join(ROOT, 'plugins');
+
+function refuse(why) {
+  console.error(`${why}\nusage: node tools/sync-plugin-lib.mjs [--from plugins/telegram-chat]`);
+  process.exit(2);
+}
+
+const args = flagArgs(process.argv.slice(2), { value: ['--from'] }, ({ kind, flag }) =>
+  refuse(kind === 'missing' ? `${flag} needs a plugin folder` : `unknown flag ${flag}`));
+if (args._.length) refuse(`unexpected argument ${args._[0]}`);
+
+const canon = resolve(ROOT, args.from ?? 'plugins/telegram-chat');
+if (dirname(canon) !== PLUGINS || !existsSync(join(canon, 'lib'))) refuse(`${args.from} is not a plugin with a lib/ folder`);
+
+const files = readdirSync(join(canon, 'lib'), { withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name);
+let copied = 0;
+for (const plugin of readdirSync(PLUGINS)) {
+  if (join(PLUGINS, plugin) === canon) continue;
+  for (const file of files) {
+    const canonFile = join(canon, 'lib', file);
+    const overwrittenCopy = join(PLUGINS, plugin, 'lib', file);
+    if (!existsSync(overwrittenCopy) || readFileSync(overwrittenCopy).equals(readFileSync(canonFile))) continue;
+    copyFileSync(canonFile, overwrittenCopy);
+    copied += 1;
+    console.log(`copied ${relative(ROOT, overwrittenCopy)}`);
+  }
+}
+if (!copied) console.log(`every copy already equals ${relative(ROOT, canon)}/lib`);

@@ -1,5 +1,3 @@
-// `progressStage` (run progress bar): an OPTIONAL v2 sidecar field naming the bar stage an agent
-// moves the run into. The registry whitelists it; an invalid value skips the whole sidecar.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeMeta } from '../src/core/agent-registry.mjs';

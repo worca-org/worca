@@ -1,7 +1,3 @@
-// test/workflow-test-judge-stop.test.mjs — fix round 3, item B: Stop cuts checking short. The test's stop, and a stop of a
-// criteria-only check ("Check them on these tries"), abort the checking model's call in flight; what it reported is booked (else a
-// $0 row). Board 59 B: the call cut short is 'stopped' ("Not checked: you stopped the check"), and what the stop never reached reads
-// "Not checked yet" ('pending' at the end of a test, no row after a criteria-only check). Fakes only.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -27,11 +23,6 @@ after(async () => { _resetForTests(); delete process.env.WORCA_HOME; await Promi
 const WF = 'wf_stop';
 const TEXT = '## Success metric\n\nCut tickets by 60% within one quarter.';
 const SAFETY_MS = 20_000;
-/**
- * A fake helperCall that waits until its signal aborts, then rejects as helperCall does (an AbortError carrying what the CLI
- * reported, or { 0, 'unknown' } when it reported nothing). Without a signal it would wait SAFETY_MS: a test that never aborts
- * fails on time, not hangs. `started` resolves at the first call.
- */
 function waitingHelper({ reported = null } = {}) {
   const out = { calls: 0 };
   let go;
@@ -80,7 +71,6 @@ test('judgeCriterion and judgePair: a signal already aborted makes no call and b
   assert.deepEqual(booked, []);
 });
 
-/** The runner on a fake run handler (as workflow-test-criteria-runner.test.mjs); its checks go through the real judgeCriterion on `helper`. */
 function harness(helper) {
   const entries = new Map();
   let n = 0;
@@ -145,7 +135,6 @@ test("Stop testing cuts a try's check short: stop ends at once, the cut call is 
 test('Stop on a criteria-only check ("Check them on these tries") aborts its call at once and frees the workflow', async () => {
   const quick = waitingHelper();
   const ex = example([]);
-  // A finished test with nothing to check, then a criterion added: the check of it on these tries waits on the model.
   const free = createTestRunner(harness({ d: { ...quick.d, helperCall: async () => ({ text: '', costUsd: 0, costKind: 'billed' }) } }).deps);
   const run = await free.start({ workflowId: WF, kind: 'once', b: 'draft', exampleIds: [ex.id], tries: 1 });
   for (let i = 0; i < 400 && store.readTestRun(run.id).status === 'running'; i += 1) await new Promise((r) => setTimeout(r, 10));
@@ -167,7 +156,6 @@ test('Stop on a criteria-only check ("Check them on these tries") aborts its cal
   assert.deepEqual(ledger(), [[0, 'unknown']]);
 });
 
-/** A finished test whose criteria-only check reports `progress` and then waits for its stop. */
 function waitingCheck(progress) {
   const ex = example([]);
   const run = store.createTestRun({ workflowId: WF, kind: 'once', b: 'draft', bFp: 'f', exampleIds: [ex.id], tries: 1 });

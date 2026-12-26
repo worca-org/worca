@@ -1,7 +1,3 @@
-// test/ui-newpipeline-auto.test.mjs — the New page under Auto (spec §7.2 / D19, D20, D24):
-// the picker's client-side Auto entry, the Advanced "Human in the loop" switch and the run body.
-// Boot preamble copied from test/ui-ask-card.test.mjs:41-112 (house convention: duplicated per
-// suite), with a /api/config arm (that suite has none), a PATCH recorder and a run-body recorder.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -10,15 +6,12 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 
-// jsdom windows are heavy (full DOM + timers). Close each after its test so the
-// window and its timers are released, as ui-running-auto and ui-history-detail do.
 const wins = [];
-afterEach(() => { for (const w of wins.splice(0)) { try { w.close(); } catch { /* already closed */ } } });
+afterEach(() => { for (const w of wins.splice(0)) { try { w.close(); } catch {} } });
 
 const WORKFLOWS = [{ id: 'wf_default', name: 'Default' }, { id: 'wf_a', name: 'A', version: 2 }];
 async function bootWith(configExtra = {}, { url = 'http://localhost:4317/', workflows = WORKFLOWS } = {}) {
@@ -43,7 +36,6 @@ async function bootWith(configExtra = {}, { url = 'http://localhost:4317/', work
     calls.push({ url: url2, opts: opts || {} });
     const method = ((opts && opts.method) || 'GET').toUpperCase();
     const path = url2.split('?')[0];
-    // METHOD-CHECKED arms first: a PATCH /api/config that fell into the GET arm would leave patches[] empty.
     if (path.endsWith('/api/config') && method === 'PATCH') {
       const body = JSON.parse(opts.body);
       patches.push(body);
@@ -75,7 +67,7 @@ async function bootWith(configExtra = {}, { url = 'http://localhost:4317/', work
   };
 
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window;
   globalThis.document = window.document;
@@ -129,13 +121,11 @@ test('the switch persists humanInLoop and the run body carries it under Auto onl
   assert.equal(runBodies.at(-1).workflowId, 'wf_auto'); assert.equal(runBodies.at(-1).humanInLoop, false);
   const sel = window.document.getElementById('workflowSelect');
   sel.value = 'wf_default'; sel.dispatchEvent(new window.Event('change')); await settle(window);
-  window.document.getElementById('prompt').value = 'demo task';   // #687: a started run clears the task
+  window.document.getElementById('prompt').value = 'demo task';
   window.document.getElementById('run-form').dispatchEvent(new window.Event('submit', { cancelable: true })); await settle(window);
   assert.equal('humanInLoop' in runBodies.at(-1), false, 'a saved workflow sends no humanInLoop');
 });
 
-// D-W1: a workspace has no stored switch — Human in the loop is per run there, default on,
-// lives for this form only and rides the run body. It never reads or writes a project's switch.
 test('a workspace target offers Auto with a per-run Human-in-the-loop switch that is never persisted (D-W1)', async () => {
   const toWorkspace = async (window) => { window.document.querySelector('#target-seg button[data-target="workspace"]').click(); await settle(window, 6); };
   await checkRows([
@@ -193,9 +183,6 @@ test('a workspace target offers Auto with a per-run Human-in-the-loop switch tha
   ]);
 });
 
-// humanInLoop is stored PER PROJECT, and saveHumanInLoop drops the write when none is
-// selected — the same reason the agents accordion disables its rows there. An enabled
-// switch would accept a flip, discard it, and read as "the control doesn't work".
 test('the Human-in-the-loop switch follows the project: off from config, disabled with no project and nothing written', async () => {
   await checkRows([
     { name: 'a project whose config turned the switch off boots with it off', run: async () => {

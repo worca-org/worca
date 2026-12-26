@@ -1,4 +1,3 @@
-// test/run-telemetry-host.test.mjs — with Run telemetry on, each host turn adds one compact record.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -19,7 +18,6 @@ test('host() writes one record with ctx = in + cr + cw', () => {
   assert.deepEqual(pushed.at(-1), { t: 'host', ts: 5, step: 'x:n_impl:1', sid: 's_aaaaaaaa', turn: 3, in: 1000, cr: 200, cw: 0, out: 20, ctx: 1200, costUsd: 0.5, memberUsd: 0.49, durationMs: 64000 });
 });
 
-// ── v2: the recorder's guards, the harness's join of a turn's records, and a real mock run ──
 useTempHome(after);
 const SID = 's_aaaaaaaa';
 const sink = () => {
@@ -68,7 +66,7 @@ test('v2 — the harness joins a turn\'s dispatch, turn_end and first cost into 
   feed('dispatch', { turnId: C, dispatchId: 'd:x:n_a:2:a1', executionId: 'x:n_a:2', nodeId: 'n_a', attempt: 1 });
   feed('cost', { turnId: C, executionId: 'x:n_a:2', nodeId: 'n_a', memberUsd: 0.2, hostOverheadUsd: 0, costSource: 'estimate', cut: true });
   assert.equal(pushed.length, 1, 'a turn with no turn_end here writes none');
-  const K = `t:${SID}:6`;   // cut by a kill: its turn_end has no cost; the next turn carries its spend
+  const K = `t:${SID}:6`;
   feed('dispatch', { turnId: K, executionId: 'x:n_a:4', nodeId: 'n_a', attempt: 1 });
   feed('turn_end', { turnId: K, hostUsage: { in: 300, out: 5, cr: 0, cw: 0 }, durationMs: 20000, exit: 'error' });
   assert.equal(pushed.length, 1);

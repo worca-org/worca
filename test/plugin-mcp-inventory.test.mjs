@@ -1,5 +1,3 @@
-// test/plugin-mcp-inventory.test.mjs — MCP servers in consent, the Plugins card data and
-// the ignored-contributions line (MCP registry spec §4.1 "Consent and inventory").
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';

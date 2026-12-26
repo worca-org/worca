@@ -1,6 +1,3 @@
-// test/requirements-attachment-fetch.test.mjs — a picked tracker attachment becomes an A8 file (plans/requirements-a61-design.md D9, D10,
-// D14–D17) in mock mode: the real callSource with the shim's canned (or held) downloadAttachment, A8's mock reads. No tracker, no model.
-// A download is a job kind of A8's queue (attachment-job.mjs); the download itself, its folder and checks are attachment-fetch.mjs.
 import * as fetchJob from '../src/core/requirements/attachment-fetch.mjs';
 import * as job from '../src/core/requirements/attachment-job.mjs';
 import { test, after } from 'node:test';
@@ -36,7 +33,6 @@ const queue = async (f, r) => { job.queueDownloads(own(f), [r.id], { by: 'po' },
 const waitFor = async (pred, ms = 3000) => { const end = Date.now() + ms; while (!pred()) { if (Date.now() > end) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 5)); } };
 const getDirs = () => { try { return readdirSync(join(worcaHome(), 'tmp', 'requirements')).filter((x) => x.startsWith('att-get-')); } catch { return []; } };
 const bodies = (id) => { try { return readdirSync(job.attachmentsDir()).filter((n) => n.startsWith(id)); } catch { return []; } };
-/** Downloads the test answers by hand: each waits until released, then writes its body to dest. */
 function hold() {
   const waiting = [];
   setMockSourceResponses({ downloadAttachment: (args) => new Promise((resolve) => waiting.push({ args, resolve })) });
@@ -101,7 +97,7 @@ test("a download is a job of A8's queue with its own limit (review of #1041): tw
   await waitFor(() => h.waiting.length === 2);
   const NOTE = Buffer.from('Call notes.\n');
   const [up] = job.addAttachments(own(f), [{ name: 'call-notes.txt', kind: 'text', mime: 'text/plain', data: NOTE, bytes: NOTE.length, sha256: sha(NOTE) }], {}, d);
-  await waitFor(() => getAttachment(up.id).status === 'done');   // read beside two running downloads and a waiting one
+  await waitFor(() => getAttachment(up.id).status === 'done');
   assert.equal(h.waiting.length, 2, 'the read took no download slot');
   let settled = false;
   const p = job.readsSettled(own(f)).then(() => { settled = true; });
@@ -163,6 +159,21 @@ test('a body Worca cannot store (plan review M1): the file fails with Try again,
   assert.equal(getAttachment(r.id).status, 'done');
 });
 
+test('a download that gets no folder fails the file with Try again, never stays downloading', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  setMockSourceResponses(null);
+  const f = feature();
+  const base = fetchJob.fetchBase();
+  mkdirSync(base, { recursive: true });
+  rmSync(base, { recursive: true, force: true });
+  writeFileSync(base, 'a file where the folder should be');
+  const now = await queue(f, row(f)).finally(() => rmSync(base));
+  assert.deepEqual([now.status, now.error.message], ['failed', 'Worca could not get this file from Jira: Worca could not store it.']);
+  job.redownload(own(f), now, {}, d);
+  await job.readsSettled(own(f));
+  assert.equal(getAttachment(now.id).status, 'done');
+});
+
 test('a database error after the store (final review M1): DOWNLOAD "Worca could not store it" with Try again, never a REFUSED; no body left', async () => {
   setMockSourceResponses(null);
   const f = feature();
@@ -197,7 +208,6 @@ test('a file that arrived but A8 cannot use is refused (D10): too large, a size 
     assert.deepEqual(bodies(now.id), [], 'nothing stored');
     job.removeAttachment(own(f), now.id, {}, d);
   }
-  // #1164: A8 refuses no file for its content; a .pdf that is not a PDF but decodes as UTF-8 is kept as text, its body named .txt
   setMockSourceResponses({ downloadAttachment: (a) => { writeFileSync(a.dest, 'not a pdf at all', { flag: 'wx' }); return { name: 'x.pdf', mime: 'application/pdf', bytes: 16 }; } });
   const kept = await queue(f, row(f, '10042', 'not-a-pdf.pdf', 16));
   assert.deepEqual([kept.status, kept.error, kept.kind, kept.mime], ['done', null, 'text', 'text/plain']);
@@ -244,7 +254,7 @@ test("A8's Try again on a failed download fetches it again; a file Worca refused
   const big = await queue(f, row(f, '10045', 'pick-route-scan.pdf', 30 * 1024 * 1024));
   assert.throws(() => job.readAgain(own(f), big.id, {}, d), (e) => e.code === 'CONFLICT' && e.message === 'Worca cannot use this file. Remove it from the ⋯ menu.');
   setMockSourceResponses(null);
-  const left = row(f, '10043', 'support-macro.txt', 4096);   // nobody queued it: as after a restart
+  const left = row(f, '10043', 'support-macro.txt', 4096);
   assert.ok(job.recoverAttachmentReads() >= 1);
   const now = getAttachment(left.id);
   assert.deepEqual([now.status, now.error.code, now.error.job, now.error.message], ['failed', 'INTERRUPTED', 'download', 'Worca restarted before it got this file from Jira.']);

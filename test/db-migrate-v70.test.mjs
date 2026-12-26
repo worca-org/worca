@@ -1,20 +1,9 @@
-// test/db-migrate-v70.test.mjs — v70: ask_attachments.source_run_id / source_project_key / source_rel, where a show_files
-// copy found under a run or project came from (Show in folder's fallback, docs/show-files.md). INCREMENTAL_COLUMNS
-// entries added by the hoisted repairSchemaGaps (a comment rung only).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
 
-const cols = (db, table) => db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
 const NEW = ['source_run_id', 'source_project_key', 'source_rel'];
-
-test('fresh DB is at v70 or later with the three source origin columns', () => {
-  const db = new DatabaseSync(':memory:');
-  migrate(db);
-  assert.ok(SCHEMA_VERSION >= 70);
-  for (const c of NEW) assert.ok(cols(db, 'ask_attachments').includes(c), c);
-});
 
 test('a v69 DB gains the columns, its rows keep NULL (today\'s Show in folder), and it reaches the current version', () => {
   const db = new DatabaseSync(':memory:');

@@ -1,40 +1,20 @@
-// test/ui-models-catalogue-app.test.mjs — the Catalogue tab wired into the booted app (models-menu P4, Task 6): the tab
-// count, the side panel (open, close, Escape, deep link, leaving the tab), the toolbar (search, Show all), the group
-// menu (Default for new runs), the hide switch per harness, the sub-group fixes, the panel's actions (Test, Edit,
-// Delete, Used by) and the reads (a project's /api/models, a settings-changed frame). Stubs route by METHOD and path.
-import { test, afterEach } from 'node:test';
+import { test, before, beforeEach, afterEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { JSDOM } from 'jsdom';
-import { useDomRelease } from './helpers/jsdom-release.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
+import { waitFor } from './helpers/wait.mjs';
 import { lastToast } from './helpers/feedback.mjs';
 import { confirmDialog, dialogText } from './helpers/confirm-modal.mjs';
 import { pressEscape } from './helpers/popups.mjs';
 import { data } from './helpers/models-catalogue-fixture.mjs';
-import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
-const trackDom = useDomRelease(afterEach);
-// A throw in an app.js listener reaches the window's `error` event, never the test: every test ends with none.
 const pageErrors = [];
 afterEach(() => { assert.deepEqual(pageErrors.splice(0), []); });
 
-const html = readIndexHtml();
-const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 const ENGINE_NAMES = ['claude', 'codex', 'copilot', 'cursor', 'gemini', 'goose', 'opencode', 'qwen'];
-
-class WSStub {
-  constructor() { this.readyState = 1; WSStub.last = this; this._l = {}; }
-  send() {} close() {}
-  addEventListener(t, fn) { (this._l[t] = this._l[t] || []).push(fn); }
-  _open() { (this._l.open || []).forEach((fn) => fn({})); }
-}
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 8) => { for (let i = 0; i < n; i++) await tick(); };
 
-/** GET /api/models as the server sends it: the fixture's rows without the page's own facts, `providers` as the
- *  server's list of names (app.js replaces it with the GET /api/providers payload), and two uses of my-copilot-gpt. */
 function modelsBody(extra = {}) {
   const { legacy, projectName, providers, engines, runEngine, engineLocks, justImported, ...rows } = data();
   return {
@@ -48,17 +28,7 @@ function modelsBody(extra = {}) {
 
 const ok = (body) => ({ status: 200, body });
 
-/** `arms`: [method, path, body | () => ({ status, body })], tried in order before the defaults (a path matches by
- *  prefix, so the more specific arms come first). Every call is "<METHOD> <url>"; POST bodies are parsed. */
-async function boot({ hash = '', arms = [], settings = {}, projects = [], config = { steps: {}, customModels: [] } } = {}) {
-  const dom = trackDom(new JSDOM(html, { url: `http://localhost:4317/${hash ? `#${hash}` : ''}` }));
-  const { window } = dom;
-  window.Element.prototype.scrollIntoView = function () {};
-  window.WebSocket = WSStub;
-  window.requestAnimationFrame = (fn) => setTimeout(fn, 0);
-  window.addEventListener('error', (e) => pageErrors.push(String(e.error?.stack || e.message)));
-  const calls = [];
-  const posts = [];
+function server({ arms = [], settings = {}, projects = [], config = { steps: {}, customModels: [] }, calls = [], posts = [] } = {}) {
   const all = [
     ...arms,
     ['GET', '/api/models/my-copilot-gpt/refs', ok({ predefinedShadow: false, steps: [], nodes: [], jobs: [{}, {}] })],
@@ -70,8 +40,8 @@ async function boot({ hash = '', arms = [], settings = {}, projects = [], config
     ['GET', '/api/engines', ok({ engines: ENGINE_NAMES.map((name) => ({ name, label: name, ready: true })) })],
     ['GET', '/api/projects', ok({ projects })],
   ];
-  window.fetch = (url, opts = {}) => {
-    const u = String(url).replace(/^https?:\/\/[^/]+/, '');
+  return (url, opts) => {
+    const u = url.replace(/^https?:\/\/[^/]+/, '');
     const method = opts.method || 'GET';
     calls.push(`${method} ${u}`);
     let body = null;
@@ -83,16 +53,48 @@ async function boot({ hash = '', arms = [], settings = {}, projects = [], config
     }
     return answer(ok({ config, models: [], efforts: [] }));
   };
-  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator', 'requestAnimationFrame']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
+}
+
+const app = useSharedApp({ before, beforeEach, after }, {
+  fetchHandler: server(),
+  setup: (window) => { window.addEventListener('error', (e) => pageErrors.push(String(e.error?.stack || e.message))); },
+});
+
+const realNow = Date.now;
+let ahead = 0;
+Date.now = () => realNow() + ahead;
+after(() => { Date.now = realNow; });
+
+function tidyCatalogue() {
+  const { window, document: doc } = app;
+  const set = (sel, value, type) => {
+    const n = doc.querySelector(`#models-list ${sel}`);
+    if (!n || n.value === value) return;
+    n.value = value;
+    n.dispatchEvent(new window.Event(type, { bubbles: true }));
+  };
+  set('.mv-search', '', 'input');
+  set('.mdl-source', 'any', 'change');
+  doc.querySelector('#models-list .filter-chip[data-filter="all"]')?.click();
+  for (const engine of ['claude', 'codex']) {
+    if (group(doc, engine) && toggle(doc, engine).getAttribute('aria-expanded') !== String(engine === 'claude')) toggle(doc, engine).click();
   }
-  globalThis.window = window; globalThis.document = window.document;
-  window.localStorage.clear();
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await tick();
-  if (WSStub.last) WSStub.last._open();
-  await settle();
-  return { window, doc: window.document, calls, posts };
+}
+
+let projectsShown = [];
+async function boot({ hash = '', projects = [], ...answers } = {}) {
+  tidyCatalogue();
+  const calls = [];
+  const posts = [];
+  await app.fresh({ fetchHandler: server({ ...answers, projects, calls, posts }) });
+  ahead += 130_000;
+  if (projects.length || projectsShown.length) {
+    projectsShown = projects;
+    frame('projects-changed');
+    await settle();
+  }
+  if (hash) { app.window.location.hash = hash; await settle(); }
+  return { window: app.window, doc: app.document, calls, posts };
 }
 
 async function go(window, hash) {
@@ -113,7 +115,6 @@ const clearToasts = (doc) => doc.getElementById('toasts').replaceChildren();
 
 test('1: the tab count is the listed models, also after Jobs and back', async () => {
   const { window, doc } = await boot({ hash: 'models' });
-  // 10 distinct ids without a project: 2 Claude, 2 Codex and 1 Copilot built-in, 3 of yours, 1 plugin, 1 team.
   assert.equal(pill(doc).hidden, false);
   assert.equal(pill(doc).textContent, '10');
   assert.equal(doc.querySelector('#models-list .mv-filters .filter-chip[data-filter="all"] .n').textContent, '10');
@@ -174,7 +175,7 @@ test('4: search keeps focus and caret; Show all clears', async () => {
   const search = doc.querySelector('#models-list .mv-search');
   search.focus();
   search.value = 'zz';
-  search.setSelectionRange(1, 1);   // typed in the middle: a redrawn field would put the caret at the end
+  search.setSelectionRange(1, 1);
   search.dispatchEvent(new window.Event('input', { bubbles: true }));
   const again = doc.querySelector('#models-list .mv-search');
   assert.equal(doc.activeElement, again, 'the redrawn field has the focus');
@@ -201,7 +202,6 @@ test('5: hide Codex built-ins: the setting, the toast, a fresh read; an open Cod
   assert.match(lastToast(doc).title, /^OpenAI Codex's built-in models hidden from every picker\. Runs that already use one keep working\.$/);
   assert.ok(reads(calls) > before, '/api/models was read again');
   assert.equal(side(doc), null, 'the panel showing a Codex built-in closed');
-  // Claude's switch keeps its own setting.
   const claudeCb = group(doc, 'claude').querySelector('.mv-hide-builtin[data-engine="claude"]');
   clearToasts(doc);
   posts.length = 0;
@@ -271,7 +271,6 @@ test('9b: Test writes into the panel; a use opens its block on the Jobs tab', as
   const btn = doc.querySelector('#model-panel-host .mdl-act[data-act="test"]');
   assert.equal(btn.disabled, false);
   press(window, btn);
-  // PAN-3: the button itself reads "Testing…" with the spinner, then "Works"; the line under it holds the answer.
   assert.equal(btn.textContent, 'Testing…');
   assert.ok(btn.querySelector('.btn-spin') && btn.classList.contains('is-busy'), 'the spinner shows while it runs');
   assert.equal(doc.querySelector('#model-panel-host .mdl-test-result').textContent, '');
@@ -280,13 +279,11 @@ test('9b: Test writes into the panel; a use opens its block on the Jobs tab', as
   assert.ok(btn.classList.contains('is-done') && !btn.querySelector('.btn-spin'));
   assert.equal(doc.querySelector('#model-panel-host .mdl-test-result').textContent, 'Replied: pong');
   assert.equal(btn.disabled, false);
-  await new Promise((r) => setTimeout(r, 2100));
-  assert.equal(btn.textContent, 'Test', 'back to Test after the done beat');
+  await waitFor(() => btn.textContent === 'Test', { timeout: 3000 });
   assert.ok(!btn.classList.contains('is-done'));
   press(window, row(doc, 'my-copilot-gpt'));
   press(window, doc.querySelector('#model-panel-host .mdl-use'));
   await settle();
-  // my-copilot-gpt's first use is a role (Planner on Claude Code): the Roles block.
   assert.equal(window.location.hash, '#models/jobs/roles');
 });
 
@@ -301,10 +298,84 @@ test('10: #models/model/<id> opens it, also a built-in, with filters cleared', a
   assert.equal(toggle(doc, 'codex').getAttribute('aria-expanded'), 'true');
   assert.ok(row(doc, 'gpt-6.1-sol', 'codex').classList.contains('is-found'));
 
-  const fresh = await boot({ hash: 'models/model/gpt-6.1-sol' });
-  assert.equal(side(fresh.doc)?.getAttribute('aria-label'), 'GPT-6.1 Sol', 'a fresh load opens the panel too');
-  assert.equal(toggle(fresh.doc, 'codex').getAttribute('aria-expanded'), 'true');
-  assert.ok(row(fresh.doc, 'gpt-6.1-sol', 'codex').classList.contains('mdl-sel'));
+  await go(window, 'chat');
+  const { scrollIntoView } = window.Element.prototype;
+  let scrolls = 0;
+  window.Element.prototype.scrollIntoView = () => { scrolls += 1; };
+  try {
+    window.location.hash = 'models/model/gpt-6.1-sol';
+    await settle();
+  } finally { window.Element.prototype.scrollIntoView = scrollIntoView; }
+  assert.equal(scrolls, 1);
+  assert.equal(doc.activeElement, row(doc, 'gpt-6.1-sol', 'codex'));
+  assert.equal(side(doc)?.getAttribute('aria-label'), 'GPT-6.1 Sol');
+});
+
+test('10b: the fresh read of a linked model: a new harness is gone to, a group folded meanwhile stays folded', async () => {
+  let answer = modelsBody();
+  const { window, doc } = await boot({ hash: 'models', arms: [['GET', '/api/models', () => ok(answer)]] });
+  const link = async () => {
+    await go(window, 'chat');
+    window.location.hash = 'models/model/gw-claude';
+    await settle();
+  };
+  let read;
+  answer = new Promise((r) => { read = r; });
+  await link();
+  assert.equal(doc.activeElement, row(doc, 'gw-claude'));
+  press(window, toggle(doc, 'claude'));
+  read(modelsBody());
+  await settle();
+  assert.equal(toggle(doc, 'claude').getAttribute('aria-expanded'), 'false');
+  press(window, toggle(doc, 'claude'));
+
+  const moved = modelsBody();
+  answer = { ...moved, models: moved.models.map((m) => (m.id === 'gw-claude' ? { id: m.id, label: m.label, efforts: m.efforts, engine: 'codex' } : m)) };
+  await link();
+  const there = row(doc, 'gw-claude', 'codex');
+  assert.ok(there, 'its new group is unfolded');
+  assert.equal(doc.activeElement, there);
+  assert.ok(there.classList.contains('is-found'));
+});
+
+test('10c: the fresh read brings a linked model to another harness, or without it: a person who went on is not taken back', async () => {
+  const body = modelsBody();
+  const elsewhere = { ...body, models: body.models.map((m) => (m.id === 'gw-claude' ? { id: m.id, label: m.label, efforts: m.efforts, engine: 'codex' } : m)) };
+  const gone = { ...body, models: body.models.filter((m) => m.id !== 'gw-claude') };
+  let answer = body;
+  const { window, doc } = await boot({ hash: 'models', arms: [['GET', '/api/models', () => ok(answer)]] });
+  const at = (sel) => doc.querySelector(`#models-list ${sel}`);
+  const enter = (node, type, value) => { node.focus(); node.value = value; node.dispatchEvent(new window.Event(type, { bubbles: true })); };
+  const goOn = {
+    search: () => enter(at('.mv-search'), 'input', 'opus'),
+    chip: () => press(window, at('.mv-filters .filter-chip[data-filter]:not([data-filter="all"])')),
+    source: () => enter(at('.mdl-source'), 'change', at('.mdl-source').options[1].value),
+    row: () => press(window, row(doc, 'claude-opus-5-5')),
+    focus: () => at('.mv-search').focus(),
+    fold: () => { press(window, toggle(doc, 'codex')); doc.activeElement.blur(); },
+  };
+  const state = () => [at('.mv-search').value, at('.mv-filters .filter-chip[aria-pressed="true"]')?.dataset.filter, at('.mdl-source').value,
+    side(doc)?.getAttribute('aria-label')];
+  for (const [what, fresh] of Object.entries({ elsewhere, gone })) {
+    for (const [how, act] of Object.entries(goOn)) {
+      answer = body;
+      await go(window, 'chat');
+      await go(window, 'models');
+      await go(window, 'chat');
+      let read;
+      answer = new Promise((r) => { read = r; });
+      window.location.hash = 'models/model/gw-claude';
+      await settle();
+      assert.equal(doc.activeElement, row(doc, 'gw-claude'));
+      act();
+      const left = state();
+      const focus = doc.activeElement.className;
+      read(fresh);
+      await settle();
+      if (what === 'gone' && how !== 'row') left[3] = undefined;
+      assert.deepEqual([...state(), doc.activeElement.className], [...left, focus], `${what}, ${how}`);
+    }
+  }
 });
 
 test('11: leaving the tab closes the panel; so does leaving the page', async () => {
@@ -343,7 +414,7 @@ test('13: the old list is gone', async () => {
 test('14: a settings-changed frame re-reads the catalogue; the default harness carries "Default"', async () => {
   const { calls } = await boot({ hash: 'models' });
   const before = reads(calls);
-  WSStub.last._l.message.forEach((fn) => fn({ data: JSON.stringify({ type: 'settings-changed' }) }));
+  frame('settings-changed');
   await settle();
   assert.equal(reads(calls), before + 1);
 
@@ -380,23 +451,20 @@ test('16: an open model the next read no longer lists closes its panel', async (
   press(window, row(doc, 'gw-claude'));
   assert.ok(side(doc));
   body = { ...body, models: body.models.filter((m) => m.id !== 'gw-claude') };
-  WSStub.last._l.message.forEach((fn) => fn({ data: JSON.stringify({ type: 'settings-changed' }) }));
+  frame('settings-changed');
   await settle();
   assert.equal(row(doc, 'gw-claude'), null);
   assert.equal(side(doc), null);
   assert.equal(doc.getElementById('model-panel-host').childElementCount, 0);
-  // Closed for good: the model coming back in a later read does not reopen it.
   body = modelsBody();
-  WSStub.last._l.message.forEach((fn) => fn({ data: JSON.stringify({ type: 'settings-changed' }) }));
+  frame('settings-changed');
   await settle();
   assert.ok(row(doc, 'gw-claude'));
   assert.equal(side(doc), null);
 });
 
-// Review cycle 1 (M-1, M-2, M-4): a repaint nobody asked for (the engines cache, another tab's settings-changed, a
-// window focus) keeps the keyboard and a running Test; each of the Escape arm's bails and the Default refusal holds.
 const ENGINES_BODY = { engines: ENGINE_NAMES.map((name) => ({ name, label: name, ready: true })) };
-const frame = (type) => WSStub.last._l.message.forEach((fn) => fn({ data: JSON.stringify({ type }) }));
+const frame = (type) => app.recv({ type });
 const defaults = (doc, engine) => [...toggle(doc, engine).querySelectorAll('.badge.slate')].map((b) => b.textContent);
 
 test('3b: Escape on a group\'s More while its menu is open leaves the menu and the panel (Claude Code\'s one item is off, so the focus stays on More)', async () => {
@@ -418,9 +486,9 @@ test('4b: the engines answer landing while you type keeps the focus and the care
   const held = new Promise((r) => { release = r; });
   const { window, doc } = await boot({ hash: 'models', arms: [['GET', '/api/engines', () => (hold ? { status: 200, body: held } : ok(ENGINES_BODY))]] });
   hold = true;
-  const realNow = Date.now;
-  const t0 = realNow();
-  Date.now = () => t0 + 61_000;   // the 60 s engines cache is stale: the next draw reads /api/engines again
+  const now = Date.now;
+  const t0 = now();
+  Date.now = () => t0 + 61_000;
   try {
     const search = doc.querySelector('#models-list .mv-search');
     search.focus();
@@ -431,13 +499,13 @@ test('4b: the engines answer landing while you type keeps the focus and the care
     assert.equal(doc.activeElement, typed);
     release(ENGINES_BODY);
     await settle();
-    const now = doc.querySelector('#models-list .mv-search');
-    assert.notEqual(now, typed, 'the engines answer drew the list anew');
-    assert.equal(doc.activeElement, now, 'the focus is still in the search');
-    assert.equal(now.value, 'gw');
-    assert.deepEqual([now.selectionStart, now.selectionEnd], [1, 1], 'and the caret where it was');
+    const again = doc.querySelector('#models-list .mv-search');
+    assert.notEqual(again, typed, 'the engines answer drew the list anew');
+    assert.equal(doc.activeElement, again, 'the focus is still in the search');
+    assert.equal(again.value, 'gw');
+    assert.deepEqual([again.selectionStart, again.selectionEnd], [1, 1], 'and the caret where it was');
   } finally {
-    Date.now = realNow;
+    Date.now = now;
   }
 });
 
@@ -473,8 +541,6 @@ test('5b: the hide switch keeps the keyboard through its own refresh', async () 
   const cb = group(doc, 'codex').querySelector('.mv-hide-builtin[data-engine="codex"]');
   cb.focus();
   cb.click();
-  // A browser's focus fixup drops the focus of a control that turns disabled (the switch is, while it saves); jsdom keeps
-  // it, and its blur() skips a disabled control, so do what the browser does.
   cb.disabled = false;
   cb.blur();
   cb.disabled = true;
@@ -525,7 +591,7 @@ test('9d: a repaint while a Test runs keeps "Testing…" and Test off; the answe
   assert.equal(btn().disabled, true, 'Test stays off while it runs');
   assert.equal(btn().textContent, 'Testing…', 'the button drawn anew reads Testing… too');
   assert.ok(btn().querySelector('.btn-spin'));
-  btn().dispatchEvent(new window.Event('click', { bubbles: true }));   // a plain Event reaches a disabled button too
+  btn().dispatchEvent(new window.Event('click', { bubbles: true }));
   assert.equal(posts.filter((p) => p.url === '/api/models/gw-claude/test').length, 1, 'one test at a time');
   release({ ok: true, text: 'pong' });
   await settle();
@@ -602,9 +668,6 @@ test('2c: Escape typed in the search is the field\'s (it clears it), not the pan
   assert.equal(side(doc), null, 'a switch is no text field: Escape there closes the panel');
 });
 
-// Review cycle 2 (MJ-1, minor 1, minor 2): the fix's own guards. A running Test stays held in a panel opened again, and
-// its answer stays out of a panel opened after it landed; a Test drawn off stays off; the hide switch never takes the
-// keyboard back from a control the user moved to; a repaint keeps the focus on the second of two look-alike controls.
 const testBtn = (doc) => doc.querySelector('#model-panel-host .mdl-act[data-act="test"]');
 const testOut = (doc) => doc.querySelector('#model-panel-host .mdl-test-result');
 
@@ -620,7 +683,7 @@ test('9f: a panel opened again while its Test runs keeps Test off and "Testing�
   assert.equal(side(doc).getAttribute('aria-label'), 'GW Claude');
   assert.equal(testBtn(doc).disabled, true, 'Test stays off while it runs');
   assert.equal(testBtn(doc).textContent, 'Testing…', 'the button drawn anew reads Testing… too');
-  testBtn(doc).dispatchEvent(new window.Event('click', { bubbles: true }));   // a plain Event reaches a disabled button too
+  testBtn(doc).dispatchEvent(new window.Event('click', { bubbles: true }));
   assert.equal(posts.filter((p) => p.url === '/api/models/gw-claude/test').length, 1, 'one test at a time');
   release({ ok: true, text: 'pong' });
   await settle();
@@ -701,4 +764,29 @@ test('5c: the hide switch never takes the keyboard back from a control you moved
   const search = doc.querySelector('#models-list .mv-search');
   assert.equal(group(doc, 'codex').querySelector('.mv-hide-builtin[data-engine="codex"]').checked, true, 'the refresh drew the saved switch');
   assert.equal(doc.activeElement, search, 'the keyboard stays in the search');
+});
+
+test('Merge on the Antigravity group confirms (with what is lost), POSTs the base and reports the result', async () => {
+  const groups = [{ base: 'gemini-4-carbon', name: 'Gemini Carbon', efforts: ['low', 'high'], variants: [{ id: 'gemini-4-carbon-low' }, { id: 'gemini-4-carbon-high' }], uses: 2, loses: 'Their labels are replaced by "Gemini Carbon (AGY)".' }];
+  const { window, doc, posts } = await boot({ hash: 'models', arms: [
+    ['GET', '/api/models/agy-variants', ok({ groups })],
+    ['POST', '/api/models/agy-merge', ok({ base: 'gemini-4-carbon', created: true, removed: ['gemini-4-carbon-low', 'gemini-4-carbon-high'], rewrittenPicks: 2, models: [] })],
+  ] });
+  if (!doc.querySelector('#models-list .mdl-grp[data-engine="gemini"] .mdl-agy-merge')) press(window, toggle(doc, 'gemini'));
+  press(window, doc.querySelector('#models-list .mdl-agy-merge-go'));
+  await settle();
+  assert.equal(dialogText(window).message, 'Merge 2 Gemini Carbon entries into one model "gemini-4-carbon" with efforts low · high? 2 jobs that use them keep their effort. Their labels are replaced by "Gemini Carbon (AGY)".');
+  await confirmDialog(window);
+  await settle(12);
+  assert.deepEqual(posts.filter((p) => p.url === '/api/models/agy-merge').map((p) => p.body), [{ base: 'gemini-4-carbon' }]);
+  assert.match(`${doc.getElementById('models-msg')?.textContent} ${lastToast(doc)?.title} ${lastToast(doc)?.body ?? ''}`, /Merged into gemini-4-carbon: 2 entries removed, 2 jobs moved\./);
+});
+
+test('Merge into an existing base entry names the variant it merges and the efforts the model ends with', async () => {
+  const groups = [{ base: 'gemini-4-neon', name: 'Gemini Neon', efforts: ['low'], effortsAfter: ['low', 'medium'], variants: [{ id: 'gemini-4-neon-low' }], baseExists: true, uses: 1, loses: '' }];
+  const { window, doc } = await boot({ hash: 'models', arms: [['GET', '/api/models/agy-variants', ok({ groups })]] });
+  if (!doc.querySelector('#models-list .mdl-grp[data-engine="gemini"] .mdl-agy-merge')) press(window, toggle(doc, 'gemini'));
+  press(window, doc.querySelector('#models-list .mdl-agy-merge-go'));
+  await settle();
+  assert.equal(dialogText(window).message, 'Merge 1 effort variant of Gemini Neon into the model "gemini-4-neon", which then has efforts low · medium? 1 job that uses it keeps its effort.');
 });

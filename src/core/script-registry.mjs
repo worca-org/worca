@@ -1,28 +1,17 @@
-// src/core/script-registry.mjs
-// Data-driven script registry (spec §8.1): scripts/*.meta.json (built-in) +
-// ~/.worca-cc/scripts (user) + <plugin>/current/scripts (enabled plugins), merged
-// builtin > user > plugin, sorted by `.order`. A sibling of agent-registry.mjs
-// that shares its layer scanner and its plugin-layer walk. D16: keys share ONE
-// namespace with agents — a script whose key an agent holds is dropped here,
-// with a warning, so a log role, a results row and a palette pill are never
-// ambiguous. Read synchronously, no cache: always reloadable.
 import { join, resolve, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { worcaHome } from './projects.mjs';
 import { scanMetaLayer, pluginLayers, loadAgentRegistry } from './agent-registry.mjs';
 import { normalizeScriptMeta, resolvePlatformValue } from '../shared/graph/script-meta.mjs';
 
-/** The built-in layer: repo `scripts/` (D20), the pair of `agents/`. fileURLToPath, never `.pathname` (Windows). */
 export const DEFAULT_SCRIPTS_DIR = fileURLToPath(new URL('../../scripts/', import.meta.url));
 
-/** <worcaHome()>/scripts, resolved fresh; null when the home cannot be resolved (bare node:test). */
 export function userScriptsDir() {
   try { return join(worcaHome(), 'scripts'); } catch { return null; }
 }
 
 export function pluginScriptLayers() { return pluginLayers('scripts'); }
 
-/** The registry's normalizer: the shared one, with the skip-and-warn contract the loader needs. */
 export function normalizeScript(raw, { warn = console.warn } = {}) {
   const key = typeof raw?.key === 'string' && raw.key.trim() ? raw.key.trim() : '<unkeyed>';
   const { meta, errors } = normalizeScriptMeta(raw, { warn });
@@ -33,8 +22,6 @@ export function normalizeScript(raw, { warn = console.warn } = {}) {
   return meta;
 }
 
-/** Stamp the host-platform program path and command. A `file` that resolves
- *  outside its layer dir drops the sidecar (belt and braces behind the basename rule). */
 function stampPaths(dir, origin, platform, onDrop) {
   return ({ meta, file }) => {
     const rel = resolvePlatformValue(meta.file, platform);
@@ -48,20 +35,13 @@ function stampPaths(dir, origin, platform, onDrop) {
       if (onDrop) onDrop({ origin, file, reason: `file "${rel}" resolves outside the scripts dir` });
       return null;
     }
-    meta.scriptPath = rel ? join(dir, rel) : null;             // computed, never stored
+    meta.scriptPath = rel ? join(dir, rel) : null;
     meta.commandResolved = resolvePlatformValue(meta.command, platform);
     meta.scriptsDir = dir;
     return meta;
   };
 }
 
-/**
- * @param {{scriptsDir?:string, userScriptsDir?:string|null, includePlugins?:boolean,
- *   agentKeys?:Set<string>|string[]|null, onDrop?:Function, platform?:string}} [opts]
- *   agentKeys: the agent registry's keys (D16). Absent => loadAgentRegistry() is
- *   consulted; null => no collision check (tests).
- * @returns {Record<string, object>} script key -> meta, sorted by `.order`
- */
 export function loadScriptRegistry(opts = {}) {
   const platform = opts.platform || process.platform;
   const onDrop = typeof opts.onDrop === 'function' ? opts.onDrop : null;
@@ -98,7 +78,6 @@ export function loadScriptRegistry(opts = {}) {
       }
     }
   }
-  // D16: agents win a shared key, deterministically.
   const agentKeys = opts.agentKeys === null ? new Set()
     : opts.agentKeys instanceof Set ? opts.agentKeys
       : Array.isArray(opts.agentKeys) ? new Set(opts.agentKeys)

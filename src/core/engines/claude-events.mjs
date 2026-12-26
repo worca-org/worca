@@ -1,9 +1,3 @@
-// src/core/engines/claude-events.mjs
-// The ONE place Claude Code's stream-json frame shapes are spelled for consumers:
-// a legacy runner envelope {type, raw, text?, costUsd?} in, normalized events out.
-// Stateful per stream: it remembers main-stream Task/Agent ids (to turn their
-// tool_results into sub-agent lifecycle) and the current message id per parent
-// (to stamp stream deltas).
 import { isNormalized } from './events.mjs';
 import { extractResultCost, isHookEvent } from './claude.mjs';
 import { flagEnabled } from '../flags.mjs';
@@ -18,7 +12,7 @@ const textOf = (content) => (typeof content === 'string' ? content
 export function createClaudeNormalizer({ rootParentId = null } = {}) {
   const agents = new Set();
   const messageIds = new Map();
-  const toolBlocks = new Map(); // index → {id,name}; main stream only, per message
+  const toolBlocks = new Map();
 
   function assistant(raw, parentId, e) {
     const msg = raw.message && typeof raw.message === 'object' ? raw.message : {};
@@ -41,12 +35,8 @@ export function createClaudeNormalizer({ rootParentId = null } = {}) {
     }
     const blocks = content.filter((c) => c?.type === 'text' && typeof c.text === 'string').map((c) => c.text);
     const text = typeof e.text === 'string' ? e.text : blocks.join('');
-    // A `<synthetic>` message is the CLI speaking for itself (the API-refusal line it
-    // fabricates when a call fails), not the model: its text is `from:'cli'`, and its
-    // all-zero usage is no model call, so it emits none.
     const synthetic = msg.model === '<synthetic>';
     if (text) out.push(defined({ type: 'text', text, parentId, from: synthetic ? 'cli' : 'assistant', blocks, messageId }));
-    // `model`: the id the message names, when it names one (the price of a turn no `result` closes).
     if (!synthetic && msg.usage && typeof msg.usage === 'object') out.push({ type: 'usage', messageId: messageId ?? null, parentId, usage: msg.usage, phase: 'message', ...(str(msg.model) ? { model: msg.model } : {}) });
     if (calls.length) out.push(defined({ type: 'tool', parentId, messageId, calls }));
     return out;
@@ -95,9 +85,6 @@ export function createClaudeNormalizer({ rootParentId = null } = {}) {
     return [];
   }
 
-  // A main-stream tool_use block's arguments as they stream (C-4): start, then each
-  // input_json_delta, then stop, which forgets the index. Child streams and unknown
-  // indexes emit nothing.
   function toolInput(ev, messageId) {
     const index = ev.index;
     if (ev.type === 'content_block_start') {
@@ -121,10 +108,6 @@ export function createClaudeNormalizer({ rootParentId = null } = {}) {
     return [];
   }
 
-  // total_cost_usd is the SESSION's running total: a process re-woken by a background task or
-  // Monitor notification reports the earlier turns again, and `--resume` restores the session's cost
-  // from the transcript into its first result. `cumulativeCost` tells the consumer to book the
-  // difference. `usage` stays the turn's own.
   function result(raw, e) {
     const costUsd = e.costUsd != null ? Number(e.costUsd) : extractResultCost(raw);
     const priced = costUsd != null && Number.isFinite(costUsd);
@@ -142,7 +125,7 @@ export function createClaudeNormalizer({ rootParentId = null } = {}) {
       sessionId: str(raw.session_id),
       errors: Array.isArray(raw.errors) ? raw.errors.map(String) : undefined,
       modelUsage: raw.modelUsage && typeof raw.modelUsage === 'object' ? raw.modelUsage : undefined,
-      relay: e.relay && typeof e.relay === 'object' ? e.relay : undefined,   // a remote spawn: what worca's relay measured
+      relay: e.relay && typeof e.relay === 'object' ? e.relay : undefined,
     })];
   }
 
@@ -150,37 +133,25 @@ export function createClaudeNormalizer({ rootParentId = null } = {}) {
     if (!e || typeof e !== 'object') return [];
     if (isNormalized(e)) return [e];
     if (e.type === 'hook-event') return [{ type: 'hook', raw: e.raw }];
-    // A non-JSON runner line: `raw` is the line itself. Any other envelope is
-    // decided by its frame, whatever `type` the envelope says.
     if (e.type === 'log' && (!e.raw || typeof e.raw !== 'object')) return e.text ? [{ type: 'log', text: e.text }] : [];
     if (e.type === 'stderr') return [{ type: 'stderr', stream: 'err', text: e.text }];
     const raw = e.raw;
     if (!raw || typeof raw !== 'object') return e.text ? [{ type: 'text', text: e.text, parentId: null, from: 'assistant' }] : [];
     const rawPid = raw.parent_tool_use_id ?? raw.message?.parent_tool_use_id ?? null;
-    // Session host re-root (consult R1, Task 30): this stream is ONE member's, the child of the host's Agent call
-    // `rootParentId`. The host's own frames (no parent), the child's result and its init (S9: the host forwards its
-    // session) never reach it; the member's frames become main-stream, so its own Agent calls are sub-agents.
     if (rootParentId !== null && (rawPid === null || raw.type === 'result' || (raw.type === 'system' && raw.subtype === 'init'))) return [];
     if (raw.mock === true && raw.type !== 'result') return e.text ? [{ type: 'text', text: e.text, parentId: null, from: 'assistant' }] : [];
     const parentId = rootParentId !== null && rawPid === rootParentId ? null : rawPid;
     if (isHookEvent(raw)) return [{ type: 'hook', raw }];
-    // Text on a frame this vocabulary has no shape for is still worth a log line;
-    // `from:'other'` keeps it out of an Ask Worca answer.
     const otherText = () => (e.text ? [{ type: 'text', text: e.text, parentId, from: 'other' }] : []);
     switch (raw.type) {
       case 'system':
         if (raw.subtype === 'init') {
-          // model stays null when absent: the harness logs `[init] model=?` for it, as today.
-          // mcpServers: the CLI's MCP server list ([{name, status}], verbatim), main stream only;
-          // absent when the frame carries none (which says nothing about the servers).
           return [{ type: 'session', sessionId: str(raw.session_id) ?? null, model: str(raw.model) ?? null, init: true,
             ...(parentId === null && Array.isArray(raw.mcp_servers) ? { mcpServers: raw.mcp_servers } : {}) }];
         }
         if (raw.subtype === 'task_notification' && typeof raw.tool_use_id === 'string') {
           const u = raw.usage && typeof raw.usage === 'object' && !Array.isArray(raw.usage) ? raw.usage : {};
           const event = raw.status === 'completed' ? 'finish' : 'error';
-          // A background Bash job sends the same notification as a background sub-agent (7.2): only a
-          // known Agent/Task call is a sub-agent; anything else is a background job, so counts stay true.
           if (!agents.has(raw.tool_use_id)) {
             return [defined({ type: 'background', event, toolUseId: raw.tool_use_id, durationMs: num(Number(u.duration_ms)) })];
           }
@@ -188,16 +159,10 @@ export function createClaudeNormalizer({ rootParentId = null } = {}) {
             durationMs: num(Number(u.duration_ms)), tokens: num(Number(u.total_tokens)), via: 'notification' })];
         }
         if (raw.subtype === 'api_retry') {
-          // CLI 2.1.281: {attempt, max_retries, retry_delay_ms, error_status: number|null,
-          // error: category string, no_response?: {waited_ms}}.
           return [defined({ type: 'retry', parentId, attempt: num(raw.attempt), maxRetries: num(raw.max_retries),
             delayMs: num(raw.retry_delay_ms), httpStatus: Number.isFinite(raw.error_status) ? raw.error_status : null,
             reason: str(raw.error) || 'unknown', waitedMs: num(raw.no_response?.waited_ms) })];
         }
-        // The CLI compacted the conversation: the context starts again from a summary. Its text (if any)
-        // stays a log line. `compact` exists for Run telemetry only, so it is emitted only while that Labs
-        // flag is on (read here, on this rare frame); off, the output is what it always was.
-        // compact_metadata: {trigger, pre_tokens}.
         if (raw.subtype === 'compact_boundary' && flagEnabled('runTelemetry')) {
           const m = raw.compact_metadata && typeof raw.compact_metadata === 'object' ? raw.compact_metadata : {};
           return [...otherText(), defined({ type: 'compact', parentId, trigger: str(m.trigger), preTokens: num(m.pre_tokens) })];
@@ -207,16 +172,12 @@ export function createClaudeNormalizer({ rootParentId = null } = {}) {
       case 'user': return user(raw, parentId, e);
       case 'stream_event': return streamEvent(raw, parentId);
       case 'result': return result(raw, e);
-      // The plan-limit reading (the usage rings' source): main stream only.
       case 'rate_limit_event': return parentId === null ? [limitOf(raw.rate_limit_info)] : otherText();
       default: return otherText();
     }
   };
 }
 
-/** The CLI's plan-limit reading: rate_limit_info carries either `unifiedWindows` ({five_hour: {utilization,
- *  resetsAt}, seven_day: …}) or only the window currently limiting (`rateLimitType`, `utilization`, `resetsAt`).
- *  resetsAt is in seconds; the event's is in ms. A window without a numeric utilization keeps it null. */
 function limitOf(info) {
   const i = info && typeof info === 'object' ? info : {};
   const win = (window, w) => ({ window, utilization: Number.isFinite(w?.utilization) ? w.utilization : null,
@@ -226,7 +187,6 @@ function limitOf(info) {
   return { type: 'limit', status: typeof i.status === 'string' ? i.status : null, windows };
 }
 
-/** Wrap a consumer so it only ever sees normalized events (one normalizer per wrapper = per stream). */
 export function normalizingOnEvent(onEvent) {
   const normalize = createClaudeNormalizer();
   return (e) => { for (const n of normalize(e)) onEvent(n); };

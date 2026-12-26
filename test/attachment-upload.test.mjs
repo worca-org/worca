@@ -1,5 +1,3 @@
-// test/attachment-upload.test.mjs — the shared upload validation (plans/requirements-a8-design.md D7, D10): Ask's rules and
-// messages by default (its route tests stay green), the Requirements page's limits and messages through reqUploadOptions.
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -37,6 +35,21 @@ test("Ask's refusals and messages, byte for byte", () => {
   assert.deepEqual(no([up('a.pdf', PDF)], codex), [400, 'PDFs need a Claude chat: a.pdf']);
 });
 
+test('allowEmpty: an empty dataBase64 is a 0-byte text/plain file, for .md, .png and no extension', () => {
+  const r = validateAttachmentUploads([{ name: 'a.md', dataBase64: '' }, { name: 'b.png', dataBase64: '' }, { name: 'README', dataBase64: '' }],
+    { ...ASK, allowEmpty: true });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.files.map((f) => [f.name, f.kind, f.mime, f.bytes, f.text]), [['a.md', 'text', 'text/plain', 0, ''],
+    ['b.png', 'text', 'text/plain', 0, ''], ['README', 'text', 'text/plain', 0, '']]);
+  assert.ok(r.files.every((f) => Buffer.isBuffer(f.data) && f.data.length === 0));
+});
+
+test("allowEmpty: a missing, non-string or undecodable ('!!!') dataBase64 is still refused with the empty message", () => {
+  for (const bad of [{ name: 'a.md' }, { name: 'a.md', dataBase64: 5 }, { name: 'a.md', dataBase64: '!!!' }]) {
+    assert.deepEqual(no([bad], { ...ASK, allowEmpty: true }), [400, 'attachment is empty or not valid base64: a.md']);
+  }
+});
+
 test("a file's own refusal comes before the total, in Ask's order", () => {
   assert.deepEqual(no([up('a.md', 'x'.repeat(800)), up('b.md', 'y'.repeat(800)), { name: 'c.md', dataBase64: '' }]), [400, 'attachment is empty or not valid base64: c.md']);
 });
@@ -53,14 +66,12 @@ test('the Requirements page: types, Office, 25 MB, 10 files and the New feature 
   assert.deepEqual(no(eleven, feat), [400, 'n10.md was not added: a feature takes up to 10 files.']);
   assert.deepEqual(no(eleven, reqUploadOptions({ owner: 'brief' })), [400, 'n10.md was not added: a brief takes up to 10 documents.']);
   assert.deepEqual(no(null, feat), [400, 'attachments must be a list of files']);
-  const create = { ...reqUploadOptions({ owner: 'feature', create: true }), maxBytesTotal: 10 };   // the cap's wording, on a small cap
+  const create = { ...reqUploadOptions({ owner: 'feature', create: true }), maxBytesTotal: 10 };
   assert.deepEqual(no([up('a.md', 'x'.repeat(6)), up('b.md', 'y'.repeat(6))], create),
     [413, "b.md was not added: a new feature's files can be up to 100 MB in all; add more on the feature page."]);
   const page = { ...feat, maxBytesTotal: 10 };
   assert.deepEqual(no([up('a.md', 'x'.repeat(6)), up('b.md', 'y'.repeat(6))], page), [413, 'b.md was not added: add up to 100 MB at a time.']);
 });
-// Counts createHash calls made by the module under test: the CommonJS crypto is patched and the builtin's ESM named
-// exports re-synced, so the module's live `createHash` binding goes through the spy.
 function hashCalls(fn) {
   const crypto = createRequire(import.meta.url)('node:crypto');
   const spy = mock.method(crypto, 'createHash');
@@ -84,7 +95,6 @@ test('a refused file is never hashed: the hash comes after every check', () => {
     assert.equal(hashCalls(() => { r = validateAttachmentUploads([bad], ASK); }), 0, bad.name);
     assert.equal(r.ok, false);
   }
-  // the first file passed its checks (hashed), the second is refused (not hashed)
   assert.equal(hashCalls(() => validateAttachmentUploads([up('a.md', 'ok'), { name: 'b.md', dataBase64: '' }], ASK)), 1);
 });
 

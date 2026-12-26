@@ -1,17 +1,8 @@
-// The Design chat's Plan list (ui/public/design/plan-list.mjs, L4.12): the mock's Plan card (`planCard()`), then a
-// Retry row per stopped section (`stoppedRows`, M12) and a recovery card per failed section (`FAIL_CARD`, M8), all in
-// one `div.dz-plan-wrap` the chat mounts. It paints the plain object `selectPlanRows` gives:
-// `{count, noun, one, rows:[{key, name, n, state, who:[{agentId, crew}]}], stopped:[{id, name}],
-//   failed:[{id, name, agentId}], canRetry}`.
-// Retry shows only while P2's `continue` would accept it (L4.13): a stopped row is left out until then, and a failed
-// card's Retry stays disabled with its reason. A Retry is disabled while its call is out, and a refusal reads
-// `Could not retry` in its row or card, with the server's word as the title, until the next press. Every string reaches
-// the DOM through `textContent`; a dot's colour is only ever `var(<crew token>)`. Pure: DOM only through `doc`,
-// nothing at import time.
+import { failedTitle } from '../action-errors.mjs';
+import { button, h as make, setAttr } from '../dom.mjs';
 
 const TOKEN_RE = /^--[a-z0-9-]+$/i;
 
-/** The row class per plan-row state; `planned` (and anything unknown) has none. */
 const STATE_CLASS = {
   done: 'is-done',
   active: 'is-active',
@@ -21,43 +12,18 @@ const STATE_CLASS = {
 };
 
 const RETRY_WAIT = 'Available once the others finish';
-const RETRY_REFUSED = 'Could not retry';
+const retryRefused = (why) => failedTitle(why, 'Could not retry', 'May not have retried');
 
 const tokenVar = (crew) => (typeof crew === 'string' && TOKEN_RE.test(crew) ? `var(${crew})` : '');
 const str = (v) => (typeof v === 'string' ? v : v == null ? '' : String(v));
 const list = (v) => (Array.isArray(v) ? v : []);
-/** A stopped or failed record Retry can name: anything else would post an empty section id. */
 const hasId = (s) => typeof s?.id === 'string' && s.id !== '';
 const errorText = (err) => (typeof err === 'string' ? err : typeof err?.message === 'string' ? err.message : '');
 
-// Heading ids for the failed cards' `aria-labelledby`, unique within the document.
 let headSeq = 0;
 
-function make(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
-
-function button(doc, cls, text) {
-  const b = make(doc, 'button', cls, text);
-  b.type = 'button';
-  return b;
-}
-
-function setTitle(node, text) {
-  if (text) node.title = text;
-  else node.removeAttribute('title');
-}
-
-/**
- * @param {{doc: Document, onRetry?: (sectionId: string) => (void|Promise<unknown>), onDetails?: (agentId: string) => void}} o
- *   `onRetry`'s promise keeps the button disabled until it settles; a rejection is the refusal shown
- * @returns {{el: HTMLElement, paint: (model: object) => void, destroy: () => void}}
- */
 export function createPlanList({ doc, onRetry, onDetails }) {
-  let unit = 'section';   // the stage's noun for one section (the model's `one`): a row's count reads "5 sections"
+  let unit = 'section';
   const el = make(doc, 'div', 'dz-plan-wrap');
   el.hidden = true;
   const meta = make(doc, 'span', 'dz-meta');
@@ -69,15 +35,10 @@ export function createPlanList({ doc, onRetry, onDetails }) {
   el.appendChild(card);
 
   let destroyed = false;
-  /** row key -> {row, name, who, n, whoSig} */
   const rows = new Map();
-  /** stopped section id -> {row, name, button} */
   const retryRows = new Map();
-  /** failed section id -> {el, head, intro, note, retry, details, agentId} */
   const failCards = new Map();
-  /** section ids whose Retry is out */
   const pending = new Set();
-  /** section id -> the message of its refused Retry */
   const refused = new Map();
   let canRetryNow = false;
 
@@ -97,7 +58,7 @@ export function createPlanList({ doc, onRetry, onDetails }) {
     const cls = Object.hasOwn(STATE_CLASS, r.state) ? STATE_CLASS[r.state] : '';
     e.row.className = cls ? `dz-plan-row ${cls}` : 'dz-plan-row';
     e.name.textContent = str(r.name);
-    e.n.textContent = Number.isFinite(r.n) ? `${r.n} ${r.n === 1 ? unit : `${unit}s`}` : '';   // "5 sections", "1 slide"
+    e.n.textContent = Number.isFinite(r.n) ? `${r.n} ${r.n === 1 ? unit : `${unit}s`}` : '';
     const who = list(r.who);
     const sig = who.map((w) => `${str(w?.agentId)}=${str(w?.crew)}`).join('|');
     if (sig === e.whoSig) return;
@@ -110,7 +71,6 @@ export function createPlanList({ doc, onRetry, onDetails }) {
     }));
   }
 
-  // One press posts once: the button stays disabled while the call is out, and a refusal stays until the next press.
   async function retry(id) {
     if (destroyed || pending.has(id) || typeof onRetry !== 'function') return;
     pending.add(id);
@@ -136,7 +96,7 @@ export function createPlanList({ doc, onRetry, onDetails }) {
   function makeRetryRow(id) {
     const e = {
       row: make(doc, 'div', 'dz-retry-row'), name: doc.createTextNode(''), state: make(doc, 'small', null, 'stopped'),
-      button: button(doc, 'btn btn-sm', 'Retry'),
+      button: button(doc, 'Retry', { size: 'sm' }),
     };
     const label = make(doc, 'span');
     label.append(e.name, e.state);
@@ -149,8 +109,8 @@ export function createPlanList({ doc, onRetry, onDetails }) {
     e.button.disabled = pending.has(id);
     const ref = refused.has(id);
     e.state.className = ref ? 'dz-retry-err' : '';
-    e.state.textContent = ref ? RETRY_REFUSED : 'stopped';
-    setTitle(e.state, ref ? refused.get(id) : '');
+    e.state.textContent = ref ? retryRefused(refused.get(id)) : 'stopped';
+    setAttr(e.state, 'title', refused.get(id) || null);
   }
 
   function fillRetryRow(e, s) {
@@ -166,10 +126,10 @@ export function createPlanList({ doc, onRetry, onDetails }) {
       el: make(doc, 'section', 'chat-rc-q chat-q dz-fail'),
       head: make(doc, 'h3', 'chat-rc-q-head'),
       intro: make(doc, 'p', 'gate-intro'),
-      note: make(doc, 'p', 'dz-retry-err', RETRY_REFUSED),
+      note: make(doc, 'p', 'dz-retry-err'),
       foot: make(doc, 'div', 'qpanel-foot gate-actions'),
-      retry: button(doc, 'btn btn-sm btn-primary', 'Retry'),
-      details: button(doc, 'btn btn-sm btn-quiet', 'Details'),
+      retry: button(doc, 'Retry', { size: 'sm', variant: 'primary' }),
+      details: button(doc, 'Details', { size: 'sm', variant: 'quiet' }),
       agentId: null,
     };
     e.head.id = headId;
@@ -189,9 +149,10 @@ export function createPlanList({ doc, onRetry, onDetails }) {
 
   function fillFailState(e, id, canRetry) {
     e.retry.disabled = !canRetry || pending.has(id);
-    setTitle(e.retry, canRetry ? '' : RETRY_WAIT);
+    setAttr(e.retry, 'title', canRetry ? null : RETRY_WAIT);
     e.note.hidden = !refused.has(id);
-    setTitle(e.note, refused.get(id) ?? '');
+    e.note.textContent = retryRefused(refused.get(id));
+    setAttr(e.note, 'title', refused.get(id) || null);
   }
 
   function fillFailCard(e, f, canRetry) {
@@ -204,7 +165,6 @@ export function createPlanList({ doc, onRetry, onDetails }) {
     else if (e.details.parentNode !== e.foot) e.foot.appendChild(e.details);
   }
 
-  /** Keyed reconcile: reuse each entry by key, drop the ones no longer listed, return the elements in model order. */
   function reconcile(map, items, keyOf, create, fill, elOf) {
     const seen = new Set();
     const out = [];
@@ -227,7 +187,6 @@ export function createPlanList({ doc, onRetry, onDetails }) {
     return out;
   }
 
-  /** Put `kids` into `parent` in order, moving only what is out of place. */
   function order(parent, kids) {
     let prev = null;
     for (const kid of kids) {
@@ -258,7 +217,6 @@ export function createPlanList({ doc, onRetry, onDetails }) {
       const failEls = reconcile(failCards, list(m.failed).filter(hasId), (f) => `k:${f.id}`,
         (f) => makeFailCard(f.id), (e, f) => fillFailCard(e, f, canRetry), (e) => e.el);
       order(el, [card, ...retryEls, ...failEls]);
-      // A refusal goes with its row or card.
       for (const id of refused.keys()) if (!retryRows.has(`k:${id}`) && !failCards.has(`k:${id}`)) refused.delete(id);
     },
     destroy() {

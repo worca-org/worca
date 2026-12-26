@@ -1,6 +1,7 @@
-// test/run-sequences.test.mjs — plan 04 C3 (README S16): the run sequence store and prepareRunSequence, tested
-// without the server. The traps first: the first member is a ticket; one card links one ticket; tickets are purged
-// after 30 days; a ticket's files go when its run ends.
+import { AUTOMATION_TEMPLATES } from '../src/core/automation-templates.mjs';
+import { buildGraphManifest } from '../src/shared/graph/manifest.mjs';
+import { loadAgentRegistry, DEFAULT_AGENTS_DIR } from '../src/core/agent-registry.mjs';
+import { nothingChangedOf } from '../src/shared/graph/writes-project.mjs';
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync } from 'node:fs';
@@ -11,12 +12,12 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { checkRows } from './helpers/rows.mjs';
-import { createPipeline, recordArtifact } from '../src/core/artifacts.mjs';
+import { createPipeline, recordArtifact, listPipelines } from '../src/core/artifacts.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import {
-  getTicket, markTicketFired, purgeScheduler, recordOutcome, runDueTickets, scheduleStageDir,
+  getTicket, predecessorState, markTicketFired, purgeScheduler, recordOutcome, runDueTickets, scheduleStageDir,
 } from '../src/core/scheduler.mjs';
 import {
   SEQUENCE_ID_RE, SEQUENCE_LIMITS, SEQUENCE_TICKET_REFUSAL, newSequenceId, sequenceFilesDir, removeSequenceFiles,
@@ -37,7 +38,6 @@ const MIN = 60_000;
 const DAY = 86_400_000;
 const DIR = '/tmp/worca-seq-proj';
 const KEY = projectKey(DIR);
-// The page's four plans (spec/shaper-rebuild.txt:105-112), as positions.
 const FOUR = [
   { title: 'Roles and permissions', dependsOn: [] },
   { title: 'Invites', dependsOn: [1] },
@@ -67,7 +67,6 @@ test('create writes four tickets in one go: member 1 due now with the source bra
   assert.equal(made.members.length, 4);
   assert.deepEqual(made.members.map((m) => m.position), [1, 2, 3, 4]);
   const tickets = made.members.map((m) => getTicket(m.ticketId, { withRequest: true }));
-  // The first member is a ticket too, due now.
   assert.equal(tickets[0].status, 'scheduled');
   assert.equal(tickets[0].runAt, new Date(T0).toISOString());
   assert.equal(tickets[0].after, null);
@@ -77,7 +76,6 @@ test('create writes four tickets in one go: member 1 due now with the source bra
     assert.equal(tickets[k].sourceFromPrevious, true);
     assert.equal(tickets[k].request.sourceBranch, undefined, 'no later member names a source branch');
   }
-  // One card links one ticket: no member's ticket carries the card.
   for (const t of tickets) {
     assert.equal(t.askThreadId ?? null, null); assert.equal(t.askCardId ?? null, null);
     assert.equal(t.request.askThreadId, undefined); assert.equal(t.request.askCardId, undefined);
@@ -89,7 +87,6 @@ test('create writes four tickets in one go: member 1 due now with the source bra
   assert.deepEqual(members.map((m) => JSON.parse(m.depends_on)), [[], [1], [1], [3]]);
   assert.deepEqual(JSON.parse(members[0].request), tickets[0].request, "the member keeps the request exactly as its ticket stored it");
   assert.deepEqual(members.map((m) => m.ticket_id), tickets.map((t) => t.id));
-  // In one transaction: a member that cannot be written leaves nothing behind.
   const bad = seqInput();
   bad.members[2] = { ...bad.members[2], title: null };
   assert.throws(() => createRunSequence(bad));
@@ -152,7 +149,7 @@ test('noteMemberPipeline on a canceled sequence removes that member\'s folder: i
   assert.ok(existsSync(sequenceFilesDir(made.id, 3)));
   removeSequenceFiles(made.id);
   assert.equal(existsSync(sequenceFilesDir(made.id)), false);
-  removeSequenceFiles(made.id, [1, 2]);   // never throws
+  removeSequenceFiles(made.id, [1, 2]);
   removeSequenceFiles('../../etc', null);
 });
 
@@ -163,10 +160,8 @@ test('sequenceOfTicket and sequenceOfPipeline answer for the current attempt onl
   assert.equal(sequenceOfTicket('other'), null);
   noteMemberPipeline(m1.ticketId, 'd0000001');
   assert.deepEqual(sequenceOfPipeline('d0000001'), { id: made.id, title: 'Team accounts', position: 1, total: 4 });
-  // A ticket that learned its run before the member did is found through the member's current ticket.
   markTicketFired(m2.ticketId, { pipelineId: 'd0000002', now: T0 });
   assert.deepEqual(sequenceOfPipeline('d0000002'), { id: made.id, title: 'Team accounts', position: 2, total: 4 });
-  // A second attempt: the member takes a new ticket and its old run joins attempts.
   getDb().prepare("UPDATE run_sequence_members SET ticket_id = 'new-ticket', pipeline_id = NULL, attempts = '[\"d0000001\"]' WHERE sequence_id = ? AND position = 1").run(made.id);
   assert.equal(sequenceOfPipeline('d0000001'), null, 'an earlier attempt');
   assert.equal(sequenceOfTicket(m1.ticketId), null, 'an earlier ticket');
@@ -214,7 +209,6 @@ test('readRunSequence: a stop names its waiting runs and what Skip also leaves o
   const v = readRunSequence(made.id);
   assert.equal(v.state, 'stopped');
   assert.deepEqual(v.stop, { position: 3, title: 'Billing data', reason: 'failed', waiting: 1, alsoSkips: ['Billing page'] });
-  // Archived while the next waits: the next member stops the line, could not start.
   const two = createRunSequence(seqInput({ members: seqInput().members.slice(0, 2) }));
   seedPipelineRow({ id: 'f0000011', projectKey: KEY, title: 'Roles', status: 'done', startedAt: new Date(T0).toISOString() });
   markTicketFired(two.members[0].ticketId, { pipelineId: 'f0000011', now: T0 });
@@ -222,11 +216,9 @@ test('readRunSequence: a stop names its waiting runs and what Skip also leaves o
   getDb().prepare("UPDATE pipelines SET archived_at = ? WHERE id = 'f0000011'").run(new Date(T0).toISOString());
   const w = readRunSequence(two.id);
   assert.deepEqual(w.stop, { position: 2, title: 'Invites', reason: 'not-started', waiting: 0, alsoSkips: [] });
-  // The state helpers are re-exported.
   assert.equal(typeof memberStateOf, 'function'); assert.equal(typeof stopOf, 'function');
 });
 
-// Chat flow C15: a sequence that grows from its planning run's plans. Member 1 is that run; the build runs come later.
 const GROW_IN = { v: 1, workflowId: 'wf_build', shared: { mock: true }, overlay: { nodes: { n_task: { model: 'x' } } }, state: 'pending' };
 const growInput = (over = {}) => seqInput({ title: 'Team accounts', members: [{ title: 'Plan: Team accounts', request: req('Plan: Team accounts'), dependsOn: [] }],
   grow: GROW_IN, ...over });
@@ -243,14 +235,12 @@ test('a growing sequence: one member, stored grow, the view\'s grow and plans: t
   assert.equal(v.total, 0, 'no build run yet');
   assert.equal(v.done, 0);
   assert.equal(v.state, 'waiting');
-  // The planning run done, growth pending: working, never done (C15).
   seedPipelineRow({ id: 'e1000001', projectKey: KEY, title: 'Plan', status: 'done', startedAt: new Date(T0).toISOString() });
   noteMemberPipeline(made.members[0].ticketId, 'e1000001');
   const done1 = readRunSequence(made.id);
   assert.equal(done1.state, 'working');
   assert.equal(done1.stop, null);
   assert.deepEqual(sequenceOfPipeline('e1000001'), { id: made.id, title: 'Team accounts', position: 1, total: 0 }, 'the planning run is not counted');
-  // Grown: two build runs at positions 2 and 3 (rows as growth writes them); the counts read them only.
   const ins = getDb().prepare("INSERT INTO run_sequence_members (sequence_id, position, title, depends_on, request, pipeline_id) VALUES (?, ?, ?, '[]', '{}', ?)");
   ins.run(made.id, 2, 'Invites', 'e1000002');
   ins.run(made.id, 3, 'Billing', null);
@@ -269,8 +259,6 @@ test('createRunSequence: a growing sequence starts with exactly one member; a pl
   assert.throws(() => createRunSequence(growInput({ members: [] })), /one member/);
   assert.throws(() => createRunSequence(seqInput({ members: seqInput().members.slice(0, 1) })), /2 to 20 members/);
 });
-
-// ── prepareRunSequence ───────────────────────────────────────────────────────────────────────────────────────────
 
 const AUTO = { id: 'wf_auto', name: 'Auto', auto: true, nodes: [] };
 const DEFAULT = { id: 'wf_default', name: 'Default', nodes: [{ id: 'n_task', kind: 'task', config: {} }] };
@@ -365,7 +353,6 @@ test('prepare refuses, in order, with the texts of C3', async () => {
   ]);
 });
 
-/** An ended planning run of a real project with its plan indexed and the chat's two files attached (spec/flow.js:126). */
 async function planningRun() {
   const dir = gitDir('run-seq');
   dirs.push(dir);
@@ -424,19 +411,16 @@ test('prepare stages each plan under sequences/<id>/<position>: member 4\'s fold
     assert.equal(rq.projectDir, run.projectDir);
     assert.equal(rq.guardrailsId, 'normal'); assert.equal(rq.engine, 'claude'); assert.deepEqual(rq.tags, ['kind:feature']); assert.equal(rq.mock, true);
   }
-  // The overlay goes only to members on the shared workflow.
   assert.deepEqual(r1.overlay, { nodes: { n_plan: { model: 'x' } } });
   assert.equal(r3.overlay, undefined);
   assert.equal(r3.workflowId, 'wf_build'); assert.equal(r3.prompt, 'Store the billing data'); assert.equal(r3.title, 'Billing data');
   assert.equal(r3.internal.planPath, undefined);
   assert.equal(r1.workflowId, 'wf_auto'); assert.equal(r1.title, 'Roles and permissions');
   assert.equal(existsSync(sequenceFilesDir(p.id, 3)), false, 'a member with a brief stages nothing');
-  // createRunSequence takes it as it is.
   const made = createRunSequence(p);
   assert.equal(made.id, p.id);
   removeSequenceFiles(p.id);
 
-  // A refusal of a later member removes the folder.
   const before = listSeqDirs();
   const bad = await prepareRunSequence({ ...input, members: [input.members[0], { title: 'Invites', plan: plan(2, ['missing.png']), dependsOn: [1] }] }, deps);
   assert.equal(bad.ok, false);
@@ -517,7 +501,6 @@ test('prepare: checkShared decides the shared settings every member carries, and
   assert.deepEqual(listSeqDirs(), before);
 });
 
-// Chat flow C15: plans first. One member (the planning run); the build workflow is checked as a member's workflow is.
 const pfInput = (over = {}) => ({ title: 'Team accounts', projectKey: 'proj-git', workflowId: 'wf_build', shared: {},
   plansFirst: { workflowId: 'wf_default', prompt: 'Plan team accounts: roles, invites, billing' }, actor: 'ana', ...over });
 
@@ -527,6 +510,8 @@ test('prepare with plansFirst: one member on the planning workflow, titled Plan:
   const r = await prepareRunSequence(pfInput({ shared: { tags: ['kind:x'], mock: true, overlay: { nodes: { n_task: { model: 'x' } } } } }),
     fakeDeps({ checkShared, leavesPlans: async (tpl) => tpl === DEFAULT }));
   assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(seen[0].workflows, [{ id: 'wf_default', overlay: false }, { id: 'wf_build', overlay: true }],
+    'each workflow once, and the step picks go with the build workflow only');
   const p = r.prepared;
   assert.equal(p.members.length, 1);
   const [m] = p.members;
@@ -538,19 +523,15 @@ test('prepare with plansFirst: one member on the planning workflow, titled Plan:
   assert.deepEqual(p.grow, { v: 1, workflowId: 'wf_build', shared: { guardrailsId: 'normal', tags: ['kind:x'], mock: true },
     overlay: { nodes: { n_task: { model: 'x' } } }, state: 'pending' });
   assert.deepEqual(p.pr, { open: 'draft', mode: 'one' });
-  // The build workflow gets every check a member's workflow gets: the overlay's (given the build template) and the gates.
   assert.equal(seen[0].workflow, BUILD);
   assert.deepEqual(seen[0].workflows.map((w) => [w.id, w.overlay]), [['wf_default', false], ['wf_build', true]]);
-  // A title of its own, kept; Plan: {title} is cut to 120.
   const named = await prepareRunSequence(pfInput({ plansFirst: { workflowId: 'wf_default', prompt: 'p', title: 'Plan the accounts' } }), fakeDeps());
   assert.equal(named.prepared.members[0].title, 'Plan the accounts');
   const long = await prepareRunSequence(pfInput({ title: 'x'.repeat(120) }), fakeDeps());
   assert.equal(long.prepared.members[0].title, `Plan: ${'x'.repeat(114)}`);
-  // createRunSequence takes it as it is: one member, and the Grow stored.
   const made = createRunSequence(p);
   assert.equal(made.members.length, 1);
   assert.deepEqual(readRunSequence(made.id).grow, { state: 'pending', workflowId: 'wf_build' });
-  // A plain prepare carries no grow.
   const plain = await prepareRunSequence(prepInput(), fakeDeps());
   assert.equal(Object.hasOwn(plain.prepared, 'grow'), false);
 });
@@ -633,7 +614,6 @@ test('a member the reviewer stopped holds the next one and stops the sequence', 
   assert.equal(seq.stop.position, 1);
   assert.equal(seq.stop.by, 'reviewer');
   assert.equal(seq.stop.reviewReason, 'the plan said stop');
-  // Read again with no live probe: the reason comes from the stored outcome alone.
   assert.equal(readRunSequence(made.id).stop.reviewReason, 'the plan said stop');
 });
 
@@ -663,4 +643,72 @@ test('a retried member reads its current run: the old attempt\'s reviewer stop d
   const st = readRunSequence(made.id).stop;
   assert.equal(st.reason, 'stopped');
   assert.equal('by' in st, false); assert.equal('reviewReason' in st, false);
+});
+
+test('a build member that changed nothing holds the next one and stops the sequence; a row without the record lets it start', () => {
+  const two = createRunSequence(seqInput({ members: seqInput().members.slice(0, 2) }));
+  seedPipelineRow({ id: 'f0000021', projectKey: KEY, title: 'Roles', status: 'done', startedAt: new Date(T0).toISOString() });
+  markTicketFired(two.members[0].ticketId, { pipelineId: 'f0000021', now: T0 });
+  noteMemberPipeline(two.members[0].ticketId, 'f0000021');
+  assert.equal(readRunSequence(two.id).stop, null, 'an older done row settles');
+  getDb().prepare("UPDATE pipelines SET outcome = ? WHERE id = 'f0000021'").run(JSON.stringify({ nothingChanged: true }));
+  const v = readRunSequence(two.id);
+  assert.equal(v.state, 'stopped');
+  assert.deepEqual(v.stop, { position: 1, title: 'Roles and permissions', reason: 'no-changes', waiting: 1, alsoSkips: ['Invites'] });
+  assert.equal(predecessorState({ kind: 'pipeline', id: 'f0000021' }, { policy: 'hold' }).state, 'bad', 'the gate agrees with the stop');
+});
+
+const outcomeOfEmptyRun = (key) => {
+  const manifest = buildGraphManifest(AUTOMATION_TEMPLATES[key], loadAgentRegistry(DEFAULT_AGENTS_DIR, { userAgentsDir: null }));
+  const flagged = nothingChangedOf({ manifest, workMode: 'git', records: [{ branchDeleted: { reason: 'unchanged' } }] });
+  return flagged ? { nothingChanged: true } : {};
+};
+const seedFirstMember = (pid, key) => {
+  const made = createRunSequence(seqInput({ members: seqInput().members.slice(0, 2) }));
+  seedPipelineRow({ id: pid, projectKey: KEY, title: 'Roles', status: 'done', startedAt: new Date(T0).toISOString() });
+  getDb().prepare('UPDATE pipelines SET outcome = ? WHERE id = ?').run(JSON.stringify(outcomeOfEmptyRun(key)), pid);
+  markTicketFired(made.members[0].ticketId, { pipelineId: pid, now: T0 });
+  noteMemberPipeline(made.members[0].ticketId, pid);
+  return made;
+};
+
+test("a sequence 'plan only, then build' goes on to run 2: the plan-only run's saved outcome has no nothingChanged", async () => {
+  const made = seedFirstMember('f0000051', 'planOnly');
+  const seq = readRunSequence(made.id);
+  assert.equal(seq.stop, null);
+  assert.notEqual(seq.state, 'stopped');
+  const started = [];
+  await runDueTickets({ now: T0 + MIN, start: async (t) => { started.push(t); return { ok: true }; } });
+  assert.equal(started.length, 1, 'member 2 starts');
+});
+
+test('an empty build run still stops the sequence', async () => {
+  const made = seedFirstMember('f0000052', 'fix');
+  const seq = readRunSequence(made.id);
+  assert.equal(seq.state, 'stopped');
+  assert.equal(seq.stop.position, 1);
+  assert.equal(seq.stop.reason, 'no-changes');
+  let started = 0;
+  await runDueTickets({ now: T0 + MIN, start: async () => { started += 1; return { ok: true }; } });
+  assert.equal(started, 0);
+});
+
+test('a growing sequence never flags its planning run as unchanged: growth builds on it whatever it committed', () => {
+  const made = createRunSequence(growInput());
+  seedPipelineRow({ id: 'f0000031', projectKey: KEY, title: 'Plan', status: 'done', startedAt: new Date(T0).toISOString() });
+  markTicketFired(made.members[0].ticketId, { pipelineId: 'f0000031', now: T0 });
+  noteMemberPipeline(made.members[0].ticketId, 'f0000031');
+  getDb().prepare("UPDATE pipelines SET outcome = ? WHERE id = 'f0000031'").run(JSON.stringify({ nothingChanged: true }));
+  assert.equal(readRunSequence(made.id).stop, null);
+  assert.notEqual(readRunSequence(made.id).state, 'stopped');
+});
+
+test('the Runs list row carries nothingChanged from the saved outcome, and only when it is true', async () => {
+  seedPipelineRow({ id: 'f0000041', projectKey: KEY, title: 'Same', status: 'done', startedAt: new Date(T0).toISOString() });
+  seedPipelineRow({ id: 'f0000042', projectKey: KEY, title: 'Built', status: 'done', startedAt: new Date(T0 + 1).toISOString() });
+  getDb().prepare("UPDATE pipelines SET outcome = ? WHERE id = 'f0000041'").run(JSON.stringify({ nothingChanged: true }));
+  getDb().prepare("UPDATE pipelines SET outcome = ? WHERE id = 'f0000042'").run(JSON.stringify({ nothingChanged: false }));
+  const rows = await listPipelines(DIR);
+  assert.equal(rows.find((r) => r.id === 'f0000041').nothingChanged, true);
+  assert.equal('nothingChanged' in rows.find((r) => r.id === 'f0000042'), false);
 });

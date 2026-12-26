@@ -1,10 +1,11 @@
-// test/ask-api-chat-engine.test.mjs — the engine lock over HTTP (cascading-settings-design.md D12).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
+after(endTurnsAndServer);
 useTempHome(after);
 let sandboxHome, srv, base, store, mod;
 const prevEnv = {};
@@ -21,11 +22,13 @@ before(async () => {
   base = `http://127.0.0.1:${srv.address().port}`;
   store = await import('../src/core/ask/store.mjs');
 });
-after(async () => {
+const waitForEveryTurnWhileTheMockIsOn = () => waitFor(() => [...mod._testing.askJobs.values()].every((j) => j.status !== 'running'));
+async function endTurnsAndServer() {
+  await waitForEveryTurnWhileTheMockIsOn();
   if (srv) await Promise.race([new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }), new Promise((r) => { const t = setTimeout(r, 500); t.unref?.(); })]);
   for (const k of Object.keys(prevEnv)) { if (prevEnv[k] === undefined) delete process.env[k]; else process.env[k] = prevEnv[k]; }
   await rm(sandboxHome, { recursive: true, force: true });
-});
+}
 
 function codexChat() {
   const t = store.createThread();
@@ -46,8 +49,6 @@ test('a Claude model in a Codex chat is still refused on POST and PATCH: switchi
   assert.equal(store.getThread(id).model, 'gpt-5.5');
 });
 
-// Task 0 (a) was NOT CONFIRMED (plans/ask-on-codex-spike.md): this codex cannot be locked down, so the real catalog offers
-// no Codex model and a fresh chat cannot pick one. (With a lockable codex both engines are listed: test/ask-chat-engine.test.mjs.)
 test('GET /api/ask/models: per-engine defaults, Codex included; a fresh chat may pick either engine until its first reply', async () => {
   const cat = await (await fetch(`${base}/api/ask/models`)).json();
   assert.equal(cat.models.some((m) => m.engine === 'codex'), true);
@@ -63,7 +64,7 @@ test('GET /api/ask/models: per-engine defaults, Codex included; a fresh chat may
 
 test('an event turn in a Codex chat whose pick is no longer valid falls back to the Codex default only — never to Claude', async () => {
   const t = store.createThread();
-  store.updateThread(t.id, { model: 'gpt-5.5', effort: 'none' });   // an effort this Codex model does not offer
+  store.updateThread(t.id, { model: 'gpt-5.5', effort: 'none' });
   store.appendMessage(t.id, { role: 'user', text: 'hi' });
   store.appendMessage(t.id, { role: 'assistant', text: 'here', status: 'done', model: 'gpt-5.5', effort: 'low',
     blocks: [{ kind: 'card', id: 'card_00000901', state: 'proposed', card: { type: 'schedule', summary: 'Start now' } }] });
@@ -79,7 +80,7 @@ test('an event turn in a Codex chat whose pick is no longer valid falls back to 
 
 test('an event turn in a Codex chat whose model left the catalog stays on Codex and says so in the chat', async () => {
   const t = store.createThread();
-  store.updateThread(t.id, { model: 'gpt-retired-9', effort: 'low', engine: 'codex' });   // no catalog knows this id
+  store.updateThread(t.id, { model: 'gpt-retired-9', effort: 'low', engine: 'codex' });
   store.appendMessage(t.id, { role: 'user', text: 'hi' });
   store.appendMessage(t.id, { role: 'assistant', text: 'here', status: 'done', model: 'gpt-retired-9', effort: 'low',
     blocks: [{ kind: 'card', id: 'card_00000902', state: 'proposed', card: { type: 'schedule', summary: 'Start now' } }] });
@@ -111,7 +112,6 @@ test('a Cursor catalog model is an unknown model to Ask: refused before anything
 });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-/** The thread's turn is over (askJobs no longer says running): never end a test with a turn alive. */
 async function idle(id) {
   for (let i = 0; i < 500 && mod._testing.askJobs.get(id)?.status === 'running'; i++) await sleep(10);
   assert.notEqual(mod._testing.askJobs.get(id)?.status, 'running', 'the turn settled');
@@ -134,7 +134,6 @@ test('POST …/engine dryRun previews the switch and writes nothing (#943)', asy
 });
 
 test('POST …/engine dryRun names the PDFs and the MCP servers the destination cannot take (#943)', async (t) => {
-  // General holds one remote server: Claude attaches it, Codex takes stdio servers only (unattachableMcp).
   const { addManualServer, putMember, deleteMember } = await import('../src/core/mcp/store.mjs');
   const def = await addManualServer('docs', { type: 'http', url: 'https://docs.example.com/mcp', fields: [] });
   await putMember('general', 'manual:docs', { enabled: true, values: {} }, { def });
@@ -215,6 +214,35 @@ test('refused, nothing changes: a running turn, a model the destination does not
   assert.deepEqual([store.getThread(id).engine, store.getThread(id).sessionId], ['codex', null], 'a fresh Codex session, not the old one');
 });
 
+test('what lands in the chat while a switch runs its checks counts: a reply, another switch and new turns refuse it, and nothing changes', async (t) => {
+  const { ctx } = mod._testing;
+  const textOf = ctx.askEngineSwitchText;
+  const during = async (land) => {
+    const id = codexChat();
+    t.mock.method(ctx, 'askEngineSwitchText', (...a) => { queueMicrotask(() => land(id)); return textOf(...a); }, { times: 1 });
+    const { status, body } = await SWITCH(id, { engine: 'claude', model: 'claude-opus-5-5', effort: 'high', dropTurns: 0 });
+    mod._testing.askJobs.delete(id);
+    return { id, answer: [status, body.code], dropped: body.droppedTurns };
+  };
+  const reply = await during((id) => mod._testing.askJobs.set(id, { status: 'running' }));
+  assert.deepEqual([reply.answer, store.getThread(reply.id).engine], [[409, 'TURN_IN_FLIGHT'], 'codex']);
+  const other = await during((id) => store.switchThreadEngine(id, { engine: 'claude', model: 'claude-sonnet-5', effort: 'high', text: 'moved', blocks: [] }));
+  assert.deepEqual([other.answer, store.getThread(other.id).model], [[409, 'engine-changed'], 'claude-sonnet-5']);
+  const turns = await during((id) => { for (const c of 'xy') { store.appendMessage(id, { role: 'user', text: c.repeat(250_000) }); store.appendMessage(id, { role: 'assistant', text: 'ok', status: 'done', engine: 'codex' }); } });
+  assert.deepEqual([turns.answer, store.getThread(turns.id).engine], [[409, 'confirm-dropped-turns'], 'codex']);
+  assert.ok(turns.dropped >= 1);
+});
+
+test('a switch is written in one go with its last look at the chat: no reply can start in between', async (t) => {
+  const { ctx } = mod._testing;
+  const textOf = ctx.askEngineSwitchText;
+  const id = codexChat();
+  const engines = [];
+  t.mock.method(ctx, 'askEngineSwitchText', (...a) => { queueMicrotask(() => engines.push(store.getThread(id).engine)); return textOf(...a); });
+  assert.equal((await SWITCH(id, { engine: 'claude', model: 'claude-opus-5-5', effort: 'high' })).status, 200);
+  assert.deepEqual(engines, ['codex', 'claude', 'claude'], 'the preview, the last look, the write');
+});
+
 test('after a switch an event turn runs on the new engine', async () => {
   const id = codexChat();
   assert.equal((await SWITCH(id, { engine: 'claude', model: 'claude-opus-5-5', effort: 'high', dropTurns: 0 })).status, 200);
@@ -236,7 +264,7 @@ test('a chat with no reply yet and a Workflows chat cannot switch', async () => 
 
 test('a destination its checks refuse is refused at the preview already, and nothing changes', async () => {
   const id = codexChat();
-  assert.equal((await send('POST', '/api/settings', { askMaxBudgetUsd: 5 })).status, 200);   // a per-turn cost cap: an unpriced model cannot keep it
+  assert.equal((await send('POST', '/api/settings', { askMaxBudgetUsd: 5 })).status, 200);
   try {
     const plan = await SWITCH(id, { engine: 'copilot', model: 'copilot/gpt-5.4', effort: 'high', dryRun: true });
     assert.equal(plan.status, 409, JSON.stringify(plan.body));
@@ -253,8 +281,6 @@ test('the dropped count includes the switch\'s own row, as the first turn after 
   const id = codexChat();
   store.appendMessage(id, { role: 'user', text: 'x'.repeat(399_900) });
   store.appendMessage(id, { role: 'assistant', text: 'ok', status: 'done', model: 'gpt-5.5', effort: 'low', engine: 'codex' });
-  // Opus 5.5's budget is 400 000 characters: the two turns take 399 985 with their separators, 400 024 with the
-  // "System: Switched from Codex to Claude" row.
   const plan = await SWITCH(id, { engine: 'claude', model: 'claude-opus-5-5', effort: 'high', dryRun: true });
   assert.deepEqual(plan.body.transcript, { totalTurns: 2, droppedTurns: 1 });
 });

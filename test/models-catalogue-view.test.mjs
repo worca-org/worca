@@ -1,7 +1,3 @@
-// test/models-catalogue-view.test.mjs — the Catalogue tab drawn (models-menu P4 Task 5): renderCatalogue (toolbar,
-// harness groups, sub-headers, the hide switch, 44px rows, nothing matches), buildModelPanel (actions by source,
-// facts, secrets, limits, uses, the Test reasons, the state word) and renderModelPanel, plus the CSS that keeps the
-// panel beside Ask's column and the wide list scrolling sideways. The fixture is the shared one (Task 4).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -22,11 +18,9 @@ const grp = (root, engine) => root.querySelector(`section.mdl-grp[data-engine="$
 const subH = (root, engine, key) => grp(root, engine).querySelector(`.mdl-sub-h[data-sub="${key}"]`);
 const rowEl = (root, id) => [...root.querySelectorAll('.mdl-row[data-id]')].find((r) => r.dataset.id === id);
 const texts = (els) => [...els].map((e) => e.textContent);
-/** A chip's word without its count. */
 const chipWord = (chip) => [...chip.childNodes].filter((n) => n.nodeType === 3).map((n) => n.nodeValue).join('');
 const panelOf = (d, id) => buildModelPanel(d, id);
 const fact = (panel, k) => panel.facts.find((f) => f.k === k);
-/** The fixture with `more` added to one list. */
 const plus = (list, ...more) => data({ [list]: [...data()[list], ...more] });
 
 test('1: the toolbar: search, the filter chips with counts, the Source select', () => {
@@ -130,7 +124,6 @@ test('2: a ready harness with no models draws its head folded, and when opened o
 
 test('3: a ready harness says so; a used row and the open row wear their classes', () => {
   const doc = docOf();
-  // A used Codex built-in keeps the unready Codex listed, so its state word shows.
   const uses = { 'gw-claude': [{ kind: 'role', engine: 'claude', key: 'deep', label: 'Deep' }, { kind: 'step', engine: 'claude', key: 'plan', label: 'Plan' }],
     'gpt-6-luna': [{ kind: 'step', engine: 'codex', key: 'review', label: 'Review' }] };
   const d = data({ uses, engines: [{ name: 'claude', ready: true }, { name: 'codex', ready: false }] });
@@ -410,8 +403,6 @@ test('CSS: the list scrolls sideways in its box; the panel sits under the top ba
 });
 
 test('CSS: your own model\'s tile shows worca\'s white W on the blue gradient, not a white disc (CAT-11)', () => {
-  // The asset is a white disc holding a black W: brightness(0) invert(1) painted the whole disc white (walk 5, 45% of
-  // the tile white). invert(1) turns the W white and the disc black; screen drops the black over the gradient.
   const own = cssRules(readStyleCss()).filter((r) => r.sel === '.mdl-mark.own img' && !r.media).map((r) => r.body.replace(/\s+/g, '')).join(';');
   assert.match(own, /filter:invert\(1\)/);
   assert.match(own, /mix-blend-mode:screen/);
@@ -422,4 +413,27 @@ test('CSS: the row a #models/model/<id> address reveals lights up while found, w
   const found = cssRules(readStyleCss()).filter((r) => /\.is-found\b/.test(r.sel) && /\.mdl-row\b/.test(r.sel));
   assert.ok(found.some((r) => !r.media && /animation:settingFound/.test(r.body.replace(/\s+/g, ''))), 'a found row runs the found fade');
   assert.ok(found.some((r) => /prefers-reduced-motion/.test(r.media) && /box-shadow/.test(r.body)), 'and keeps its ring when motion is reduced');
+});
+
+test('an Antigravity merge banner names the model and its count and carries the Merge button\'s data', () => {
+  const doc = docOf();
+  const d = { ...plus('models', { id: 'gemini-4-carbon-low', label: 'Gemini Carbon (Low) (AGY)', engine: 'gemini' }),
+    agyVariants: [{ base: 'gemini-4-carbon', name: 'Gemini Carbon', efforts: ['low', 'medium', 'high'], variants: [{}, {}, {}], uses: 2 }] };
+  const root = draw(doc, d, view({ fold: { gemini: false } }));
+  const note = grp(root, 'gemini').querySelector('.mdl-note.mdl-agy-merge');
+  assert.equal(note.querySelector('.mdl-agy-merge-tx').textContent, 'Gemini Carbon is in the catalogue 3 times, once per effort.');
+  const go = note.querySelector('button.mdl-agy-merge-go');
+  assert.equal(go.textContent, 'Merge');
+  assert.deepEqual({ ...go.dataset }, { base: 'gemini-4-carbon', name: 'Gemini Carbon', count: '3', variants: '3', uses: '2', efforts: 'low · medium · high', loses: '' });
+  assert.equal(draw(doc).querySelector('.mdl-agy-merge'), null);
+});
+
+test('an Antigravity merge banner counts an existing base entry and never reads "1 times"', () => {
+  const doc = docOf();
+  const d = { ...plus('models', { id: 'gemini-4-neon-low', label: 'Gemini Neon (Low) (AGY)', engine: 'gemini' }),
+    agyVariants: [{ base: 'gemini-4-neon', name: 'Gemini Neon', efforts: ['low'], effortsAfter: ['low', 'medium'], variants: [{}], baseExists: true, uses: 1 }] };
+  const note = grp(draw(doc, d, view({ fold: { gemini: false } })), 'gemini').querySelector('.mdl-note.mdl-agy-merge');
+  assert.equal(note.querySelector('.mdl-agy-merge-tx').textContent, 'Gemini Neon is in the catalogue 2 times: the model and 1 effort variant.');
+  assert.deepEqual({ ...note.querySelector('button.mdl-agy-merge-go').dataset },
+    { base: 'gemini-4-neon', name: 'Gemini Neon', count: '2', variants: '1', baseExists: '1', uses: '1', efforts: 'low · medium', loses: '' });
 });

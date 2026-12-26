@@ -1,15 +1,8 @@
-// Persistence for the Ask Worca chat (ask-worca-design.md §7): ask_threads,
-// ask_messages, ask_attachments, ask_run_links over db.mjs. Everything here is
-// SYNCHRONOUS (node:sqlite) and goes through getDb()/prepare()/tx() — never
-// node:sqlite directly. tx() is NOT re-entrant (db.mjs:897): the server must never
-// call a writer from inside its own tx(). Attachment bodies live on disk under
-// <worcaHome>/ask/<threadId>/att/<attachmentId><ext> — the path is built from the
-// ROW ID plus the row's kind/mime (attachment-kind.mjs), never from the
-// user-supplied name. Text kinds stay `.txt`/utf8; binary kinds (#398) keep the
-// extension of their SNIFFED mime and raw bytes.
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, lstatSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { mkdirSync, writeFileSync, lstatSync, realpathSync } from 'node:fs';
+import { inRealFolderSync, removeFolderTreeSync } from '../real-folder.mjs';
+import { basename, join, relative } from 'node:path';
+import { readRegularBytesSync, readRegularTextSync, regularFileUnder } from '../regular-file.mjs';
 import { getDb, prepare, tx } from '../db.mjs';
 import { worcaHome } from '../projects.mjs';
 import { agentIdentityFor } from '../agent-pool.mjs';
@@ -18,36 +11,38 @@ import { currentOwner } from '../billing.mjs';
 import { extensionForAttachment } from './attachment-kind.mjs';
 import { mergeContexts } from './contexts.mjs';
 import { isSurfaceMode } from './thread-modes.mjs';
+import { PATCHABLE_CARD_TYPES } from './proposal-kinds.mjs';
 import { supersedeSafeBlock } from '../../shared/ask-merge-safe.mjs';
 import { RUN_QUESTION_TYPE } from '../../shared/run-question.mjs';
 
 export const ASK_ID_RE = /^[a-z]+_[0-9a-f]{8}$/;
 const ROLES = new Set(['user', 'assistant', 'system']);
 
-/** `<prefix>_<8 hex>` — prefixes: ask (thread), askm (message), att, card. */
 export function newAskId(prefix) { return `${prefix}_${randomBytes(4).toString('hex')}`; }
-/** New top-level root next to store/ — attachment bodies only (docs/storage.md). */
 export function askRoot() { return join(worcaHome(), 'ask'); }
-/**
- * `<askRoot>/<thread>/att`. The id is the only thing between this path and the rest
- * of the disk, so it is shape-checked here rather than at each caller: a thread row
- * the store never minted (raw SQL, a foreign writer, a future import) with id `..`
- * aimed the write at <home>/ask/att and `../../etc` outside the worca home entirely.
- * Throws rather than returning null so no caller can build a path from the failure.
- */
 export function attachmentsDir(threadId) {
   if (typeof threadId !== 'string' || !ASK_ID_RE.test(threadId)) throw new Error('attachmentsDir: refusing a thread id the store never minted');
   return join(askRoot(), threadId, 'att');
 }
 
-/** Ask's output folder for one chat — $WORCA_ASK_OUT in its run_command shells (commands.mjs). What Ask saves there,
- *  show_files may show. Under the thread folder, so deleteThread's rm -r of ask/<id> removes it. */
 export function askOutDir(threadId) {
   if (typeof threadId !== 'string' || !ASK_ID_RE.test(threadId)) throw new Error('askOutDir: refusing a thread id the store never minted');
   return join(askRoot(), threadId, 'out');
 }
-/** The chat's output folder as a Files tab root (the tool routes' spec 'out', issue 1064 D7): the folder (lstat: a link
- *  in its place is not the folder), else ROOT_GONE (409 on the tool routes). */
+export function inThreadFolder(threadId, name, fn) {
+  if (typeof threadId !== 'string' || !ASK_ID_RE.test(threadId)) throw new Error('inThreadFolder: refusing a thread id the store never minted');
+  try { return inRealFolderSync(askRoot(), join(askRoot(), threadId, name), fn); }
+  catch (err) {
+    if (err?.code !== 'ENOTDIR') throw err;
+    throw Object.assign(new Error(`this chat's "${name}" folder was replaced by a link, so nothing was saved or read there; start a new chat`), { code: 'CHAT_FOLDER' });
+  }
+}
+export function threadFolder(threadId, name) {
+  inThreadFolder(threadId, name, () => {});
+  // Why: Resolve only the root: a link swapped in after the check would
+  // decide which folder this chat may read and write.
+  return join(realpathSync.native(askRoot()), threadId, name);
+}
 export function askOutRoot(threadId) {
   const dir = askOutDir(threadId);
   let isDir = false;
@@ -56,10 +51,6 @@ export function askOutRoot(threadId) {
   return { roots: [{ kind: 'dir', dir, root: 'out', member: null, label: 'Chat output' }], root: 'out', label: 'Chat output' };
 }
 
-/** 1.4: a chat's folder (its attachments, worktrees, skill mounts, output) belongs to the agent user of the person
- *  whose turns run in it (agent-pool.mjs): with a pool, `ask/<thread>` gets that user's own group, setgid 2770, and
- *  `ask/` is sticky, so no other person's agent can read, edit or swap what this chat's agent loads. Made here when it
- *  is not there yet; refused (throws) when it is a link or another user's folder. A no-op without a pool group. */
 export function claimThreadDir(threadId, owner = currentOwner()) {
   const id = agentIdentityFor(owner);
   if (!Number.isInteger(id?.runGid)) return;
@@ -82,30 +73,17 @@ function rowToThread(r) {
     id: r.id, title: r.title ?? null, createdAt: r.created_at, updatedAt: r.updated_at,
     model: r.model ?? null, effort: r.effort ?? null, sessionId: r.session_id ?? null,
     context: parse(r.context, null),
-    // Context chips (contexts.mjs): accumulated across turns, origin first. NULL (a chat from
-    // before v46) reads as [] — no indicator.
     contexts: Array.isArray(contexts) ? contexts : [],
     totals: { ...emptyTotals(), ...(parse(r.totals, {}) || {}) },
-    // The thread's owner (identity.mjs actor); null = ownerless (before attribution).
     createdBy: r.created_by ?? null,
-    // MCP registry §9.4: the picker's switched-off {sets, members}; null = none (v45).
     mcpOff: parse(r.mcp_off, null),
-    // Agent mode (#574): NULL (every chat before v51, and a new one) reads as on.
     agentMode: r.agent_mode == null ? true : r.agent_mode !== 0,
-    // The engine the chat is locked to (#635): written with the model on every turn. NULL (a chat from
-    // before v53) is read from its model (ask/models.mjs chatEngine).
     engine: r.engine ?? null,
-    // #948 s2 (v75): archive and pin timestamps; null = not archived / not pinned.
     archivedAt: r.archived_at ?? null,
     pinnedAt: r.pinned_at ?? null,
-    // #948 s3 (v76): the chat's topic group; null = ungrouped.
     groupId: r.group_id ?? null,
-    // v110: the chat's active design as stored (designs.id). The RAW pick, possibly stale (a deleted design, another
-    // chat's): readers use design/chat-thread.mjs designIdForThread, which falls back to the chat's newest design.
     activeDesignId: r.active_design_id ?? null,
-    // v117 (chat flow C4): when the chat first read outside content; null = never. Its proposals then ask first.
     readOutside: r.read_outside ?? null,
-    // Workflows view (v54): a composer chat's mode and the canvas its last message carried. Absent on Ask chats.
     ...(r.mode ? { mode: r.mode } : {}),
     ...(r.composer ? { composer: parse(r.composer, null) } : {}),
   };
@@ -123,9 +101,7 @@ function rowToMessage(r) {
 function rowToAttachment(r) {
   return {
     id: r.id, threadId: r.thread_id, messageId: r.message_id ?? null, name: r.name, bytes: r.bytes,
-    kind: r.kind ?? 'text', mime: r.mime ?? null, // pre-v27 rows carry neither column value: they are text
-    // v64: a show_files copy remembers where it came from. Only the flag leaves the store: the path itself is read by
-    // attachmentSourcePath for Show in folder and never reaches the browser.
+    kind: r.kind ?? 'text', mime: r.mime ?? null,
     hasSource: r.source_path != null,
     createdAt: r.created_at,
   };
@@ -134,18 +110,16 @@ function rowToRunLink(r) {
   return {
     threadId: r.thread_id, runId: r.run_id, pipelineId: r.pipeline_id ?? null, cardId: r.card_id ?? null,
     status: r.status ?? null, phase: r.phase ?? null,
-    commentIds: parse(r.comment_ids, null) || [],     // v22: diff comments this run addresses
-    origin: r.origin ?? 'track',                      // v111: NULL (an older row) reads as track
+    commentIds: parse(r.comment_ids, null) || [],
+    origin: r.origin ?? 'track',
     createdAt: r.created_at,
   };
 }
 
-// ── threads ─────────────────────────────────────────────────────────────────
-
 export function createThread({ title = null, model = null, effort = null, createdBy = null, mode = null } = {}) {
   getDb();
   const id = newAskId('ask');
-  claimThreadDir(id);   // 1.4: before an attachment lands in it
+  claimThreadDir(id);
   const t = now();
   prepare('INSERT INTO ask_threads (id, title, created_at, updated_at, model, effort, totals, created_by, mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .run(id, title, t, t, model, effort, JSON.stringify(emptyTotals()), createdBy || null, isSurfaceMode(mode) ? mode : null);
@@ -158,22 +132,10 @@ export function getThread(id) {
   return r ? rowToThread(r) : null;
 }
 
-/** The History search as a LIKE operand: a substring match where `%`, `_` and `\` in the user's text match themselves
- *  (every LIKE here says ESCAPE '\'). */
 const likeContains = (q) => `%${q.replace(/[\\%_]/g, '\\$&')}%`;
 const searchText = (query) => (typeof query === 'string' ? query.trim() : '');
-/** The search reads only messages the person sees as text: a synthetic event row (a card action, a terminal exit) keeps
- *  the model-facing `[worca event] …` line as its `text` and shows a notice block instead. `blocks` is JSON.stringify'd, so
- *  the bare `"synthetic":true` can only be that flag (a string value escapes its quotes); COALESCE keeps rows with no
- *  blocks (a NULL here would drop every plain user message). A row a voice merge replaced (superseded_by) is hidden from
- *  the person, so it is not searched either. */
 const SEARCHED_MESSAGE = `NOT (m.role = 'user' AND COALESCE(m.blocks, '') LIKE '%"synthetic":true%') AND m.superseded_by IS NULL`;
 
-/** WHERE for a thread list: the owner filter (shared deployments) AND the surface (D9): a surface mode (thread-modes.mjs)
- *  lists only its own threads; null and 'plain' (the browser extension) list plain chats, chats with a design included.
- *  `mode: 'any'` (the History "Delete all" count, which deletes composer chats too) skips the surface filter. A `query` (the History search) also
- *  keeps only chats whose title OR any message's text holds it — case-insensitive (SQLite's LIKE folds ASCII only).
- *  `alias` must name the threads table: the message subquery has an `id` of its own. */
 function listWhere(visibleTo, mode, alias, query, { show = null, ids = null, designs = false } = {}) {
   const where = [];
   const args = [];
@@ -182,10 +144,8 @@ function listWhere(visibleTo, mode, alias, query, { show = null, ids = null, des
     if (isSurfaceMode(mode)) { where.push(`${alias}mode = ?`); args.push(mode); }
     else where.push(`${alias}mode IS NULL`);
   }
-  // #948 s2: 'all' = not archived, 'archived' = archived only; null (every caller before s2) = both.
   if (show === 'all') where.push(`${alias}archived_at IS NULL`);
   else if (show === 'archived') where.push(`${alias}archived_at IS NOT NULL`);
-  // The Chats column's Designs view: only chats with a design (designs.thread_id, which a chat's start_design sets too).
   if (designs) where.push(`EXISTS (SELECT 1 FROM designs d WHERE d.thread_id = ${alias}id)`);
   if (Array.isArray(ids)) {
     if (!ids.length) where.push('0');
@@ -193,7 +153,6 @@ function listWhere(visibleTo, mode, alias, query, { show = null, ids = null, des
   }
   const q = searchText(query);
   if (q) {
-    // #948 s3: a chat also matches through its topic group's name.
     where.push(`(${alias}title LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM ask_messages m WHERE m.thread_id = ${alias}id AND m.text LIKE ? ESCAPE '\\' AND ${SEARCHED_MESSAGE})`
       + ` OR EXISTS (SELECT 1 FROM ask_chat_groups g WHERE g.id = ${alias}group_id AND g.name LIKE ? ESCAPE '\\'))`);
     args.push(likeContains(q), likeContains(q), likeContains(q));
@@ -203,8 +162,6 @@ function listWhere(visibleTo, mode, alias, query, { show = null, ids = null, des
 
 const EXCERPT_BEFORE = 30;
 const EXCERPT_CHARS = 90;
-/** One line of `text` around the first hit of `q` (whitespace collapsed, … where it was cut): the History row shows it
- *  under the title of a chat that matched on a message, not on its title. Plain text — the client sets textContent. */
 function excerptAround(text, q) {
   const flat = String(text ?? '').replace(/\s+/g, ' ').trim();
   const at = flat.toLowerCase().indexOf(q.replace(/\s+/g, ' ').toLowerCase());
@@ -213,23 +170,11 @@ function excerptAround(text, q) {
   return `${from > 0 ? '…' : ''}${flat.slice(from, to)}${to < flat.length ? '…' : ''}`;
 }
 
-/** Whether the chat itself started a link's run: a run card's or a Changes card's Start (the link carries its card id)
- *  or a member of a sequence the chat started (run-sequences.mjs linkMemberRun writes those with no card id). A
- *  track_run link is neither. */
 export const linkStartedByChat = (l) => !!l && (!!l.cardId || l.origin === 'sequence');
-/** linkStartedByChat over an ask_run_links row `l`, for SQL. `IS`, never `=`: an older row's origin is NULL, and
- *  NOT (… OR NULL) would be NULL, so that row would count as neither started nor tracked. */
 const STARTED_LINK_SQL = "(l.card_id IS NOT NULL OR l.origin IS 'sequence')";
 
-/** The runs a list row names as started by its chat (the Chats column draws them under it), oldest first. */
 const STARTED_REFS_MAX = 50;
 
-/** A list row's link counts and what the chat did (the Chats column's kind icon), over `t`. A run the chat started
- *  (STARTED_LINK_SQL) is a run card's launch, linked WITH the card id, or a member of a sequence it started, linked
- *  without one; a track_run link has neither. A later track of a run the chat started only patches the row, so it stays
- *  started. A workflow card is a propose_workflow (`workflow`) or build_workflow (`workflow-build`) card in
- *  any state. The LIKE skips messages that cannot hold one before json_each parses any. `design_id` is the chat's active
- *  design, by the rule of design/chat-thread.mjs designIdForThread (the stored pick while it is the chat's, else its newest). */
 const LIST_FACTS_SQL = `(SELECT count(*) FROM ask_run_links l WHERE l.thread_id = t.id) AS run_links,
            (SELECT count(*) FROM ask_run_links l WHERE l.thread_id = t.id AND ${STARTED_LINK_SQL}) AS started_runs,
            (SELECT count(*) FROM ask_run_links l WHERE l.thread_id = t.id AND NOT ${STARTED_LINK_SQL}) AS tracked_runs,
@@ -242,23 +187,19 @@ const LIST_FACTS_SQL = `(SELECT count(*) FROM ask_run_links l WHERE l.thread_id 
            COALESCE((SELECT d.id FROM designs d WHERE d.id = t.active_design_id AND d.thread_id = t.id),
                     (SELECT d.id FROM designs d WHERE d.thread_id = t.id ORDER BY d.created_at DESC, d.id DESC LIMIT 1)) AS design_id`;
 
-/** A thread as the browser gets it (chat flow C4): `readOutside` stays on the server, where the start verdict reads it. */
 export function browserThread(t) {
   if (!t || typeof t !== 'object') return t;
   const { readOutside: _outside, ...rest } = t;
   return rest;
 }
 
-/** A list row: the thread without its composer canvas (nor `readOutside`, C4), its link counts and, for a message hit, the excerpt. */
 function toListRow(r, q) {
   const { composer: _canvas, readOutside: _outside, ...t } = rowToThread(r);
-  // #948 s3: a group-name hit says so (the top-bar search prints "Group · NAME"); a title hit says nothing.
   const match = !q || r.title_hit ? {}
     : r.group_hit != null ? { match: { group: r.group_hit } }
     : r.hit_text != null ? { match: { snippet: excerptAround(r.hit_text, q) } } : {};
   const refs = parse(r.started_refs, []);
   return { ...t, runLinks: r.run_links, startedRuns: r.started_runs, trackedRuns: r.tracked_runs, hasWorkflowCard: !!r.workflow_card,
-    // Each run this chat started (a run card's, a sequence member's): { runId, pipelineId } (pipelineId null until the run's first state).
     startedRunRefs: Array.isArray(refs) ? refs.map(([runId, pipelineId]) => ({ runId, pipelineId: pipelineId ?? null })) : [],
     worktrees: r.worktrees, ...(r.design_id ? { designId: r.design_id } : {}), ...match };
 }
@@ -268,7 +209,6 @@ export function listThreads({ limit = 50, visibleTo = null, mode = null, query =
   const n = Number.isInteger(limit) && limit > 0 ? limit : 50;
   const q = searchText(query);
   const w = listWhere(visibleTo, mode, 't.', q);
-  // A search also reads whether the title holds the text and, if not, the first message that does (its excerpt).
   const hit = q ? `,
            (t.title LIKE ? ESCAPE '\\') AS title_hit,
            (SELECT m.text FROM ask_messages m WHERE m.thread_id = t.id AND m.text LIKE ? ESCAPE '\\' AND ${SEARCHED_MESSAGE} ORDER BY m.seq LIMIT 1) AS hit_text,
@@ -277,11 +217,9 @@ export function listThreads({ limit = 50, visibleTo = null, mode = null, query =
     SELECT t.*, ${LIST_FACTS_SQL}${hit}
     FROM ask_threads t${w.sql} ORDER BY t.updated_at DESC, t.id LIMIT ?
   `).all(...(q ? [likeContains(q), likeContains(q), likeContains(q)] : []), ...w.args, n);
-  // A list row never carries the composer canvas (up to 256 KB each): getThread does.
   return rows.map((r) => toListRow(r, q));
 }
 
-/** #948 s2: the Chats column's sort keys. `expr` is SQL over `t`; the page also selects it AS sort_key for the cursor. */
 const THREAD_SORT_SQL = Object.freeze({
   activity: { expr: 't.updated_at', desc: true },
   created: { expr: 't.created_at', desc: true },
@@ -300,11 +238,6 @@ function decodeCursor(s, sort) {
   return o;
 }
 
-/**
- * One page of the Chats column: pinned first, then `sort`, then id. `cursor` is the previous page's answer (null for
- * the first page); the answer's `cursor` is null on the last page. `show`: 'all' | 'archived' | null; `ids` limits the
- * page to those threads (Show = Needs you). Throws `code: 'BAD_CURSOR'` for a cursor of another sort or garbage.
- */
 export function listThreadsPage({ limit = 50, visibleTo = null, mode = null, query = '', show = null, sort = 'activity', cursor = null, ids = null, designs = false } = {}) {
   getDb();
   const s = THREAD_SORT_SQL[sort] ? sort : 'activity';
@@ -335,8 +268,6 @@ export function listThreadsPage({ limit = 50, visibleTo = null, mode = null, que
   };
 }
 
-/** #948 s2: archive (on) or unarchive. Never bumps updated_at (Last activity keeps its order); a second archive keeps
- *  the first time. The thread, or null when it does not exist. */
 export function setArchived(id, on) {
   getDb();
   const info = on
@@ -345,16 +276,12 @@ export function setArchived(id, on) {
   return info.changes ? getThread(id) : null;
 }
 
-/** Chat flow C4: the chat read outside content (a web page, a tracker's issue, a command's output, a page the browser
- *  extension sent, a quoted file). Keeps the first time, as setArchived does; never bumps updated_at and is never
- *  cleared. The thread, or null when it does not exist. */
 export function markReadOutside(threadId) {
   getDb();
   const info = prepare('UPDATE ask_threads SET read_outside = COALESCE(read_outside, ?) WHERE id = ?').run(now(), threadId);
   return info.changes ? getThread(threadId) : null;
 }
 
-/** #948 s2: pin (on) or unpin, the same rules as setArchived. */
 export function setPinned(id, on) {
   getDb();
   const info = on
@@ -363,23 +290,15 @@ export function setPinned(id, on) {
   return info.changes ? getThread(id) : null;
 }
 
-/** v110: the chat's active design (a designs.id, or null). Never bumps updated_at (a switch does not reorder History),
- *  and checks no membership: callers resolve the target first (design/chat-thread.mjs selectThreadDesign). True when a
- *  row changed (the thread exists). */
 export function setActiveDesign(threadId, designId) {
   getDb();
   return prepare('UPDATE ask_threads SET active_design_id = ? WHERE id = ?').run(typeof designId === 'string' ? designId : null, threadId).changes > 0;
 }
 
-/** v110: a deleted design is no chat's pick any more. The number of chats it was active in. */
 export function clearActiveDesign(designId) {
   getDb();
   return Number(prepare('UPDATE ask_threads SET active_design_id = NULL WHERE active_design_id = ?').run(designId).changes);
 }
-
-// ── chat topic groups (#948 s3, v76) ─────────────────────────────────────────
-// A chat names its group in ask_threads.group_id (one at most). A group is never empty: a move, a Remove from group
-// or a chat delete that leaves it with no chat deletes it in the same transaction (run groups' removeFromGroup rule).
 
 export class ChatGroupError extends Error {
   constructor(code, message, status = 400) { super(message); this.code = code; this.status = status; }
@@ -401,11 +320,9 @@ function nameSourceOf(src) {
   if (!NAME_SOURCES.has(src)) throw new ChatGroupError('BAD_NAME_SOURCE', "nameSource is 'suggested' or 'user'");
   return src;
 }
-/** Inside a tx: delete `groupId` when no chat names it any more. */
 function dropIfEmpty(groupId) {
   if (groupId) prepare('DELETE FROM ask_chat_groups WHERE id = ? AND NOT EXISTS (SELECT 1 FROM ask_threads WHERE group_id = ?)').run(groupId, groupId);
 }
-/** Inside a tx: point every chat in `ids` at `groupId` (a grouped chat moves), then drop the groups it emptied. */
 function moveRows(groupId, ids) {
   const left = new Set();
   for (const tid of ids) {
@@ -424,8 +341,6 @@ export function getChatGroup(id) {
   return r ? rowToGroup(r) : null;
 }
 
-/** Every group this person sees, oldest first, with `count` = its chats that are not archived (the picker, the group
- *  row) and `total` = every chat in it, archived included (the Delete group… confirm). */
 export function listChatGroups({ visibleTo = null } = {}) {
   getDb();
   const own = visibleTo ? ' WHERE (g.created_by IS NULL OR g.created_by = ?)' : '';
@@ -436,7 +351,6 @@ export function listChatGroups({ visibleTo = null } = {}) {
     .map((r) => ({ ...rowToGroup(r), total: Number(r.n_all) }));
 }
 
-/** A new group holding `threadIds` (at least one; a grouped chat moves). Never bumps a chat's updated_at. */
 export function createChatGroup({ name, nameSource, threadIds, createdBy = null } = {}) {
   const n = groupName(name);
   const src = nameSourceOf(nameSource);
@@ -453,7 +367,6 @@ export function createChatGroup({ name, nameSource, threadIds, createdBy = null 
   return getChatGroup(id);
 }
 
-/** The group, renamed, or null when it does not exist. */
 export function renameChatGroup(id, { name, nameSource } = {}) {
   const n = groupName(name);
   const src = nameSourceOf(nameSource);
@@ -462,7 +375,6 @@ export function renameChatGroup(id, { name, nameSource } = {}) {
   return info.changes ? getChatGroup(id) : null;
 }
 
-/** Move `threadIds` into the group (404 NOT_FOUND when it is gone). */
 export function addToChatGroup(groupId, threadIds) {
   const ids = uniqueIds(threadIds);
   if (!ids.length) throw new ChatGroupError('NO_CHATS', 'name at least one chat');
@@ -471,7 +383,6 @@ export function addToChatGroup(groupId, threadIds) {
   return getChatGroup(groupId);
 }
 
-/** What Undo puts back for these chats: each one's group (null = ungrouped) and those groups' rows. */
 export function snapshotChatGroups(threadIds) {
   getDb();
   const rows = uniqueIds(threadIds).map((id) => ({ id, groupId: prepare('SELECT group_id FROM ask_threads WHERE id = ?').get(id)?.group_id || null }));
@@ -479,8 +390,6 @@ export function snapshotChatGroups(threadIds) {
   return { rows, groups: gids.map((g) => prepare('SELECT * FROM ask_chat_groups WHERE id = ?').get(g)).filter(Boolean).map((g) => ({ ...g })), created: null };
 }
 
-/** Undo of an add or a create: each chat back in its old group (a group the move dropped comes back with its id,
- *  name and source); the created group, or one the undo empties, is dropped. A chat deleted since is skipped. */
 export function restoreChatGroups(snap) {
   getDb();
   tx(() => {
@@ -499,7 +408,6 @@ export function restoreChatGroups(snap) {
   });
 }
 
-/** Remove from group: { groupId, deleted } (deleted = that was its last chat), or null when the chat had no group. */
 export function removeFromChatGroup(threadId) {
   getDb();
   return tx(() => {
@@ -511,14 +419,11 @@ export function removeFromChatGroup(threadId) {
   });
 }
 
-/** The group's chat ids, latest activity first (archived ones included). */
 export function chatGroupThreadIds(groupId) {
   getDb();
   return prepare('SELECT id FROM ask_threads WHERE group_id = ? ORDER BY updated_at DESC, id').all(groupId).map((r) => r.id);
 }
 
-/** Ungroup: the chats stay, ungrouped, and the group goes. { deleted, threadIds }. The API's deleteChats=true deletes
- *  the chats first (ui/server.mjs deleteAskThreadFully), then calls this. */
 export function deleteChatGroup(id) {
   getDb();
   return tx(() => {
@@ -529,7 +434,6 @@ export function deleteChatGroup(id) {
   });
 }
 
-/** The chat's first message the person typed ('' when none): the group-name suggestion reads it, and nothing after it. */
 export function firstUserText(threadId) {
   getDb();
   const r = prepare(`SELECT m.text FROM ask_messages m WHERE m.thread_id = ? AND m.role = 'user' AND ${SEARCHED_MESSAGE}
@@ -537,8 +441,6 @@ export function firstUserText(threadId) {
   return r ? String(r.text || '') : '';
 }
 
-/** Total saved chats — the History popover shows this, not the capped page listThreads returns. With a `query`, the
- *  chats the search matches (same filter as listThreads). */
 export function countThreads({ visibleTo = null, mode = null, query = '', show = null, ids = null, designs = false } = {}) {
   getDb();
   const w = listWhere(visibleTo, mode, 't.', query, { show, ids, designs });
@@ -546,22 +448,18 @@ export function countThreads({ visibleTo = null, mode = null, query = '', show =
   return row ? Number(row.n) : 0;
 }
 
-/** Every thread id, oldest-updated first, NO limit — the bulk delete walks all of them. */
 export function listThreadIds({ ownedBy = null } = {}) {
   getDb();
-  // ownedBy: only that person's threads (a shared deployment's "delete all" never touches others').
   if (ownedBy) return prepare('SELECT id FROM ask_threads WHERE created_by = ? ORDER BY updated_at, id').all(ownedBy).map((r) => r.id);
   return prepare('SELECT id FROM ask_threads ORDER BY updated_at, id').all().map((r) => r.id);
 }
 
-/** Global ask_worktrees row count (the per-thread count rides listThreads rows). */
 export function countWorktrees() {
   getDb();
   const row = prepare('SELECT count(*) AS n FROM ask_worktrees').get();
   return row ? Number(row.n) : 0;
 }
 
-/** Global ask_attachments row count. */
 export function countAttachments() {
   getDb();
   const row = prepare('SELECT count(*) AS n FROM ask_attachments').get();
@@ -571,7 +469,6 @@ export function countAttachments() {
 const THREAD_PATCH_COLS = { title: 'title', model: 'model', effort: 'effort', sessionId: 'session_id', context: 'context', mcpOff: 'mcp_off', agentMode: 'agent_mode', engine: 'engine', composer: 'composer' };
 const JSON_PATCH_KEYS = new Set(['context', 'mcpOff', 'composer']);
 
-/** Patch ⊆ {title, model, effort, sessionId, context, mcpOff, agentMode, engine, composer}; unknown keys ignored; always bumps updated_at. */
 export function updateThread(id, patch = {}) {
   const db = getDb();
   const sets = [];
@@ -579,7 +476,7 @@ export function updateThread(id, patch = {}) {
   for (const [k, col] of Object.entries(THREAD_PATCH_COLS)) {
     if (!Object.prototype.hasOwnProperty.call(patch, k)) continue;
     sets.push(`${col} = ?`);
-    // node:sqlite cannot bind a boolean: agentMode is stored 0/1 (NULL = on).
+    // Why: Older Node versions throw when a boolean is bound in SQLite, so it is stored as one or zero.
     vals.push(JSON_PATCH_KEYS.has(k) ? str(patch[k])
       : k === 'agentMode' ? (patch[k] == null ? null : (patch[k] ? 1 : 0))
         : (patch[k] ?? null));
@@ -590,7 +487,6 @@ export function updateThread(id, patch = {}) {
   return info.changes ? getThread(id) : null;
 }
 
-/** D13: `onlyIf` = replace the title only while it still IS that value (the user may have renamed it). */
 export function setThreadTitle(id, title, { onlyIf } = {}) {
   getDb();
   const info = onlyIf === undefined
@@ -599,9 +495,6 @@ export function setThreadTitle(id, title, { onlyIf } = {}) {
   return info.changes > 0;
 }
 
-/** Every turn — done, stopped or error — adds to the thread totals; a null cost adds 0 but counts the turn.
- *  `sessionCost` {sessionId, usd}: the CLI's running total of the thread's session after the turn (#1479). It REPLACES the
- *  stored one (a turn without one keeps it): the next turn books only what its session total adds to it (events.mjs). */
 export function addThreadTotals(id, { costUsd = null, usage = null, agents = 0, sessionCost = null } = {}) {
   return tx(() => {
     const row = prepare('SELECT totals FROM ask_threads WHERE id = ?').get(id);
@@ -609,8 +502,8 @@ export function addThreadTotals(id, { costUsd = null, usage = null, agents = 0, 
     const t = { ...emptyTotals(), ...(parse(row.totals, {}) || {}) };
     t.costUsd = round6(t.costUsd + (typeof costUsd === 'number' && Number.isFinite(costUsd) ? costUsd : 0));
     for (const k of ['input', 'output', 'cacheRead', 'cacheCreation']) t[k] += Number(usage?.[k]) || 0;
-    if (Number.isFinite(usage?.ctx)) t.ctx = usage.ctx;                   // context fill: the turn's last per-call figure REPLACES (never sums)
-    if (Number.isInteger(usage?.ctxWindow) && usage.ctxWindow > 0) t.ctxWindow = usage.ctxWindow;   // the model's window: REPLACES; a turn without one keeps the last
+    if (Number.isFinite(usage?.ctx)) t.ctx = usage.ctx;
+    if (Number.isInteger(usage?.ctxWindow) && usage.ctxWindow > 0) t.ctxWindow = usage.ctxWindow;
     if (typeof sessionCost?.sessionId === 'string' && sessionCost.sessionId && typeof sessionCost.usd === 'number' && Number.isFinite(sessionCost.usd)) {
       t.sessionCost = { sessionId: sessionCost.sessionId, usd: sessionCost.usd };
     }
@@ -621,16 +514,12 @@ export function addThreadTotals(id, { costUsd = null, usage = null, agents = 0, 
   });
 }
 
-/** Merge one turn's context chips into the thread (mergeContexts: origin first, deduped).
- *  The ONLY writer of ask_threads.contexts; leaves updated_at alone (the turn already bumped it).
- *  Returns the stored list, or null for an unknown thread. */
 export function addThreadContexts(id, entries) {
   return tx(() => {
     const row = prepare('SELECT contexts FROM ask_threads WHERE id = ?').get(id);
     if (!row) return null;
     const cur = parse(row.contexts, []);
     const next = mergeContexts(cur, entries);
-    // a legacy NULL row with an empty turn stays NULL; anything that changes the list is written
     if (JSON.stringify(next) !== JSON.stringify(Array.isArray(cur) ? cur : [])) {
       prepare('UPDATE ask_threads SET contexts = ? WHERE id = ?').run(JSON.stringify(next), id);
     }
@@ -638,33 +527,21 @@ export function addThreadContexts(id, entries) {
   });
 }
 
-/**
- * Row delete (cascades to messages/attachments/links) then rm -rf of the attachment
- * root (spec §7.5). The id is validated FIRST because the rm path is built from it:
- * a row this store never minted (raw SQL, a foreign writer, a future import) with id
- * `..` would aim the rmSync at the whole worca home, and sweepEmptyThreads runs it
- * unattended at boot. "The DELETE matched" is not a shape check.
- */
 export function deleteThread(id) {
   if (typeof id !== 'string' || !ASK_ID_RE.test(id)) return false;
   const removed = tx(() => {
     const gid = prepare('SELECT group_id FROM ask_threads WHERE id = ?').get(id)?.group_id || null;
-    // ask_card_comments is keyed by card id, and card ids live inside message
-    // blocks (JSON) — no FK can cascade them, so a deleted thread used to leave
-    // its proposals' pending comment ids behind for ever (review of PR #376).
     prepare(`DELETE FROM ask_card_comments WHERE card_id IN (
                SELECT json_extract(b.value, '$.id') FROM ask_messages m, json_each(m.blocks) b
                WHERE m.thread_id = ? AND json_valid(m.blocks) AND json_extract(b.value, '$.kind') = 'card')`).run(id);
     const gone = prepare('DELETE FROM ask_threads WHERE id = ?').run(id).changes > 0;
-    if (gone) dropIfEmpty(gid);                       // #948 s3: a group is never left empty
+    if (gone) dropIfEmpty(gid);
     return gone;
   });
-  if (removed) rmSync(join(askRoot(), id), { recursive: true, force: true });
+  if (removed) removeFolderTreeSync(askRoot(), join(askRoot(), id));
   return removed;
 }
 
-/** Boot sweep (spec §6.2.1): threads that never received a message and are older than the cutoff, except threads a chat conversation (v85) is bound to
- *  and chats with a design (their design points at them, used or not). */
 export function sweepEmptyThreads({ olderThanMs = 24 * 60 * 60 * 1000, now: nowMs = Date.now() } = {}) {
   getDb();
   const cutoff = new Date(nowMs - olderThanMs).toISOString();
@@ -675,13 +552,10 @@ export function sweepEmptyThreads({ olderThanMs = 24 * 60 * 60 * 1000, now: nowM
       AND NOT EXISTS (SELECT 1 FROM designs d WHERE d.thread_id = t.id)
   `).all(cutoff).map((r) => r.id);
   let removed = 0;
-  for (const id of ids) if (deleteThread(id)) removed += 1;   // a row deleteThread refuses is not counted as swept
+  for (const id of ids) if (deleteThread(id)) removed += 1;
   return removed;
 }
 
-// ── messages ────────────────────────────────────────────────────────────────
-
-/** One message row, inside the caller's tx(): seq = MAX(seq)+1 (spec §7.1). Returns the new id. */
 function insertMessage(threadId, { role, text = '', blocks = null, status = null, model = null, effort = null, engine = null }, t) {
   const { next } = prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS next FROM ask_messages WHERE thread_id = ?').get(threadId);
   const id = newAskId('askm');
@@ -691,8 +565,6 @@ function insertMessage(threadId, { role, text = '', blocks = null, status = null
   return id;
 }
 
-/** seq = MAX(seq)+1 inside tx(): follower notices interleave with turns (spec §7.1). `engine`: the engine a reply runs
- *  on (#943), null for user and system rows. */
 export function appendMessage(threadId, { role, text = '', blocks = null, status = null, model = null, effort = null, engine = null } = {}) {
   if (!ROLES.has(role)) throw new Error(`appendMessage: invalid role ${JSON.stringify(role)}`);
   return tx(() => {
@@ -706,19 +578,11 @@ export function appendMessage(threadId, { role, text = '', blocks = null, status
   });
 }
 
-/**
- * #943: move a chat to another engine in ONE transaction: the thread's engine, model and effort, no provider session
- * (the destination starts a fresh one from the transcript, turn.mjs), and the system row that marks the boundary.
- * Throws for an unknown thread and writes nothing then.
- */
 export function switchThreadEngine(threadId, { engine, model, effort, text, blocks }) {
   return tx(() => {
     const t = now();
     const row = prepare('SELECT totals FROM ask_threads WHERE id = ?').get(threadId);
     if (!row) throw new Error(`switchThreadEngine: unknown thread ${threadId}`);
-    // The context meter starts over: the fresh session has no fill yet, and the old model's window is not the new
-    // one (addThreadTotals keeps the last window when a turn reports none, and only Claude reports one). Cost, tokens
-    // and turns stay: the chat's total spans every engine. The old session's running total goes with the session.
     const totals = { ...emptyTotals(), ...(parse(row.totals, {}) || {}) };
     delete totals.ctx;
     delete totals.ctxWindow;
@@ -730,12 +594,9 @@ export function switchThreadEngine(threadId, { engine, model, effort, text, bloc
   });
 }
 
-// ── a voice merge replaces the turn just sent (docs/speech.md) ─────────────────────────────────────────────
-/** A stale id never hides old history: only a user message this recent can be replaced. */
 export const SUPERSEDE_MAX_AGE_MS = 120_000;
 const SUPERSEDE_ERROR = 'the earlier message cannot be replaced';
 
-/** Why `userMessageId` cannot be superseded now (null = it can). Read-only; runs inside the caller's tx when there is one. */
 function supersedeCheck(threadId, userMessageId, nowMs) {
   const refuse = (reason) => ({ code: 'supersede-refused', error: `${SUPERSEDE_ERROR}: ${reason}` });
   const r = prepare('SELECT * FROM ask_messages WHERE id = ?').get(userMessageId);
@@ -744,9 +605,6 @@ function supersedeCheck(threadId, userMessageId, nowMs) {
   if (m.role !== 'user') return refuse('it is not a user message');
   if (Array.isArray(m.blocks) && m.blocks.some((b) => b && b.kind === 'notice' && b.synthetic === true)) return refuse('it is an event, not a message');
   if (m.supersededBy) return refuse('it was already replaced');
-  // Hiding the fragment must not hide what it carried: the merged message holds the words only. A voice fragment has at
-  // most its page's where block (the merged row gets its own from its draft); an attachment, a chat-context block or a
-  // leading quote (Pinpoint) keeps the row.
   if ((Array.isArray(m.blocks) && m.blocks.some((b) => !b || b.kind !== 'where')) || /^>( |$)/.test(m.text || '')) return refuse('it carried a file or a quote');
   const at = Date.parse(m.createdAt);
   if (!Number.isFinite(at) || nowMs - at > SUPERSEDE_MAX_AGE_MS) return refuse('it is too old');
@@ -761,22 +619,11 @@ function supersedeCheck(threadId, userMessageId, nowMs) {
   return null;
 }
 
-/**
- * May a merged voice message replace `userMessageId` (the newest user message of the chat, with finished, read-only
- * replies only)? null = yes; else `{ code: 'supersede-refused', error }`. Read-only.
- */
 export function supersedeRefusal(threadId, userMessageId, { now: nowMs = Date.now() } = {}) {
   getDb();
   return supersedeCheck(threadId, userMessageId, nowMs);
 }
 
-/**
- * Append the merged user message and hide the turn it replaces (the fragment and every row after it) in ONE tx.
- * The safety check runs again inside the tx: a refusal throws (`.code = 'supersede-refused'`) and writes nothing.
- * Rows are never deleted: they keep `superseded_by` = the new message's id. → { message, superseded: ids in seq order }.
- * No `supersedesId`: a plain appendMessage, `superseded: []` (startAskTurn writes every user row through here).
- * `now`: the instant the age is judged at; the route passes its pre-check's, so the two checks cannot disagree.
- */
 export function appendSupersedingMessage(threadId, { role = 'user', text = '', blocks = null } = {}, supersedesId = null, { now: nowMs = Date.now() } = {}) {
   if (!supersedesId) return { message: appendMessage(threadId, { role, text, blocks }), superseded: [] };
   return tx(() => {
@@ -825,15 +672,13 @@ export function setMessageBlocks(id, blocks) {
 
 export function findCard(threadId, cardId) {
   for (const message of listMessages(threadId)) {
-    if (!Array.isArray(message.blocks)) continue;   // a non-array JSON value parses truthy; skip it rather than throw
+    if (!Array.isArray(message.blocks)) continue;
     const block = message.blocks.find((b) => b && b.kind === 'card' && b.id === cardId);
     if (block) return { message, block };
   }
   return null;
 }
 
-/** Every card block whose message's JSON holds `needle` (a PR url, a run id), in thread then seq order: a cheap instr()
- *  prefilter in SQL, the exact match by the caller on the parsed block. → [{ threadId, block }] */
 function cardsMentioning(needle) {
   getDb();
   if (typeof needle !== 'string' || !needle) return [];
@@ -847,8 +692,6 @@ function cardsMentioning(needle) {
   return out;
 }
 
-/** The applied pull-request cards that opened this PR — its url, or one workspace member's (receipt.mjs prCardResult):
- *  how PR watch reaches their chats without a turn. → [{ threadId, cardId, pipelineId, projectKey, workspaceId, memberKey }] */
 export function findPullRequestCards(prUrl) {
   const out = [];
   for (const { threadId, block } of cardsMentioning(prUrl)) {
@@ -862,32 +705,20 @@ export function findPullRequestCards(prUrl) {
   return out;
 }
 
-/** The PR fix-run cards (a `progress` card with `fix`, ui/server.mjs askPrFixRun) posted for this fix run. → [{ threadId, block }] */
 export function findFixRunCards(runId) {
   return cardsMentioning(runId).filter(({ block }) => block.card.type === 'progress' && !!block.card.fix && block.card.runId === runId);
 }
 
-/** A run's question cards (plan 06, C4): every `run-question` card, any state, for question `questionId` of pipeline
- *  `pipelineId`. → [{ threadId, block }] */
 export function findRunQuestionCards(pipelineId, questionId) {
   return cardsMentioning(pipelineId).filter(({ block }) => block.card.type === RUN_QUESTION_TYPE
     && block.card.run === pipelineId && block.card.questionId === String(questionId ?? ''));
 }
 
-// scheduledFor: a run card the user scheduled (state 'scheduled'); scheduleId + sentence: one that became a
-// repeating schedule (docs/scheduled-runs.md "Chat").
-// supersededBy: the newer card a revised (superseded) proposal names; sequenceId: a card for several runs' sequence (05-1).
-// starting: Worca is starting the card by itself; held: { code, why }, why the person must start it (chat flow C4). A
-// patch only overwrites, so each is cleared with null and stays in the block as null: readers test them for truth.
 const CARD_PATCH_KEYS = ['state', 'runId', 'error', 'workflowId', 'scheduledFor', 'scheduleId', 'sentence', 'after', 'supersededBy', 'sequenceId',
   'starting', 'held'];
 
-/** Patch ⊆ {state, runId, error, workflowId} on one card block. A WORKFLOW card (card.type === 'workflow') and a
- *  METRICS, POLICY, SCHEDULE, MODEL or MCP card (card.type 'metrics' | 'policy' | 'schedule' | 'model' | 'mcp', whose `result` lands at Apply),
- *  a COMMAND card (its helper-job `summary`, #911 slice 2), a QUESTION card (its `choice` / `answerText`), a RUN QUESTION card (its `by` / `reason`, plan 06), a PR fix-run `progress` card, whose outcome lands later,
- *  and a Design chat card (`design-round`: its build's outcome; `design-questions`: its answers; `design-sound`: its answers, its kept
- *  brief cleared, `keyNeeded`; `design-gate`: the gate fields and `designId`) also take a SHALLOW `card` sub-patch; a run
- *  card's `card` is never touched (its key set is pinned). The 'proposed' precondition is the caller's (route) business. */
+const takesCardPatch = (card) => !!card && (PATCHABLE_CARD_TYPES.has(card.type) || (card.type === 'progress' && !!card.fix));
+
 export function updateCardBlock(threadId, cardId, patch = {}) {
   return tx(() => {
     const found = findCard(threadId, cardId);
@@ -897,127 +728,64 @@ export function updateCardBlock(threadId, cardId, patch = {}) {
     const sub = patch.card && typeof patch.card === 'object' && !Array.isArray(patch.card) ? patch.card : null;
     const blocks = found.message.blocks.map((b) => {
       if (!(b && b.kind === 'card' && b.id === cardId)) return b;
-      const subPatchable = !!(b.card && (b.card.type === 'workflow' || b.card.type === 'metrics'
-        || b.card.type === 'policy' || b.card.type === 'schedule' || b.card.type === 'model' || b.card.type === 'clone' || b.card.type === 'web'
-        || b.card.type === 'workspace' || b.card.type === 'actions' || b.card.type === 'mcp' || b.card.type === 'away' || b.card.type === 'proxy' || b.card.type === 'environment'
-        || b.card.type === 'receipt' || b.card.type === 'run-stop' || b.card.type === 'pull-request'
-        || b.card.type === 'changes' || b.card.type === 'sequence-stop'
-        || b.card.type === 'canvas-edit' || b.card.type === 'workflow-build' || b.card.type === 'agent-draft' || b.card.type === 'script-draft'
-        || b.card.type === 'scope-switch' || b.card.type === 'project' || b.card.type === 'command' || b.card.type === 'script-approval'
-        || (b.card.type === 'progress' && !!b.card.fix) || b.card.type === 'question'
-        || b.card.type === 'design-round' || b.card.type === 'design-questions' || b.card.type === 'design-sound' || b.card.type === 'design-gate'
-        || b.card.type === 'run-question'));
-      return { ...b, ...allowed, ...(sub && subPatchable ? { card: { ...(b.card || {}), ...sub } } : {}) };
+      return { ...b, ...allowed, ...(sub && takesCardPatch(b.card) ? { card: { ...b.card, ...sub } } : {}) };
     });
     prepare('UPDATE ask_messages SET blocks = ? WHERE id = ?').run(JSON.stringify(blocks), found.message.id);
     return blocks.find((b) => b && b.kind === 'card' && b.id === cardId);
   });
 }
 
-/** Boot sweep for clone cards: a clone job lives in the server process, so a card still `cloning`
- *  after a restart can never finish — it fails with `text` (the folder may hold a partial clone;
- *  the next attempt refuses it as existing). Returns the number of cards failed. */
-export function sweepCloningCards({ text = 'interrupted by a restart; the clone did not finish' } = {}) {
+function sweepCards(likeNeedle, mapBlock) {
   return tx(() => {
     let n = 0;
-    const rows = prepare("SELECT id, blocks FROM ask_messages WHERE blocks LIKE '%\"state\":\"cloning\"%'").all();
-    for (const r of rows) {
+    for (const r of prepare('SELECT id, thread_id, blocks FROM ask_messages WHERE blocks LIKE ?').all(`%${likeNeedle}%`)) {
       const prev = parse(r.blocks, []);
       if (!Array.isArray(prev)) continue;
-      let changed = false;
+      const before = n;
       const blocks = prev.map((b) => {
-        if (!(b && b.kind === 'card' && b.state === 'cloning' && b.card && b.card.type === 'clone')) return b;
-        changed = true; n += 1;
-        return { ...b, state: 'failed', error: text, card: { ...b.card, result: { ok: false, code: 'failed', error: text } } };
+        const next = b && b.kind === 'card' ? mapBlock(b, r.thread_id) : b;
+        if (next !== b) n += 1;
+        return next;
       });
-      if (changed) prepare('UPDATE ask_messages SET blocks = ? WHERE id = ?').run(JSON.stringify(blocks), r.id);
+      if (n > before) prepare('UPDATE ask_messages SET blocks = ? WHERE id = ?').run(JSON.stringify(blocks), r.id);
     }
     return n;
   });
 }
 
-/** Chat flow C4: the line a card Worca was starting gets when the server restarted in the middle of the start. */
+export function sweepCloningCards({ text = 'interrupted by a restart; the clone did not finish' } = {}) {
+  return sweepCards('"state":"cloning"', (b) => (b.state === 'cloning' && b.card && b.card.type === 'clone'
+    ? { ...b, state: 'failed', error: text, card: { ...b.card, result: { ok: false, code: 'failed', error: text } } } : b));
+}
+
 const RESTARTED_HELD = Object.freeze({ code: 'refused', why: 'Not started by itself: Worca restarted. Look at Runs before you press Start.' });
 
-/** Boot sweep for cards Worca was starting (chat flow C4): the starter lives in the server process, so a stored
- *  `starting` after a restart is never cleared by it. A card still `proposed` is held with RESTARTED_HELD (the door may
- *  have started its run before the restart); any other card only loses the key. Returns the number of cards swept;
- *  `swept`, when given, gets `{ threadId, block }` for each swept card (the boot hands a widget button's hold back). */
 export function sweepStartingCards({ swept = null } = {}) {
-  return tx(() => {
-    let n = 0;
-    const rows = prepare("SELECT id, thread_id, blocks FROM ask_messages WHERE blocks LIKE '%\"starting\":true%'").all();
-    for (const r of rows) {
-      const prev = parse(r.blocks, []);
-      if (!Array.isArray(prev)) continue;
-      let changed = false;
-      const blocks = prev.map((b) => {
-        if (!(b && b.kind === 'card' && b.starting)) return b;
-        changed = true; n += 1;
-        const block = b.state === 'proposed' ? { ...b, starting: null, held: { ...RESTARTED_HELD } } : { ...b, starting: null };
-        if (Array.isArray(swept)) swept.push({ threadId: r.thread_id, block });
-        return block;
-      });
-      if (changed) prepare('UPDATE ask_messages SET blocks = ? WHERE id = ?').run(JSON.stringify(blocks), r.id);
-    }
-    return n;
+  return sweepCards('"starting":true', (b, threadId) => {
+    if (!b.starting) return b;
+    const block = { ...b, starting: null, ...(b.state === 'proposed' ? { held: { ...RESTARTED_HELD } } : {}) };
+    if (Array.isArray(swept)) swept.push({ threadId, block });
+    return block;
   });
 }
 
-/** Boot sweep for run question cards (plan 06, C4): a question is open only while its run is live, and no run is live
- *  after a restart, so every card still `proposed` closes with reason `restart`. Returns the number of cards closed. */
 export function sweepRunQuestionCards() {
-  return tx(() => {
-    let n = 0;
-    const rows = prepare(`SELECT id, blocks FROM ask_messages WHERE blocks LIKE '%"type":"${RUN_QUESTION_TYPE}"%'`).all();
-    for (const r of rows) {
-      const prev = parse(r.blocks, []);
-      if (!Array.isArray(prev)) continue;
-      let changed = false;
-      const blocks = prev.map((b) => {
-        if (!(b && b.kind === 'card' && b.state === 'proposed' && b.card && b.card.type === RUN_QUESTION_TYPE)) return b;
-        changed = true; n += 1;
-        return { ...b, state: 'closed', card: { ...b.card, reason: 'restart' } };
-      });
-      if (changed) prepare('UPDATE ask_messages SET blocks = ? WHERE id = ?').run(JSON.stringify(blocks), r.id);
-    }
-    return n;
-  });
+  return sweepCards(`"type":"${RUN_QUESTION_TYPE}"`, (b) => (b.state === 'proposed' && b.card && b.card.type === RUN_QUESTION_TYPE
+    ? { ...b, state: 'closed', card: { ...b.card, reason: 'restart' } } : b));
 }
 
-/** Boot sweep for Design chat receipts: no frame tells a `design-round` card its build was cut short by a restart,
- *  so each one still `running` or `paused` takes `stateOfBuild(card.buildId)` (the build row's receipt state) when
- *  that is a string and differs; null leaves the card alone. The store imports nothing from design: the caller maps.
- *  Returns the number of cards changed. */
 export function sweepDesignRoundCards(stateOfBuild) {
-  return tx(() => {
-    let n = 0;
-    const rows = prepare("SELECT id, blocks FROM ask_messages WHERE blocks LIKE '%\"type\":\"design-round\"%'").all();
-    for (const r of rows) {
-      const prev = parse(r.blocks, []);
-      if (!Array.isArray(prev)) continue;
-      let changed = false;
-      const blocks = prev.map((b) => {
-        if (!(b && b.kind === 'card' && (b.state === 'running' || b.state === 'paused') && b.card && b.card.type === 'design-round')) return b;
-        const state = stateOfBuild(b.card.buildId);
-        if (typeof state !== 'string' || state === b.state) return b;
-        changed = true; n += 1;
-        return { ...b, state };
-      });
-      if (changed) prepare('UPDATE ask_messages SET blocks = ? WHERE id = ?').run(JSON.stringify(blocks), r.id);
-    }
-    return n;
+  return sweepCards('"type":"design-round"', (b) => {
+    if ((b.state !== 'running' && b.state !== 'paused') || !b.card || b.card.type !== 'design-round') return b;
+    const state = stateOfBuild(b.card.buildId);
+    return typeof state === 'string' && state !== b.state ? { ...b, state } : b;
   });
 }
 
-/** Boot sweep (spec §6.2): a turn the previous server process never finished. A workflow card still
- *  `building` in such a row can never flip (its turn is gone) — it fails with the same text. */
 export function sweepStreamingMessages({ text = 'interrupted by restart' } = {}) {
   return tx(() => {
     const rows = prepare("SELECT id, blocks FROM ask_messages WHERE status = 'streaming'").all();
     for (const r of rows) {
-      // The whole sweep is ONE tx(): a TypeError on a single poisoned row would roll
-      // back every other row's fix, and would do so again on every later boot.
       const prev = parse(r.blocks, []);
       const blocks = (Array.isArray(prev) ? prev : [])
         .map((b) => (b && b.kind === 'card' && b.state === 'building' ? { ...b, state: 'failed', error: text } : b));
@@ -1028,17 +796,6 @@ export function sweepStreamingMessages({ text = 'interrupted by restart' } = {})
   });
 }
 
-// ── attachments ─────────────────────────────────────────────────────────────
-
-/**
- * Text kinds pass `{name, text}` (the pre-#398 signature, kind defaults 'text');
- * binary kinds pass `{name, kind, mime, data}` with a Buffer that has already
- * been sniffed by the route (attachment-kind.mjs) — the store trusts kind/mime
- * only to pick the on-disk extension, never to build a path from `name`.
- * NOTE (#398, issue point 8): binary bodies are raw pixel/PDF bytes — the
- * redactAskText guard that runs over text attachment content structurally
- * cannot apply to them; the model reads them via its Read tool as-is.
- */
 export function addAttachment(threadId, messageId, { name, text, kind = 'text', mime = null, data = null, sourcePath = null, sourceOrigin = null } = {}) {
   getDb();
   if (!prepare('SELECT 1 FROM ask_threads WHERE id = ?').get(threadId)) {
@@ -1046,21 +803,19 @@ export function addAttachment(threadId, messageId, { name, text, kind = 'text', 
   }
   const id = newAskId('att');
   const safeName = (basename(String(name ?? '')).slice(0, 255)) || 'attachment.txt';
-  const dir = attachmentsDir(threadId);
-  mkdirSync(dir, { recursive: true });
   let bytes;
+  const store = (file, body) => inThreadFolder(threadId, 'att', (at) => writeFileSync(at(file), body, { flag: 'wx' }));
   if (kind === 'text') {
     const body = String(text ?? '');
     bytes = Buffer.byteLength(body, 'utf8');
-    writeFileSync(join(dir, `${id}.txt`), body, 'utf8'); // file FIRST: a row without a file would 404 on read
+    store(`${id}.txt`, body);
   } else {
     if (!Buffer.isBuffer(data)) throw new Error('addAttachment: a non-text attachment needs a Buffer body');
     bytes = data.length;
-    writeFileSync(join(dir, `${id}${extensionForAttachment(kind, mime, safeName)}`), data); // no encoding: raw bytes
+    store(`${id}${extensionForAttachment(kind, mime, safeName)}`, data);
   }
   const src = typeof sourcePath === 'string' && sourcePath ? sourcePath : null;
   const str = (v) => (typeof v === 'string' && v ? v : null);
-  // v70: an origin is kept only with its project and relative path: that pair is all Show in folder's fallback reads.
   const o = src && str(sourceOrigin?.projectKey) && str(sourceOrigin?.rel) ? sourceOrigin : null;
   prepare('INSERT INTO ask_attachments (id, thread_id, message_id, name, bytes, kind, mime, source_path, source_run_id, source_project_key, source_rel, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .run(id, threadId, messageId ?? null, safeName, bytes, kind, mime, src, o ? str(o.runId) : null, o ? o.projectKey : null, o ? o.rel : null, now());
@@ -1078,52 +833,34 @@ export function getAttachment(threadId, id) {
   return r ? rowToAttachment(r) : null;
 }
 
-/**
- * Thread-scoped read; the file path comes from the row id, never from `name` — and
- * the row is not proof of the id's shape, so `a.id` is checked too: an
- * `ask_attachments` row this store never minted, hung off a legitimate thread,
- * otherwise read any file on disk (`../../../../etc/hosts`). Both failures are the
- * same `null` a missing row returns; the caller (tool-deps.mjs) turns it into a
- * not-found, and a reader must not throw where a 404 is the answer.
- */
 export function readAttachmentText(threadId, id) {
   const a = getAttachment(threadId, id);
-  if (!a || !ASK_ID_RE.test(a.id) || a.kind !== 'text') return null; // a binary body is not utf8-readable
+  if (!a || !ASK_ID_RE.test(a.id) || a.kind !== 'text') return null;
   try {
-    return { ...a, text: readFileSync(join(attachmentsDir(threadId), `${a.id}.txt`), 'utf8') };
+    const path = realBodyPath(threadId, `${a.id}.txt`);
+    return path && { ...a, text: readRegularTextSync(path) };
   } catch {
     return null;
   }
 }
 
-/**
- * Absolute on-disk path of an attachment's body — the pointer the read_attachment
- * tool hands the model for binary kinds (its Read tool renders images and PDFs
- * natively; the ask/ subtree is deliberately outside spawn.mjs ASK_DENY_RULES).
- * Same guards as readAttachmentText: row must exist, id must be store-minted —
- * and the body must actually be on disk. A row that outlived its file (DB-only
- * restore, an external sweep of ask/<thread>/att) is the same `null` as a
- * missing row: the model must never be handed a path whose Read fails ENOENT.
- */
 export function attachmentPath(threadId, id) {
   const a = getAttachment(threadId, id);
   if (!a || !ASK_ID_RE.test(a.id)) return null;
-  const path = join(attachmentsDir(threadId), `${a.id}${extensionForAttachment(a.kind, a.mime, a.name)}`);
-  return existsSync(path) ? path : null;
+  return realBodyPath(threadId, `${a.id}${extensionForAttachment(a.kind, a.mime, a.name)}`);
 }
 
-/** The real path a show_files copy was made from (v64), or null: an upload, or no such attachment in this thread.
- *  Server-only: Show in folder opens it, and nothing else reads it. */
+function realBodyPath(threadId, file) {
+  const path = join(attachmentsDir(threadId), file);
+  return regularFileUnder(askRoot(), relative(askRoot(), path)) ? path : null;
+}
+
 export function attachmentSourcePath(threadId, id) {
   getDb();
   const r = prepare('SELECT source_path FROM ask_attachments WHERE thread_id = ? AND id = ?').get(threadId, id);
   return r && typeof r.source_path === 'string' && r.source_path ? r.source_path : null;
 }
 
-/** Where a show_files copy found under a run's or project's folder came from (v70): { runId, projectKey, rel } with
- *  `rel` the POSIX path below that folder, or null (an upload, a copy from the out folder, an older row, another thread).
- *  Server-only, like attachmentSourcePath: Show in folder falls back to `rel` inside the project once the run's
- *  worktree is gone. */
 export function attachmentSourceOrigin(threadId, id) {
   getDb();
   const r = prepare('SELECT source_run_id, source_project_key, source_rel FROM ask_attachments WHERE thread_id = ? AND id = ?').get(threadId, id);
@@ -1131,23 +868,17 @@ export function attachmentSourceOrigin(threadId, id) {
   return { runId: r.source_run_id ?? null, projectKey: r.source_project_key, rel: r.source_rel };
 }
 
-/** Raw thread-scoped read for the download route: any kind, body as a Buffer. */
 export function readAttachmentRaw(threadId, id) {
   const a = getAttachment(threadId, id);
   const path = attachmentPath(threadId, id);
   if (!a || !path) return null;
   try {
-    return { ...a, buffer: readFileSync(path) };
+    return { ...a, buffer: readRegularBytesSync(path) };
   } catch {
     return null;
   }
 }
 
-// ── run links ───────────────────────────────────────────────────────────────
-
-/** Where a run link came from (S20): a run proposal card's or a Changes card's Start, a sequence's member, track_run
- *  (the default), and two with no writer yet. Every link gets question cards (chat flow D16); only card and sequence
- *  links wake the chat. */
 export const RUN_LINK_ORIGINS = Object.freeze(['card', 'sequence', 'track', 'feature', 'fix']);
 
 export function linkRun(threadId, { runId, cardId = null, pipelineId = null, status = null, phase = null, origin = 'track' } = {}) {
@@ -1163,8 +894,6 @@ export function getRunLink(threadId, runId) {
   return r ? rowToRunLink(r) : null;
 }
 
-// `runId` is patchable so a RESUMED run (a new runs-Map id for the same pipeline)
-// can take over its link row instead of leaving it on the dead lineage.
 const LINK_PATCH_COLS = { runId: 'run_id', pipelineId: 'pipeline_id', status: 'status', phase: 'phase', commentIds: 'comment_ids' };
 
 export function updateRunLink(threadId, runId, patch = {}) {
@@ -1174,8 +903,6 @@ export function updateRunLink(threadId, runId, patch = {}) {
   for (const [k, col] of Object.entries(LINK_PATCH_COLS)) {
     if (!Object.prototype.hasOwnProperty.call(patch, k)) continue;
     sets.push(`${col} = ?`);
-    // comment_ids is the one JSON column here; every other patch key is a scalar.
-    // An empty array stores NULL so "no pending comments" has exactly one encoding.
     vals.push(k === 'commentIds' ? (Array.isArray(patch[k]) && patch[k].length ? str(patch[k]) : null) : (patch[k] ?? null));
   }
   if (!sets.length) return getRunLink(threadId, runId);
@@ -1184,17 +911,12 @@ export function updateRunLink(threadId, runId, patch = {}) {
   return info.changes ? getRunLink(threadId, Object.prototype.hasOwnProperty.call(patch, 'runId') ? patch.runId : runId) : null;
 }
 
-/** Every link row (any thread) pointing at a History pipeline id — what resumeRun
- *  re-attaches followers for. */
 export function findRunLinksByPipeline(pipelineId) {
   getDb();
   if (typeof pipelineId !== 'string' || !pipelineId) return [];
   return prepare('SELECT * FROM ask_run_links WHERE pipeline_id = ? ORDER BY created_at DESC, run_id').all(pipelineId).map(rowToRunLink);
 }
 
-/** An old `#running/<runId>` link (chat history) → its saved run: `{ pipelineId, historyKey }` (the `#history/` key,
- *  as listAllPipelines builds it), or null when no chat ever linked that id or the run was deleted. A resumed run's
- *  link row carries the new runId (updateRunLink), so a link from before the resume cannot resolve. */
 export function runLinkTarget(runId) {
   getDb();
   if (typeof runId !== 'string' || !runId) return null;

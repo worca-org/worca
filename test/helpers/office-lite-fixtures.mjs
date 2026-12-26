@@ -1,18 +1,13 @@
-// test/helpers/office-lite-fixtures.mjs — the Office fixtures (test/fixtures/office, built by make-fixtures.mjs) and the
-// small builders the simplified-preview tests share: an n-entry zip, a central-directory patcher for "lie" fixtures,
-// and a fetch-Response-like answer with a counted, cancellable stream.
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
 const JSZip = createRequire(import.meta.url)('jszip');
 const DIR = new URL('../fixtures/office/', import.meta.url);
 
-/** The committed fixture's bytes. */
 export function fixture(name) {
   return new Uint8Array(readFileSync(new URL(name, DIR)));
 }
 
-/** An honest zip of `n` one-byte entries. */
 export async function manyEntries(n) {
   const zip = new JSZip();
   const date = new Date(Date.UTC(2026, 0, 1));
@@ -20,8 +15,6 @@ export async function manyEntries(n) {
   return zip.generateAsync({ type: 'uint8array', compression: 'STORE' });
 }
 
-/** A copy of `bytes` with the end record's entry counts set to `eocdCount`, and/or each named entry's uncompressed size
- *  set (in its central-directory header AND its local header) to `sizes[name]`. */
 export function patchZip(bytes, { eocdCount, sizes = {} } = {}) {
   const out = new Uint8Array(bytes);
   const v = new DataView(out.buffer, out.byteOffset, out.byteLength);
@@ -45,8 +38,6 @@ export function patchZip(bytes, { eocdCount, sizes = {} } = {}) {
   return out;
 }
 
-/** A fetch answer over `bytes`: `contentLength` false drops the header (or a number lies about it), `stream` false
- *  leaves no body (arrayBuffer only). `stats` counts the reader's read() calls and whether it was cancelled. */
 export function respond(bytes, { contentLength = true, stream = true, status = 200, chunk = 64 * 1024 } = {}) {
   const stats = { reads: 0, cancelled: false, arrayBuffer: 0 };
   const len = contentLength === true ? String(bytes.length) : typeof contentLength === 'number' ? String(contentLength) : null;

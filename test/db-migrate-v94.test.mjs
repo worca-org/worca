@@ -1,12 +1,9 @@
-// test/db-migrate-v94.test.mjs — Design pictures: designs.pictures (the design's Pictures switch, on for old rows) and
-// design_pictures (one row per picture ask, D10). First written as v91; dev's run cost cap took 91.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
+import { cols, version } from './helpers/db-shape.mjs';
 
-const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
-const version = (db) => db.prepare('PRAGMA user_version').get().user_version;
 const indexes = (db) => db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all().map((r) => r.name);
 
 test('a v93 DB gains designs.pictures (on for old rows) and design_pictures, stamped current', () => {

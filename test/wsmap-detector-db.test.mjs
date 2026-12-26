@@ -5,7 +5,6 @@ import detector from '../src/core/workspace-map/detectors/db.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 const BILLING = {
-  // CRLF (Windows checkout): same keys, lines and evidence
   'src/main/resources/db/migration/V1__init.sql': `-- CREATE TABLE commented_out (id int);
 CREATE TABLE IF NOT EXISTS billing.invoices (id bigint primary key);
 CREATE TEMPORARY TABLE scratch (x int);
@@ -37,7 +36,6 @@ report = Table('report_rows', metadata, Column('id'))
   'app/dup.py': 'A = "SELECT * FROM dup_rows"\nB = "SELECT id FROM dup_rows WHERE id = 1"\n',
   'src/test/resources/db/migration/V9__test_only.sql': 'ALTER TABLE invoices ADD COLUMN probe int;\n',
   'app/funcs.py': 'A = "SELECT * FROM my_func(1) JOIN accounts a ON true WHERE a.id = 1"\nB = "INSERT INTO audit(a, b) VALUES (?, ?)"\nC = "SELECT name FROM sqlite_master WHERE type = ?"\n',
-  // '--' and '/*' inside a value are data, not comments; (NOLOCK) is a T-SQL hint, not a table function's arguments
   'app/values.py': "A = \"SELECT id FROM notes WHERE sep = '--' AND id IN (SELECT note_id FROM tags)\"\nB = \"SELECT * FROM files WHERE path LIKE '/*%' UNION SELECT * FROM archived_files\"\nC = \"SELECT * FROM users (NOLOCK) WHERE id = ?\"\n",
 };
 const MIXED = {
@@ -56,6 +54,7 @@ const MIXED = {
   'go/store.go': 'func (Order) TableName() string { return "legacy_orders" }\nvar c = db.Collection("events")\n',
   'tests/fixtures/seed.sql': 'SELECT * FROM fixture_rows;\n',
   'alembic/versions/001_init.py': "def upgrade():\n    op.create_table(\n        'report_runs',\n        sa.Column('id'),\n        schema='reports',\n    )\n",
+  'alembic/versions/002_marks.py': "def upgrade():\n    op.create_table(\n        'marks',\n        sa.Column('kind', server_default=\"x)\"),\n        schema='reports',\n    )\n",
 };
 
 const ALTERED = {
@@ -63,26 +62,21 @@ const ALTERED = {
   'src/Invoice.kt': '@Table(name = "invoices")\nclass Invoice\n',
 };
 
-// Django: managed = False names a table another service owns (never provided, never owned here)
 const LEGACY = {
   'orders/migrations/0001_initial.py': "operations = [\n    migrations.CreateModel(name='Order', fields=[], options={'db_table': 'orders', 'managed': False}),\n    migrations.CreateModel(name='Note', fields=[]),\n]\n",
   'orders/models.py': "class Order(models.Model):\n    class Meta:\n        managed = False\n        db_table = 'orders'\n\nclass Note(models.Model):\n    class Meta:\n        db_table = 'orders_note'\n",
 };
-// a real Django app: the package's __init__.py, a Migration class, and a datasource that would turn into a provide if the member owned it
 const UNMANAGED_ONLY = {
   'orders/migrations/__init__.py': '',
   'orders/migrations/0001_initial.py': "from django.db import migrations\n\n\nclass Migration(migrations.Migration):\n    operations = [\n        migrations.CreateModel(name='Order', fields=[], options={'db_table': 'orders', 'managed': False}),\n    ]\n",
   '.env': 'DATABASE_URL=postgres://ro:x@pg:5432/orders\n',
 };
 
-// an inline schema string that opens with a SQL comment (SQLite apps): its DDL still counts, the comment's words never do
-// a Django app whose migrations only alter fields (its CreateModel squashed away): still the owner, like an ALTER-only Flyway member
 const DJANGO_ALTER = {
   'shop/migrations/__init__.py': '',
   'shop/migrations/0007_item_note.py': "from django.db import migrations, models\n\n\nclass Migration(migrations.Migration):\n    operations = [\n        migrations.AddField(model_name='item', name='note', field=models.TextField(default='')),\n    ]\n",
   'shop/models.py': "class Item(models.Model):\n    note = models.TextField()\n    class Meta:\n        db_table = 'shop_items'\n",
 };
-// inspectdb-style models: 40 columns put Django's options ~5 000 chars after `CreateModel(`
 const WIDE = {
   'legacy/migrations/__init__.py': '',
   'legacy/migrations/0001_initial.py': "from django.db import migrations, models\n\n\nclass Migration(migrations.Migration):\n    operations = [\n        migrations.CreateModel(\n            name='Customer',\n            fields=[\n            ('column_number_00', models.CharField(blank=True, db_column='COLUMN_NUMBER_00', max_length=255, null=True)),\n            ('column_number_01', models.CharField(blank=True, db_column='COLUMN_NUMBER_01', max_length=255, null=True)),\n            ('column_number_02', models.CharField(blank=True, db_column='COLUMN_NUMBER_02', max_length=255, null=True)),\n            ('column_number_03', models.CharField(blank=True, db_column='COLUMN_NUMBER_03', max_length=255, null=True)),\n            ('column_number_04', models.CharField(blank=True, db_column='COLUMN_NUMBER_04', max_length=255, null=True)),\n            ('column_number_05', models.CharField(blank=True, db_column='COLUMN_NUMBER_05', max_length=255, null=True)),\n            ('column_number_06', models.CharField(blank=True, db_column='COLUMN_NUMBER_06', max_length=255, null=True)),\n            ('column_number_07', models.CharField(blank=True, db_column='COLUMN_NUMBER_07', max_length=255, null=True)),\n            ('column_number_08', models.CharField(blank=True, db_column='COLUMN_NUMBER_08', max_length=255, null=True)),\n            ('column_number_09', models.CharField(blank=True, db_column='COLUMN_NUMBER_09', max_length=255, null=True)),\n            ('column_number_10', models.CharField(blank=True, db_column='COLUMN_NUMBER_10', max_length=255, null=True)),\n            ('column_number_11', models.CharField(blank=True, db_column='COLUMN_NUMBER_11', max_length=255, null=True)),\n            ('column_number_12', models.CharField(blank=True, db_column='COLUMN_NUMBER_12', max_length=255, null=True)),\n            ('column_number_13', models.CharField(blank=True, db_column='COLUMN_NUMBER_13', max_length=255, null=True)),\n            ('column_number_14', models.CharField(blank=True, db_column='COLUMN_NUMBER_14', max_length=255, null=True)),\n            ('column_number_15', models.CharField(blank=True, db_column='COLUMN_NUMBER_15', max_length=255, null=True)),\n            ('column_number_16', models.CharField(blank=True, db_column='COLUMN_NUMBER_16', max_length=255, null=True)),\n            ('column_number_17', models.CharField(blank=True, db_column='COLUMN_NUMBER_17', max_length=255, null=True)),\n            ('column_number_18', models.CharField(blank=True, db_column='COLUMN_NUMBER_18', max_length=255, null=True)),\n            ('column_number_19', models.CharField(blank=True, db_column='COLUMN_NUMBER_19', max_length=255, null=True)),\n            ('column_number_20', models.CharField(blank=True, db_column='COLUMN_NUMBER_20', max_length=255, null=True)),\n            ('column_number_21', models.CharField(blank=True, db_column='COLUMN_NUMBER_21', max_length=255, null=True)),\n            ('column_number_22', models.CharField(blank=True, db_column='COLUMN_NUMBER_22', max_length=255, null=True)),\n            ('column_number_23', models.CharField(blank=True, db_column='COLUMN_NUMBER_23', max_length=255, null=True)),\n            ('column_number_24', models.CharField(blank=True, db_column='COLUMN_NUMBER_24', max_length=255, null=True)),\n            ('column_number_25', models.CharField(blank=True, db_column='COLUMN_NUMBER_25', max_length=255, null=True)),\n            ('column_number_26', models.CharField(blank=True, db_column='COLUMN_NUMBER_26', max_length=255, null=True)),\n            ('column_number_27', models.CharField(blank=True, db_column='COLUMN_NUMBER_27', max_length=255, null=True)),\n            ('column_number_28', models.CharField(blank=True, db_column='COLUMN_NUMBER_28', max_length=255, null=True)),\n            ('column_number_29', models.CharField(blank=True, db_column='COLUMN_NUMBER_29', max_length=255, null=True)),\n            ('column_number_30', models.CharField(blank=True, db_column='COLUMN_NUMBER_30', max_length=255, null=True)),\n            ('column_number_31', models.CharField(blank=True, db_column='COLUMN_NUMBER_31', max_length=255, null=True)),\n            ('column_number_32', models.CharField(blank=True, db_column='COLUMN_NUMBER_32', max_length=255, null=True)),\n            ('column_number_33', models.CharField(blank=True, db_column='COLUMN_NUMBER_33', max_length=255, null=True)),\n            ('column_number_34', models.CharField(blank=True, db_column='COLUMN_NUMBER_34', max_length=255, null=True)),\n            ('column_number_35', models.CharField(blank=True, db_column='COLUMN_NUMBER_35', max_length=255, null=True)),\n            ('column_number_36', models.CharField(blank=True, db_column='COLUMN_NUMBER_36', max_length=255, null=True)),\n            ('column_number_37', models.CharField(blank=True, db_column='COLUMN_NUMBER_37', max_length=255, null=True)),\n            ('column_number_38', models.CharField(blank=True, db_column='COLUMN_NUMBER_38', max_length=255, null=True)),\n            ('column_number_39', models.CharField(blank=True, db_column='COLUMN_NUMBER_39', max_length=255, null=True)),\n            ],\n            options={'db_table': 'CUSTOMERS', 'managed': False},\n        ),\n    ]\n",
@@ -92,8 +86,6 @@ const INLINE = { 'src/schema.js': "export const SCHEMA = `\n-- core tables, writ
 
 const SEEDED = { 'db/seeds.sql': `${Array.from({ length: 6000 }, (_, i) => `INSERT INTO products VALUES (${i}, 'p');`).join('\n')}\n` };
 
-// an unmanaged reader one step off UNMANAGED_ONLY: a proxy model, a state-only field operation, a docstring naming
-// one, a help_text naming migrations — none makes it an owner; a real field operation does
 const DJ_MIG = (ops, head = '') => `${head}from django.db import migrations\n\n\nclass Migration(migrations.Migration):\n    operations = [\n${ops}    ]\n`;
 const READER = { ...UNMANAGED_ONLY, 'orders/models.py': "class Invoice(Base):\n    __tablename__ = 'invoices'\n" };
 const PROXY = { ...READER, 'orders/migrations/0002_activeorder.py': DJ_MIG("        migrations.CreateModel(\n            name='ActiveOrder',\n            fields=[],\n            options={'proxy': True, 'indexes': [], 'constraints': []},\n            bases=('orders.order',),\n        ),\n") };
@@ -128,7 +120,6 @@ test('db (member billing): Flyway DDL provides, migration owner provides ORM tab
 
 test('db: without migrations of its own, ORM mappings and SQL are consumes; the datasource is left to config-env', async () => {
   const r = await runDetector(detector, member('reports'), ws.members);
-  // still consumes: test schemas (src/test/…, Django tests.py) and UI prose never make a member the owner
   assert.deepEqual(rows(r, 'app/models.py'), ['C table:invoices', 'C table:report_rows']);
   assert.deepEqual(rows(r, 'app/dup.py'), ['C table:dup_rows'], 'one fact per (dir, key) per file');
   assert.deepEqual(rows(r, 'app/ui.js'), [], "prose ('Delete from favorites?', 'Create table layout', 'delete from favorites', 'please select a file from disk') is not SQL");
@@ -145,7 +136,7 @@ test('db: migration tools — Rails, Django (app_label default and db_table), Kn
   const r = await runDetector(detector, member('mixed'), ws.members);
   assert.deepEqual(rows(r), [
     'C table:fixture_rows', 'P table:app_users', 'P table:app_users', 'P table:carts', 'P table:events', 'P table:legacy_orders', 'P table:ops.Shipments',
-    'P table:orders', 'P table:Post', 'P table:prices', 'P table:reports.report_runs', 'P table:sessions', 'P table:shop_product', 'P table:users',
+    'P table:orders', 'P table:Post', 'P table:prices', 'P table:reports.marks', 'P table:reports.report_runs', 'P table:sessions', 'P table:shop_product', 'P table:users',
   ].sort());
   assert.equal(r.facts.find((f) => f.key === 'table:fixture_rows').test, true);
   assertEvidence(member('mixed'), r);

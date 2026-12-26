@@ -1,6 +1,3 @@
-// test/ask-panel-stream.test.mjs — live frames → DOM (spec §10.5, §10.8).
-// Frame streams come from the Task 1 helper; the panel is driven through its
-// public pushServerFrame/onHello only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -36,7 +33,6 @@ async function openWith(snapshotRef, overrides = {}) {
 test('ask-panel-stream: frames for another thread are ignored; replaying the whole stream twice renders once', async () => {
   await checkRows([
     { name: 'ask-panel-stream: frames for another thread are ignored', run: async () => {
-      // NB this pins the MODEL's filter through the panel path — the panel's own check is unobservable defence-in-depth.
       const ref = { body: snapBody() };
       const ctx = await openWith(ref);
       ctx.panel.pushServerFrame({ type: 'ask-delta', text: 'not mine', threadId: 'ask_ffffffff', messageId: MID, seq: 1 });
@@ -81,8 +77,6 @@ test('ask-panel-stream: plain-text stream — head word, orb, growing answer, do
 });
 
 test('ask-panel-stream: the live orb is the Workflows chat\'s dot orb — one canvas for the whole turn, its data-phase following it (think → tool → write → rest)', async () => {
-  // The phase is dot-orb.mjs turnPhase over the model's live(): its label, its text and the live message's blocks,
-  // whose tool/agent rows stream with status 'running' until they land (src/core/ask/events.mjs).
   const phasesOf = async (fixture) => {
     const ref = { body: snapBody() };
     const ctx = await openWith(ref);
@@ -151,7 +145,6 @@ test('ask-panel-stream: the orb loop winds down after the turn and destroy() can
 test('ask-panel-stream: a theme switch between turns recolours the next turn\'s orb (the one canvas left the loop while detached)', async () => {
   const ref = { body: snapBody() };
   const ctx = await openWith(ref, { orb: true });
-  // The orb reads its ink from the canvas's computed colour once it is in the page; jsdom computes none, so serve it.
   let ink = 'rgb(24, 24, 27)';
   const real = ctx.window.getComputedStyle.bind(ctx.window);
   ctx.window.getComputedStyle = (node, pseudo) => (node && node.classList && node.classList.contains('dot-orb') ? { color: ink } : real(node, pseudo));
@@ -279,7 +272,6 @@ test('ask-panel-stream: a seq gap triggers one REST resync + forced resubscribe,
       const ctx = await openWith(ref);
       const getsBefore = ctx.fetchCalls.filter((c) => c.url.startsWith(`/api/ask/threads/${TID}`)).length;
       ctx.panel.pushServerFrame({ type: 'ask-start', userMessageId: 'u', model: 'm', effort: 'high', startedAt: 't', threadId: TID, messageId: MID, seq: 1 });
-      // now simulate a mid-stream turn in the snapshot so the resync resubscribes
       ref.body = snapBody({ inFlight: { messageId: MID } });
       ctx.panel.pushServerFrame({ type: 'ask-delta', text: 'lost', threadId: TID, messageId: MID, seq: 5 });
       await ctx.tick();
@@ -287,7 +279,6 @@ test('ask-panel-stream: a seq gap triggers one REST resync + forced resubscribe,
       const getsAfter = ctx.fetchCalls.filter((c) => c.url.startsWith(`/api/ask/threads/${TID}`)).length;
       assert.equal(getsAfter, getsBefore + 1, 'exactly one re-fetch');
       assert.deepEqual(ctx.wsSends.at(-1), { type: 'subscribe', threadId: TID }, 'resubscribed after the re-fetch');
-      // the replay then applies cleanly via adoption
       ctx.panel.pushServerFrame({ type: 'ask-delta', text: 'recovered', threadId: TID, messageId: MID, seq: 6 });
       ctx.flush();
       assert.match(ctx.doc.querySelector('.ask-answer').textContent, /recovered/);
@@ -315,9 +306,9 @@ test('ask-panel-stream: onHello re-syncs the active running thread on a fresh so
   await ctx.tick();
   assert.ok(ctx.wsSends.length > before, 'resubscribed');
   assert.deepEqual(ctx.wsSends.at(-1), { type: 'subscribe', threadId: TID });
-  ctx.panel.onHello(undefined); // older server — must not throw
+  ctx.panel.onHello(undefined);
   const gets = ctx.fetchCalls.filter((c) => c.url.startsWith(`/api/ask/threads/${TID}`)).length;
-  ctx.panel.onHello([]); // active thread NOT listed (idle) — out-of-turn frames may still be missing
+  ctx.panel.onHello([]);
   await ctx.tick();
   await ctx.tick();
   assert.ok(ctx.fetchCalls.filter((c) => c.url.startsWith(`/api/ask/threads/${TID}`)).length > gets, 'an unlisted active thread still re-syncs over REST');
@@ -335,14 +326,73 @@ test('ask-panel-stream: big answers re-render at most every 250 ms', async () =>
   const stamped = stampFrames(bare, { threadId: TID, messageId: MID });
   ctx.panel.pushServerFrame(stamped[0]);
   ctx.panel.pushServerFrame(stamped[1]);
-  ctx.flush(); // first render always happens
+  ctx.flush();
   assert.equal(ctx.doc.querySelector('.ask-answer').textContent.length, 40_000);
   ctx.panel.pushServerFrame({ type: 'ask-delta', text: 'TAIL', threadId: TID, messageId: MID, seq: 3 });
-  ctx.flush(); // within 250 ms — throttled
+  ctx.flush();
   assert.ok(!ctx.doc.querySelector('.ask-answer').textContent.includes('TAIL'), 'render throttled inside the window');
   t += 300;
   ctx.flush();
   assert.ok(ctx.doc.querySelector('.ask-answer').textContent.includes('TAIL'), 'rendered once the window passed');
+});
+
+test('ask-panel-stream: a long answer re-renders at most every 100 ms, a short one on every flush', async () => {
+  const delta = (text, seq) => ({ type: 'ask-delta', text, threadId: TID, messageId: MID, seq });
+  const stream = async (size) => {
+    let t = 1_000_000;
+    const ctx = await openWith({ body: snapBody() }, { now: () => t });
+    const shown = () => ctx.doc.querySelector('.ask-answer').textContent;
+    const [start, first] = stampFrames([
+      { type: 'ask-start', userMessageId: 'u', model: 'm', effort: 'high', startedAt: 'x' },
+      { type: 'ask-delta', text: 'x'.repeat(size) },
+    ], { threadId: TID, messageId: MID });
+    ctx.panel.pushServerFrame(start);
+    ctx.panel.pushServerFrame(first);
+    ctx.flush();
+    const seen = new Set([shown()]);
+    for (let i = 0; i < 49; i++) {
+      t += 2;
+      ctx.panel.pushServerFrame(delta(` w${i}`, 3 + i));
+      ctx.flush();
+      seen.add(shown());
+    }
+    const full = 'x'.repeat(size) + Array.from({ length: 49 }, (_, i) => ` w${i}`).join('');
+    return { ctx, shown, renders: seen.size, full, pass: (ms) => { t += ms; } };
+  };
+  await checkRows([
+    { name: 'over 8,000 characters: at most two renders in 100 ms, and the finished answer is whole', run: async () => {
+      const s = await stream(8_200);
+      assert.ok(s.renders <= 2, `${s.renders} renders`);
+      s.ctx.panel.pushServerFrame({ type: 'ask-done', text: s.full, status: 'done', threadId: TID, messageId: MID, seq: 52 });
+      s.ctx.flush();
+      assert.equal(s.shown(), s.full, 'no time passed, and nothing is missing');
+    } },
+    { name: 'an answer that ends in an error keeps the words that waited', run: async () => {
+      const s = await stream(8_200);
+      s.ctx.panel.pushServerFrame({ type: 'ask-error', message: 'boom', threadId: TID, messageId: MID, seq: 52 });
+      s.ctx.flush();
+      assert.equal(s.shown(), s.full);
+    } },
+    { name: 'over 8,000 characters: what waited shows once 100 ms passed, with no new frame', run: async () => {
+      const s = await stream(8_200);
+      s.pass(2);
+      s.ctx.flush();
+      assert.equal(s.shown(), s.full);
+    } },
+    { name: 'over 32,000 characters the wait is still 250 ms', run: async () => {
+      const s = await stream(32_200);
+      s.pass(120);
+      s.ctx.flush();
+      assert.notEqual(s.shown(), s.full, 'after 218 ms');
+      s.pass(32);
+      s.ctx.flush();
+      assert.equal(s.shown(), s.full, 'after 250 ms');
+    } },
+    { name: 'a short answer follows every flush', run: async () => {
+      const s = await stream(100);
+      assert.equal(s.renders, 50);
+    } },
+  ]);
 });
 
 test('ask-panel-stream: an active selection inside the answer defers the re-render', async (tst) => {
@@ -361,7 +411,7 @@ test('ask-panel-stream: an active selection inside the answer defers the re-rend
     range.selectNodeContents(answer);
     sel.removeAllRanges();
     sel.addRange(range);
-  } catch { /* jsdom selection quirk */ }
+  } catch {}
   if (!sel.rangeCount || sel.isCollapsed) { tst.skip('jsdom cannot hold a non-collapsed selection'); return; }
   ctx.panel.pushServerFrame({ type: 'ask-delta', text: ' MORE', threadId: TID, messageId: MID, seq: 3 });
   ctx.flush();
@@ -395,7 +445,6 @@ test('ask-panel-stream: switching off a streaming thread resets the stop button'
   assert.equal(ctx.doc.querySelector('[data-ask-send]').hidden, false, 'send back');
 });
 
-// The snapshot of a chat whose turn is still running: its assistant row is the unfinished `streaming` placeholder.
 function streamingAssistant(over = {}) {
   return { id: MID, threadId: TID, seq: 2, role: 'assistant', text: '', blocks: [], status: 'streaming', reason: null, model: null, effort: null, usage: null, costUsd: null, durationMs: null, createdAt: 't', ...over };
 }
@@ -429,7 +478,6 @@ test('ask-panel-stream: switching back to a chat whose turn still runs re-subscr
   assert.ok(label, 'A shows its assistant row');
   assert.notEqual(label.textContent, 'Done', 'a turn still running is not Done');
   assert.equal(label.textContent, 'Thinking');
-  // The replay (from seq 1) makes the turn live again: still Thinking, now with the orb row.
   ctx.panel.pushServerFrame({ type: 'ask-start', userMessageId: 'askm_u0000001', model: 'm', effort: 'high', startedAt: '2026-10-18T00:00:00Z', threadId: TID, messageId: MID, seq: 1 });
   ctx.panel.pushServerFrame({ type: 'ask-delta', text: 'partial', threadId: TID, messageId: MID, seq: 2 });
   ctx.flush();
@@ -465,7 +513,7 @@ test('ask-panel-stream: the Chats column refetches on ask-run-status / ask-start
   };
   const ctx = makePanel({ fetchHandler: handler });
   const listFetches = () => ctx.fetchCalls.filter((c) => c.url.startsWith('/api/ask/threads?')).length;
-  const settle = () => new Promise((r) => setTimeout(r, 320));   // past the ~250 ms debounce
+  const settle = () => new Promise((r) => setTimeout(r, 320));
   ctx.panel.open();
   await ctx.tick();
   assert.equal(listFetches(), 1, 'one fetch on the first show');
@@ -473,8 +521,6 @@ test('ask-panel-stream: the Chats column refetches on ask-run-status / ask-start
   const col = ctx.doc.querySelector('[data-chat-history]');
   const input = ctx.doc.querySelector('textarea.ask-input');
   assert.equal(ctx.doc.activeElement, input, 'open() focused the composer');
-  // The chat behind row 2 starts following a run: no thread is active (st.threadId null),
-  // so the frame would otherwise be dropped before the model — the column still refetches.
   list.threads[1] = listRow(TID2, false, true);
   ctx.panel.pushServerFrame({ type: 'ask-run-status', threadId: TID2, runId: 'uuid-1', pipelineId: 'aaaa1111', cardId: null, status: 'running', phase: 'plan' });
   ctx.panel.pushServerFrame({ type: 'ask-run-status', threadId: TID2, runId: 'uuid-1', pipelineId: 'aaaa1111', cardId: null, status: 'running', phase: 'implement' });
@@ -484,12 +530,10 @@ test('ask-panel-stream: the Chats column refetches on ask-run-status / ask-start
   assert.equal(listFetches(), 2, 'three frames in a burst → ONE refetch');
   assert.equal(ctx.doc.querySelector('[data-chat-history]'), col, 'same column node');
   assert.equal(ctx.doc.activeElement, input, 'a refresh never steals focus');
-  // A turn starting elsewhere refetches the same way.
   list.threads[1] = listRow(TID2, true, true);
   ctx.panel.pushServerFrame({ type: 'ask-start', userMessageId: 'u', model: 'm', effort: 'high', startedAt: 't', threadId: TID2, messageId: 'askm_00000009', seq: 1 });
   await settle();
   assert.equal(listFetches(), 3);
-  // Hidden: a pending debounce fetches nothing, later frames neither (they mark the list stale for the next show).
   ctx.panel.pushServerFrame({ type: 'ask-run-status', threadId: TID2, runId: 'uuid-1', pipelineId: 'aaaa1111', cardId: null, status: 'running', phase: 'x' });
   ctx.panel.close();
   ctx.panel.pushServerFrame({ type: 'ask-run-status', threadId: TID2, runId: 'uuid-1', pipelineId: 'aaaa1111', cardId: null, status: 'running', phase: 'y' });
@@ -503,10 +547,6 @@ test('ask-panel-stream: the Chats column refetches on ask-run-status / ask-start
 test('ask-panel-stream: an adopted turn (no ask-start) gets the orb row and Stop; the subscribe replay renders the whole answer', async () => {
   await checkRows([
     { name: 'ask-panel-stream: an adopted turn with no ask-start still gets the orb row', run: async () => {
-      // The ring buffer can evict the prefix; the model adopts the in-flight message
-      // at whatever seq arrives, so afterFrame never sees ask-start and never calls
-      // startElapsed(). The orb needs no start: updateThinking() sets its phase on
-      // every flush, so the adopted turn's orb moves like any other.
       const ref = { body: snapBody({ inFlight: { messageId: MID } }) };
       const ctx = await openWith(ref);
       ctx.panel.pushServerFrame({ type: 'ask-delta', text: 'adopted', threadId: TID, messageId: MID, seq: 77 });
@@ -517,9 +557,6 @@ test('ask-panel-stream: an adopted turn (no ask-start) gets the orb row and Stop
       assert.equal(orb.dataset.phase, 'write', 'streaming text with no tool: writing');
       assert.ok(ctx.doc.querySelector('.ask-thinking'), 'and the row with it');
     } },
-    // Review of PR #376: a delta that landed between the REST snapshot and the
-    // subscribe was adopted, the replay was then dropped as stale, and because
-    // afterFrame never saw ask-start the composer kept showing Send with no Stop.
     { name: 'ask-panel-stream: adoption mid-turn shows Stop; the subscribe replay after it renders the whole answer', run: async () => {
       const ref = { body: snapBody({ inFlight: { messageId: MID } }) };
       const ctx = await openWith(ref);
@@ -536,7 +573,6 @@ test('ask-panel-stream: an adopted turn (no ask-start) gets the orb row and Stop
   ]);
 });
 
-// ---- the next-prompt suggestion (ask-suggestion, live-only ghost text) ---------------------------------------------
 const suggest = (ctx, text = 'Open a PR', messageId = MID) => {
   ctx.panel.pushServerFrame({ type: 'ask-suggestion', threadId: TID, messageId, text });
   ctx.flush();

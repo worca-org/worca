@@ -1,16 +1,3 @@
-// src/core/graph/media-preflight.mjs
-// The Promo video run preflight (promo-video spec §Preflight): a run whose graph carries a card that
-// drives a browser or encodes video checks for Chrome and ffmpeg on THIS host at run start — beside the
-// Python preflight (orchestrator.mjs _preflightScriptRuntimes), before the pipeline dir exists and long
-// before the first execution — and refuses with one line per missing tool and its install hint.
-//
-// The lookups live in the shipped kit (assets/promo-kit/tools/find-tools.mjs: WORCA_CHROME / PATH /
-// the macOS and Windows install paths; WORCA_FFMPEG / ffmpeg-static / PATH), so the run and the kit's
-// own tools always agree on which binary is used. They are loaded lazily: a run without a promo card
-// never imports the kit.
-
-/** Which tools each card needs. Capture drives the app in Chrome; render screenshots every frame in
- *  Chrome and encodes them with ffmpeg. */
 export const MEDIA_TOOL_NEEDS = Object.freeze({
   promoCapture: Object.freeze(['chrome']),
   promoRender: Object.freeze(['chrome', 'ffmpeg']),
@@ -20,25 +7,14 @@ const TOOL_LABEL = Object.freeze({ chrome: 'Chrome (or Chromium / Edge)', ffmpeg
 
 const FIND_TOOLS_URL = new URL('../../../assets/promo-kit/tools/find-tools.mjs', import.meta.url);
 
-/** The kit's lookups: `{ findChrome, findFfmpeg, toolHints }`. */
 export async function loadFindTools() {
   return import(FIND_TOOLS_URL.href);
 }
 
 const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 
-/**
- * The refusal lines for a resolved graph, `[]` when the run may start.
- * @param {Record<string, object>} nodeCtx  the resolved per-node contexts (orchestrator `resolved.nodeCtx`)
- * @param {{mocked?:boolean, tools?:{findChrome:Function, findFfmpeg:Function, toolHints:Function}|null,
- *          platform?:string}} [o]
- *   mocked: a mock run — an agent spawns the mock engine and a script with a DECLARED mock spawns
- *   nothing, so neither needs a tool (a mock script card WITHOUT a mock block still runs for real).
- *   tools: injected lookups (tests); the kit's otherwise.
- * @returns {Promise<string[]>}
- */
 export async function mediaToolProblems(nodeCtx, { mocked = false, tools = null, platform = process.platform } = {}) {
-  const needs = new Map();            // tool -> card names, first-seen order
+  const needs = new Map();
   for (const nc of Object.values(isObject(nodeCtx) ? nodeCtx : {})) {
     if (!isObject(nc) || (nc.kind !== 'agent' && nc.kind !== 'script')) continue;
     const wanted = Object.hasOwn(MEDIA_TOOL_NEEDS, nc.key) ? MEDIA_TOOL_NEEDS[nc.key] : null;

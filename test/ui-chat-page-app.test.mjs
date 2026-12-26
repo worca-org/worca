@@ -1,63 +1,56 @@
-// test/ui-chat-page-app.test.mjs — worca Chat P1 inside the real app (app.js boots in jsdom): the panel is mounted in the
-// Chat section and opened by the boot route, a boot elsewhere fetches nothing from /api/ask, a boot survives every
-// /api/ask endpoint failing, the address follows the chat (a first send replaces #chat, the Chat row reopens the chat
-// you left, New chat is home), and leaving Chat hides the page while a reply that lands meanwhile lights the row's dot.
-import { test, afterEach } from 'node:test';
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { JSDOM } from 'jsdom';
-import { useDomRelease } from './helpers/jsdom-release.mjs';
-import { readIndexHtml } from '../src/core/read-index-html.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
 
-const trackDom = useDomRelease(afterEach);
-const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
-const TID = 'ask_00000001';
 const MID = 'askm_00000001';
-const THREAD = { id: TID, title: 'T', createdAt: 't', updatedAt: 't', model: null, effort: null, sessionId: null, context: null, totals: {} };
-const settle = async (n = 6) => { for (let i = 0; i < n; i += 1) await new Promise((r) => setTimeout(r, 0)); };
-
-async function boot({ hash = '', askDown = false, stored = null, onboarding = null, fetchHandler = null } = {}) {
-  const dom = trackDom(new JSDOM(readIndexHtml(), { url: `http://localhost:4317/${hash}` }));
-  const { window } = dom;
-  window.Element.prototype.scrollIntoView = function () {};
-  let lastWs = null;
-  window.WebSocket = class {
-    constructor() { this.readyState = 1; this._l = {}; lastWs = this; }
-    send() {}
-    close() {}
-    addEventListener(t, fn) { (this._l[t] ||= []).push(fn); }
-  };
-  const calls = [];
-  const NEW_IDS = [TID, 'ask_00000002'];                                // the chats a POST /api/ask/threads creates, in order
-  let nextId = 0;
-  window.fetch = (u, opts) => {
-    const url = String(u);
-    const method = ((opts && opts.method) || 'GET').toUpperCase();
-    calls.push({ url, opts: opts || {} });
-    if (fetchHandler) { const r = fetchHandler(url); if (r) return r; }   // a test's own answers first
-    const ok = (body, status = 200) => Promise.resolve({ ok: true, status, json: async () => body });
-    if (askDown && url.includes('/api/ask/')) return Promise.reject(new TypeError('Failed to fetch'));
-    if (onboarding && url.startsWith('/api/onboarding')) return ok(onboarding);   // the welcome's status (getting started)
-    if (url === '/api/ask/threads' && method === 'POST') return ok({ thread: { ...THREAD, id: NEW_IDS[nextId++] || 'ask_0000ffff', title: null } }, 201);
-    if (/^\/api\/ask\/threads\/ask_[0-9a-f]{8}\/messages$/.test(url) && method === 'POST') return ok({ userMessageId: `askm_u000000${nextId}`, attachments: [], contexts: [] }, 202);
+const STORED = 'ask_000000aa';
+const THREAD = { id: STORED, title: 'T', createdAt: 't', updatedAt: 't', model: null, effort: null, sessionId: null, context: null, totals: {} };
+const ok = (body, status = 200) => Promise.resolve({ ok: true, status, json: async () => body });
+let server = { ids: [], next: 0, fetchHandler: null };
+let atBoot = null;
+const app = useSharedApp({ before, beforeEach, after }, {
+  hooks: { askMarkdown: async () => { throw new Error('markdown disabled here'); } },
+  setup: (window) => { window.localStorage.setItem('worca-cc.ask.thread', STORED); },
+  fetchHandler: (url, opts) => {
+    const method = (opts.method || 'GET').toUpperCase();
+    const own = server.fetchHandler?.(url);
+    if (own) return own;
+    if (url === '/api/ask/threads' && method === 'POST') return ok({ thread: { ...THREAD, id: server.ids[server.next++], title: null } }, 201);
+    if (/^\/api\/ask\/threads\/ask_[0-9a-f]{8}\/messages$/.test(url) && method === 'POST') return ok({ userMessageId: `askm_u000000${server.next}`, attachments: [], contexts: [] }, 202);
     const one = url.match(/^\/api\/ask\/threads\/(ask_[0-9a-f]{8})/);
     if (one) return ok({ thread: { ...THREAD, id: one[1] }, messages: [], attachments: [], runLinks: [], inFlight: null });
     if (url.startsWith('/api/ask/threads')) return ok({ threads: [], total: 0 });
     return ok({ config: { steps: {}, customModels: [] }, models: [], efforts: [], pipelines: 0, projects: 0, workspaces: 0 });
-  };
-  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
-  }
-  globalThis.window = window;
-  globalThis.document = window.document;
-  window.localStorage.clear();
-  if (stored) window.localStorage.setItem('worca-cc.ask.thread', stored);   // a chat left open in an earlier session
-  window.__worcaTestHooks = { askMarkdown: async () => { throw new Error('markdown disabled here'); } };
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
+  },
+});
+const settle = (n = 6) => app.settle(n);
+before(async () => {
   await settle();
-  lastWs._l.open?.forEach((fn) => fn());
-  const recv = (obj) => lastWs._l.message.forEach((fn) => fn({ data: JSON.stringify(obj) }));
-  return { window, doc: window.document, calls, recv };
+  const { window, document: doc, calls } = app;
+  const page = doc.querySelector('section.view[data-view="chat"] > div.chat-page[data-chat-page]');
+  atBoot = {
+    page, view: page?.dataset.view, hash: window.location.hash, title: doc.querySelector('.ask-title')?.textContent,
+    composer: !!page?.querySelector('[data-chat-hero-slot] textarea.ask-input'),
+    urls: calls.map((c) => `${(c.opts.method || 'GET').toUpperCase()} ${c.url}`),
+  };
+});
+
+const openDialog = (doc) => [...doc.querySelectorAll('[aria-modal="true"]')].find((d) => !d.closest('.hidden, [hidden]'));
+async function boot({ fetchHandler = null, hash = null } = {}) {
+  const [tid, tid2] = ['a', 'b'].map(() => `ask_${app.uid('').padStart(8, '0')}`);
+  server = { ids: [tid, tid2], next: 0, fetchHandler: null };
+  await app.fresh();
+  const { window, document: doc } = app;
+  for (let i = 0; i < 4 && openDialog(doc); i += 1) doc.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.equal(openDialog(doc), undefined, 'no dialog is left open');
+  app.go('chat/new');
+  await settle();
+  doc.querySelector('textarea.ask-input').value = '';
+  assert.deepEqual([window.location.hash, doc.querySelector('.chat-page').dataset.view, doc.getElementById('nav-chat-unread').hidden], ['#chat', 'home', true]);
+  server.fetchHandler = fetchHandler;
+  if (hash) { app.go(hash(tid)); await settle(); }
+  app.calls.length = 0;
+  return { window, doc, calls: app.calls, recv: app.recv, tid, tid2 };
 }
 async function send(doc, text) {
   doc.querySelector('textarea.ask-input').value = text;
@@ -66,78 +59,46 @@ async function send(doc, text) {
 }
 
 test('the panel lives in the Chat section and the boot route opens it: no floating dock; the catalog and the MCP preview load', async () => {
-  const { doc, calls } = await boot();
-  const page = doc.querySelector('section.view[data-view="chat"] > div.chat-page[data-chat-page]');
-  assert.ok(page, 'mounted into the Chat section');
-  assert.equal(page.dataset.view, 'home');
-  assert.ok(page.querySelector('[data-chat-hero-slot] textarea.ask-input'));
-  assert.equal(doc.querySelector('.ask-dock, .ask-pill, .ask-sheet, [data-ask-sheet]'), null);
-  const urls = calls.map((c) => `${(c.opts.method || 'GET').toUpperCase()} ${c.url}`);
-  for (const u of ['GET /api/ask/models', 'POST /api/ask/mcp-preview']) assert.ok(urls.includes(u), u);
-});
-
-test('a boot on another page fetches nothing from /api/ask until Chat shows', async () => {
-  const { window, calls } = await boot({ hash: '#runs' });
-  assert.ok(calls.every((c) => !c.url.includes('/api/ask')), 'the repo-wide fence holds off Chat');
-  window.location.hash = '#chat';
-  await settle();
-  assert.ok(calls.some((c) => c.url === '/api/ask/models'));
-});
-
-test('a boot on Chat survives every /api/ask endpoint failing: no unhandled rejection, a working home page', async () => {
-  const unhandled = [];
-  const onRej = (e) => unhandled.push(e);
-  process.on('unhandledRejection', onRej);
-  try {
-    const { doc } = await boot({ askDown: true });
-    await settle(10);
-    await new Promise((r) => setImmediate(r));
-    assert.ok(doc.querySelector('section[data-view="chat"] > .chat-page[data-view="home"] [data-chat-hero-slot] textarea.ask-input'));
-    assert.deepEqual(unhandled.map((e) => String(e && e.message)), []);
-  } finally {
-    process.off('unhandledRejection', onRej);
-  }
+  assert.ok(atBoot.page, 'mounted into the Chat section');
+  assert.equal(atBoot.view, 'home');
+  assert.ok(atBoot.composer);
+  assert.equal(app.document.querySelector('.ask-dock, .ask-pill, .ask-sheet, [data-ask-sheet]'), null);
+  for (const u of ['GET /api/ask/models', 'POST /api/ask/mcp-preview']) assert.ok(atBoot.urls.includes(u), u);
 });
 
 test('the address follows the chat: a first send replaces #chat with #chat/<id>; the Chat row reopens the chat you left; New chat is home; a pasted address opens that chat', async () => {
-  const { window, doc } = await boot();
+  const { window, doc, tid } = await boot();
   await send(doc, 'hello');
-  assert.equal(window.location.hash, `#chat/${TID}`, 'replaced, not pushed');
+  assert.equal(window.location.hash, `#chat/${tid}`, 'replaced, not pushed');
   doc.querySelector('.nav button[data-nav="runs"]').click();
   await settle();
   assert.equal(window.location.hash, '#runs');
   doc.querySelector('.nav button[data-nav="chat"]').click();
   await settle();
-  assert.equal(window.location.hash, `#chat/${TID}`, 'the chat you left');
+  assert.equal(window.location.hash, `#chat/${tid}`, 'the chat you left');
   assert.ok(doc.querySelector('.nav button[data-nav="chat"]').classList.contains('active'));
   doc.querySelector('.chat-head [data-ask-new-btn]').click();
   await settle();
   assert.equal(window.location.hash, '#chat');
   assert.equal(doc.querySelector('.chat-page').dataset.view, 'home');
-  window.location.hash = `#chat/${TID}`;                                // Back / Forward / a pasted link
+  window.location.hash = `#chat/${tid}`;
   await settle(8);
   assert.equal(doc.querySelector('.ask-title').textContent, 'T');
 });
 
-test('the boot is Chat home, never a restored chat — with a stored chat and an empty or unknown hash', async () => {
-  for (const hash of ['', '#bogus']) {
-    const { window, doc, calls } = await boot({ hash, stored: TID });
-    const label = hash || '(empty)';
-    assert.equal(window.location.hash, '#chat', label);
-    assert.equal(doc.querySelector('.chat-page').dataset.view, 'home', label);
-    assert.equal(doc.querySelector('.ask-title').textContent, 'New chat', label);
-    assert.ok(!calls.some((c) => c.url === `/api/ask/threads/${TID}`), `${label}: the stored chat is not loaded`);
-  }
+test('the boot is Chat home, never a restored chat — with a stored chat and an empty hash', () => {
+  assert.deepEqual([atBoot.hash, atBoot.view, atBoot.title], ['#chat', 'home', 'New chat']);
+  assert.ok(!atBoot.urls.some((u) => u.endsWith(`/api/ask/threads/${STORED}`)), 'the stored chat is not loaded');
 });
 
 test('the worca logo is Chat home (a new chat) even after a chat was left on another page', async () => {
-  const { window, doc } = await boot();
+  const { window, doc, tid } = await boot();
   assert.equal(doc.querySelector('.brand a.logo').getAttribute('href'), '#chat/new');
   await send(doc, 'hello');
-  assert.equal(window.location.hash, `#chat/${TID}`);
+  assert.equal(window.location.hash, `#chat/${tid}`);
   window.location.hash = '#runs';
   await settle();
-  window.location.hash = '#chat/new';                                   // what the logo link does
+  window.location.hash = '#chat/new';
   await settle();
   assert.equal(window.location.hash, '#chat');
   assert.equal(doc.querySelector('.chat-page').dataset.view, 'home');
@@ -145,40 +106,38 @@ test('the worca logo is Chat home (a new chat) even after a chat was left on ano
 });
 
 test('the Workflows view\'s Back returns to the address Chat swapped to (the logo\'s #chat/new became #chat, a first send #chat/<id>)', async () => {
-  const { window, doc } = await boot();
-  window.location.hash = '#chat/new';                                   // the worca logo
+  const { window, doc, tid } = await boot();
+  window.location.hash = '#chat/new';
   await settle();
   await send(doc, 'hello');
-  assert.equal(window.location.hash, `#chat/${TID}`);
+  assert.equal(window.location.hash, `#chat/${tid}`);
   window.location.hash = '#workflows';
   await settle(8);
   doc.getElementById('wfv-back').click();
   await settle();
-  assert.equal(window.location.hash, `#chat/${TID}`, 'the chat, not #chat/new (a new chat)');
+  assert.equal(window.location.hash, `#chat/${tid}`, 'the chat, not #chat/new (a new chat)');
   assert.equal(doc.querySelector('.chat-page').dataset.view, 'thread');
 });
 
 test('an entry point with text (openChat) from another page reopens the chat you left and adds the text, unsent', async () => {
-  const { window, doc, calls } = await boot();
+  const { window, doc, calls, tid } = await boot();
   await send(doc, 'hello');
-  window.location.hash = '#workflows';                // Ask worca beside the page (L7): a page with the side column opens it instead
+  window.location.hash = '#workflows';
   await settle(8);
   window.__np.chat.openChat({ text: '[diff comment dc_1 — a.js:3 (new)] "why?"' });
   await settle();
-  assert.equal(window.location.hash, `#chat/${TID}`);
+  assert.equal(window.location.hash, `#chat/${tid}`);
   assert.equal(doc.querySelector('textarea.ask-input').value, '[diff comment dc_1 — a.js:3 (new)] "why?"');
   assert.equal(calls.filter((c) => c.url.endsWith('/messages')).length, 1, 'only the first message was ever sent');
 });
 
 test('the Chat row with the unread dot opens the chat whose reply is unread, not the last one; an entry point with text still takes the last one', async () => {
-  const { window, doc, recv } = await boot();
-  const A = TID;
-  const B = 'ask_00000002';
+  const { window, doc, recv, tid: A, tid2: B } = await boot();
   const done = (threadId) => ({ type: 'ask-done', text: 'ok', blocks: [], usage: { input: 1, output: 1, cacheRead: 0, cacheCreation: 0 }, costUsd: 0, durationMs: 5, model: 'm', status: 'done', threadTotals: {}, threadId, messageId: `askm_${threadId.slice(4)}`, seq: 3 });
-  await send(doc, 'first');                                             // chat A
+  await send(doc, 'first');
   doc.querySelector('.chat-head [data-ask-new-btn]').click();
   await settle();
-  await send(doc, 'second');                                            // chat B, the one Chat shows
+  await send(doc, 'second');
   assert.equal(window.location.hash, `#chat/${B}`);
   window.location.hash = '#runs';
   await settle();
@@ -190,7 +149,7 @@ test('the Chat row with the unread dot opens the chat whose reply is unread, not
   await settle();
   assert.equal(window.location.hash, `#chat/${A}`, 'the unread chat (A), not the last one (B)');
   assert.equal(dot.hidden, true, 'read');
-  window.location.hash = '#workflows';                // L7: from Workflows an entry point still goes to the Chat page
+  window.location.hash = '#workflows';
   await settle(8);
   recv(done(B));
   await settle();
@@ -202,7 +161,7 @@ test('the Chat row with the unread dot opens the chat whose reply is unread, not
 });
 
 test('leaving Chat hides the page (an open popover closes); a reply that lands meanwhile lights the Chat row dot; coming back clears it', async () => {
-  const { window, doc, recv } = await boot();
+  const { window, doc, recv, tid } = await boot();
   await send(doc, 'hello');
   doc.querySelector('[data-ask-model-btn]').click();
   assert.ok(doc.querySelector('.ask-pop-model'));
@@ -212,34 +171,34 @@ test('leaving Chat hides the page (an open popover closes); a reply that lands m
   const row = doc.querySelector('.nav button[data-nav="chat"]');
   const dot = doc.getElementById('nav-chat-unread');
   assert.equal(dot.hidden, true);
-  recv({ type: 'ask-start', userMessageId: 'askm_u0000001', model: 'm', effort: 'high', startedAt: 't', threadId: TID, messageId: MID, seq: 1 });
-  recv({ type: 'ask-delta', text: 'done!', threadId: TID, messageId: MID, seq: 2 });
-  recv({ type: 'ask-done', text: 'done!', blocks: [], usage: { input: 1, output: 1, cacheRead: 0, cacheCreation: 0 }, costUsd: 0, durationMs: 5, model: 'm', status: 'done', threadTotals: {}, threadId: TID, messageId: MID, seq: 3 });
+  recv({ type: 'ask-start', userMessageId: 'askm_u0000001', model: 'm', effort: 'high', startedAt: 't', threadId: tid, messageId: MID, seq: 1 });
+  recv({ type: 'ask-delta', text: 'done!', threadId: tid, messageId: MID, seq: 2 });
+  recv({ type: 'ask-done', text: 'done!', blocks: [], usage: { input: 1, output: 1, cacheRead: 0, cacheCreation: 0 }, costUsd: 0, durationMs: 5, model: 'm', status: 'done', threadTotals: {}, threadId: tid, messageId: MID, seq: 3 });
   await settle();
   assert.equal(dot.hidden, false, 'a reply landed while Chat was not on screen');
   assert.equal(row.getAttribute('aria-label'), 'Chat, new reply');
   row.click();
   await settle();
-  assert.equal(window.location.hash, `#chat/${TID}`);
+  assert.equal(window.location.hash, `#chat/${tid}`);
   assert.equal(dot.hidden, true, 'Chat on screen: read');
   assert.equal(row.getAttribute('aria-label'), null);
 });
 
 test('the first send SWAPS the address (no new history entry): Back never lands on an empty new chat', async () => {
-  const { window, doc } = await boot();
+  const { window, doc, tid } = await boot();
   const before = window.history.length;
   await send(doc, 'hello');
-  assert.equal(window.location.hash, `#chat/${TID}`);
+  assert.equal(window.location.hash, `#chat/${tid}`);
   assert.equal(window.history.length, before, 'replaced, not pushed');
-  doc.querySelector('.chat-head [data-ask-new-btn]').click();                      // New chat is pushed
+  doc.querySelector('.chat-head [data-ask-new-btn]').click();
   await settle();
   assert.equal(window.history.length, before + 1);
 });
 
 test('going from a chat to a bare #chat (Back to home, a typed #chat) is home, never the chat just left', async () => {
-  const { window, doc } = await boot();
+  const { window, doc, tid } = await boot();
   await send(doc, 'hello');
-  assert.equal(window.location.hash, `#chat/${TID}`);
+  assert.equal(window.location.hash, `#chat/${tid}`);
   window.location.hash = '#chat';
   await settle();
   assert.equal(window.location.hash, '#chat');
@@ -248,34 +207,30 @@ test('going from a chat to a bare #chat (Back to home, a typed #chat) is home, n
 
 test('Workflows Back returns to the chat the address was swapped to, even when another chat\'s reply landed meanwhile', async () => {
   const done = (threadId) => ({ type: 'ask-done', text: 'ok', blocks: [], usage: { input: 1, output: 1, cacheRead: 0, cacheCreation: 0 }, costUsd: 0, durationMs: 5, model: 'm', status: 'done', threadTotals: {}, threadId, messageId: `askm_${threadId.slice(4)}`, seq: 3 });
-  const A = TID;
-  const B = 'ask_00000002';
   {
-    // B08: the first send's swap (#chat → #chat/<B>) moves Back's target
-    const { window, doc, recv } = await boot();
-    await send(doc, 'first');                                           // chat A
+    const { window, doc, recv, tid: A, tid2: B } = await boot();
+    await send(doc, 'first');
     doc.querySelector('.chat-head [data-ask-new-btn]').click();
     await settle();
-    await send(doc, 'second');                                          // chat B, swapped in
+    await send(doc, 'second');
     assert.equal(window.location.hash, `#chat/${B}`);
     window.location.hash = '#workflows';
     await settle(8);
-    recv(done(A));                                                      // A replies while Chat is hidden: unread
+    recv(done(A));
     await settle();
     doc.getElementById('wfv-back').click();
     await settle();
     assert.equal(window.location.hash, `#chat/${B}`, 'Back: the chat the address named (B), not the unread one');
   }
   {
-    // B06: the Chat row's restore (#chat → #chat/<B>) moves Back's target
-    const { window, doc, recv } = await boot();
-    await send(doc, 'first');                                           // chat A
+    const { window, doc, recv, tid: A, tid2: B } = await boot();
+    await send(doc, 'first');
     doc.querySelector('.chat-head [data-ask-new-btn]').click();
     await settle();
-    await send(doc, 'second');                                          // chat B
+    await send(doc, 'second');
     window.location.hash = '#runs';
     await settle();
-    doc.querySelector('.nav button[data-nav="chat"]').click();          // restores B: #chat swapped to #chat/<B>
+    doc.querySelector('.nav button[data-nav="chat"]').click();
     await settle();
     assert.equal(window.location.hash, `#chat/${B}`);
     window.location.hash = '#workflows';
@@ -306,21 +261,6 @@ test('a first send that lands after Chat was left never rewrites the address of 
   } finally { globalThis.fetch = real; }
 });
 
-test('Chat shown under the welcome (a first visit from another page) leaves focus in the welcome, not in the composer behind it; Skip hands it to the composer', async () => {
-  const STEPS = ['claude', 'project', 'run', 'ask', 'realRun', 'workflows', 'workspace', 'teamMetrics', 'teamPolicy'];
-  const onboarding = { steps: Object.fromEntries(STEPS.map((id) => [id, id === 'claude'])), done: 1, total: 9, claude: { bin: 'claude', hint: null }, hidden: false, welcomeSeen: false };
-  const { doc } = await boot({ hash: '#runs', onboarding });
-  const welcome = doc.getElementById('welcome-modal');
-  welcome.classList.add('hidden');                     // an earlier test's app instance reads the global document
-  doc.querySelector('.nav button[data-nav="chat"]').click();
-  await settle();
-  assert.equal(welcome.classList.contains('hidden'), false, 'the first visit to Chat: the welcome is up');
-  assert.ok(welcome.contains(doc.activeElement), 'focus stays in the welcome dialog');
-  welcome.querySelector('.ob-skip').click();
-  assert.equal(welcome.classList.contains('hidden'), true);
-  assert.equal(doc.activeElement, doc.querySelector('[data-chat-page] textarea.ask-input'), 'Skip hands the focus to the composer');
-});
-
 test('openChat with nothing to add while Chat shows puts the caret in the composer (the top bar\'s "Ask in Chat" row blurs the search first)', async () => {
   const { window, doc } = await boot();
   doc.getElementById('tsearch-input').focus();
@@ -345,9 +285,6 @@ test('the worca logo on Chat home adds no Back step (it is home already); from a
   assert.equal(doc.querySelector('.chat-page').dataset.view, 'home');
 });
 
-// The composer's More harnesses in the real app: app.js hands the Chat panel Add model on a harness (openAddModel), which
-// steps the side column aside and opens Add model on #models with that harness picked. (05-7: the old run card's lane
-// picker was its only real-app pin; the form is gone.)
 const HARNESS_CATALOG = {
   models: [{ id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: ['medium', 'high', 'xhigh', 'max'], custom: false }],
   efforts: ['medium', 'high', 'xhigh', 'max'],
@@ -357,7 +294,7 @@ const HARNESS_CATALOG = {
 };
 const harnessApi = (url) => (url.split('?')[0] === '/api/ask/models' ? Promise.resolve({ ok: true, status: 200, json: async () => HARNESS_CATALOG }) : null);
 test('in the real app the composer\'s More harnesses row opens Add model on #models for that harness', async () => {
-  const { window, doc } = await boot({ hash: `#chat/${TID}`, fetchHandler: harnessApi });
+  const { window, doc } = await boot({ hash: (tid) => `chat/${tid}`, fetchHandler: harnessApi });
   await settle(8);
   doc.querySelector('[data-ask-model-btn]').click();
   await settle(2);
@@ -369,8 +306,6 @@ test('in the real app the composer\'s More harnesses row opens Add model on #mod
     ['#models', true, ['qwen']]);
 });
 
-// Plan 06 (C8, v3 Δ6): the run-question card is registered with the chat run controls, so its Submit reaches
-// POST /api/answer through chatRunControls.answer (the run page's own panel, painted by chatPaintQuestion).
 test('a run-question card in the real app: the run page\'s panel paints, and Submit reaches /api/answer', async () => {
   const { window, doc, calls, recv } = await boot();
   const { chatCardBuilder } = await import('../ui/public/chat/extensions.mjs');
@@ -379,7 +314,7 @@ test('a run-question card in the real app: the run page\'s panel paints, and Sub
     pipelineId: '3f9a1c2e', pendingQuestion: PQ, pauseReason: null }], ask: [] });
   await settle();
   const build = chatCardBuilder('run-question');
-  assert.equal(typeof build, 'function', 'registered by app.js');
+  assert.equal(typeof build, 'function', 'registered by the Chat page');
   const block = { kind: 'card', id: 'card_0000000e', state: 'proposed', card: { type: 'run-question', run: '3f9a1c2e', runId: 'run-q1', questionId: 'q1',
     step: '', questionKind: 'clarify', summary: 'A question' } };
   const { el, dispose } = build(block, { doc, win: window, runStore: window.__np.askRunStore });

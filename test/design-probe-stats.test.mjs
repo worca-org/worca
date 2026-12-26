@@ -1,7 +1,3 @@
-// test/design-probe-stats.test.mjs — the Design P2 probe recipe in tools/ask-capture-fixtures.mjs (plan Task 1).
-// R1 asks whether a long Write.content reaches us gradually: the statistic is byte-weighted, because an early
-// file_path chunk followed by a held value looks gradual by chunk count alone (L2.18). The live probe itself
-// runs by hand with WORCA_ALLOW_LIVE_CLAUDE=1 (M14); nothing here spawns the real CLI.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, chmodSync, rmSync } from 'node:fs';
@@ -68,10 +64,8 @@ test('each design check reads the frames it is meant to', () => {
   const byName = Object.fromEntries(SCENARIOS.map((s) => [s.name, s]));
   const use = (id, name, input) => ({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id, name, input }] } });
   const res = (id, content, isError) => ({ type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: id, content, ...(isError ? { is_error: true } : {}) }] } });
-  // long-write: one Write of at least 15000 characters, else the capture fails
   assert.throws(() => byName['design-long-write'].check([use('w', 'Write', { file_path: '/p.html', content: 'x'.repeat(14999) })], {}), /15000/);
   assert.doesNotThrow(() => byName['design-long-write'].check([use('w', 'Write', { file_path: '/p.html', content: 'x'.repeat(15000) })], {}));
-  // overwrite-no-read: never throws, records the Write's result
   const refused = {};
   byName['design-overwrite-no-read'].check([use('w', 'Write', { file_path: '/p.html', content: 'new' }), res('w', 'File has not been read yet.', true)], refused);
   assert.deepEqual(refused.overwrite, { isError: true, text: 'File has not been read yet.' });
@@ -81,7 +75,6 @@ test('each design check reads the frames it is meant to', () => {
   const none = {};
   assert.doesNotThrow(() => byName['design-overwrite-no-read'].check([], none));
   assert.deepEqual(none.overwrite, { isError: null, text: null });
-  // many-edits: records writesPerPath; a tool_use id seen twice is one call
   const m = {};
   const edit = use('c', 'Edit', { file_path: '/i.html', old_string: 'y', new_string: 'z' });
   byName['design-many-edits'].check([use('a', 'Write', { file_path: '/i.html', content: 'x' }), use('b', 'Edit', { file_path: '/i.html', old_string: 'x', new_string: 'y' }), edit, edit], m);

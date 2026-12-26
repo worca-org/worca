@@ -1,6 +1,3 @@
-
-/* Workspaces list: the Projects list's shape (one card headed "Workspaces · N", a row per
-   workspace that IS the control), on its own ids. The page rides the pd- classes below. */
 #ws-list .saved-card{padding:0;overflow:hidden;}
 #ws-list .ws-item{border-bottom:1px solid var(--line);}
 #ws-list .ws-item:last-child{border-bottom:none;}
@@ -10,7 +7,6 @@
 #ws-list .ws-main{flex:1 1 auto;min-width:0;}
 #ws-list .ws-name{font-weight:600;font-size:var(--fs-body);letter-spacing:-.01em;color:var(--ink);}
 #ws-list .ws-name .ws-stale{margin-left:8px;vertical-align:middle;}
-/* Design board 1: collapsed rollup — a sentence, an icon strip, Sync all, and a table on demand. */
 #ws-list .ws-row{align-items:center;padding:18px 20px;}
 #ws-list .ws-main{display:flex;flex-direction:column;gap:6px;}
 .ws-head-line{display:flex;align-items:center;flex-wrap:wrap;gap:4px 14px;}
@@ -64,9 +60,7 @@
 .ws-sum-warn{color:var(--amber-ink);} .ws-sum-bad{color:var(--red-ink);}
 .tm-icon{width:14px;height:14px;color:var(--ink-2);flex:0 0 auto;}
 .ws-stale[hidden]{display:none;}
-/* Workspace page: the summary line under the title, the members list, the description panel. */
 .wd .pd-meta .ws-projects{margin-top:0;white-space:normal;font-size:12px;color:var(--ink-2);}
-/* The workspace header is two rows, not three: summary and actions share the second. */
 .wd-row2{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;margin-top:8px;}
 .wd-row2 .pd-meta{margin-top:0;flex:1 1 320px;}
 .wd-row2 .pd-actions{margin-top:0;margin-left:auto;flex:0 0 auto;}
@@ -80,8 +74,6 @@
 .wd-member-item .wd-member{border-bottom:0;flex:1 1 auto;min-width:0;width:auto;}
 .wd-member-remove{flex:0 0 auto;}
 .wd-members .card-head .wd-members-add{margin-left:auto;}
-/* The automatic re-scan after a member change: the wizard's loader (spinner, status, phase
-   track), compact and left-aligned inside the Projects card. */
 .wd-rescan{display:flex;align-items:flex-start;gap:14px;margin-top:14px;padding:14px 16px;border:1px solid var(--line);border-radius:var(--r-ctrl);background:var(--field);}
 .wd-rescan-lead{flex:0 0 auto;padding-top:1px;}
 .wd-rescan-spinner{width:22px;height:22px;border-width:2.5px;}
@@ -92,11 +84,9 @@
 .wd-rescan .status-label{font-size:13px;}
 .wd-rescan .status-sub{overflow-wrap:anywhere;}
 .wd-rescan.is-stopped .wd-rescan-mark,.wd-rescan.is-paused .wd-rescan-mark,.wd-rescan.is-skipped .wd-rescan-mark{color:var(--amber-ink);background:var(--amber-bg);}
-/* The scan run's own stages, as pills: done ones muted-strong, the running one inverted. */
 .wd-rescan-phases{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:6px 0 2px;}
 .wd-rescan-phases [data-phase]{font-size:11px;font-weight:700;color:var(--ink-3);background:var(--panel);border:1px solid var(--line);border-radius:var(--r-sm);padding:4px 10px;}
 .wd-rescan-phases [data-phase].done{color:var(--green-ink);background:var(--green-bg);border-color:transparent;}
-/* icon: check */
 .wd-rescan-phases [data-phase].done::before{content:"";display:inline-block;width:10px;height:10px;margin-right:3px;background:currentColor;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E") center/10px no-repeat;}
 .wd-rescan-phases [data-phase].active{color:var(--on-ink);background:var(--ink);border-color:var(--ink);}
 .wd-rescan-open{font-size:12px;width:fit-content;}
@@ -113,16 +103,11 @@ button.wd-member:hover .wd-member-name{text-decoration:underline;}
 button.wd-member:focus-visible{outline:2px solid var(--ink);outline-offset:-2px;}
 .wd-desc .card-head .ws-edit{margin-left:auto;}
 .ws-desc .ws-desc-view{margin-top:0;}
-/* The wizard's project rows show each path as a sub-line (new on this branch): --ink-2 clears
-   4.5:1 on white, the generic .opt-sub --ink-3 does not. */
-.wiz-proj.opt-row .opt-sub{color:var(--ink-2);}   /* three classes: outranks the generic .opt-row .opt-sub declared later */
+.wiz-proj.opt-row .opt-sub{color:var(--ink-2);}
 .ws-desc-view{margin-top:8px;}
 .ws-desc-edit[hidden]{display:none;}
 .ws-desc-edit .md-tabs{margin-bottom:8px;}
 .ws-desc-preview[hidden]{display:none;}
-/* Workspace page › Map tab (workspace-map-view.mjs): coverage strip, layered graph, edge table,
-   add form. One colour family per edge kind, set as --wm-k on the element and read by the line,
-   the arrow, the swatch. */
 .wm{display:flex;flex-direction:column;gap:18px;}
 .wm-top{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;}
 .wm-meta{font-size:12px;color:var(--ink-2);}
@@ -155,7 +140,6 @@ button.wd-member:focus-visible{outline:2px solid var(--ink);outline-offset:-2px;
 .wm-legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--ink-2);}
 .wm-legend-item,.wm-kind{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;}
 .wm-swatch{display:inline-block;width:14px;height:3px;border-radius:var(--r-xs);background:var(--wm-k);}
-/* The graph keeps its drawn size and scrolls inside its card on a narrow screen. */
 .wm-graph-scroll{overflow-x:auto;overflow-y:hidden;max-width:100%;}
 .wm-graph{display:block;max-width:none;}
 .wm-node{cursor:pointer;}
@@ -185,11 +169,7 @@ button.wd-member:focus-visible{outline:2px solid var(--ink);outline-offset:-2px;
 .wm-table tr:last-child td{border-bottom:0;}
 .wm-row.is-rejected td{color:var(--ink-3);}
 .wm-row.is-rejected .badge,.wm-row.is-rejected .wm-kind{opacity:.6;}
-/* Collapsed borders: a dashed top would lose to the solid bottom of the row above (CSS 2.1 §17.6.2.1),
-   so a missing row dashes its bottom border, on the last row too: this selector (0,3,1) outranks
-   .wm-table tr:last-child td{border-bottom:0} (0,2,2). Longhands: jsdom drops a shorthand with var(). */
 .wm-table .wm-row.is-missing td{border-bottom-width:1px;border-bottom-style:dashed;border-bottom-color:var(--line-2);font-style:italic;}
-/* A stale review (a rejection whose edge a re-scan no longer finds): greyed like a rejected row, dashed like a missing one. */
 .wm-table .wm-row.is-stale td{color:var(--ink-3);border-bottom-width:1px;border-bottom-style:dashed;border-bottom-color:var(--line-2);font-style:italic;}
 .wm-disp .mono{word-break:break-all;}
 .wm-sub,.wm-ctx{display:block;color:var(--ink-3);font-size:11px;margin-top:2px;}

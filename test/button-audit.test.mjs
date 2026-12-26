@@ -1,20 +1,20 @@
-// test/button-audit.test.mjs — the one-button-style audit (tools/button-audit.mjs) on hand-built DOM; the CDP proofs
-// run the same function over every real view.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { auditButtons, auditSizes, auditStray, auditSurface, auditType, BUTTON_SPEC, SIZE_SPEC, STRAY_SPEC, SURFACE_SPEC, TYPE_SPEC } from '../tools/button-audit.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
+import { styleRules } from './helpers/css-rules.mjs';
 
 const OK = { borderTopLeftRadius: '6px', borderTopRightRadius: '6px', borderBottomRightRadius: '6px', borderBottomLeftRadius: '6px',
   backgroundImage: 'none', boxShadow: 'none' };
+const PILL_CORNERS = { borderTopLeftRadius: '999px', borderTopRightRadius: '999px', borderBottomRightRadius: '999px', borderBottomLeftRadius: '999px' };
 function run(html, styles = {}, { height = 32, coarse = false } = {}) {
   const doc = new JSDOM(`<!doctype html><body>${html}</body>`).window.document;
   const env = {
     coarse,
     rect: (el) => ({ width: el.hasAttribute('data-hidden') ? 0 : 80, height: Number(el.dataset.h || height) }),
-    style: (el) => ({ ...OK, fontSize: el.classList.contains('btn-sm') ? '12px' : '13px',
-      fontWeight: el.classList.contains('btn-primary') ? '600' : '500', ...(styles[el.id] || {}) }),
+    style: (el) => ({ ...OK, ...(el.classList.contains('btn-pill') ? PILL_CORNERS : {}), fontSize: el.classList.contains('btn-sm') ? '12px' : '13px',
+      fontWeight: ['btn-primary', 'btn-soft', 'btn-accent'].some((c) => el.classList.contains(c)) ? '600' : '500', ...(styles[el.id] || {}) }),
   };
   return auditButtons(doc.body, BUTTON_SPEC, env);
 }
@@ -77,17 +77,28 @@ test('under a coarse pointer every button must be at least 40px', () => {
   assert.deepEqual(run('<button class="btn">a</button>', {}, { coarse: true, height: 40 }), []);
 });
 
-test('auditButtons and auditSurface are self-contained: their source runs after a round-trip through Function', () => {
-  const fn = new Function(`return (${auditButtons})`)();
-  const doc = new JSDOM('<body><button>x</button></body>').window.document;
-  assert.equal(fn(doc.body, JSON.parse(JSON.stringify(BUTTON_SPEC)), { rect: () => ({ width: 1, height: 1 }), style: () => ({}) })[0].rule, 'not-the-component');
-  const surf = new Function(`return (${auditSurface})`)();
-  const d2 = new JSDOM('<body><button class="tab">x</button></body>').window.document;
-  assert.equal(surf(d2.body, JSON.parse(JSON.stringify(SURFACE_SPEC)), { rect: () => ({ width: 1, height: 36 }), style: () => ({}) })[0].rule, 'control-height');
-});
-
 test('corners are the 6px control token (decided 2026-10-19)', () => {
   assert.deepEqual(BUTTON_SPEC.corners, ['6px', '0px']);
+});
+
+test('the specs read the registry and keep the literal sizes: 28 / 32 / 40, 12 / 13px, the 6px corner and the pill', () => {
+  assert.deepEqual(BUTTON_SPEC.sizes, ['btn-sm', 'btn-lg']);
+  assert.deepEqual(BUTTON_SPEC.variants, ['btn-primary', 'btn-quiet', 'btn-danger']);
+  assert.deepEqual(BUTTON_SPEC.heights, { 'btn-sm': 28, '': 32, 'btn-lg': 40 });
+  assert.deepEqual(BUTTON_SPEC.fontSizes, { 'btn-sm': '12px', '': '13px', 'btn-lg': '13px' });
+  assert.deepEqual(BUTTON_SPEC.corners, ['6px', '0px']);
+  assert.deepEqual(BUTTON_SPEC.shapes, { 'btn-pill': { height: 40, corner: '999px', fontSize: '13px' } });
+  assert.deepEqual(BUTTON_SPEC.tones, { 'btn-soft': { weight: '600' }, 'btn-accent': { weight: '600' } });
+  assert.deepEqual(SURFACE_SPEC.heights, [28, 32, 40]);
+  assert.deepEqual(SIZE_SPEC.chips.split(',').sort(), ['.badge', '.flag-chip', '.issue-sev', '.tp-kind', '.sk-kind', '.team-chip .kind',
+    '.hd-ov-file-kind', '.ask-mcard-kind', '.wf-log-live', '.kind-chip'].sort());
+  for (const spec of [BUTTON_SPEC, SURFACE_SPEC, SIZE_SPEC, STRAY_SPEC, TYPE_SPEC]) assert.deepEqual(JSON.parse(JSON.stringify(spec)), spec, 'JSON-safe: the CDP proofs pass them into the page');
+});
+
+test('the controls and stray lists hold each selector once, and the library\'s own selectors are in them', () => {
+  for (const list of [BUTTON_SPEC.controls, STRAY_SPEC.allow]) assert.equal(new Set(list).size, list.length);
+  for (const sel of ['.tab', '.seg button', '.switch', '.info-tip', '.row-btn', '.link-btn', '.btn-split-menu button', '.hd-tab', '.pd-tab']) assert.ok(BUTTON_SPEC.controls.includes(sel), sel);
+  for (const sel of ['.tab', '.seg button', '.switch', '.info-tip', '.row-btn', '.filter-chip']) assert.ok(STRAY_SPEC.allow.includes(sel), sel);
 });
 
 test('a .tab button is a control, not a stray button (D4)', () => {
@@ -105,7 +116,6 @@ test('long-label: more than 3 words of visible text fail; "Approve with N open i
   assert.deepEqual(run('<button class="btn btn-icon" aria-label="Open the run in a new window right now"></button>'), []);
 });
 
-/** auditSurface on hand-built DOM: `rects` / `styles` by id; everything else is a visible 80x32 static box. */
 function surface(html, { styles = {}, heights = {}, sizes = {} } = {}) {
   const doc = new JSDOM(`<!doctype html><body>${html}</body>`).window.document;
   const env = {
@@ -138,8 +148,6 @@ test('auditSurface: the passing fixture returns nothing', () => {
     styles: { f: { position: 'fixed', boxShadow: 'rgba(0, 0, 0, 0.1) 0px 6px 28px 0px' }, c: BORDER, fz: BORDER } }), []);
 });
 
-// Static markup, without layout: every button in index.html, including the ones inside <template> (cloned at runtime,
-// and invisible to querySelectorAll on the document), is the one component or a D10 control.
 test('every button in ui/public/index.html is .btn or a control (D20, known bug 4)', () => {
   const html = readIndexHtml();
   const doc = new JSDOM(html).window.document;
@@ -188,7 +196,6 @@ test('auditSizes: a 46px field, a 24px segment and a 21px chip fail; a listed de
   const ok = { a: 32, b: 46, c: 28, d: 18 };
   assert.deepEqual(auditSizes(doc.body, { ...SIZE_SPEC, debt: ['.wm-filters .select'] },
     { ...env, rect: (el) => ({ width: 10, height: ok[el.id] ?? 0 }) }), []);
-  // An 18px chip whose label overflows its box fails as chip-truncated.
   const clipped = auditSizes(doc.body, { ...SIZE_SPEC, debt: ['.wm-filters .select'] },
     { ...env, rect: (el) => ({ width: 10, height: ok[el.id] ?? 0 }), over: (el) => el.id === 'd' });
   assert.deepEqual(clipped.map((v) => v.rule), ['chip-truncated']);
@@ -233,64 +240,104 @@ test('auditStray: a button outside .btn and outside the shared controls is liste
   const got = auditStray(window.document.getElementById('v'), STRAY_SPEC, env).map((f) => f.sig);
   assert.deepEqual(got, ['button.linkish', 'button.tp-chip-rm', 'div.odd']);
 });
-test('auditStray is self-contained (it runs in the page as its source)', () => {
-  assert.doesNotThrow(() => new Function(`return (${auditStray})`)());
+test('every audit finds the same when it is built again from its own source, as the page runs it', () => {
+  const doc = new JSDOM(`<body><button>x</button><button class="tab">y</button><input type="text"><div class="seg"><button>z</button></div>
+    <span class="badge">b</span><div class="card"><div>n</div></div></body>`).window.document;
+  const env = { rect: () => ({ width: 10, height: 47 }), over: () => true, size: () => ({ scroll: 9, client: 1 }),
+    style: () => ({ fontSize: '12.5px', borderTopWidth: '1px', borderTopStyle: 'solid', borderLeftWidth: '1px', borderLeftStyle: 'solid', borderRightWidth: '1px', borderRightStyle: 'solid' }) };
+  for (const [audit, spec] of [[auditButtons, BUTTON_SPEC], [auditSurface, SURFACE_SPEC], [auditSizes, SIZE_SPEC], [auditType, TYPE_SPEC], [auditStray, STRAY_SPEC]]) {
+    const found = audit(doc.body, spec, env);
+    assert.notEqual(found.length, 0, audit.name);
+    assert.deepEqual(new Function(`return (${audit})`)()(doc.body, JSON.parse(JSON.stringify(spec)), env), found, audit.name);
+  }
 });
 test('typed-plus: no label is excused any more (slice 3 emptied plusDebt)', () => {
   assert.deepEqual(BUTTON_SPEC.plusDebt, []);
 });
 
-test('the Schedules page\'s pills (Load more too), row toggles and calendar days are controls; "Cancel the N that wait" is a decided label (schedules page, 2026-12-12)', () => {
-  // docs/design-system.md › Schedules page: the boards' 40px pills (999px corner) and the rows a person opens. The
-  // theme proof (npm run verify:theme, state `schedules`) audits document.body with BUTTON_SPEC as is.
-  for (const hook of ['.sx-pill', 'button.sx-row-btn', 'button.sx-cal-day']) assert.ok(BUTTON_SPEC.controls.includes(hook), hook);
+test('the Schedules page\'s pills (Load more too) are .btn-pill buttons the audit checks; its row toggles and calendar days are controls; "Cancel the N that wait" is a decided label (schedules page, 2026-12-12)', () => {
+  assert.ok(!BUTTON_SPEC.controls.includes('.sx-pill'), 'the pill excuse is gone: `.btn-pill` is a shape of the component');
+  for (const hook of ['.row-btn', '.day-cell']) assert.ok(BUTTON_SPEC.controls.includes(hook), hook);
+  for (const gone of ['button.sx-row-btn', 'button.sx-cal-day']) assert.ok(!BUTTON_SPEC.controls.includes(gone), `${gone} is a library class now`);
   assert.ok(!BUTTON_SPEC.controls.includes('button.sx-earlier'), 'the Earlier strip is gone');
+  assert.deepEqual(run(`<div class="topbar-actions"><button class="btn btn-pill sx-day-btn" data-h="40">Any day</button>
+    <a class="btn btn-pill btn-primary" data-h="40" href="#new/schedule">New schedule</a></div>
+    <section><button class="btn btn-pill sx-more" data-h="40">Load more</button><button class="row-btn row-btn-card sx-row-btn" data-h="68">Nightly audit</button>
+    <button class="day-cell sx-cal-day" data-h="40">11</button><button class="btn btn-pill sx-back-days" data-h="40">Back to all days</button>
+    <button class="btn btn-pill" data-h="40">Add a run after this one</button><button class="btn btn-pill btn-primary" data-h="40">Start the next anyway</button></section>
+    <div><button class="btn btn-sm btn-quiet is-danger sx-cancel-waiting" data-h="28">Cancel the 4 that wait</button></div>
+    <div><button class="btn btn-sm btn-quiet" data-h="28">Cancel the 1 that waits</button></div>`), []);
   const pill = { borderTopLeftRadius: '999px', borderTopRightRadius: '999px', borderBottomRightRadius: '999px', borderBottomLeftRadius: '999px' };
-  assert.deepEqual(run(`<div class="topbar-actions"><button id="d" class="btn btn-lg sx-pill sx-day-btn" data-h="40">Any day</button>
-    <a id="n" class="btn btn-lg btn-primary sx-pill sx-new" data-h="40" href="#new/schedule">New schedule</a></div>
-    <section><button id="m" class="btn btn-lg sx-pill sx-more" data-h="40">Load more</button><button class="sx-row-btn" data-h="68">Nightly audit</button>
-    <button class="sx-cal-day" data-h="40">11</button></section>
-    <div><button class="btn btn-sm btn-quiet sx-danger sx-cancel-waiting" data-h="28">Cancel the 4 that wait</button></div>
-    <div><button class="btn btn-sm btn-quiet" data-h="28">Cancel the 1 that waits</button></div>`, { d: pill, n: pill, m: pill }), []);
-  // The pill excuse is the page's own: a plain .btn with that corner still fails.
   assert.deepEqual([...new Set(run('<button id="p" class="btn">x</button>', { p: pill }).map((v) => v.rule))], ['corner']);
+  assert.deepEqual(run('<button class="btn btn-pill" data-h="32">x</button>').map((v) => v.rule), ['height']);
+  assert.deepEqual(run('<button id="p" class="btn btn-pill" data-h="40">x</button>', { p: { borderTopLeftRadius: '6px' } }).map((v) => v.rule), ['corner']);
+  assert.deepEqual(run('<button id="p" class="btn btn-pill" data-h="40">x</button>', { p: { fontSize: '12px' } }).map((v) => v.rule), ['font-size']);
+  assert.deepEqual(run('<button class="btn btn-pill" data-h="40">Four words are too many</button>').map((v) => v.rule), ['long-label'], 'the three-word rule now reaches the pills');
 });
 
-test('a line head\'s Open run is a page control, the boards\' ink link (schedules runs wait in line, 2026-12-12)', () => {
-  assert.ok(BUTTON_SPEC.controls.includes('button.sx-line-open'));
-  const html = '<div class="sx-line-head"><h3 class="sx-line-title">Defragment: store</h3><button class="sx-line-open" data-h="24">Open run</button></div>';
-  assert.deepEqual(run(html), []);
-  // Without the entry it is a button outside the one component.
-  const doc = new JSDOM(`<!doctype html><body>${html}</body>`).window.document;
-  const env = { rect: () => ({ width: 60, height: 24 }), style: () => OK };
-  const spec = { ...BUTTON_SPEC, controls: BUTTON_SPEC.controls.filter((c) => c !== 'button.sx-line-open') };
-  assert.deepEqual(auditButtons(doc.body, spec, env).map((v) => [v.sig, v.rule]), [['button.sx-line-open', 'not-the-component']]);
+test('BUTTON_SPEC.shapes and .tones: the pill is 40px, 999px, 13px; the soft and accent tones weigh 600 (registry, step 1b)', async () => {
+  assert.deepEqual(BUTTON_SPEC.shapes, { 'btn-pill': { height: 40, corner: '999px', fontSize: '13px' } });
+  assert.deepEqual(BUTTON_SPEC.tones, { 'btn-soft': { weight: '600' }, 'btn-accent': { weight: '600' } });
+  const { COMPONENTS } = await import('../tools/kit/registry.mjs');
+  const button = COMPONENTS.find((c) => c.id === 'button');
+  const shape = button.shapes.find((x) => x.class === 'btn-pill');
+  assert.deepEqual([shape.height, shape.corner, shape.fontSize], [40, '999px', '13px']);
+  for (const t of ['btn-soft', 'btn-accent']) assert.equal(button.tones.find((x) => x.class === t).weight, '600', t);
 });
 
-test('the New schedule dialog\'s pills, day chips and text buttons are controls (new schedule dialog, 2026-12-12)', () => {
-  // docs/design-system.md › Schedules page › New schedule dialog: Close, Cancel and Schedule are 40px pills (999px
-  // corner), the day chips and the More / Change text buttons are the boards' own look. Task 8's check 19 audits
-  // #schedule-dialog with BUTTON_SPEC as is.
-  for (const hook of ['.sx-ns-close', '.sx-ns-cancel', '.sx-ns-ok', 'button.sx-ns-day', 'button.sx-ns-more', 'button.sx-ns-change',
-    'button.sx-ns-tz-change', 'button.sx-ns-retry']) {
-    assert.ok(BUTTON_SPEC.controls.includes(hook), hook);
+test('a tone sets the weight: a soft or accent button at 500 fails, at 600 passes; a plain primary stays 600', () => {
+  assert.deepEqual(run('<button id="a" class="btn btn-pill btn-soft" data-h="40">Later</button>', { a: { fontWeight: '500' } }).map((v) => v.rule), ['font-weight']);
+  assert.deepEqual(run('<button class="btn btn-primary btn-pill btn-accent" data-h="40">Start</button>'), []);
+  assert.deepEqual(run('<button id="a" class="btn btn-primary btn-pill btn-accent" data-h="40">Start</button>', { a: { fontWeight: '500' } }).map((v) => v.rule), ['font-weight']);
+});
+
+test('the three-word rule: the Schedules labels are decided; widget, chip and run-card buttons skip it, a pill elsewhere does not', () => {
+  for (const label of ['Back to all days', 'Add a run after this one', 'Start the next anyway']) {
+    assert.deepEqual(run(`<button class="btn btn-pill" data-h="40">${label}</button>`), [], label);
   }
+  assert.deepEqual(BUTTON_SPEC.longLabelIn, ['.chat-widget-btns', '.chat-widgets-chip', '.chat-run-acts']);
+  assert.deepEqual(run('<div class="chat-widget-btns"><button class="btn btn-pill btn-soft" data-h="40">Waiting for your answer</button></div>'), []);
+  assert.deepEqual(run('<div class="chat-run-acts"><button class="btn btn-pill btn-soft" data-h="40">Open the finished run</button></div>'), []);
+  assert.deepEqual(run('<div class="topbar"><button class="btn btn-pill btn-soft" data-h="40">Waiting for your answer</button></div>').map((v) => v.rule), ['long-label']);
+  assert.deepEqual(run('<div class="chat-widget-btns"><button class="btn btn-pill btn-soft" data-h="32">Waiting for your answer</button></div>').map((v) => v.rule), ['height']);
+});
+
+test('.sx-ns-ok is a plain primary pill since the cleanup (decision D8): weight 600, no exemption left', () => {
+  assert.deepEqual(BUTTON_SPEC.weightExempt, []);
+  assert.deepEqual(run('<button id="o" class="btn btn-primary btn-pill sx-ns-ok" data-h="40">Schedule</button>', { o: { fontWeight: '500' } }).map((v) => v.rule), ['font-weight']);
+  assert.deepEqual(run('<button class="btn btn-primary btn-pill sx-ns-ok" data-h="40">Schedule</button>'), []);
+  assert.deepEqual(run('<button id="o" class="btn btn-primary btn-pill" data-h="40">Schedule</button>', { o: { fontWeight: '500' } }).map((v) => v.rule), ['font-weight']);
+});
+
+test('a line head\'s Open run is a Link button (.link-btn.link-btn-line), a library control (4.4)', () => {
+  assert.ok(BUTTON_SPEC.controls.includes('.link-btn'));
+  assert.ok(!BUTTON_SPEC.controls.includes('button.sx-line-open'), 'no feature hook: the library class excuses it');
+  const html = '<div class="sx-line-head"><h3 class="sx-line-title">Defragment: store</h3><button class="link-btn link-btn-ink link-btn-line sx-line-open" data-h="24">Open run</button></div>';
+  assert.deepEqual(run(html), []);
+  const doc = new JSDOM('<!doctype html><body><div class="sx-line-head"><button class="sx-line-open">Open run</button></div></body>').window.document;
+  const env = { rect: () => ({ width: 60, height: 24 }), style: () => OK };
+  assert.deepEqual(auditButtons(doc.body, BUTTON_SPEC, env).map((v) => [v.sig, v.rule]), [['button.sx-line-open', 'not-the-component']]);
+});
+
+test('the New schedule dialog\'s Close, Cancel and Schedule are .btn-pill buttons; its chips and text buttons are library controls (new schedule dialog, 4.4)', () => {
+  for (const hook of ['button.sx-ns-day', 'button.sx-ns-more', 'button.sx-ns-change', 'button.sx-ns-tz-change', 'button.sx-ns-retry']) {
+    assert.ok(!BUTTON_SPEC.controls.includes(hook), `${hook} is a library class now`);
+  }
+  for (const hook of ['.link-btn', '[class*="chip"]']) assert.ok(BUTTON_SPEC.controls.includes(hook), hook);
+  for (const gone of ['.sx-ns-close', '.sx-ns-cancel', '.sx-ns-ok']) assert.ok(!BUTTON_SPEC.controls.includes(gone), `${gone} is a pill the audit reaches`);
   const pill = { borderTopLeftRadius: '999px', borderTopRightRadius: '999px', borderBottomRightRadius: '999px', borderBottomLeftRadius: '999px' };
-  assert.deepEqual(run(`<div id="schedule-dialog" class="viewer-modal sx-ns-modal"><div class="card sx-ns dlg">
-    <div class="dlg-head"><button id="x" class="btn btn-quiet btn-icon btn-lg sx-ns-close" data-h="40" aria-label="Close"></button></div>
-    <div class="dlg-body"><button class="sx-ns-chip" aria-pressed="true" data-h="40">Every day</button>
-    <button id="d" class="sx-ns-day" aria-pressed="false" data-h="40" aria-label="Monday">Mo</button>
-    <button class="sx-ns-more" data-h="40">More than once a day</button><button class="sx-ns-change" data-h="40">Change</button>
-    <button class="sx-ns-tz-change" data-h="40">Change</button><button class="sx-ns-retry" data-h="40">Try again</button></div>
-    <div class="dlg-foot"><button id="c" class="btn btn-lg sx-ns-cancel" data-h="40">Cancel</button>
-    <button id="o" class="btn btn-primary btn-lg sx-ns-ok" data-h="40">Schedule</button></div></div></div>`, { x: pill, d: pill, c: pill, o: pill }), []);
-  // The excuse is the dialog's own: a plain .btn with that corner still fails.
+  assert.deepEqual(run(`<div id="schedule-dialog" class="viewer-modal sx-ns-modal"><div class="card sx-ns dlg dlg-sheet">
+    <div class="dlg-head"><button class="btn btn-quiet btn-pill btn-icon sx-ns-close" data-h="40" aria-label="Close"></button></div>
+    <div class="dlg-body"><button class="filter-chip filter-chip-pill sx-ns-chip" aria-pressed="true" data-h="40">Every day</button>
+    <button id="d" class="filter-chip filter-chip-pill filter-chip-round sx-ns-day" aria-pressed="false" data-h="40" aria-label="Monday">Mo</button>
+    <button class="link-btn link-btn-quiet link-btn-tall sx-ns-more" data-h="40">More than once a day</button><button class="link-btn link-btn-ink link-btn-tall sx-ns-change" data-h="40">Change</button>
+    <button class="link-btn link-btn-ink link-btn-tall sx-ns-tz-change" data-h="40">Change</button><button class="link-btn link-btn-ink link-btn-tall sx-ns-retry" data-h="40">Try again</button></div>
+    <div class="dlg-foot"><button class="btn btn-pill sx-ns-cancel" data-h="40">Cancel</button>
+    <button class="btn btn-primary btn-pill sx-ns-ok" data-h="40">Schedule</button></div></div></div>`, { d: pill }), []);
   assert.deepEqual([...new Set(run('<button id="p" class="btn btn-lg" data-h="40">x</button>', { p: pill }).map((v) => v.rule))], ['corner']);
 });
 
 test('the setup guide\'s nav, tiles, list rows and role triggers are controls; its four long labels are decided (setup guide)', () => {
-  // docs/design-system.md: the guide's own controls (ui/public/setup-assistant/*.mjs). npm run verify:setup-guide
-  // (check C7) audits the card with BUTTON_SPEC as is.
   for (const hook of ['button.sg-nav-step', 'button.sg-tile', 'button.sg-missing', 'button.sg-role-pick', 'button.sg-src', 'button.sg-add-tile']) {
     assert.ok(BUTTON_SPEC.controls.includes(hook) && STRAY_SPEC.allow.includes(hook), hook);
   }
@@ -309,7 +356,6 @@ test('the setup guide\'s nav, tiles, list rows and role triggers are controls; i
   assert.deepEqual(run(html), []);
   const doc = new JSDOM(`<!doctype html><body>${html}</body>`).window.document;
   assert.deepEqual(auditStray(doc.body, STRAY_SPEC, { rect: () => ({ width: 10, height: 10 }) }), []);
-  // A five-word label that is not on the list still fails.
   assert.deepEqual(run('<button class="btn btn-sm" data-h="28">Sign in with GitHub now</button>').map((v) => v.rule), ['long-label']);
 });
 
@@ -361,4 +407,11 @@ test('slice 3: the facts list\'s Watching and Commit it yourself are controls; a
     <button type="button" class="rd-fact-act">Commit it yourself</button></div><button type="button" class="odd">x</button></div>`).window.document;
   const got = auditStray(doc.getElementById('v'), STRAY_SPEC, { rect: () => ({ width: 10, height: 10 }) }).map((f) => f.sig);
   assert.deepEqual(got, ['button.odd']);
+});
+
+test('a state that sets its own weight is read from the registry: the picked button reads 600, like a tone', () => {
+  assert.deepEqual(BUTTON_SPEC.states['is-picked'], { weight: '600' });
+  const picked = styleRules().filter((r) => r.sel === '.btn.is-picked');
+  assert.equal(picked.length, 1);
+  assert.match(picked[0].body, /(?:^|;)font-weight:600(?:;|$)/, 'the CSS and the registry agree');
 });

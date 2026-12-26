@@ -1,4 +1,3 @@
-// test/extension-compose.test.mjs — what one sidebar message POSTs (M1: page-derived text never in `text`; m2: model fallback)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildMessageBody, pickModel } from '../extension/src/compose.mjs';
@@ -29,8 +28,8 @@ test('pickModel follows the thread: its own model/effort when offered, else its 
   const thread = { model: 'claude-sonnet-5-5', effort: 'low' };
   assert.deepEqual(pickModel(CAT, thread), { model: 'claude-sonnet-5-5', effort: 'low' });
   assert.deepEqual(buildMessageBody({ text: 'x', catalog: CAT, scope: { pinned: false }, thread }).model, 'claude-sonnet-5-5');
-  assert.deepEqual(pickModel(CAT, { model: 'gone-model', effort: 'low' }), { model: 'claude-opus-5-5', effort: 'high' });     // left the catalog
-  assert.deepEqual(pickModel(CAT, { model: 'claude-sonnet-5-5', effort: 'max' }), { model: 'claude-opus-5-5', effort: 'high' }); // effort not offered
+  assert.deepEqual(pickModel(CAT, { model: 'gone-model', effort: 'low' }), { model: 'claude-opus-5-5', effort: 'high' });
+  assert.deepEqual(pickModel(CAT, { model: 'claude-sonnet-5-5', effort: 'max' }), { model: 'claude-opus-5-5', effort: 'high' });
   const withCodex = { ...CAT, defaults: { claude: CAT.default, codex: { model: 'gpt-x', effort: 'medium' } } };
   assert.deepEqual(pickModel(withCodex, { engine: 'codex', model: null, effort: null }), { model: 'gpt-x', effort: 'medium' });
 });
@@ -39,7 +38,6 @@ test('pinned scope → project or workspace context', () => {
   assert.deepEqual(buildMessageBody({ text: 'x', ctx: null, catalog: CAT, scope: { pinned: true, projectKey: 'acme' } }).context, { pinned: true, projectKey: 'acme' });
 });
 
-// ---- files, captures and the composer's model pick
 import { reservedSlots, validPick } from '../extension/src/compose.mjs';
 
 const CAP_META = { url: 'http://fixture.test/', title: 'T', viewport: { width: 1280, height: 720, dpr: 1 }, rect: { x: 1, y: 2, width: 30, height: 40 }, selector: '#para', snippet: '<p id="para">x</p>' };

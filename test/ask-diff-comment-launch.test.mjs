@@ -1,6 +1,3 @@
-// test/ask-diff-comment-launch.test.mjs
-// propose_run commentIds -> ask_card_comments -> ask_run_links.comment_ids ->
-// diff_comments.sent_run_id, stamped on the FIRST state event and never at launch.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
@@ -79,16 +76,13 @@ test('stampSentRunId writes the real run\'s pipeline id, scoped to the launched 
       const other = await seedPipeline(otherDir, { title: 'Elsewhere', status: 'done' });
       const seen = [];
       const off = onDiffCommentsChanged((e) => seen.push(e));
-      // m4: nothing ever un-stamps sent_run_id, so a wrong marker is permanent.
       assert.equal(stampSentRunId([c.id], other.id), 0, 'cross-project stamp writes nothing');
       assert.equal(getDiffComment(c.id).sentRunId, null);
       assert.deepEqual(seen, [], 'nothing to repaint either');
 
-      const fix = await seedPipeline(projectDir, { title: 'Fix run', status: 'running' }); // same project => same store key
+      const fix = await seedPipeline(projectDir, { title: 'Fix run', status: 'running' });
       assert.equal(stampSentRunId([c.id], fix.id), 1);
       assert.equal(getDiffComment(c.id).sentRunId, fix.id);
-      // m5: the Diff tab's cards repaint only from diff-comments-changed, and no run
-      // event touches them — so the marker needed a reopen to appear.
       assert.deepEqual(seen, [{ storeKey: run.key, pipelineId: run.id }],
         'the poke names the run whose Diff tab shows the pill, not the run it was sent to');
       off();

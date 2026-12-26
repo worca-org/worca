@@ -1,5 +1,3 @@
-// test/design-agent-stream.test.mjs — one agent process's normalized events turned into draft, meter and status
-// calls (Design P2 Task 9). A real draft store (every append flushes at once), a real meter, a temp work/ folder.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -14,8 +12,6 @@ const abs = (w, r) => join(w, ...r.split('/'));
 const dirs = [];
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 
-/** `realWork` names a second root for work/ under the temp folder, as macOS's `/private/var` is for `/var`; `model:null`
- *  leaves the meter to price by the session's init model. */
 function setup({ role = 'builder', sectionId = 'hero', cwdRel = null, on: override = {}, readDisk: diskOverride = null, flushBytes = 1,
   model = 'claude-sonnet-5-5', realWork = null } = {}) {
   const root = tmpDir('worca-design-stream-');
@@ -50,7 +46,6 @@ const usage = (phase = 'start', parentId = null) => ({ type: 'usage', messageId:
 const text = (t, extra = {}) => ({ type: 'text', text: t, parentId: null, from: 'assistant', messageId: 'm1', ...extra });
 const draftText = (drafts, path = P) => drafts.snapshot().find((d) => d.path === path)?.text;
 const files = (calls) => calls.file.map((f) => [f.path, f.text]);
-/** A streamed Write cut after `content`'s first part: the head of the tool input JSON, no closing quote. */
 const head = (w, rel, content) => `{"file_path":${JSON.stringify(abs(w, rel))},"content":${JSON.stringify(content).slice(0, -1)}`;
 
 test('a streamed Write: status, tool path once known, splices, no double from the whole tool', () => {
@@ -196,7 +191,6 @@ test("a builder drafts only its own section: another section's Write is a tool, 
   assert.deepEqual(calls.file, [], 'finish lands nothing outside the section');
   assert.deepEqual(drafts.snapshot(), []);
 
-  // The lead's guard is all of work/, so its Write into a section is real and drawn.
   const lead = setup({ role: 'lead', sectionId: null });
   lead.send(tool({ name: 'Write', toolUseId: 't1', input: { file_path: abs(lead.w, other), content: '<h1>lead</h1>' } }));
   assert.equal(draftText(lead.drafts, other), '<h1>lead</h1>');
@@ -215,7 +209,6 @@ test('a relative file_path is tracked', () => {
   send(tool({ name: 'Write', toolUseId: 't2', input: { file_path: 'style.css', content: 'h1{}' } }));
   assert.deepEqual(calls.tool.at(-1), { name: 'Write', path: 'sections/hero/style.css' });
   assert.equal(draftText(drafts, 'sections/hero/style.css'), 'h1{}');
-  // The CLI can name the real path of work/ (macOS: /private/var for /var).
   send(tool({ name: 'Write', toolUseId: 't3', input: { file_path: abs(join(root, 'real-work'), 'sections/hero/script.js'), content: 'go()' } }));
   assert.deepEqual(calls.tool.at(-1), { name: 'Write', path: 'sections/hero/script.js' });
   assert.equal(draftText(drafts, 'sections/hero/script.js'), 'go()');
@@ -330,7 +323,6 @@ test('finish lands touched paths and expected files, and skips an untouched miss
   assert.equal(draftText(drafts), '<h1>half');
   send(tool({ name: 'Read', toolUseId: 'r1', input: { file_path: abs(w, 'sections/hero/script.js') } }));
   send(toolResult('r1', true));
-  // Outside its section the write guard refuses it, so the stage never draws it (L2.36).
   send(ti('start', 't2', 'Write'));
   send(ti('delta', 't2', 'Write', head(w, 'global.css', 'body{')));
   assert.equal(draftText(drafts, 'global.css'), undefined);

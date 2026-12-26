@@ -1,11 +1,5 @@
-// A direction posted to a PAUSED run reaches directions.ndjson and the index, but
-// its `direction:posted` line never reached live-log.ndjson: the orchestrator's
-// finally has already closed the log writer, and push() is a documented no-op
-// after close. History therefore showed the direction being APPLIED after the
-// resume with no record of it ever having been posted.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
@@ -22,7 +16,7 @@ test('a direction posted while the run log is closed still leaves a record', asy
   orch.pipeline = { id, dir };
   const writer = createRunLogWriter();
   writer.bind(dir);
-  await writer.close();                       // exactly what the paused run left behind
+  await writer.close();
   orch.logWriter = writer;
 
   const rec = await orch.direct('cut the roadmap slide', 'ui');

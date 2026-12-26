@@ -1,6 +1,3 @@
-// test/ask-api-refs.test.mjs — POST /api/ask/refs/resolve (Chat answer chips) through the real server: worca runs and
-// chats from the DB and the runs Map, GitHub through a stubbed gh runner, Azure DevOps through the stubbed fetch, the
-// server-side cache, and the guards (a bad body, a composer thread, a caller that may be an agent).
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -26,7 +23,6 @@ const resolve = async (refs) => {
   return { status: r.status, body: await r.json() };
 };
 const GH_ENV = { GH_TOKEN: undefined, GITHUB_TOKEN: undefined, WORCA_GH_READ_TOKEN: undefined, WORCA_GH_WRITE_TOKEN: undefined, WORCA_GH_APP_ID: undefined };
-/** gh --version answers; `gh api graphql` answers `data`, and every call is recorded. */
 function stubGh(data) {
   const calls = [];
   gitInfo.setRunner(async (cmd, args) => {
@@ -47,7 +43,7 @@ beforeEach(() => { mod._testing.askRefResolver.clear(); gitInfo.reset(); azurePr
 after(async () => {
   gitInfo.reset();
   azurePr._testing.reset();
-  mod.runs.clear();
+  mod._testing.ctx.runs.clear();
   if (srv) await Promise.race([new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }), new Promise((r) => { const t = setTimeout(r, 500); t.unref?.(); })]);
   closeDbForTests();
   for (const d of tmpDirs) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => {});
@@ -71,7 +67,7 @@ test('POST /api/ask/refs/resolve: runs by History id or live id; chats by id; co
   const entry = { id: '0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0', orch: new EventEmitter(), projectDir: dir, pipelineId: going.id, title: 'Live title', status: 'paused', pauseReason: 'cost_pipeline', startedAt: new Date().toISOString(), events: [], pendingQuestion: null };
   const young = { id: '1c2d3e4f-5061-7283-94a5-b6c7d8e9f0a1', orch: new EventEmitter(), projectDir: dir, pipelineId: null, title: 'Starting up', status: 'starting', startedAt: new Date().toISOString(), events: [], pendingQuestion: null };
   const unsaved = { ...young, id: '2d3e4f50-6172-8394-a5b6-c7d8e9f0a1b2', pipelineId: 'feedf00d', title: 'No row yet', status: 'running' };
-  for (const e of [entry, young, unsaved]) mod.runs.set(e.id, e);
+  for (const e of [entry, young, unsaved]) mod._testing.ctx.runs.set(e.id, e);
   const chat = (await (await fetch(`${base}/api/ask/threads`, { method: 'POST', headers: JSONH, body: JSON.stringify({ title: 'Release notes' }) })).json()).thread;
   const composer = (await (await fetch(`${base}/api/ask/threads`, { method: 'POST', headers: JSONH, body: JSON.stringify({ mode: 'composer' }) })).json()).thread;
   try {
@@ -96,7 +92,7 @@ test('POST /api/ask/refs/resolve: runs by History id or live id; chats by id; co
     const mixed = await resolve(['constructor:x', '__proto__:x', `chat:${chat.id}`]);
     assert.equal(mixed.status, 200, 'a prototype-named kind never fails the batch');
     assert.deepEqual(mixed.body, { refs: { [`chat:${chat.id}`]: { ok: true, kind: 'chat', title: 'Release notes' } } }, 'the good key still resolves');
-  } finally { for (const e of [entry, young, unsaved]) mod.runs.delete(e.id); }
+  } finally { for (const e of [entry, young, unsaved]) mod._testing.ctx.runs.delete(e.id); }
 });
 
 test('POST /api/ask/refs/resolve: GitHub through gh (one call per repo, cached), Azure DevOps through the PAT', async () => {
@@ -129,7 +125,7 @@ test('POST /api/ask/refs/resolve: a caller that may be an agent gets no GitHub o
   const calls = stubGh({ data: { r: { p1: null, i1: { title: 'Private', state: 'OPEN' } } } });
   await withEnv({ ...GH_ENV, WORCA_AGENT_USER: 'worca-agent', WORCA_AGENT_HOME: join(tmpdir(), 'agent-home') }, async () => {
     const { status, body } = await resolve(['gh:o/private#1', 'chat:ask_00000000']);
-    assert.deepEqual([status, body.code], [403, 'AGENT_CALLER_BLOCKED']);   // G1: no API at all without the token
+    assert.deepEqual([status, body.code], [403, 'AGENT_CALLER_BLOCKED']);
   });
   assert.equal(calls.length, 0, 'gh never ran');
 });

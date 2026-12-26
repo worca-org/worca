@@ -76,7 +76,3 @@ Sheet: promo/film-sheet.jpg
 ## Blockers
 - none | <what stopped you>
 ```
-
-## Directions from the user
-
-Before you begin, read `directions.ndjson` in the pipeline directory if it exists. Each line is a JSON object: a line with a `text` field is a direction from the user; a line with a `consumedBy` field records that an earlier step already absorbed the direction with that `id`. Honor every direction whose `id` has no consumption record and that falls within your job; leave the others for the step that owns them. For each one you act on, append `{"id":"<id>","ts":"<iso8601>","consumedBy":"<your execution id>"}` as one line (your execution id is given in the "New directions since the last step" block when there are pending directions). A direction that contradicts your input wins, and you say so under Liberties.

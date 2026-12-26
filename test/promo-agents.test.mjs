@@ -1,9 +1,3 @@
-// test/promo-agents.test.mjs
-// The eight Promo video agents as the other lanes see them: the exact ports (ids, types,
-// required, renderers, arms, filenames) the workflow graph wires and the scripts read, the
-// approve-script form (gates 1 and 3, and the mock line a mock run raises), the kit staging,
-// the fan-out, and the load-bearing film-making rules in each prompt — so a later "tidy-up"
-// cannot quietly delete the craft the hand-built worca film taught.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -21,7 +15,6 @@ const KEYS = ['promoSetup', 'promoVoice', 'promoExplorer', 'promoWriter', 'promo
 const raw = (key) => JSON.parse(readFileSync(join(DEFAULT_AGENTS_DIR, `${key}.meta.json`), 'utf8'));
 const body = (key) => readFileSync(join(DEFAULT_AGENTS_DIR, REGISTRY[key].agentFile), 'utf8');
 
-/** [id, type, required, as] per input; [id, type, when, filename] per output — the spec table. */
 const PORTS = {
   promoSetup: { runnerType: 'clarifier', mockRole: 'clarify',
     inputs: [['task', 'md', true, 'file']],

@@ -1,6 +1,3 @@
-// test/helpers/fake-jira.mjs — a fake Jira (REST v2) on 127.0.0.1 for jira-source's export ops (plans/requirements-a6-design.md
-// §5, §9): Cloud or Data Center, in memory, every request recorded. Never a real Jira. Cloud answers create metadata as
-// { issueTypes | fields }, Data Center as { values }; Cloud searches at /search/jql, Data Center at /search.
 import { createServer } from 'node:http';
 
 const PROJECTS = [{ key: 'SHOP', name: 'Shop web' }, { key: 'OPS', name: 'Operations' }];
@@ -19,8 +16,6 @@ const BASE_FIELDS = [
 
 const SYSTEM_NAMES = { summary: 'Summary', description: 'Description', issuetype: 'Issue Type', priority: 'Priority', status: 'Status', project: 'Project',
   attachment: 'Attachment', comment: 'Comment' };
-/** A6.1: a seeded issue's GET /rest/api/2/issue/<key>, with only the fields asked for, renderedFields and names when expanded.
- *  `contentOf(attachment)` names an attachment's content address (Task 5). */
 function seededAnswer(s, url, contentOf = () => undefined) {
   const want = new Set((url.searchParams.get('fields') || '').split(','));
   const expand = url.searchParams.get('expand') || '';
@@ -46,49 +41,32 @@ function seededAnswer(s, url, contentOf = () => undefined) {
 }
 
 export async function startFakeJira(o = {}) {
-  // refusePropertyPut: a role that may create issues but not edit them (403 on the property PUT); failReadBack: a description
-  // read fails (500); refuseIssuetypeEdit: an edit naming issuetype is refused; fail: one request answers that status and body.
-  // version: what serverInfo says (Data Center 8.4 added create metadata per project); hangPropertyPut / hangReadBack: that
-  // request never gets an answer; staleSearch: a search answers a description that differs from the issue's own;
-  // brokenReadBack: a description read answers 200 with a body that is not JSON; noVersionNumbers: serverInfo names only `version`.
-  // A6.1: seed — issues the import ops read (SeededIssue in the A6.1 plan); forbid — keys whose read answers 403;
-  // extraFields — more entries for /rest/api/2/field (same shape as BASE_FIELDS). Cloud's /search/jql refuses a JQL with no clause
-  // before ORDER BY, as Jira Cloud does ("Unbounded JQL queries are not allowed here").
   const opt = { deployment: 'cloud', token: 'tok', email: 'ann@acme.test', refuseToken: false, refuseProperties: false, refusePropertyPut: false,
     failReadBack: false, refuseIssuetypeEdit: false, fail: null, oldCreatemeta: false, requiredField: null, refuseOnUpdate: null, storeCrlf: false,
     version: o.deployment === 'datacenter' ? '9.12.0' : '1001.0.0-SNAPSHOT', hangPropertyPut: false, hangReadBack: false, staleSearch: false,
     brokenReadBack: false, noVersionNumbers: false, seed: [], forbid: [], extraFields: [],
-    // Ticket updates: projectStatuses — a project's statuses per issue type; transitionSeed — issues with a status and the transitions
-    // they offer (kept apart from A6.1's `seed`, whose issues have another shape); refuseTransition / refuseTransitionsRead — that
-    // request answers { status, body }.
     projectStatuses: {}, transitionSeed: [], refuseTransition: null, refuseTransitionsRead: null,
-    // A6.1 downloads: redirectTwice — the signed address redirects again; contentElsewhere — an attachment's content URL on another origin; contentStatus — the content route answers that status.
-    // mediaStatus — Cloud's signed address answers that status.
     redirectTwice: false, contentElsewhere: false, contentStatus: null, mediaStatus: null, ...o };
   const cloud = opt.deployment === 'cloud';
   const auth = cloud ? `Basic ${Buffer.from(`${opt.email}:${opt.token}`).toString('base64')}` : `Bearer ${opt.token}`;
   const fields = [...BASE_FIELDS, ...(opt.requiredField ? [{ fieldId: opt.requiredField.id, name: opt.requiredField.name, required: true,
     schema: { type: 'option', custom: 'com.atlassian.jira.plugin.system.customfieldtypes:select' } }] : [])];
-  const issues = new Map();   // key → { key, project, fields, properties, comments }
+  const issues = new Map();
   const seeded = new Map((opt.seed || []).map((s) => [s.key, s]));
   const requests = [];
   let next = 101;
-  // Ticket updates: issues that exist from the start, each with a status and the transitions it offers
   for (const s of opt.transitionSeed) {
     issues.set(s.key, { key: s.key, project: s.project, fields: { summary: s.summary || s.key, description: '', labels: [], status: s.status },
       properties: {}, comments: [], transitions: s.transitions || [] });
   }
-  // Cloud keeps descriptions as ADF and answers v2 reads in wiki markup it re-renders: storeCrlf mimics a re-render that is
-  // not byte-equal (CRLF, trailing spaces), which the fingerprint must not count as an edit.
   const stored = (text) => (opt.storeCrlf ? `${String(text ?? '').split('\n').join('  \r\n')}\r\n` : String(text ?? ''));
   const send = (res, status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(body === undefined ? '' : JSON.stringify(body)); };
   const gone = (res) => send(res, 404, { errorMessages: ['Issue does not exist or you do not have permission to see it.'], errors: {} });
   let base = '';
-  // A6.1: Cloud answers an attachment's content with a 303 to a signed address on another origin, which wants no Authorization header.
   const mediaRequests = [];
   let mediaBase = '';
   const findAttachment = (id) => [...seeded.values()].flatMap((s) => s.attachments || []).find((x) => x.id === id);
-  const stream = (res, a) => {   // no content-length: the stream cap is what stops a body larger than its metadata said
+  const stream = (res, a) => {
     res.writeHead(200, { 'content-type': a.mimeType });
     res.write(a.body.subarray(0, Math.ceil(a.body.length / 2)));
     return res.end(a.body.subarray(Math.ceil(a.body.length / 2)));
@@ -130,7 +108,6 @@ export async function startFakeJira(o = {}) {
     if (opt.fail && req.method === opt.fail.method && p === opt.fail.path) return send(res, opt.fail.status, opt.fail.body);
     if (cloud && p === '/rest/api/2/project/search') return send(res, 200, { values: PROJECTS, isLast: true });
     if (!cloud && p === '/rest/api/2/project') return send(res, 200, PROJECTS);
-    // Ticket updates: a project's statuses per issue type (GET /rest/api/2/project/{key}/statuses), the same on Cloud and Data Center
     const ps = /^\/rest\/api\/2\/project\/([^/]+)\/statuses$/.exec(p);
     if (ps) {
       const types = opt.projectStatuses[decodeURIComponent(ps[1])];
@@ -164,7 +141,7 @@ export async function startFakeJira(o = {}) {
       const i = issues.get(m[1]);
       if (!i) return gone(res);
       if (req.method === 'PUT') {
-        if (opt.hangPropertyPut) return undefined;   // never answered: close() drops the connection
+        if (opt.hangPropertyPut) return undefined;
         if (opt.refusePropertyPut) return send(res, 403, { errorMessages: ['You do not have permission to edit issues in this project.'], errors: {} });
         i.properties[m[2]] = body;
         return send(res, 200, {});
@@ -220,7 +197,7 @@ export async function startFakeJira(o = {}) {
       if (opt.hangReadBack && /description/.test(url.searchParams.get('fields') || '')) return undefined;
       if (opt.brokenReadBack && /description/.test(url.searchParams.get('fields') || '')) {
         res.writeHead(200, { 'content-type': 'application/json' });
-        return res.end('{"key": "SHOP-1');   // cut off: not JSON
+        return res.end('{"key": "SHOP-1');
       }
       if (opt.failReadBack && /description/.test(url.searchParams.get('fields') || '')) return send(res, 500, { errorMessages: [], errors: {} });
       return send(res, 200, { key: i.key, fields: { description: i.fields.description, labels: i.fields.labels, summary: i.fields.summary,

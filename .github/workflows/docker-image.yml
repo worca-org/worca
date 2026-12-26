@@ -1,13 +1,5 @@
 name: Container image
 
-# Reusable: builds the Worca container image (slim + full, linux/amd64 +
-# linux/arm64) from a git ref and pushes it to GHCR with provenance, SBOM and a
-# keyless cosign signature. Called by release-npm-app.yml on a release tag and
-# by docker-rebuild.yml on the weekly refresh. See plans/container-isolation-design.md §10.3.
-#
-# The tarball is produced by `npm pack` from the checked-out ref — the same
-# source and the same pack step the npm publish runs on that tag — so the image
-# holds exactly what npm ships for that version.
 on:
   workflow_call:
     inputs:
@@ -30,11 +22,8 @@ on:
         required: false
 
 env:
-  # GHCR repository names must be lowercase; the owner login is not.
   IMAGE: ghcr.io/worca-org/worca
-  # The name before the repo moved to worca-org (2026-11). Each release is also copied there, so
-  # compose files that still name it keep getting updates. Remove this line to stop (end of the
-  # transition, see CHANGELOG); the old package and its tags stay, it just stops moving.
+  # Why: users' compose files from before the move still name this image and get their updates here.
   LEGACY_IMAGE: ghcr.io/sinishadjukic/worca
 
 jobs:
@@ -50,8 +39,7 @@ jobs:
       fail-fast: true
       matrix:
         variant: [slim, full]
-        # arch must be a dimension: include-only values get overwritten by
-        # the next include, which left every combination on arm64.
+        # Why: arch must be a dimension: under include alone the last entry wins and every build is arm64.
         arch: [amd64, arm64]
         include:
           - arch: amd64
@@ -150,10 +138,6 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Tags mirror the npm dist-tag logic (docs/RELEASING.md §5):
-      #   stable 1.3.0 -> 1.3.0, 1.3, 1, latest        (+ "-full" twins)
-      #   rc 1.3.0-rc.1 -> 1.3.0-rc.1, rc               (+ "-full" twins)
-      #   date_tag     -> 1.3.0-20260919 in addition
       - name: Compute tags
         id: tags
         env:
@@ -191,8 +175,6 @@ jobs:
           DIGEST: ${{ steps.manifest.outputs.digest }}
         run: cosign sign --yes "$IMAGE@$DIGEST"
 
-      # Transition: copy the same manifest (same digest) to the old name and sign it there too.
-      # A failure warns and never fails the release: the image under IMAGE is what matters.
       - name: Copy to the old image name
         id: legacy
         if: env.LEGACY_IMAGE != ''

@@ -1,12 +1,8 @@
-// The shape DSL (auto-workflow spec §4.1) and the deterministic assembler that
-// turns a shape into a VALID v2 template (§4.2). Pure and browser-safe: the
-// only inputs are the shape, an agent registry slice (key -> meta) and a
-// portsFn. No agent key is special here — every decision reads port META
-// (type / when / loop / required / expands) or `runnerType`.
 import { TEMPLATE_VERSION, DEFAULT_MAX_CYCLES } from './constants.mjs';
 import { portsFnFor, portsOf } from './ports.mjs';
 import { autoLayout } from './layout.mjs';
 import { validateGraph } from './validate.mjs';
+import { isObj } from '../is.mjs';
 
 export class ShapeError extends Error {
   constructor(issues) {
@@ -19,26 +15,16 @@ export class ShapeError extends Error {
 }
 
 export const TASK_KINDS = Object.freeze(['prompt', 'plan-partial', 'plan-complete-detailed', 'plan-complete-small']);
-export const STAGE_TUNABLES = Object.freeze(['model', 'effort', 'fanOut', 'askQuestions']);
 export const SIZES = Object.freeze(['small', 'medium', 'large']);
 export const SHAPE_LIMITS = Object.freeze({ maxStages: 24, maxGroupMembers: 8, maxNameLen: 60, maxReasoningLen: 500, maxCycles: 20, maxSignals: 8, maxSignalLen: 60 });
 
 const AGENT_KEY_RE = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
-/** A bare `selfLoop: true` (or one with no maxCycles) is wf_default's refine loop: ONE pass that continues with
- *  the open issues when spent, so an assembled clarify → plan → refine → implement ⇄ review stays Default's twin. */
 const SELF_LOOP_DEFAULT = Object.freeze({ maxCycles: 1, onExhausted: 'clean' });
 const ON_EXHAUSTED = ['clean', 'gate'];
-const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 
-// Model output and plugin-authored text are UNTRUSTED and end up in a terminal
-// (the CLI proposal), a system prompt (agent cards) and a workflow row name:
-// ANSI CSI sequences (ESC [ … m), C0/C1 controls and Unicode format characters
-// (bidi overrides, zero-width joiners, the BOM) are stripped; line breaks and runs
-// of whitespace collapse to one space.
 const ANSI_RE = /\x1b\[[0-9;?]*[ -\/]*[@-~]/g;
 const CONTROL_RE = /[\p{Cc}\p{Cf}]/gu;
 
-/** Printable, single-line, whitespace-collapsed, capped at `max` characters. */
 export function cleanText(v, max) {
   const s = String(v ?? '').replace(ANSI_RE, '').replace(/\s+/g, ' ').replace(CONTROL_RE, '').replace(/\s+/g, ' ').trim();
   return Number.isFinite(max) ? s.slice(0, max) : s;
@@ -46,7 +32,7 @@ export function cleanText(v, max) {
 
 function cycles(v, issues, where) {
   if (v === undefined || v === null || v === true) return DEFAULT_MAX_CYCLES;
-  const n = isObject(v) ? v.maxCycles : v;
+  const n = isObj(v) ? v.maxCycles : v;
   if (n === undefined || n === null) return DEFAULT_MAX_CYCLES;
   const int = Math.floor(Number(n));
   if (!Number.isFinite(int) || int < 1 || int > SHAPE_LIMITS.maxCycles) {
@@ -56,14 +42,9 @@ function cycles(v, issues, where) {
   return int;
 }
 
-/** The per-stage tunables. A RAW stage carries them at the top level; an
- *  already-normalized stage carries them under `tunables` — read both, so
- *  normalizeShape(normalizeShape(x)) === normalizeShape(x) (the classifier returns
- *  a normalized shape and assembleShape normalizes again). */
 function tunablesOf(raw) {
-  const src = { ...(isObject(raw.tunables) ? raw.tunables : {}), ...raw };
+  const src = { ...(isObj(raw.tunables) ? raw.tunables : {}), ...raw };
   const out = {};
-  // Model/effort ids are model-authored too: cleaned + capped (they land in messages).
   if (typeof src.model === 'string' && cleanText(src.model, 80)) out.model = cleanText(src.model, 80);
   if (typeof src.effort === 'string' && cleanText(src.effort, 20)) out.effort = cleanText(src.effort, 20);
   if (typeof src.fanOut === 'boolean') out.fanOut = src.fanOut;
@@ -71,19 +52,12 @@ function tunablesOf(raw) {
   return out;
 }
 
-/**
- * Canonicalize a raw shape. Throws ShapeError with EVERY issue found (not just
- * the first) so a classifier retry can fix them all in one round. Idempotent.
- * @returns {{name:string, taskKind:string, reasoning:string, size:string, signals:string[], stages:Array, loops:Array}}
- */
 export function normalizeShape(raw) {
   const issues = [];
-  const r = isObject(raw) ? raw : {};
+  const r = isObj(raw) ? raw : {};
   const name = cleanText(r.name, SHAPE_LIMITS.maxNameLen) || 'Auto workflow';
   const taskKind = TASK_KINDS.includes(r.taskKind) ? r.taskKind : 'prompt';
   const reasoning = cleanText(r.reasoning, SHAPE_LIMITS.maxReasoningLen);
-  // size/signals are advisory (they paint chips): never an issue, always a default — a retry is for real errors.
-  // Model output is UNTRUSTED (see cleanText): every signal is cleaned per element, deduped and capped.
   const size = SIZES.includes(r.size) ? r.size : 'medium';
   const signals = [];
   for (const v of Array.isArray(r.signals) ? r.signals : []) {
@@ -97,8 +71,6 @@ export function normalizeShape(raw) {
 
   const ids = new Set();
   const idOf = (given, fallback, where) => {
-    // Stage ids are model-authored: clean them (they land in ShapeError messages that
-    // the terminal and the pause card print) and cap them.
     const cleaned = typeof given === 'string' ? cleanText(given, 40) : '';
     let id = cleaned || fallback;
     if (ids.has(id)) { issues.push({ code: 'DUP_STAGE_ID', message: `${where}: duplicate stage id "${id}"` }); id = `${fallback}_dup`; }
@@ -106,7 +78,7 @@ export function normalizeShape(raw) {
     return id;
   };
   const stageOf = (entry, fallbackId, where) => {
-    if (!isObject(entry)) { issues.push({ code: 'BAD_STAGE', message: `${where}: a stage must be an object` }); return null; }
+    if (!isObj(entry)) { issues.push({ code: 'BAD_STAGE', message: `${where}: a stage must be an object` }); return null; }
     if (Array.isArray(entry.parallel)) { issues.push({ code: 'NESTED_GROUP', message: `${where}: parallel groups cannot nest` }); return null; }
     const agent = typeof entry.agent === 'string' ? entry.agent.trim() : '';
     if (!AGENT_KEY_RE.test(agent)) { issues.push({ code: 'BAD_AGENT', message: `${where}: "agent" must be an agent key`, stageId: fallbackId }); return null; }
@@ -114,10 +86,10 @@ export function normalizeShape(raw) {
     const stage = { id, agent, tunables: tunablesOf(entry), selfLoop: null, loop: entry.loop !== false };
     if (entry.selfLoop !== undefined && entry.selfLoop !== null && entry.selfLoop !== false) {
       const v = entry.selfLoop;
-      if (v === true || (isObject(v) && (v.maxCycles === undefined || v.maxCycles === null))) stage.selfLoop = { ...SELF_LOOP_DEFAULT };
+      if (v === true || (isObj(v) && (v.maxCycles === undefined || v.maxCycles === null))) stage.selfLoop = { ...SELF_LOOP_DEFAULT };
       else {
         stage.selfLoop = { maxCycles: cycles(v, issues, `${where}.selfLoop`) };
-        if (isObject(v) && v.onExhausted !== undefined) {
+        if (isObj(v) && v.onExhausted !== undefined) {
           if (ON_EXHAUSTED.includes(v.onExhausted)) stage.selfLoop.onExhausted = v.onExhausted;
           else issues.push({ code: 'BAD_ON_EXHAUSTED', message: `${where}.selfLoop: onExhausted must be ${ON_EXHAUSTED.join(' or ')}` });
         }
@@ -129,7 +101,7 @@ export function normalizeShape(raw) {
   const stages = [];
   rawStages.forEach((entry, i) => {
     const n = i + 1;
-    if (isObject(entry) && Array.isArray(entry.parallel)) {
+    if (isObj(entry) && Array.isArray(entry.parallel)) {
       const members = [];
       entry.parallel.forEach((m, j) => {
         const s = stageOf(m, `s${n}${String.fromCharCode(97 + j)}`, `stages[${i}].parallel[${j}]`);
@@ -144,7 +116,6 @@ export function normalizeShape(raw) {
     if (s) stages.push(s);
   });
 
-  // Loop endpoints: a stage id, or an agent key that occurs exactly once.
   const flat = stages.flatMap((u) => (u.parallel ? u.parallel : [u]));
   const resolveRef = (ref, where) => {
     const v = typeof ref === 'string' ? cleanText(ref, 60) : '';
@@ -157,7 +128,7 @@ export function normalizeShape(raw) {
   };
   const loops = [];
   (Array.isArray(r.loops) ? r.loops : []).forEach((l, i) => {
-    if (!isObject(l)) { issues.push({ code: 'BAD_LOOP', message: `loops[${i}]: must be an object` }); return; }
+    if (!isObj(l)) { issues.push({ code: 'BAD_LOOP', message: `loops[${i}]: must be an object` }); return; }
     const from = resolveRef(l.from, `loops[${i}].from`);
     const to = resolveRef(l.to, `loops[${i}].to`);
     if (from && to) loops.push({ from, to, maxCycles: cycles(l.maxCycles, issues, `loops[${i}]`) });
@@ -167,42 +138,28 @@ export function normalizeShape(raw) {
   return { name, taskKind, reasoning, size, signals, stages, loops };
 }
 
-// ── the assembler ─────────────────────────────────────────────────────────────
-
 const nonBlocking = (o) => (o?.when || 'always') !== 'blocking';
 const typeOk = (outType, inType) => inType === 'any' || outType === inType;
 const flatStages = (units) => units.flatMap((u) => (u.parallel ? u.parallel : [u]));
 const sameGroup = (units, a, b) => units.some((u) => u.parallel && u.parallel.some((s) => s.id === a) && u.parallel.some((s) => s.id === b));
 
-/**
- * Shape -> validated v2 template. Deterministic: same shape + registry in, same
- * template out (ids, wire order, layout). Accepts a raw OR an already-normalized shape.
- * @param {object} rawShape the shape (normalized here — normalizeShape is idempotent)
- * @param {{registry?:object|Map, portsFn?:Function, humanInLoop?:boolean}} [o]
- * @returns {{template:object, warnings:Array, stageToNode:Map<string,string>, tunables:Record<string,object>, shape:object}}
- * @throws {ShapeError}
- */
 export function assembleShape(rawShape, { registry = {}, portsFn = null, humanInLoop = true } = {}) {
   const shape = normalizeShape(rawShape);
-  const index = registry instanceof Map ? Object.fromEntries(registry) : (isObject(registry) ? registry : {});
+  const index = registry instanceof Map ? Object.fromEntries(registry) : (isObj(registry) ? registry : {});
   const ports = typeof portsFn === 'function' ? portsFn : portsFnFor(index);
   const issues = [];
   const warnings = [];
   const metaOf = (agent) => index[agent];
 
-  // 1) every agent exists, is ported and placeable (domain is NOT a graph rule — Task 11's cards filter it)
   for (const st of flatStages(shape.stages)) {
     const meta = metaOf(st.agent);
     if (!meta) issues.push({ code: 'UNKNOWN_AGENT', message: `unknown agent "${st.agent}"`, stageId: st.id });
     else if (!Array.isArray(meta.inputs) || !Array.isArray(meta.outputs)) issues.push({ code: 'UNPORTED_AGENT', message: `agent "${st.agent}" has no v2 ports`, stageId: st.id });
     else if (meta.placeable === false) issues.push({ code: 'UNPLACEABLE_AGENT', message: `agent "${st.agent}" cannot be a graph node`, stageId: st.id });
-    // The classifier's vocabulary filters scope, but a hand-authored shape (the chat's
-    // `shape` mode, P3) reaches the assembler directly — and resolveGraph has no scope check.
     else if (meta.scope === 'workspace-only') issues.push({ code: 'WORKSPACE_ONLY_AGENT', message: `agent "${st.agent}" runs on workspace targets only`, stageId: st.id });
   }
   if (issues.length) throw new ShapeError(issues);
 
-  // 2) human out of the loop: drop clarifier stages — by META, never by key
   let units = shape.stages;
   let loops = shape.loops;
   if (!humanInLoop) {
@@ -223,7 +180,6 @@ export function assembleShape(rawShape, { registry = {}, portsFn = null, humanIn
   }
   if (!units.length) throw new ShapeError([{ code: 'EMPTY', message: 'no stages left to run' }]);
 
-  // 3) nodes. Ids must match NODE_ID_RE (/^n_[a-z0-9]{1,32}$/): lower-cased key, digits on repeats.
   const nodes = [];
   const wires = [];
   const taken = new Set();
@@ -245,12 +201,12 @@ export function assembleShape(rawShape, { registry = {}, portsFn = null, humanIn
   const inbound = (nodeId) => wires.filter((w) => w.to.node === nodeId);
 
   const taskNode = addNode({ id: mintNode('task'), kind: 'task', x: 0, y: 0, config: {} });
-  if (shape.taskKind.startsWith('plan-complete')) taskNode.config.planStoreSeed = true;   // A2: the task document IS the plan
+  if (shape.taskKind.startsWith('plan-complete')) taskNode.config.planStoreSeed = true;
 
   const stageToNode = new Map();
   const tunables = {};
-  const nodeOf = new Map();          // stageId -> node
-  const resolvedPorts = new Map();   // stageId -> portsOf(...)
+  const nodeOf = new Map();
+  const resolvedPorts = new Map();
   for (const st of flatStages(units)) {
     const node = addNode({ id: mintNode(st.agent), kind: 'agent', key: st.agent, x: 0, y: 0, config: { ...st.tunables } });
     stageToNode.set(st.id, node.id);
@@ -271,7 +227,6 @@ export function assembleShape(rawShape, { registry = {}, portsFn = null, humanIn
     return pick ? { node: nodeOf.get(st.id).id, port: pick.id, type: pick.type } : null;
   };
 
-  // A UNIT is a stage or a parallel group (with lazily minted gates).
   const TASK_UNIT = {
     task: true,
     outputs: () => [{ node: taskNode.id, port: 'task', type: 'md' }],
@@ -284,11 +239,7 @@ export function assembleShape(rawShape, { registry = {}, portsFn = null, humanIn
       return { stages: [u], group: false, outputs: () => outsOf(u), completion: () => completionOf(u), nodeIds: () => new Set([nodeOf.get(u.id).id]) };
     }
     const view = { stages: u.parallel, group: true, andId: null, combineId: null };
-    /** Every member's FIRST non-blocking md output — the inputs of the group's md join. */
     view.mds = () => u.parallel.flatMap((s) => outsOf(s).filter((o) => o.type === 'md').slice(0, 1));
-    /** The joined md deliverable (rule 2b, D22): ONE Combine over view.mds(), minted on
-     *  the FIRST bind so an unused join never lands in the graph; a single md producer
-     *  IS the deliverable; no md producer => null (the successor binds member outputs). */
     view.deliverable = () => {
       const mds = view.mds();
       if (mds.length < 2) return mds[0] || null;
@@ -299,7 +250,6 @@ export function assembleShape(rawShape, { registry = {}, portsFn = null, humanIn
       }
       return { node: view.combineId, port: 'out', type: 'md' };
     };
-    /** Completion: an AND over every member's completion output (minted once the members are wired). */
     view.mintGates = () => {
       const comps = u.parallel.map(completionOf).filter(Boolean);
       const a = addNode({ id: mintNode(`and${++gateSeq.and}`), kind: 'and', x: 0, y: 0, config: { arity: Math.max(2, comps.length) } });
@@ -316,27 +266,21 @@ export function assembleShape(rawShape, { registry = {}, portsFn = null, humanIn
   };
   const views = units.map(unitView);
 
-  // 4) data wiring + sequencing, unit by unit (a group's members see the group's predecessors)
-  const predUnit = new Map();   // stageId -> the immediate predecessor unit (for rule 3b)
+  const predUnit = new Map();
   const wireStage = (st, preds) => {
     const node = nodeOf.get(st.id);
     predUnit.set(st.id, preds[0] || null);
     for (const p of resolvedPorts.get(st.id).inputs) {
       if (p.loop || p.synthetic || p.id === 'await') continue;
       const required = p.required !== false;
-      const candidates = required ? preds : preds.slice(0, 1);   // optional inputs bind only from the immediate predecessor
+      const candidates = required ? preds : preds.slice(0, 1);
       let pick = null;
       for (const u of candidates) {
-        // Rule 2b: a parallel group speaks through its GATES first — its joined md
-        // deliverable (minted on this first bind) outranks any single member's
-        // output, even one whose port id matches. Other types bind member outputs.
         const joined = u.group && (p.type === 'md' || p.type === 'any') ? u.deliverable() : null;
         const outs = u.outputs().filter((o) => typeOk(o.type, p.type));
         pick = joined || outs.find((o) => o.port === p.id) || outs[0] || null;
         if (pick) break;
       }
-      // An optional input never takes an output that already feeds this node (the refiner's `findings` beside its
-      // `plan`): only an explicit wire binds it.
       if (pick && !required && inbound(node.id).some((w) => w.from.node === pick.node && w.from.port === pick.port)) pick = null;
       if (pick) addWire(pick, { node: node.id, port: p.id });
       else if (required) issues.push({ code: 'NO_PRODUCER', message: `stage "${st.id}" (${st.agent}): no upstream output of type ${p.type} for its required input "${p.id}"`, stageId: st.id });
@@ -359,20 +303,13 @@ export function assembleShape(rawShape, { registry = {}, portsFn = null, humanIn
     if (v.group) v.mintGates();
   });
 
-  // 5) loops: explicit first, then self-by-default, then the nearest preceding loop input
   const flat = flatStages(units);
   const blockingOut = (st) => resolvedPorts.get(st.id).outputs.find((o) => o.when === 'blocking') || null;
   const loopInputs = (st) => resolvedPorts.get(st.id).inputs.filter((p) => p.loop);
-  // Rule 4b: a loop into a MEMBER of a parallel group is legal only when the loop's
-  // source binds one of that member's outputs. The group's AND gate re-fires only
-  // when EVERY member re-runs, so a verifier whose only tie to the group is
-  // `and.out → await` never re-fires after a fix cycle that re-ran one member —
-  // the run finishes at quiescence with End unreached (measured on
-  // planner → [implementer ∥ manualTestsChecklist] → manualWebUiTesting).
   const groupOf = (stageId) => units.find((u) => u.parallel && u.parallel.some((s) => s.id === stageId)) || null;
   const bindsOutputOf = (srcStage, dstStage) => inbound(nodeOf.get(srcStage.id).id).some((w) => w.from.node === nodeOf.get(dstStage.id).id);
   const loopTargetOk = (fromSt, toSt) => !groupOf(toSt.id) || bindsOutputOf(fromSt, toSt);
-  const loopWires = [];   // { from:{node,port}, to:{node,port}, maxCycles, onExhausted? }
+  const loopWires = [];
   const handled = new Set();
   for (const st of flat) {
     if (!st.selfLoop) continue;
@@ -408,7 +345,7 @@ export function assembleShape(rawShape, { registry = {}, portsFn = null, humanIn
     }
     for (let j = idx - 1; j >= 0; j -= 1) {
       const prev = flat[j];
-      if (sameGroup(units, st.id, prev.id) || !loopTargetOk(st, prev)) continue;   // never a sibling; never a member the source does not read
+      if (sameGroup(units, st.id, prev.id) || !loopTargetOk(st, prev)) continue;
       const i = loopInputs(prev).find((p) => typeOk(b.type, p.type));
       if (i) {
         loopWires.push({ from: { node: nodeOf.get(st.id).id, port: b.id }, to: { node: nodeOf.get(prev.id).id, port: i.id }, maxCycles: DEFAULT_MAX_CYCLES });
@@ -418,12 +355,6 @@ export function assembleShape(rawShape, { registry = {}, portsFn = null, humanIn
     warnings.push({ code: 'LOOP_UNWIRED', message: `stage "${st.id}" (${st.agent}): its blocking output "${b.id}" has nowhere to loop back to`, stageId: st.id });
   });
 
-  // 5b) rule 3b — awaitAll for whole-unit successors. Loop wires are not in the
-  // graph yet, so inbound() holds data + await wires only. A self-loop resolves
-  // inside the group's own wave, so only loops from OUTSIDE a group into one of its
-  // members veto awaitAll on that group's successor (that member re-runs alone; the
-  // AND never re-fires; the successor must stay any-fresh — rule 4b makes sure it
-  // reads that member's output).
   const externalLoopTargets = new Set(loopWires.filter((lw) => lw.from.node !== lw.to.node).map((lw) => lw.to.node));
   for (const st of flat) {
     const node = nodeOf.get(st.id);
@@ -443,8 +374,6 @@ export function assembleShape(rawShape, { registry = {}, portsFn = null, humanIn
     if (!byTarget.has(k)) byTarget.set(k, []);
     byTarget.get(k).push(lw);
   }
-  // or.in<k> order = the SOURCE stage's position in the shape (the seeds' convention:
-  // reviewer on in1, web-ui review on in2), never the order the loops were declared in.
   const stageIndexOfNode = new Map(flat.map((st, i) => [nodeOf.get(st.id).id, i]));
   for (const list of byTarget.values()) {
     list.sort((a, b) => (stageIndexOfNode.get(a.from.node) ?? 0) - (stageIndexOfNode.get(b.from.node) ?? 0));
@@ -452,16 +381,14 @@ export function assembleShape(rawShape, { registry = {}, portsFn = null, humanIn
     if (list.length === 1) { addWire(list[0].from, list[0].to, budget(list[0])); continue; }
     const or = addNode({ id: mintNode(`or${++gateSeq.or}`), kind: 'or', x: 0, y: 0, config: { arity: list.length } });
     list.forEach((lw, i) => addWire(lw.from, { node: or.id, port: `in${i + 1}` }, budget(lw)));
-    addWire({ node: or.id, port: 'out' }, list[0].to);            // always-sourced: no budget (V13)
+    addWire({ node: or.id, port: 'out' }, list[0].to);
   }
 
-  // 6) End
   const done = views[views.length - 1].completion();
   if (done) addWire(done, { node: endNode.id, port: 'result' });
   else issues.push({ code: 'NO_COMPLETION', message: 'the last stage has no output to end the run on' });
   if (issues.length) throw new ShapeError(issues);
 
-  // 7) layout + validate
   const template = { id: '', name: shape.name, version: TEMPLATE_VERSION, domain: 'coding', nodes, wires };
   const pos = autoLayout(template, ports);
   for (const n of nodes) if (pos[n.id]) { n.x = pos[n.id].x; n.y = pos[n.id].y; }

@@ -1,4 +1,3 @@
-// test/ask-mcp-engine.test.mjs — the worca MCP child of a Codex chat (cascading-settings-design.md §4.6).
 import { test, after } from 'node:test';
 import { rmSync } from 'node:fs';
 import assert from 'node:assert/strict';
@@ -11,7 +10,6 @@ import { gitDir } from './helpers/git-dir.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-// settings.json lives under $HOME/.worca-cc: the classifier slot is a user key, so HOME is a scratch dir too.
 const prevHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
 const scratchHome = tmpDir('worca-2b-home-');
 process.env.HOME = scratchHome; process.env.USERPROFILE = scratchHome; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
@@ -45,7 +43,6 @@ test('createAskToolServer: the file tools only in a Codex chat child', async () 
 });
 
 test('propose_workflow task mode: a Codex chat classifies on Codex with Codex models only', async (t) => {
-  // Under the mock no throwaway checkout is opened for the repository look (the injected classify never spawns either).
   const prevMock = process.env.WORCA_MOCK; process.env.WORCA_MOCK = '1';
   t.after(() => { if (prevMock === undefined) delete process.env.WORCA_MOCK; else process.env.WORCA_MOCK = prevMock; });
   const dir = gitDir('askwf');

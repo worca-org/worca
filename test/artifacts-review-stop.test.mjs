@@ -1,4 +1,3 @@
-// test/artifacts-review-stop.test.mjs — outcome.reviewStop round-trips through writeState and rowToState.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';

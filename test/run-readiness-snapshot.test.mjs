@@ -1,19 +1,18 @@
 import { describe, it, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, writeFileSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { execSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { readRunManifest } from '../src/core/run-manifest.mjs';
 import { writeReadinessSnapshot, SNAPSHOT_TIMEOUT_MS } from '../src/core/repo-readiness/snapshot.mjs';
 import { getCachedOrEvaluate, readinessSummary } from '../src/core/repo-readiness/cache.mjs';
 import { writeProjectSettings } from '../src/core/settings-cascade.mjs';
+import { projectKey } from '../src/core/store.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-
-const HARNESS = join(fileURLToPath(new URL('.', import.meta.url)), '..', 'src', 'core', 'run-harness.mjs');
 
 function gitProject() {
   const dir = tmpDir('proj-');
@@ -145,7 +144,6 @@ describe('writeReadinessSnapshot', () => {
     const runRoot = runRootWith({});
     const projectDir = gitProject();
     try {
-      // resolve() throws on a non-string dir; an undeclared engine yields no row to record.
       assert.equal(await writeReadinessSnapshot({ runRoot, projectDir: 42, projectKey: 'snap-f', engine: 'claude' }), null);
       assert.equal(await writeReadinessSnapshot({ runRoot, projectDir, projectKey: 'snap-f', engine: 'no-such-engine' }), null);
       assert.ok(!(await readRunManifest(runRoot)).readiness);
@@ -157,20 +155,43 @@ describe('writeReadinessSnapshot', () => {
     }
   });
 
-  it('run-harness calls it only inside the detached guard of _setupRunRoot, with the run engine', () => {
-    const src = readFileSync(HARNESS, 'utf8');
-    const setup = src.slice(src.indexOf('async _setupRunRoot('));
-    const body = setup.slice(0, setup.indexOf('await this._persist();'));
-    const guard = body.indexOf('if (detached) await writeRunManifest(');
-    const call = body.indexOf('if (detached) await writeReadinessSnapshot(');
-    assert.ok(guard !== -1 && call > guard, 'snapshot follows the Phase-1 manifest write');
-    assert.match(body.slice(call), /engine: this\.claude\.engine/);
-    const args = body.slice(call, body.indexOf('});', call));
-    assert.doesNotMatch(args, /timeoutMs/, 'the harness takes the snapshot\'s own cap');
-    assert.ok(!/getCachedOrEvaluate/.test(src), 'the harness never writes the shared readiness cache');
-    const snap = readFileSync(join(HARNESS, '..', 'repo-readiness', 'snapshot.mjs'), 'utf8');
-    assert.match(snap, /evaluateReadiness\(\{[^}]*timeoutMs[,\s}]/, 'evaluateReadiness gets the capped timeoutMs');
-    assert.doesNotMatch(snap, /INTERACTIVE_TIMEOUT_MS/);
+  it('a run records its own engine in its run.json, never the shared cache, and a slow git holds it no longer than the cap', async () => {
+    const projectDir = gitProject();
+    writeFileSync(join(projectDir, 'CLAUDE.md'), '# c');
+    execSync('git add -A && git commit -m x -q', { cwd: projectDir, stdio: 'ignore' });
+    const atFirstStep = async (engine) => {
+      let manifest = null;
+      const orch = createOrchestrator({ projectDir, prompt: 'demo', auto: true, guardrailsId: 'permissive', claude: { mock: true, engine } });
+      orch._engineRun = async () => { manifest = await readRunManifest(orch.runRoot); return 'done'; };
+      const end = await orch.run();
+      assert.equal(end.status, 'done', end.error);
+      return manifest;
+    };
+    const kept = { root: process.env.WORCA_RUN_ROOT, path: process.env.PATH };
+    process.env.WORCA_RUN_ROOT = 'detached';
+    try {
+      for (const engine of ['claude', 'codex']) {
+        const m = await atFirstStep(engine);
+        assert.equal(m.readiness?.engine, engine);
+        assert.equal(m.members[0].projectKey, projectKey(projectDir), `${engine}: the setup's own facts are still there`);
+      }
+      assert.equal(readinessSummary(projectKey(projectDir)), null, 'the Projects chip keeps what it had: nothing');
+
+      if (process.platform === 'win32') return;
+      const shim = tmpDir('snap-slowgit-');
+      const git = execSync('command -v git', { encoding: 'utf8' }).trim();
+      writeFileSync(join(shim, 'git'), `#!/bin/sh\ncase "$*" in *"ls-files -z") echo asked >> "${shim}/asked"; exec sleep 15;; esac\nexec "${git}" "$@"\n`, { mode: 0o755 });
+      process.env.PATH = `${shim}:${kept.path}`;
+      const t0 = Date.now();
+      const slow = await atFirstStep('claude');
+      assert.ok(existsSync(join(shim, 'asked')), 'the slow git was asked');
+      assert.ok(Date.now() - t0 < 10_000, `took ${Date.now() - t0} ms`);
+      assert.ok(slow.members.length, 'the run went on');
+    } finally {
+      process.env.PATH = kept.path;
+      if (kept.root === undefined) delete process.env.WORCA_RUN_ROOT; else process.env.WORCA_RUN_ROOT = kept.root;
+      rmSync(projectDir, { recursive: true, force: true });
+    }
   });
 
   it('SNAPSHOT_TIMEOUT_MS is at most 1500', () => {
