@@ -1,5 +1,6 @@
 import { rmSync } from 'node:fs';
 import { _resetForTests } from '../../src/core/db.mjs';
+import { stopAndSettle } from './stop-and-settle.mjs';
 import { tmpDir } from './tmp.mjs';
 
 let quarantine = null;
@@ -36,4 +37,9 @@ export function useTempHome(after, prefix = 'worca-cc-home-') {
     try { rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); } catch {}
   });
   return home;
+}
+
+export function useTempHomeUntilRunsStop(after, runs, prefix) {
+  after(() => runs() && stopAndSettle(runs()));
+  return useTempHome(after, prefix);
 }

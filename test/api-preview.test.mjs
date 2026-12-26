@@ -2,12 +2,16 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
+import { once } from 'node:events';
+import { PassThrough } from 'node:stream';
 import { rm, realpath } from 'node:fs/promises';
 import { join, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { WebSocket } from 'ws';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
+import { gateOpen } from './helpers/fs-gate.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
+import { withPortRangeNoOtherAppUses } from './helpers/own-port-range.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const ENV_KEYS = ['WORCA_HOME', 'HOME', 'USERPROFILE', 'WORCA_AGENT_USER', 'WORCA_AGENT_HOME'];
@@ -33,18 +37,6 @@ function raw(method, path, headers = {}, body) {
     if (body) r.write(body);
     r.end();
   });
-}
-// Why: On the default range these tests would depend on what this machine runs on those ports.
-async function withQuietPort(fn) {
-  const quiet = http.createServer((q, s) => { s.writeHead(200, { 'content-type': 'text/plain' }); s.end('quiet'); });
-  await new Promise((r) => quiet.listen(0, '127.0.0.1', r));
-  const p = quiet.address().port;
-  assert.equal((await post('/api/settings', { actions: { portLow: p, portHigh: p, previewPorts: 'range' } })).status, 200);
-  try { return await fn(p); } finally {
-    await post('/api/settings', { actions: { portLow: 4400, portHigh: 4499, previewPorts: null } });
-    quiet.closeAllConnections();
-    await new Promise((r) => quiet.close(r));
-  }
 }
 async function waitFor(pred, timeoutMs = 20000) {
   const t0 = Date.now();
@@ -86,7 +78,7 @@ before(async () => {
   getDb().prepare(`UPDATE pipelines SET branch = json_set(branch, '$.worktreeDir', ?) WHERE id = ?`).run(join(worcaHome(), 'runs', s.id, 'repos', s.key), s.id);
   ({ id: runId, key } = s);
 
-  upstream = http.createServer((q, s2) => { s2.writeHead(200, { 'content-type': 'text/plain' }); s2.end('hand-started'); });
+  upstream = http.createServer((q, s2) => { s2.writeHead(200, { 'content-type': 'text/plain' }); if (q.method === 'POST') q.pipe(s2); else s2.end('hand-started'); });
   await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
   upstreamPort = upstream.address().port;
   closers.push(() => new Promise((r) => { upstream.closeAllConnections(); upstream.close(() => r()); }));
@@ -133,7 +125,7 @@ test('Preview ports = Actions range only: a port outside the range and running A
     assert.equal(body.code, 'PORT_NOT_ALLOWED');
     assert.equal(body.error, `Port ${upstreamPort} is outside the ports Worca previews: 4400–4499 and running Actions. Choose "All local ports" under Preview ports in Settings › Runs › Actions, or widen the range.`);
     assert.equal((await (await post('/api/preview/sessions', { port })).json()).code, 'SELF');
-    assert.equal(await withQuietPort(async (p) => (await post('/api/preview/sessions', { port: p, host: 'example.com' })).status), 201,
+    assert.equal(await withPortRangeNoOtherAppUses(post, async (p) => (await post('/api/preview/sessions', { port: p, host: 'example.com' })).status), 201,
       'inside the range; a host is never read: loopback only');
   } finally {
     assert.equal((await post('/api/settings', { actions: { previewPorts: null } })).status, 200);
@@ -168,7 +160,7 @@ test('the proxy: a minted token opens the port; any other token, Host or address
   } finally {
     assert.equal((await post('/api/settings', { actions: { portLow: 4400, portHigh: 4499 } })).status, 200);
   }
-  await withQuietPort(async (p) => {
+  await withPortRangeNoOtherAppUses(post, async (p) => {
     const { token } = await (await post('/api/preview/sessions', { port: p })).json();
     assert.equal((await post('/api/preview/sessions', { port: upstreamPort })).status, 403, 'narrowed again: refused');
     const gone = await raw('GET', `/preview/${upstreamPort}/${token}/`);
@@ -176,7 +168,14 @@ test('the proxy: a minted token opens the port; any other token, Host or address
   });
 });
 
-test('agent isolation: a possible agent on this box mints nothing, reaches no preview, and saves no dev server', async () => withQuietPort(async (p) => {
+test('what a preview page posts as JSON reaches the dev server', { timeout: 20_000 }, async () => {
+  const { base: prefix } = await (await post('/api/preview/sessions', { port: upstreamPort })).json();
+  const body = '{"name":"ACME"}';
+  const got = await raw('POST', `${prefix}orders`, { origin: 'null', 'content-type': 'application/json', 'content-length': body.length }, body);
+  assert.deepEqual([got.status, got.text], [200, body]);
+});
+
+test('agent isolation: a possible agent on this box mints nothing, reaches no preview, and saves no dev server', async () => withPortRangeNoOtherAppUses(post, async (p) => {
   const { base: prefix } = await (await post('/api/preview/sessions', { port: p })).json();
   process.env.WORCA_AGENT_USER = 'worca-agent';
   process.env.WORCA_AGENT_HOME = homeDir;
@@ -191,6 +190,32 @@ test('agent isolation: a possible agent on this box mints nothing, reaches no pr
     assert.equal((await post(`/api/projects/${key}/dev-server`, {})).status, 403);
   } finally { delete process.env.WORCA_AGENT_USER; delete process.env.WORCA_AGENT_HOME; }
   assert.deepEqual((await getJson(`/api/projects/${key}/actions`)).config.actions, [], 'nothing saved');
+}));
+
+test('Use this keeps an Action that was saved while Worca was looking for the dev server', async () => {
+  const lint = { id: 'lint', kind: 'task', cmd: 'npm run lint' };
+  const look = gateOpen((p) => p === join(repo, 'package.json'));
+  try {
+    const used = post(`/api/projects/${key}/dev-server`, {});
+    await look.atGate;
+    assert.equal((await put(`/api/projects/${key}/actions`, { actions: [lint] })).status, 200);
+    look.release();
+    assert.equal((await used).status, 201);
+  } finally { look.release(); look.restore(); }
+  assert.deepEqual((await getJson(`/api/projects/${key}/actions`)).config.actions.map((a) => a.id), ['lint', 'dev']);
+});
+
+test('a preview WebSocket from a machine Worca does not trust is refused, whatever Host and token it sends', async () => withQuietPort(async (p) => {
+  const { _testing: { ctx } } = await import('../ui/server.mjs');
+  const { base: prefix } = await (await post('/api/preview/sessions', { port: p })).json();
+  const upgradeFrom = async (remoteAddress) => {
+    const socket = Object.assign(new PassThrough(), { remoteAddress });
+    const answer = once(socket, 'data');
+    await ctx.upgradePreview({ method: 'GET', url: prefix, headers: { host: `127.0.0.1:${port}`, origin: 'null', connection: 'Upgrade', upgrade: 'websocket' }, socket }, socket, Buffer.alloc(0));
+    return (await answer)[0].toString().split('\r\n')[0];
+  };
+  assert.equal(await upgradeFrom('203.0.113.9'), 'HTTP/1.1 403 Forbidden');
+  assert.doesNotMatch(await upgradeFrom('127.0.0.1'), / 403 /, 'the same request from this machine reaches the proxy');
 }));
 
 test('the dev server offer: Use this saves a project Action that starts, opens through the proxy, and upgrades HMR', async () => {
@@ -310,6 +335,17 @@ test('an upgrade to another path whose client resets mid-answer does not end Wor
   } finally { process.off('uncaughtException', onErr); }
   assert.deepEqual(crashes, [], 'an uncaught socket error ends the Worca process');
   assert.equal((await fetch(`${base}/api/health`)).status, 200, 'still serving');
+});
+
+test('a preview WebSocket whose checks fail unexpectedly is closed, and Worca goes on', { timeout: 20_000 }, async (t) => {
+  const { _testing } = await import('../ui/server.mjs');
+  t.mock.method(_testing.ctx, 'actionsEnabledHere', () => { throw new Error('unexpected'); });
+  const c = net.connect(port, '127.0.0.1');
+  c.on('error', () => {});
+  t.after(() => c.destroy());
+  c.write(`GET /preview/${upstreamPort}/x/ HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`);
+  await new Promise((r) => c.once('close', r));
+  assert.equal((await fetch(`${base}/api/health`)).status, 200);
 });
 
 test('a port where another Worca answers is not previewed: its sandboxed pages would get its API', async () => {

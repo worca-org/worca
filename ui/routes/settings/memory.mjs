@@ -26,7 +26,6 @@ export function memoryError(res, err) {
   const status = memoryHttpStatus(err);
   const message = String(err && err.message ? err.message : err).replace(/^memory: /, '');
   if (status === 500) console.error(`[worca-ui] memory: ${err && err.stack ? err.stack : message}`);
-  // Why: The text of a file system error holds the home path of the server: the page gets a fixed line.
   return res.status(status).json({ error: status === 500 ? 'memory store error' : message });
 }
 
@@ -81,7 +80,6 @@ app.delete('/api/memory/team/:key/notes/:name', async (req, res) => {
     const name = String(req.params.name || '');
     if (!isValidMemoryName(name)) return badRequest(res, `invalid memory name: ${MEMORY_NAME_HELP}`);
     if (!isTeamMemoryOn(p.key)) return teamOff(res);
-    // Why: A live defragment run ends by writing its own copy of the notes over this change.
     const live = ctx.liveDefragRun(`projects/${p.key}`);
     if (live) return res.status(409).json({ error: 'a defragment run is live on this memory scope; wait for it to finish', runId: live.id });
     await deleteTeamNote(p.key, name);
@@ -221,11 +219,8 @@ function registerMemoryRoutes(prefix, { family }) {
     res.json({ snapshots });
   }));
   app.post(`${prefix}/history/:id/restore`, scoped(async (req, res, { scope, key, project }) => {
-    // Why: With team memory on, a restore pushes notes to the team: a page from another site must not start it.
     if (project && isTeamMemoryOn(project.key) && !ctx.teamOriginOk(req, res)) return;
     if (defragLocked(res, key)) return;
-    // Why: One lock for all three steps: a team sync in between would undo the
-    // restore, and a write in between would be pushed as part of it.
     await withStoreLock(memoryRoot(), async () => {
       const team = project && isTeamMemoryOn(project.key);
       const before = team ? await listMemory(memoryRoot(), scope) : [];

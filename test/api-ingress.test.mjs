@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { inspect } from 'node:util';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { writePluginsLock, pluginCurrentDir } from '../src/core/plugins-lock.mjs';
 import { writePluginConfig } from '../src/core/plugin-config.mjs';
@@ -114,4 +115,19 @@ test('oversize body -> 413; loopback guard still owns every other /api route', a
   assert.equal(other.status, 403, 'non-loopback Host rejected everywhere outside /api/ingress');
   const local = await raw('/api/chat/status', { method: 'GET', host: `127.0.0.1:${port}` });
   assert.equal(local.status, 200);
+});
+
+test('a refused or failed webhook writes neither its token, its sign-in header nor its body to the log', async (t) => {
+  const log = [];
+  for (const how of ['log', 'info', 'warn', 'error']) t.mock.method(console, how, (...words) => { log.push(words.map((w) => inspect(w)).join(' ')); });
+  t.after(() => { setMockChannelBehavior(null); delete process.env.WORCA_GH_WEBHOOK_SECRET; delete process.env.WORCA_ADO_WEBHOOK_SECRET; });
+  process.env.WORCA_GH_WEBHOOK_SECRET = process.env.WORCA_ADO_WEBHOOK_SECRET = 'the-real-one';
+  setMockChannelBehavior({ '*': { webhook: () => { throw new Error('worker gone'); } } });
+  const answers = [];
+  for (const path of [PATH(), PATH('private-token'), '/api/ingress/github', '/api/ingress/azure']) {
+    answers.push((await raw(path, { headers: { 'content-type': 'application/json', authorization: 'Bearer private-header' }, body: '{"text":"private-body"}' })).status);
+  }
+  assert.deepEqual(answers, [503, 404, 404, 404]);
+  assert.match(log.join('\n'), /GitHub webhook refused/, 'what is refused is logged');
+  assert.doesNotMatch(log.join('\n'), new RegExp(`private-|the-real-one|${TOKEN}`));
 });

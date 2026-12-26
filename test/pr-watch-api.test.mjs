@@ -13,6 +13,7 @@ import { _testing as gitSync } from '../src/core/git-sync.mjs';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { writeStoreMeta, persistPrState, persistMemberPrState } from '../src/core/artifacts.mjs';
 import { getWatch, updateWatch, setWatch, reserveBatch, watchRun, FIX_WORKFLOW_ID, _testing as watcherTesting } from '../src/core/pr-watch.mjs';
+import { _testing as triage } from '../src/core/pr-comment-triage.mjs';
 import { seedPipeline, seedWorkspacePipeline } from './helpers/db-seed.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { editRunLabels } from '../src/core/run-labels-store.mjs';
@@ -283,6 +284,14 @@ test('a paused run on the exact project and branch makes the branch busy; anothe
   } finally { getDb().prepare("UPDATE pipelines SET status='done' WHERE id=?").run(wsId); }
 });
 
+test('a run that is starting has no branch yet: it makes every branch of its project busy', () => {
+  runs.set('starting', { id: 'starting', kind: 'run', orch: {}, projectDir: repo, status: 'starting', pipelineId: null });
+  try {
+    assert.equal(server.liveRunOnBranch({ projectDir: repo, branch: 'worca-cc/watch-me' }), true);
+    assert.equal(server.liveRunOnBranch({ projectDir: apiDir, branch: 'worca-cc/feat-api' }), false, 'another project stays free');
+  } finally { runs.delete('starting'); }
+});
+
 test('the folder of a paused run on another branch is not looked at: it can be on a disk that does not answer', async (t) => {
   getDb().prepare("UPDATE pipelines SET status='paused' WHERE id=?").run(wsId);
   const asked = t.mock.method(realpathSync, 'native', realpathSync.native);
@@ -290,6 +299,30 @@ test('the folder of a paused run on another branch is not looked at: it can be o
     assert.equal(server.liveRunOnBranch({ projectDir: repo, branch: 'worca-cc/watch-me' }), false);
     assert.deepEqual(asked.mock.calls.map((c) => String(c.arguments[0])).filter((p) => [apiDir, webDir].some((d) => p.includes(basename(d)))), []);
   } finally { getDb().prepare("UPDATE pipelines SET status='done' WHERE id=?").run(wsId); }
+});
+
+test('the watcher of a mock run asks no model about a comment: every comment counts as feedback', async () => {
+  let asked = 0;
+  triage.setRunClaude(async () => { asked += 1; return { text: 'Nothing to fix.\nOTHER' }; });
+  const isFeedback = (mock) => server.prWatcherDeps.triageComment({ origin: { mock, engine: 'claude', projectKey: seeded.key },
+    comment: { body: 'Nice work', author: { login: 'ann' } } });
+  try {
+    assert.deepEqual([await isFeedback(true), asked], [true, 0]);
+    assert.deepEqual([await isFeedback(false), asked], [false, 1], 'a real run asks');
+  } finally { triage.reset(); }
+});
+
+test('a fix run that was resumed is found by its pipeline: the resume gave it a new run id', () => {
+  runs.set('fix-resumed', { id: 'fix-resumed', kind: 'run', orch: {}, projectDir: repo, status: 'running', pipelineId: seeded.id });
+  try {
+    assert.equal(server.prWatcherDeps.liveRun({ runId: 'fix-first', pipelineId: seeded.id })?.status, 'running');
+  } finally { runs.delete('fix-resumed'); }
+});
+
+test('a fix run that does not take its pull request is an error, never a quiet loss', () => {
+  const pr = { url: GH, number: 7, state: 'OPEN' };
+  server.prWatcherDeps.attachPr(seeded.id, pr);
+  assert.throws(() => server.prWatcherDeps.attachPr('gone0001', pr), /did not record its pull request/);
 });
 
 test('the background loop is not started by importing the server; kicks are no-ops then', async () => {
@@ -378,6 +411,15 @@ test('pr-watch-changed frames carry the store key History uses: a workspace run\
     { type: 'pr-watch-changed', projectKey: KEY, pipelineId: wsId, memberKey: 'web-00000002' });
   assert.deepEqual(server.prWatchFrame(seeded.id, ''),
     { type: 'pr-watch-changed', projectKey: seeded.key, pipelineId: seeded.id, memberKey: null });
+});
+
+test('Watch off and on again keeps the remote the branch was pushed to; Resolve on a watched PR leaves Watch on', async (t) => {
+  setWatch({ prUrl: GH, pipelineId: seeded.id, pushRemote: 'fork', enabled: true });
+  for (const watch of [false, true]) assert.equal((await (await post('/api/pr/watch', { ...scope(), watch })).json()).watching, watch);
+  assert.equal(getWatch(GH).pushRemote, 'fork');
+  t.mock.method(server.prWatcher, 'resolveOnce', async (w) => ({ ok: false, code: 'NO_CONFLICT', watch: w }));
+  assert.equal((await (await post('/api/pr/resolve', scope())).json()).watch.watching, true);
+  assert.equal(getWatch(GH).enabled, true);
 });
 
 test('POST /api/pr/resolve: refuses with no conflict, while a fix runs, and a workspace without its member', async () => {

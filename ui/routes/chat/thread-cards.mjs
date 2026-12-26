@@ -133,7 +133,6 @@ app.post('/api/ask/tabs', async (req, res) => {
   if (op !== 'startDesign' && !ctx.toolPanelOn()) return res.status(403).json({ error: `tabs: ${op} needs the Tool panel feature (Settings › Labs)` });
   try { res.json({ result: await TAB_OPS[op](threadId, input, token) }); } catch (e) { ctx.tabFailure(res, e); }
 });
-// Why: Another page on this machine must not learn which files a chat's folder holds: exact origin only.
 app.post('/api/ask/files/resolve', async (req, res) => {
   if (!ctx.terminalCallerOk(req, res)) return;
   const b = req.body && typeof req.body === 'object' ? req.body : {};
@@ -153,20 +152,17 @@ app.post('/api/ask/files/resolve', async (req, res) => {
   }
 });
 
-// Why: The state flips only after awaits: without this set two clicks start two runs or save two workflows.
 const askCardBusy = new Set();
 
 async function saveWorkflowCard(threadId, block, body = {}) {
   const card = block.card || {};
   const registry = loadAgentRegistry(ctx.AGENTS_DIR);
-  // Why: A node pick of another engine's model would be dropped at run start.
   const models = modelsOfEngine(await listModels(''), askChatEngineOf(askGetThread(threadId)) || 'claude');
   const ans = sanitizeProposalAnswer(
     { decision: 'accept', name: typeof body.name === 'string' ? body.name : undefined, nodes: body.nodes },
     { proposal: card, models, registry },
   ) || { name: card.name, nodes: {} };
   let workflowId; let name; let matched = false; let nodes = card.nodes;
-  // Why: The match may be archived since the proposal: the card would then name a workflow that cannot run.
   if (card.match && card.match.id && (await readWorkflow(card.match.id))) {
     workflowId = card.match.id; name = card.match.name; matched = true;
   } else {

@@ -3,12 +3,15 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { appServer } from './helpers/app-server.mjs';
 import { mkdir, rm, writeFile, open } from 'node:fs/promises';
+import { rmSync, symlinkSync } from 'node:fs';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { _resetForTests } from '../src/core/db.mjs';
 import { recordArtifact } from '../src/core/artifacts.mjs';
 import { seedPipeline, seedWorkspacePipeline } from './helpers/db-seed.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
+const fsp = createRequire(import.meta.url)('node:fs/promises');
 const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 
@@ -128,6 +131,23 @@ test('an opaque-origin or a real cross-site origin request is refused, however l
     const res = await fetch(`${base}/api/runs/${id}/artifact-raw/${rel}`, { headers: { Origin: origin } });
     assert.equal(res.status, 403, `${rel} must not be reachable from Origin: ${origin}`);
   }
+});
+
+test('an artifact that becomes a link after it was looked up is not served: the file behind the link stays private', { skip: process.platform === 'win32' ? 'symlinks' : false }, async (t) => {
+  const file = join(dir, 'shots', 'swapped.png');
+  await writeFile(file, PNG);
+  recordArtifact(id, 'deck-shot', 'shots/swapped.png');
+  const { access } = fsp;
+  const lookup = t.mock.method(fsp, 'access', async (p, ...rest) => {
+    await access(p, ...rest);
+    if (String(p) !== file) return;
+    rmSync(file); symlinkSync(join(dir, '..', 'outside.html'), file);
+  });
+  syncBuiltinESMExports();
+  try {
+    const r = await raw(`/api/runs/${id}/artifact-raw/shots/swapped.png`);
+    assert.deepEqual([r.status, r.text.includes('never'), lookup.mock.callCount() > 0], [404, false, true]);
+  } finally { lookup.mock.restore(); syncBuiltinESMExports(); }
 });
 
 test('no artifact response carries a wildcard allow-origin header', async () => {

@@ -198,6 +198,11 @@ test('bootResumePicks lists the runs a start would resume, and none with WORCA_A
   assert.deepEqual(_testing.bootResumePicks({ env: { WORCA_AUTO_RESUME: '0' } }), []);
 }));
 
+test('a paused run whose resume point cannot be read does not keep the other drained runs from being resumed', () => withDrained(['torn', 'whole'], async ([torn, whole]) => {
+  getDb().prepare("UPDATE pipelines SET resume_point = '{torn' WHERE id = ?").run(torn);
+  assert.deepEqual(_testing.bootResumePicks({ env: {} }).map((p) => p.pipelineId).filter((id) => id === torn || id === whole), [whole]);
+}));
+
 test('autoResumeOnBoot: every pick is resumed once, and each is reported resumed with its run', () => withDrained(['mark-a', 'mark-b'], async (ids) => {
   const expected = _testing.bootResumePicks({ env: {} }).map((p) => p.pipelineId).sort();
   for (const id of ids) assert.ok(expected.includes(id));
@@ -225,6 +230,14 @@ test('POST /api/drain: refused from outside the container without the heartbeat 
   assert.equal((await request('POST', '/api/drain')).status, 403);
   assert.equal((await request('POST', '/api/drain', { headers: { authorization: 'Bearer wrong' } })).status, 403);
   assert.equal(_testing.ctx.DRAIN.on, false, 'a refused call drains nothing');
+});
+
+test('agent isolation without a sign-in check: a call from this machine is an agent\'s, also when it names the public host', async (t) => {
+  t.after(() => { delete process.env.WORCA_AGENT_USER; delete process.env.WORCA_AGENT_HOME; });
+  assert.equal((await request('GET', '/api/settings')).status, 200);
+  Object.assign(process.env, { WORCA_AGENT_USER: 'worca-agent', WORCA_AGENT_HOME: '/home/worca-agent' });
+  const r = await request('GET', '/api/settings');
+  assert.deepEqual([r.status, r.body.code], [403, 'AGENT_CALLER_BLOCKED']);
 });
 
 function fakeRun(id, status = 'running') {

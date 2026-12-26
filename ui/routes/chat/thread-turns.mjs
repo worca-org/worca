@@ -82,7 +82,6 @@ async function askLinkScope(id, thread, scope, text) {
       return { key: p.key, name: p.name, exists: p.exists, originUrl };
     });
     const cur = askGetThread(id);
-    // Why: During the await another tab can pick a scope or start a turn, which the caller would then overwrite.
     if (!cur || chatScopeOf(cur.context) !== null || ctx.askInFlight(id)) return { action: 'none' };
     const msgs = askListMessages(id);
     return matchScopeFromLinks({ links, projects, excluded: [...scopeCardKeys(msgs), ...autoScopeKeys(msgs)] });
@@ -172,13 +171,11 @@ app.post('/api/ask/threads/:id/engine', async (req, res) => {
     return res.status(pre.status).json({ error: pre.error, code: pre.code, ...(pre.docsUrl ? { docsUrl: pre.docsUrl, setupLabel: pre.setupLabel } : {}) });
   }
   if (body.dryRun === true) return res.json(plan);
-  // Why: A reply or a second switch may begin during the awaits: ask again, no await before the commit.
   if (ctx.askDeleting.has(id)) return res.status(409).json({ error: 'thread is being deleted' });
   if (ctx.askInFlight(id)) return res.status(409).json({ error: ASK_ENGINE_BUSY, code: 'TURN_IN_FLIGHT' });
   const cur = askGetThread(id);
   if (!cur) return res.status(404).json({ error: 'thread not found' });
   if (ctx.askChatEngine(id, cur) !== from) return res.status(409).json({ error: 'this chat changed engine meanwhile: open the model picker again', code: 'engine-changed' });
-  // Why: Rows added during the awaits above would leave out more turns than the person confirmed.
   const dropped = askSwitchTranscript(id, { from, to, budget: askHandoffBudgetChars(plan.context.to) }).droppedTurns;
   if (dropped > 0 && body.dropTurns !== dropped) {
     return res.status(409).json({ error: `${engineLabel(to)} will not see the ${dropped} oldest turns of this chat: confirm that first`, code: 'confirm-dropped-turns', droppedTurns: dropped });
@@ -291,8 +288,6 @@ app.post('/api/ask/threads/:id/messages', async (req, res) => {
       autoScope = { pinned: true, projectKey: linked.projectKey, label: switched.label };
     }
   }
-  // Why: No await from here to startAskTurn: a message refused there would already have
-  // closed a card or overwritten the pins of another tab's turn.
   const late = askTurnRefusal(id);
   if (late) return res.status(late.status).json(late.body);
   const superRefused = body.supersedes !== undefined ? ctx.askSupersedePrecheck(id, body.supersedes, { now: Date.now() }) : null;

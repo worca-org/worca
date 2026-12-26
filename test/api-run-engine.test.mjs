@@ -1,16 +1,12 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
-import { useTempHome } from './helpers/temp-home.mjs';
+import { useTempHomeUntilRunsStop } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
-import { stopAndSettle } from './helpers/stop-and-settle.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// Why: Hooks run in this order: stop the runs first, or their probes write into the real home folder.
-after(() => runs && stopAndSettle(runs));
-useTempHome(after);
-
 let sandboxHome, projectsRoot, srv, base, runs, mod;
+useTempHomeUntilRunsStop(after, () => runs);
 const prevEnv = {};
 const JSONH = { 'Content-Type': 'application/json' };
 const post = (p, b) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH, body: JSON.stringify(b ?? {}) });

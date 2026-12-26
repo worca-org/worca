@@ -12,7 +12,6 @@ app.get('/api/fs/pick-folder', (req, res) => {
   res.json({ available: !ctx.REMOTE_MODE && nativeDialogAvailable() });
 });
 app.post('/api/fs/pick-folder', async (req, res) => {
-  // Why: On a hosted Worca this would open a dialog on the server's screen, with its whole disk in it.
   if (ctx.fsLimitedHere(req)) return res.json({ status: 'unsupported' });
   const purpose = typeof req.body?.purpose === 'string' ? req.body.purpose : undefined;
   const multiple = req.body?.multiple === true;

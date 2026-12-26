@@ -116,7 +116,6 @@ app.post('/api/ask/threads/:id/widgets/:widgetId/buttons/:buttonId/press', async
     const { tool, input } = button.propose;
     const r = await checkThreadProposal({ threadId, tool, input, cardId: newAskId('card'), viewer: ctx.askViewer(req), turn: null });
     if (!r.ok) return res.status(409).json({ error: 'refused', reason: r.errors.join('; ') });
-    // Why: A reply or a newer proposal can arrive during the check: ask again, with no await before the hold.
     if (ctx.askInFlight(threadId)) return res.status(409).json({ error: 'busy' });
     const nowDoc = readWidgetDoc(threadId);
     const now = shown(nowDoc);

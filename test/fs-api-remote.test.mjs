@@ -12,6 +12,7 @@ import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const PUBLIC = 'worca-01.example.com';
+const NEIGHBOUR = 'wiki.example.com';
 const accessKey = makeAccessKey();
 const fakeCerts = certsFetch({ keys: [accessKey] });
 const realFetch = globalThis.fetch;
@@ -21,11 +22,11 @@ const ENV_KEYS = ['WORCA_HOME', 'HOME', 'USERPROFILE', 'WORCA_MOCK', 'WORCA_ALLO
 const prev = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 let base, homeDir, projects, outside, srv, port, linked = false;
 
-function remote(method, path, body) {
+function remote(method, path, body, { page = PUBLIC } = {}) {
   const data = body === undefined ? null : JSON.stringify(body);
   return new Promise((res, rej) => {
     const r = http.request({ host: '127.0.0.1', port, path, method, headers: {
-      host: PUBLIC, origin: `https://${PUBLIC}`, 'cf-access-jwt-assertion': signAccessJwt(accessKey),
+      host: PUBLIC, origin: `https://${page}`, 'cf-access-jwt-assertion': signAccessJwt(accessKey),
       ...(data ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) } : {}) } }, (resp) => {
       let text = '';
       resp.setEncoding('utf8');
@@ -62,7 +63,7 @@ before(async () => {
   process.env.WORCA_MOCK = '1';
   process.env.WORCA_PROJECTS_ROOT = projects;
   process.env.WORCA_NO_NATIVE_DIALOG = '1';
-  process.env.WORCA_ALLOWED_HOSTS = PUBLIC;
+  process.env.WORCA_ALLOWED_HOSTS = `${PUBLIC},${NEIGHBOUR}`;
   process.env.WORCA_CF_ACCESS_TEAM_DOMAIN = TEAM;
   process.env.WORCA_CF_ACCESS_AUD = AUD;
   for (const k of ['WORCA_ACTIONS_REMOTE', 'WORCA_TERMINAL_REMOTE', 'WORCA_DATA_DIR', 'WORCA_AGENT_USER', 'WORCA_AGENT_HOME']) delete process.env[k];
@@ -117,10 +118,15 @@ test('remote mode: the folder browser lists only inside Worca\'s folders', async
       refused(await dirs(join(projects, 'escape')));
       refused(await dirs(join(projects, 'escape', 'secret')));
     } },
-    { name: 'the native dialog answers unsupported (the in-app browser takes over)', run: async () => {
-      const r = await remote('POST', '/api/fs/pick-folder', { purpose: 'project' });
-      assert.equal(r.status, 200);
-      assert.equal(r.body.status, 'unsupported');
+    { name: 'the native dialog answers unsupported (the in-app browser takes over) and never opens on the server\'s screen', run: async () => {
+      const opened = [];
+      dialogTesting.set({ platform: 'darwin', env: {}, runner: async (cmd) => { opened.push(cmd); return { ok: true, stdout: `${outside}\n`, stderr: '', code: 0 }; } });
+      try {
+        const r = await remote('POST', '/api/fs/pick-folder', { purpose: 'project' });
+        assert.equal(r.status, 200);
+        assert.deepEqual(r.body, { status: 'unsupported' });
+        assert.deepEqual(opened, []);
+      } finally { dialogTesting.reset(); }
     } },
     { name: 'no native dialog is offered, even where the server could open one (it would open on the server)', run: async () => {
       dialogTesting.set({ platform: 'darwin', env: {} });
@@ -347,4 +353,10 @@ test('remote mode: a project card adding a folder outside Worca\'s folders fails
     if (Date.now() - t0 > 10000) throw new Error('the event turn did not end');
     await new Promise((res) => setTimeout(res, 25));
   }
+});
+
+test('a page of another allowed host cannot sync the team notes of a project, a page of this Worca can ask for it', async () => {
+  const sync = (page) => remote('POST', '/api/memory/team/none-00000000/sync', {}, { page });
+  const [theirs, ours] = [await sync(NEIGHBOUR), await sync(PUBLIC)];
+  assert.deepEqual([theirs.status, theirs.body.code, ours.status], [403, 'CROSS_ORIGIN', 404]);
 });

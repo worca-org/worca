@@ -77,7 +77,6 @@ async function mcpRunPreview(target, { optOut = [], models = [] } = {}) {
 async function knownMcpOptOut(list, target) {
   if (!list.length) return list;
   let result, skills;
-  // Why: On a fault keep the opt-outs as sent: without them the run starts servers the person turned off.
   try { [{ result }, { result: skills }] = await Promise.all([mcpResolve(target), skillRunPreview(target)]); } catch { return list; }
   const known = new Set([...result.copies, ...result.skipped].map((m) => `${m.setId}|${m.serverId}`));
   for (const m of skills.mounted) known.add(`${m.setId}|${m.id}`);

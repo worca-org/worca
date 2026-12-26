@@ -956,6 +956,24 @@ test('POST /api/setup/apply: 409 while one runs, 415 for a non-JSON body', async
   assert.equal(fileNow(), before);
 });
 
+test('POST /api/setup/apply: a second one sent while the first is still being checked is a 409, and only the first is saved', async () => {
+  seed({});
+  let release;
+  const checking = new Promise((go) => {
+    testing.setSetupDeps({ checkAskModels: (patch) => new Promise((r) => { release = () => r(patch); go(); }) });
+  });
+  const first = post({ models: { askModels: { claude: { model: 'claude-opus-5-5' } } } });
+  await checking;
+  const second = await post({ work: { pipelineCostLimitUsd: 2 } });
+  release();
+  assert.equal(second.status, 409);
+  const { code, id } = await second.json();
+  assert.equal(code, 'SETUP_RUNNING');
+  assert.equal((await (await first).json()).id, id);
+  await settled(id);
+  assert.equal(read().pipelineCostLimitUsd, undefined);
+});
+
 test('POST /api/setup/apply with WORCA_BROKER_URL: refused key row, no apiKey stored, rest written', async () => {
   process.env.WORCA_BROKER_URL = 'http://127.0.0.1:1';
   const res = await post({ access: { openai: { baseUrl: 'http://127.0.0.1:8080/v1', apiKey: 'sk-live-000' } }, work: { pipelineCostLimitUsd: 5 } });

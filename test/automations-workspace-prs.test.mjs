@@ -5,7 +5,8 @@ import { _testing as server } from '../ui/server.mjs';
 import { _testing as gitInfo } from '../src/core/git-info.mjs';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { readMemberPrStates } from '../src/core/artifacts.mjs';
-import { seedWorkspacePipeline } from './helpers/db-seed.mjs';
+import { getWatch } from '../src/core/pr-watch.mjs';
+import { seedPipeline, seedWorkspacePipeline } from './helpers/db-seed.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const WK = 'wks-shop-00000001';
@@ -43,7 +44,7 @@ after(async () => {
 });
 beforeEach(() => gitInfo.reset());
 
-function stub(seen, { failPushIn = null, ahead = { api: 2, web: 1, docs: 0 }, refuseDraftIn = [] } = {}) {
+function stub(seen, { failPushIn = null, ahead = { api: 2, web: 1, docs: 0 }, refuseDraftIn = [], openIn = [] } = {}) {
   const nameOf = (cwd) => Object.keys(dirs).find((k) => dirs[k] === cwd) || 'api';
   const bodies = {};
   gitInfo.setRunner((cmd, args, opts = {}) => {
@@ -59,6 +60,7 @@ function stub(seen, { failPushIn = null, ahead = { api: 2, web: 1, docs: 0 }, re
     if (cmd === 'gh' && args[0] === 'pr' && args[1] === 'create') {
       if (args.includes('--draft') && refuseDraftIn.includes(repo)) return Promise.resolve({ ok: false, stdout: '', stderr: 'draft pull requests are not supported in this repository', code: 1 });
       const url = `https://github.com/o/${repo}/pull/${repo === 'web' ? 12 : 11}`;
+      if (openIn.includes(repo)) return Promise.resolve({ ok: false, stdout: '', stderr: `a pull request already exists: ${url}`, code: 1 });
       const i = args.indexOf('--body');
       bodies[url] = i >= 0 ? args[i + 1] : '';
       return ok(`${url}\n`);
@@ -146,4 +148,16 @@ test('a refused draft retries ready and calls onDraftFallback per member', async
   assert.deepEqual(out.prs.map((p) => [p.name, p.draft, p.fellBack]), [['api', true, false], ['web', false, true]]);
   const webCreates = seen.filter((c) => c.argv[2] === 'create' && c.repo === 'web');
   assert.deepEqual(webCreates.map((c) => c.argv.includes('--draft')), [true, false], 'a draft first, then ready');
+});
+
+test('an automation watches the pull request it opened, never one that a person had opened before', async () => {
+  getDb().exec('DELETE FROM pr_watches');
+  const seen = [];
+  for (const [openIn, feature] of [[['api'], 'worca-cc/theirs'], [[], 'worca-cc/ours']]) {
+    stub([], { openIn });
+    const { id } = await seedPipeline(dirs.api, { title: 'Fix', status: 'done', branch: { source: 'main', feature, branchKept: true } });
+    const out = await server.automationDraftPr(id);
+    seen.push([out.existed, out.url, !!getWatch(out.url)?.enabled]);
+  }
+  assert.deepEqual(seen, [[true, 'https://github.com/o/api/pull/11', false], [false, 'https://github.com/o/api/pull/11', true]]);
 });

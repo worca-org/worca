@@ -1,9 +1,14 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { registerHooks } from 'node:module';
+import { join } from 'node:path';
+import express from 'express';
 import { appServer } from './helpers/app-server.mjs';
 
 import { useTempHome } from './helpers/temp-home.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
+import { sendVendorFile, vendorFiles } from '../ui/server/vendor-files.mjs';
 
 useTempHome(after);
 
@@ -125,7 +130,6 @@ test('every vendor file goes out with its own type, cache and policy, and a name
 });
 
 test('a checked vendor file that is gone when the server starts gets a warning and no route, and the others keep theirs', async (t) => {
-  const { vendorFiles } = await import('../ui/server/vendor-files.mjs');
   const all = vendorFiles();
   const gone = all.filter((row) => /xterm\.(mjs|css)$/.test(row.path));
   const exists = fs.existsSync;
@@ -134,4 +138,24 @@ test('a checked vendor file that is gone when the server starts gets a warning a
   assert.deepEqual(vendorFiles().map((row) => row.path), all.filter((row) => !gone.includes(row)).map((row) => row.path));
   assert.deepEqual(warn.mock.calls.map((c) => c.arguments[0]), gone.map((row) => `[worca-ui] terminal asset missing: ${row.file}`));
   assert.equal(gone.length, 2);
+});
+
+test('a vendor package that is not installed gets a warning and no route, and the server starts with the others', (t) => {
+  const all = vendorFiles().map((row) => row.path);
+  const warn = t.mock.method(console, 'warn', () => {});
+  const hooks = registerHooks({ resolve(spec, context, next) { if (spec === 'jszip') throw new Error('not installed'); return next(spec, context); } });
+  t.after(() => hooks.deregister());
+  assert.deepEqual(vendorFiles().map((row) => row.path), all.filter((path) => path !== '/vendor/jszip/jszip.min.js'));
+  assert.deepEqual(warn.mock.calls.map((c) => c.arguments[0]), ['[worca-ui] office preview asset unavailable (jszip): not installed']);
+});
+
+test('vendor files are served from an install that lies below a dot folder', async (t) => {
+  const file = join(tmpDir('worca-vendor-'), '.local', 'pkg.mjs');
+  fs.mkdirSync(join(file, '..'));
+  fs.writeFileSync(file, 'export {};');
+  const own = appServer(express().get('/pkg.mjs', sendVendorFile({ file, type: 'text/javascript' })));
+  await new Promise((r) => own.listen(0, '127.0.0.1', r));
+  t.after(() => new Promise((r) => { own.close(r); own.closeAllConnections(); }));
+  const res = await fetch(`http://127.0.0.1:${own.address().port}/pkg.mjs`);
+  assert.deepEqual([res.status, await res.text()], [200, 'export {};']);
 });

@@ -160,7 +160,6 @@ async function createPrRoute(req, res, body) {
   }
 
   if (askPrLink) {
-    // Why: Read again: another member's PR can have joined this card while this one was being opened.
     const cur = askFindCard(askPrLink.threadId, askPrLink.cardId);
     if (cur) {
       try { ctx.flipCard(askPrLink.threadId, askPrLink.cardId, { state: 'applied', card: { result: prCardResult(cur.block, { url: pr.url, draft: newDraft, existed: !!pr.existed, memberKey }) } }); }
@@ -215,7 +214,6 @@ app.get('/api/pr/checks', async (req, res) => {
 app.post('/api/pr/watch', async (req, res) => {
   const body = req.body || {}; if (typeof body.watch !== 'boolean') return badRequest(res, 'watch must be a boolean');
   const t = await prWatchTarget(body, res); if (!t) return;
-  // Why: Without the watch's own remote, a PR pushed to a fork is looked for on origin and never fixed.
   const published = t.target.memberKey ? t.state.branches?.[t.target.memberKey]?.published : t.state.branch?.published;
   const pushRemote = getWatch(t.pr.url)?.pushRemote || published?.remote || 'origin';
   const w = setWatch({ prUrl: t.pr.url, pipelineId: t.id, memberKey: t.target.memberKey || '', pushRemote, enabled: body.watch,
@@ -239,7 +237,6 @@ app.post('/api/pr/resolve', async (req, res) => {
   const t = await prWatchTarget(body, res); if (!t) return;
   const published = t.target.memberKey ? t.state.branches?.[t.target.memberKey]?.published : t.state.branch?.published;
   const cur = getWatch(t.pr.url);
-  // Why: Only when there is no watch yet: this call would switch an existing one off.
   const w = cur || setWatch({ prUrl: t.pr.url, pipelineId: t.id, memberKey: t.target.memberKey || '',
     pushRemote: published?.remote || 'origin', enabled: false, enabledBy: actorOf(req) });
   const r = await ctx.prWatcher.resolveOnce(w);

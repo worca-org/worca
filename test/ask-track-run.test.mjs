@@ -119,6 +119,20 @@ test('askTrackRun live links: under its UUID with one follower, taking over a pi
   ]);
 });
 
+test('a run that a chat links twice, once by its live id and once by its pipeline id, can still be tracked', async () => {
+  const dir = await makeProjectDir();
+  const { id } = await seedPipeline(dir, { title: 'Twice', status: 'done', steps: [] });
+  const t = createThread();
+  linkRun(t.id, { runId: 'uuid-TWICE', cardId: 'card_00000010', status: 'running', origin: 'card' });
+  linkRun(t.id, { runId: id, pipelineId: id, status: 'running' });
+  mod._testing.ctx.runs.set('uuid-TWICE', makeEntry({ id: 'uuid-TWICE', pipelineId: id, status: 'done', projectDir: dir }));
+  try {
+    const r = mod._testing.askTrackRun(t.id, { id }, null);
+    assert.deepEqual([r.error, r.card?.runId], [undefined, 'uuid-TWICE']);
+    assert.equal(listRunLinks(t.id).find((l) => l.runId === 'uuid-TWICE').status, 'done');
+  } finally { mod._testing.ctx.runs.delete('uuid-TWICE'); }
+});
+
 test('askTrackRun: unknown id → {ok:false}; a live entry without a pipeline id yet is reported; the pinned scope is tried first', async () => {
   const t = createThread();
   assert.deepEqual(mod._testing.askTrackRun(t.id, { id: 'zzzzzzzz' }, null), { ok: false, error: 'run not found' });

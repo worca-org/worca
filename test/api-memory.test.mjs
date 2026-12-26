@@ -4,6 +4,7 @@ import { rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { WebSocket } from 'ws';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import {
   memoryRoot, GLOBAL_SCOPE, projectScope, scopeDir, readMemory, readScopeState, writeMemory,
@@ -168,6 +169,18 @@ test('write refusals map to statuses: bad name 400 (the shared help string), mis
   assert.equal(existsSync(fresh), false, 'the project scope is still untouched');
   assert.equal((await put(`/api/memory/projects/${project.key}/files/.hidden`, { text: 'x' })).status, 400);
   assert.equal(existsSync(fresh), false, 'a refused name never reached the filesystem');
+});
+
+test('a store that cannot be written answers 500 with a fixed line, never the path of the store', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const unpatch = patchFs('mkdir', (orig) => async (p, ...a) => {
+    if (String(p).startsWith(memoryRoot())) throw Object.assign(new Error(`EACCES: permission denied, mkdir '${p}'`), { code: 'EACCES' });
+    return orig(p, ...a);
+  });
+  try {
+    const r = await put('/api/memory/global/files/locked', { text: 'x\n' });
+    assert.deepEqual([r.status, await r.json()], [500, { error: 'memory store error' }]);
+  } finally { unpatch(); }
 });
 
 test('history: every write snapshots; restore replaces the scope and broadcasts; bad ids 400/404', async () => {

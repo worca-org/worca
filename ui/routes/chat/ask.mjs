@@ -76,7 +76,6 @@ app.post('/api/ask/proxy', async (req, res) => {
   if (!ctx.askProxyBridges.has(String(req.headers['x-worca-ask-proxy'] || ''))) return res.status(403).json({ error: 'proxy: unknown or finished turn' });
   if (ctx.agentMayBeCaller(req)) return res.status(403).json({ error: PROXY_AGENT_TEXT, code: 'PROXY_AGENT_BLOCKED' });
   const op = req.body && req.body.op;
-  // Why: Next to the egress sidecar this is a Promise: without await the chat is told an empty status.
   if (op === 'status') return res.json({ result: await ctx.proxyHost.chatStatus() });
   if (op === 'test') {
     try {

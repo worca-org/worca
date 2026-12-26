@@ -42,7 +42,6 @@ function refuseAgentCaller(res) { res.status(403).json(ACTIONS_AGENT_REFUSAL.bod
 function noRawCommand(req, res) {
   try { assertNoRawCommand(req.body); return true; } catch (e) { res.status(400).json({ error: e.message, code: e.code }); return false; }
 }
-// Why: Another Worca process may run a service in a checkout: its run must not be released as idle.
 const busyActionRunIds = (extra = []) =>
   new Set([...actions.running().map((s) => s.runId), ...busyRunIdsFromPidFile(actionsPidFileNow()),
     ...ctx.terminals.busyRunIds(), ...busyRunIdsFromPidFile(ctx.terminalPidFileNow()), ...extra]);
@@ -73,7 +72,6 @@ function recordActionFrame(instanceId, frame) {
 actions.on('line', ({ instanceId, stream, text }) => recordActionFrame(instanceId, { type: 'action-line', stream, text }));
 actions.on('status', (snap) => {
   const e = actionEntry(snap.instanceId);
-  // Why: The page drops a frame whose seq is not above the last one: a re-run must not start at 0 again.
   if (snap.status === 'starting' && e.status !== 'starting') { e.events = []; }
   e.status = snap.status; e.forRun = snap.runId; e.endedAt = snap.endedAt;
   recordActionFrame(snap.instanceId, { type: 'action-status', snapshot: snap });
@@ -89,12 +87,10 @@ function runRowForScope(req, res) {
   return row;
 }
 const isLiveRun = (id) => ctx.liveRunIds().includes(id);
-// Why: `settled`, not the status: a run already reads done while its worktree is still being saved and removed.
 const isFinishingRun = (id) => ctx.STOPS_IN_FLIGHT.has(id) || [...ctx.runs.values()].some((r) => r.kind !== 'action' && r.kind !== 'scriptbench' && r.pipelineId === id && !r.settled);
 const memberFor = (row, key) => { const ms = membersOfRow(row); return key ? ms.find((m) => m.projectKey === key) : (ms.length === 1 ? ms[0] : null); };
 const checkoutRecOf = (runId, pk) => checkoutRecordsFor(findPipelineRowById(runId))?.members.find((x) => x.projectKey === pk) || null;
 async function stopMemberServices(runId, projectKey) {
-  // Why: First: a stack between two steps would check the run out again and start the next one.
   for (const k of [...stackTokens.keys()]) if (k.startsWith(`${runId}:`)) stackTokens.delete(k);
   await actions.stopWhere((s) => s.runId === runId && (!projectKey || s.member === projectKey));
   for (const [k, st] of stackStates) if (st.runId === runId) stackStates.delete(k);
@@ -103,7 +99,6 @@ async function stopMemberServices(runId, projectKey) {
 const stopCheckoutServices = (pk, runId) => stopMemberServices(runId, pk);
 const activeActionSnaps = (runId) => actions.listFor(runId).filter((s) => ['starting', 'running', 'ready'].includes(s.status));
 
-// Why: Callers share one job: two setups at once in one checkout would overwrite each other.
 function ensureSetup(runId, pk, { enabled, rerun = false }) {
   const key = `${runId}:${pk}`; let settled = false;
   if (setupJobs.has(key)) return setupJobs.get(key);
@@ -124,7 +119,6 @@ function ensureSetup(runId, pk, { enabled, rerun = false }) {
       const snap = await actions.start({ runId, member: pk, worktreeDir: rec.worktreeDir, branch: rec.branch,
         action: { id: SETUP_ACTION_ID, label: 'Setup', kind: 'task', cmd: cfg.setup, cmdWin32: null, cwd: '.', env: [], openUrl: null, ready: { kind: 'immediate' } } });
       end = await actions.waitFor(snap.instanceId, (s) => ['exited', 'failed', 'stopped'].includes(s.status), 3_600_000);
-    // Why: Without this catch a setup that cannot start stays 'running', and its card says Setting up for good.
     } catch {}
     const ok = end?.status === 'exited' && end.exitCode === 0;
     const ms = Date.now() - t0;

@@ -105,6 +105,17 @@ test('GET /api/workflows/:id — 404 with the archive message', async () => {
   assert.equal(ghost.body.error, 'The workflow "wf_nope" no longer exists. Pick another one.');
 });
 
+test('a saved graph that no longer validates still opens, so that it can be repaired', async () => {
+  const { id } = (await api('POST', '/api/workflows', { ...GOOD, name: 'Lost Port' })).body.workflow;
+  const graph = JSON.parse(prepare('SELECT graph FROM workflows WHERE id = ?').get(id).graph);
+  graph.wires[1].from.port = 'gone';
+  prepare('UPDATE workflows SET graph = ? WHERE id = ?').run(JSON.stringify(graph), id);
+  const r = await api('GET', `/api/workflows/${id}`);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.wires[1].from.port, 'gone');
+  prepare('DELETE FROM workflows WHERE id = ?').run(id);
+});
+
 test('GET /api/workflows hides archived rows; ?archived=1 shows ONLY them', async () => {
   const live = await api('GET', '/api/workflows');
   assert.equal(live.body.workflows[0].id, 'wf_default');

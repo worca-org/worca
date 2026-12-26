@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { rm, mkdir } from 'node:fs/promises';
 import { existsSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { join } from 'node:path';
 
 import { createWorktree, listLocalBranches } from '../src/core/worktree.mjs';
@@ -16,6 +17,8 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipeline, seedPipelineRow } from './helpers/db-seed.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { readServerSource } from '../src/core/read-server-source.mjs';
+import { createServerContext, provide } from '../ui/server/context.mjs';
+import { createTestRun, readTestRun } from '../src/core/workflow-tests/store.mjs';
 
 useTempHome(after);
 
@@ -323,6 +326,15 @@ test('bootMaintenance reports the reconciled ids before its first await', async 
   assert.deepEqual(beforeAwait, res.reconciledIds);
 });
 
+test('a workflow test that a person starts while the boot maintenance still runs is not stopped as cut short', async () => {
+  const seed = () => createTestRun({ workflowId: 'wf_boot', kind: 'once', b: 'draft', bFp: 'fp', exampleIds: [], tries: 1 }).id;
+  const cutShort = seed();
+  const pending = bootMaintenance({ log: () => {} });
+  const started = seed();
+  await pending;
+  assert.deepEqual([cutShort, started].map((id) => readTestRun(id).status), ['stopped', 'running']);
+});
+
 test('bootMaintenance: a throwing onReconciled does not stop maintenance', async () => {
   seedPipelineRow({ id: 'bootmk02', status: 'running', heartbeatAt: '2000-01-01T00:00:00.000Z' });
   let calls = 0;
@@ -330,6 +342,18 @@ test('bootMaintenance: a throwing onReconciled does not stop maintenance', async
   assert.equal(calls, 1);
   assert.ok(res.reconciledIds.includes('bootmk02'));
   assert.ok(res.legacy, 'the later sweeps still ran');
+});
+
+test('boot wiring: no part of the server reads a name that is not in the context yet while the part is made', async () => {
+  const ctx = createServerContext();
+  provide(ctx, { terminals: new EventEmitter(), runSequences: {}, liveRunEntry: () => null });
+  const tooEarly = [];
+  const dir = new URL('../ui/server/', import.meta.url);
+  for (const file of readdirSync(dir)) {
+    const watched = new Proxy(ctx, { get(made, name) { if (!(name in made)) tooEarly.push(`${file}: ctx.${String(name)}`); return made[name]; } });
+    for (const [name, make] of Object.entries(await import(new URL(file, dir)))) if (/^create(?!ServerContext)/.test(name)) make(watched, {});
+  }
+  assert.deepEqual(tooEarly, [], 'read it when it is used: it is not there yet when the part is made');
 });
 
 test('boot wiring: the boot runs bootMaintenance, then the auto-resume, and its rejection handler records the failure', () => {

@@ -115,10 +115,11 @@ test('report-issue files the issue and hands back its URL', async () => {
   } finally { gitInfo.reset(); }
 });
 
-test('the filed body embeds the very payload the preview shows, opt-ins included', async () => {
+test('the filed body embeds the very payload the preview shows, opt-ins included, and never a report from the request', async () => {
   const seen = stubGh(() => ({ ok: true, stdout: ISSUE_URL, stderr: '', code: 0 }));
   try {
-    await post(`/api/pipelines/${id}/report-issue`, { reason: 'too-slow', expectation: 'faster', include: { prompt: true } });
+    const fromPage = { reason: 'too-slow', included: { paths: true, prompt: true }, run: { title: 'Alpha', prompt: 'not agreed to' } };
+    await post(`/api/pipelines/${id}/report-issue`, { reason: 'too-slow', expectation: 'faster', include: { prompt: true }, payload: fromPage, report: fromPage });
     const preview = await (await post(`/api/pipelines/${id}/report`, { reason: 'too-slow', expectation: 'faster', include: { prompt: true } })).json();
 
     const m = /^(`{3,})json\n([\s\S]*?)\n\1$/m.exec(seen.body);

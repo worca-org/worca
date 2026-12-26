@@ -393,6 +393,20 @@ test('a changes card with a featureId can only be dismissed; a plain run\'s chan
   assert.equal((await (await cardPost(plain, { verb: 'not-now' })).json()).block.state, 'declined');
 });
 
+test('a Changes card: a second Start click while the first is starting its run is refused — one run, not two', async (t) => {
+  const landing = { kind: 'follow-up', title: 'Changes to Invites · from main', start: 'Start', target: {} };
+  const s = seed({ state: 'proposed', card: { type: 'changes', text: 'smaller legend', landing, run: { prompt: 'smaller legend', projectDir: project.path }, featureId: null, pipelineId: 'aaaa0001' } });
+  let second = null;
+  const starts = t.mock.method(mod._testing.ctx, 'startRunAs', async () => {
+    if (!second) { second = cardPost(s, { verb: 'start' }); await second; }
+    return { status: 409, body: { error: 'not now' } };
+  });
+  await cardPost(s, { verb: 'start' });
+  const r = await second;
+  assert.deepEqual([r.status, (await r.json()).error], [409, 'card is being applied']);
+  assert.equal(starts.mock.callCount(), 1);
+});
+
 test('one turn\'s set_away_now and change_setting both land: the Away switch shares the settings write queue (refine cycle 2)', async () => {
   const { nightModeToggle } = await import('../src/core/settings.mjs');
   const h = host();
@@ -558,15 +572,19 @@ test('pull-request card of a workspace run that lost a checkout: the work it sti
   assert.deepEqual([w.block.card.filesChanged, w.block.card.additions, w.block.card.deletions], [2, 20, 0]);
 });
 
+async function recordWakesInsteadOfStartingTurns() {
+  const { _testing: wake } = await import('../ui/server/run-events.mjs');
+  const { start } = wake;
+  const woke = [];
+  wake.start = async (o) => { woke.push({ threadId: o.threadId, notice: o.synthetic?.notice }); return { ok: true, assistantMessageId: null, job: null }; };
+  return { woke, restore: () => { wake.start = start; } };
+}
+
 test('a started Changes card links its run to the chat, for both landing kinds (#1949)', async () => {
   const round = { kind: 'round', title: 'Changes to Invites · on feat/x', start: 'Start round 2', target: { roundOf: 'aaaa0001', round: 2, sourceBranch: 'feat/x', pr: null } };
   const followUp = { kind: 'follow-up', title: 'Changes to Invites · from main', start: 'Start', target: {} };
-  // Why: A real chat turn can outlive WORCA_MOCK, which after() removes, and start the real claude.
-  const wake = await import('../ui/server/run-events.mjs');
-  const prevStart = wake._testing.start;
-  const woke = [];
+  const { woke, restore } = await recordWakesInsteadOfStartingTurns();
   const startedRuns = [];
-  wake._testing.start = async (o) => { woke.push({ threadId: o.threadId, notice: o.synthetic?.notice }); return { ok: true, assistantMessageId: null, job: null }; };
   try {
     for (const landing of [followUp, round]) {
       const s = seed({ state: 'proposed', card: { type: 'changes', text: 'smaller legend', landing, run: { prompt: 'smaller legend', title: 'Smaller legend', projectDir: project.path, mock: true }, featureId: null, pipelineId: 'aaaa0001' } });
@@ -600,6 +618,6 @@ test('a started Changes card links its run to the chat, for both landing kinds (
   } finally {
     for (const set of mod._testing.ctx.askFollowers.values()) for (const f of [...set]) if (startedRuns.includes(f.runId)) f.detach();
     await stopAndSettle(mod._testing.ctx.runs, (e) => startedRuns.includes(e.id));
-    wake._testing.start = prevStart;
+    restore();
   }
 });

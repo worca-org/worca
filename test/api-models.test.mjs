@@ -206,7 +206,7 @@ test('POST /api/models/promote moves a legacy entry global; its refs SURVIVE (un
   assert.equal((await post('/api/models/promote', { projectDir: proj, id: 'nope' })).status, 400);
 });
 
-test('GET /api/models: plugin entries — masked literals, readable refs, secret markers + set-ness', async () => {
+async function installDsModels() {
   const { writePluginsLock, pluginCurrentDir } = await import('../src/core/plugins-lock.mjs');
   const { mkdirSync, writeFileSync } = await import('node:fs');
   const cur = pluginCurrentDir('ds-models');
@@ -224,7 +224,10 @@ test('GET /api/models: plugin entries — masked literals, readable refs, secret
     }],
   }));
   writePluginsLock({ 'ds-models': { repo: 'https://example.com/r', subdir: '', pinnedSha: 'x'.repeat(40), version: '1', enabled: true } });
+}
 
+test('GET /api/models: plugin entries — masked literals, readable refs, secret markers + set-ness', async () => {
+  await installDsModels();
   const { body } = await jfetch('/api/models');
   const pm = body.plugin.find((m) => m.id === 'ds-plugged');
   assert.ok(pm, 'plugin entry surfaced');
@@ -242,11 +245,13 @@ test('GET /api/models: plugin entries — masked literals, readable refs, secret
 });
 
 test('PUT /api/plugins/:name/config { target: modelSecrets } round-trips set-ness, never values', async () => {
+  await installDsModels();
   const put = (path, body) => jfetch(path, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });
   const r = await put('/api/plugins/ds-models/config', { target: 'modelSecrets', values: { 'ds-token': 'sk-team-secret' } });
   assert.equal(r.status, 200);
+  assert.deepEqual(r.body, { ok: true });
 
   const cfg = await jfetch('/api/plugins/ds-models/config');
   assert.equal(cfg.status, 200);
@@ -265,6 +270,36 @@ test('PUT /api/plugins/:name/config { target: modelSecrets } round-trips set-nes
   writePluginsLock({ ...readPluginsLock(), 'bare-plug': { repo: 'r', subdir: '', pinnedSha: 'y'.repeat(40), version: '1', enabled: true } });
   const bad = await put('/api/plugins/bare-plug/config', { target: 'modelSecrets', values: { x: 'y' } });
   assert.equal(bad.status, 400);
+});
+
+test('credential broker on: a plugin model key is refused, clearing one is still allowed', async () => {
+  await installDsModels();
+  const save = (value) => jfetch('/api/plugins/ds-models/config', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target: 'modelSecrets', values: { 'ds-token': value } }),
+  });
+  const isSet = async () => (await jfetch('/api/plugins/ds-models/config')).body.models.values['ds-token']?.set === true;
+  await save(null);
+  process.env.WORCA_BROKER_URL = 'http://127.0.0.1:9';
+  try {
+    assert.equal((await save('sk-team-secret')).status, 409);
+    assert.equal(await isSet(), false);
+    for (const clear of ['', null]) assert.equal((await save(clear)).status, 200);
+  } finally { delete process.env.WORCA_BROKER_URL; }
+});
+
+test('POST /api/models/export-plugin: a value kept in this machine\'s vault is left out and named under Not included', async () => {
+  await post('/api/models', { id: 'exp-vaulted', env: { ANTHROPIC_BASE_URL: 'https://v.example', ANTHROPIC_AUTH_TOKEN: 'later' } });
+  const { newVaultRef } = await import('../src/core/secrets/refs.mjs');
+  const ref = newVaultRef();
+  const settings = JSON.parse(readFileSync(settingsFile(), 'utf8'));
+  settings.models.find((m) => m.id === 'exp-vaulted').env.ANTHROPIC_AUTH_TOKEN = ref;
+  writeFileSync(settingsFile(), JSON.stringify(settings));
+  const dest = join(proj, 'export', 'vaulted-models');
+  const r = await post('/api/models/export-plugin', { name: 'vaulted-models', dest,
+    models: [{ id: 'exp-vaulted', env: { ANTHROPIC_BASE_URL: 'include', ANTHROPIC_AUTH_TOKEN: 'include' } }] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(JSON.parse(readFileSync(join(dest, 'worca-cc-plugin.json'), 'utf8')).models[0].env, { ANTHROPIC_BASE_URL: 'https://v.example' });
+  assert.match(readFileSync(join(dest, 'README.md'), 'utf8'), /^- `exp-vaulted`: env ANTHROPIC_AUTH_TOKEN$/m);
 });
 
 test('POST /api/models/export-plugin: scaffold with value stripping and `cost`; rejections', async () => {

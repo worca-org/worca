@@ -116,6 +116,25 @@ test('a paused entry whose run was stopped elsewhere: a Resume is refused, and t
   assert.ok(runs.get(runId).events.some((ev) => ev.type === 'done' && ev.status === 'stopped'), 'its tabs were told');
 });
 
+test('a paused entry whose run another process resumed: a Resume here is refused, and its tabs are not told that it ended', async () => {
+  const { runId, pipelineId } = await pausedViaApi();
+  getDb().prepare("UPDATE pipelines SET status = 'running' WHERE id = ?").run(pipelineId);
+  const r = await req('POST', '/api/resume', { pipelineId, mock: true });
+  assert.deepEqual([r.status, r.body.error], [400, 'pipeline is "running", not resumable']);
+  assert.equal(runs.get(runId).status, 'paused');
+  assert.deepEqual(runs.get(runId).events.filter((ev) => ev.type === 'done').map((ev) => ev.status), ['paused']);
+});
+
+test('a mock run is stopped as a mock on a server that runs real ones, also when its saved point does not say so', async () => {
+  const { runId, pipelineId } = await pausedViaApi();
+  getDb().prepare("UPDATE pipelines SET resume_point = json_remove(resume_point, '$.mock') WHERE id = ?").run(pipelineId);
+  delete process.env.WORCA_MOCK;
+  try {
+    assert.equal((await req('POST', '/api/stop', { runId })).status, 200);
+  } finally { process.env.WORCA_MOCK = '1'; }
+  assert.deepEqual([runs.get(runId).status, runs.get(runId).orch.claude.mock], ['stopped', true]);
+});
+
 test('a stale tab stopping a pipeline this server already resumed stops the live run', async () => {
   const { runId, pipelineId } = await pausedViaApi();
   const resumed = await req('POST', '/api/resume', { pipelineId, mock: true });

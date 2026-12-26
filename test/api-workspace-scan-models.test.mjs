@@ -47,10 +47,9 @@ before(async () => {
 after(async () => {
   if (srv) await new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); });
   for (const k of Object.keys(prevEnv)) { if (prevEnv[k] === undefined) delete process.env[k]; else process.env[k] = prevEnv[k]; }
-  // Why: The last scan may still be removing its checkouts: without these retries this rm flakes.
-  const RM = { recursive: true, force: true, maxRetries: 10, retryDelay: 100 };
-  await rm(sandboxHome, RM);
-  await Promise.all(created.map((d) => rm(d, RM)));
+  const RM_WHILE_A_SCAN_STILL_REMOVES = { recursive: true, force: true, maxRetries: 10, retryDelay: 100 };
+  await rm(sandboxHome, RM_WHILE_A_SCAN_STILL_REMOVES);
+  await Promise.all(created.map((d) => rm(d, RM_WHILE_A_SCAN_STILL_REMOVES)));
 });
 
 const PICK = { scanModel: 'claude-opus-5-5', scanEffort: 'high', agentModel: 'opus', agentEffort: 'xhigh' };

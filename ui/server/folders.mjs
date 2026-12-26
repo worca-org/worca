@@ -4,8 +4,6 @@ import { defaultRoot, getProjectsRoot, projectsRootSource } from '../../src/core
 import { realRoots, realOrNull, checkInside, insideRoots, outsideAllowedMessage, FS_OUTSIDE_ALLOWED } from '../../src/core/fs-scope.mjs';
 
 export function createFolders(ctx) {
-// Why: The host guard also lets in pages of every other allowed host: without
-// this check any of them could read or push team notes.
 function teamOriginOk(req, res) {
   const site = req.headers['sec-fetch-site'];
   if (!ctx.terminalSameOrigin(req) || (site && site !== 'same-origin' && site !== 'none')) {

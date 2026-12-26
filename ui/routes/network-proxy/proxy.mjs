@@ -25,7 +25,6 @@ app.get('/api/proxy/detect', async (req, res) => {
   if (refuseProxyAgent(req, res)) return;
   const side = ctx.proxyHost.sidecar();
   if (side) { res.set('Cache-Control', 'no-store').json(await side.detect()); return; }
-  // Why: After the proxy swap process.env names Worca's own proxy, so detection needs the start values.
   res.set('Cache-Control', 'no-store').json(await ctx.detectSystemProxyImpl({ env: upstreamEnv(ctx.egressNow()?.sourceEnv ?? process.env) }));
 });
 
@@ -33,9 +32,7 @@ app.post('/api/proxy/login', async (req, res) => {
   if (refuseProxyAgent(req, res)) return;
   const body = req.body || {};
   const login = { domain: body.domain, user: body.user, password: typeof body.password === 'string' ? body.password : '' };
-  // Why: Cleared so that nothing later in this request can log or keep the typed password.
   body.password = undefined;
-  // Why: An error message can hold the home path, so only its code goes out.
   try {
     const r = await ctx.proxyHost.login(login);
     res.status(r.status).json(r.body);

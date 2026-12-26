@@ -53,7 +53,6 @@ function setupDeps() {
     fixedPortNow: () => ctx.proxyHost.fixedPortNow(),
     applyProxy: (np, beforeFixed) => ctx.proxyHost.applyWritten(np, beforeFixed),
     reloadLogin: () => ctx.egressNow()?.reloadLogin?.(),
-    // Why: Saved directly, the proxy login would lie in the box where agents can read it, not in the sidecar.
     saveLogin: async (l) => { const r = await ctx.proxyHost.login(l); if (r.status !== 200) throw new Error(r.body?.error || `the proxy login answered ${r.status}`); return r.body.login; },
     checkModelRoles: (patch, o) => ctx.checkModelRolesPatch(patch, o),
     checkAskModels: (patch, o) => checkAskModelsPatch(patch, o),
@@ -71,7 +70,6 @@ app.post('/api/setup/apply', async (req, res) => {
   if (ctx.agentMayBeCaller(req)) return res.status(403).json({ error: SETUP_AGENT_TEXT, code: 'SETUP_AGENT_BLOCKED' });
   if (!req.is('application/json')) return res.status(415).json({ error: 'Setup needs its answers sent as JSON.', code: 'JSON_REQUIRED' });
   if (ctx.setupRunning) return res.status(409).json({ error: 'Setup is already applying. Wait for it to finish, then try again.', code: 'SETUP_RUNNING', id: ctx.setupRunning });
-  // Why: Take the lock before the first await, or two applies at once would both plan and run.
   const id = `stp_${randomBytes(6).toString('hex')}`;
   ctx.setupRunning = id;
   const deps = setupDeps();

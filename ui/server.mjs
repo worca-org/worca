@@ -185,7 +185,6 @@ import { badRequest, errorResponse, sendError } from './routes/http.mjs';
 import { noteStoreCheck, startSecretsProbe } from './routes/settings/secrets.mjs';
 import { askCardRoute } from './routes/chat/thread-cards.mjs';
 
-// Why: Removed from the environment before the first spawn, or every child process inherits them.
 sealBrokerSecret(); sealEgressSecret(); sealGithubAppKey();
 process.removeAllListeners('warning');
 process.on('warning', (w) => {
@@ -195,7 +194,6 @@ process.on('warning', (w) => {
 preflightNode();
 preflightDeps();
 markServerProcess();
-// Why: Until this answers, git counts as missing: boot sweeps, checkouts and new projects would skip it.
 await gitState();
 
 const ctx = createServerContext();
@@ -366,8 +364,6 @@ const wss = new WebSocketServer({
   noServer: true,
   path: '/ws',
   verifyClient: (info, done) => {
-    // Why: isLocalRequest below comes too late: an extension token returns
-    // first, so a network caller with one would get in.
     if (!isTrustedPeer(info.req)) return done(false, 403);
     dropUntrustedIdentityHeader(info.req);
     const ext = extensionSocketAuth(info.req);
@@ -391,7 +387,6 @@ server.on('upgrade', (req, socket, head) => {
   socket.on('error', () => socket.destroy());
   const path = String(req.url || '').split('?')[0];
   if (path === '/ws') { wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req)); return; }
-  // Why: Nothing handles unhandledRejection here: a rejected upgrade would end the whole server.
   if (path.startsWith('/preview/')) { upgradePreview(req, socket, head).catch(() => socket.destroy()); return; }
   socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n', () => socket.destroy());
 });
@@ -442,7 +437,6 @@ function acceptExtensionSocket(ws, req) {
     let msg = null;
     try { msg = JSON.parse(String(raw)); } catch { return; }
     const threadId = msg && msg.type === 'subscribe' && typeof msg.threadId === 'string' ? msg.threadId : null;
-    // Why: Without askSocketSees a paired extension could replay a running workflow composer's chat.
     if (threadId && askJobs.has(threadId) && askSocketSees(ws, threadId)) replayAskJob(ws, askJobs.get(threadId));
   });
 }
@@ -555,7 +549,6 @@ projectSyncEvents.on('changed', (e) => emitChanged('project-sync-changed', e && 
 watchReadiness({ projectSyncEvents, policyEvents, emitChanged, broadcast });
 flagEvents.on('changed', (flags) => broadcast({ type: 'flags', flags }));
 
-// Why: A part that reads another while it is made must come after it, or it silently gets undefined.
 const runEvents = createRunEvents(ctx);
 const runSequences = createRunSequences(ctx);
 provide(ctx, { runEvents, runSequences, ...createSequencePr(ctx), serverMockMode });
@@ -611,8 +604,6 @@ const { DRAIN, drainServer, bootResumePicks, autoResumeOnBoot } = provide(ctx, c
 provide(ctx, createTeamErrors(ctx));
 const { bootMaintenance } = createBootMaintenance(ctx);
 
-// Why: The ingress routes are open to the internet: never log a path (the
-// Teams one holds its token), headers or a body.
 const ingressBucket = new TokenBucket(60);
 const INGRESS_ID_RE = /^[a-z][a-z0-9-]{0,63}$/;
 
@@ -657,7 +648,6 @@ app.post('/api/ingress/teams/:plugin/:channelId/:token',
     }
   });
 
-// Why: Must stay above the host guard and the sign-in check: GitHub sends a public host name and no sign-in.
 let automationsHeld = false;
 const githubIngressBucket = new TokenBucket(120);
 app.post('/api/ingress/github', express.raw({ type: '*/*', limit: '1mb' }), (req, res) => {
@@ -747,8 +737,6 @@ app.use((req, res, next) => {
 app.use((req, res, next) => {
   if (!identityCheck && !REMOTE_ACCESS_CHECK.errors.length) return next();
   if (req.method === 'GET' && req.path === '/api/health') return next();
-  // Why: The platform's drain call has no sign-in: refused here, a deploy
-  // would kill running work instead of pausing it.
   if (req.method === 'POST' && req.path === '/api/drain' && process.env.WORCA_HEARTBEAT_TOKEN
     && bearerMatches(req.headers.authorization, String(process.env.WORCA_HEARTBEAT_TOKEN).trim())) return next();
   requestIdentity(req).then((who) => {
@@ -768,7 +756,6 @@ app.use((req, res, next) => {
   });
 });
 
-// Why: Only the address counts here: with a Host test too, an agent sending a public Host would pass as the operator.
 const UI_TOKEN = newUiToken();
 const hasUiToken = (req) => {
   const got = Buffer.from(String(req?.headers?.[UI_TOKEN_HEADER] || ''));
@@ -778,7 +765,6 @@ const hasUiToken = (req) => {
 const signedInPerson = (req) => !!(req.worcaUser && (req.worcaUser.email || req.worcaUser.sub));
 const thisBoxCaller = (req) => !!(req && agentIdentity() && !signedInPerson(req) && isThisBox(req));
 const agentMayBeCaller = (req) => thisBoxCaller(req) && !hasUiToken(req);
-// Why: An agent reaches these without the token: add only a route that checks a credential of its own.
 const AGENT_OPEN_ROUTES = new Set(['GET /api/health', 'POST /api/ask/relay', 'POST /api/ask/commands', 'POST /api/shutdown']);
 const AGENT_CALLER_BLOCKED = 'Worca refuses callers on this machine while agent isolation is on, unless they send the instance token (the worca CLI does). Open Worca through its published address.';
 function admitThisBoxCaller(req, { ws = false } = {}) {
@@ -791,7 +777,6 @@ app.use((req, res, next) => {
   if (admitThisBoxCaller(req)) return next();
   res.status(403).json({ error: AGENT_CALLER_BLOCKED, code: 'AGENT_CALLER_BLOCKED' });
 });
-// Why: Before the body parsers: a POST body that they have read would never reach the dev server.
 app.use((req, res, next) => (isPreviewPath(req.path) ? handlePreview(req, res) : next()));
 
 const askViewer = (req) => sharedNameOf(resolveIdentity(req));
@@ -844,7 +829,6 @@ for (const [method, route] of GIT_ONLY_ROUTES) app[method](route, (_req, res, ne
 
 for (const row of vendorFiles()) app.get(row.path, sendVendorFile(row));
 
-// Why: A model in the browser cache would stay on disk after "Remove speech models".
 const sendSpeechAsset = (res, next, cache = 'no-store') => ({ file, type }) => {
   res.type(type);
   res.set('X-Content-Type-Options', 'nosniff');
@@ -1287,12 +1271,9 @@ if (isMain) {
   await migrateKeepAwakeFlag();
   await migrateSecretVaultFlag();
   try { graduateAutomations({ settings: settingsToChange }); } catch (err) { automationsHeld = true; console.warn(`[worca-ui] automations upgrade: ${err?.code === 'JSON_UNREADABLE' ? 'automations and their webhooks wait until settings.json is corrected and Worca is started again' : err?.message || err}`); }
-  // Why: The proxy login, channels and plugin models read vaulted secrets
-  // once at start: not awaited, they read as empty.
   noteStoreCheck(await startSecretVault({ reason: 'start', deployment: DEPLOYMENT }));
   let fetchProxy = null;
   try {
-    // Why: An agent or a fetch started before this would escape the outbound network policy.
     EGRESS_LIVE = await startLiveEgress({
       vaultSettled: true,
       log: (l) => console.log(`[worca-ui] egress: ${l}`),
@@ -1306,7 +1287,6 @@ if (isMain) {
     process.exit(78);
   }
 
-  // Why: Before the broker check: that call needs the proxy too, or Worca behind one refuses to start.
   fetchProxy = useEnvProxy();
   const proxyLine = proxyNotice(fetchProxy);
   if (proxyLine) console[proxyLine.level === 'warn' ? 'warn' : 'log'](`[worca-ui] ${proxyLine.text}`);
@@ -1403,7 +1383,6 @@ if (isMain) {
   };
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('SIGTERM', () => shutdown('SIGTERM'));
-  // Why: Another server on this home may own the file by now: without ifPid this exit would delete its token.
   process.on('exit', () => { if (wroteInstanceFile) removeUiInstance({ ifPid: process.pid }); });
 
   server.listen(PORT, HOST, () => {

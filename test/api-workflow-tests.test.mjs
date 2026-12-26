@@ -186,6 +186,22 @@ test("the server's liveRun carries a paused try's reason: a drain-paused try sto
   } finally { runs.delete(key); }
 });
 
+test('an answer the run refuses leaves its question on the page; an accepted one takes it away', async () => {
+  const { createWorkflowTestDeps } = await import('../ui/routes/workflows/workflow-tests.mjs');
+  const deps = createWorkflowTestDeps((await import('../ui/server.mjs'))._testing.ctx);
+  const key = 'wft-refused-answer';
+  let takes = false;
+  const entry = { id: key, status: 'running', isTest: true, events: [], pendingQuestion: { id: 'q1' }, orch: { answer: () => takes } };
+  runs.set(key, entry);
+  try {
+    assert.equal(deps.answer(key, 'q1', {}), false);
+    assert.deepEqual(entry.pendingQuestion, { id: 'q1' });
+    takes = true;
+    assert.equal(deps.answer(key, 'q1', {}), true);
+    assert.equal(entry.pendingQuestion, null);
+  } finally { runs.delete(key); }
+});
+
 test('the dialog notes (D35): the file servers a try without a project loads, and steps on another engine', async () => {
   const deps = (await import('../ui/routes/workflows/workflow-tests.mjs')).createWorkflowTestDeps((await import('../ui/server/run-mounts.mjs')).createRunMounts({}));
   const root = settingsMod.getProjectsRoot();

@@ -10,6 +10,8 @@ import http from 'node:http';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { setCurrentSourceBranch, useSandboxHome } from './helpers/source-branch-current.mjs';
 import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
+import { appendMessage, createThread } from '../src/core/ask/store.mjs';
+import { createTurnReducer } from '../src/core/ask/events.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { holdMockTurn, isToolResult } from './helpers/ask-hold.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -396,6 +398,30 @@ test('R-B: dismissing WHILE the turn still streams survives finishMessage (live 
   const block = snap.messages.flatMap((m) => m.blocks || []).find((b) => b.kind === 'card');
   assert.equal(block.state, 'dismissed', 'finishMessage did NOT revert the flip');
   w.ws.close();
+});
+
+const cloneCard = (id) => ({ kind: 'card', id, state: 'cloning', card: { type: 'clone', kind: 'clone', summary: 'Clone acme/api as project api', url: 'https://github.com/acme/api.git' } });
+
+test('a card that fails with a token in the reason shows the token neither in the chat nor in the frame to the open tabs', (t) => {
+  const token = `ghp_${'Ab1'.repeat(12)}`;
+  const { id } = createThread();
+  appendMessage(id, { role: 'assistant', status: 'done', blocks: [cloneCard('card_0000ab01')] });
+  const frame = t.mock.method(mod._testing.ctx.askBus, 'emit');
+  const block = mod._testing.flipCard(id, 'card_0000ab01', { state: 'failed', error: `fatal: https://x:${token}@github.com/acme/api refused`, card: { result: { error: token } } });
+  assert.match(block.error, /^fatal: .*refused$/);
+  const sent = JSON.stringify(frame.mock.calls.map((c) => c.arguments));
+  assert.deepEqual([sent.includes('card_0000ab01'), sent.includes(token), JSON.stringify(block).includes(token)], [true, false, false]);
+});
+
+test('a card that gets its result while the reply is still being written keeps the rest of what it shows', () => {
+  const { id } = createThread();
+  const shown = cloneCard('card_0000ab02');
+  appendMessage(id, { role: 'assistant', status: 'streaming', blocks: [shown] });
+  const reducer = createTurnReducer({ onFrame: () => {} });
+  reducer.addBlock(structuredClone(shown));
+  mod._testing.askJobs.set(id, { status: 'running', turn: { reducer } });
+  try { mod._testing.flipCard(id, shown.id, { state: 'applied', card: { result: { ok: true } } }); } finally { mod._testing.askJobs.delete(id); }
+  assert.deepEqual(reducer.finish().blocks.map((b) => b.card), [{ ...shown.card, result: { ok: true } }]);
 });
 
 test('resolveAskContext: workspace members line carries names; no deployment line locally, a container adds it; signedIn only from the caller', async () => {

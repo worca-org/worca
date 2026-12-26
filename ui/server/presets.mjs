@@ -101,7 +101,6 @@ async function runSetupOf(normalized, basis) {
     const json = JSON.stringify(await snapshotFor(setup, basis));
     return Buffer.byteLength(json) <= PRESET_LIMITS.setupBytes ? json : null;
   } catch (err) {
-    // Why: A setup that cannot be kept must not stop the start of the run.
     console.warn('[presets] run setup not kept:', err && err.message);
     return null;
   }

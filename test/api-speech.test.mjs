@@ -96,6 +96,17 @@ test('POST /api/speech/synthesize streams the upstream audio back', async () => 
   assert.equal((await post('/api/speech/synthesize', { text: '' })).status, 400);
 });
 
+test('speech that breaks off halfway fails in the browser: it must not play as a whole reply', async () => {
+  assert.equal((await patch('/api/providers/speech', { tts: { baseUrl: 'http://127.0.0.1:8880/v1' } })).status, 200);
+  let more = null;
+  upstream = async () => new Response(new ReadableStream({ start(c) { more = c; c.enqueue(new Uint8Array(4)); } }), { headers: { 'content-type': 'audio/wav' } });
+  const r = await realFetch(`${base}/api/speech/synthesize`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'Hello.' }) });
+  const body = r.body.getReader();
+  assert.equal((await body.read()).value.length, 4);
+  more.error(new Error('the voice server went away'));
+  await assert.rejects(body.read());
+});
+
 test('vendor VAD assets are served from node_modules, nothing else under their prefixes', async () => {
   for (const p of ['/vendor/vad/bundle.min.js', '/vendor/vad/vad.worklet.bundle.min.js', '/vendor/vad/silero_vad_v5.onnx', '/vendor/ort/ort-wasm-simd-threaded.wasm', '/vendor/ort/ort-wasm-simd-threaded.mjs']) {
     const r = await realFetch(`${base}${p}`);
@@ -119,6 +130,7 @@ test('built-in engine files: pinned model served no-store, counted on the card, 
   assert.equal(await first.text(), '{"model_type":"whisper"}');
   assert.match(hf[0], /^https:\/\/huggingface\.co\/onnx-community\/whisper-base\/resolve\/[0-9a-f]{40}\/config\.json$/);
   const again = await realFetch(`${base}/vendor/speech/hf/onnx-community/whisper-base/resolve/main/config.json`);
+  assert.equal(again.headers.get('cache-control'), 'no-store', 'nor does the browser keep the one Worca has on disk');
   assert.equal(await again.text(), '{"model_type":"whisper"}');
   assert.equal(hf.length, 1);
   assert.equal((await realFetch(`${base}/vendor/speech/hf/someone/else/resolve/main/config.json`)).status, 404);

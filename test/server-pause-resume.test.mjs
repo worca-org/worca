@@ -4,6 +4,7 @@ import { appServer } from './helpers/app-server.mjs';
 import { rm } from 'node:fs/promises';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { addProject } from '../src/core/projects.mjs';
+import { RunHarness } from '../src/core/run-harness.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { graphResumePoint } from './helpers/graph-templates.mjs';
 import { stopAndSettle } from './helpers/stop-and-settle.mjs';
@@ -94,6 +95,14 @@ test('pauseRun happy path still marks the entry pausing and resolves the pending
   _testing.chatActions.pause(okRunId);
   assert.equal(runs.get(okRunId).status, 'pausing');
   assert.equal(runs.get(okRunId).pendingQuestion, null);
+});
+
+test('a run asked for by its pipeline id is the entry that works now, not an ended one before or after it', () => {
+  const statuses = { 'r-ended': 'error', 'r-works': 'running', 'r-late': 'done' };
+  for (const [id, status] of Object.entries(statuses)) runs.set(id, { id, orch: {}, status, pipelineId: 'pl_thrice', events: [] });
+  try {
+    assert.equal(_testing.liveRunEntry('pl_thrice').id, 'r-works');
+  } finally { for (const id of Object.keys(statuses)) runs.delete(id); }
 });
 
 test('POST /api/resume: unknown pipelineId -> 404', async () => {
@@ -295,6 +304,43 @@ function fakeSocket() {
 }
 const entriesOf = (id) => [...runs.values()].filter((e) => e.pipelineId === id);
 
+async function pausedRun(name, resumePoint = {}) {
+  const [proj, worktreeDir] = [tmpDir(`worca-cc-pauseapi-${name}-`), tmpDir(`worca-cc-pauseapi-${name}-wt-`)];
+  await addProject({ name: `pauseapi-${name}`, path: proj });
+  return (await seedPipeline(proj, { title: name, status: 'paused', branch: { source: 'main', feature: 'f', worktreeDir, reusedExisting: false },
+    resumePoint: graphResumePoint({ pipelineDir: proj, ...resumePoint }) })).id;
+}
+const settle = (id) => stopAndSettle(runs, (e) => e.pipelineId === id);
+
+test('a paused run resumes although its workflow is gone since: it goes on with what it saved', async () => {
+  const id = await pausedRun('gone-workflow', { workflowId: 'wf_deleted' });
+  assert.equal((await _testing.resumeRun(id, { mock: true })).ok, true);
+  await settle(id);
+});
+
+test('the resume of a paused automatic re-scan is an automatic re-scan too', async () => {
+  const id = await pausedRun('rescan');
+  runs.set('rescan-paused', { id: 'rescan-paused', kind: 'workspace-run', orch: {}, status: 'paused', autoRescan: true, pipelineId: id, events: [], settled: true });
+  const { runId } = await _testing.resumeRun(id, { mock: true });
+  assert.deepEqual([runs.has('rescan-paused'), runs.get(runId).autoRescan], [false, true]);
+  await settle(id);
+});
+
+test('a chat that cannot be written does not keep a resumed run from its launch', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const { createThread, linkRun } = await import('../src/core/ask/store.mjs');
+  const id = await pausedRun('chat-full');
+  linkRun(createThread().id, { runId: 'chat-full-old', pipelineId: id, status: 'paused' });
+  getDb().exec("CREATE TEMP TRIGGER chat_full BEFORE INSERT ON ask_messages BEGIN SELECT RAISE(ABORT, 'the disk is full'); END");
+  try {
+    const { runId } = await _testing.resumeRun(id, { mock: true });
+    assert.ok(runs.get(runId).launch, 'the run is launched');
+  } finally {
+    getDb().exec('DROP TRIGGER chat_full');
+    await settle(id);
+  }
+});
+
 test('two concurrent resumes of one paused run: one registers, the other is refused as already live and leaves no entry', async () => {
   const { id, wt } = await freshResumable('dbl');
   const sock = fakeSocket();
@@ -312,6 +358,19 @@ test('two concurrent resumes of one paused run: one registers, the other is refu
     sock.close();
     await rm(wt, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
+});
+
+test('a resume takes the run in one go: whoever comes next after its last check finds the run live', async (t) => {
+  const id = await pausedRun('one-go');
+  let found = null;
+  const { execEnvStartRefusal } = RunHarness.prototype;
+  t.mock.method(RunHarness.prototype, 'execEnvStartRefusal', function (...args) {
+    queueMicrotask(() => { found ??= _testing.liveRunEntry(id)?.id ?? 'nobody'; });
+    return execEnvStartRefusal.apply(this, args);
+  });
+  const { runId } = await _testing.resumeRun(id, { mock: true });
+  assert.equal(found, runId);
+  await settle(id);
 });
 
 test('a run archived while its resume is checked is not resumed: 409, and no entry', async () => {

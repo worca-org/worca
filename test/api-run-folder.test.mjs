@@ -54,6 +54,7 @@ const api = async (method, path, body) => {
 const dirs = []; after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 const plain = (files) => { const d = tmpDir('worca-runfolder-'); dirs.push(d);
   for (const [rel, text] of Object.entries(files)) writeFileSync(join(d, rel), text); return d; };
+const untilTheGitOfAddingAProjectEnds = (dir) => Promise.all([discoverProject(dir), discoverPolicy(dir)]).catch(() => {});
 const stopRun = async (runId) => { await api('POST', '/api/stop', { runId }); await runs.get(runId).launch; };
 
 test('a registered Folder project starts a folder run; branch fields are ignored; projectDir stays the real folder', async () => {
@@ -186,8 +187,7 @@ test('POSIX: a registered Folder project\'s start runs no git in its folder (syn
   writeFileSync(join(shim, 'git'), `#!/bin/sh\nprintf '%s\\t%s\\n' "$PWD" "$*" >> '${log}'\nexec '${real}' "$@"\n`, { mode: 0o755 });
   const dir = plain({ 'g.txt': 'g\n' });
   await api('POST', '/api/projects', { name: 'census', path: dir });
-  // Why: Adding a project starts git calls in the background: let them end, or the census counts them.
-  await Promise.all([discoverProject(dir), discoverPolicy(dir)]).catch(() => {});
+  await untilTheGitOfAddingAProjectEnds(dir);
   const rp = (p) => { try { return realpathSync(p); } catch { return p; } };
   let copy = null;
   const prevPath = process.env.PATH; process.env.PATH = `${shim}:${prevPath}`;

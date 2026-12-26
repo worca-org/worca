@@ -48,8 +48,6 @@ app.post('/api/pipelines/:id/report', async (req, res) => {
   res.json({ payload, issue: prefilledIssue(payload) });
 });
 
-// Why: Never take the report from the request: only the one built here
-// leaves out what the person did not agree to share.
 app.post('/api/pipelines/:id/report-issue', async (req, res) => {
   if (isTestPipeline(String(req.params.id || ''))) return res.status(409).json({ error: TRY_NEVER_SHIPS_TEXT });
   const payload = await reportPayloadOr(res, req);

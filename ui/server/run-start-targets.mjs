@@ -143,7 +143,6 @@ async function inWorkspace(start) {
   if (overCap) return overCap;
 
   const projects = [];
-  // Why: Asks again after a stale "git is missing", or Git members would run as folder copies.
   await gitState();
   for (const dir of ws.projectPaths) {
     if (!fs.existsSync(dir)) {
@@ -288,7 +287,6 @@ async function inProject(start) {
   const fileProblem = await promptFileProblem(effectiveSource, projectDir);
   if (fileProblem) return bad(fileProblem);
   if (startPair && !internal) {
-    // Why: Another engine drops a Claude model and runs its default: checking its engine here refuses that run.
     const foreign = runEngine.engine && runEngine.engine !== 'claude' ? null : foreignRunModel(body.model, 'claude', projectDir);
     if (foreign) return bad(foreign);
     const checked = checkStartPair(body, await listModels(projectDir));
@@ -307,7 +305,6 @@ async function inProject(start) {
     if (!r.ok) return bad(r.error);
     sched.afterRef = r.after;
   }
-  // Why: Fill the tags before the copies below, or a schedule with agent picks is stored without them.
   const untagged = await tagRefusal(body, { projectDir, startedBy, after: sched?.afterRef || null, exempt: tagExempt });
   if (untagged) return untagged;
   const pairBody = startPair ? { ...body, model: startPair.model, effort: startPair.effort || undefined } : body;

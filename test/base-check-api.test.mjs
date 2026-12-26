@@ -1,17 +1,21 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile } from 'node:fs/promises';
-import { readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { _testing as gitSyncTesting } from '../src/core/git-sync.mjs';
 import { _resetForTests as closeDbForTests, getDb } from '../src/core/db.mjs';
-import { writeStoreMeta, findPipelineRowById, persistMemberPrState, persistPrState } from '../src/core/artifacts.mjs';
+import { createPipeline, writeState, writeStoreMeta, findPipelineRowById, persistMemberPrState, persistPrState } from '../src/core/artifacts.mjs';
+import { settleResolutions } from '../src/core/base-conflicts.mjs';
+import { setExecEnvSetting } from '../src/core/settings.mjs';
+import { projectKey } from '../src/core/store.mjs';
 import { setWatch, updateWatch } from '../src/core/pr-watch.mjs';
 import { checkoutRun, updateBranchRecords } from '../src/core/checkout.mjs';
 import { insertRunTags, readRunTags } from '../src/core/run-tags-store.mjs';
 import { seedPipeline, seedWorkspacePipeline } from './helpers/db-seed.mjs';
 import { stopAndSettle } from './helpers/stop-and-settle.mjs';
 import { g, GITCONFIG, world as makeWorld, teammatePush, commitOnFeat } from './helpers/base-world.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
 import { gitCalls } from './helpers/git-calls.mjs';
 import { worktreeOutOfReach } from './helpers/own-worktree.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -166,7 +170,7 @@ test('D18: a member marked by a live resolve run refuses update/resolve with 409
   mod._testing.ctx.runs.set('R-live', { settled: false, kind: 'test' });
   updateBranchRecords(conflict.id, [conflict.key], (br) => { br.baseResolve = { via: 'pipeline', runId: 'R-live', at: 'x', files: ['f.txt'], fileCount: 1 }; });
   try {
-    for (const path of ['update-branch', 'resolve-pipeline']) {
+    for (const path of ['update-branch', 'resolve-pipeline', 'resolve-terminal']) {
       const r = await post(path, conflict.id, { projectKey: conflict.key });
       assert.equal(r.status, 409, path); assert.equal(r.json.code, 'RESOLVING');
     }
@@ -317,6 +321,36 @@ test('a merge recorded while the check fetches is still refused: base-check, upd
   }
 });
 
+test('a merge recorded while the files of the run are copied is still refused, and the copies are dropped', async () => {
+  const wc = makeWorld(root); commitOnFeat(wc, 'f.txt', 'feature\n'); teammatePush(wc, 'f.txt', 'u\n');
+  const spec = join(wc.dir, 'spec.md');
+  await writeFile(spec, 'spec');
+  const { id, dir } = await createPipeline(wc.a, { prompt: 'p', title: 't', extras: [spec] });
+  await writeState(dir, { projectKey: projectKey(wc.a), id, status: 'done', branch: { source: 'dev', feature: 'feat', branchKept: true } });
+  const copies = [];
+  const unpatch = patchFs('mkdir', (orig) => async (p, ...a) => {
+    if (/inherit-/.test(String(p))) { copies.push(String(p)); persistPrState(id, { url: `https://github.com/o/r/pull/copy${id.slice(-6)}`, number: 9, state: 'MERGED' }); }
+    return orig(p, ...a);
+  });
+  let r;
+  try { r = await post('resolve-pipeline', id, { projectKey: projectKey(wc.a) }); } finally { unpatch(); }
+  assert.equal(copies.length, 1);
+  assert.deepEqual([r.status, r.json.code, brOf(id).baseResolve], [409, 'PR_MERGED', undefined]);
+  assert.equal(existsSync(copies[0]), false);
+});
+
+test('a resolve run that ends during its own start leaves the original settled, not marked as resolving', async (t) => {
+  const wc = makeWorld(root); commitOnFeat(wc, 'f.txt', 'feature\n'); teammatePush(wc, 'f.txt', 'u\n');
+  const s = await seedRun(wc);
+  t.mock.method(mod._testing.ctx, 'startRunAs', async () => {
+    await settleResolutions(s.id, [{ projectKey: s.key, baseCheck: { ...brOf(s.id).baseCheck, status: 'up-to-date' } }]);
+    return { status: 200, body: { runId: 'R-ended' } };
+  });
+  const r = await post('resolve-pipeline', s.id, { projectKey: s.key });
+  assert.deepEqual([r.status, r.json.runId], [200, 'R-ended']);
+  assert.equal(brOf(s.id).baseResolve, undefined);
+});
+
 test('resolve-pipeline: a start refusal removes the mark it wrote', async () => {
   const wc = makeWorld(root); commitOnFeat(wc, 'f.txt', 'feature\n'); teammatePush(wc, 'f.txt', 'u\n');
   const s = await seedRun(wc);
@@ -348,7 +382,10 @@ test('simultaneous resolve-pipeline requests start exactly one run', async () =>
   updateBranchRecords(s.id, [s.key], (br) => { delete br.baseResolve; });
 });
 
-test('POST resolve-pipeline starts a mock run on the existing branch and marks the original', async () => {
+test('POST resolve-pipeline starts a mock run on the existing branch and marks the original', async (t) => {
+  process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
+  await setExecEnvSetting('e2b');
+  t.after(async () => { await setExecEnvSetting(null); delete process.env.WORCA_TEST_ALLOW_HOME_FALLBACK; });
   insertRunTags(conflict.id, ['client:acme']);
   const r = await post('resolve-pipeline', conflict.id, { projectKey: conflict.key });
   assert.equal(r.status, 200, JSON.stringify(r.json));

@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { WebSocket } from 'ws';
 
 import { useTempHome } from './helpers/temp-home.mjs';
-import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
+import { _resetForTests as closeDbForTests, getDb } from '../src/core/db.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { holdMockTurn, isToolResult } from './helpers/ask-hold.mjs';
 import { withNoGit } from './helpers/git-off.mjs';
@@ -208,6 +208,32 @@ test('save (twin = the built-in Default): adopts it, writes nothing, ignores nam
   assert.match(snap.messages.at(-1).text, /another auto workflow|what to change|saved workflow/i);
   assert.equal(snap.messages.find((m) => m.role === 'user' && m.blocks?.[0]?.synthetic).blocks[0].text, `Workflow "${d.card.card.name}" declined`);
   w.ws.close();
+});
+
+test('save of a workflow card: a Codex chat stores no Claude model on a step; a match archived since the proposal is not adopted, a new workflow is written', async (t) => {
+  const store = await import('../src/core/ask/store.mjs');
+  t.mock.method(mod._testing.ctx, 'startEventTurn', async () => null);
+  const { card: block } = await proposeWorkflow({ projectKey }, NEW_TEXT);
+  const PICK = { model: 'claude-sonnet-5', effort: 'medium' };
+  const nodes = { [block.card.order[0]]: PICK };
+  const saveIn = async (engine, model, patch) => {
+    const { id } = store.createThread();
+    store.updateThread(id, { engine, model });
+    store.appendMessage(id, { role: 'assistant', text: '', status: 'done', engine, model, blocks: [{ ...block, card: { ...block.card, ...patch } }] });
+    return (await (await post(`/api/ask/threads/${id}/cards/${block.id}`, { state: 'saved', name: 'Copy', nodes })).json()).block;
+  };
+  const listed = async () => (await (await fetch(`${base}/api/workflows`)).json()).workflows;
+  const modelOf = async (id) => (await listed()).find((w) => w.id === id).nodes.find((n) => n.kind === 'agent').config?.model;
+  for (const w of (await listed()).filter((x) => x.origin === 'auto')) await fetch(`${base}/api/workflows/${w.id}`, { method: 'DELETE' });
+  const codex = await saveIn('codex', 'gpt-5.5');
+  assert.equal(codex.card.adopted, false);
+  assert.notEqual(await modelOf(codex.workflowId), PICK.model);
+  assert.notEqual(codex.card.nodes[block.card.order[0]].model, PICK.model);
+  const { workflowId: gone } = codex;
+  getDb().prepare('UPDATE workflows SET archived_at = ? WHERE id = ?').run(new Date().toISOString(), gone);
+  const saved = await saveIn('claude', MODEL.model, { match: { id: gone, name: 'Copy' } });
+  assert.deepEqual([saved.card.adopted, saved.workflowId === gone], [false, false]);
+  assert.equal(await modelOf(saved.workflowId), PICK.model);
 });
 
 test('a save DURING a running turn is queued until it ends', async (tc) => {
@@ -460,13 +486,15 @@ test('askSystemPromptFor: the scripts section (draft_script\'s contract) is alwa
   assert.match(p, /save_script never creates a key/, 'the switch is on by default');
 });
 
-test('askSystemPromptFor with "Create and run scripts" off: draft_script keeps its contract, the save_script line goes', async () => {
+test('askSystemPromptFor with "Create and run scripts" off: draft_script keeps its contract, in the composer\'s chat too, the save_script line goes', async () => {
   assert.equal((await post('/api/settings', { chat: { scriptTools: false } })).status, 200);
   try {
     const p = await mod._testing.askSystemPromptFor({ projects: [], workspaces: [], workflows: [], agents: [] });
     assert.ok(p.includes('## Scripts you can create'), 'the contract draft_script needs');
     assert.match(p, /call draft_script with the meta's fields as named above/);
     assert.equal(p.includes('save_script'), false, 'no save_script with the switch off');
+    const composer = await mod._testing.ctx.askComposerSystemPromptFor({ projects: [], workspaces: [], workflows: [], agents: [] });
+    assert.ok(composer.includes('## Scripts you can create'));
   } finally { assert.equal((await post('/api/settings', { chat: { scriptTools: true } })).status, 200); }
 });
 

@@ -107,7 +107,6 @@ function askTrackRun(threadId, input, pin) {
   const title = (entry && entry.title) || state.title || pipelineId;
   const status = (entry && entry.status) || state.status || null;
   const liveRunId = entry ? entry.id : null;
-  // Why: By live id first: moving run_id onto an id this chat already links throws, and tracking fails.
   const links = askListRunLinks(threadId);
   const existing = (liveRunId ? links.find((l) => l.runId === liveRunId) : null) || links.find((l) => l.pipelineId === pipelineId) || null;
   try {

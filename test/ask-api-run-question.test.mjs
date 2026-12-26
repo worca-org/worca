@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { WebSocket } from 'ws';
 
 import { useTempHome } from './helpers/temp-home.mjs';
-import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
+import { _resetForTests as closeDbForTests, getDb } from '../src/core/db.mjs';
 import {
   createThread, appendMessage, linkRun, listMessages, findCard, findRunQuestionCards, sweepRunQuestionCards,
 } from '../src/core/ask/store.mjs';
@@ -35,10 +35,13 @@ const idle = async () => {
   for (let i = 0; i < 1000 && [...mod._testing.askJobs.values()].some((j) => j.status === 'running'); i++) await new Promise((r) => setTimeout(r, 10));
 };
 
-after(async () => {
-  // Why: Clear the runs, then wait: a turn built after WORCA_MOCK is gone starts the real claude.
+async function clearTheRunsThenWaitForTheirTurnsWhileTheMockIsOn() {
   mod._testing.ctx.runs.clear();
   await idle();
+}
+
+after(async () => {
+  await clearTheRunsThenWaitForTheirTurnsWhileTheMockIsOn();
   for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch {} }
   if (srv) {
     await Promise.race([
@@ -244,6 +247,29 @@ test('answered by the chat\'s owner: the card is answered by you and one line fo
   assert.deepEqual(lines[0].blocks, [{ kind: 'notice', lead: 'You answered', text: 'Write these four plans? Yes, all four' }]);
   assert.equal(mod._testing.ctx.resolvePending(s.entry, { reason: 'answered' }), false);
   assert.equal(youAnswered(s.thread.id).length, 1);
+});
+
+test('an answer to an older question leaves the one that waits now open, in the run and in the chat', () => {
+  const s = setup();
+  s.ask(PQ('q1'));
+  s.ask(PQ('q2'));
+  mod._testing.ctx.answerRun(s.runId, 'q1', ANSWER, 'local');
+  assert.equal(mod._testing.summarizeRuns().find((r) => r.runId === s.runId).pendingQuestion?.id, 'q2');
+  assert.equal(qCards(s.thread.id).find((b) => b.card.questionId === 'q2').state, 'proposed');
+  mod._testing.ctx.answerRun(s.runId, 'q2', ANSWER, 'local');
+  assert.equal(mod._testing.summarizeRuns().find((r) => r.runId === s.runId).pendingQuestion, null);
+});
+
+test('an answer the run has taken is a success, also when the chat cannot be read', async () => {
+  const s = setup();
+  s.ask(PQ());
+  getDb().exec('ALTER TABLE ask_run_links RENAME TO ask_run_links_away');
+  try {
+    const r = await fetch(`${wsBase.replace(/^ws(.*)\/ws$/, 'http$1')}/api/answer`, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ runId: s.runId, id: 'q1', payload: ANSWER }) });
+    assert.equal(r.status, 200, await r.text());
+  } finally { getDb().exec('ALTER TABLE ask_run_links_away RENAME TO ask_run_links'); }
+  assert.deepEqual(s.answered.map((a) => a.id), ['q1']);
 });
 
 test('on a shared deployment another person\'s answer reads Answered elsewhere, with no line', () => {

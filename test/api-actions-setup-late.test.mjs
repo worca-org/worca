@@ -78,6 +78,20 @@ test('a setup command added while a service runs in the checkout never runs unde
   await post(`/api/runs/${id}/actions/run/stop?${q}`, {});
 });
 
+test('a setup command that cannot start ends as failed, it is not shown as running for good', async () => {
+  const q = `projectKey=${key}`;
+  const run = await seed('worca-cc/no-folder');
+  assert.equal((await put(`/api/projects/${key}/actions`, { setup: '', actions: [RUN, TASK] })).status, 200);
+  assert.equal((await post(`/api/runs/${run.id}/checkout?${q}`, {})).status, 200);
+  const checkout = async () => { const [m] = (await getJson(`/api/runs/${run.id}/actions?${q}`)).members; return m.setupQueued ? null : m.checkout; };
+  const { worktreeDir } = await waitFor(checkout);
+  await rm(worktreeDir, { recursive: true });
+  await writeFile(worktreeDir, 'a file has the place of the folder');
+  assert.equal((await put(`/api/projects/${key}/actions`, { setup: `${NODE} -e 0`, actions: [RUN, TASK] })).status, 200);
+  assert.equal((await post(`/api/runs/${run.id}/setup?${q}`, {})).status, 202);
+  assert.equal((await waitFor(checkout)).setup.status, 'failed');
+});
+
 test('a linked folder (the person\'s own clone) never runs a setup command by itself, even one added since', async () => {
   const q = `projectKey=${key}`;
   assert.equal((await put(`/api/projects/${key}/actions`, { actions: [RUN, TASK] })).status, 200);

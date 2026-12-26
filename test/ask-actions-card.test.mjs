@@ -287,6 +287,11 @@ test('state file: the log tail is masked before a line is cut, and a private key
   assert.deepEqual(tail.slice(1), ['<redacted>', '<redacted>', '<redacted>', 'ready']);
 });
 
+const waitForTheExitToReachTheFile = (stateFile, instanceId) => waitFor(() => {
+  const now = readActionsState(stateFile);
+  return now.instances.some((s) => s.instanceId === instanceId && s.status === 'exited') && now;
+});
+
 test('state file: an instance with its status, ports and log tail; a dead server reads as nothing running', async () => {
   const dir = tmpDir('worca-act-state-');
   try {
@@ -295,11 +300,7 @@ test('state file: an instance with its status, ports and log tail; a dead server
     const [action] = normalizeProjectActions({ actions: [{ id: 'hello', kind: 'task', cmd: 'echo hello-from-action' }] }).actions;
     const snap = await reg.start({ runId: 'r1', member: 'm1', worktreeDir: dir, branch: 'feat', action });
     await reg.waitFor(snap.instanceId, (s) => s.status === 'exited');
-    // Why: The exit is reported before the file is written, so a single read here would flake.
-    const st = await waitFor(() => {
-      const now = readActionsState(stateFile);
-      return now.instances.some((s) => s.instanceId === snap.instanceId && s.status === 'exited') && now;
-    });
+    const st = await waitForTheExitToReachTheFile(stateFile, snap.instanceId);
     assert.equal(st.serverRunning, true);
     const inst = st.instances.find((s) => s.instanceId === snap.instanceId);
     assert.equal(inst.status, 'exited');

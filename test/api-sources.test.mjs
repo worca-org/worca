@@ -4,17 +4,15 @@ import { appServer } from './helpers/app-server.mjs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { useTempHome } from './helpers/temp-home.mjs';
+import { useTempHomeUntilRunsStop } from './helpers/temp-home.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { linkPlugin } from '../src/core/plugin-store.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// Why: before() moves WORCA_HOME only: without this line tests read the developer's real settings.json.
-useTempHome(after);
-
-let homeDir, prevHome, srv, base, pluginDir;
+let srv, base, pluginDir, runs;
+useTempHomeUntilRunsStop(after, () => runs);
 const JSONH = { 'Content-Type': 'application/json' };
 const get = (p) => fetch(`${base}${p}`);
 const post = (p, b) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH, body: JSON.stringify(b) });
@@ -69,8 +67,7 @@ async function waitFor(fn, what, { timeoutMs = 15000, everyMs = 100 } = {}) {
   }
 }
 
-// Why: A mock run may still write into these folders: without the retries their removal flakes.
-async function rmWithRetry(dir, { attempts = 12, stepMs = 25 } = {}) {
+async function rmWhileRunsStillWrite(dir, { attempts = 12, stepMs = 25 } = {}) {
   for (let i = 0; ; i++) {
     try {
       await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
@@ -87,12 +84,10 @@ async function rmWithRetry(dir, { attempts = 12, stepMs = 25 } = {}) {
 }
 
 before(async () => {
-  homeDir = tmpDir('worca-cc-srcapi-');
-  prevHome = process.env.WORCA_HOME;
-  process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
   pluginDir = await writeFixturePlugin();
-  const { app } = await import('../ui/server.mjs');
+  const { app, _testing } = await import('../ui/server.mjs');
+  ({ runs } = _testing.ctx);
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -100,8 +95,6 @@ before(async () => {
 after(async () => {
   if (srv) await new Promise((r) => srv.close(r));
   delete process.env.WORCA_MOCK;
-  if (prevHome === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prevHome;
-  await rmWithRetry(homeDir);
   await rm(pluginDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
@@ -197,7 +190,7 @@ test('POST /api/run with a plugin source stamps pipelines.source_type/source_ref
   assert.equal(ref.plugin, 'local-src');
   assert.equal(ref.sourceId, 'main');
   assert.ok(typeof ref.taskId === 'string' && ref.taskId, 'taskId round-trips in source_ref');
-  await rmWithRetry(projectDir);
+  await rmWhileRunsStillWrite(projectDir);
 });
 
 test('legacy POST /api/run { prompt } is byte-identical: 200 + runId, default source columns, same 400', async () => {
@@ -211,7 +204,7 @@ test('legacy POST /api/run { prompt } is byte-identical: 200 + runId, default so
   );
   assert.equal(row.source_type, 'prompt');
   assert.equal(row.source_ref, null);
-  await rmWithRetry(projectDir);
+  await rmWhileRunsStillWrite(projectDir);
   const mdProj = tmpDir('worca-cc-mdrun-');
   const mdRun = await post('/api/run', { projectDir: mdProj, promptMarkdown: '# md brief task', mock: true });
   assert.equal(mdRun.status, 200);
@@ -221,7 +214,7 @@ test('legacy POST /api/run { prompt } is byte-identical: 200 + runId, default so
   );
   assert.equal(mdRow.source_type, 'markdown');
   assert.equal(mdRow.source_ref, null);
-  await rmWithRetry(mdProj);
+  await rmWhileRunsStillWrite(mdProj);
   const bad = await post('/api/run', { projectDir: join(tmpdir(), 'worca-cc-never-created') });
   assert.equal(bad.status, 400);
   assert.equal((await bad.json()).error, 'prompt or promptMarkdown is required');
@@ -240,7 +233,7 @@ test('MAJ-9: a markdown source naming an unreadable promptFile 400s (nothing lau
       assert.match(error, /^cannot read prompt file /);
       assert.ok(error.includes(join(projectDir, 'nope', 'missing.md')), error);
       assert.equal(getDb().prepare('SELECT COUNT(*) n FROM pipelines').get().n, before);
-      await rmWithRetry(projectDir);
+      await rmWhileRunsStillWrite(projectDir);
     } },
     { name: 'MAJ-9: a markdown source whose promptFile IS readable still runs', run: async () => {
       const projectDir = tmpDir('worca-cc-goodfile-');
@@ -254,7 +247,7 @@ test('MAJ-9: a markdown source naming an unreadable promptFile 400s (nothing lau
         'file-sourced pipelines row',
       );
       assert.equal(row.source_type, 'markdown');
-      await rmWithRetry(projectDir);
+      await rmWhileRunsStillWrite(projectDir);
     } },
   ]);
 });

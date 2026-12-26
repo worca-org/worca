@@ -3,7 +3,6 @@ import { describeExecEnvs } from '../../../src/core/exec-env/index.mjs';
 import { currentSpecHash } from '../../../src/core/exec-env/box-image.mjs';
 import { execEnvSetting } from '../../../src/core/settings.mjs';
 
-// Why: Asking the OS key store here would open a Keychain prompt when Settings opens.
 export async function secretVaultFacts() {
   const { vaultInUse } = await import('../../../src/core/secrets/flag.mjs');
   const { vaultUnavailableHere } = await import('../../../src/core/secrets/place.mjs');

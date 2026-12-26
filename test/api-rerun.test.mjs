@@ -1,8 +1,10 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile, unlink, readFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile, unlink, readFile, symlink, truncate } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { RUN_PLAN_MAX_CHARS } from '../src/shared/plan-input.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -391,6 +393,25 @@ test('GET /rerun carries the plan: the reference when its sha256 still matches, 
   await unlink(hit.file);
   body = await (await get(`/api/pipelines/${run.id}/rerun`)).json();
   assert.deepEqual(body.plan, { send: null, show: { name: 'billing.md', note: GONE_NOTE } });
+});
+
+test('GET /rerun never reads a plan copy that is too big, or that was swapped for a link', { skip: process.platform === 'win32' && 'a link needs rights there' }, async () => {
+  const { resolveIndexedArtifactFileForRow } = await import('../src/core/artifacts.mjs');
+  const run = await seedPlanRun('# Pasted plan', { from: 'text', name: 'plan.md' });
+  const { file } = await resolveIndexedArtifactFileForRow(rowOf(run.id), `extras/${run.copyName}`);
+  const sent = async () => (await (await get(`/api/pipelines/${run.id}/rerun`)).json()).plan.send;
+  assert.deepEqual(await sent(), { text: '# Pasted plan' });
+  await truncate(file, 4 * RUN_PLAN_MAX_CHARS + 1);
+  assert.equal(await sent(), null);
+
+  await writeFile(file, '# Pasted plan');
+  const other = join(scratch, 'other.txt');
+  await writeFile(other, 'a file outside of the run');
+  const unpatch = patchFs('open', (orig) => async (p, ...a) => {
+    if (String(p) === file) { await unlink(file); await symlink(other, file); }
+    return orig(p, ...a);
+  });
+  try { assert.equal(await sent(), null, 'swapped between the lookup and the read'); } finally { unpatch(); }
 });
 
 test('GET /rerun: a plan from another run comes back as that run\'s file (no files key) with its title; a pasted plan as its text', async () => {

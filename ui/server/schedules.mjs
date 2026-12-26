@@ -139,7 +139,6 @@ async function validateResumeTarget(pipelineId) {
 async function storedRequestOf(body, stageId, projectDir, startedBy = null, preset = null, plan = null, startedBySource = null) {
   const request = { ...body };
   for (const k of ['scheduledFor', 'repeat', 'after', 'afterPolicy', 'sourceFromPrevious', 'ifMissed', 'graceMin', 'extras', 'internal', 'presetId', ...(body.repeat ? ['rerunOf'] : [])]) delete request[k];
-  // Why: The file can be gone or half edited when the ticket fires with nobody there, so its text is kept.
   if (request.source && request.source.type === 'markdown' && request.source.promptFile && !request.source.promptText) {
     const promptText = await readPromptFile(projectDir, request.source.promptFile);
     request.source = { type: 'markdown', promptText };
@@ -181,7 +180,6 @@ async function scheduleRequest({ body, sched, title, askLink, budget, projectDir
     const id = randomUUID();
     const request = await storedRequestOf(body, id, projectDir, startedBy, preset, plan, startedBySource);
     const moved = cardMoved(id); if (moved) return moved;
-    // Why: Without these, a chained run moved to a time ignores Settings: a slot set to be skipped starts late.
     const chain = sched.after ? {
       after: { kind: sched.afterRef.kind, id: sched.afterRef.id }, afterPolicy: sched.afterPolicy, sourceFromPrevious: sched.sourceFromPrevious, ifMissed: sched.ifMissed, graceMin: sched.graceMin,
     } : { runAtMs: sched.runAtMs, ifMissed: sched.ifMissed, graceMin: sched.graceMin };
@@ -269,7 +267,6 @@ async function fireResumeTicket(ticket, pipelineId) {
       by: scheduledBy || 'local',
       mock: ctx.serverMockMode(),
       ...(engine ? { engine } : {}),
-      // Why: Without auto here, a run started with --yes stops at its next question and nobody answers it.
       ...(internal.autoLimitResume ? { autoLimitResume: true } : {}), ...(saved.resumePoint?.runAuto === true ? { auto: true } : {}),
     });
     const entry = out && out.runId ? ctx.runs.get(out.runId) : null;
@@ -325,7 +322,6 @@ async function fireTicket(ticket) {
       if (!gitAvailable()) return { ok: false, error: GIT_MISSING.message, transient: false };
       if (fromPid && workModeOfRow(findPipelineRowById(fromPid)) !== 'git') return { ok: false, error: "a Folder project run cannot start from the previous run's branch", transient: false };
       const prev = p.pipelineId ? previousBranchesOf(p.pipelineId) : null;
-      // Why: A forced ticket skips the gate: without this it fails for good while that run still merges back.
       if (prev && prev.pending) return { ok: false, error: 'the run before it is still merging its work back', transient: true };
       if (!prev) return { ok: false, error: 'the run before it left no branch to start from', transient: false };
       if (prev.sourceBranch) {
@@ -369,7 +365,6 @@ async function fireTicket(ticket) {
 function liveProbe({ id, pipelineId }) {
   const e = ctx.liveRunEntry(id) || (pipelineId ? ctx.liveRunEntry(pipelineId) : null);
   const pid = e?.pipelineId || pipelineId;
-  // Why: A run commits its work after its done frame: a chained run started on that frame would miss it.
   return (!!e && !ctx.SETTLED_RUN.has(String(e.status || ''))) || (!!pid && ctx.isFinishingRun(pid));
 }
 
@@ -378,7 +373,6 @@ function afterRunSettled(orch) {
   let card;
   ctx.kickAutomations();
   try {
-    // Why: Not caught, a throw here is an unhandled rejection in launchEntry, which ends the whole server.
     const st = orch.getState?.();
     card = Promise.resolve().then(() => prAutoFinisher()?.afterSettled(st)).catch((err) => console.error(`[worca-ui] PR when done failed: ${err?.message || err}`));
     if (ranMergeBack(st)) ctx.emitChanged('pipelines-changed', 'updated');

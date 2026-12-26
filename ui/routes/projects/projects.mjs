@@ -46,7 +46,6 @@ app.post('/api/projects/:key/dev-server', async (req, res) => {
   if (!ctx.noRawCommand(req, res)) return;
   const p = await ctx.tmProject(req, res); if (!p) return;
   try {
-    // Why: Detect first: an Actions save that lands during a later await would be overwritten.
     const found = await detectDevServer(p.path);
     const config = readProjectActions(p.key);
     if (config.actions.some((a) => a.kind === 'service')) {
@@ -122,7 +121,6 @@ app.post('/api/projects/bulk', async (req, res) => {
   if (!Array.isArray(items) || !items.length) return badRequest(res, 'projects must be a non-empty array of {name, path}');
   if (items.length > MAX_BULK_PROJECTS) return badRequest(res, `at most ${MAX_BULK_PROJECTS} projects per request`);
   if (!(await ctx.requireFsAllowed(req, res, items.map((i) => normalizeProjectPath(i && i.path))))) return;
-  // Why: Pin first: once a project exists, a new user's interface would jump from Simple to Expert.
   await ctx.pinUiLevel();
   const { results, projects } = await addProjects(items);
   const addedPaths = results.filter((r) => r.status === 'added').map((r) => r.path);

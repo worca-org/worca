@@ -20,7 +20,6 @@ const TOOL_RUN_ENDED = ENDED_SET;
 
 export function register(app, ctx) {
 
-// Why: The check dials out directly: while the egress proxy is on it would go around the proxy and its policy.
 const frameCheck = createFrameCheck({ proxied: () => (ctx.egressNow()?.status || 'off') !== 'off' });
 
 const TOOL_FOLDER_STATUS = { BAD_PATH: 400, NOT_A_FOLDER: 400, NOT_A_FILE: 400, NOT_FOUND: 404, NO_FOLDER: 409, REFUSED: 403, TOO_LARGE: 413 };
@@ -107,14 +106,11 @@ app.get('/api/tools/raw/:scope/*splat', async (req, res) => {
   if (!ctx.terminalCallerOk(req, res)) return;
   try {
     const query = Object.fromEntries(new URLSearchParams(String(req.params.scope || '')));
-    // Why: A plain object here loses the request's headers: the caller then counts as local,
-    // and one signed-in person could read the files of another's chat.
     const scoped = Object.create(req, { query: { value: query, enumerable: true } });
     const f = await toolFolderOf(scoped, res); if (!f) return;
     const rel = cleanRel(req.params.splat.join('/'));
     if (!rel) return toolRefuse(res, 400, 'Pick a file.', 'NOT_A_FILE');
     if (f.branch) {
-      // Why: Open it only here: an unused handle that garbage collection closes ends the process.
       let blob = null;
       res.on('close', () => blob?.cleanup());
       return await ctx.sendRawFile(res, { rel, open: async () => (blob = await ctx.chatLinks.openRaw(f.branch, rel)).fh, notFound: 'file not found', ...ctx.rawOpts(req) });
@@ -156,7 +152,6 @@ app.post('/api/tools/frame-check', async (req, res) => {
       policy = t && !t.archivedAt && ctx.askThreadVisible(t, req) ? ctx.askWebAccessFor(id, t.context) : { enabled: false };
     }
     const host = String(req.headers.host || '');
-    // Why: Behind a proxy that rewrites Host, only the Origin header names the address the page is on.
     const origin = typeof req.headers.origin === 'string' && req.headers.origin ? [req.headers.origin] : [];
     res.json(await frameCheck.check(url, { pageOrigins: [...new Set([`http://${host}`, `https://${host}`, ...origin])], policy }));
   } catch (e) {

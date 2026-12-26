@@ -225,14 +225,12 @@ app.post('/api/runs/:id/stacks/:stackId/start', async (req, res) => {
     }
     return { worktreeDir: rec?.worktreeDir || null, branch: rec?.branch || null, action };
   };
-  // Why: A fresh token per start: with a plain flag, Stop then Start would revive the cancelled old loop.
   const token = {};
   ctx.stackTokens.set(key, token);
   const live = () => ctx.stackTokens.get(key) === token;
   const onState = (s) => { if (live()) ctx.stackStates.set(key, s); ctx.emitChanged('actions-changed', `stack-${s.status}`); };
   onState({ stackId: stack.id, runId: row.id, status: 'starting', step: 0, error: null, instances: [] });
   runStack({ runId: row.id, stack, aliases, registry: ctx.actions, resolveStep, onState, isCancelled: () => !live() })
-    // Why: Without the catch a stop that fails inside runStack ends the server.
     .catch(() => {});
   res.json(ctx.stackStates.get(key));
 });
@@ -242,7 +240,6 @@ app.post('/api/runs/:id/stacks/:stackId/stop', async (req, res) => {
   const row = ctx.runRowForScope(req, res); if (!row) return;
   const key = `${row.id}:${req.params.stackId}`;
   const cur = ctx.stackStates.get(key);
-  // Why: Before stopStack: a start still in progress would launch its next service after the Stop.
   ctx.stackTokens.delete(key);
   await stopStack(ctx.actions, cur);
   ctx.stackStates.delete(key);
@@ -468,7 +465,6 @@ app.post('/api/runs/:id/resolve-pipeline', async (req, res) => {
       return res.status(409).json({ error: `\`${m.br.feature}\` is checked out${holders?.[0] ? ` in ${holderText(holders[0])}` : ''}. ${gone ? 'The' : 'Discard that checkout first: the'} new run needs its own worktree.`,
         code: 'BRANCH_CHECKED_OUT', ...(holders?.[0] ? { holder: holders[0] } : {}) });
     }
-    // Why: Before the last PR check: a merge recorded during a later await would be missed.
     const parentInputs = await inheritFromRun({}, row.id);
     try { assertPrNotFinal(row, m); } catch (e) { await parentInputs.drop(); throw e; }
     const parentTags = readRunTags(row.id);
@@ -483,7 +479,6 @@ app.post('/api/runs/:id/resolve-pipeline', async (req, res) => {
       sourceBranch: m.br.source,
       featureBranch: m.br.feature,
       syncBeforeStart: false,
-      // Why: A sandbox cannot bring a merge commit back, so the saved default environment must not apply.
       execEnv: 'local',
       ...(row.guardrails_id ? { guardrailsId: row.guardrails_id } : {}),
       engine: runEngineOfRow(row),
@@ -491,7 +486,6 @@ app.post('/api/runs/:id/resolve-pipeline', async (req, res) => {
       ...(parentTags.length ? { tags: parentTags } : {}),
       ...(parentLabels.length ? { labels: parentLabels } : {}),
     };
-    // Why: Marked before the start: the new run's own end settles this mark, and it can come first.
     const mark = resolveMark('pipeline', rec, { by });
     updateBranchRecords(row.id, [m.projectKey], (br) => { br.baseResolve = mark; });
     let roundOf = null;
@@ -525,7 +519,6 @@ app.post('/api/runs/:id/resolve-terminal', async (req, res) => {
     if (refuseTestTryRow(res, row)) return;
     assertFinishedRow(row, { isLive: ctx.isLiveRun, isFinishing: ctx.isFinishingRun });
     const m = pickBaseMember(row, bodyMember(req));
-    // Why: Without this, useExisting would link the folder in which a live resolve run is working.
     assertNotResolving(m, resolveRunActive);
     assertPrNotFinal(row, m);
     assertNoPrFix(row, m);
@@ -550,7 +543,6 @@ app.post('/api/runs/:id/resolve-terminal', async (req, res) => {
     const session = await ctx.terminals.open({ cwd: tm.cwd, scope: 'run', label: `Resolve conflicts · ${tm.projectName}`, runId: row.id,
       member: tm.projectKey, projectKey: tm.projectKey, branch: tm.branch, workspace: t.workspace, runLive: false, by,
       cols: req.body?.cols, rows: req.body?.rows, actionSnaps: ctx.activeActionSnaps(row.id) });
-    // Why: A shell without command marks rejects here; an unhandled rejection would end the server.
     ctx.terminals.runCommand(session.id, 'git status', { by, source: 'worca', cwd: tm.cwd }).catch(() => {});
     appendAuditById(row.id, `Started merging \`${c.baseRef}\` into \`${m.br.feature}\` in a terminal${byActor(by)} (${merge.files.length} conflicting file(s)).`, { actor: by });
     ctx.emitChanged('pipelines-changed', 'updated');

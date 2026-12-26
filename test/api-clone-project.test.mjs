@@ -11,6 +11,8 @@ import { gitDir } from './helpers/git-dir.mjs';
 import { writeFile } from 'node:fs/promises';
 import { resolveSetting } from '../src/core/settings-cascade.mjs';
 import { SOURCE_BRANCH_TEXT } from '../src/shared/chat-source-branch.mjs';
+import { METRICS_BRANCH, metricsEvents } from '../src/core/metrics/sync.mjs';
+import { POLICY_BRANCH, policyEvents } from '../src/core/policy/sync.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -106,29 +108,45 @@ test('a clone with a bad chatSourceBranch is 400 before any job starts', async (
   assert.equal(existsSync(join(rootDir, 'never')), false);
 });
 
-test('a clone with chatSourceBranch "fixed" stores both ids once the job registers the project', async () => {
+async function withHosted(name, fn, { branches = [] } = {}) {
   const source = gitDir('clone-source');
+  for (const b of branches) assert.equal(spawnSync('git', ['branch', b], { cwd: source }).status, 0);
   const hostDir = tmpDir('worca-cc-clone-host-');
-  const bare = spawnSync('git', ['clone', '-q', '--bare', source, join(hostDir, 'stored.git')], { encoding: 'utf8' });
+  const bare = spawnSync('git', ['clone', '-q', '--bare', source, join(hostDir, `${name}.git`)], { encoding: 'utf8' });
   assert.equal(bare.status, 0, bare.stderr);
   const gitconfig = join(hostDir, 'gitconfig');
   await writeFile(gitconfig, `[url "${pathToFileURL(hostDir).href}/"]\n\tinsteadOf = https://git.worca-test.invalid/acme/\n`);
   const prevGlobal = process.env.GIT_CONFIG_GLOBAL;
   process.env.GIT_CONFIG_GLOBAL = gitconfig;
-  try {
-    const r = await post({ url: 'https://git.worca-test.invalid/acme/stored', chatSourceBranch: 'fixed', chatSourceBranchFixed: 'release/x' });
-    assert.equal(r.status, 202, await r.clone().text());
-    const j = await finished((await r.json()).jobId);
-    assert.equal(j.state, 'done', j.error);
-    const got = resolveSetting('chat.sourceBranch', { projectDir: j.project.path });
-    assert.deepEqual({ value: got.value, source: got.source }, { value: 'fixed', source: 'project' });
-    assert.equal(resolveSetting('chat.sourceBranchFixed', { projectDir: j.project.path }).value, 'release/x');
-  } finally {
+  try { await fn(`https://git.worca-test.invalid/acme/${name}`); } finally {
     if (prevGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL; else process.env.GIT_CONFIG_GLOBAL = prevGlobal;
     await rm(source, { recursive: true, force: true, maxRetries: 3 });
     await rm(hostDir, { recursive: true, force: true, maxRetries: 3 });
   }
-});
+}
+
+test('a clone with chatSourceBranch "fixed" stores both ids once the job registers the project', () => withHosted('stored', async (url) => {
+  const r = await post({ url, chatSourceBranch: 'fixed', chatSourceBranchFixed: 'release/x' });
+  assert.equal(r.status, 202, await r.clone().text());
+  const j = await finished((await r.json()).jobId);
+  assert.equal(j.state, 'done', j.error);
+  const got = resolveSetting('chat.sourceBranch', { projectDir: j.project.path });
+  assert.deepEqual({ value: got.value, source: got.source }, { value: 'fixed', source: 'project' });
+  assert.equal(resolveSetting('chat.sourceBranchFixed', { projectDir: j.project.path }).value, 'release/x');
+}));
+
+test('a clone ends done when the look for team metrics and team policy after it fails, and no rejection stays unhandled', () => withHosted('shaky', async (url) => {
+  const unhandled = [];
+  const note = (err) => unhandled.push(err.message);
+  const failures = [metricsEvents, policyEvents].map((bus) => new Promise((seen) => bus.once('changed', () => { seen(); throw new Error('the look failed'); })));
+  process.on('unhandledRejection', note);
+  try {
+    const j = await finished((await (await post({ url })).json()).jobId);
+    await Promise.all(failures);
+    await new Promise(setImmediate);
+    assert.deepEqual([j.state, unhandled], ['done', []]);
+  } finally { process.off('unhandledRejection', note); }
+}, { branches: [METRICS_BRANCH, POLICY_BRANCH] }));
 
 test('worca add --clone: the same path from the CLI, with flag checks', () => {
   const run = (args) => spawnSync(process.execPath, [CLI, 'add', ...args], { env: { ...process.env }, encoding: 'utf8' });

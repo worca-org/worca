@@ -30,9 +30,8 @@ async function rmWithRetry(dir, { attempts = 12, stepMs = 25 } = {}) {
     }
   }
 }
-// Why: A run reads done before its teardown saves the work files: wait for settled, or this flakes.
 const answered = new Set();
-async function untilLanded(runId, ms = 120000) {
+async function untilTeardownSavedTheFiles(runId, ms = 120000) {
   const t0 = Date.now();
   while (Date.now() - t0 < ms) {
     const e = runs.get(runId);
@@ -109,7 +108,7 @@ test('a mock default run with no project: its own folder, the No project History
   assert.match(pipelineId, /^[0-9a-f]{8}$/, 'the server minted the pipeline id before the harness existed (P3-D2)');
   assert.equal(runs.get(runId).projectDir, noProjectWorkDir(pipelineId));
   assert.equal(runs.get(runId).pipelineId, pipelineId);
-  const done = await untilLanded(runId);
+  const done = await untilTeardownSavedTheFiles(runId);
   assert.equal(done.status, 'done', JSON.stringify({ status: done.status, reason: done.pauseReason, detail: done.pauseDetail }));
   const arts = await (await fetch(`${base}/api/runs/${pipelineId}/artifacts`)).json();
   assert.ok(arts.artifacts.some((a) => a.kind === 'work' && a.relPath === 'work/src/feature.mjs'), JSON.stringify(arts.artifacts.map((a) => a.relPath)));
@@ -140,7 +139,7 @@ test('the noProject arm passes the run options through: guardrails, human in the
   const { runId } = JSON.parse(text);
   const o = runs.get(runId).orch.opts;
   assert.deepEqual([o.guardrailsId, o.humanInLoop, o.source?.type, o.title], ['normal', false, 'markdown', 'Hello page']);
-  assert.equal((await untilLanded(runId)).status, 'done');
+  assert.equal((await untilTeardownSavedTheFiles(runId)).status, 'done');
 });
 
 test('a machine without git: POST /api/run { noProject: true } still starts and ends done (no git guard on this path)', { timeout: 180000 }, async (t) => {
@@ -150,7 +149,7 @@ test('a machine without git: POST /api/run { noProject: true } still starts and 
   assert.equal(r.status, 200, text);
   const { runId } = JSON.parse(text);
   assert.equal(runs.get(runId).title, 'Add bearer authentication to a hello page', 'the name of a run with no title is its own words');
-  assert.equal((await untilLanded(runId)).status, 'done');
+  assert.equal((await untilTeardownSavedTheFiles(runId)).status, 'done');
 });
 
 test('resumeTargetDirs: the reserved key is the row\'s own work folder', async () => {
@@ -176,7 +175,7 @@ test('Memory defragment with no project (U13): global memory runs; project memor
   const text = await r.text();
   assert.equal(r.status, 200, text);
   const { runId, pipelineId } = JSON.parse(text);
-  assert.equal((await untilLanded(runId)).status, 'done');
+  assert.equal((await untilTeardownSavedTheFiles(runId)).status, 'done');
   const detail = await (await fetch(`${base}/api/history/${NO_PROJECT_KEY}/${pipelineId}`)).json();
   assert.equal(detail.state.workMode, 'none');
 });
@@ -197,7 +196,7 @@ test('Memory defragment with no project: one live defragment per scope (409); th
   assert.equal(r.status, 200, text);
   const { runId } = JSON.parse(text);
   const entry = runs.get(runId);
-  assert.equal((await untilLanded(runId)).status, 'done');
+  assert.equal((await untilTeardownSavedTheFiles(runId)).status, 'done');
   const node = entry.orch.getState().stepper.graph.nodes.find((n) => n.id === 'n_defrag');
   assert.deepEqual([node.model, node.effort], ['claude-opus-5-5', 'medium'], 'the pair named at start, in the catalog\'s casing');
 });

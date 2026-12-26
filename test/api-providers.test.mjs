@@ -1,22 +1,20 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { rm, readFile, writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { _resetForTests } from '../src/core/db.mjs';
 import { _resetCopilotCache } from '../src/core/bridge/providers/copilot.mjs';
 import { settingsFile, updateProvider } from '../src/core/settings.mjs';
 import { testProviderConnection } from '../src/core/bridge/provider-ops.mjs';
 import { formatModelLine, formatProviders, modelsArgs, cmdModels } from '../src/cli/models.mjs';
 import { openRouterConfig } from '../src/core/settings.mjs';
 import { openRouterAccount } from '../src/core/bridge/provider-ops.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
 
-let srv, base, homeDir, worcaHomeDir;
-const prevEnv = {
-  HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_HOME: process.env.WORCA_HOME,
-  WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK,
-};
+after(closeServer);
+useTempHome(after);
+let srv, base;
+const prevFallback = process.env.WORCA_TEST_ALLOW_HOME_FALLBACK;
 const realFetch = globalThis.fetch;
 const jsonRes = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 let pollState = 'pending';
@@ -52,12 +50,7 @@ const post = (path, body) => jfetch(path, { method: 'POST', headers: { 'Content-
 const patch = (path, body) => jfetch(path, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 before(async () => {
-  homeDir = tmpDir('worca-cc-apiprov-home-');
-  worcaHomeDir = tmpDir('worca-cc-apiprov-whome-');
-  // Why: With WORCA_HOME alone, these tests would overwrite the developer's real settings.json.
-  process.env.HOME = homeDir; process.env.USERPROFILE = homeDir; process.env.WORCA_HOME = worcaHomeDir;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
-  _resetForTests();
   _resetCopilotCache();
   const { app } = await import('../ui/server.mjs');
   srv = appServer(app);
@@ -65,13 +58,11 @@ before(async () => {
   base = `http://127.0.0.1:${srv.address().port}`;
   globalThis.fetch = github;
 });
-after(async () => {
+async function closeServer() {
   globalThis.fetch = realFetch;
   if (srv) await new Promise((r) => srv.close(r));
-  _resetForTests();
-  for (const k of Object.keys(prevEnv)) { if (prevEnv[k] === undefined) delete process.env[k]; else process.env[k] = prevEnv[k]; }
-  await Promise.all([homeDir, worcaHomeDir].map((d) => rm(d, { recursive: true, force: true })));
-});
+  if (prevFallback === undefined) delete process.env.WORCA_TEST_ALLOW_HOME_FALLBACK; else process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = prevFallback;
+}
 
 test('GET /api/providers: defaults, never a token', async () => {
   const { status, body } = await jfetch('/api/providers');

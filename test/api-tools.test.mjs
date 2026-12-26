@@ -9,6 +9,7 @@ import { WebSocket } from 'ws';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
+import { withPortRangeNoOtherAppUses } from './helpers/own-port-range.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const ENV_KEYS = ['WORCA_HOME', 'HOME', 'USERPROFILE', 'WORCA_TERMINAL_PTY', 'SHELL', 'WORCA_FLAGS'];
@@ -276,12 +277,15 @@ test('chat scope: another signed-in person\'s chat is 404 SCOPE_GONE (the tool r
   process.env.WORCA_IDENTITY_HEADER = 'x-test-user';
   process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';
   try {
-    const own = await fetch(`${base}/api/tools/files?scope=chat&threadId=${theirs}`, { headers: { 'x-test-user': 'alice@x.test' } });
-    assert.equal(own.status, 200);
-    await own.json();
-    for (const p of ['files', 'file?path=src/a.js', 'changes']) {
-      const sep = p.includes('?') ? '&' : '?';
-      const other = await fetch(`${base}/api/tools/${p}${sep}scope=chat&threadId=${theirs}`, { headers: { 'x-test-user': 'bob@x.test' } });
+    const scope = `scope=chat&threadId=${theirs}`;
+    const rawFile = `raw/${encodeURIComponent(scope)}/src/a.js`;
+    for (const p of [`files?${scope}`, rawFile]) {
+      const own = await fetch(`${base}/api/tools/${p}`, { headers: { 'x-test-user': 'alice@x.test' } });
+      assert.equal(own.status, 200, p);
+      await own.text();
+    }
+    for (const p of [`files?${scope}`, `file?path=src/a.js&${scope}`, `changes?${scope}`, rawFile]) {
+      const other = await fetch(`${base}/api/tools/${p}`, { headers: { 'x-test-user': 'bob@x.test' } });
       assert.equal(other.status, 404, p);
       assert.equal((await other.json()).code, 'SCOPE_GONE', p);
     }
@@ -378,19 +382,6 @@ test('deleting a chat whose mirrored tabs cannot be dropped still deletes it (ne
   await g.json();
 });
 
-// Why: On the default range these tests would depend on what this machine runs on those ports.
-async function withQuietPort(fn) {
-  const quiet = http.createServer((q, s) => { s.writeHead(200, { 'content-type': 'text/plain' }); s.end('quiet'); });
-  await new Promise((r) => quiet.listen(0, '127.0.0.1', r));
-  const p = quiet.address().port;
-  assert.equal((await post('/api/settings', { actions: { portLow: p, portHigh: p } })).status, 200);
-  try { return await fn(p); } finally {
-    await post('/api/settings', { actions: { portLow: 4400, portHigh: 4499 } });
-    quiet.closeAllConnections();
-    await new Promise((r) => quiet.close(r));
-  }
-}
-
 const tabsQ = (id) => `scope=chat&threadId=${id}`;
 const put = (p, body, headers = {}) => fetch(`${base}${p}`, { method: 'PUT', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
 
@@ -446,7 +437,7 @@ test('the tab bridge: loopback only, a live token, ops by name; open_tab lands u
 test('screenshot_tab through the bridge: the proxied URL, Worca\'s API blocked, a files-card result with a real attachment', async () => {
   const mod = await import('../ui/server.mjs');
   const askStore = await import('../src/core/ask/store.mjs');
-  await withQuietPort(async (qp) => {
+  await withPortRangeNoOtherAppUses(post, async (qp) => {
     let seen = null;
     mod._testing.setPageCapture({ capture: async (o) => { seen = o; return { note: null, painted: true, png: Buffer.from('\x89PNG\r\n\x1a\nfake'), width: 1280, height: 800, title: 'T', text: 'hi', console: ['boom'] }; }, close: async () => {} });
     await put(`/api/tools/tabs?${tabsQ(tabChatId)}`, { tabs: [{ id: 'tab_q1', kind: 'browser', url: `http://localhost:${qp}/a` }] });
@@ -491,6 +482,20 @@ test('the tab mirror: another signed-in person\'s chat is 404 SCOPE_GONE (askThr
     assert.equal(write.status, 404);
     await write.json();
   } finally { delete process.env.WORCA_IDENTITY_HEADER; delete process.env.WORCA_IDENTITY_TRUSTED_PROXIES; }
+});
+
+test('on a shared sign-in the page of the chat\'s owner hears that its tabs changed, and nobody else\'s page', async () => {
+  const askStore = await import('../src/core/ask/store.mjs');
+  const { _testing } = await import('../ui/server.mjs');
+  const theirs = askStore.createThread({ title: 'theirs frames', createdBy: 'alice@x.test' }).id;
+  askStore.updateThread(theirs, { context: { pinned: true, projectKey: key } });
+  const heard = [];
+  const pages = ['alice@x.test', 'bob@x.test'].map((worcaViewer) => ({ worcaViewer, OPEN: 1, readyState: 1, send: (text) => heard.push([worcaViewer, JSON.parse(text).threadId]) }));
+  for (const page of pages) _testing.sockets.add(page);
+  try {
+    await _testing.tabTools.open(theirs, { kind: 'files' });
+    assert.deepEqual(heard, [['alice@x.test', theirs]]);
+  } finally { for (const page of pages) _testing.sockets.delete(page); }
 });
 
 let wsFixture = null;

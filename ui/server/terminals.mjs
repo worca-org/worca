@@ -15,8 +15,6 @@ const terminals = new TerminalManager({ runLive: (id) => ctx.isLiveRun(id) });
 Object.defineProperty(terminals, 'pidFile', { get: terminalPidFileNow, set: () => {} });
 Object.defineProperty(terminals, 'zshDir', { get: () => zshDotDir(worcaHome()), set: () => {} });
 
-// Why: The host guard also lets in pages of every other allowed host:
-// without this check, any of them could open a shell here.
 function terminalSameOrigin(req) {
   const origin = req?.headers?.origin;
   if (!origin) return true;
@@ -73,7 +71,6 @@ terminals.on('block', (block) => terminalFanout.toAttached(block.sessionId, { ty
 terminals.on('status', (snapshot) => {
   terminalFanout.toAllowed({ type: 'term-status', snapshot });
   if (snapshot.status !== 'running' && snapshot.scope === 'branch') {
-    // Why: A function, read again just before git removes the folder: a shell may have opened there meanwhile.
     releaseBranchWorktree(snapshot.cwd, { keep: actionsSettings().keep, busyDirs: () => terminals.busyDirs(), projectDirOf: projectDirForKey })
       .catch((e) => console.warn(`[worca-ui] terminal: could not release ${snapshot.cwd}: ${e?.message || e}`));
   }

@@ -95,14 +95,12 @@ function chatTurnIdentity(thread, identity) {
   return { signedIn: askSignedIn(req), reader: ctx.askViewer(req) };
 }
 
-// Why: No await before the slot is taken: two messages at once would both start a turn.
 function askSignedIn(req) {
   const who = resolveIdentity(req);
   return who.source === 'local' ? null : who.name;
 }
 
 async function startAskTurn({ threadId: id, thread, ctx: pageCtx, model, effort, text, files = [], synthetic = null, signedIn = null, reader = null, mcpOff = undefined, agentMode = undefined, handsFree = false, client = null, onUserRow = null, chatContext = null, scopeNote = null, supersedes = null, sendId = null, turnOrigin = null, limitsCap = null, noMcp = false }, { features = [] } = {}) {
-  // Why: No await from here to `askJobs.set`: two messages sent at once would both start a turn.
   const supersedeAt = Date.now();
   const busy = ctx.askDeleting.has(id) ? { error: 'thread is being deleted' } : ctx.askInFlight(id) ? { error: 'turn in flight' } : supersedes ? ctx.askSupersedePrecheck(id, supersedes, { now: supersedeAt }) : null;
   if (busy) return { ok: false, status: 409, error: busy.error, ...(busy.code ? { code: busy.code } : {}) };
@@ -137,7 +135,6 @@ async function startAskTurn({ threadId: id, thread, ctx: pageCtx, model, effort,
   let turn;
   let echoAttachments = [], superseded = [], userMsg;
   try {
-    // Why: Throws when the files folder is a link, before any part of the message is stored.
     if (files.length) askThreadFolder(id, 'att');
     const titleWasAuto = thread.title == null;
     const deterministicTitle = titleWasAuto && !synthetic ? ((dChat && getDesign(dChat)?.title) || capTitleWords(askSanitizeTitle(proseHead(stripIntentLead(text), 80))) || 'New chat') : thread.title;
@@ -146,10 +143,8 @@ async function startAskTurn({ threadId: id, thread, ctx: pageCtx, model, effort,
     ({ message: userMsg, superseded } = askAppendSupersedingMessage(id, synthetic
       ? { role: 'user', text, blocks: [{ kind: 'notice', synthetic: true, ...(synthetic.quiet ? { quiet: true } : {}), ...(synthetic.event ? { event: synthetic.event } : {}), text: synthetic.notice }] }
       : { role: 'user', text, ...(whereBlocks.length ? { blocks: whereBlocks } : {}) }, supersedes, { now: supersedeAt }));
-    // Why: After the user row: when that write is refused, the chat must keep its context and model.
     askUpdateThread(id, { context: pageCtx, model, effort, engine: modelEngine || 'claude', ...(mcpOff !== undefined ? { mcpOff } : {}), ...(agentMode !== undefined ? { agentMode } : {}) });
     job.userMessageId = userMsg.id;
-    // Why: Before the broadcast: it wakes the chat bridge, which would not know yet where this message came from.
     if (typeof onUserRow === 'function') {
       try { onUserRow(userMsg); } catch (e) { console.error(`[worca-ui] onUserRow failed: ${e && e.message ? e.message : e}`); }
     }
@@ -281,7 +276,6 @@ async function startAskTurn({ threadId: id, thread, ctx: pageCtx, model, effort,
     job.turn = turn;
   } catch (err) {
     if (ctx.askJobs.get(id) === job) ctx.askJobs.delete(id);
-    // Why: A reply left `streaming` here would show as still being written until Worca restarts.
     if (asstMsg) {
       try {
         askFinishMessage(asstMsg.id, {

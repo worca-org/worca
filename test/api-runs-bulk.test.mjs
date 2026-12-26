@@ -154,7 +154,7 @@ test('API: an interrupted workspace run whose workspace is gone lists as not res
 const stamps = (id) => ({ ...getDb().prepare('SELECT archived_at, deleted_at FROM pipelines WHERE id = ?').get(id) });
 const answered = (promise, ms = 300) => Promise.race([promise.then(() => 'answered'), new Promise((r) => setTimeout(() => r('waiting'), ms))]);
 
-test('API: bulk Archive, Delete and Restore, and one run\'s own Archive and Restore, each wait for the run lock', async () => {
+test('API: bulk Archive, Delete and Restore, and one run\'s own Archive, Restore and Discard, each wait for the run lock', async () => {
   const seed = async ({ archived = false } = {}) => {
     const run = await seedPipeline(PROJECT, { status: 'done', title: 'Locked run' });
     if (archived) getDb().prepare("UPDATE pipelines SET archived_at = '2026-12-01T00:00:00.000Z' WHERE id = ?").run(run.id);
@@ -169,7 +169,8 @@ test('API: bulk Archive, Delete and Restore, and one run\'s own Archive and Rest
     { name: 'bulk restore', ask: bulk('restore'), archived: true },
     { name: 'Archive of one run, named by its folder', ask: ({ dir }) => one('DELETE', `/api/runs/${basename(dir)}?${scope}`) },
     { name: 'Restore of one run', ask: ({ id }) => one('POST', `/api/runs/${id}/restore?${scope}`), archived: true },
-  ].map(({ name, ask, archived }) => ({ name, run: async () => {
+    { name: 'Discard of one run\'s kept worktree', ask: ({ id }) => one('POST', `/api/runs/${id}/discard-worktree?${scope}`), stamped: false },
+  ].map(({ name, ask, archived, stamped = true }) => ({ name, run: async () => {
     const run = await seed({ archived });
     const before = stamps(run.id);
     let done;
@@ -179,7 +180,7 @@ test('API: bulk Archive, Delete and Restore, and one run\'s own Archive and Rest
       assert.deepEqual(stamps(run.id), before, `${name}: nothing happens before its turn`);
     });
     await done;
-    assert.notDeepEqual(stamps(run.id), before, name);
+    if (stamped) assert.notDeepEqual(stamps(run.id), before, name);
   } })));
 });
 
@@ -225,6 +226,10 @@ test('API: Archive and Delete leave a run alone whose work was never committed, 
     assert.ok(existsSync(join(r.worktreeDir, 'work.txt')));
     assert.deepEqual((await bulk(action)(r, 'uncommitted')).done.map((d) => d.id), [r.id], 'one that was asked about goes');
     assert.equal(existsSync(r.worktreeDir), false);
+    const [named, other] = [await cutShort(`worca-cc/cut-named-${action}`), await cutShort(`worca-cc/cut-other-${action}`)];
+    const both = (await post('/api/runs/bulk', { action, targets: [{ pipelineId: named.id }, { pipelineId: other.id }], uncommitted: [named.id] })).body;
+    assert.deepEqual([both.done, both.skipped].map((list) => list.map((d) => d.id)), [[named.id], [other.id]], 'a yes for one run is no yes for another');
+    assert.ok(existsSync(join(other.worktreeDir, 'work.txt')));
   } })).concat([{ name: 'the run\'s own Archive', run: async () => {
     const r = await cutShort('worca-cc/cut-own');
     assert.deepEqual(await one(r), { status: 409, body: { error: `Changes in ${r.worktreeDir} were never committed. Archive deletes them for good.`, code: 'UNAPPLIED_CHANGES', lost: ['uncommitted'] } });
@@ -323,20 +328,45 @@ test('API: Archive and Delete leave a run alone whose work was never committed, 
   } }]));
 });
 
-test('API: Archive of a run whose checkout holds no edits takes the checkout too, on its own and in bulk', async () => {
-  const repo = templateRepo('bulk-clean', { branch: 'main', user: true, files: { 'README.md': '# hi\n' } });
-  await addProject({ name: 'bulk-clean', path: repo });
-  const ask = (path, init) => fetch(`${base}${path}`, { ...init, signal: AbortSignal.timeout(10_000) });
-  await checkRows([
-    ['alone', (id) => ask(`/api/runs/${id}?projectKey=${projectKey(repo)}`, { method: 'DELETE' })],
-    ['bulk', (id) => ask('/api/runs/bulk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'archive', targets: [{ pipelineId: id }] }) })],
-  ].map(([name, archive]) => ({ name, run: async () => {
-    const feature = `worca-cc/clean-${name}`;
-    spawnSync('git', ['branch', feature], { cwd: repo });
-    const { id } = await seedPipeline(repo, { status: 'done', title: name, branch: { source: 'main', feature, runRootMode: 'detached', worktreeRemoved: true, branchKept: true } });
+const ANSWER_MS = 20_000;
+const askArchive = async (way, { id, scope, told = [] }) => {
+  const signal = AbortSignal.timeout(ANSWER_MS);
+  if (way === 'own') return (await fetch(`${base}/api/runs/${id}?${scope}${told.map((kind) => `&${kind}=1`).join('')}`, { method: 'DELETE', signal })).status === 200;
+  const r = await fetch(`${base}/api/runs/bulk`, { method: 'POST', signal, headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ action: 'archive', targets: [{ pipelineId: id }], ...Object.fromEntries(told.map((kind) => [kind, [id]])) }) });
+  return (await r.json()).done.length === 1;
+};
+
+test('API: Archive of a checked-out run answers and takes the checkout along, although both steps need the run lock', async () => {
+  const repo = templateRepo('bulk-out', { branch: 'main', user: true, files: { 'README.md': '# hi\n' } });
+  await checkRows(['bulk', 'own'].map((way) => ({ name: way, run: async () => {
+    const feature = `worca-cc/out-${way}`;
+    assert.equal(spawnSync('git', ['branch', feature], { cwd: repo }).status, 0);
+    const { id, key } = await seedPipeline(repo, { status: 'done', title: 'Checked out',
+      branch: { source: 'main', feature, runRootMode: 'detached', worktreeRemoved: true, branchKept: true } });
     const { members: [m] } = await checkoutRun({ id });
-    assert.equal((await archive(id)).status, 200);
+    assert.equal(await askArchive(way, { id, scope: `projectKey=${key}` }), true);
     assert.deepEqual([existsSync(m.worktreeDir), !!stamps(id).archived_at], [false, true]);
+  } })));
+});
+
+test('API: an Archive that is refused for changes not applied leaves the checkout of the run\'s Git project in place', async () => {
+  const repo = templateRepo('bulk-mixed', { branch: 'main', user: true, files: { 'README.md': '# hi\n' } });
+  await checkRows(['bulk', 'own'].map((way) => ({ name: way, run: async () => {
+    const feature = `worca-cc/mixed-${way}`;
+    assert.equal(spawnSync('git', ['branch', feature], { cwd: repo }).status, 0);
+    const { id, key } = await seedPipeline(repo, { status: 'done', title: 'Mixed run' });
+    const copyDir = join(worcaHome(), 'runs', id, 'repos', 'k2');
+    mkdirSync(copyDir, { recursive: true });
+    const branches = { [key]: { source: 'main', feature, runRootMode: 'detached', worktreeRemoved: true, branchKept: true }, k2: { copyDir } };
+    getDb().prepare("UPDATE pipelines SET target = 'workspace', workspace_key = 'wks-mixed-0000aaaa', workspace_meta = ? WHERE id = ?")
+      .run(JSON.stringify({ projects: [{ projectKey: key, projectDir: repo, workMode: 'git' }, { projectKey: 'k2', projectDir: repo, workMode: 'folder' }], branches }), id);
+    const { members: [m] } = await checkoutRun({ id, members: [key] });
+    const run = { id, scope: 'workspaceId=wks-mixed-0000aaaa' };
+    assert.equal(await askArchive(way, run), false);
+    assert.ok(existsSync(join(m.worktreeDir, 'README.md')));
+    assert.equal(await askArchive(way, { ...run, told: ['unapplied'] }), true);
+    assert.equal(existsSync(m.worktreeDir), false);
   } })));
 });
 
@@ -381,18 +411,19 @@ test('API: Delete of a run whose archive left a folder behind never takes the br
   assert.equal((await post(`/api/runs/${b.id}/checkout?projectKey=${b.key}`, {})).status, 200, 'run B can be checked out');
 });
 
-test('API: bulk Archive waits for a run still in its teardown, then reclaims its run dir', async () => {
-  const { id, dir } = await seedPipeline(PROJECT, { status: 'stopped', title: 'Finishing run' });
-  const entry = { id: 'r-finishing', pipelineId: id, projectDir: PROJECT, status: 'stopped', title: 'Finishing run', settled: false };
-  let wrote = false;
-  entry.launch = new Promise((r) => setTimeout(r, 300))
-    .then(async () => { await mkdir(dir, { recursive: true }); await writeFile(join(dir, 'run.json'), '{}'); wrote = true; })
-    .finally(() => { entry.settled = true; });
-  runs.set(entry.id, entry);
-  const r = await post('/api/runs/bulk', { action: 'archive', targets: [{ pipelineId: id }] });
-  assert.deepEqual([r.body.done.map((d) => d.id), r.body.skipped], [[id], []]);
-  assert.ok(wrote, 'the archive ran only after the teardown wrote its last file');
-  assert.equal(existsSync(dir), false, 'the run dir is gone, not re-created by the teardown');
+test('API: Archive, in bulk and of one run, waits for a run still in its teardown, then reclaims its run dir', async () => {
+  await checkRows(['bulk', 'own'].map((way) => ({ name: way, run: async () => {
+    const { id, dir } = await seedPipeline(PROJECT, { status: 'stopped', title: 'Finishing run' });
+    const entry = { id: `r-finishing-${way}`, pipelineId: id, projectDir: PROJECT, status: 'stopped', title: 'Finishing run', settled: false };
+    let wrote = false;
+    entry.launch = new Promise((r) => setTimeout(r, 300))
+      .then(async () => { await mkdir(dir, { recursive: true }); await writeFile(join(dir, 'run.json'), '{}'); wrote = true; })
+      .finally(() => { entry.settled = true; });
+    runs.set(entry.id, entry);
+    assert.equal(await askArchive(way, { id, scope: `projectKey=${projectKey(PROJECT)}` }), true);
+    assert.ok(wrote, 'the archive ran only after the teardown wrote its last file');
+    assert.equal(existsSync(dir), false, 'the run dir is gone, not re-created by the teardown');
+  } })));
 });
 
 test('API: archive and delete name removedPipelineIds with no server entry; a skipped target and restore name none', async () => {

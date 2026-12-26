@@ -138,6 +138,24 @@ test('M6: a refusal that lands after the route\'s awaits leaves the pins and the
   } finally { for (const [k, v] of others) if (jobs.get(k) === v) jobs.delete(k); }
   assert.deepEqual([pinsNow(), stateOf('card_0000a001')], [['P1'], 'asking'], 'the cap filled meanwhile: nothing written');
 });
+test('a message that passed its last check holds the chat at once, so another tab\'s turn cannot get in before it', async (t) => {
+  const d = await designThread('One go');
+  const tid = d.threadId;
+  const { appendMessage } = await import('../src/core/ask/store.mjs');
+  appendMessage(tid, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id: 'card_0000c001', state: 'asking', card: { type: 'design-questions', heading: 'Pick', questions: [], summary: 'Pick' } }] });
+  const { ctx, askJobs } = mod._testing;
+  const count = ctx.askRunningCount;
+  let looks = 0;
+  t.mock.method(ctx, 'askRunningCount', () => {
+    if (++looks === 2) queueMicrotask(() => { if (!askJobs.has(tid)) askJobs.set(tid, { status: 'running', turn: null, messageId: null }); });
+    return count();
+  });
+  const r = await call('POST', `/api/ask/threads/${tid}/messages`, { text: 'MOCK_DESIGN_CHAT go', ...MODEL });
+  if (r.status !== 202) askJobs.delete(tid);
+  assert.equal(r.status, 202, JSON.stringify(r.body));
+  assert.ok(looks >= 2);
+  await replyOf(tid);
+});
 test('a design message whose supersede cannot apply is refused 409 by the pre-check and leaves the pins and the open card', async () => {
   const d = await designThread('Supersede');
   const tid = d.threadId;

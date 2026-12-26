@@ -79,7 +79,6 @@ async function automationAzureRepos() {
 async function automationPlanText(pipelineId) {
   const row = findPipelineRowById(pipelineId);
   if (!row) return null;
-  // Why: Listed oldest first: the first plan is the unrefined one, and people would approve that.
   const plans = (await listRunArtifacts(row.id)).filter((a) => a.kind === 'plan' || /^plans\//.test(a.relPath));
   if (!plans.length) return null;
   const hit = await resolveIndexedArtifactForRow(row, plans[plans.length - 1].relPath);
@@ -98,7 +97,6 @@ async function automationDraftPr(pipelineId, { draft = true, actor = 'automation
   if (!base) return { ok: false, error: 'the run has no base branch' };
   const out = await createPrWithDraftRetry(ctx.createRunPr, { id: pipelineId, state, target, base, draft, actor }, onDraftFallback);
   if (!out.ok) return { ok: false, error: out.error };
-  // Why: Watch pushes fixes by itself: never turn it on for a pull request that a person opened before.
   if (!out.pr.existed && forgeOfPrUrl(out.pr.url)) {
     try {
       setWatch({ prUrl: out.pr.url, pipelineId: out.pipelineIdForPr, memberKey: '', pushRemote: out.pushRemote, enabled: true, enabledBy: actor });
@@ -206,7 +204,6 @@ const automations = createAutomationEngine({
     }
     return entry.pipelineId;
   },
-  // Why: A run says `done` before its work is committed: a pull request opened then would miss that work.
   pipelineStatus: (id) => {
     const e = ctx.liveRunEntry(id);
     if ((e && !e.settled) || ctx.isFinishingRun(id)) return e && !ctx.SETTLED_RUN.has(String(e.status || '')) ? String(e.status || 'running') : 'running';

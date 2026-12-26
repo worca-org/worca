@@ -26,8 +26,6 @@ app.post('/api/actions/launchers/browse', async (req, res) => {
   catch (e) { res.json({ status: 'canceled', error: e.message }); }
 });
 
-// Why: This runs a command line from the request: without requireActions
-// anyone signed in to a hosted worca runs programs on it.
 app.post('/api/actions/launchers/try', async (req, res) => {
   if (!ctx.requireActions(req, res)) return;
   const kind = req.body?.kind;

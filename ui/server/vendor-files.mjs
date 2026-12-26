@@ -9,7 +9,6 @@ const require = createRequire(import.meta.url);
 const JS = 'text/javascript';
 const DAY = 'public, max-age=86400';
 
-// Why: If this threw, one missing package would stop the whole server from starting.
 function resolveAsset(spec, how, what, warn = (msg) => console.warn(msg)) {
   try {
     return how(spec);
@@ -93,7 +92,6 @@ export const sendVendorFile = ({ file, dir, allows, type, cache, csp }) => (req,
   res.set('X-Content-Type-Options', 'nosniff');
   if (csp) res.set('Content-Security-Policy', csp);
   if (cache) res.set('Cache-Control', cache);
-  // Why: Without root, Express 5 answers 404 for every file of an install below a dot folder.
   res.sendFile(path.basename(at), { root: path.dirname(at) }, (err) => {
     if (!err) return;
     if (res.headersSent) return next(err);

@@ -1,36 +1,17 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 
-import { _resetForTests as closeDbForTests, getDb } from '../src/core/db.mjs';
+import { getDb } from '../src/core/db.mjs';
 import { createThread, linkRun, listMessages, findRunQuestionCards } from '../src/core/ask/store.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { markTicketFired } from '../src/core/scheduler.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
 
-const ENV_KEYS = ['HOME', 'USERPROFILE', 'WORCA_HOME', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_MOCK', 'WORCA_FLAGS', 'WORCA_BROKER_URL'];
+const ENV_KEYS = ['WORCA_MOCK', 'WORCA_FLAGS', 'WORCA_BROKER_URL'];
 const prevEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
-let homeDir, srv, base, mod, wake, seqs, dispose;
-
-before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-seqwake-'));
-  // Why: HOME must be a temp folder: the home guard is off, so the person's own settings.json is used.
-  Object.assign(process.env, { HOME: homeDir, USERPROFILE: homeDir, WORCA_HOME: join(homeDir, 'wh'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1',
-    WORCA_MOCK: '1' });
-  delete process.env.WORCA_FLAGS;
-  delete process.env.WORCA_BROKER_URL;
-  closeDbForTests();
-  mod = await import('../ui/server.mjs');
-  wake = { ...mod._testing.ctx.runEvents, _testing: (await import('../ui/server/run-events.mjs'))._testing };
-  seqs = await import('../src/core/run-sequences.mjs');
-  srv = mod.server;
-  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-  base = `http://127.0.0.1:${srv.address().port}`;
-  dispose = wake.startRunEventListeners();
-});
+let srv, base, mod, wake, seqs, dispose;
 
 after(async () => {
   await idle();
@@ -44,8 +25,20 @@ after(async () => {
     ]);
   }
   for (const k of ENV_KEYS) { if (prevEnv[k] === undefined) delete process.env[k]; else process.env[k] = prevEnv[k]; }
-  closeDbForTests();
-  await rm(homeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => {});
+});
+useTempHome(after, 'worca-cc-seqwake-');
+
+before(async () => {
+  process.env.WORCA_MOCK = '1';
+  delete process.env.WORCA_FLAGS;
+  delete process.env.WORCA_BROKER_URL;
+  mod = await import('../ui/server.mjs');
+  wake = { ...mod._testing.ctx.runEvents, _testing: (await import('../ui/server/run-events.mjs'))._testing };
+  seqs = await import('../src/core/run-sequences.mjs');
+  srv = mod.server;
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${srv.address().port}`;
+  dispose = wake.startRunEventListeners();
 });
 
 const idle = async () => {

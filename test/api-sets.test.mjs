@@ -12,7 +12,7 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
-let srv, base;
+let srv, base, app;
 const JSONH = { 'Content-Type': 'application/json' };
 const call = async (method, p, b) => {
   const r = await fetch(`${base}${p}`, { method, ...(b !== undefined ? { headers: JSONH, body: JSON.stringify(b) } : {}) });
@@ -25,7 +25,7 @@ const enc = encodeURIComponent;
 const DEPLOY = 'skill:plugin:acme-tools/deploy-checklist';
 
 before(async () => {
-  const { app } = await import('../ui/server.mjs');
+  ({ app } = await import('../ui/server.mjs'));
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -117,6 +117,16 @@ test('PUT /api/sets/:id/skills/:skillId adds a skill or switches it; DELETE remo
   assert.equal(Object.hasOwn((await readMcpStore()).sets.shop, 'skills'), false);
   r = await call('DELETE', skillUrl('shop', DEPLOY));
   assert.deepEqual([r.status, r.body.error], [404, `${DEPLOY} is not in this set`]);
+});
+
+test('no /api/mcp or /api/skills route that writes takes a hash from the request', async () => {
+  const routes = app.router.stack.filter((l) => l.route && /^\/api\/(mcp|skills)(\/|$)/.test(l.route.path))
+    .flatMap((l) => Object.keys(l.route.methods).map((m) => [m.toUpperCase(), l.route.path])).filter(([m, p]) => m !== 'GET' && p !== '/api/mcp/preview');
+  for (const noun of ['mcp', 'skills']) assert.ok(routes.some(([, p]) => p.startsWith(`/api/${noun}`)), noun);
+  for (const [method, path] of routes) {
+    const r = await call(method, path.replace(/:\w+/g, 'x'), { hash: 'x' });
+    assert.deepEqual([r.status, r.body?.error], [400, '"hash" cannot be set here'], `${method} ${path}`);
+  }
 });
 
 test('skill routes refuse: bad ids 400, unknown set or skill 404, other body keys 400, a second skill of one name 409', async () => {

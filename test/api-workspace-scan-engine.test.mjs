@@ -176,6 +176,16 @@ test('a re-scan with an empty body reuses the stored engine and consent; without
   await stopAndSettle(runs, (e) => e.id === started.runId);
 });
 
+test('the consent stored for one engine does not hold for another: a re-scan on that one is refused', async () => {
+  const ws = await createWorkspace({ name: 'WSE other engine', projectPaths: [repo(), repo()], scanModels: { ...CODEX_PICK, allowUnguardedEngine: true } });
+  const before = runs.size;
+  const r = await send('POST', `/api/workspaces/${ws.id}/scan`, { engine: 'copilot', models: { scanModel: COPILOT_MODEL } });
+  assert.equal(r.status, 409);
+  const { code, engines } = await r.json();
+  assert.deepEqual([code, engines], ['engine-refused', ['copilot']]);
+  assert.equal(runs.size, before);
+});
+
 test('PUT scan-models validates the pick against its engine', async () => {
   const ws = await createWorkspace({ name: 'WSE put', projectPaths: [repo(), repo()] });
   const bad = await send('PUT', `/api/workspaces/${ws.id}/scan-models`, { workspaceScan: { engine: 'codex', scanModel: 'claude-sonnet-5' } });
@@ -284,10 +294,12 @@ test('a consented re-scan refused by a live run stores no consent', async () => 
   const ws = await createWorkspace({ name: 'WSE live', projectPaths: [repo(), repo()], scanModels: CODEX_PICK });
   runs.set('fake-live', { id: 'fake-live', kind: 'workspace-run', workspaceId: ws.id, status: 'running', orch: { workflowId: 'wf_workspace_scan', pause: () => ({}) }, events: [], pendingQuestion: null });
   try {
-    const r = await send('POST', `/api/workspaces/${ws.id}/scan`, { allowUnguardedEngine: true });
-    assert.equal(r.status, 409);
-    assert.match((await r.json()).error, /a live run exists for this workspace/);
-    assert.deepEqual((await readWorkspace(ws.id)).scanModels, CODEX_PICK, 'a refused start records no consent');
+    for (const automatic of [{}, { autoRescan: true }]) {
+      const r = await send('POST', `/api/workspaces/${ws.id}/scan`, { allowUnguardedEngine: true, ...automatic });
+      assert.equal(r.status, 409);
+      assert.match((await r.json()).error, /a live run exists for this workspace/);
+      assert.deepEqual((await readWorkspace(ws.id)).scanModels, CODEX_PICK, 'a refused start records no consent');
+    }
   } finally {
     runs.delete('fake-live');
   }

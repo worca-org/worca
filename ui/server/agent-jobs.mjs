@@ -36,7 +36,6 @@ function wireAgentGen(entry) {
 function wireScriptBench(entry) {
   const { benchId, orch } = entry;
 
-  // Why: Not events.length: the buffer is cut at MAX_BUFFER, and the page drops a frame whose seq repeats.
   const record = (event) => {
     entry.seq = (entry.seq || 0) + 1;
     const tagged = { ...event, benchId, seq: entry.seq };

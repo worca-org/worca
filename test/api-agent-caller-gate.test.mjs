@@ -14,7 +14,7 @@ useTempHome(after);
 const ENV_KEYS = ['WORCA_HOME', 'WORCA_MOCK', 'WORCA_AGENT_USER', 'WORCA_AGENT_HOME', 'WORCA_IDENTITY_HEADER', 'WORCA_IDENTITY_TRUSTED_PROXIES'];
 const prev = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 const JSONH = { 'content-type': 'application/json' };
-let homeDir, srv, base, port, token, testing;
+let homeDir, app, srv, base, port, token, testing;
 let PEER = null;
 
 const isolate = () => { process.env.WORCA_AGENT_USER = 'worca-agent'; process.env.WORCA_AGENT_HOME = '/home/worca-agent'; };
@@ -46,7 +46,8 @@ before(async () => {
   const mod = await import('../ui/server.mjs');
   testing = mod._testing;
   token = testing.uiToken();
-  srv = appServer(mod.app);
+  app = mod.app;
+  srv = appServer(app);
   srv.on('connection', (sock) => {
     const real = sock.remoteAddress;
     Object.defineProperty(sock, 'remoteAddress', { configurable: true, get: () => PEER ?? real });
@@ -113,6 +114,22 @@ test('isolation on: the healthcheck and the per-turn relay routes stay reachable
     const cmds = await call('POST', '/api/ask/commands', { op: 'list' }, { 'x-worca-ask-command': 'nope' });
     assert.notEqual(cmds.body?.code, 'AGENT_CALLER_BLOCKED');
   } finally { unisolate(); }
+});
+
+test('isolation on: without the token only the health check answers, and three routes that ask for a credential of their own', async () => {
+  const routes = app.router.stack.filter((l) => l.route).flatMap((l) => [l.route.path].flat().filter((p) => typeof p === 'string')
+    .flatMap((p) => Object.keys(l.route.methods).map((m) => [m.toUpperCase(), p.replace(/[:*][A-Za-z]+/g, 'x').replace(/[{}]/g, '')])));
+  assert.ok(routes.length > 400, `${routes.length} routes`);
+  Object.assign(testing.uiControl, { token, onShutdown: () => {} });
+  isolate();
+  try {
+    const open = new Map();
+    for (const [method, path] of routes.filter(([, p]) => !p.startsWith('/api/ingress/'))) {
+      const r = await call(method, path);
+      if (r.body?.code !== 'AGENT_CALLER_BLOCKED') open.set(`${method} ${path}`, r.status);
+    }
+    assert.deepEqual(Object.fromEntries(open), { 'GET /api/health': 200, 'POST /api/ask/relay': 403, 'POST /api/ask/commands': 403, 'POST /api/shutdown': 401 });
+  } finally { unisolate(); Object.assign(testing.uiControl, { token: null, onShutdown: null }); }
 });
 
 test('isolation on: the per-boot token restores the API (the in-box worca CLI); a wrong token does not', async () => {

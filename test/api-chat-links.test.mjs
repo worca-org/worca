@@ -119,6 +119,15 @@ test('3. a chat that follows a finished run (worktree removed) resolves and read
   assert.equal(rr.body, 'x\ny\n');
 });
 
+test('a branch file with no preview is refused before it is opened: nobody would close the handle', async (t) => {
+  const opened = t.mock.method(mod._testing.ctx.chatLinks, 'openRaw');
+  const seg = encodeURIComponent(`scope=chat&threadId=${B}&root=run:${pid}`);
+  assert.equal((await get(`/api/tools/raw/${seg}/bin.dat`)).status, 415);
+  assert.equal(opened.mock.callCount(), 0);
+  assert.equal((await get(`/api/tools/raw/${seg}/src/a.js`)).status, 200);
+  assert.equal(opened.mock.callCount(), 1);
+});
+
 test('4. a run root the chat does not link is 403 ROOT_REFUSED', async () => {
   for (const root of [`run:${pid}`, 'run:zzzz']) {
     const r = await get(`/api/tools/file?scope=chat&threadId=${A}&root=${root}&path=src/a.js`);
@@ -188,6 +197,14 @@ test('8. the frame check refuses before any request', async () => {
   assert.equal((await post('/api/tools/frame-check', { url: '' })).status, 400);
   const login = await post('/api/tools/frame-check', { url: 'https://u:p@example.org/' });
   assert.equal(login.body.reason, 'login');
+});
+
+test('the frame check asks no site while the egress proxy is on: it would go around the proxy and its policy', async () => {
+  mod._testing.setEgress({ status: 'on' });
+  try {
+    const r = await post('/api/tools/frame-check', { url: 'https://docs.example/' });
+    assert.deepEqual([r.status, r.body], [200, { framable: null, reason: 'proxy' }]);
+  } finally { mod._testing.setEgress(null); }
 });
 
 test('9. the chatLinksInPanel setting: POST false shows in GET, with a settings-changed frame', async () => {

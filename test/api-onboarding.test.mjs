@@ -1,7 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { mkdirSync } from 'node:fs';
+import fs, { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
@@ -147,6 +147,28 @@ test('DELETE of the LAST workspace clears workspaceGuideSeen; deleting one of tw
       await post({ guidesReset: true });
     } },
   ]);
+});
+
+test('the last workspace is deleted with a 200 although the settings file cannot be written', async (t) => {
+  const { getDb } = await import('../src/core/db.mjs');
+  const { settingsFile } = await import('../src/core/settings.mjs');
+  const id = 'wks-guide-0000000c';
+  const now = new Date().toISOString();
+  getDb().prepare("INSERT INTO workspaces (id, name, description, created_at, updated_at) VALUES (?, ?, '', ?, ?)").run(id, id, now, now);
+  await post({ workspaceGuideSeen: true });
+  const { openSync } = fs;
+  let refused = 0;
+  t.mock.method(fs, 'openSync', (path, ...rest) => {
+    if (!String(path).startsWith(`${settingsFile()}.`)) return openSync(path, ...rest);
+    refused += 1;
+    throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+  });
+  const r = await fetch(`${base}/api/workspaces/${id}`, { method: 'DELETE' });
+  t.mock.restoreAll();
+  assert.equal(refused, 1, 'the settings write was tried');
+  assert.deepEqual([r.status, await r.json()], [200, { ok: true, warnings: [] }]);
+  assert.equal((await fetch(`${base}/api/workspaces/${id}`)).status, 404);
+  await post({ guidesReset: true });
 });
 
 test('guidesSeen: POST persists, refusals are 400 and byte-identical, guidesReset clears; a seen-only write never pins uiLevel', async () => {

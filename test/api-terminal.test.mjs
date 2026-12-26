@@ -305,6 +305,17 @@ test('a branch terminal opened at the folder limit keeps an old folder in which 
   }
 });
 
+test('closing a branch terminal keeps its folder when another terminal opens there while git is asked about it', { skip: !BASH }, async (t) => {
+  spawnSync('git', ['branch', 'feat/shared'], { cwd: repo });
+  const { session } = await (await post(`/api/projects/${key}/terminal`, { branch: 'feat/shared' })).json();
+  const dir = session.cwd;
+  let asked = 0;
+  t.mock.method(ctx.terminals, 'busyDirs', () => { asked += 1; return new Set(asked > 1 ? [dir] : []); });
+  await closeSession(session.id);
+  await waitFor(() => asked > 1 || !existsSync(dir));
+  assert.ok(existsSync(dir));
+});
+
 test('a project terminal without a branch opens in the project\'s own folder, and closing it removes nothing', { skip: !BASH }, async () => {
   const before = spawnSync('git', ['worktree', 'list'], { cwd: repo, encoding: 'utf8' }).stdout;
   const r = await post(`/api/projects/${key}/terminal`, { cols: 80, rows: 20 });

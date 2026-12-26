@@ -1,10 +1,15 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { basename } from 'node:path';
 import { WebSocket } from 'ws';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 const H = 3_600_000;
 let srv, base, wsBase, home, sandboxHome, mod, store, listUsageLimitPauses;
@@ -76,6 +81,25 @@ test('GET /api/usage-limits returns the shape; a write broadcasts once, a repeat
   await new Promise((r) => setTimeout(r, 100));
   mod.app.off('page-sockets-changed', onPresence);
   assert.equal(presence, 2, 'a page socket opening and closing each tell the poller');
+});
+
+test('an open page never runs the person\'s agy CLI in mock mode or in a test', async () => {
+  const { register } = await import('../ui/routes/runs/drain-and-budget.mjs');
+  const ran = [];
+  const unpatch = patchFs('execFile', () => (file, args, opts, done) => { ran.push(file); done(Object.assign(new Error('not here'), { code: 'ENOENT' })); },
+    createRequire(import.meta.url)('node:child_process'));
+  const openPage = ({ mock, test: inTest }) => withEnv({ NODE_TEST_CONTEXT: inTest ? 'child' : undefined, WORCA_AGY_BIN: 'agy-stub', WORCA_GEMINI_BIN: undefined, CODEX_HOME: undefined }, () => {
+    const app = Object.assign(new EventEmitter(), { get() {}, post() {} });
+    register(app, { serverMockMode: () => mock, sockets: new Set([{}]), emitChanged() {} });
+    app.emit('page-sockets-changed');
+    app.emit('draining');
+    return ran.splice(0).map((file) => basename(file));
+  });
+  try {
+    assert.deepEqual(await openPage({ mock: false, test: false }), ['agy-stub'], 'a real server asks for the limits');
+    assert.deepEqual(await openPage({ mock: true, test: false }), []);
+    assert.deepEqual(await openPage({ mock: false, test: true }), []);
+  } finally { unpatch(); }
 });
 
 test('a paused usage_limit row shows Session 100% until its reset', async () => {

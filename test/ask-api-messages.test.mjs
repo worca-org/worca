@@ -208,6 +208,34 @@ test('mid-turn reconnect: ?threadId= replay and {type:subscribe,threadId} both d
   a.ws.close(); b.ws.close(); c.ws.close();
 });
 
+test('two messages sent to one chat at the same moment start one reply: the other is refused', async () => {
+  const thread = await newThread();
+  const send = (text) => mod._testing.startAskTurn({ threadId: thread.id, thread, ctx: {}, ...MODEL, text });
+  const [first, second] = await Promise.all([send('one'), send('two')]);
+  assert.deepEqual([first.ok, second.ok, second.status, second.error], [true, false, 409, 'turn in flight']);
+  const snap = await settled(thread.id);
+  assert.deepEqual(snap.messages.map((m) => m.role), ['user', 'assistant']);
+});
+
+test('the origin of a message is noted before anyone hears of the message', async () => {
+  const thread = await newThread();
+  const heard = [];
+  let noted = null;
+  mod._testing.askBus.once(thread.id, (frame) => heard.push([frame.type, frame.message.id === noted]));
+  await mod._testing.startAskTurn({ threadId: thread.id, thread, ctx: {}, ...MODEL, text: 'from Slack', onUserRow: (row) => { noted = row.id; } });
+  assert.deepEqual(heard, [['ask-message', true]]);
+  await settled(thread.id);
+});
+
+test('a reply whose preparation fails reads as failed, not as still being written, and the chat is free again', async (t) => {
+  const thread = await newThread();
+  const broken = t.mock.method(mod._testing.ctx, 'resolveAskContext', async () => { throw new Error('no context'); });
+  assert.equal((await post(`/api/ask/threads/${thread.id}/messages`, { text: 'hello', ...MODEL })).status, 500);
+  broken.mock.restore();
+  const snap = await snapshot(thread.id);
+  assert.deepEqual([snap.messages.at(-1).role, snap.messages.at(-1).status, snap.inFlight], ['assistant', 'error', null]);
+});
+
 test('429 at three global running turns', async (tc) => {
   const release = holdMockTurn(tc);
   const ts = [await newThread(), await newThread(), await newThread()];

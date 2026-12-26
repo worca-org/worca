@@ -80,7 +80,6 @@ async function stopPausedPipelineOnce(pipelineId, by = 'local') {
     out = await stopPausedRun(pipelineId, {
       by: by || 'local',
       agentsDir: ctx.AGENTS_DIR,
-      // Why: A mock run on a real server must stop as one too: a real stop sends team metrics.
       claude: { mock: ctx.serverMockMode() || !!parked()?.orch?.claude?.mock },
       projectDirFor: projectDirForKey,
       beforeStop: (orch) => {
@@ -123,7 +122,6 @@ async function stopPausedPipelineOnce(pipelineId, by = 'local') {
 function settleStaleParked(pipelineId) {
   const row = findPipelineRowById(pipelineId);
   const status = row ? row.status : 'stopped';
-  // Why: A run resumed by another process has not ended: settled here, its tabs would be told it did.
   if (!ENDED_SET.has(status)) return;
   for (const e of ctx.runs.values()) {
     if (e.pipelineId !== pipelineId || e.status !== 'paused') continue;

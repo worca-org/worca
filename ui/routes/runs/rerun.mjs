@@ -70,7 +70,6 @@ export async function recoveredSetupOf(row) {
 const PLAN_CHANGED = 'The plan\'s source has changed or is gone: this run gets the copy the earlier run was given.';
 const PLAN_GONE = 'The earlier run\'s plan is gone. Choose a plan before you start.';
 
-// Why: An agent can write this folder: the copy may be a link to another file, or too big for memory.
 async function planCopyText(row, ref) {
   const hit = await resolveIndexedArtifactFileForRow(row, `extras/${planCopyName(ref.sha256)}`);
   const fh = hit ? await openArtifactUnder(hit.base, hit.rel).catch(() => null) : null;

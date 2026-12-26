@@ -1,11 +1,18 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { mkdirSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { createAskCommands, terminalEventPrompt, plainOutput } from '../src/core/ask/commands.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
+import { createThread } from '../src/core/ask/store.mjs';
+import { createServerContext, provide } from '../ui/server/context.mjs';
+import { createToolPanel } from '../ui/server/tool-panel.mjs';
+
+useTempHome(after);
 
 function fakeTerminals() {
   const t = new EventEmitter();
@@ -614,4 +621,32 @@ test('zsh: a line that starts with a subshell runs as typed, in a new shell and 
   assert.equal(terminals.opened.length, 1);
   terminals.kind = 'bash';
   assert.ok((await svc.run('ask_0000aaaa', { command: '(ls)' })).ok);
+});
+
+function serverPanel() {
+  const ctx = createServerContext();
+  provide(ctx, { designBuilds: { frameOwner: () => null }, server: { address: () => null }, PORT: 4317, terminals: fakeTerminals(), askCommandTarget: async () => TARGET });
+  return { ctx, ...createToolPanel(ctx) };
+}
+
+test('a chat command may not reach the folder Worca uses now, also when Settings moved it after the server started', async () => {
+  const { askCommands } = serverPanel();
+  const moved = tmpDir('worca-ask-moved-');
+  const input = { command: `tar cf x.tar ${moved}` };
+  const [before, later] = [createThread().id, createThread().id];
+  assert.equal((await askCommands.run(before, input)).ok, true, 'any folder until then');
+  await withEnv({ WORCA_HOME: moved }, () => assert.rejects(askCommands.run(later, input), { code: 'BLOCKED' }));
+});
+
+test("on a shared sign-in the output of a chat command reaches only the tabs of the chat's owner", () => {
+  const { ctx } = serverPanel();
+  const tab = (worcaViewer) => {
+    const got = [];
+    ctx.sockets.add({ OPEN: 1, readyState: 1, worcaViewer, terminalAllowed: true, send: (text) => got.push(JSON.parse(text).type) });
+    return got;
+  };
+  const [owner, somebody] = ['ana@acme.test', 'bo@acme.test'].map(tab);
+  const { id } = createThread({ createdBy: 'ana@acme.test' });
+  ctx.terminals.emit('block', { sessionId: 't-0000000001', seq: 1, command: 'cat notes.md', status: 'running', source: 'ask', runBy: `ask:${id}` });
+  assert.deepEqual({ owner, somebody }, { owner: ['ask-command'], somebody: [] });
 });

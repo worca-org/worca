@@ -21,9 +21,10 @@ import { checkRows } from './helpers/rows.mjs';
 useTempHome(after);
 const dirs = [];
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
-let srv, base;
+let srv, base, runs;
 before(async () => {
-  const { app } = await import('../ui/server.mjs');
+  const { app, _testing } = await import('../ui/server.mjs');
+  ({ runs } = _testing.ctx);
   srv = appServer(app); await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
 });
@@ -151,6 +152,19 @@ test('refusals: a git run, a paused folder run, a foreign memberKey; folderMembe
   assert.equal((await api('GET', `/api/runs/${id}/changes?memberKey=other-00000001`)).status, 400);
   const t = folderMemberTarget(readPipelineStateById(id), null, pdir);
   assert.deepEqual([t.realDir, t.copyDir, t.files.changes], [dir, copy, join(pdir, 'changes.json')]);
+});
+
+test('Apply and Discard of a done run wait for its teardown: 409 until the run has settled, and the copy stays', async () => {
+  const { id, copy } = await finished();
+  runs.set('r-teardown', { id: 'r-teardown', pipelineId: id, kind: 'run', status: 'done', settled: false });
+  try {
+    for (const verb of ['apply', 'discard']) {
+      const r = await api('POST', `/api/runs/${id}/${verb}`);
+      assert.deepEqual([r.status, r.body.code, existsSync(copy)], [409, 'RUN_NOT_FINISHED', true], verb);
+    }
+    runs.get('r-teardown').settled = true;
+    assert.equal((await api('POST', `/api/runs/${id}/apply`)).status, 200);
+  } finally { runs.delete('r-teardown'); }
 });
 
 test('payloads: History rows, the detail state, the chat card and the terminal carry the folder facts; a git row carries none', async () => {

@@ -84,7 +84,6 @@ function askDesignHandoff(threadId) {
 }
 
 async function askComposerSystemPromptFor(catalog, { web = null, engine = 'claude' } = {}) {
-  // Why: With scriptTools off draft_script still works: without this contract its scripts would fail.
   return askBuildComposerSystemPrompt(catalog, { scripts: await askScriptPromptInput({ enabled: true }), web, ...(engine !== 'claude' ? { engine } : {}) });
 }
 
@@ -144,7 +143,6 @@ async function resolveAskMentions(refs) {
   return out;
 }
 
-// Why: A lookup that throws may only lose its own line: outside a catch it fails the whole chat turn.
 async function resolveAskContext(threadId, pageCtx = {}, listedAttachments = [], currentMessageId = null, { signedIn = null } = {}) {
   const out = { now: new Date().toISOString() };
   try {

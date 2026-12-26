@@ -386,6 +386,10 @@ test('a button that changed or went while its proposal was checked: 409 changed,
   jobs.delete(id2);
   assert.deepEqual(busy, { status: 409, body: { error: 'busy' } });
   assert.deepEqual(store.listMessages(id2), []);
+  const id3 = chatWith();
+  let held;
+  await during(id3, () => queueMicrotask(() => { held = holdOf(id3)?.state; }));
+  assert.equal(held, 'waiting', 'the button is held in one go with the last look');
 });
 
 test("a button's comment ids are parked on its card, as a turn's proposal does", async () => {

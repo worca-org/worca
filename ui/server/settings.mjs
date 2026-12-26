@@ -64,7 +64,6 @@ const slotPicks = (key, patch) => Object.entries(patch).flatMap(([engine, slots]
   .filter(([, value]) => value).map(([slot, value]) => ({ id: `${key}.${engine}.${slot}`, engine, value })));
 
 async function checkModelRolesPatch(patch, { pending = [] } = {}) {
-  // Why: A role's effort is mapped to its model when used: checking it here would refuse roles that work.
   await assertSlotModels(slotPicks('modelRoles', patch).map((item) => ({ ...item, value: { model: item.value.model } })), { pending });
   await canonicaliseModelIds(Object.values(patch).flatMap((roles) => Object.values(roles)), pending);
   return patch;

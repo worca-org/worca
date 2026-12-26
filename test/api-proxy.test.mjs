@@ -431,6 +431,26 @@ test('GET /api/proxy/detect answers what the system detection found, uncached', 
   } finally { testing.setSystemProxyDetect(null); }
 });
 
+test('GET /api/proxy/detect looks at the proxy variables Worca was started with, not at the ones it set for its own proxy', async () => {
+  let env;
+  testing.setSystemProxyDetect(async (o) => { env = o.env; return { found: false, source: 'none', line: 'x' }; });
+  testing.setEgress({ sourceEnv: { HTTPS_PROXY: 'http://proxy.example.com:8080' } });
+  try {
+    assert.equal((await call('GET', '/api/proxy/detect')).status, 200);
+    assert.equal(env.HTTPS_PROXY, 'http://proxy.example.com:8080');
+  } finally { testing.setEgress(null); testing.setSystemProxyDetect(null); }
+});
+
+test('POST /api/proxy/login: the typed password is off the request before the login is saved', async (t) => {
+  const { ctx } = testing;
+  let request, saved, left;
+  t.mock.method(ctx, 'agentMayBeCaller', (req) => { request = req; return false; });
+  t.mock.method(ctx.proxyHost, 'login', async (login) => { saved = login.password; left = request.body; return { status: 200, body: {} }; });
+  assert.equal((await call('POST', '/api/proxy/login', { user: 'jdoe', password: 'S3cret!' })).status, 200);
+  assert.equal(saved, 'S3cret!');
+  assert.equal(JSON.stringify(left), '{"user":"jdoe"}');
+});
+
 test('an agent caller cannot run Auto-detect: it fetches a PAC file and starts processes', async () => {
   let ran = false;
   testing.setSystemProxyDetect(async () => { ran = true; return { found: false, source: 'none', line: 'x' }; });
@@ -470,6 +490,12 @@ test('vault on: an unusable vault answers 503 VAULT_UNREACHABLE and the file kee
     await rm(dir, { recursive: true, force: true });
     await call('POST', '/api/proxy/logout', {});
   }
+});
+
+test('a login that cannot be saved answers 500 with the error code only, never its message', async (t) => {
+  t.mock.method(testing.ctx.proxyHost, 'login', async () => { throw Object.assign(new Error(`EACCES: permission denied, open '${loginFile()}'`), { code: 'EACCES' }); });
+  const r = await call('POST', '/api/proxy/login', { user: 'jdoe', password: 'S3cret!' });
+  assert.deepEqual([r.status, r.body], [500, { error: 'the login could not be saved (EACCES)' }]);
 });
 
 test('a logout whose delete throws answers 500 with no path or reference, and the next request is served', async () => {

@@ -1,5 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { appServer } from './helpers/app-server.mjs';
 
 import { seedPipeline } from './helpers/db-seed.mjs';
@@ -46,10 +47,10 @@ after(async () => {
   if (prevMock === undefined) delete process.env.WORCA_MOCK; else process.env.WORCA_MOCK = prevMock;
 });
 
-async function pausedFixture({ pauseReason = null, pauseDetail = null, title = 'Paused feat', guardrailsId = null } = {}) {
+async function pausedFixture({ pauseReason = null, pauseDetail = null, title = 'Paused feat', guardrailsId = null, runAuto = false } = {}) {
   const wt = tmpDir('sched-resume-wt-');
   const branch = { source: 'main', feature: 'feat/x', worktreeDir: wt, reusedExisting: false };
-  const resumePoint = graphResumePoint({ pipelineDir: dir, ...(pauseReason ? { pauseReason } : {}), ...(pauseDetail ? { pauseDetail } : {}), ...(guardrailsId ? { guardrailsId } : {}) });
+  const resumePoint = graphResumePoint({ pipelineDir: dir, ...(pauseReason ? { pauseReason } : {}), ...(pauseDetail ? { pauseDetail } : {}), ...(guardrailsId ? { guardrailsId } : {}), ...(runAuto ? { runAuto } : {}) });
   const { id } = await seedPipeline(dir, { title, status: 'paused', branch, resumePoint });
   return { id, wt };
 }
@@ -162,6 +163,17 @@ test('engine: a scheduled resume on another engine stores it, fires on it, and a
   assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM scheduled_runs WHERE json_extract(request, \'$.internal.resumePipelineId\') = ?').get(guarded.id).n, 0);
 });
 
+test('fire: a run started with --yes goes on without questions, any other run may ask', async () => {
+  for (const runAuto of [true, false]) {
+    const { id } = await pausedFixture({ runAuto });
+    const { runId: ticketId } = await (await post('/api/schedules/resume', { pipelineId: id, scheduledFor: inFuture(60_000) })).json();
+    const now = await (await post(`/api/schedules/${ticketId}/run-now`)).json();
+    assert.equal(now.status, 'fired', JSON.stringify(now));
+    assert.equal([...runs.values()].find((e) => e.pipelineId === id).orch.auto, runAuto);
+    await cleanupRun(id);
+  }
+});
+
 test('fire skips when the run was resumed meanwhile (ticket skipped, feed entry, run untouched)', async () => {
   const { id } = await pausedFixture();
   const r = await post('/api/schedules/resume', { pipelineId: id, scheduledFor: inFuture(60_000) });
@@ -208,6 +220,17 @@ test('manual stop of a paused run auto-cancels the pending scheduled resume (sto
   const stop = await post('/api/stop', { runId: found[0] });
   assert.ok(stop.status === 200 || stop.status === 204, `stop answered ${stop.status}`);
   assert.equal(getDb().prepare('SELECT status FROM scheduled_runs WHERE id = ?').get(ticketId).status, 'canceled');
+});
+
+test('a run that settles as paused keeps the resume scheduled for it; one that ends cancels it', async () => {
+  for (const [status, ticketStatus] of [['paused', 'scheduled'], ['done', 'canceled']]) {
+    const { id } = await pausedFixture();
+    const { runId: ticketId } = await (await post('/api/schedules/resume', { pipelineId: id, scheduledFor: inFuture(3600_000) })).json();
+    const orch = new EventEmitter();
+    mod._testing.wireRun({ id: `settles-${status}`, orch, pipelineId: id, status: 'pausing', events: [], pendingQuestion: null });
+    orch.emit('done', { status });
+    assert.equal(getDb().prepare('SELECT status FROM scheduled_runs WHERE id = ?').get(ticketId).status, ticketStatus, status);
+  }
 });
 
 test('run-now on a resume ticket fires it and flags the response for pipeline navigation', async () => {

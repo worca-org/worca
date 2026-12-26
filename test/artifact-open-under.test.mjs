@@ -1,5 +1,3 @@
-// Why: openArtifactUnder must also refuse a file swapped after the open, or
-// it serves another file; no test covers that swap.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, symlinkSync, rmSync, realpathSync } from 'node:fs';

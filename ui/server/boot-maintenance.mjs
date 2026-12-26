@@ -48,7 +48,6 @@ function settleBeforeListen(summary, onReconciled) {
     for (const { threadId, block } of starting) if (block.from) { const w = widgetCardFlipped(threadId, block); if (w.changed) ctx.broadcast({ type: 'ask-widgets', threadId, rev: w.rev }); } }
   catch (err) { console.error(`[worca-ui] ask sweep failed: ${err?.message || err}`); }
 
-  // Why: Await none of these steps: a test that a person starts meanwhile would be stopped as cut short.
   runBootStep(summary, { key: 'sweptV1', label: 'v1-run sweep', run: () => sweepV1Runs(), report: (swept) => {
     if (swept.length) console.log(`[worca-ui] retired ${swept.length} run(s) paused on the v1 engine`);
     return swept.length;

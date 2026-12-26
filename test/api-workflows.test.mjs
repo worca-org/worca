@@ -3,14 +3,12 @@ import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 import { rm } from 'node:fs/promises';
 
-import { useTempHome } from './helpers/temp-home.mjs';
+import { useTempHomeUntilRunsStop } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// Why: One test's run outlives after(): without this line its late writes reach the caller's WORCA_HOME.
-useTempHome(after);
-
-let homeDir, srv, base, prevHome;
+let srv, base, runs;
+useTempHomeUntilRunsStop(after, () => runs);
 const JSONH = { 'Content-Type': 'application/json' };
 
 const graphBody = (name) => ({
@@ -23,11 +21,9 @@ const graphBody = (name) => ({
 });
 
 before(async () => {
-  homeDir = tmpDir('worca-cc-wfapi-');
-  prevHome = process.env.WORCA_HOME;
-  process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
-  const { app } = await import('../ui/server.mjs');
+  const { app, _testing } = await import('../ui/server.mjs');
+  ({ runs } = _testing.ctx);
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -35,9 +31,7 @@ before(async () => {
 
 after(async () => {
   if (srv) await new Promise((r) => srv.close(r));
-  if (prevHome === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prevHome;
   delete process.env.WORCA_MOCK;
-  await rm(homeDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
 test('GET /api/workflows lists the built-in default first (7-node graph, then wf_lean_build, then wf_memory_defrag) and GET /api/workflows/wf_default returns it with wires', async () => {

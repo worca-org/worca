@@ -9,6 +9,7 @@ import { WebSocket } from 'ws';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
 useTempHome(after);
 
@@ -46,6 +47,7 @@ const del = (p) => fetch(`${base}${p}`, { method: 'DELETE' });
 const idle = async () => {
   for (let i = 0; i < 500 && [...mod._testing.askJobs.values()].some((j) => j.status === 'running'); i++) await new Promise((r) => setTimeout(r, 10));
 };
+const untilNoTurnOfAnEarlierTestRuns = () => waitFor(() => [...mod._testing.askJobs.values()].every((j) => j.status !== 'running'));
 
 test('POST creates a thread; the list shows it with runLinks count, inFlight:false, and tracking from the follower map (never the link row)', async () => {
   await checkRows([
@@ -441,15 +443,7 @@ test('GET /api/ask/history counts threads, worktrees, attachments and in-flight 
   const thread = store.createThread();
   const msg = store.appendMessage(thread.id, { role: 'user', text: 'x' });
   store.addAttachment(thread.id, msg.id, { name: 'n.md', text: 'hello' });
-  // Why: An earlier test's mock turn may still run: without this wait the job count below flakes.
-  await new Promise((res, rej) => {
-    const t0 = Date.now();
-    (function tick() {
-      if ([...mod._testing.askJobs.values()].every((j) => j.status !== 'running')) return res();
-      if (Date.now() - t0 > 4000) return rej(new Error('a mock turn never settled'));
-      setTimeout(tick, 15);
-    })();
-  });
+  await untilNoTurnOfAnEarlierTestRuns();
   mod._testing.askJobs.set(thread.id, { turn: { stop: () => {} }, status: 'running', graceTimer: null });
   try {
     const r = await fetch(`${base}/api/ask/history`);
@@ -511,6 +505,59 @@ test('DELETE /api/ask/threads (bulk) removes every chat, stops jobs, clears askD
   assert.deepEqual(again, { ok: true, removed: { threads: 0, worktrees: 0 }, failed: [] });
   const hist = await (await fetch(`${base}/api/ask/history`)).json();
   assert.deepEqual(hist, { threads: 0, worktrees: 0, attachments: 0, inFlight: 0 });
+});
+
+const MODEL = { model: 'claude-opus-5-5', effort: 'high' };
+
+test('a reply asked for while its chat is being deleted is refused, and the chat is gone afterwards', async () => {
+  const store = await import('../src/core/ask/store.mjs');
+  const thread = store.createThread();
+  const deleting = mod._testing.deleteAskThreadFully(thread.id);
+  const r = await mod._testing.startAskTurn({ threadId: thread.id, thread, ctx: {}, ...MODEL, text: 'late' });
+  await deleting;
+  assert.deepEqual([r.status, r.error], [409, 'thread is being deleted']);
+  assert.deepEqual([store.getThread(thread.id), mod._testing.askJobs.has(thread.id)], [null, false]);
+});
+
+test('deleting a chat ends well when its tool tabs cannot be closed: nothing stays marked as being deleted', async (t) => {
+  const store = await import('../src/core/ask/store.mjs');
+  const { id } = store.createThread();
+  t.mock.method(mod._testing.toolTabs, 'dropScope', () => { throw new Error('no tabs'); });
+  assert.equal((await del(`/api/ask/threads/${id}`)).status, 200);
+  assert.deepEqual([store.getThread(id), mod._testing.askDeleting.has(id)], [null, false]);
+});
+
+test('a reply that gets ready while its chat is being deleted is stopped', async () => {
+  const { createThread } = await import('../src/core/ask/store.mjs');
+  const { id } = createThread();
+  const stops = [];
+  const job = { turn: null, status: 'running', graceTimer: null };
+  const readyMeanwhile = { detach: () => { job.turn = { stop: () => stops.push(id) }; } };
+  mod._testing.askJobs.set(id, job);
+  mod._testing.askFollowers.set(id, new Set([readyMeanwhile]));
+  await mod._testing.deleteAskThreadFully(id);
+  assert.deepEqual([stops, mod._testing.askJobs.has(id)], [[id], false]);
+});
+
+test('events that waited for a reply are answered one at a time: the second waits for the end of the first answer', async () => {
+  const { ctx } = mod._testing;
+  const { id } = (await import('../src/core/ask/store.mjs')).createThread();
+  const answered = [];
+  ctx.askDeferred.set(id, ['first', 'second'].map((name) => async () => { answered.push(name); return { ok: true }; }));
+  await ctx.drainAskDeferred(id);
+  assert.deepEqual(answered, ['first']);
+  await ctx.drainAskDeferred(id);
+  assert.deepEqual(answered, ['first', 'second']);
+});
+
+test('an event that comes while the answer to an earlier one fails to start is still answered', async () => {
+  const { ctx } = mod._testing;
+  const { id } = (await import('../src/core/ask/store.mjs')).createThread();
+  const answered = [];
+  const later = async () => { answered.push('later'); return { ok: true }; };
+  ctx.askDeferred.set(id, [async () => { ctx.askDeferred.set(id, [later]); return { ok: false, error: 'no model' }; }]);
+  await ctx.drainAskDeferred(id);
+  assert.deepEqual([answered, ctx.askDeferred.has(id)], [['later'], false]);
 });
 
 test('attachment download: text/plain + nosniff + inline (an HTML attachment too, never text/html); wrong thread 404; bad shape 400', async () => {
@@ -1111,4 +1158,19 @@ test('DELETE /api/ask/threads/:id broadcasts ask-thread-deleted naming the chat;
   await settle();
   assert.deepEqual(deleted(), [{ type: 'ask-thread-deleted', threadIds: [id] }], 'one frame, threadId-less; none for the 404');
   ws.close();
+});
+
+test('DELETE /api/ask/threads on a shared sign-in deletes that person\'s chats only, and its frame names them, so nobody else\'s open chat closes', async (t) => {
+  const store = await import('../src/core/ask/store.mjs');
+  const [ada, bob] = ['ada@example.com', 'bob@example.com'].map((createdBy) => store.createThread({ createdBy }).id);
+  const frames = [];
+  const ws = { OPEN: 1, readyState: 1, send: (x) => frames.push(JSON.parse(x)) };
+  mod._testing.sockets.add(ws);
+  Object.assign(process.env, { WORCA_IDENTITY_HEADER: 'x-test-user', WORCA_IDENTITY_TRUSTED_PROXIES: '127.0.0.1,::1' });
+  t.after(() => { delete process.env.WORCA_IDENTITY_HEADER; delete process.env.WORCA_IDENTITY_TRUSTED_PROXIES; mod._testing.sockets.delete(ws); });
+  const r = await fetch(`${base}/api/ask/threads`, { method: 'DELETE', headers: { 'x-test-user': 'bob@example.com' } });
+  assert.equal(r.status, 200);
+  assert.ok(store.getThread(ada));
+  const { threadIds } = frames.find((f) => f.type === 'ask-history-cleared');
+  assert.deepEqual([threadIds?.includes(bob), threadIds?.includes(ada)], [true, false]);
 });

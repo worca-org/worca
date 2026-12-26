@@ -168,6 +168,17 @@ test('a plain chat lists the designs it asked for (designs.origin_thread_id), th
   } finally { designs.deleteDesign(asked.id); }
 });
 
+test('on a shared sign-in a chat that names another person\'s design does not list it', async (t) => {
+  const designs = await import('../src/core/design/store.mjs');
+  const [ada, bob] = ['ada@example.com', 'bob@example.com'].map((by) => designs.createDesign({ kind: 'web', title: by }, { by }).id);
+  const { id } = store.createThread({ createdBy: 'bob@example.com' });
+  store.appendMessage(id, { role: 'assistant', text: `See ${ada} and ${bob}.`, status: 'done' });
+  Object.assign(process.env, { WORCA_IDENTITY_HEADER: 'x-test-user', WORCA_IDENTITY_TRUSTED_PROXIES: '127.0.0.1,::1' });
+  t.after(() => { delete process.env.WORCA_IDENTITY_HEADER; delete process.env.WORCA_IDENTITY_TRUSTED_PROXIES; for (const d of [ada, bob]) designs.deleteDesign(d); });
+  const r = await fetch(`${base}/api/ask/threads/${id}/overview`, { headers: { 'x-test-user': 'bob@example.com' } });
+  assert.deepEqual((await r.json()).artifacts.map((x) => x.designId), [bob]);
+});
+
 test('a design chat with no project: its tools work in the design\'s folder; a plain chat with no project is refused', async () => {
   const { designWorkDir } = await import('../src/core/design/paths.mjs');
   await mkdir(designWorkDir(DZ_ID), { recursive: true });

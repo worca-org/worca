@@ -5,7 +5,8 @@ import { ntHash, ntowfv2, parseType3 } from '../../src/core/ntlm.mjs';
 export async function startFakeUpstream({ scheme = 'ntlm', offer = null, user = 'User', domain = 'Domain',
   password = 'Password', originPort, closeOn407 = false, silent = false, headNoBody407 = true,
   afterType3 = null, status = 200, statusChallenge = false, rejectDelayMs = 0, holdType3 = false,
-  algorithm = 'SHA-256', realm = 'ACME', forgetAuthAfter = null, forgetDelayMs = 0, staleOnce = false, early = false, hold407 = false, headBody = false } = {}) {
+  algorithm = 'SHA-256', realm = 'ACME', forgetAuthAfter = null, forgetDelayMs = 0, staleOnce = false, early = false, hold407 = false, headBody = false,
+  reply = (method, target) => `upstream relayed ${method} ${target}` } = {}) {
   const stats = { sockets: 0, closed: 0, type1: 0, type3: 0, basic: 0, digest: 0, stale: 0, bodyBytes: 0, heads: [], authHeaders: [] };
   const sockets = new Set();
   const held = [];
@@ -145,7 +146,7 @@ export async function startFakeUpstream({ scheme = 'ntlm', offer = null, user = 
         o.on('error', () => sock.destroy());
         return 'return';
       }
-      const body = `upstream relayed ${method} ${target}`;
+      const body = reply(method, target);
       sock.write(`HTTP/1.1 200 OK\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${method === 'HEAD' && !headBody ? '' : body}`);
       return 'continue';
     }

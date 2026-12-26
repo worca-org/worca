@@ -372,6 +372,33 @@ test('chat flow C15, workflowTests on: the door checks the workflows\' live vers
   if (runs.get(t1)) { await (await post('/api/stop', { runId: t1 })).arrayBuffer(); await untilSettled(t1); }
 });
 
+test('a sequence whose last run reads done but still commits its work does not end, so its pull request waits for that work', async () => {
+  const seqs = await import('../src/core/run-sequences.mjs');
+  const { markTicketFired } = await import('../src/core/scheduler.mjs');
+  const { seedPipelineRow } = await import('./helpers/db-seed.mjs');
+  const { _testing: { ctx: { runSequences } } } = mod;
+  const line = seqs.createRunSequence({ id: seqs.newSequenceId(), title: 'Last commit', projectKey: gitKey, projectDir: dir, sourceBranch: 'main', pr: { open: 'none', mode: 'one' },
+    members: ['One', 'Two'].map((title) => ({ title, request: { projectDir: dir, title, prompt: title, mock: true }, dependsOn: [] })) });
+  for (const [i, m] of line.members.entries()) {
+    const pipelineId = `7c00000${i}`;
+    seedPipelineRow({ id: pipelineId, projectKey: gitKey, title: m.title, status: 'done', startedAt: new Date().toISOString() });
+    markTicketFired(m.ticketId, { pipelineId });
+    seqs.noteMemberPipeline(m.ticketId, pipelineId);
+  }
+  const ticketId = line.members[1].ticketId;
+  const last = { id: ticketId, kind: 'run', orch: {}, pipelineId: '7c000001', status: 'done', settled: false, events: [], pendingQuestion: null };
+  const ended = [];
+  const off = seqs.onSequenceEvent((e) => { if (e.id === line.id) ended.push(e.type); });
+  runs.set(ticketId, last);
+  try {
+    await runSequences.noteSequenceStatesNow();
+    assert.deepEqual(ended, []);
+    last.settled = true;
+    await runSequences.noteSequenceStatesNow();
+    assert.deepEqual(ended, ['ended']);
+  } finally { runs.delete(ticketId); off?.(); }
+});
+
 test('chat flow C15 (review focus 4): the one pull request does not open when the planning run ends; the sequence is not ended', async () => {
   const seqs = await import('../src/core/run-sequences.mjs');
   const { _testing: { ctx: { runSequences } } } = mod;

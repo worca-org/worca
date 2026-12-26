@@ -204,3 +204,13 @@ test('#1450: GET /api/settings exposes roleDefaults and claudeAuth; GET /api/run
   assert.deepEqual(d.effectiveRoles.claude.quick, { model: 'claude-haiku-4-5', source: 'role' });
   await post('/api/settings', { modelRoles: { claude: { deep: null, quick: null } } });
 });
+
+test('a role keeps an effort that its model does not offer, which a step would refuse', async () => {
+  const pick = { model: 'claude-haiku-4-5', effort: 'max' };
+  const step = await post('/api/settings', { stepModels: { claude: { reviewer: pick } } });
+  assert.equal(step.status, 400, 'this model has no such effort');
+  const role = await post('/api/settings', { modelRoles: { claude: { quick: pick } } });
+  assert.equal(role.status, 200, JSON.stringify(role.body));
+  assert.deepEqual(role.body.modelRoles.claude.quick, pick);
+  await post('/api/settings', { modelRoles: { claude: { quick: null } } });
+});

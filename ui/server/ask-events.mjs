@@ -29,13 +29,11 @@ function askChangesAction(req, threadId) {
 }
 
 function flipCard(threadId, cardId, asked) {
-  // Why: A failure can quote a tool's output: unredacted, a token in it is stored and reaches the chat model.
   const patch = asked && asked.state === 'failed' ? deepStrings(asked, redactAskText) : asked;
   const block = askUpdateCardBlock(threadId, cardId, patch);
   if (!block) return null;
   if (block.from) { const w = widgetCardFlipped(threadId, block); if (w.changed) ctx.broadcast({ type: 'ask-widgets', threadId, rev: w.rev }); }
   const job = ctx.askInFlight(threadId);
-  // Why: updateBlock replaces `card` whole: a partial patch would drop its other keys from the saved card.
   const livePatch = patch && patch.card ? { ...patch, card: block.card } : patch;
   const live = job && job.turn && job.turn.reducer ? job.turn.reducer.updateBlock(cardId, livePatch) : null;
   if (!live) {

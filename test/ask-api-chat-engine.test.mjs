@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
+after(endTurnsAndServer);
 useTempHome(after);
 let sandboxHome, srv, base, store, mod;
 const prevEnv = {};
@@ -20,11 +22,13 @@ before(async () => {
   base = `http://127.0.0.1:${srv.address().port}`;
   store = await import('../src/core/ask/store.mjs');
 });
-after(async () => {
+const waitForEveryTurnWhileTheMockIsOn = () => waitFor(() => [...mod._testing.askJobs.values()].every((j) => j.status !== 'running'));
+async function endTurnsAndServer() {
+  await waitForEveryTurnWhileTheMockIsOn();
   if (srv) await Promise.race([new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }), new Promise((r) => { const t = setTimeout(r, 500); t.unref?.(); })]);
   for (const k of Object.keys(prevEnv)) { if (prevEnv[k] === undefined) delete process.env[k]; else process.env[k] = prevEnv[k]; }
   await rm(sandboxHome, { recursive: true, force: true });
-});
+}
 
 function codexChat() {
   const t = store.createThread();
@@ -108,7 +112,6 @@ test('a Cursor catalog model is an unknown model to Ask: refused before anything
 });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-// Why: A turn that outlives after(), which drops WORCA_MOCK, starts the real engine CLI.
 async function idle(id) {
   for (let i = 0; i < 500 && mod._testing.askJobs.get(id)?.status === 'running'; i++) await sleep(10);
   assert.notEqual(mod._testing.askJobs.get(id)?.status, 'running', 'the turn settled');
@@ -209,6 +212,35 @@ test('refused, nothing changes: a running turn, a model the destination does not
   const back = await SWITCH(id, { engine: 'codex', model: 'gpt-5.5', effort: 'low', dropTurns: backPlan.body.transcript.droppedTurns });
   assert.equal(back.status, 200, JSON.stringify(back.body));
   assert.deepEqual([store.getThread(id).engine, store.getThread(id).sessionId], ['codex', null], 'a fresh Codex session, not the old one');
+});
+
+test('what lands in the chat while a switch runs its checks counts: a reply, another switch and new turns refuse it, and nothing changes', async (t) => {
+  const { ctx } = mod._testing;
+  const textOf = ctx.askEngineSwitchText;
+  const during = async (land) => {
+    const id = codexChat();
+    t.mock.method(ctx, 'askEngineSwitchText', (...a) => { queueMicrotask(() => land(id)); return textOf(...a); }, { times: 1 });
+    const { status, body } = await SWITCH(id, { engine: 'claude', model: 'claude-opus-5-5', effort: 'high', dropTurns: 0 });
+    mod._testing.askJobs.delete(id);
+    return { id, answer: [status, body.code], dropped: body.droppedTurns };
+  };
+  const reply = await during((id) => mod._testing.askJobs.set(id, { status: 'running' }));
+  assert.deepEqual([reply.answer, store.getThread(reply.id).engine], [[409, 'TURN_IN_FLIGHT'], 'codex']);
+  const other = await during((id) => store.switchThreadEngine(id, { engine: 'claude', model: 'claude-sonnet-5', effort: 'high', text: 'moved', blocks: [] }));
+  assert.deepEqual([other.answer, store.getThread(other.id).model], [[409, 'engine-changed'], 'claude-sonnet-5']);
+  const turns = await during((id) => { for (const c of 'xy') { store.appendMessage(id, { role: 'user', text: c.repeat(250_000) }); store.appendMessage(id, { role: 'assistant', text: 'ok', status: 'done', engine: 'codex' }); } });
+  assert.deepEqual([turns.answer, store.getThread(turns.id).engine], [[409, 'confirm-dropped-turns'], 'codex']);
+  assert.ok(turns.dropped >= 1);
+});
+
+test('a switch is written in one go with its last look at the chat: no reply can start in between', async (t) => {
+  const { ctx } = mod._testing;
+  const textOf = ctx.askEngineSwitchText;
+  const id = codexChat();
+  const engines = [];
+  t.mock.method(ctx, 'askEngineSwitchText', (...a) => { queueMicrotask(() => engines.push(store.getThread(id).engine)); return textOf(...a); });
+  assert.equal((await SWITCH(id, { engine: 'claude', model: 'claude-opus-5-5', effort: 'high' })).status, 200);
+  assert.deepEqual(engines, ['codex', 'claude', 'claude'], 'the preview, the last look, the write');
 });
 
 test('after a switch an event turn runs on the new engine', async () => {

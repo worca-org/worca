@@ -43,22 +43,22 @@ const api = async (method, path, body) => {
   return { status: res.status, body: await res.json().catch(() => null) };
 };
 const newestRow = () => getDb().prepare('SELECT id, status, stepper FROM pipelines ORDER BY started_at DESC, rowid DESC LIMIT 1').get();
-// Why: The answer comes before the row: without notId this returns the previous test's finished run.
-async function waitForRow(pred, notId = null) {
+async function waitForRowNewerThan(newestIdBeforeThePost, pred) {
   for (let i = 0; i < 600; i += 1) {
     const row = newestRow();
-    if (row && row.id !== notId && pred(row)) return row;
+    if (row && row.id !== newestIdBeforeThePost && pred(row)) return row;
     await new Promise((r) => setTimeout(r, 100));
   }
   throw new Error('timed out waiting for the pipelines row');
 }
 const newestId = () => newestRow()?.id ?? null;
+const TRIES_THAT_LAST_WHILE_THE_WHOLE_SUITE_RUNS = 1800;
 
 test('wf_auto with humanInLoop:false decides and runs to done; the manifest records the decision', async () => {
   const prev = newestId();
   const r = await api('POST', '/api/run', { projectDir: await runDir(), prompt: 'demo task', workflowId: 'wf_auto', humanInLoop: false, mock: true });
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  const row = await waitForRow((x) => x.status === 'done', prev);
+  const row = await waitForRowNewerThan(prev, (x) => x.status === 'done');
   const stepper = JSON.parse(row.stepper);
   assert.equal(stepper.auto.status, 'decided');
   assert.equal(stepper.auto.humanInLoop, false);
@@ -71,7 +71,7 @@ test('humanInLoop falls back to the project switch, and a question can be answer
   const prevOff = newestId();
   const r1 = await api('POST', '/api/run', { projectDir: off, prompt: 'demo task', workflowId: 'wf_auto', mock: true });
   assert.equal(r1.status, 200);
-  await waitForRow((x) => x.status === 'done', prevOff);
+  await waitForRowNewerThan(prevOff, (x) => x.status === 'done');
 
   const on = await runDir();
   const prevOn = newestId();
@@ -79,8 +79,7 @@ test('humanInLoop falls back to the project switch, and a question can be answer
   assert.equal(r2.status, 200);
   let row = null;
   let seen = null;
-  // Why: Not fewer tries: while the whole suite runs, a 60 s limit failed now and then.
-  for (let i = 0; i < 1800 && !row; i += 1) {
+  for (let i = 0; i < TRIES_THAT_LAST_WHILE_THE_WHOLE_SUITE_RUNS && !row; i += 1) {
     const a = await api('POST', '/api/answer', { runId: r2.body.runId, id: 'auto-1', payload: { decision: 'cancel' } });
     assert.ok(a.status === 200 || a.status === 409, `answer status ${a.status}`);
     const latest = newestRow();
@@ -98,10 +97,10 @@ test('wf_auto reaches the workspace lookup (an unknown id is 404); a saved workf
   const prev = newestId();
   const r = await api('POST', '/api/run', { projectDir: await runDir(), prompt: 'demo task', workflowId: 'wf_default', humanInLoop: false, mock: true });
   assert.equal(r.status, 200, 'a saved workflow accepts the field and ignores it');
-  const row = await waitForRow((x) => x.status === 'running', prev);
+  const row = await waitForRowNewerThan(prev, (x) => x.status === 'running');
   assert.equal(JSON.parse(row.stepper).auto, undefined, 'a saved workflow carries no auto block');
   assert.equal((await api('POST', '/api/stop', { runId: r.body.runId })).status, 200);
-  await waitForRow((x) => x.status === 'stopped', prev);
+  await waitForRowNewerThan(prev, (x) => x.status === 'stopped');
 });
 
 async function seedWorkspace() {
@@ -118,11 +117,11 @@ test('wf_auto on a workspace with humanInLoop:false decides without a proposal q
   const r = await api('POST', '/api/run', { workspaceId, prompt: 'demo task', workflowId: 'wf_auto', humanInLoop: false, mock: true });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   let asked = null;
-  const row = await waitForRow((x) => {
+  const row = await waitForRowNewerThan(prev, (x) => {
     const pq = runs.get(r.body.runId)?.pendingQuestion;
     if (pq && pq.kind === 'workflow') asked = pq;
     return x.status === 'done';
-  }, prev);
+  });
   assert.equal(asked, null, 'no proposal question on a run with human in the loop off');
   const stepper = JSON.parse(row.stepper);
   assert.equal(stepper.auto.status, 'decided');
@@ -144,6 +143,6 @@ test('wf_auto on a workspace defaults human in the loop on: the run parks on the
   assert.equal(pq.kind, 'workflow');
   assert.equal(pq.id, 'auto-1');
   assert.equal((await api('POST', '/api/answer', { runId: r.body.runId, id: pq.id, payload: { decision: 'cancel' } })).status, 200);
-  const row = await waitForRow((x) => x.status === 'stopped', prev);
+  const row = await waitForRowNewerThan(prev, (x) => x.status === 'stopped');
   assert.equal(JSON.parse(row.stepper).auto.status, 'deciding', 'cancelled before any graph was adopted');
 });

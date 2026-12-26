@@ -17,7 +17,6 @@ import { readWorkspace } from '../../src/core/workspaces.mjs';
 import { errText } from '../../src/shared/error-text.mjs';
 
 export function createAskThreads(ctx) {
-// Why: A turn started while its chat is being deleted would outlive the chat and hold a turn slot.
 const askDeleting = new Set();
 const ASK_JOB_MAX_BUFFER = 5000;
 const askDeferred = new Map();
@@ -66,14 +65,12 @@ async function switchThreadScope(threadId, scope, { divider = true } = {}) {
 
 async function drainAskDeferred(threadId) {
   for (;;) {
-    // Why: Read again each round: an event that came during `next()` is in a new array and would be missed.
     const queue = askDeferred.get(threadId);
     if (!queue || !queue.length) return;
     const next = queue.shift();
     if (!queue.length) askDeferred.delete(threadId);
     let r = null;
     try { r = await next(); } catch (e) { r = { ok: false, error: errText(e) }; }
-    // Why: The end of that turn drains the rest: starting the next one now is refused and its event is lost.
     if (r && r.ok) return;
     if (r && r.skipped) continue;
     postAskSystemNotice(threadId, `Chat could not reply to an event: ${(r && r.error) || 'unknown error'}`);
@@ -169,7 +166,6 @@ async function deleteAskThreadFully(id) {
   askDeleting.add(id);
   askDeferred.delete(id);
   await ctx.closeChatTerminals(id, 'chat deleted');
-  // Why: A throw here, before the `try` below, leaves the chat marked as deleting: it refuses every message.
   try { ctx.toolTabs.dropScope(tabScope('chat', id)); } catch {}
   try {
     const stopJob = () => {
@@ -188,7 +184,6 @@ async function deleteAskThreadFully(id) {
       ctx.askFollowers.delete(id);
     }
     const { removed } = await askRemoveThreadWorktrees(id);
-    // Why: Stop again: a turn still starting at the first stop would run on for a deleted chat, unstoppable.
     const job = stopJob();
     const deleted = askDeleteThread(id);
     cancelSuggestion(id);

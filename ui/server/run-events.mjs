@@ -379,7 +379,6 @@ function runQuestionResolved(entry, pq, { reason, by = null, payload = null } = 
         }
       } catch {}
     }
-  // Why: The run has already taken the answer: a chat error must not make it look refused.
   } catch {}
 }
 

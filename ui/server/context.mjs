@@ -1,4 +1,3 @@
-// Why: Read ctx.x at the moment of use: at the top of a module it is undefined, or stays the old value.
 import { EventEmitter } from 'node:events';
 import { getThread as askGetThread } from '../../src/core/ask/store.mjs';
 import { isSurfaceMode } from '../../src/core/ask/thread-modes.mjs';
@@ -16,7 +15,6 @@ const sockets = new Set();
 
 const askBus = new EventEmitter(); askBus.setMaxListeners(0);
 function broadcast(obj) {
-  // Why: A listener that throws must not keep the frame from the open tabs or throw into the running turn.
   if (obj && typeof obj.type === 'string' && obj.type.startsWith('ask-') && typeof obj.threadId === 'string') { try { askBus.emit(obj.threadId, obj); } catch {} }
   const text = JSON.stringify(obj);
   const designOwner = ctx.designBuilds.frameOwner(obj);
@@ -36,7 +34,6 @@ function broadcast(obj) {
   }
 }
 
-// Why: Sent to every viewer of a shared sign-in, an ask frame shows them another person's chat while it streams.
 const ASK_OWNER_CACHE = new Map();
 function askFrameOwner(obj) {
   if (!obj || typeof obj.threadId !== 'string' || typeof obj.type !== 'string' || !obj.type.startsWith('ask-')) return null;
@@ -56,7 +53,6 @@ function askFrameComposer(obj) {
   if (!obj || typeof obj.threadId !== 'string') return false;
   if (ASK_MODE_CACHE.has(obj.threadId)) return isSurfaceMode(ASK_MODE_CACHE.get(obj.threadId));
   let mode = null;
-  // Why: A mode that cannot be read hides the frame: false would stream a composer chat to the extension.
   try { mode = askGetThread(obj.threadId)?.mode || null; } catch { return true; }
   if (ASK_MODE_CACHE.size > 5000) ASK_MODE_CACHE.clear();
   ASK_MODE_CACHE.set(obj.threadId, mode);

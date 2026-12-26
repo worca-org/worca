@@ -2,6 +2,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { writeFile, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { WebSocket } from 'ws';
@@ -154,6 +155,16 @@ test('remote mode: open-in-editor is refused on a hosted deployment (403 ACTIONS
   const r = await remote('POST', `/api/runs/${id}/open-in-editor?projectKey=${key}`, { file: 'README.md', line: 1 });
   assert.equal(r.status, 403);
   assert.equal(r.body.code, 'ACTIONS_DISABLED');
+});
+
+test('remote mode: trying an editor or terminal command is refused while actions are off, and the command never runs', async () => {
+  const ran = join(homeDir, 'tried.txt');
+  const line = `${NODE} -e "require('fs').writeFileSync(process.argv[1], 'x')" "${ran}"`;
+  for (const send of [remote, local]) {
+    const r = await send('POST', '/api/actions/launchers/try', { kind: 'editor', line });
+    assert.deepEqual([r.status, r.body.code], [403, 'ACTIONS_DISABLED'], send.name);
+  }
+  assert.equal(existsSync(ran), false);
 });
 
 test('remote mode: the config can still be edited while actions are off (D4)', async () => {

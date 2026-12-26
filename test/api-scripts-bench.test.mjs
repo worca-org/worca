@@ -1,5 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { rm, mkdir, writeFile } from 'node:fs/promises';
 import { existsSync, mkdirSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
@@ -10,7 +11,7 @@ import { tmpDir } from './helpers/tmp.mjs';
 import { leaveWhileOpening } from './helpers/early-leave.mjs';
 import { watchOpens } from './helpers/fs-gate.mjs';
 
-let homeDir, srv, base, wsBase, runs, prevHome, bootMaintenance, benchRoot;
+let homeDir, srv, base, wsBase, ctx, runs, prevHome, bootMaintenance, benchRoot;
 const JSONH = { 'Content-Type': 'application/json' };
 
 before(async () => {
@@ -42,8 +43,8 @@ export default async function ({ params, outputs }) {
     verdict: { filename: 'echo-{cycle}.json' },
   }));
   const mod = await import('../ui/server.mjs');
-  runs = mod._testing.ctx.runs;
-  ({ bootMaintenance } = (await import('../ui/server/boot-maintenance.mjs')).createBootMaintenance(mod._testing.ctx));
+  ({ ctx, ctx: { runs } } = mod._testing);
+  ({ bootMaintenance } = (await import('../ui/server/boot-maintenance.mjs')).createBootMaintenance(ctx));
   ({ benchRoot } = await import('../src/core/script-bench.mjs'));
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -118,6 +119,15 @@ test('POST /api/scripts/bench -> {benchId}; the entry streams lines and one done
       } },
     ]);
   } finally { ws.close(); }
+});
+
+test('a bench that prints more lines than are kept still numbers its frames on, or the page would drop them', () => {
+  const orch = new EventEmitter();
+  const entry = { benchId: 'bench_long', orch, status: 'running', events: [] };
+  ctx.wireScriptBench(entry);
+  for (let i = 0; i < ctx.MAX_BUFFER + 2; i += 1) orch.emit('scriptbench-line', { text: 'x' });
+  assert.equal(entry.events.length, ctx.MAX_BUFFER);
+  assert.deepEqual(entry.events.slice(-2).map((e) => e.seq), [ctx.MAX_BUFFER + 1, ctx.MAX_BUFFER + 2]);
 });
 
 test('WS ?benchId= and {type:"subscribe",benchId} both replay the buffer', async () => {

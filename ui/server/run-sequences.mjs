@@ -43,7 +43,6 @@ onSequenceEvent((e) => { if (e && e.type === 'ended') sequencePrStep(e.id); });
 
 const cardsStarting = new Set();
 
-// Why: A done run still commits its work: with isLiveRun the sequence's one pull request would miss it.
 const isLive = (id) => ctx.liveProbe({ id, pipelineId: id });
 
 async function checkShared({ shared, projectDir, workflow, workflows = [], askLink, actor = null }) {
@@ -224,7 +223,6 @@ async function tellSequenceStop(view, stop) {
   const grown = isGrowStop(stop);
   const planning = !grown && (view.members || []).some((m) => m.plans && m.position === stop.position);
   const text = grown ? growStopText(view) : '';
-  // Why: A failed read must not throw: a stop is told only once, so this one would never be told.
   const noRetry = (grown || planning) && view.grow
     ? Boolean(await planAgainRefusal(view.id, view.grow, growDeps()).catch(() => null)) : false;
   const head = endSentence(sequenceStopHead({ title: stop.title, reason: stop.reason, reviewReason: stop.reviewReason }));

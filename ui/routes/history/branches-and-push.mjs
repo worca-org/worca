@@ -18,7 +18,6 @@ app.post('/api/push', async (req, res) => {
   const b = state.branch || {};
   if (b.sameAsSource !== true) return res.status(409).json({ error: 'only a run on its source branch is pushed here. Create a PR instead' });
   if (state.target === 'workspace') return res.status(409).json({ error: 'a workspace run is pushed per project by hand (see its merge-back banner)' });
-  // Why: The run record can be edited: an unchecked branch name would reach git push as an option.
   if (!state.projectDir || !b.source || !isSafeBranchName(b.source)) return badRequest(res, 'pipeline has no branch info to push');
   if (!(b.mergeBack && b.mergeBack.merged === true)) {
     return res.status(409).json({ error: `the run's work is not on ${b.source} (not merged back). Merge it by hand first` });

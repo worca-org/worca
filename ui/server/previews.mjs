@@ -35,7 +35,6 @@ function handlePreview(req, res) {
     if (!res.headersSent) sendPreviewNote(res, 502, 'UPSTREAM', 'The preview failed.');
   });
 }
-// Why: Upgrades bypass express: a gate not repeated here by hand does not hold for WebSockets.
 async function upgradePreview(req, socket, head) {
   const refuse = (status, text) => { socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`, () => socket.destroy()); };
   socket.on('error', () => socket.destroy());
@@ -94,7 +93,6 @@ const tabTools = createTabTools({
     const att = askAddAttachment(threadId, null, { name, kind: 'image', mime: 'image/png', data: png });
     return { id: att.id, name: att.name, bytes: att.bytes };
   },
-  // Why: Only ask-* frames stay with the chat's owner: under another name every signed-in person gets it.
   notify: (threadId, extra = {}) => ctx.broadcast({ type: 'ask-tool-tabs', threadId, ...extra }),
   fileTarget: async (threadId, input) => {
     const mf = input.member ? await ctx.chatToolFolder(threadId, null, { trusted: true, member: input.member }) : null;

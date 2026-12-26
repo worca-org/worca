@@ -442,6 +442,15 @@ test('chat flow C15: while the planning workflow leaves no plan index (edited si
   }
 });
 
+test('a planning stop is still told, with Plan again on its card, when the workflows cannot be read', async () => {
+  const s = await grownStop(GROW_SENTENCES[1][0]);
+  getDb().exec('ALTER TABLE workflows RENAME TO workflows_away');
+  try { await sequences.noteSequenceStatesNow(); } finally { getDb().exec('ALTER TABLE workflows_away RENAME TO workflows'); }
+  const [block] = stopCards(s.threadId);
+  assert.deepEqual([block?.card.reason, block?.card.noRetry], ['no-plans', undefined]);
+  assert.equal(stopNotices().filter((n) => n.ticketId === s.ticket).length, 1);
+});
+
 test('chat flow C15, workflowTests on: Plan again reads the planning and build workflows\' live versions, not their drafts', async () => {
   const { withLiveVersion } = await import('./helpers/workflow-live.mjs');
   const { GRAPH_DEFAULT_WORKFLOW } = await import('../src/core/graph/builtin-workflows.mjs');

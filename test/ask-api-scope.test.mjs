@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { rm } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
 
@@ -9,6 +9,7 @@ import { checkRows } from './helpers/rows.mjs';
 import { scopeRefusalText, noProjectRunText, scopeEventPrompt } from '../src/core/ask/scope.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
+after(endTurnsAndServer);
 useTempHome(after);
 
 let homeDir, srv, base, wsBase, mod, prevHome;
@@ -33,7 +34,10 @@ before(async () => {
   wsBase = `ws://127.0.0.1:${port}/ws`;
 });
 
-after(async () => {
+const waitForEveryTurnWhileTheMockIsOn = () => waitFor(() => [...mod._testing.askJobs.values()].every((j) => j.status !== 'running'));
+
+async function endTurnsAndServer() {
+  await waitForEveryTurnWhileTheMockIsOn();
   if (srv) {
     await Promise.race([
       new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
@@ -44,7 +48,7 @@ after(async () => {
   delete process.env.WORCA_MOCK;
   await rm(homeDir, { recursive: true, force: true });
   for (const d of [androidDir, iosDir]) if (d) await rm(d, { recursive: true, force: true });
-});
+}
 
 const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH, body: JSON.stringify(body) });
 const patch = (p, body) => fetch(`${base}${p}`, { method: 'PATCH', headers: JSONH, body: JSON.stringify(body) });
@@ -83,6 +87,20 @@ test('P4 the cards: line names a scope-switch card by its summary', async () => 
   const t = cardThread();
   const { cards } = await mod._testing.resolveAskContext(t.id, {}, []);
   assert.deepEqual((cards || []).filter((c) => c.id === CARD), [{ id: 'card_0000ab01', type: 'scope-switch', state: 'proposed', summary: 'Shop Android / Shop IOS' }]);
+});
+
+test('a lookup that throws takes only its own line from what a chat turn is told: the turn goes on', async (t) => {
+  await idle();
+  const { _resetForTests } = await import('../src/core/db.mjs');
+  t.after(() => { _resetForTests(); process.env.WORCA_HOME = homeDir; });
+  _resetForTests();
+  process.env.WORCA_HOME = join(homeDir, 'a-file');
+  await writeFile(process.env.WORCA_HOME, '');
+  const page = { view: 'runs', pageProjectKey: ios.key, pageWorkspaceId: 'wks-shop-0000abcd', tmScope: `project:${ios.key}`, tpScope: `project:${ios.key}`, pipelineId: '5e6f7099' };
+  for (const scope of [{ projectKey: android.key }, { workspaceId: 'wks-shop-0000abcd' }]) {
+    const { now, security, ...told } = await mod._testing.resolveAskContext('ask_00000000', { ...page, ...scope });
+    assert.deepEqual(told, { pinned: true, view: 'runs' });
+  }
 });
 
 test('P4 No project: a new chat starts in it; pinned:false strips every page target (the run context still rides); a context without `pinned` names its scope by key, never by projectDir', async () => {
@@ -435,11 +453,9 @@ test('the project or workspace page on screen: named apart from the scope, a top
   assert.deepEqual([gone.pageProject, gone.pageWorkspace], [undefined, undefined], 'a vanished row is an absent line');
   const none = await mod._testing.resolveAskContext(t.id, { view: 'project-detail', pinned: false, pageProjectKey: 'no-project-00000000' }, []);
   assert.equal(none.pageProject, undefined, 'No project is never a page on screen');
-  // Why: A turn that outlives after(), which drops WORCA_MOCK, starts the real claude.
-  await idle();
 });
 
-test('scope from a pasted link: a No-project send switches to the one project the link matches; a pinned scope, a declined card, a switch-back and a composer chat never do; two matches give a hint; a remote login never leaves the server', async () => {
+test('scope from a pasted link: a No-project send switches to the one project the link matches; a pinned scope, a declined card, a switch-back and a composer chat never do; two matches give a hint; a remote login never leaves the server', async (tc) => {
   const { mkdir, writeFile } = await import('node:fs/promises');
   const { addProject } = await import('../src/core/projects.mjs');
   const dirs = [];
@@ -590,6 +606,17 @@ test('scope from a pasted link: a No-project send switches to the one project th
         assert.equal((await r.json()).scope, undefined);
         assert.deepEqual(store.getThread(t.id).context, { view: 'chat', pinned: false });
         assert.equal(autoNotices(t.id).length, 1, 'only the first switch');
+        await idle();
+      } },
+      { name: 'R4b another tab picks a project while the message is being checked: the link does not switch the chat away from it', run: async () => {
+        await idle();
+        const t = threadWithHistory({ pinned: false });
+        const picked = tc.mock.method(mod._testing.ctx, 'askCredentialGate', async () => { store.updateThread(t.id, { context: { pinned: true, projectKey: ios.key } }); return null; });
+        const r = await post(`/api/ask/threads/${t.id}/messages`, { text: ISSUE, ...MODEL, context: NOPROJ });
+        picked.mock.restore();
+        assert.equal(r.status, 202, await r.clone().text());
+        assert.equal((await r.json()).scope, undefined);
+        assert.deepEqual(autoNotices(t.id), []);
         await idle();
       } },
       { name: 'R5 two projects on one origin: no switch, the prompt has a scope hint: line with both keys', run: async () => {

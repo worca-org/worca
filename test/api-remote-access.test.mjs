@@ -1,6 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { createHmac } from 'node:crypto';
 import { WebSocket } from 'ws';
 
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -15,15 +16,17 @@ const fakeCerts = certsFetch(keysRef);
 const realFetch = globalThis.fetch;
 let srv, port;
 
+function importServerThatKeepsTheStubbedFetch() {
+  globalThis.fetch = (url, opts) => (String(url) === CERTS_URL ? fakeCerts(url) : realFetch(url, opts));
+  return import('../ui/server.mjs');
+}
+
 before(async () => {
   process.env.WORCA_MOCK = '1';
   process.env.WORCA_ALLOWED_HOSTS = PUBLIC;
   process.env.WORCA_CF_ACCESS_TEAM_DOMAIN = TEAM;
   process.env.WORCA_CF_ACCESS_AUD = AUD;
-  // Why: Stub fetch before the import: the server keeps the one it finds and would ask the real network.
-  globalThis.fetch = (url, opts) => (String(url) === CERTS_URL ? fakeCerts(url) : realFetch(url, opts));
-  const mod = await import('../ui/server.mjs');
-  srv = mod.server;
+  srv = (await importServerThatKeepsTheStubbedFetch()).server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   port = srv.address().port;
 });
@@ -34,18 +37,20 @@ after(async () => {
   for (const k of ['WORCA_MOCK', 'WORCA_ALLOWED_HOSTS', 'WORCA_CF_ACCESS_TEAM_DOMAIN', 'WORCA_CF_ACCESS_AUD']) delete process.env[k];
 });
 
-function get(path, headers = {}) {
+function send(method, path, headers = {}, text) {
   return new Promise((res, rej) => {
-    const r = http.request({ host: '127.0.0.1', port, path, headers: { host: PUBLIC, ...headers } }, (resp) => {
+    const r = http.request({ host: '127.0.0.1', port, path, method, headers: { host: PUBLIC, ...headers } }, (resp) => {
       let body = '';
       resp.setEncoding('utf8');
       resp.on('data', (c) => { body += c; });
       resp.on('end', () => res({ status: resp.statusCode, body: body ? JSON.parse(body) : null }));
     });
     r.on('error', rej);
-    r.end();
+    r.end(text);
   });
 }
+const get = (path, headers) => send('GET', path, headers);
+const post = (path, headers, text) => send('POST', path, headers, text);
 const withToken = (claims) => ({ 'cf-access-jwt-assertion': signAccessJwt(key, claims) });
 
 test('no token from the public host -> 401 with a sign-in hint', async () => {
@@ -104,4 +109,20 @@ test('WebSocket upgrade: token required from the public host, refused otherwise'
   assert.equal(await wsOutcome({ host: PUBLIC, origin, ...withToken({ aud: 'other' }) }), 401);
   assert.equal(await wsOutcome({ host: 'evil.net', ...withToken() }), 403);
   assert.equal(await wsOutcome({ host: '127.0.0.1', origin: 'http://127.0.0.1' }), 'open', 'in-container');
+});
+
+test('a GitHub webhook needs no sign-in and no allowed host: its signature admits it', async (t) => {
+  t.after(() => { delete process.env.WORCA_GH_WEBHOOK_SECRET; });
+  process.env.WORCA_GH_WEBHOOK_SECRET = 'hook-secret';
+  const sign = (secret) => ({ host: 'hooks.example.net', 'content-type': 'application/json', 'x-github-event': 'ping', 'x-hub-signature-256': `sha256=${createHmac('sha256', secret).update('{}').digest('hex')}` });
+  assert.equal((await post('/api/ingress/github', sign('hook-secret'), '{}')).status, 200);
+  assert.equal((await post('/api/ingress/github', sign('other'), '{}')).status, 404);
+});
+
+test('the platform drains Worca before a deploy with its heartbeat token, without a sign-in', async (t) => {
+  t.after(() => { delete process.env.WORCA_HEARTBEAT_TOKEN; });
+  process.env.WORCA_HEARTBEAT_TOKEN = 'heartbeat';
+  assert.equal((await post('/api/drain', { authorization: 'Bearer other' })).status, 401);
+  const r = await post('/api/drain', { authorization: 'Bearer heartbeat' });
+  assert.deepEqual([r.status, r.body?.draining], [200, true]);
 });

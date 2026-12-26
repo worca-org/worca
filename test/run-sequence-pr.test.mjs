@@ -186,6 +186,13 @@ test('openSequencePr: title, description and watch overrides', async () => {
   assert.deepEqual([d.created[0].title, d.watched.length], ['T', 1], 'empty strings fall back');
 });
 
+test('openSequencePr: a pull request that was open already keeps the Watch setting it has', async () => {
+  const view = { id: 'seq_0123456789ab', title: 'T', sourceBranch: 'main', members: [{ position: 1, title: 'a', state: 'done', run: 'b1' }] };
+  const w = fakes({ states: { b1: kept('b1') }, result: { ok: true, pr: { url: 'https://github.com/o/r/pull/9', number: 9, state: 'OPEN', existed: true } } });
+  const r = await seqPr.openSequencePr(view, { actor: 'ana' }, w.deps);
+  assert.deepEqual([r.ok, r.existed, w.watched], [true, true, []]);
+});
+
 test('openSequencePr of a growing sequence: the planning run is never the head and gets no record', async () => {
   const view = { id: 'seq_0123456789ab', title: 'Team accounts', sourceBranch: 'main', members: [
     { position: 1, title: 'Plan: Team accounts', state: 'done', run: 'p1', plans: true },

@@ -1,41 +1,21 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
 
-import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
 import { createThread, appendMessage, linkRun, listMessages, updateThread, setArchived, getThread } from '../src/core/ask/store.mjs';
 import { RUN_EVENT_LIMITS, RUN_EVENT_SLOT_WAIT_MS } from '../src/core/ask/run-events.mjs';
 import { buildAskSpawnOptions } from '../src/core/ask/spawn.mjs';
 import { createPipeline, recordArtifact } from '../src/core/artifacts.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
 
-const ENV_KEYS = ['HOME', 'USERPROFILE', 'WORCA_HOME', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_MOCK', 'WORCA_FLAGS', 'WORCA_BROKER_URL'];
+const ENV_KEYS = ['WORCA_MOCK', 'WORCA_FLAGS', 'WORCA_BROKER_URL'];
 const prevEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
-let homeDir, srv, wsBase, mod, wake, settings;
-
-before(async () => {
-  homeDir = await mkdtemp(join(tmpdir(), 'worca-cc-runwake-'));
-  // Why: HOME must be a temp folder: the home guard is off here and these tests write settings.json.
-  Object.assign(process.env, { HOME: homeDir, USERPROFILE: homeDir, WORCA_HOME: join(homeDir, 'wh'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1',
-    WORCA_MOCK: '1' });
-  delete process.env.WORCA_FLAGS;
-  delete process.env.WORCA_BROKER_URL;
-  closeDbForTests();
-  mod = await import('../ui/server.mjs');
-  wake = { ...mod._testing.ctx.runEvents, _testing: (await import('../ui/server/run-events.mjs'))._testing };
-  settings = await import('../src/core/settings.mjs');
-  srv = mod.server;
-  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-  wsBase = `ws://127.0.0.1:${srv.address().port}/ws`;
-  const { addManualServer, putMember } = await import('../src/core/mcp/store.mjs');
-  const def = await addManualServer('docs', { type: 'http', url: 'https://docs.example.com/mcp', fields: [], description: 'Team docs' });
-  await putMember('general', 'manual:docs', { enabled: true, values: {} }, { def });
-});
+let srv, wsBase, mod, wake, settings;
 
 after(async () => {
   await idle();
@@ -48,8 +28,22 @@ after(async () => {
     ]);
   }
   for (const k of ENV_KEYS) { if (prevEnv[k] === undefined) delete process.env[k]; else process.env[k] = prevEnv[k]; }
-  closeDbForTests();
-  await rm(homeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => {});
+});
+const homeDir = useTempHome(after, 'worca-cc-runwake-');
+
+before(async () => {
+  process.env.WORCA_MOCK = '1';
+  delete process.env.WORCA_FLAGS;
+  delete process.env.WORCA_BROKER_URL;
+  mod = await import('../ui/server.mjs');
+  wake = { ...mod._testing.ctx.runEvents, _testing: (await import('../ui/server/run-events.mjs'))._testing };
+  settings = await import('../src/core/settings.mjs');
+  srv = mod.server;
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  wsBase = `ws://127.0.0.1:${srv.address().port}/ws`;
+  const { addManualServer, putMember } = await import('../src/core/mcp/store.mjs');
+  const def = await addManualServer('docs', { type: 'http', url: 'https://docs.example.com/mcp', fields: [], description: 'Team docs' });
+  await putMember('general', 'manual:docs', { enabled: true, values: {} }, { def });
 });
 
 const idle = async () => {

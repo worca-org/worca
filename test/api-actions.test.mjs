@@ -13,7 +13,7 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 const prev = { WORCA_HOME: process.env.WORCA_HOME, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
 const created = [];
-let homeDir, srv, base, wsBase, repo, key, id, id2, id3, id4, SRV;
+let homeDir, srv, base, wsBase, ctx, repo, key, id, id2, id3, id4, SRV;
 let factsWs, factsMs, factsRun;
 const JSONH = { 'Content-Type': 'application/json' };
 const NODE = `"${process.execPath}"`;
@@ -29,6 +29,39 @@ const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH,
 const put = (p, body) => fetch(`${base}${p}`, { method: 'PUT', headers: JSONH, body: JSON.stringify(body) });
 const getJson = async (p) => (await fetch(`${base}${p}`)).json();
 let RUN;
+async function seed(feature) {
+  const { seedPipeline } = await import('./helpers/db-seed.mjs');
+  const { worcaHome } = await import('../src/core/projects.mjs');
+  git(repo, ['branch', feature]);
+  const s = await seedPipeline(repo, { status: 'done',
+    branch: { source: 'main', feature, runRootMode: 'detached', worktreeRemoved: true, branchKept: true } });
+  getDb().prepare(`UPDATE pipelines SET branch = json_set(branch, '$.worktreeDir', ?) WHERE id = ?`)
+    .run(join(worcaHome(), 'runs', s.id, 'repos', s.key), s.id);
+  return s;
+}
+async function workspaceRun(name) {
+  const { createWorkspace, workspaceMembers } = await import('../src/core/workspaces.mjs');
+  const { addProject, worcaHome } = await import('../src/core/projects.mjs');
+  const { seedPipelineRow } = await import('./helpers/db-seed.mjs');
+  const a = await freshRepo('worca-cc-apiact-wa-');
+  const b = await freshRepo('worca-cc-apiact-wb-');
+  for (const d of [a, b]) await addProject({ name: basename(d), path: d });
+  const ws = await createWorkspace({ name, projectPaths: [a, b] });
+  const members = await workspaceMembers(ws.id);
+  const wsId = randomUUID().slice(0, 8);
+  const branches = {};
+  for (const [i, m] of members.entries()) {
+    const feature = `worca-cc/ws${i}`;
+    git(m.projectDir, ['switch', '-q', '-c', feature]);
+    git(m.projectDir, ['commit', '-q', '--allow-empty', '-m', 'work']);
+    git(m.projectDir, ['switch', '-q', 'main']);
+    branches[m.projectKey] = { source: 'main', feature, runRootMode: 'detached', worktreeRemoved: true, branchKept: true,
+      worktreeDir: join(worcaHome(), 'runs', wsId, 'repos', m.projectKey) };
+  }
+  seedPipelineRow({ id: wsId, projectKey: members[0].projectKey, workspaceKey: ws.id, target: 'workspace', status: 'done',
+    workspaceMeta: { runRootMode: 'detached', projects: members.map((m) => ({ projectKey: m.projectKey, projectDir: m.projectDir, projectName: m.name })), branches } });
+  return { ws, members, wsId, scope: `workspaceId=${ws.id}` };
+}
 const configure = (setup) => put(`/api/projects/${key}/actions`, { setup, actions: [RUN] });
 
 function openWs(query = '') {
@@ -63,18 +96,9 @@ console.log('listening on ' + process.env.PORT);
   RUN = { id: 'run', label: 'Run', kind: 'service', cmd: `${NODE} "${SRV}"`,
     env: [{ name: 'PORT', type: 'port', value: 'auto' }], openUrl: 'http://localhost:{PORT}', ready: { kind: 'port' } };
 
-  const { seedPipeline } = await import('./helpers/db-seed.mjs');
-  const { addProject, worcaHome } = await import('../src/core/projects.mjs');
+  const { addProject } = await import('../src/core/projects.mjs');
   repo = await realpath(await freshRepo());
   await addProject({ name: basename(repo), path: repo });
-  const seed = async (feature) => {
-    git(repo, ['branch', feature]);
-    const s = await seedPipeline(repo, { status: 'done',
-      branch: { source: 'main', feature, runRootMode: 'detached', worktreeRemoved: true, branchKept: true } });
-    getDb().prepare(`UPDATE pipelines SET branch = json_set(branch, '$.worktreeDir', ?) WHERE id = ?`)
-      .run(join(worcaHome(), 'runs', s.id, 'repos', s.key), s.id);
-    return s;
-  };
   ({ id, key } = await seed('worca-cc/x'));
   ({ id: id2 } = await seed('worca-cc/x2'));
   ({ id: id3 } = await seed('worca-cc/x3'));
@@ -82,6 +106,7 @@ console.log('listening on ' + process.env.PORT);
 
   const mod = await import('../ui/server.mjs');
   srv = mod.server;
+  ({ ctx } = mod._testing);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   const port = srv.address().port;
   base = `http://127.0.0.1:${port}`;
@@ -206,6 +231,28 @@ test('discard stops services first then removes the worktree', async () => {
   assert.equal((await getJson(`/api/runs/${id}/actions?projectKey=${key}`)).members[0].state, 'not-checked-out');
 });
 
+test('a run that reads done while its worktree is still being saved cannot be checked out yet', async () => {
+  const { ctx } = (await import('../ui/server.mjs'))._testing;
+  const run = await seed('worca-cc/ending');
+  ctx.runs.set('ending', { id: 'ending', pipelineId: run.id, status: 'done', events: [], settled: false });
+  try {
+    const r = await post(`/api/runs/${run.id}/checkout?projectKey=${key}`, {});
+    assert.deepEqual([r.status, (await r.json()).code], [409, 'NOT_FINISHED']);
+  } finally { ctx.runs.delete('ending'); }
+});
+
+test('a run whose service or terminal belongs to another Worca on this home is in use, so its checkout is not released', async () => {
+  const { ctx } = (await import('../ui/server.mjs'))._testing;
+  const files = [ctx.actionsPidFileNow(), ctx.terminalPidFileNow()];
+  try {
+    for (const [i, file] of files.entries()) {
+      mkdirSync(dirname(file), { recursive: true });
+      await writeFile(file, JSON.stringify([{ pid: 1, ownerPid: process.ppid, instanceId: `act:run-of-another-${i}:${key}:run` }]));
+    }
+    assert.deepEqual([...ctx.busyActionRunIds()].filter((x) => x.startsWith('run-of-another')), ['run-of-another-0', 'run-of-another-1']);
+  } finally { for (const file of files) await rm(file, { force: true }); }
+});
+
 test('PUT /api/projects/:key/actions validates and stores; a javascript: open link is refused', async () => {
   const bad = await put(`/api/projects/${key}/actions`, { actions: [{ id: 'x', kind: 'daemon', cmd: 'a' }] });
   assert.equal(bad.status, 400);
@@ -230,7 +277,8 @@ test('start while setup is still running is queued (202) and runs after setup (D
   await post(`/api/runs/${id2}/actions/run/stop?projectKey=${key}`, {});
 });
 
-test('setup failure blocks start with 409 SETUP_FAILED; POST /setup re-runs it', async () => {
+test('setup failure blocks start with 409 SETUP_FAILED; POST /setup re-runs it, its frames numbered on, or the page would drop them', async () => {
+  const { ws, msgs, opened } = openWs(); await opened;
   await configure(`${NODE} -e "process.exit(3)"`);
   await post(`/api/runs/${id3}/checkout?projectKey=${key}`, {});
   await waitFor(async () => (await getJson(`/api/runs/${id3}/actions?projectKey=${key}`)).members[0].checkout?.setup?.status === 'failed');
@@ -239,6 +287,10 @@ test('setup failure blocks start with 409 SETUP_FAILED; POST /setup re-runs it',
   assert.equal((await r.json()).code, 'SETUP_FAILED');
   assert.equal((await post(`/api/runs/${id3}/setup?projectKey=${key}`, {})).status, 202);
   await waitFor(async () => (await getJson(`/api/runs/${id3}/actions?projectKey=${key}`)).members[0].setupQueued === false);
+  const frames = () => msgs.filter((m) => m.instanceId === `act:${id3}:${key}:__setup`);
+  await waitFor(() => frames().filter((m) => m.snapshot?.status === 'exited').length === 2);
+  assert.ok(frames().every((m, i, all) => i === 0 || m.seq > all[i - 1].seq), `${frames().map((m) => m.seq)}`);
+  ws.close();
 });
 
 test('a queued start whose setup fails sends a snapshot-less action-status with the reason', async () => {
@@ -256,27 +308,8 @@ test('a queued start whose setup fails sends a snapshot-less action-status with 
 });
 
 test('a stack step on a member whose setup is pending runs that setup first (D29)', async () => {
-  const { createWorkspace, workspaceMembers } = await import('../src/core/workspaces.mjs');
-  const { addProject, worcaHome } = await import('../src/core/projects.mjs');
-  const { seedPipelineRow } = await import('./helpers/db-seed.mjs');
   const { setSetupState } = await import('../src/core/checkout.mjs');
-  const a = await freshRepo('worca-cc-apiact-wa-');
-  const b = await freshRepo('worca-cc-apiact-wb-');
-  for (const d of [a, b]) await addProject({ name: basename(d), path: d });
-  const ws = await createWorkspace({ name: 'Actions WS', projectPaths: [a, b] });
-  const members = await workspaceMembers(ws.id);
-  const wsId = randomUUID().slice(0, 8);
-  const branches = {};
-  for (const [i, m] of members.entries()) {
-    const feature = `worca-cc/ws${i}`;
-    git(m.projectDir, ['switch', '-q', '-c', feature]);
-    git(m.projectDir, ['commit', '-q', '--allow-empty', '-m', 'work']);
-    git(m.projectDir, ['switch', '-q', 'main']);
-    branches[m.projectKey] = { source: 'main', feature, runRootMode: 'detached', worktreeRemoved: true, branchKept: true,
-      worktreeDir: join(worcaHome(), 'runs', wsId, 'repos', m.projectKey) };
-  }
-  seedPipelineRow({ id: wsId, projectKey: members[0].projectKey, workspaceKey: ws.id, target: 'workspace', status: 'done',
-    workspaceMeta: { runRootMode: 'detached', projects: members.map((m) => ({ projectKey: m.projectKey, projectDir: m.projectDir, projectName: m.name })), branches } });
+  const { ws, members, wsId, scope } = await workspaceRun('Actions WS');
   const pk = members[0].projectKey;
   const setupSrc = join(homeDir, 'ws-setup.mjs');
   await writeFile(setupSrc, `setTimeout(() => console.log('installed'), 300);\n`);
@@ -290,7 +323,6 @@ test('a stack step on a member whose setup is pending runs that setup first (D29
   assert.equal(wsModel.stacks[0].id, 'dev');
   assert.ok(wsModel.members.every((m) => typeof m.alias === 'string'));
 
-  const scope = `workspaceId=${ws.id}`;
   assert.equal((await post(`/api/runs/${wsId}/checkout?${scope}`, {})).status, 200);
   await waitFor(async () => (await getJson(`/api/runs/${wsId}/actions?${scope}`)).members.every((m) => m.checkout?.setup?.status === 'ok'));
   setSetupState(wsId, pk, { status: 'pending' });
@@ -308,7 +340,34 @@ test('a stack step on a member whose setup is pending runs that setup first (D29
   assert.equal((await fetch(`${base}/api/runs/${wsId}/checkout?${scope}`, { method: 'DELETE', headers: JSONH, body: '{}' })).status, 200);
 });
 
-test('GET /actions carries per-member change facts and a totals object', async () => {
+test('a discard while a stack is starting ends the stack: its next step does not start in the discarded project', { skip: process.platform === 'win32' && 'no SIGTERM there' }, async () => {
+  const { ws, members, wsId, scope } = await workspaceRun('Discard WS');
+  const [first, second] = members.map((m) => m.projectKey);
+  const asked = join(homeDir, 'asked-to-stop');
+  const service = async (name, text, code) => {
+    await writeFile(join(homeDir, `${name}.mjs`), `import { existsSync, writeFileSync } from 'node:fs';\nconst asked = ${JSON.stringify(asked)};\n${code}`);
+    return { id: name, label: name, kind: 'service', cmd: `${NODE} "${join(homeDir, `${name}.mjs`)}"`, ready: { kind: 'output', text } };
+  };
+  const slow = await service('slow', 'up', "setInterval(() => { if (existsSync(asked)) console.log('up'); }, 20);");
+  const held = await service('held', 'on', "process.on('SIGTERM', () => { writeFileSync(asked, ''); setTimeout(() => process.exit(), 250); }); setInterval(() => {}, 1000); console.log('on');");
+  await put(`/api/projects/${first}/actions`, { setup: '', actions: [slow] });
+  await put(`/api/projects/${second}/actions`, { setup: '', actions: [held, RUN] });
+  await put(`/api/workspaces/${ws.id}/actions`, { stacks: [{ id: 'dev', label: 'Dev', kind: 'service', steps: [{ member: first, action: 'slow', env: [] }, { member: second, action: 'run', env: [] }] }] });
+  const model = () => getJson(`/api/runs/${wsId}/actions?${scope}`);
+  const statusOf = async (action) => (await model()).instances.find((x) => x.actionId === action)?.status;
+  await post(`/api/runs/${wsId}/checkout?${scope}`, {});
+  await waitFor(async () => (await model()).members.every((m) => m.checkout?.setup?.status === 'none' && !m.setupQueued));
+  await post(`/api/runs/${wsId}/actions/held/start?${scope}`, { member: second });
+  await waitFor(async () => await statusOf('held') === 'ready');
+  await post(`/api/runs/${wsId}/stacks/dev/start?${scope}`, {});
+  await waitFor(async () => await statusOf('slow') === 'running');
+  assert.equal((await fetch(`${base}/api/runs/${wsId}/checkout?${scope}`, { method: 'DELETE', headers: JSONH, body: JSON.stringify({ members: [second], force: true }) })).status, 200);
+  await waitFor(async () => await statusOf('slow') === 'stopped' || await statusOf('run'));
+  assert.deepEqual([await statusOf('run'), (await model()).members.find((m) => m.projectKey === second).checkout], [undefined, null]);
+});
+
+async function factsWorld() {
+  if (factsRun) return;
   const { createWorkspace, workspaceMembers } = await import('../src/core/workspaces.mjs');
   const { addProject } = await import('../src/core/projects.mjs');
   const { seedWorkspacePipeline } = await import('./helpers/db-seed.mjs');
@@ -325,7 +384,10 @@ test('GET /actions carries per-member change facts and a totals object', async (
   const sum = (n, add) => ({ filesNew: n, filesChanged: 0, filesDeleted: 0, linesAdded: add, linesRemoved: 0 });
   await writeFile(join(factsRun.dir, 'results.json'), JSON.stringify({ summary: sum(3, 30),
     perProject: { [factsMs[0].projectKey]: { summary: sum(3, 30) }, [factsMs[1].projectKey]: { summary: sum(0, 0) } } }));
+}
 
+test('GET /actions carries per-member change facts and a totals object', async () => {
+  await factsWorld();
   const r = await getJson(`/api/runs/${factsRun.id}/actions?workspaceId=${factsWs.id}`);
   const byKey = Object.fromEntries(r.members.map((m) => [m.projectKey, m]));
   assert.equal(byKey[factsMs[0].projectKey].affected, true);
@@ -411,6 +473,72 @@ test('a stack step on a member the run did not change checks it out itself, so t
   assert.ok(model.instances.some((x) => x.member === cold && x.actionId === 'run'), 'its step really started');
   assert.equal((await post(`/api/runs/${factsRun.id}/stacks/cold/stop?${scope}`, {})).status, 200);
   await fetch(`${base}/api/runs/${factsRun.id}/checkout?${scope}`, { method: 'DELETE', headers: JSONH, body: JSON.stringify({ force: true }) });
+});
+
+async function heldStack(t) {
+  await factsWorld();
+  const scope = `workspaceId=${factsWs.id}`; const member = factsMs[0].projectKey; const ids = ['one', 'two', 'three'];
+  assert.equal((await put(`/api/projects/${member}/actions`, { setup: '', actions: ids.map((x) => ({ ...RUN, id: x, label: x })) })).status, 200);
+  assert.equal((await put(`/api/workspaces/${factsWs.id}/actions`,
+    { stacks: [{ id: 'held', label: 'Held', kind: 'service', steps: ids.map((action) => ({ member, action, env: [] })) }] })).status, 200);
+  assert.equal((await post(`/api/runs/${factsRun.id}/checkout?${scope}`, { members: [member] })).status, 200);
+  const model = () => getJson(`/api/runs/${factsRun.id}/actions?${scope}`);
+  await waitFor(async () => { const m = (await model()).members.find((x) => x.projectKey === member); return m.checkout?.setup?.status === 'none' && !m.setupQueued; });
+  t.after(() => fetch(`${base}/api/runs/${factsRun.id}/checkout?${scope}`, { method: 'DELETE', headers: JSONH, body: JSON.stringify({ force: true }) }));
+  const held = { started: [], waits: [], onStop: async () => {}, turn: () => new Promise((r) => setImmediate(r)),
+    ask: async (verb) => assert.equal((await post(`/api/runs/${factsRun.id}/stacks/held/${verb}?${scope}`, {})).status, 200, verb),
+    state: async () => (await model()).stackStates.find((s) => s.stackId === 'held') };
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  t.mock.method(ctx.actions, 'start', async ({ action }) => { held.started.push(action.id); return { instanceId: action.id }; });
+  t.mock.method(ctx.actions, 'waitFor', () => new Promise((end) => { held.waits.push((status) => end({ status })); }));
+  t.mock.method(ctx.actions, 'stop', (x) => held.onStop(x));
+  return held;
+}
+
+test('Stop while a stack is starting never starts its next service', async (t) => {
+  const held = await heldStack(t);
+  await held.ask('start');
+  await waitFor(() => held.waits.length === 1);
+  held.waits[0]('ready');
+  await waitFor(() => held.waits.length === 2);
+  held.onStop = async () => { held.waits[1]('ready'); await held.turn(); };
+  await held.ask('stop');
+  await held.turn();
+  assert.deepEqual([held.started, await held.state()], [['one', 'two'], undefined]);
+});
+
+test('a stack that is stopped and started again while it was starting starts each service once', async (t) => {
+  const held = await heldStack(t);
+  await held.ask('start');
+  await waitFor(() => held.waits.length === 1);
+  await held.ask('stop');
+  await held.ask('start');
+  await waitFor(() => held.waits.length === 2);
+  held.waits[0]('ready');
+  await held.turn();
+  held.waits[1]('ready');
+  await waitFor(() => held.started.length >= 3);
+  await held.turn();
+  assert.deepEqual(held.started, ['one', 'one', 'two']);
+  await held.ask('stop');
+});
+
+test('a stack whose first service fails and then cannot be stopped reads failed, and the server goes on', async (t) => {
+  const held = await heldStack(t);
+  const lost = [];
+  const onLost = (e) => lost.push(e.message);
+  process.on('unhandledRejection', onLost);
+  try {
+    held.onStop = async () => { throw new Error('no such process'); };
+    await held.ask('start');
+    await waitFor(() => held.waits.length === 1);
+    held.waits[0]('failed');
+    await waitFor(async () => (await held.state()).status === 'failed');
+    await held.turn();
+  } finally { process.off('unhandledRejection', onLost); }
+  assert.deepEqual(lost, []);
+  held.onStop = async () => {};
+  await held.ask('stop');
 });
 
 test('a branch checked out in the project folder: the model names it (heldBy), Check out answers 409 with the holder, useExisting links it', async () => {

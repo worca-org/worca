@@ -65,7 +65,6 @@ async function resumeBaseCheck(row, { workspace, projectDir }) {
       return { projectKey: key, base, remote, exists: true, onRemote: st.hasRemote, movedBy, stale: !f.ok };
     });
     return rows.filter(Boolean);
-  // Why: A base that cannot be read must not stop the resume: this check only warns.
   } catch { return []; }
 }
 
@@ -117,7 +116,6 @@ async function resumeParked(pipelineId, opts, held) { const { ignoreCostCap = fa
   if (saved.row.archived_at) {
     throw new ResumeError(409, { error: 'pipeline is archived' });
   }
-  // Why: No workflow check here: it would strand a paused run whose workflow was changed or deleted since.
   const budget = budgetStatus();
   if (budget.blocked) {
     throw new ResumeError(403, { error: 'total cost limit reached', budget });
@@ -148,7 +146,6 @@ async function resumeParked(pipelineId, opts, held) { const { ignoreCostCap = fa
 
   const { projectDir, workspace } = await resumeTargetDirs(saved);
 
-  // Why: Before the team gates: they save a cap acknowledgement that a cancelled base check must not leave.
   const skipBase = !!saved.resumePoint?.memoryScope || isWorkspaceScanResume(saved);
   if (deferOverride && !skipBase) {
     const moved = await resumeBaseCheck(saved.row, { workspace, projectDir });
@@ -197,7 +194,6 @@ async function resumeParked(pipelineId, opts, held) { const { ignoreCostCap = fa
   const execRefusal = orch.execEnvStartRefusal();
   if (execRefusal) throw new ResumeError(409, { error: execRefusal, code: 'exec-env-refused' });
 
-  // Why: No await from here to runs.set: another resume, a stop or an archive could take the run unseen.
   assertNotLive();
 
   ctx.cancelScheduledResumes(pipelineId, { by, reason: `the run was resumed${byActor(by || 'local')}` });
@@ -233,12 +229,10 @@ async function resumeParked(pipelineId, opts, held) { const { ignoreCostCap = fa
     pipelineId,
   };
   ctx.runs.set(runId, entry);
-  // Why: Before the paused entry is deleted below: its automatic re-scan mark is read from it.
   ctx.markResumedRescan(entry);
   ctx.wireRun(entry);
   ctx.announceRun(entry);
 
-  // Why: The run is registered but not launched yet: a throw here would leave it live and never started.
   for (const link of askFindRunLinksByPipeline(pipelineId)) {
     try {
       if (!askUpdateRunLink(link.threadId, link.runId, { runId, status: 'running' })) continue;

@@ -6,8 +6,10 @@ import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { useGitSandbox, makeOrigin, cloneAs, branchFiles, git } from './helpers/metrics-git.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { gateCopy } from './helpers/fs-gate.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { memoryRoot, projectScope, scopeDir, writeMemory, readMemory } from '../src/core/memory-store.mjs';
+import { withStoreLock } from '../src/core/memory-sync.mjs';
 import { drainTeamMemoryFlushes, queueTeamChanges, TEAM_MEMORY_BRANCH, TEAM_NOTES_REL } from '../src/core/memory-team.mjs';
 import { UI_TOKEN_HEADER } from '../src/core/ui-instance.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -128,6 +130,32 @@ function teammatePush(name, body) {
   git(m2, 'commit', '-qam', `memory: update ${name}`);
   git(m2, 'push', '-q', 'origin', TEAM_MEMORY_BRANCH);
 }
+
+test('a note that is written while a restore runs is not pushed to the team as a part of it', { skip }, async () => {
+  assert.equal((await call('PATCH', `/api/projects/${shop.key}/settings`, { 'memory.team': true })).status, 200);
+  const put = async (name, body) => {
+    assert.equal((await call('PUT', `/api/memory/projects/${shop.key}/files/${name}`, { text: `---\nname: ${name}\ndescription: About ${name}\n---\n${body}\n` })).status, 200);
+    await drainTeamMemoryFlushes();
+  };
+  const shared = (name) => git(bare, 'show', `${TEAM_MEMORY_BRANCH}:${TEAM_NOTES_REL}/${name}.md`);
+  await put('beside', 'Shared.');
+  await put('undone', 'Version one.');
+  await put('undone', 'Version two.');
+  const snap = (await call('GET', `/api/memory/projects/${shop.key}/history`)).json.snapshots.at(-1);
+  const copying = gateCopy((src) => src.includes(snap.id));
+  try {
+    const restore = call('POST', `/api/memory/projects/${shop.key}/history/${snap.id}/restore`);
+    await copying.atGate;
+    const write = withStoreLock(memoryRoot(), () => writeMemory(memoryRoot(), projectScope(shop.key), 'beside', '---\nname: beside\ndescription: About beside\n---\nNot shared yet.\n', { source: 'run:r1' }));
+    copying.release();
+    assert.equal((await restore).status, 200);
+    await write;
+  } finally { copying.release(); copying.restore(); }
+  await drainTeamMemoryFlushes();
+  assert.match(shared('undone'), /Version one\./, 'the restore reached the team');
+  assert.match(shared('beside'), /Shared\./, 'the write beside it did not');
+  assert.match((await readMemory(memoryRoot(), projectScope(shop.key), 'beside')).body, /Not shared yet\./);
+});
 
 test('a restore that only undoes a blocked edit of a note that existed before the switch uploads nothing (D1)', { skip }, async () => {
   const legacy = (await call('GET', `/api/memory/projects/${shop.key}/files/legacy`)).json.text;
@@ -356,9 +384,10 @@ test('1b refusals: 400 for a bad body, 502 when a share cannot fetch first, 409 
   assert.deepEqual([stale.status, stale.json.code, stale.json.names], [409, 'STALE', ['lint']]);
   mod._testing.ctx.runs.set('fake-defrag', { id: 'fake-defrag', orch: { memoryScope: 'project', pause: () => ({}) }, projectDir: seedp.path, kind: 'run', status: 'running', events: [], pendingQuestion: null });
   try {
-    for (const [p, body] of [[`${base}/seed`, { decisions: [{ name: 'lint', action: 'skip', hash: lint.hash, teamHash: lint.team.hash }] }],
-      [`${base}/resolve`, { name: 'lint', action: 'take-team', hash: lint.hash, teamHash: lint.team.hash }], [`${base}/seed/undo`]]) {
-      const locked = await call('POST', p, body);
+    for (const [p, body, method = 'POST'] of [[`${base}/seed`, { decisions: [{ name: 'lint', action: 'skip', hash: lint.hash, teamHash: lint.team.hash }] }],
+      [`${base}/resolve`, { name: 'lint', action: 'take-team', hash: lint.hash, teamHash: lint.team.hash }], [`${base}/seed/undo`],
+      [`${base}/notes/lint`, null, 'DELETE']]) {
+      const locked = await call(method, p, body);
       assert.deepEqual([locked.status, locked.json.runId], [409, 'fake-defrag'], p);
     }
   } finally { mod._testing.ctx.runs.delete('fake-defrag'); }
@@ -367,9 +396,9 @@ test('1b refusals: 400 for a bad body, 502 when a share cannot fetch first, 409 
   for (const [method, p] of guarded) {
     const cross = await raw(method, p, { origin: 'http://127.0.0.1:4401' });
     assert.equal(cross.status, 403, `${method} ${p}`);
+    const sameSite = await raw(method, p, { headers: { 'sec-fetch-site': 'same-site' } });
+    assert.deepEqual([sameSite.status, sameSite.json.code], [403, 'CROSS_ORIGIN'], `${method} ${p}: another page of this site, with no origin`);
   }
-  const img = await raw('GET', `${base}/seed`, { headers: { 'sec-fetch-site': 'same-site' } });
-  assert.deepEqual([img.status, img.json.code], [403, 'CROSS_ORIGIN']);
   assert.equal((await raw('GET', `${base}/seed`, { headers: { 'sec-fetch-site': 'same-origin' } })).status, 200, 'this Worca\'s own page');
   const offRestore = await raw('POST', `/api/memory/projects/${plain.key}/history/20261024-031500-team/restore`, { headers: { 'sec-fetch-site': 'same-site' } });
   assert.notEqual(offRestore.status, 403, 'off: the restore of before team memory (D1)');

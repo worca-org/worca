@@ -24,7 +24,6 @@ function liveRunOnBranch({ projectDir, branch }) {
   for (const r of ctx.runs.values()) {
     if (r.kind === 'action' || r.kind === 'scriptbench' || !r.orch) continue;
     if (!PR_WATCH_BUSY.has(String(r.status || '')) && !(r.pipelineId && ctx.isFinishingRun(r.pipelineId))) continue;
-    // Why: A run that is starting has no branch yet: a fix run beside it could work on the same branch.
     if (!r.pipelineId) { if (r.workspaceId || (r.projectDir && realOnDisk(r.projectDir) === dir)) return true; continue; }
     if (holds(findPipelineRowById(r.pipelineId))) return true;
   }
@@ -70,7 +69,6 @@ const prWatcherDeps = {
     try { const v = resolveSetting('watch.trustedReviewers', { projectKey: origin?.projectKey }).value; return Array.isArray(v) ? v : []; }
     catch { return []; }
   },
-  // Why: The helper call does not know about mock: without this a mock run asks a real model and pays for it.
   triageComment: ({ origin, comment }) => origin?.mock ? true : triagePrComment({ body: comment.body, author: comment.author?.login || null,
     projectKey: origin.projectKey, engine: origin.engine, pipelineId: origin.pipelineId }),
   host: { snapshot: prWatchSnapshot, jobLog: prWatchJobLog, reply: prWatchReply, comment: prWatchComment },
@@ -85,12 +83,10 @@ const prWatcherDeps = {
     baseRemote: ({ projectDir, prUrl, prefer }) => prBaseRemote(projectDir, prUrl, { prefer }),
     baseContains: ({ projectDir, remote, base, sha }) => refHoldsCommit(projectDir, { ref: `refs/remotes/${remote}/${base}`, sha }),
   },
-  // Why: A fix run on the branch a person resolves in a terminal would write into the same work.
   liveOnBranch: (where) => liveRunOnBranch(where) || terminalResolveOnBranch(where),
   freeCheckout: ({ projectDir, branch }) => freeBranchCheckout({ projectDir, branch, stopServices: ctx.stopCheckoutServices, by: 'pr-watch',
     busy: ctx.busyActionRunIds([...ctx.liveRunIds(), ...[...ctx.runs.values()].map((r) => r.pipelineId).filter((id) => id && ctx.isFinishingRun(id))]) }),
   startRun: (body, { roundOf = null, ...opts } = {}) => ctx.invokeStartRun(body, null, { ...opts, roundOf: ctx.prFixRoundOf(roundOf) }),
-  // Why: A resumed run gets a new run id: looked up by the first one, a working fix run reads as gone.
   liveRun: ({ runId, pipelineId }) => {
     if (pipelineId) {
       const e = ctx.liveRunEntry(pipelineId); const finishing = ctx.isFinishingRun(pipelineId);
@@ -101,7 +97,6 @@ const prWatcherDeps = {
   },
   pipelineStatus: (id) => findPipelineRowById(id)?.status || null,
   stopFix: async ({ pipelineId: p, runId }) => { const e = ctx.liveRunEntry(p || runId), k = e && [...ctx.runs.keys()].find((id) => ctx.runs.get(id) === e); return k ? ctx.stopRun(k, 'pr-watch') : ctx.stopPausedPipeline(p, 'pr-watch'); },
-  // Why: persistPrState can fail quietly: without this read the fix is pushed and its run never shows the PR.
   attachPr: (pipelineId, pr) => {
     persistPrState(pipelineId, pr);
     if (readPrState(pipelineId)?.url !== pr.url) throw new Error('the fix run did not record its pull request');

@@ -1,12 +1,15 @@
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { useSandboxHome } from './helpers/source-branch-current.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { appServer } from './helpers/app-server.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { waitFor } from './helpers/wait.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { graphResumePoint } from './helpers/graph-templates.mjs';
 import { addProject } from '../src/core/projects.mjs';
@@ -21,6 +24,11 @@ import { RunHarness } from '../src/core/run-harness.mjs';
 import { createServerContext, provide } from '../ui/server/context.mjs';
 import { createLiveRuns } from '../ui/server/live-runs.mjs';
 import { createRunStart, originFrom } from '../ui/server/run-start.mjs';
+import * as store from '../src/core/ask/store.mjs';
+import { writeProjectSettings } from '../src/core/settings-cascade.mjs';
+import { getTicket } from '../src/core/scheduler.mjs';
+import { addDiffComment, peekPendingCardComments, setPendingCardComments } from '../src/core/diff-comments.mjs';
+import { _testing as gitTesting } from '../src/core/git-available.mjs';
 
 useTempHome(after, 'worca-run-start-');
 useSandboxHome(after);
@@ -91,8 +99,8 @@ async function refusedInTurn(body, rows) {
   }
 }
 const TAGS = { tagDimensions: [{ key: 'cc', label: 'Cost centre', values: ['4410', '4420'], required: true }], enforceTags: true };
-async function withTagRule(fn) {
-  assert.equal((await send('POST', '/api/settings', TAGS)).status, 200);
+async function withTagRule(fn, tags = TAGS) {
+  assert.equal((await send('POST', '/api/settings', tags)).status, 200);
   try { return await fn(); } finally { await send('POST', '/api/settings', { tagDimensions: [], enforceTags: false }); }
 }
 async function withTeamCap(fields, fn) {
@@ -263,6 +271,63 @@ test('one live defragment per scope, whichever target asks for it', async () => 
       assert.deepEqual(r, { status: 409, body: { error: 'a defragment run for this memory scope is already live', runId: 'held-defrag' } }, JSON.stringify(target));
     }
   } finally { mod._testing.ctx.runs.delete(live.id); }
+});
+
+test('a defragment on another engine starts although the pair names a Claude model', async () => {
+  const pair = { model: 'claude-sonnet-5', effort: 'medium' };
+  const { opts } = started(await start({ projectDir: repo, prompt: 'tidy', workflowId: 'wf_memory_defrag', memoryScope: 'project', ...pair, engine: 'codex', allowUnguardedEngine: true }));
+  assert.equal(opts.claude.engine, 'codex');
+});
+
+test('neither a workspace scan nor a defragment brings a branch up to date first, even when the start asks for it', async () => {
+  const sync = { syncBeforeStart: true };
+  const enabled = async (body, fields = {}) => started(await startInside({ prompt: 'x', ...sync, ...body }, fields)).opts.sync.enabled;
+  assert.equal(await enabled({ projectDir: repo }), true, 'any other run does');
+  assert.equal(await enabled({ projectDir: repo, workflowId: 'wf_memory_defrag', memoryScope: 'project' }), false);
+  const _workspaceScan = { id: ws.id, name: 'Shop', projectPaths: [repo, other], description: '' };
+  assert.equal(await enabled({ workspaceId: ws.id, workflowId: 'wf_workspace_scan' }, { _workspaceScan }), false);
+});
+
+test('git installed while the server runs: a workspace start finds it and gives each Git member a branch', async (t) => {
+  await withEnv({ WORCA_GIT: undefined }, async () => {
+    t.after(() => gitTesting.reset());
+    gitTesting.set({ available: false, reason: 'not-on-path', checkedAt: Date.now() - 61_000 });
+    gitTesting.useProbe(async () => ({ available: true, path: '/usr/bin/git', version: '2.43.0', reason: 'ok', checkedAt: Date.now() }));
+    const own = ownRunStart({ mcpWorkspaceTarget: () => null });
+    const r = await own.startRun({ workspaceId: ws.id, prompt: 'x' }, { caller: callerOf(ANA) });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const { projects } = own.ctx.runs.get(r.body.runId).orch.opts.workspace;
+    assert.deepEqual(projects.map((p) => p.workMode ?? 'git'), ['git', 'git']);
+  });
+});
+
+test('a schedule with an agent pick stores the tags that the tag rule filled in', async () => {
+  const [cc] = TAGS.tagDimensions;
+  await withTagRule(async () => {
+    const r = await start({ projectDir: repo, prompt: 'x', overlay: { nodes: { n_plan: { askQuestions: false } } }, scheduledFor: inHours(3) });
+    assert.equal(r.status, 202, JSON.stringify(r.body));
+    const { request } = getTicket(r.body.runId, { withRequest: true });
+    assert.deepEqual([request.tags, request.overlay], [['cc:4420'], { nodes: { n_plan: { askQuestions: false } } }]);
+  }, { ...TAGS, tagDimensions: [{ ...cc, default: '4420' }] });
+});
+
+test('a schedule made from a prompt file runs the text the file had then, although the file is gone when it starts', async () => {
+  writeFileSync(join(repo, 'task.md'), 'Add a billing page');
+  const made = await start({ projectDir: repo, source: { type: 'markdown', promptFile: 'task.md' }, scheduledFor: inHours(3) });
+  assert.equal(made.status, 202, JSON.stringify(made.body));
+  await rm(join(repo, 'task.md'));
+  const now = await send('POST', `/api/schedules/${made.body.runId}/run-now`, {});
+  assert.equal(now.body.status, 'fired', JSON.stringify(now.body));
+  assert.equal(started(now).opts.source.promptText, 'Add a billing page');
+});
+
+test('a run after another run that is moved to a time follows the missed-run settings it was made with', async (t) => {
+  assert.equal((await send('POST', '/api/settings', { schedule: { ifMissed: 'skip', graceMin: 45 } })).status, 200);
+  t.after(() => send('POST', '/api/settings', { schedule: { ifMissed: null, graceMin: null } }));
+  const made = await start({ projectDir: repo, prompt: 'x', after: { kind: 'pipeline', id: earlier } });
+  assert.equal(made.status, 202, JSON.stringify(made.body));
+  const moved = await send('PATCH', `/api/schedules/${made.body.runId}`, { scheduledFor: inHours(3) });
+  assert.deepEqual([moved.status, moved.body.item?.ifMissed, moved.body.item?.graceMin], [200, 'skip', 45], JSON.stringify(moved.body));
 });
 
 const PLAN = '# Billing page\n\nAdd a billing page to settings. It lists invoices.\n';
@@ -447,14 +512,14 @@ test('a run that ends or fails: its entry, the frames tabs get, and the run that
   assert.equal(mod._testing.ctx.runs.size, count);
 });
 
+function card(state, more = {}) {
+  const { id } = store.createThread({});
+  const cardId = `card_${Math.random().toString(16).slice(2, 10).padEnd(8, '0')}`;
+  store.appendMessage(id, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id: cardId, state, card: { title: 'x', brief: 'x' }, ...more }] });
+  return { askThreadId: id, askCardId: cardId };
+}
+
 test('a chat card taken while its start is checked: the start is withdrawn', async () => {
-  const store = await import('../src/core/ask/store.mjs');
-  const card = (state) => {
-    const { id } = store.createThread({});
-    const cardId = `card_${Math.random().toString(16).slice(2, 10).padEnd(8, '0')}`;
-    store.appendMessage(id, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id: cardId, state, card: { title: 'x', brief: 'x' } }] });
-    return { askThreadId: id, askCardId: cardId };
-  };
   const link = card('proposed');
   const body = { projectDir: repo, prompt: 'x', sourceBranch: undefined, ...link };
   const set = mod._testing.ctx.runs.set;
@@ -471,6 +536,61 @@ test('a chat card taken while its start is checked: the start is withdrawn', asy
   const block = store.findCard(ok.askThreadId, ok.askCardId).block;
   assert.deepEqual([block.state, block.runId], ['started', entry.id]);
   assert.equal((await start({ ...body, ...ok })).status, 409, 'a card starts one run');
+});
+
+async function heldAtEngineCheck(count, fn) {
+  let go; const passed = new Promise((r) => { go = r; });
+  let allIn; const reached = new Promise((r) => { allIn = r; });
+  let asked = 0;
+  const gate = RunHarness.prototype.engineStartRefusal;
+  RunHarness.prototype.engineStartRefusal = async function (...a) {
+    const refusal = await gate.apply(this, a);
+    asked += 1;
+    if (asked === count) allIn();
+    if (asked <= count) await passed;
+    return refusal;
+  };
+  try { return await fn({ reached, go }); } finally { go(); RunHarness.prototype.engineStartRefusal = gate; }
+}
+
+test('two starts of one chat card that pass every check at the same moment launch one run', async () => {
+  const body = { projectDir: repo, prompt: 'x', ...card('proposed') };
+  await heldAtEngineCheck(2, async ({ reached, go }) => {
+    const both = [start(body), start(body)];
+    await reached;
+    go();
+    const answers = await Promise.all(both);
+    assert.deepEqual(answers.map((r) => r.status).sort(), [200, 409], JSON.stringify(answers));
+    assert.equal(answers.find((r) => r.status === 409).body.error, 'card is no longer proposed (started)');
+  });
+  assert.equal(mod._testing.ctx.runs.size, 1);
+});
+
+test('a card run whose review comments cannot be linked: the chat still follows the run, and the comments stay with the card', async (t) => {
+  const link = card('proposed');
+  const patchText = 'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1 +1 @@\n-a\n+b\n';
+  const comment = addDiffComment({ storeKey: projectKey(repo), pipelineId: earlier, patchText, path: 'a.js', side: 'new', line: 1, body: 'rename it', author: 'user' });
+  assert.equal(setPendingCardComments(link.askCardId, [comment.id]), 1);
+  getDb().exec("CREATE TEMP TRIGGER no_comment_ids BEFORE UPDATE OF comment_ids ON ask_run_links BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+  t.after(() => getDb().exec('DROP TRIGGER no_comment_ids'));
+  const said = t.mock.method(console, 'error', () => {});
+  const followed = [];
+  const own = ownRunStart({ flipCard: store.updateCardBlock, attachAskFollower: (orch, to) => { followed.push(to); } });
+  const r = await own.startRun({ projectDir: repo, prompt: 'x', ...link }, { caller: callerOf(ANA) });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.match(said.mock.calls.map((c) => c.arguments.join(' ')).join(), /handoff failed: disk full/);
+  assert.deepEqual(followed, [{ threadId: link.askThreadId, runId: r.body.runId, cardId: link.askCardId }]);
+  assert.deepEqual(peekPendingCardComments(link.askCardId), [comment.id]);
+});
+
+test('a scheduled card run with no branch still fires after its project was set to require one', async (t) => {
+  writeProjectSettings({ projectDir: repo }, { 'chat.sourceBranch': 'require' });
+  t.after(() => writeProjectSettings({ projectDir: repo }, { 'chat.sourceBranch': null }));
+  const body = { projectDir: repo, prompt: 'x' };
+  assert.equal((await start({ ...body, ...card('proposed') })).body.code, 'source-branch-required', 'a person is asked for the branch');
+  const ticket = { id: '0000000c-0000-4000-8000-0000000000aa', scheduleId: null, runAt: inHours(0) };
+  const { entry } = started(await startInside({ ...body, ...card('scheduled', { runId: ticket.id }) }, { _internal: { ticket } }));
+  assert.equal(entry.id, ticket.id);
 });
 
 function ownRunStart({ deps = {}, ...over } = {}) {
@@ -545,6 +665,20 @@ test('one defragment per memory scope: a start holds the scope while it is check
   }
 });
 
+test('a second defragment of a scope is refused while the engine check of the first is still out', async () => {
+  const own = ownRunStart();
+  const defrag = (runId, projectDir) => own.startRun({ projectDir, prompt: 'tidy up', workflowId: 'wf_memory_defrag', memoryScope: 'global' }, { caller: callerOf(ANA), runId });
+  await heldAtEngineCheck(1, async ({ reached, go }) => {
+    const first = defrag('first', repo);
+    await reached;
+    const second = await defrag('second', other);
+    assert.deepEqual([second.status, second.body.runId], [409, 'first']);
+    go();
+    assert.equal((await first).status, 200);
+  });
+  assert.deepEqual([...own.ctx.runs.keys()], ['first']);
+});
+
 test('the key a start needs is asked of the caller, and of nobody for one that is no shared sign-in', async (t) => {
   process.env.WORCA_MOCK = '';
   t.after(() => { process.env.WORCA_MOCK = '1'; });
@@ -594,6 +728,21 @@ test('a start in somebody\'s name: its caller, its origin, and the copied files 
   assert.equal((await as({ projectDir: repo }, 'refused')).status, 400);
   assert.deepEqual(dropped, ['copied', 'ended early', 'refused'], 'at once');
   assert.equal((await own.startRunAs({ headers: {} }, { projectDir: repo })).status, 400, 'the extras are optional');
+});
+
+test('files that go with a start that names no run id are there until the run has its own copy', async () => {
+  const own = ownRunStart();
+  const path = join(tmpDir('run-start-chosen-'), 'notes.md');
+  writeFileSync(path, 'notes');
+  const r = await own.invokeStartRun({ projectDir: repo, prompt: 'x' }, null, { extrasFiles: [{ path, name: 'notes.md' }] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const { orch } = own.ctx.runs.get(r.body.runId);
+  const [staged] = orch.opts.extras;
+  assert.equal(orch.listenerCount('state'), 1, 'the files wait for the run to have its copy');
+  assert.ok(existsSync(staged));
+  orch.pipeline = { dir: '/runs/x' };
+  orch.emit('state', {});
+  await waitFor(() => !existsSync(staged));
 });
 
 test('a start the server makes itself: its fields, the person it is for, and nobody without one', async () => {

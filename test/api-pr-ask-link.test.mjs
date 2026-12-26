@@ -49,7 +49,7 @@ function stubGh(seen, create = { ok: true, stdout: 'https://github.com/x/y/pull/
     if (cmd === 'gh' && args[0] === '--version') return Promise.resolve({ ok: true, stdout: 'gh 2.x', stderr: '', code: 0 });
     if (cmd === 'git' && args[0] === 'remote') return Promise.resolve({ ok: true, stdout: 'origin\thttps://github.com/x/y.git (push)\n', stderr: '', code: 0 });
     if (cmd === 'git' && args[0] === 'push') return Promise.resolve({ ok: true, stdout: '', stderr: '', code: 0 });
-    if (cmd === 'gh' && args[0] === 'pr' && args[1] === 'create') return Promise.resolve(create);
+    if (cmd === 'gh' && args[0] === 'pr' && args[1] === 'create') return Promise.resolve(typeof create === 'function' ? create() : create);
     if (cmd === 'gh' && args[0] === 'pr' && args[1] === 'view') return Promise.resolve({ ok: true, stdout: 'MERGEABLE\n', stderr: '', code: 0 });
     return Promise.resolve({ ok: true, stdout: '', stderr: '', code: 0 });
   });
@@ -123,6 +123,17 @@ test('a workspace run: each member PR posts the same ask link; the second is not
     const block = findCard(link.askThreadId, link.askCardId).block;
     assert.equal(block.state, 'applied');
     assert.deepEqual(block.card.result.members.map((m) => m.memberKey), ['api-00000001', 'web-00000002']);
+
+    const both = seedCard({ pipelineId: id });
+    const open = (memberKey) => post({ projectKey: `workspaces/${WK}`, id, memberKey, ...both });
+    let web = null;
+    stubGh([], async () => {
+      if (!web) { web = open('web-00000002'); await web; }
+      return { ok: true, stdout: 'https://github.com/x/y/pull/8\n', stderr: '', code: 0 };
+    });
+    assert.deepEqual([(await open('api-00000001')).status, (await web).status], [200, 200]);
+    assert.deepEqual(findCard(both.askThreadId, both.askCardId).block.card.result.members.map((m) => m.memberKey), ['web-00000002', 'api-00000001'],
+      'one that joins while another is being opened stays');
   } finally {
     await rm(apiDir, { recursive: true, force: true });
     await rm(webDir, { recursive: true, force: true });

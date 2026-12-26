@@ -9,6 +9,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { projectKey } from '../src/core/store.mjs';
+import { cancelTicket, getTicket } from '../src/core/scheduler.mjs';
 import { LIVE } from '../src/shared/run-status.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -16,7 +17,7 @@ import { waitFor } from './helpers/wait.mjs';
 
 useTempHome(after);
 
-let homeDir, prevHome, srv, base, runs, schedulerTick, getDb, dir;
+let homeDir, prevHome, srv, base, ctx, runs, schedulerTick, getDb, dir;
 const JSONH = { 'Content-Type': 'application/json' };
 const call = (method, p, b) => fetch(`${base}${p}`, { method, headers: JSONH, ...(b === undefined ? {} : { body: JSON.stringify(b) }) });
 const post = (p, b) => call('POST', p, b ?? {});
@@ -47,6 +48,7 @@ async function rmWithRetry(d) {
   }
 }
 const until = (fn, ms = 10000) => waitFor(fn, { timeout: ms, step: 25 });
+const tickUntilStarted = (runId) => until(async () => { await schedulerTick(); return runs.get(runId); });
 const inFuture = (ms) => new Date(Date.now() + ms).toISOString();
 
 before(async () => {
@@ -55,7 +57,8 @@ before(async () => {
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
   const mod = await import('../ui/server.mjs');
-  ({ _testing: { ctx: { runs, schedulerTick } } } = mod);
+  ({ _testing: { ctx } } = mod);
+  ({ runs, schedulerTick } = ctx);
   ({ getDb } = await import('../src/core/db.mjs'));
   srv = appServer(mod.app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -356,8 +359,7 @@ test('a chain of two mock runs: B starts after A finishes, on A\'s feature branc
   const aRow = getDb().prepare('SELECT branch FROM pipelines WHERE id = ?').get(ea.pipelineId);
   const aFeature = JSON.parse(aRow.branch).feature;
   assert.ok(aFeature, 'A left a feature branch');
-  // Why: A reads done before its row does, so one tick can be too early: tick until B is there.
-  await until(async () => { await schedulerTick(); return runs.get(b.runId); });
+  await tickUntilStarted(b.runId);
   const eb = await untilSettled(b.runId);
   assert.equal(eb.status, 'done');
   const bRow = getDb().prepare('SELECT branch FROM pipelines WHERE id = ?').get(eb.pipelineId);
@@ -399,6 +401,30 @@ test('Run now on an after-ticket needs the predecessor\'s branch: refused when i
       assert.match((await r.json()).error, /^Start ‘Bare’ first, or change its source branch$/);
     } },
   ]);
+});
+
+test('a forced start from the branch of a run that still merges its work back is tried again, not failed', async () => {
+  const branch = { source: 'main', feature: 'feat/merging', worktreeDir: dir, sameAsSource: true };
+  seedPipelineRow({ id: 'a0000005', title: 'Merging', status: 'done', projectKey: projectKey(dir), startedAt: new Date().toISOString(), branch });
+  const r = await post('/api/run', { projectDir: dir, prompt: 'D', mock: true, after: { kind: 'pipeline', id: 'a0000005' }, sourceFromPrevious: true });
+  assert.equal(r.status, 202);
+  const ticket = getTicket((await r.json()).runId, { withRequest: true });
+  assert.deepEqual(await ctx.fireTicket({ ...ticket, forced: true }), { ok: false, error: 'the run before it is still merging its work back', transient: true });
+  cancelTicket(ticket.id);
+});
+
+test('a run that reads done counts as live until its work is committed, so nothing chained to it starts too early', () => {
+  const entry = { id: 'committing', kind: 'run', orch: {}, pipelineId: 'a0000006', status: 'done', settled: false };
+  runs.set(entry.id, entry);
+  try {
+    assert.equal(ctx.liveProbe({ id: 'a0000006', pipelineId: 'a0000006' }), true);
+    entry.settled = true;
+    assert.equal(ctx.liveProbe({ id: 'a0000006', pipelineId: 'a0000006' }), false);
+  } finally { runs.delete(entry.id); }
+});
+
+test('a run whose state cannot be read at its end does not take the server down', () => {
+  assert.doesNotThrow(() => ctx.afterRunSettled({ getState() { throw new Error('no state'); } }));
 });
 
 test('after-candidates, after/:id, dependents and the enriched ticket list', async () => {

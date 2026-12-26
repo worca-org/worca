@@ -12,7 +12,7 @@ const saved = {};
 for (const k of ['HOME', 'USERPROFILE', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM']) saved[k] = process.env[k];
 process.env.HOME = home; process.env.USERPROFILE = home;
 
-let srv, base, root, runs, addProject, gitSync, seedPipeline, seedWorkspacePipeline, createWorkspace, projectKey, readCostCapOverride, getDb;
+let srv, base, root, runs, addProject, gitSync, seedPipeline, seedWorkspacePipeline, createWorkspace, projectKey, readCostCapOverride, recordCostDelta, readTeamPolicyPrefs, writeTeamPolicyPrefs, getDb;
 before(async () => {
   root = tmpDir('resume-base-');
   process.env.GIT_CONFIG_GLOBAL = join(root, 'gitconfig'); process.env.GIT_CONFIG_NOSYSTEM = '1';
@@ -24,7 +24,8 @@ before(async () => {
   ({ seedPipeline, seedWorkspacePipeline } = await import('./helpers/db-seed.mjs'));
   ({ createWorkspace } = await import('../src/core/workspaces.mjs'));
   ({ projectKey } = await import('../src/core/store.mjs'));
-  ({ readCostCapOverride } = await import('../src/core/cost-budget.mjs'));
+  ({ readCostCapOverride, recordCostDelta } = await import('../src/core/cost-budget.mjs'));
+  ({ readTeamPolicyPrefs, writeTeamPolicyPrefs } = await import('../src/core/config.mjs'));
   ({ getDb } = await import('../src/core/db.mjs'));
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -249,6 +250,38 @@ test('Resume anyway that starts the run sets the override and its audit line', a
     assert.equal(readCostCapOverride(id), true);
     assert.equal(overrideAudit(id).length, 1);
   });
+});
+
+test('a base that cannot be read does not stop the resume: the check only warns', async () => {
+  const w = await world();
+  const { id } = await paused(w.a, { source: 'dev', feature: 'worca/f8', baseSha: w.sha('dev') });
+  let asked = 0;
+  gitSync.setRunner((args, opts) => {
+    if (args[0] === 'remote' && !asked++) throw new Error('git is gone');
+    return gitSync.defaultRun(args, opts);
+  });
+  const r = await resume({ pipelineId: id, baseCheck: true, mock: true });
+  assert.deepEqual([r.status, asked > 0], [200, true]);
+  runs.clear();
+});
+
+test('a resume that stops at the moved base has not gone past the team cap: no acknowledgement is kept', async () => {
+  const w = await world();
+  const start = w.sha('dev');
+  const { id } = await paused(w.a, { source: 'dev', feature: 'worca/f9', baseSha: start, sync: { remote: 'origin', remoteSha: start } });
+  await w.push(1);
+  const fields = { 'cost.totalLimitUsd': { kind: 'soft', value: 2, onBreach: 'pause' } };
+  writeTeamPolicyPrefs(projectKey(w.a), { present: true, hasOrigin: true, docKnown: true, slug: 'acme/w', headSha: 'abc1234def',
+    delegateTo: null, unknownSchema: false, warnings: [], checkedAt: new Date().toISOString(), acks: {},
+    doc: { schema: 1, fields, workspaceRuns: fields, catalogs: { guardrailSets: [], models: [] } } });
+  recordCostDelta({ pipelineId: id, amountUsd: 5, tsMs: Date.now() });
+  const acks = () => Object.values(readTeamPolicyPrefs(projectKey(w.a)).acks).length;
+  const body = { pipelineId: id, baseCheck: true, pastTeamCap: true, mock: true };
+  assert.equal((await (await resume(body)).json()).code, 'base-moved');
+  assert.equal(acks(), 0);
+  assert.equal((await resume({ ...body, baseAck: true })).status, 200);
+  assert.equal(acks(), 1, 'the resume that goes on keeps it');
+  runs.clear();
 });
 
 test('a resume that goes live while the base check fetches: the second resume is refused as already live', async () => {

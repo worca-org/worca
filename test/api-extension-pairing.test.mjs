@@ -5,6 +5,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { WebSocket } from 'ws';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { waitFor } from './helpers/wait.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 
 useTempHome(after);
@@ -214,6 +215,12 @@ test('WS without a token from an extension origin is refused', async () => {
   assert.equal(status, 401);
 });
 
+test('a caller from the network cannot open the WebSocket, not even with a paired token', async () => {
+  const { token } = await pair();
+  srv.once('connection', (sock) => Object.defineProperty(sock, 'remoteAddress', { value: '192.0.2.7' }));
+  await assert.rejects(openSocket({ origin: CHROME, token }), /Unexpected server response: 403/);
+});
+
 test('approve tells every Worca tab which request was answered (extension-pairings-changed + requestId)', async () => {
   const ui = await openSocket();
   const r = await call('POST', '/api/extension/pair', { origin: CHROME_B, body: { name: 'Worca for Chrome', browser: 'chrome' } });
@@ -258,6 +265,14 @@ test('composer threads are closed to an extension: list, get, patch, messages, s
   mod._testing.broadcast({ type: 'ask-delta', threadId: pid, text: 'y' });
   await tick();
   assert.deepEqual(ext.frames.filter((f) => f.type === 'ask-delta').map((f) => f.threadId), [pid]);
+
+  const jobs = mod._testing.askJobs;
+  for (const id of [cid, pid]) jobs.set(id, { status: 'running', messageId: `m-${id}`, events: [{ type: 'ask-start', threadId: id, seq: 1 }] });
+  try {
+    for (const id of [cid, pid]) ext.ws.send(JSON.stringify({ type: 'subscribe', threadId: id }));
+    await waitFor(() => ext.frames.some((f) => f.type === 'ask-start' && f.threadId === pid));
+    assert.deepEqual(ext.frames.filter((f) => f.type === 'ask-start').map((f) => f.threadId), [pid], 'nor does it replay a running turn of one');
+  } finally { for (const id of [cid, pid]) jobs.delete(id); }
   ext.ws.close();
 });
 

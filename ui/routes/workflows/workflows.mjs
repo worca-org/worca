@@ -46,7 +46,6 @@ app.get('/api/workflows', async (req, res) => {
 
 app.get('/api/workflows/:id', async (req, res) => {
   try {
-    // Why: A graph that no longer validates must still open here, or nobody could repair it.
     const use = req.query.use === 'live' && flagEnabled('workflowTests') ? 'live' : 'draft';
     const wf = await assertRunnableWorkflow(req.params.id, { checkGraph: false, use });
     if (wf && capabilitiesOf(wf.id).takesMemoryScope) {

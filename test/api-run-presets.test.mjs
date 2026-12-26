@@ -256,6 +256,13 @@ test('a run started before the migration returns no run setup and the save actio
   assert.equal((await post('/api/pipelines/nope00000/preset', { name: 'x' })).status, 404);
 });
 
+test('a run setup that cannot be kept is left out, not an error that stops the start', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const { _testing: { ctx } } = await import('../ui/server.mjs');
+  assert.ok(await ctx.runSetupOf({ workflowId: 'wf_default', prompt: 'x' }, { projectDir: project.path }), 'a setup of a workflow that is there is kept');
+  assert.equal(await ctx.runSetupOf({ workflowId: 'wf_gone', prompt: 'x' }, { projectDir: project.path }), null);
+});
+
 test('a preset saved from a run equals one saved in New run from the same picks; the setup holds no task', { timeout: 120000 }, async () => {
   const picks = { workflowId: 'wf_default', guardrailsId: 'normal', mock: true,
     overlay: { nodes: { n_plan: { model: 'claude-haiku-4-5' } } } };

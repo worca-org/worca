@@ -62,7 +62,6 @@ function drainServer({ timeoutMs = drainTimeoutMs(), reason = 'stop' } = {}) {
 
 function bootResumePicks({ interruptedIds = [], env = process.env } = {}) {
   const mode = autoResumeMode(env); if (mode === 'off') return [];
-  // Why: One unreadable resume point must not keep every other drained run from being resumed.
   const rows = getDb().prepare(`SELECT id, status, started_by, archived_at, resume_point FROM pipelines
     WHERE status IN (${sqlStatuses(PARKED)}) AND archived_at IS NULL AND is_test IS NULL ORDER BY started_at ASC`).all().map((r) => { let rp = null; try { rp = r.resume_point ? JSON.parse(r.resume_point) : null; } catch {} return { ...r, resumePoint: rp }; });
   return autoResumeCandidates(rows, { interruptedNow: new Set(interruptedIds), hasResumeTicket: (id) => resumeTicketsFor(id).length > 0, includeInterrupted: mode === 'all' });

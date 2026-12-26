@@ -144,7 +144,6 @@ app.delete('/api/ask/threads', async (req, res) => {
     }
   }
   res.json({ ok: true, removed, failed });
-  // Why: Without the ids every other person's tab would also drop the chat it shows.
   ctx.broadcast({ type: 'ask-history-cleared', ...(viewer ? { threadIds: deleted } : {}) });
 });
 
@@ -205,7 +204,6 @@ app.get('/api/ask/threads/:id/overview', async (req, res) => {
     listRunLinks: askListRunLinks, isPrFix: ctx.askLinkIsPrFix, findPipelineRowById, scheduleRunIds, readPrState,
     listMessages: askListMessages, listAttachments: askListAttachments, outDir: askOutDir, followedRunOf: ctx.followedRunOf,
     sourcePathOf: askAttachmentSourcePath, prFixOf, roundsOf,
-    // Why: A chat's text can name another person's design: this viewer gets only designs they may see.
     designIdsOfThread: (tid) => designIdsForThread(tid),
     originDesignIds: (tid) => listDesignsByOrigin(tid).map((d) => d.id),
     getDesign: (did) => { const d = getDesign(did); const who = ctx.askViewer(req); return d && (!who || !d.createdBy || d.createdBy === who) ? d : null; },

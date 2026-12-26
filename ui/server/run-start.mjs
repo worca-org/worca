@@ -76,7 +76,6 @@ async function startRun(body, origin) {
   } catch (err) {
     return errorResponse(err);
   } finally {
-    // Why: Not earlier: until the run is registered, a second defragment of this scope would start beside it.
     start?.releaseScope?.();
     if (!started && start?.continued) releaseRound(start.continued.pipelineId, start.continued.round);
   }
@@ -177,7 +176,6 @@ async function readStart(body, origin) {
   }
 
   const given = { sourceBranch: body.sourceBranch, sourceBranchByKey: body.sourceBranchByKey };
-  // Why: Not for a fired ticket: a branch setting changed since would refuse a run already accepted.
   const refused = askLink && !internal && !sched?.sourceFromPrevious && !body.sourceFromPrevious
     ? await chatCardBranchGate(body, { workspace: !!hasWorkspace, resolveRef: fixedBranchRef }) : null;
   if (refused) return answer(400, refused);
@@ -364,7 +362,6 @@ async function readStart(body, origin) {
     policy: body.syncPolicy === 'origin' || body.syncPolicy === 'last-fetch' ? body.syncPolicy : null,
     onDiverged: body.syncOnDiverged === 'origin' || body.syncOnDiverged === 'fail' ? body.syncOnDiverged : null,
   };
-  // Why: Sync fast-forwards a person's own branch, and a scan or a defragment must not touch it.
   const syncAllowed = !scanTarget && !memoryScope && !workflowTest;
 
   return {
@@ -392,7 +389,6 @@ async function goLive(start, { orch, entry }) {
   ctx.wireRun(entry);
   try { holdTryOrch(workflowTest, orch, runId); } catch (err) { ctx.runs.delete(runId); void planStart.plan?.drop(); ctx.syncKeepAwake(); throw err; }
   if (askLink) {
-    // Why: Await nothing from this check to the flip: a second Start would launch a second run for the card.
     const still = askFindCard(askLink.threadId, askLink.cardId);
     const stillOwn = !!internal && !!still && cardOwnedByTicket(still.block, internal.ticket);
     if (!still || (still.block.state !== 'proposed' && !stillOwn)) {
@@ -405,12 +401,10 @@ async function goLive(start, { orch, entry }) {
     try {
       askLinkRun(askLink.threadId, { runId, cardId: askLink.cardId, status: entry.status, origin: 'card' });
       if (!series) ctx.flipCard(askLink.threadId, askLink.cardId, { state: 'started', runId, starting: null, held: null });
-      // Why: Its own catch: a throw here would skip attachAskFollower, and the chat never hears the run end.
       try {
         const pendingComments = peekPendingCardComments(askLink.cardId);
         if (pendingComments.length) {
           askUpdateRunLink(askLink.threadId, runId, { commentIds: pendingComments });
-          // Why: Cleared last: the update above can throw, and ids cleared before it are lost.
           clearPendingCardComments(askLink.cardId);
         }
       } catch (e) { console.error('[diff-comments] pending-card handoff failed:', e && e.message ? e.message : e); }
@@ -469,7 +463,6 @@ function dropStagedOnceCopied(runId, drop) {
 
 async function invokeStartRun(body, internal, { startedBy = null, startedBySource = null, runId = null, prWatchRunId = null, roundOf = null, extrasFiles = null, reportTo = null, automation = false, mergeIn = null, workflowTest = null, viewer = null } = {}) {
   const files = Array.isArray(extrasFiles) && extrasFiles.length ? extrasFiles : null;
-  // Why: The run must get this id: under another one its staged files are deleted before it copies them.
   const id = files ? (runId || randomUUID()) : runId;
   const caller = resolveIdentity(viewer ? ctx.chatActorReq(viewer) : { headers: {} });
   const run = async (extrasPaths, staged = null) => {

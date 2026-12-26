@@ -114,6 +114,14 @@ test('POST /api/run: mcpOptOut is shape-checked, unknown memberships are dropped
   assert.deepEqual(runs.get(plain.runId).orch.mcpOptOut, [], 'a body without it opts out of nothing');
 });
 
+test('a registry that cannot be read keeps every opt-out as it was sent: no server the person turned off starts', async () => {
+  const { _testing: { ctx } } = await import('../ui/server.mjs');
+  const sent = [`${billing.id}|manual:pg`, 'gone|manual:pg'];
+  const target = { kind: 'project', key, name: 'mcp-api', rank: 0 };
+  assert.deepEqual(await ctx.knownMcpOptOut(sent, target), [`${billing.id}|manual:pg`]);
+  assert.deepEqual(await ctx.knownMcpOptOut(sent, { ...target, get key() { throw new Error('the registry is locked'); } }), sent);
+});
+
 test('schedules store mcpOptOut with the request and the firing drops memberships unknown by then', async () => {
   const r = await post('/api/run', { projectDir: dir, prompt: 'later', mock: true, scheduledFor: inFuture(3600_000), mcpOptOut: [`${billing.id}|manual:pg`, `${billing.id}|manual:sentry`] });
   assert.equal(r.status, 202);
