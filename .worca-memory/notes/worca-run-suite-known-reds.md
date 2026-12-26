@@ -1,14 +1,18 @@
 ---
 name: worca-run-suite-known-reds
 description: Before blaming a red test in a worca run, installing a worktree, picking tests, running a mutation sweep, changing dependencies or fixing a slow regex
-updated: 2026-12-26T22:40:01.827Z
+updated: 2026-12-26T22:58:53.433Z
 author: Denislav Prinov
 ---
+
+**A checkout with `test/cap.json` has the small suite and a new runner:** no known reds (1,156 tests, 257 s, green inside a run on
+2026-12-27, so a red there is real), flags only `--concurrency` and `--test-name-pattern`, last line `PASSED:` or `FAILED: N files in S s`.
+The next two sections are about the old suite.
 
 ## Known reds
 `tools/test.mjs` (`suiteTmpOutsideWorca`) moves temp files to `/tmp/worca-cc-test-tmp-<pid>-*`; macOS `/tmp` is `/private/tmp`. Red before any change:
 - Path vs realpath, not always (green scoped on 2026-12-22 and 12-26, on `dev` too: run a `dev` copy first): `api-workflow-test-project-try:268`, `api-workflow-test-round2:55` and `:122`, `workflow-test-project-copy:187`, `workflow-test-project-key:71`.
-- Many `SETTINGS_REAL_HOME`: a run's `TMPDIR` lies below `~/.worca-cc`, where `refuseRealHomeWrite` refuses settings writes of a test. The runner's temp home must be outside (`/tmp`); never loosen the guard.
+- Many `SETTINGS_REAL_HOME`: the runner's temp home lies below `~/.worca-cc` (a run's `TMPDIR` does). Move it to `/tmp` in the runner; never loosen the guard.
 - Full suite only, green alone: `egress-policy:204` and `:254`; `skills-gate-wiring:98` (reads `run.json` while the run writes it; the listener now waits for `manifest.bytes`, so a red there is real); now and then `tools-test-runner:293`.
 - Clock: `worca-levels-facts:244` from 23:49 to 00:00 UTC; `ui-schedules-page:630` from ~22:20 local to midnight (its ticket is due now + 100 min). A schedule mutant sweep must ignore that row by name, or every mutant reads as killed.
 - Exit 1 with `ℹ fail 0` and "test spawn(s) reached the real-claude guard": a chat turn's async job outlived a file's `after()` (`ask-api-run-question`, full suite only). Map a spawn to its file by the temp-home prefix in its cwd (`git grep -l "<prefix>" -- test`).
@@ -19,10 +23,10 @@ author: Denislav Prinov
 
 ## `npm run test:related` and file lists in a run
 `tools/test.mjs` refuses `--related` with a file list and reads the whole uncommitted diff; a run commits nothing, so one edit to `artifacts.mjs`, `json-atomic.mjs` or `model-env.mjs` picks ~1,700 of 2,870 test files. Name the files and use `node tools/test.mjs <files>`; "plus the importing tests" is the same trap for hubs (420 files for `ui/server.mjs`).
-- **Where the runner knows `--minutes` (2026-12-26), `--related` takes the closest files first and stops at an estimated 3 minutes:** green there is not "every related test passed". Read its `left to CI:` line, and name a covering file yourself when it is listed there. A changed `package.json` or runner file prints "run the whole suite once" and starts nothing by itself.
-- **An empty file list started the FULL suite** (an unmatched glob in zsh empties it) until the runner learned `--full` (2026-12-26): where `tools/test.mjs` has that flag, a call that names nothing ends with exit 2, and inside a run a tier, a shard or `npm test` also needs `--reason "<which>"`. A pipe into `grep ℹ` hides that refusal: read the exit status. Build the list in a node script that exits when empty.
+- **Where the runner knows `--minutes` (2026-12-26), `--related` takes the closest files first and stops at an estimated 3 minutes:** green there is not "every related test passed". Read its `left to CI:` line and name a covering file listed there yourself.
+- **An empty file list started the FULL suite** (an unmatched glob in zsh empties it) until the runner learned `--full` (2026-12-26): where `tools/test.mjs` has that flag, a call that names nothing ends with exit 2, and inside a run a tier, a shard or `npm test` also needs `--reason "<which>"`. A pipe into `grep ℹ` hides that refusal: read the exit status.
 - **`git grep -E` on macOS never matches `\b`:** `git grep -nE "npm test\b"` prints nothing over 7 real hits, so a "who else calls this" search reads as clean. Use `-w`, `-P` or plain text.
-- Count calls with a scan that matches the parentheses, not a one-line grep (64 counted vs 82 real `appendAudit(...).catch(() => {})`).
+- Count calls with a scan that matches the parentheses, not a one-line grep (64 counted vs 82 real).
 
 ## Parallel siblings share one scratch folder
 Decomposed implementers get the SAME `$TMPDIR` (the run's `.scratch`): a sibling's `$TMPDIR/close.log` overwrites yours and its "ℹ fail 0" reads as your result; scripts and a `mut/` copy collide alike. First make a private folder, `P=$(mktemp -d "$TMPDIR/<task>.XXXXXX")`, and keep every log, script and copy in it. End a background log with `exit=$?`: a summary without it is not a finished run.
