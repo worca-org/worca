@@ -1,13 +1,13 @@
 ---
 name: worca-run-suite-known-reds
 description: Before blaming a red test in a worca run, installing a worktree, picking tests, running a mutation sweep, changing dependencies or fixing a slow regex
-updated: 2026-12-26T10:09:54.220Z
+updated: 2026-12-26T13:34:57.308Z
 author: Denislav Prinov
 ---
 
 ## Known reds
 `tools/test.mjs` (`suiteTmpOutsideWorca`) moves temp files to `/tmp/worca-cc-test-tmp-<pid>-*`; macOS `/tmp` is `/private/tmp`. Red before any change:
-- Path vs realpath, not always (green scoped on 2026-12-22, on `dev` too: run a `dev` copy first): `api-workflow-test-project-try:268`, `api-workflow-test-round2:55` and `:122`, `workflow-test-project-copy:187`, `workflow-test-project-key:71`.
+- Path vs realpath, not always (green scoped on 2026-12-22 and 12-26, on `dev` too: run a `dev` copy first): `api-workflow-test-project-try:268`, `api-workflow-test-round2:55` and `:122`, `workflow-test-project-copy:187`, `workflow-test-project-key:71`.
 - Full suite only, green alone: `egress-policy:204` and `:254`; `skills-gate-wiring:98` (reads `run.json` while the run writes it; the listener now waits for `manifest.bytes`, so a red there is real); now and then `tools-test-runner:293`.
 - Clock: `worca-levels-facts:244` from 23:49 to 00:00 UTC; `ui-schedules-page:630` from ~22:20 local to midnight (its ticket is due now + 100 min). A schedule mutant sweep must ignore that row by name, or every mutant reads as killed.
 - Exit 1 with `ℹ fail 0` and "test spawn(s) reached the real-claude guard": a chat turn's async job outlived a file's `after()` (`ask-api-run-question`, full suite only). Map a spawn to its file by the temp-home prefix in its cwd (`git grep -l "<prefix>" -- test`).
@@ -36,7 +36,7 @@ Decomposed implementers get the SAME `$TMPDIR` (the run's `.scratch`): a sibling
 ## Dependencies
 **The repo tracks `npm-shrinkwrap.json`** (also in `package.json` `files`); the note [[run-worktree-needs-npm-ci]] saying it tracks no lockfile is stale.
 - CI uses `npm ci`: a new or bumped **devDependency** without a regenerated lock breaks CI while local checks stay green (supply-chain and preflight read only `dependencies`). Regenerate with `npm install --package-lock-only --no-audit --no-fund`; `git diff --stat npm-shrinkwrap.json` must list only the new packages. A decomposed task whose file list lacks the shrinkwrap names it in `.reach.md`.
-- Install a run worktree with `npm install --no-audit --no-fund --no-package-lock`; `npm ci` works until `package.json` changes.
+- **Install a run worktree with `npm ci`** (works until a dependency in `package.json` changes), then `chmod +x node_modules/node-pty/prebuilds/darwin-*/spawn-helper`. `npm install --no-package-lock` ignores the lock: 77 packages had drifted on 2026-12-26, and `@asamuzakjp/dom-selector` 10.0.10 (lock: 10.0.5) spins `test/design-bridge-run.test.mjs` at 99 % CPU for good, past the 300 s cap, on the checkpoint too. One silent file: compare the versions with the lock first.
 
 ## Replacing a backtracking regex (fuzzing old against new)
 - **A hand-written generator can loop:** `seed = (seed * 1103515245 + 12345) & 0x7fffffff` passes 2^53 in JS and repeats after ~17,600 draws ("300,000 inputs" was ~2,500). Use `Math.imul` (mulberry32) and print per site the DISTINCT inputs and outputs; one distinct output means the call is wrong (un-awaited promise, wrong field).
