@@ -1,4 +1,5 @@
-import { prepareModelEnv, envFlag, describeModelEnv, withProviderModesOff, withStreamTimeouts } from '../model-env.mjs';
+import { prepareModelEnv, envFlag, describeModelEnv, withProviderModesOff, withStreamTimeouts, withPinnedTierModels } from '../model-env.mjs';
+import { CLAUDE_ROLE_DEFAULTS } from '../role-defaults.mjs';
 import { effectiveDebugSpawn } from '../settings.mjs';
 import { classifyError } from '../recoverable-error.mjs';
 import { bridgeEvents } from '../bridge/telemetry.mjs';
@@ -37,6 +38,12 @@ const _ov = { superviseSpawn: null };
 export const _testing = { set({ superviseSpawn: sup = _ov.superviseSpawn } = {}) { _ov.superviseSpawn = sup; }, reset() { _ov.superviseSpawn = null; } };
 
 export const CLAUDE_SPAWN_ENV = Object.freeze({ CLAUDE_CODE_FORK_SUBAGENT: '0' });
+
+export const CLAUDE_TIER_PINS = Object.freeze({
+  opus: CLAUDE_ROLE_DEFAULTS.deep.model,
+  sonnet: CLAUDE_ROLE_DEFAULTS.everyday.model,
+  haiku: CLAUDE_ROLE_DEFAULTS.quick.model,
+});
 
 const HOOKS_OFF_ENV_KEYS = Object.freeze(['CLAUDE_CODE_SIMPLE', 'CLAUDE_CODE_SAFE_MODE']);
 
@@ -393,6 +400,7 @@ export function runClaudeProcess({ cwd, systemPrompt, prompt, allowedTools, perm
       if (brokerEnabled()) {
         for (const k of MODEL_CREDENTIAL_ENV_KEYS) if (k !== 'ANTHROPIC_AUTH_TOKEN' || !safeModelEnv?.ANTHROPIC_AUTH_TOKEN) delete spawnEnv[k];
       }
+      spawnEnv = withPinnedTierModels(spawnEnv, CLAUDE_TIER_PINS);
       spawnEnv = { ...withStreamTimeouts(spawnEnv), ...CLAUDE_SPAWN_ENV };
       if (readGuard != null || writeGuard != null || tryGuard) for (const k of HOOKS_OFF_ENV_KEYS) delete spawnEnv[k];
 

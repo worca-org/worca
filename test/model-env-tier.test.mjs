@@ -1,10 +1,12 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
-import { withTierModelEnv, TIER_MODEL_ENV_KEYS, isReservedModelEnvKey, withProviderModesOff, PROVIDER_MODE_ENV_KEYS } from '../src/core/model-env.mjs';
+import { withTierModelEnv, withPinnedTierModels, TIER_MODEL_ENV_KEYS, isReservedModelEnvKey, withProviderModesOff, PROVIDER_MODE_ENV_KEYS } from '../src/core/model-env.mjs';
 import { resolveModelEnv } from '../src/core/config.mjs';
 import { addGlobalModel } from '../src/core/settings.mjs';
 import { _resetForTests } from '../src/core/db.mjs';
+import { CLAUDE_TIER_PINS } from '../src/core/engines/claude.mjs';
+import { CLAUDE_ROLE_DEFAULTS } from '../src/core/role-defaults.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -109,4 +111,41 @@ test('resolveModelEnv: an endpoint-routed GLOBAL entry carries the tier keys; a 
   assert.deepEqual(resolveModelEnv('wire-model'), {
     ANTHROPIC_BASE_URL: 'https://gw/v1', ANTHROPIC_MODEL: 'gw-wire', ...allTier('gw-wire'), ANTHROPIC_DEFAULT_SONNET_MODEL: 'gw-sonnet', ...modesOff(),
   });
+});
+
+test('withPinnedTierModels: the CLI aliases run worca\'s own tier models unless any layer already set them', async () => {
+  const pins = { opus: 'claude-opus-5-5', sonnet: 'claude-sonnet-5-5', haiku: 'claude-haiku-5-5' };
+  const pinned = { ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus-5-5', ANTHROPIC_DEFAULT_SONNET_MODEL: 'claude-sonnet-5-5', ANTHROPIC_DEFAULT_HAIKU_MODEL: 'claude-haiku-5-5' };
+  await checkRows([
+    { name: 'withPinnedTierModels: a first-party env gets all three tier keys, input untouched', run: () => {
+      const env = { PATH: '/bin' };
+      assert.deepEqual(withPinnedTierModels(env, pins), { PATH: '/bin', ...pinned });
+      assert.deepEqual(env, { PATH: '/bin' });
+    } },
+    { name: 'withPinnedTierModels: a tier key already set (ambient, routed entry) is kept', run: () => {
+      const out = withPinnedTierModels({ ANTHROPIC_DEFAULT_SONNET_MODEL: 'claude-sonnet-5-6' }, pins);
+      assert.equal(out.ANTHROPIC_DEFAULT_SONNET_MODEL, 'claude-sonnet-5-6');
+      assert.equal(out.ANTHROPIC_DEFAULT_OPUS_MODEL, 'claude-opus-5-5');
+    } },
+    { name: 'withPinnedTierModels: a routed entry\'s withTierModelEnv keys all survive', run: () => {
+      const routed = withTierModelEnv({ ANTHROPIC_BASE_URL: 'https://gw' }, 'glm-4.7');
+      assert.deepEqual(withPinnedTierModels(routed, pins), routed);
+    } },
+    { name: 'withPinnedTierModels: the legacy ANTHROPIC_SMALL_FAST_MODEL keeps the haiku tier its own', run: () => {
+      const out = withPinnedTierModels({ ANTHROPIC_SMALL_FAST_MODEL: 'my-haiku' }, pins);
+      assert.equal('ANTHROPIC_DEFAULT_HAIKU_MODEL' in out, false);
+      assert.equal(out.ANTHROPIC_DEFAULT_SONNET_MODEL, 'claude-sonnet-5-5');
+    } },
+    { name: 'withPinnedTierModels: a cloud transport on pins nothing; one turned off ("0", "false") still pins', run: () => {
+      for (const k of PROVIDER_MODE_ENV_KEYS) {
+        const env = { [k]: '1' };
+        assert.equal(withPinnedTierModels(env, pins), env, k);
+      }
+      assert.deepEqual(withPinnedTierModels({ CLAUDE_CODE_USE_BEDROCK: '0', CLAUDE_CODE_USE_VERTEX: 'false' }, pins),
+        { CLAUDE_CODE_USE_BEDROCK: '0', CLAUDE_CODE_USE_VERTEX: 'false', ...pinned });
+    } },
+    { name: 'CLAUDE_TIER_PINS: the Deep / Everyday / Quick role defaults', run: () => {
+      assert.deepEqual({ ...CLAUDE_TIER_PINS }, { opus: CLAUDE_ROLE_DEFAULTS.deep.model, sonnet: CLAUDE_ROLE_DEFAULTS.everyday.model, haiku: CLAUDE_ROLE_DEFAULTS.quick.model });
+    } },
+  ]);
 });

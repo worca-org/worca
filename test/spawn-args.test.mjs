@@ -519,6 +519,31 @@ test('every Claude spawn turns fork sub-agents off: over the ambient env, a run 
     `a model entry cannot turn forks back on, and says so: ${JSON.stringify(warnings)}`);
 });
 
+test('every Claude spawn pins the CLI alias tiers to worca\'s role defaults; an ambient or routed tier key wins', POSIX_SHIM, async () => {
+  const SONNET = 'ANTHROPIC_DEFAULT_SONNET_MODEL';
+  const keys = [SONNET, 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL',
+    'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY'];
+  const prev = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  try {
+    for (const k of keys) delete process.env[k];
+    const plain = await runWithAmbientCap(undefined, {});
+    assert.equal(plain.line(SONNET), `${SONNET}=claude-sonnet-5-5`, 'first-party spawn: pinned');
+    assert.equal(plain.line('ANTHROPIC_DEFAULT_OPUS_MODEL'), 'ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5');
+    assert.equal(plain.line('ANTHROPIC_DEFAULT_HAIKU_MODEL'), 'ANTHROPIC_DEFAULT_HAIKU_MODEL=claude-haiku-5-5');
+    process.env[SONNET] = 'claude-sonnet-5-6';
+    const ambient = await runWithAmbientCap(undefined, {});
+    assert.equal(ambient.line(SONNET), `${SONNET}=claude-sonnet-5-6`, 'an ambient tier key wins');
+    delete process.env[SONNET];
+    const routed = await runWithAmbientCap(undefined, { modelEnv: { ANTHROPIC_BASE_URL: 'https://ok.example', [SONNET]: 'glm-4.7' } });
+    assert.equal(routed.line(SONNET), `${SONNET}=glm-4.7`, 'a routed model env tier key wins');
+    process.env.CLAUDE_CODE_USE_BEDROCK = '1';
+    const bedrock = await runWithAmbientCap(undefined, {});
+    assert.equal(bedrock.line(SONNET), '', 'a cloud transport pins nothing');
+  } finally {
+    for (const k of keys) if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k];
+  }
+});
+
 test('cleanRunEnv: string values only, reserved keys dropped, null when nothing survives', () => {
   assert.deepEqual(cleanRunEnv({ [CAP_KEY]: '8', HOME: '/h', WORCA_X: '1', N: 8 }), { [CAP_KEY]: '8' });
   assert.equal(cleanRunEnv({ PATH: '/x' }), null);

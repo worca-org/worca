@@ -65,6 +65,22 @@ export const PROVIDER_MODE_ENV_KEYS = Object.freeze([
   'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_FOUNDRY',
 ]);
 
+export function withPinnedTierModels(env, pins) {
+  if (!env || typeof env !== 'object' || !pins) return env;
+  const on = (v) => typeof v === 'string' && v !== '' && v !== '0' && v.toLowerCase() !== 'false';
+  if (PROVIDER_MODE_ENV_KEYS.some((k) => on(env[k]))) return env;
+  const keys = { opus: 'ANTHROPIC_DEFAULT_OPUS_MODEL', sonnet: 'ANTHROPIC_DEFAULT_SONNET_MODEL', haiku: 'ANTHROPIC_DEFAULT_HAIKU_MODEL' };
+  let out = env;
+  for (const [tier, key] of Object.entries(keys)) {
+    const id = typeof pins[tier] === 'string' ? pins[tier].trim() : '';
+    if (!id || key in env) continue;
+    if (tier === 'haiku' && 'ANTHROPIC_SMALL_FAST_MODEL' in env) continue;
+    if (out === env) out = { ...env };
+    out[key] = id;
+  }
+  return out;
+}
+
 export function withProviderModesOff(env) {
   if (!env || typeof env !== 'object' || !('ANTHROPIC_BASE_URL' in env)) return env;
   const out = { ...env };
