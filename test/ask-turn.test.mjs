@@ -9,6 +9,7 @@ import { addProject, displayPath } from '../src/core/projects.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { NO_REAL_CLAUDE_SIGN_IN_CHECK } from './helpers/no-real-claude-sign-in.mjs';
 import { getDb } from '../src/core/db.mjs';
+import { suggestionDropLine } from '../src/core/ask/suggest.mjs';
 import { createAskTurn, humanErrorText } from '../src/core/ask/turn.mjs';
 import { normalizingOnEvent } from '../src/core/engines/claude-events.mjs';
 import {
@@ -2700,6 +2701,45 @@ test('suggestion: a finished user turn writes one ask-suggestion out of turn; st
       assert.equal(row.amountUsd, 0.0004);
       assert.equal(row.messageId, s.asst.id);
       assert.equal(row.tokens, 34);
+      assert.equal(getMessage(s.asst.id).suggestion, 'Open a PR', 'stored on the reply row before the frame');
+    } },
+    { name: 'a card flip or a later row while the suggestion is written: nothing stored, no frame, one stale line', run: async () => {
+      for (const spend of [
+        (s) => updateCardBlock(s.thread.id, 'card_0000f001', { state: 'started' }),
+        (s) => appendMessage(s.thread.id, { role: 'user', text: 'next' }),
+      ]) {
+        const s = seed();
+        let release;
+        const gate = new Promise((r) => { release = r; });
+        const logged = [];
+        const { turn, outOfTurn } = makeTurn(s, { suggest: true }, {
+          ...sugDeps([], { generateSuggestion: async () => { await gate; return 'Late'; } }),
+          logSuggestionDrop: (t, r) => logged.push([t, r]),
+          runClaudeImpl: async (opts) => ok(opts),
+        });
+        await turn.run();
+        getDb().prepare('UPDATE ask_messages SET blocks = ? WHERE id = ?')
+          .run(JSON.stringify([{ kind: 'card', id: 'card_0000f001', state: 'proposed', card: { type: 'clone' } }]), s.asst.id);
+        spend(s);
+        release();
+        await turn.suggestionPromise;
+        assert.equal(getMessage(s.asst.id).suggestion, null);
+        assert.equal(outOfTurn.filter((f) => f.type === 'ask-suggestion').length, 0);
+        assert.deepEqual(logged, [[s.thread.id, 'stale']]);
+      }
+    } },
+    { name: 'drop reasons are logged with the thread id only', run: async () => {
+      const s = seed();
+      const logged = [];
+      const { turn } = makeTurn(s, { suggest: true, firstText: 'secret user words' }, {
+        ...sugDeps([], { generateSuggestion: async (_i, opts) => { opts.onDrop('refusal'); return ''; } }),
+        logSuggestionDrop: (t, r) => logged.push(suggestionDropLine(t, r)),
+        runClaudeImpl: async (opts) => ok(opts),
+      });
+      await turn.run();
+      await turn.suggestionPromise;
+      assert.deepEqual(logged, [`[worca-ask] thread ${s.thread.id}: suggestion dropped (refusal)`]);
+      assert.doesNotMatch(logged[0], /secret user words|The diff adds X/);
     } },
     { name: 'stopped / error turns, off switch, blocked budget, no model, mock, composer, suggest:false → no call', run: async () => {
       const cases = [
@@ -2729,8 +2769,10 @@ test('suggestion: a finished user turn writes one ask-suggestion out of turn; st
       let release;
       const gate = new Promise((r) => { release = r; });
       const cancelled = [];
+      const logged = [];
       const { turn, outOfTurn } = makeTurn(s, { suggest: true }, {
         ...sugDeps([], { generateSuggestion: async (_i, opts) => { await gate; return opts.signal.aborted ? '' : 'Late'; } }),
+        logSuggestionDrop: (t, r) => logged.push([t, r]),
         runClaudeImpl: async (opts) => ok(opts),
       });
       await turn.run();
@@ -2741,6 +2783,8 @@ test('suggestion: a finished user turn writes one ask-suggestion out of turn; st
       await turn.suggestionPromise;
       assert.deepEqual(cancelled, [s.thread.id]);
       assert.equal(outOfTurn.filter((f) => f.type === 'ask-suggestion').length, 0);
+      assert.equal(getMessage(s.asst.id).suggestion, null);
+      assert.deepEqual(logged, []);
     } },
   ]);
 });

@@ -69,10 +69,10 @@ import { toolReadsOutside, runReaderIds } from '../../shared/chat-run-start.mjs'
 import { runFromOutside } from './outside-runs.mjs';
 import {
   newAskId, finishMessage, setMessageBlocks, addThreadTotals, addThreadContexts, getThread, updateThread, setThreadTitle, listAttachments, getAttachment, listMessages, ASK_ID_RE, claimThreadDir,
-  findCard, updateCardBlock, markReadOutside,
+  findCard, updateCardBlock, markReadOutside, storeSuggestion,
 } from './store.mjs';
 import { budgetStatus, recordAskCostDelta } from '../cost-budget.mjs';
-import { generateSuggestion, suggestionModel, claimSuggestion, releaseSuggestion, cancelSuggestion, SUGGESTION_TIMEOUT_MS } from './suggest.mjs';
+import { generateSuggestion, suggestionDropLine, suggestionModel, claimSuggestion, releaseSuggestion, cancelSuggestion, SUGGESTION_TIMEOUT_MS } from './suggest.mjs';
 import { setPendingCardComments, clearPendingCardComments } from '../diff-comments.mjs';
 import { recordClaudeLimit } from '../usage-limits.mjs';
 
@@ -243,7 +243,7 @@ class AskTurn extends EventEmitter {
       removeSkillMount: deps.removeSkillMount ?? ((base) => removeFolderTree(join((deps.worcaHome ?? worcaHome)(), 'ask'), base)),
       store: {
         finishMessage, setMessageBlocks, addThreadTotals, addThreadContexts, getThread, updateThread, setThreadTitle, listAttachments, getAttachment,
-        findCard, updateCardBlock,
+        findCard, updateCardBlock, storeSuggestion,
         ...(deps.store || {}),
       },
       claudeAuthState: deps.claudeAuthState ?? proposalClaudeAuth,
@@ -283,6 +283,7 @@ class AskTurn extends EventEmitter {
       resolveMentions: deps.resolveMentions ?? null,
       generateTitle: deps.generateTitle ?? generateTitle,
       generateSuggestion: deps.generateSuggestion ?? generateSuggestion,
+      logSuggestionDrop: deps.logSuggestionDrop ?? ((t, r) => console.warn(suggestionDropLine(t, r))),
       summariseCommand: deps.summariseCommand ?? null,
       suggestionModel: deps.suggestionModel ?? suggestionModel,
       suggestionsEnabled: deps.suggestionsEnabled ?? (() => chatPrefs().suggestions !== false),
@@ -1237,10 +1238,13 @@ class AskTurn extends EventEmitter {
             });
           } catch {}
         },
-        onError: (err) => console.warn(`[worca-ask] thread ${this.threadId}: suggestion failed (model ${model}): ${err?.message || err}; the default placeholder stays`),
+        onDrop: (r) => d.logSuggestionDrop(this.threadId, r),
       }))
       .then((text) => {
         if (!text || ctl.signal.aborted) return;
+        let stored = false;
+        try { stored = !!d.store.storeSuggestion(this.threadId, this.assistantMessageId, text); } catch {}
+        if (!stored) { d.logSuggestionDrop(this.threadId, 'stale'); return; }
         try { d.onOutOfTurn({ type: 'ask-suggestion', messageId: this.assistantMessageId, text }); } catch {}
       })
       .catch(() => {})

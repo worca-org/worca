@@ -13,7 +13,9 @@ const SYSTEM = [
   "You suggest the user's NEXT message in a chat with Worca's assistant.",
   'Output ONE short prompt the user is likely to send next, written as the user speaking to the assistant,',
   "2-8 words, on a single line, no quotes, no markdown, no trailing period (e.g. 'Start the run', 'Open a PR', 'Show the failing test').",
-  'It must follow from the last exchange. If no follow-up is clearly useful, output NONE.',
+  'It must follow from the last exchange.',
+  "If the assistant's reply ends with a question or an offer to the user, output the user's short answer to it (e.g. 'Yes, plan it', 'No, keep it as is', 'Yes, start with orders'); never output NONE then.",
+  'Otherwise, if no follow-up is clearly useful, output NONE.',
   'Never explain, never apologize, never ask the user a question about the task itself.',
 ].join(' ');
 
@@ -33,33 +35,46 @@ export function suggestionModel(engine, { ready = modelReady, chatModel = null, 
   return p.model;
 }
 
-const REFUSAL_RE = /^(?:none\b|n\/a\b|i(?:['’](?:m|d|ll|ve))?\s|sorry\b|apolog|unfortunately\b|as an ai\b)/i;
+const NONE_RE = /^(?:none|n\/a)\b/i;
+const REFUSAL_RE = /^(?:sorry\b|apolog|unfortunately\b|as an ai\b|nothing\b|i(?:['’]m| am) (?:not sure|unsure|sorry|afraid|unable|not able)|i (?:can['’]?t|cannot|can not|won['’]t|don['’]t know|do not know|have no idea)|i['’]d need more)/i;
 
-export function sanitizeSuggestion(raw) {
-  if (!raw || typeof raw !== 'string') return '';
+export function judgeSuggestion(raw) {
+  const none = { text: '', reason: 'none' };
+  if (!raw || typeof raw !== 'string') return none;
   let t = raw.replace(/```[\s\S]*?```/g, (m) => m.replace(/```/g, ''));
   t = t.split(/\r?\n/).map((l) => l.trim()).find((l) => l) || '';
   t = t.replace(/^(?:suggestion|next(?: prompt)?|prompt|user)\s*[:\-]\s*/i, '');
   t = t.replace(/^["'“”`]+|(?<!["'“”`])["'“”`]+$/g, '').trim();
   t = t.replace(/\s+/g, ' ').replace(/(?<!\.)\.+$/, '').trim();
-  if (!t || REFUSAL_RE.test(t) || t.split(' ').length > MAX_WORDS) return '';
+  if (!t || NONE_RE.test(t)) return none;
+  if (REFUSAL_RE.test(t)) return { text: '', reason: 'refusal' };
+  if (t.split(' ').length > MAX_WORDS) return { text: '', reason: 'too-long' };
   if (t.length > MAX_LEN) {
     const cut = t.slice(0, MAX_LEN + 1);
     const sp = cut.lastIndexOf(' ');
     t = (sp >= 20 ? cut.slice(0, sp) : t.slice(0, MAX_LEN)).replace(/[\s,;:–—-]+$/, '');
   }
-  return t;
+  return { text: t, reason: null };
+}
+
+export function sanitizeSuggestion(raw) { return judgeSuggestion(raw).text; }
+
+export function suggestionDropLine(threadId, reason) {
+  return `[worca-ask] thread ${threadId}: suggestion dropped (${reason})`;
 }
 
 export function suggestionPrompt(userText, replyText) {
   const user = redactHead(String(userText || '').trim(), 2000);
   const reply = String(replyText || '').trim();
   const tail = reply.length > 4000 ? redactTail(reply, 4000) : reply;
-  return `The user wrote:\n${user || '(nothing)'}\n\nThe assistant replied:\n${tail}\n\nWrite the user's next message.`;
+  const lastPara = reply.slice(-300).split(/\n\s*\n/).pop();
+  const hint = lastPara.includes('?') ? '\nThe reply ends with a question to the user: answer it.' : '';
+  return `The user wrote:\n${user || '(nothing)'}\n\nThe assistant replied:\n${tail}\n\nWrite the user's next message.${hint}`;
 }
 
 export async function generateSuggestion({ userText, replyText }, opts = {}) {
   if (!String(replyText || '').trim() || !opts.model) return '';
+  const drop = (reason) => { if (typeof opts.onDrop === 'function') { try { opts.onDrop(reason); } catch {} } };
   try {
     const out = await auxTextCall({
       systemPrompt: SYSTEM,
@@ -67,8 +82,13 @@ export async function generateSuggestion({ userText, replyText }, opts = {}) {
       model: opts.model,
       engine: opts.engine && opts.engine !== 'claude' ? opts.engine : null,
     }, opts);
-    return sanitizeSuggestion(out);
+    const j = judgeSuggestion(out);
+    if (!j.text) drop(j.reason);
+    return j.text;
   } catch (err) {
+    if (opts.signal?.aborted) {
+      if (opts.signal.reason?.name === 'TimeoutError') drop('timeout');
+    } else if (err?.name !== 'AbortError') drop('failed');
     if (err?.name !== 'AbortError' && typeof opts.onError === 'function') { try { opts.onError(err); } catch {} }
     return '';
   }
