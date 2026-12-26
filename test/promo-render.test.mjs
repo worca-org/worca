@@ -313,7 +313,6 @@ test('the shipped cases pass through the real bench (silent paths only, a scratc
   t.diagnostic(mine.map((s) => `${s.key}: ${s.cases.map((c) => c.caseId).join(', ')}`).join(' · '));
 });
 
-// ── the film's mascot must be the film's own character (kit violation `mascot-character:`) ──
 const KIT_PREFIX = `${MASCOT_CHARACTER_PREFIX}`;
 const BLOCK = `${KIT_PREFIX}mascots are on but film/character.js is still the kit placeholder`;
 const notExported = (names) => assert.ok(!names().includes('exportFilm'), 'nothing is exported');

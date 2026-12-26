@@ -216,7 +216,6 @@ test('the lookups: /c/ is looked up as c:/, only ENOENT/ENOTDIR walk up, a missi
   assert.match(evaluateWrite(W('C:\\w\\con .txt'), ['C:\\w'], { platform: 'win32', real: same, lstat: () => ({}) }), NO, 'a device name before a space');
 });
 
-// Exact-file mode (agent lockdown, agent-lockdown.mjs): a locked step may write only the files the engine names.
 const STORE = '/h/.worca-cc/store/p/pipelines/run-1';
 const F = (o2 = {}) => ({ ...o, allowedFiles: [`${STORE}/promo-brand.md`, `${STORE}/promo/brand.md`], ...o2 });
 

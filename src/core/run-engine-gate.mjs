@@ -26,7 +26,7 @@ import { effectiveNightConfig } from './night/effective.mjs';
 import { engineLabel, SESSION_SUBAGENTS_VERIFIED } from '../shared/engine-switch.mjs';
 import { resolveSessions } from '../shared/graph/sessions.mjs';
 import { SESSION_MIN_MEMBERS } from '../shared/graph/constants.mjs';
-import { lockdownRefusal } from './graph/agent-lockdown.mjs';
+import { lockdownRefusal, lockedAgentNode } from './graph/agent-lockdown.mjs';
 import { roleReviewOf } from '../shared/graph/role-review-step.mjs';
 import { CLAUDE_AGENTS_FILE_MIN, chooseSessionMode } from './session-mode.mjs';
 import { HOST_TOOLS_MODE, CHILD_INHERITS_PARENT } from './engines/session-dispatch.mjs';
@@ -167,7 +167,7 @@ export async function sessionGate(host) {
   const r = host.resolved;
   // Why: A locked-down step's guards ride its own spawn, so it never joins a host; a group left too small is not formed.
   const specs = (r?.template ? resolveSessions(r.template, r.ports, { loops: r.loops }) : [])
-    .map((spec) => ({ ...spec, members: spec.members.filter((id) => !host._lockedNode(r.nodeCtx?.[id])) }))
+    .map((spec) => ({ ...spec, members: spec.members.filter((id) => !lockedAgentNode(r.nodeCtx?.[id])) }))
     .filter((spec) => spec.members.length >= SESSION_MIN_MEMBERS);
   host._sessionSpecs = specs;
   if (!specs.length) return [];

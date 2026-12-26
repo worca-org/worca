@@ -361,7 +361,6 @@ console.log(JSON.stringify({ type: 'result', result: codes.join(','), total_cost
   assert.equal(guardDecisionsCover(events, res.readGuardDecisions.slice(0, 1)), false);
 });
 
-// Folder-roots mode (agent lockdown, agent-lockdown.mjs): a locked step may Read and Glob only inside its roots.
 const ROOTS_NO = /^file-read guard: reads may go only inside /;
 const glob = (pattern, path_, extra = {}) => ({ tool_name: 'Glob', tool_input: { pattern, ...(path_ === undefined ? {} : { path: path_ }) }, ...extra });
 
@@ -378,9 +377,7 @@ test('read roots: a Read or Glob inside is allowed; outside, a .. step, an absol
   assert.match(evaluateReadRoots(glob('*.md', undefined, { cwd: '/work/checkout' }), [R], o), ROOTS_NO, 'a cwd outside the roots');
   assert.match(evaluateReadRoots(glob('*.md'), [R], o), ROOTS_NO, 'neither a path nor a cwd');
   for (const pattern of ['/etc/*', '../**/*.env', 'promo/../../x', 'a\\..\\b', 'C:/x/*']) assert.match(evaluateReadRoots(glob(pattern, R), [R], o), ROOTS_NO, pattern);
-  // A brace or bracket group can spell a `..` step without one whole `..` segment.
   for (const pattern of ['{..,x}/*', '{../..,x}/*', '.{.,}/*', '[.][.]/*', '{a,{.,}}/*', 'x..y/*', '{a,/etc}/*']) assert.match(evaluateReadRoots(glob(pattern, R), [R], o), ROOTS_NO, pattern);
-  // An escaped dot spells a `..` step too, and on Windows a backslash is a separator: any backslash is refused.
   for (const pattern of ['\\.\\./**', '\\.\\./\\.\\./**/*.pdf', '.\\./*', 'promo\\*.md']) assert.match(evaluateReadRoots(glob(pattern, R), [R], o), ROOTS_NO, pattern);
   for (const pattern of ['*.{md,json}', 'promo/**/[a-z]*.md']) assert.equal(evaluateReadRoots(glob(pattern, R), [R], o), null, `${pattern}: a group with no dot or slash`);
   for (const t of ['Grep', 'Bash', 'Write', '']) assert.match(evaluateReadRoots({ tool_name: t, tool_input: { file_path: `${R}/a.md`, path: R } }, [R], o), ROOTS_NO, t);

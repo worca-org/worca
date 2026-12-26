@@ -56,14 +56,8 @@ export function summarizeTools(tools) {
   return [...(plain.length ? [plain.join(', ')] : []), ...folded].join('; ');
 }
 
-/** Library agents Auto never offers. Prerequisites works only beside its check SCRIPT, and an Auto shape holds agents
- *  only: alone it would hand its requirement list to the next stage's optional input. Both run locked down
- *  (graph/agent-lockdown.mjs), and Auto adopts its graph after the engine gates, so a locked step stays out whatever its
- *  domain (Promo brand is kept out of `coding` by its domain alone otherwise). The Workflows chat (ask/catalog.mjs) still
- *  offers them. */
 export const AUTO_SKIPPED_AGENTS = new Set(['prerequisites', 'promoBrand']);
 
-/** Auto's vocabulary: agentVocabulary without AUTO_SKIPPED_AGENTS. */
 export function autoAgentVocabulary(registry, opts) {
   return agentVocabulary(Object.fromEntries(Object.entries(registry || {}).filter(([k]) => !AUTO_SKIPPED_AGENTS.has(k))), opts);
 }

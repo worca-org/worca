@@ -16,14 +16,12 @@ const TOOL_MODULE = Object.freeze({
   dumpCues: 'snap', thinCues: 'thin-cues', mixAudio: 'mix', exportFilm: 'export', buildSrt: 'srt',
 });
 
-/** The kit's `F.MASCOT_CHARACTER` (assets/promo-kit/film/kit.js): the one violation that blocks the render. */
 export const MASCOT_CHARACTER_PREFIX = 'mascot-character: ';
 
 const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 const msg = (e) => String(e?.message || e || 'failed').split('\n').slice(0, 6).join('\n');
 const secs = (s) => `${(Math.round(s * 10) / 10).toFixed(1)} s`;
 
-/** The blocking finding for a film whose mascot is missing or still the kit placeholder, else null. Pure. */
 export function characterBlock(violations) {
   const hits = (Array.isArray(violations) ? violations : []).map(String).filter((v) => v.startsWith(MASCOT_CHARACTER_PREFIX));
   if (!hits.length) return null;
@@ -32,11 +30,6 @@ export function characterBlock(violations) {
     'promo/film/character.js');
 }
 
-/**
- * The blocking finding for a film folder made before the mascot split: its own kit.js has no character check, its
- * index.html never loads character.js, or character.js is missing. initFilm copies only missing files, so such a
- * folder keeps its old runtime and would render the old look. Null for a current folder.
- */
 export function staleFilmBlock(filmDir) {
   const read = (n) => { try { return readFileSync(join(filmDir, n), 'utf8'); } catch { return null; } };
   const html = read('index.html'), kit = read('kit.js');
@@ -214,8 +207,6 @@ export default async function promoRender(api, deps = {}) {
     return finish();
   }
 
-  // A silent film is loaded once before export only when mascots are on, to check its character (narrated films are
-  // checked from the cue dump below). Mascots off: no page load, nothing changes.
   const violationNote = () => {
     const other = state.violations.filter((v) => !String(v).startsWith(MASCOT_CHARACTER_PREFIX));
     if (other.length) issues.push(issue('minor', 'The film reported kit warnings', other.slice(0, 10).join('; '), 'promo/film/'));

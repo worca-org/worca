@@ -322,13 +322,8 @@ function substituteHints(raw, ctx) {
     .replace(/\{workflowSteps\}/g, () => workflowStepsText(ctx.workflowSteps, ctx.node?.id));
 }
 
-/** Generic script steps whose program lives in the node's settings, not in a definition file. */
 const INLINE_SCRIPT_KEYS = new Set(['shell', 'js', 'py']);
 
-/** The agent and script steps of a resolved graph, in template order, as plain data a prompt renders: id, kind, key,
- *  display name, description and the absolute path of the step's definition (the agent's .md, the script's program), so
- *  an agent can read what each step uses. `resolved` is the orchestrator's `this.resolved` (`nodeCtx`/`nodes` keyed
- *  by node id) or any `{ template, nodes }` of that shape. */
 export function workflowStepsOf(resolved) {
   const cells = resolved?.nodeCtx || resolved?.nodes || {};
   return (resolved?.template?.nodes || [])
@@ -341,14 +336,11 @@ export function workflowStepsOf(resolved) {
         key: n.key || '',
         name: m.displayName || n.key || n.id,
         description: typeof m.description === 'string' ? m.description : '',
-        // Inline js/py/shell steps point at the shared runner, not the step's program (that is in the node's settings).
         source: n.kind === 'script' && INLINE_SCRIPT_KEYS.has(n.key) ? null : (m.agentPath || m.scriptPath || null),
       };
     });
 }
 
-/** `{workflowSteps}`: one line per step; `selfId` marks the step reading it. Names and descriptions can come from a
- *  plugin, so they are cleaned (one line, no control or escape characters) like Auto's cards. */
 export function workflowStepsText(steps, selfId) {
   if (!Array.isArray(steps) || !steps.length) return '(the steps of this run\'s workflow are not available; work from the request alone)';
   return steps.map((s) => {
@@ -476,7 +468,6 @@ async function readPriorAnswers(ports, bindings = {}) {
 }
 
 export function toolsForMeta(meta) {
-  // A locked-down agent (agent-lockdown.mjs): exactly its own set, never the side-effect default.
   const lock = lockdownFor(meta?.key);
   if (lock) return [...lock.tools];
   if (meta?.sideEffect === 'code') return IMPLEMENTER_TOOLS;
@@ -529,8 +520,6 @@ export function memberInfo(full) {
 }
 
 async function spawnAgent(full, { role, prompt, systemPrompt, allowedTools }) {
-  // A locked-down agent (agent-lockdown.mjs): the exact built-in set, its denies on every engine, the write and read
-  // guards, no MCP server, plugin or extra dir. Every spawn (a run, a form repair, a clarifier) passes here.
   const opts = applyLockdown(runOpts(full, { role, prompt, systemPrompt, allowedTools }), full, { worcaHome: lockdownFor(full?.meta?.key) ? worcaHome() : null });
   let sessionId = null;
   let sawInit = false;

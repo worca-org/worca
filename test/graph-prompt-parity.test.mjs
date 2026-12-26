@@ -155,7 +155,6 @@ const MOCK_ROLES = {
   promoCapture: 'generic-producer', promoMascot: 'generic-producer', promoScenes: 'generic-producer', promoReview: 'generic-verifier',
   testWriter: 'generic-producer',
   planSizer: 'decomposer', planWriter: 'generic-producer', planSweep: 'generic-producer',
-  // Prerequisites (any workflow, put first) rides the generic writer too.
   prerequisites: 'generic-producer',
 };
 

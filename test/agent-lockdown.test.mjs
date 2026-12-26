@@ -1,5 +1,3 @@
-// test/agent-lockdown.test.mjs — the agent lockdown table (src/core/graph/agent-lockdown.mjs): its keys and deny lists, the
-// spawn's own absolute denies, the guard allow-lists, applyLockdown's spawn options, and the engine refusal text.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {

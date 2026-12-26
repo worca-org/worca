@@ -1,6 +1,3 @@
-// The mascot engine (assets/promo-kit/film/mascot.js) and the kit's character check (kit.js), in jsdom.
-// The engine draws no creature: the character comes from film/character.js. The sample character
-// (test/fixtures/promo-kit/sample-character.js) is a teardrop with no nose, antennae or legs.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -17,7 +14,6 @@ const plain = (x) => JSON.parse(JSON.stringify(x));
 
 const TIMES = [0, 1.7, 3.3, 5.9, 6.9, 7.3, 8.2, 9.1, 9.9, 10.2, 10.7, 11.4];
 const ANCHORS = ['feet', 'ground', 'prop', 'nose', 'hand', 'tip', 'head', 'eye', 'top', 'center', 'body', 'back', 'front', 'bubble', 'belly', 'hat', 'cart'];
-// Every scene action, spread over a 12 s scene. Each uses only SFX names the kit knows, so a violation means a bug.
 const SCENE = `F.scene({ id: 's', build(S) {
   const V = Mascot.variants.length ? Mascot.variants : ['plain'];
   window.__ms = V.map((v, i) => S.mascot(v, { x: 300 + i * 500, y: 800, size: 180 }));
@@ -37,7 +33,6 @@ const SCENE = `F.scene({ id: 's', build(S) {
   Mascot.exprs.forEach((e, i) => o.expr(0.3 + i * 0.01, e));
 } });`;
 
-/** boot a film page. mascots: true | false | undefined (key absent). character: 'kit' | 'sample' | 'none' | (win) => void. */
 function boot({ mascots, character = 'sample', scene = SCENE } = {}) {
   const win = new JSDOM('<!doctype html><html><body><div id="stage"></div></body></html>', { url: 'http://localhost/film/index.html', runScripts: 'outside-only', pretendToBeVisual: true }).window;
   windows.push(win);
@@ -83,7 +78,7 @@ test('nose, hand and tip are aliases of prop', async () => {
 test('the character is the film\'s own: headwear and props move with its points, not a fixed anatomy', async () => {
   const { win, F } = boot();
   await F.seek(2);
-  const m = win.__ms[1];     // mint: beanie + magnifier by default
+  const m = win.__ms[1];
   const head = m.anchor('head', 2), prop = m.anchor('prop', 2), top = m.anchor('top', 2);
   assert.ok(prop.x > head.x, 'the prop point is in front of the head');
   assert.ok(top.y < m.anchor('feet', 2).y, 'top is above the feet');
@@ -169,7 +164,6 @@ const REFUSALS = [
   ['draw throws', (d) => { d.draw = () => { throw new Error('boom'); }; }],
   ['draw throws only in one expression (dizzy)', (d) => { d.draw = (parts, P) => { if (P.spiral > 0.5) throw new Error('boom'); }; }],
   ['points is not finite when the character faces left', (d) => { d.points = (P, f) => ({ prop: [25, -30, f.facing < 0 ? NaN : 0], head: [0, -60], eye: [10, -40], feet: [0, 0] }); }],
-  // No expression bends the pointer this far: only the extreme probe poses reach it.
   ['draw throws only at a channel extreme (pointer nA below -30)', (d) => { d.draw = (parts, P) => { if (P.nA < -30) throw new Error('boom'); }; }],
 ];
 for (const [reason, mutate] of REFUSALS) {
@@ -204,7 +198,6 @@ test('no character: create still works, one warning, character() stays null', as
 });
 
 test('rendering is a pure function of time: two boots agree, and seek order does not matter', async () => {
-  // What is drawn: a hidden group (display none) keeps the attributes of the last frame it was shown on.
   const svgs = (win) => [...win.document.querySelectorAll('.mascot')].map((e) => {
     const c = e.cloneNode(true);
     c.querySelectorAll('[display="none"]').forEach((h) => h.remove());
@@ -218,8 +211,6 @@ test('rendering is a pure function of time: two boots agree, and seek order does
   assert.equal(svgs(c.win), svgs(a.win));
 });
 
-// ── the kit's check (step 2) ──
-// The check fires only when a scene created a mascot (D13): every row below creates one.
 const ONE = 'F.scene({ id: "s", build(S) { S.mascot(Mascot.variants[0] || "plain", { x: 300, y: 800 }); } });';
 const CHECK = [
   ['true', { mascots: true, character: 'none' }, [/registered no character/]],

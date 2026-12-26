@@ -9,7 +9,7 @@
   "src/core/engines/mock.mjs": 1367,
   "src/core/git-info.mjs": 1073,
   "src/core/memory-team.mjs": 1363,
-  "src/core/orchestrator.mjs": 2311,
+  "src/core/orchestrator.mjs": 2312,
   "src/core/phases.mjs": 1004,
   "src/core/run-context.mjs": 1331,
   "src/core/run-harness.mjs": 4734,

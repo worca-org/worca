@@ -114,7 +114,6 @@ export function normalizeSetup(values) {
   out.lengthSec = parseLength(v.length ?? v.lengthSec) || out.lengthSec;
   out.pace = pickCase(v.pace, PACES) || out.pace;
   out.mascots = bool(v.mascots, out.mascots);
-  // The product's own mascot is the default; only an explicit answer picks the attached image or a designed one.
   const src = typeof v.mascotSource === 'string' ? v.mascotSource : '';
   out.mascotSource = /attach/i.test(src) ? 'attached' : /design/i.test(src) ? 'design' : 'own';
   out.mascotImage = typeof v.mascotImage === 'string' && v.mascotImage.trim() ? v.mascotImage.trim() : null;

@@ -1408,7 +1408,6 @@ test('the engine gate refuses a Claude step with no model (roleUnset) in the job
   assert.doesNotThrow(() => o._engineGate());
 });
 
-// ── the agent lockdown (agent-lockdown.mjs): a locked-down step runs on Claude Code only ──────────────────────────
 const LOCK_MSG = (key, why) => `node "${key}" runs locked down (${why}: only Read, Write and Glob, with no shell, no web, no MCP server and no secret files), which only Claude Code can hold. Run this workflow on Claude Code, or remove that step from a copy of the workflow.`;
 const WHY = { prerequisites: "it names the run's secrets", promoBrand: 'it reads a brand guide fetched from outside' };
 const ROLE_ON_CODEX = { security: { engine: 'codex', model: 'gpt-5.5', source: 'node' } };
@@ -1423,7 +1422,6 @@ test('a locked-down step runs on Claude Code only; --allow-unguarded-engine neve
         assert.throws(() => o._engineGate(), (e) => e.message === `engine ${engine}: ${LOCK_MSG(key, WHY[key])}`, `${key} on ${engine}: the thrown text`);
       }
     }
-    // A resume's gate nodes carry no kind (agents only): still refused.
     assert.throws(() => withNodes(orch({ engine: 'qwen' }), { n1: { key } })._engineGate(), /runs locked down/);
     assert.doesNotThrow(() => withNodes(orch({}), { n1: { kind: 'agent', key } })._engineGate(), `${key} on claude`);
   }

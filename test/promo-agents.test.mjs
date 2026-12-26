@@ -178,7 +178,6 @@ test('every prompt carries its contract paths and the rules that made the worca 
       const text = body('promoMascot');
       assert.ok(text.includes("Source: the product's own (<path>) | attached (extras/<file>) | designed for <product> | none found | not used, <reason>"));
       assert.match(text, /"Design one for me" is the only way to a designed mascot\. It is never a fallback/);
-      // "Design one for me" appears only where the person chose it, never as what happens by default.
       for (const line of text.split('\n').filter((l) => l.includes('Design one for me'))) {
         assert.doesNotMatch(line, /\bdefault\b|\bfall back\b|\botherwise\b/i, line);
       }
@@ -225,7 +224,6 @@ test('every prompt carries its contract paths and the rules that made the worca 
       assert.match(body('promoMascot'), /No humans and no human faces, ever/);
     } },
     { name: 'no promo prompt or meta outside the mascot and review bodies names a crew role, puts props on a nose, or re-skins', run: () => {
-      // The writer's one ban sentence names the roles so they can be avoided; every other use is a defect.
       const ban = (t) => t.split('\n').filter((l) => !l.startsWith('(only when mascots are on')).join('\n');
       const texts = [];
       for (const key of ['promoWriter', 'promoScenes', 'promoSetup', 'promoExplorer', 'promoCapture', 'promoVoice', 'promoBrand', 'prerequisites']) texts.push([`${key} body`, ban(body(key))]);
@@ -233,7 +231,6 @@ test('every prompt carries its contract paths and the rules that made the worca 
         texts.push([`${key} description`, REGISTRY[key].description], [`${key} promptHints`, REGISTRY[key].promptHints || '']);
       }
       for (const [what, text] of texts) {
-        // The role names are checked in backticks (the way a crew list is written): "builder" and "reviewer" are also plain words.
         assert.doesNotMatch(text, /`(clarifier|planner|refiner|builder|reviewer|boss)`/, what);
         assert.doesNotMatch(text, /nose/i, what);
         assert.doesNotMatch(text, /like worca/i, what);

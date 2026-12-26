@@ -1,7 +1,3 @@
-// test/prerequisites-agent.test.mjs
-// The generic Prerequisites agent and the {workflowSteps} prompt-hint token it reads: the run's agent and script
-// steps, in template order, each with the absolute path of its definition. Proven on the Promo video workflow, whose
-// Narrate step is the one that needs the ElevenLabs key; the orchestrator puts the steps on every execution ctx.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync } from 'node:fs';
@@ -62,12 +58,10 @@ test('the Prerequisites agent gets no shell: it names secrets and must never be 
   assert.ok(!tools.includes('Bash'), tools.join(','));
   assert.ok(tools.includes('Read') && tools.includes('Write'), tools.join(','));
   assert.ok(toolsForMeta(AGENTS.planner).includes('Bash'), 'other agents keep theirs');
-  // Left out of --allowedTools, Bash could still be granted by a skill's allowed-tools or a settings rule: the spawn
-  // denies it, and a deny outranks every allow.
   const deniedFor = async (key) => {
     let opts = null;
     _testing.runClaude = async (o) => { opts = o; return { text: '' }; };
-    try { await runAgentExecution(ctxFor(key)); } catch { /* only the spawn options matter */ } finally { _testing.runClaude = null; }
+    try { await runAgentExecution(ctxFor(key)); } catch {} finally { _testing.runClaude = null; }
     return opts?.disallowedTools || [];
   };
   assert.ok((await deniedFor('prerequisites')).includes('Bash'));
@@ -79,7 +73,7 @@ test('the Prerequisites spawn: exactly Read, Write, Glob; no shell or web; secre
   _testing.runClaude = async (o) => { opts = o; return { text: '' }; };
   const ctx = { ...ctxFor('prerequisites'), mcpConfigPath: '/run/root/mcp.json', mcpServerGrants: ['mcp__fetch', 'mcp__playwright'],
     skillPluginDirs: ['/run/pipe/skills/set-a'], memoryMount: '/run/pipe/memory' };
-  try { await runAgentExecution(ctx); } catch { /* only the spawn options matter */ } finally { _testing.runClaude = null; }
+  try { await runAgentExecution(ctx); } catch {} finally { _testing.runClaude = null; }
   assert.deepEqual(opts.tools, ['Read', 'Write', 'Glob']);
   for (const t of ['Bash', 'WebFetch', 'WebSearch', 'Grep', 'Skill']) assert.ok(opts.disallowedTools.includes(t), t);
   assert.equal(opts.mcpConfigPath, undefined, 'no MCP server: a browser or fetch server is a way to the web');
@@ -93,15 +87,12 @@ test('the Prerequisites spawn: exactly Read, Write, Glob; no shell or web; secre
     assert.ok(opts.permissionRules.deny.includes(r), r);
   }
   assert.ok(!opts.permissionRules.deny.some((r) => r.startsWith('Read(') && /plugins\/\*\*|\.worca-cc\/store/.test(r)), 'plugin definitions and the pipeline dir stay readable');
-  // Write: never where the host or a later step runs code from; the pipeline dir stays writable.
   const proj = opts.cwd;
   for (const r of ['Edit(//**/.worca-cc/scripts/**)', 'Edit(//**/.worca-cc/plugins/**)', 'Edit(~/.zshrc)', 'Edit(~/.local/**)', 'Edit(//**/.claude/**)', 'Edit(//**/.git/**)', 'Edit(~/.ssh/**)', `Edit(/${proj}/**)`, 'Edit(//run/pipe/memory/**)']) {
     assert.ok(opts.permissionRules.deny.includes(r), r);
   }
   const pipe = ctx.pipelineDir;
   assert.ok(!opts.permissionRules.deny.some((r) => r.startsWith('Edit(/') && pipe.startsWith(r.slice(6, -4))), 'the pipeline dir stays writable');
-  // ...but the write guard lets it write only its own port file (design/write-guard.mjs allowedFiles): not the pipeline
-  // dir as a whole.
   assert.deepEqual(opts.writeGuard, { allowedFiles: [ctx.outputs.requirements.path] });
   assert.equal(opts.writeGuard.readRoots, undefined, 'it reads the project and the plugins: the deny rules only');
   const home = worcaHome();
@@ -123,7 +114,7 @@ test('the promoBrand spawn: the Prerequisites lockdown (Read, Write, Glob); no s
   let opts = null;
   _testing.runClaude = async (o) => { opts = o; return { text: '' }; };
   const ctx = { ...ctxFor('promoBrand'), mcpConfigPath: '/run/root/mcp.json', mcpServerGrants: ['mcp__fetch'] };
-  try { await runAgentExecution(ctx); } catch { /* spawn options only */ } finally { _testing.runClaude = null; }
+  try { await runAgentExecution(ctx); } catch {} finally { _testing.runClaude = null; }
   assert.deepEqual(opts.tools, ['Read', 'Write', 'Glob']);
   for (const t of ['Bash', 'WebFetch', 'WebSearch', 'Grep', 'Skill']) assert.ok(opts.disallowedTools.includes(t), t);
   for (const r of ['Read(//**/.env*)', 'Read(~/.ssh/**)', 'Read(~/.aws/**)', 'Read(~/.claude.json)', 'Edit(//**/.worca-cc/scripts/**)', `Edit(/${opts.cwd}/**)`]) assert.ok(opts.permissionRules.deny.includes(r), r);
@@ -133,7 +124,7 @@ test('the promoBrand spawn: the Prerequisites lockdown (Read, Write, Glob); no s
   assert.deepEqual(opts.writeGuard.allowedFiles, [ctx.outputs.brand.path, join(pipe, 'promo', 'brand.md'), join(pipe, 'promo', 'brand-offer.json')]);
   const asking = { ...ctx, questionsFile: join(pipe, 'questions-x-n_brand-c1-r1.json') };
   _testing.runClaude = async (o) => { opts = o; return { text: '' }; };
-  try { await runAgentExecution(asking); } catch { /* spawn options only */ } finally { _testing.runClaude = null; }
+  try { await runAgentExecution(asking); } catch {} finally { _testing.runClaude = null; }
   assert.ok(opts.writeGuard.allowedFiles.includes(asking.questionsFile), 'the form it asks with');
   assert.ok(!opts.writeGuard.allowedFiles.some((f) => /directions\.ndjson|promo-kit/.test(f)));
   assert.deepEqual(opts.writeGuard.readRoots, [pipe], 'the step that reads the guide reads only inside the pipeline dir');
@@ -142,7 +133,7 @@ test('the promoBrand spawn: the Prerequisites lockdown (Read, Write, Glob); no s
 test('a planner keeps its tools and gets no lockdown rules', async () => {
   let opts = null;
   _testing.runClaude = async (o) => { opts = o; return { text: '' }; };
-  try { await runAgentExecution(ctxFor('planner')); } catch { /* spawn options only */ } finally { _testing.runClaude = null; }
+  try { await runAgentExecution(ctxFor('planner')); } catch {} finally { _testing.runClaude = null; }
   assert.ok(opts.tools.includes('Bash'), 'its own built-in tools, not the lockdown set');
   assert.equal(opts.writeGuard, undefined);
   assert.equal(opts.strictMcpConfig, undefined);
@@ -162,7 +153,6 @@ test('the Prerequisites prompt lists the steps through {workflowSteps} and marks
   assert.ok(!p.includes('{workflowSteps}'));
   const none = buildAgentPrompt(base);
   assert.ok(none.includes('(the steps of this run\'s workflow are not available; work from the request alone)'));
-  // A hint that does not name the token never pays for it: the planner's prompt is byte-identical either way.
   assert.equal(buildAgentPrompt({ ...ctxFor('planner'), workflowSteps: steps }), buildAgentPrompt(ctxFor('planner')));
 });
 

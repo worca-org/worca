@@ -1,5 +1,3 @@
-// test/promo-brand-fetch.test.mjs
-// promoBrandFetch: the brand agent reads local copies only. What is fetched, from where, how much, and what is refused.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, symlinkSync, truncateSync } from 'node:fs';
@@ -21,7 +19,6 @@ function apiFor(values) {
   return { dir, api: { inputs: { answers: { type: 'json', path: answers } }, outputs: { refs: { type: 'json', path: join(dir, 'promo-brand-refs.json') } },
     ctx: { pipelineDir: dir, cwd: dir }, log: () => {} } };
 }
-/** A transport answering from a URL → {status, headers, body} table, recording every request. */
 function fakeTransport(table) {
   const calls = [];
   const transport = async ({ url }) => {

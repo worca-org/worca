@@ -1,6 +1,3 @@
-// test/promo-video-seed-refresh.test.mjs
-// An install that seeded the v1 Promo video shape gets the current one on the next schema bump, keeping its model pins;
-// a user-edited, archived or plugin row is never touched.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

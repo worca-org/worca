@@ -24,13 +24,9 @@ export const GRAPH_PROMO_VIDEO_WORKFLOW = deepFreeze({
     { id: 'n_voice', kind: 'agent', key: 'promoVoice', x: 880, y: 430, config: { askQuestions: true } },
     { id: 'n_mascot', kind: 'agent', key: 'promoMascot', x: 1440, y: 430, config: { awaitAll: true } },
     { id: 'n_or', kind: 'or', x: 2140, y: 430, config: { arity: 2 } },
-    // Gate 0: what the run needs, from the setup answers and the steps' definitions (no shell, no web, no secret reads).
-    // Its hint keeps out what worca checks itself; without it the agent would list Chrome as a PATH program and stop the run.
     { id: 'n_needs', kind: 'agent', key: 'prerequisites', x: 320, y: 660, config: { promptHints: 'Promo video: leave out Chrome or Edge, ffmpeg, Playwright and the H.264 encoder (worca checks them before this run starts), and the app the capture step starts itself. A silent video needs no ElevenLabs key; a narrated one needs ELEVENLABS_API_KEY with voices_read and text_to_speech, plus sound_generation and music_generation when music is on, and voices_write when the picked voice may come from the shared library (narration adds it to the account).' } },
     { id: 'n_prereq', kind: 'script', key: 'prerequisitesCheck', x: 600, y: 660, config: {} },
-    // The brand guide or reference: fetched by a script, read by an agent with no shell and no web.
     { id: 'n_brandfetch', kind: 'script', key: 'promoBrandFetch', x: 460, y: 890, config: {} },
-    // Gate 1b (creative freedom): pick one of 2–4 directions. awaitAll: answers + refs + product (V18).
     { id: 'n_brand', kind: 'agent', key: 'promoBrand', x: 740, y: 890, config: { askQuestions: true, awaitAll: true } },
   ],
   wires: [

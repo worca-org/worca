@@ -217,9 +217,7 @@ test('mixAudio skips an undecodable SFX file (warns, counts it missing) instead 
   } finally { rmSync(promo, { recursive: true, force: true }); }
 });
 
-/** A tiny real film: kit + one scene (a box that slides, a pop cue), `dur` seconds. */
 function fixtureFilm(dur, sceneJs, { mascots = false } = {}) {
-  // <P>/promo with <P>/promo-setup.json beside it: build-data reads the setup (no file would mean mascots on)
   const P = tmp('promo-film-');
   const promo = join(P, 'promo');
   mkdirSync(promo, { recursive: true });
@@ -249,7 +247,6 @@ test('dumpCues loads the scene files listed in data.js and returns its cues, no 
   } finally { rmSync(promo, { recursive: true, force: true }); }
 });
 
-// The same slide with one mascot: the character check fires only when a scene created a mascot.
 const SLIDE_MASCOT = SLIDE.replace("S.sfx(0.05, 'whoosh');", "S.mascot('plain', { x: 300, y: 800 }); S.sfx(0.05, 'whoosh');");
 
 test('dumpCues with mascots on and a scene mascot: the kit placeholder is a mascot-character violation; snap exits 2 on it', { skip: noChrome }, async () => {
@@ -394,7 +391,7 @@ test('contactSheet renders labelled thumbnails into one JPEG with headless Chrom
 test('opening: a blank first frame, no motion by 1.5 s and a fade in are each weak; product-on-screen with early motion is strong', () => {
   const W = 64 * 36;
   const flat = (v) => new Uint8Array(W).fill(v);
-  const card = () => { const a = flat(240); for (let i = 0; i < W; i += 7) a[i] = 30; return a; };   // a screen with content
+  const card = () => { const a = flat(240); for (let i = 0; i < W; i += 7) a[i] = 30; return a; };
   const moved = (base, n) => { const a = Uint8Array.from(base); for (let i = 0; i < n; i++) a[i] = 255 - a[i]; return a; };
   const strong = [card(), moved(card(), 40), moved(card(), 80), ...Array(9).fill(0).map(() => moved(card(), 120))];
   assert.deepEqual(openingVerdict(openingStats(strong, 0.25)), []);
@@ -404,7 +401,7 @@ test('opening: a blank first frame, no motion by 1.5 s and a fade in are each we
   assert.match(openingVerdict(openingStats(still, 0.25)).join(' '), /nothing moves by 1\.5 s/);
   const fade = Array(12).fill(0).map((_, i) => { const a = flat(240); const k = Math.min(1, i / 6); for (let j = 0; j < W; j += 7) a[j] = 240 - Math.round(210 * k); return a; });
   assert.match(openingVerdict(openingStats(fade, 0.25)).join(' '), /fades in/);
-  const at = (k) => Array(12).fill(0).map((_, i) => (i >= k ? moved(card(), 120) : card()));   // first change at k × 0.25 s
+  const at = (k) => Array(12).fill(0).map((_, i) => (i >= k ? moved(card(), 120) : card()));
   assert.deepEqual(openingVerdict(openingStats(at(6), 0.25)), [], 'a first change at 1.5 s is in time');
   assert.deepEqual(openingVerdict(openingStats(at(7), 0.25)), ['nothing moves by 1.5 s (first change: 1.75)']);
 });

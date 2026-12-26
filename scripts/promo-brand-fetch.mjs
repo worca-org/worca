@@ -1,14 +1,3 @@
-// scripts/promo-brand-fetch.mjs
-// Promo video: copy or download the brand guide or reference the person named in the setup form, so the brand agent
-// reads LOCAL copies only (it has no shell and no web). Each line of `brandReference` is an https link, the name of a
-// file attached on New run, or a path. A link is fetched over https only: no credentials, no IP host, no private or
-// reserved address (checked on the address dialled), no long data-like query (a presigned link is refused with a line
-// saying to attach the file), at most 3 redirects each re-checked, at most MAX_FILE_BYTES; a web
-// page is kept as its text; a YouTube or Vimeo link is kept as a link with its page text only. Files land in
-// P/promo/brand/. A video file also gets two contact sheets when ffmpeg and Chrome are here: its first 3 s (a frame
-// every 0.25 s) and 12 frames across it. Creative freedom, or no reference: nothing is fetched.
-// Unlike the other promo scripts, this one imports worca's own safe-fetch pieces (as scripts/prerequisites-check.mjs
-// does): the https guard must be the same one Ask's web fetch uses.
 import { closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { homedir, tmpdir } from 'node:os';
@@ -27,11 +16,9 @@ export const MAX_PAGE_BYTES = 2 * 1024 * 1024;
 const FETCH_MS = 60_000;
 const MAX_REDIRECTS = 3;
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
-/** checkWebUrl's "the URL carries data" refusals: a presigned storage link (S3, GCS, Azure SAS) fails them. */
 const CARRIES_DATA = /query string longer|path longer|looks like it carries encoded data/;
 export const PRESIGNED_REFUSAL = 'this link carries a long token; download the file and attach it instead';
 
-/** checkWebUrl, with its "carries data" refusals worded for a person holding a presigned link. */
 function checkRefUrl(raw, opts) {
   try { return checkWebUrl(raw, [ANY_HOST], opts); } catch (e) {
     if (e instanceof WebAccessError && CARRIES_DATA.test(e.message)) throw new WebAccessError(PRESIGNED_REFUSAL);
@@ -39,11 +26,10 @@ function checkRefUrl(raw, opts) {
   }
 }
 
-/** A failed reference as one refusal line: a network error names the host and its code, never a stack or a raw object. */
 function refusalLine(e, given) {
   if (e instanceof WebAccessError || !/^https:\/\//i.test(given)) return String(e?.message || e);
   let host = 'the host';
-  try { host = new URL(given).hostname; } catch { /* keep the generic name */ }
+  try { host = new URL(given).hostname; } catch {}
   if (e?.name === 'TimeoutError' || e?.name === 'AbortError') return `${host} did not answer within ${FETCH_MS / 1000} s`;
   if (typeof e?.code === 'string' && /^E[A-Z_]+$/.test(e.code)) return `${host} could not be reached (${e.code})`;
   return String(e?.message || e);
@@ -60,7 +46,6 @@ const BY_EXT = Object.freeze({
   '.md': 'text', '.markdown': 'text', '.txt': 'text', '.mp4': 'video', '.webm': 'video',
 });
 
-/** What the bytes are, from their magic numbers: 'pdf' | 'image' | 'video' | 'text' | null (binary, unknown). */
 export function sniffKind(buf) {
   const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf || []);
   const head = b.subarray(0, 16);
@@ -74,7 +59,6 @@ export function sniffKind(buf) {
   return b.subarray(0, 8192).includes(0) ? null : 'text';
 }
 
-/** The kind a file of extension `ext` must be, checked against its bytes (an svg is text). null: refused. */
 function kindFor(ext, buf) {
   const want = BY_EXT[String(ext).toLowerCase()];
   if (!want) return null;
@@ -85,18 +69,10 @@ function kindFor(ext, buf) {
 
 const safeName = (s) => String(s).replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'ref';
 
-/** The reference lines of the setup answer: trimmed, non-empty, at most MAX_REFS. */
 export function referenceLines(text) {
   return String(text || '').split(/\r?\n|,(?=\s*(?:https?:|~\/|\/|extras\/))/).map((s) => s.trim()).filter(Boolean).slice(0, MAX_REFS);
 }
 
-/** A local reference: an attached file (bare name or `extras/<name>`), `~/…`, an absolute path, or a path relative to
- *  the project. A network path is never read (a stat of `\\host\share` reaches out to that host). A link is judged by
- *  what it points at: the target must have the link's extension, and a file in a hidden folder of the home (~/.ssh,
- *  ~/.aws, ~/.config) is never read unless it sits in this run's folder or the project (a run worktree lives under
- *  ~/.worca-cc/runs/…). A file that looks like a credential (Ask's show-files rule: `.env*`, key files, `secrets/`,
- *  `.ssh/` …, judged below the folder it was found in) is never read, wherever it is: the copy would sit in
- *  promo/brand/ under a `ref-<n>-` name no deny rule knows. */
 export function resolveLocal(given, { pipelineDir, cwd, home = homedir() }) {
   const s = String(given).trim();
   const net = /^(?:[\\/]{2}|\/net\/)/;
@@ -117,7 +93,6 @@ export function resolveLocal(given, { pipelineDir, cwd, home = homedir() }) {
     if (net.test(target)) return { error: 'a network path is never read' };
     if (extname(target).toLowerCase() !== extname(p).toLowerCase()) return { error: 'a link to a file of another type is never read' };
     const inRun = roots.some((r) => isWithin(target, r));
-    // Inside the home by path SEGMENT: a folder named `..x` is a folder of the home, not a step out of it.
     const inHome = isWithin(target, homeReal) && target !== homeReal;
     const underHome = inHome ? relative(homeReal, target) : null;
     if (!inRun && inHome && underHome.split(/[\\/]/).some((seg) => seg.startsWith('.'))) {
@@ -132,7 +107,6 @@ export function resolveLocal(given, { pipelineDir, cwd, home = homedir() }) {
   return { error: 'no such file (attach it on New run, or give its full path)' };
 }
 
-/** GET an https URL through the guarded transport: { finalUrl, mime, buf, truncated }. Throws WebAccessError. */
 export async function fetchRef(raw, { transport = httpsTransport, lookup = guardedLookup, signal = null, maxBytes = MAX_FILE_BYTES } = {}) {
   const deadline = AbortSignal.timeout(FETCH_MS);
   const sig = signal ? AbortSignal.any([signal, deadline]) : deadline;
@@ -161,15 +135,12 @@ export async function fetchRef(raw, { transport = httpsTransport, lookup = guard
   }
 }
 
-/** Seconds of a video, from ffmpeg's banner; null when it cannot tell. */
 function videoSeconds(ffmpeg, file) {
   const r = spawnSync(ffmpeg, ['-hide_banner', '-i', file], { encoding: 'utf8', timeout: 30_000 });
   const m = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(String(r.stderr || ''));
   return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : null;
 }
 
-/** Two sheets for a reference video: `<stem>-opening.jpg` (0–2.75 s, every 0.25 s) and `<stem>-overview.jpg` (12 frames
- *  across it). [] with a note when ffmpeg or Chrome is missing. */
 async function videoSheets(file, outDir, stem, { ffmpeg, chrome, contactSheet }) {
   if (!ffmpeg || !chrome) return { sheets: [], note: 'no contact sheets: ffmpeg or Chrome is not installed here' };
   const dur = videoSeconds(ffmpeg, file);
@@ -183,7 +154,6 @@ async function videoSheets(file, outDir, stem, { ffmpeg, chrome, contactSheet })
     const opening = Array.from({ length: 12 }, (_, i) => i * 0.25).filter((t) => dur === null || t < dur)
       .map((t, i) => grab(t, `f${String(i).padStart(3, '0')}_${t.toFixed(2).padStart(7, '0')}.jpg`));
     const across = dur ? Array.from({ length: 12 }, (_, i) => (dur * (i + 0.5)) / 12) : [];
-    // `f<n>_<time>` names: the sheet labels each cell with the time it parses from that name.
     const overview = across.map((t, i) => grab(t, `f${100 + i}_${t.toFixed(2).padStart(7, '0')}.jpg`));
     const have = (list) => list.filter((p) => { try { return statSync(p).size > 0; } catch { return false; } });
     const sheets = [];
@@ -197,10 +167,6 @@ async function videoSheets(file, outDir, stem, { ffmpeg, chrome, contactSheet })
   } finally { rmSync(work, { recursive: true, force: true }); }
 }
 
-/**
- * @param {object} api the script harness api: inputs.answers, outputs.refs, ctx.pipelineDir, ctx.cwd
- * @param {{transport?:Function, lookup?:Function, tools?:{ffmpeg?:string|null, chrome?:string|null, contactSheet?:Function}}} [deps]
- */
 export default async function promoBrandFetch(api, deps = {}) {
   const pipelineDir = api.ctx?.pipelineDir || api.ctx?.cwd || process.cwd();
   const paths = promoPaths(pipelineDir);
@@ -217,8 +183,8 @@ export default async function promoBrandFetch(api, deps = {}) {
     const find = await loadKitTool('find-tools');
     const { contactSheet } = await loadKitTool('sheet');
     let chrome = null; let ffmpeg = null;
-    try { chrome = find.findChrome(); } catch { /* none */ }
-    try { ffmpeg = find.findFfmpeg(); } catch { /* none */ }
+    try { chrome = find.findChrome(); } catch {}
+    try { ffmpeg = find.findFfmpeg(); } catch {}
     tools = { chrome, ffmpeg, contactSheet };
     return tools;
   };
@@ -243,7 +209,6 @@ export default async function promoBrandFetch(api, deps = {}) {
         }
         let [kind, ext] = BY_MIME[got.mime] || [null, null];
         if (!kind && (!got.mime || got.mime === 'application/octet-stream')) {
-          // Storage links (S3, Drive) often send no real type: go by the link's extension, checked against the bytes.
           const e = extname(new URL(got.finalUrl).pathname).toLowerCase();
           if (BY_EXT[e]) [kind, ext] = [BY_EXT[e], e === '.jpeg' ? '.jpg' : e === '.markdown' ? '.md' : e];
         }
@@ -271,7 +236,6 @@ export default async function promoBrandFetch(api, deps = {}) {
         Object.assign(ref, { kind, file: rel(file), bytes: size });
       }
       if (ref.kind === 'video') {
-        // The copy stands even when its sheets cannot be made (no Chrome, a Chrome that fails): only a note.
         try {
           const t = await toolsOnce();
           const v = await videoSheets(join(pipelineDir, ...ref.file.split('/')), paths.brandDir, `ref-${n}`, t);

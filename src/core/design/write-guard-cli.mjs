@@ -9,8 +9,6 @@ const refuse = (reason) => {
 process.on('uncaughtException', () => { refuse(UNREADABLE); process.exit(2); });
 setTimeout(() => { refuse(UNREADABLE); process.exit(2); }, 20_000).unref();
 
-// `<dir>... --file <f> --file <f>...`: every `--file` takes the next argument as an allowed file (exact-file mode, a
-// locked-down step); a `--file` with nothing after it allows nothing more.
 const dirs = []; const files = [];
 for (let i = 2; i < process.argv.length; i++) {
   if (process.argv[i] === '--file') { if (i + 1 < process.argv.length) files.push(process.argv[++i]); }

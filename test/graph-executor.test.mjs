@@ -1356,9 +1356,6 @@ test('T5 a throwing callback never fails the step or the stream', async () => {
   assert.ok(!/disk full/.test(String(res?.message || '')), 'the callback error never reaches the step');
 });
 
-// ── the agent lockdown at spawn (agent-lockdown.mjs) and the {workflowSteps} hint token ─────────────────────────
-// The lockdown is keyed by the two built-in keys it covers, so these rows name them (the only builtin names here).
-
 test('L1 toolsForMeta: a locked-down key gets exactly Read, Write and Glob, a fresh array each time', () => {
   assert.deepEqual(toolsForMeta({ key: 'promoBrand', sideEffect: 'code' }), ['Read', 'Write', 'Glob']);
   assert.deepEqual(toolsForMeta({ key: 'prerequisites' }), ['Read', 'Write', 'Glob']);

@@ -12,7 +12,6 @@ const FPS = 60;
 const MUSIC_FADE = 0.15;
 const MUSIC_MIN_SECTION = 5;
 const SFX_CONCURRENCY = 3;
-/** TTS lines spoken at once (the first new line always alone: it may add a library voice the others then use). */
 export const TTS_CONCURRENCY = 3;
 
 const TONE_VOICE = Object.freeze({
@@ -144,12 +143,6 @@ function defaultRunFfmpeg(ffmpeg) {
   };
 }
 
-/**
- * Every line spoken (cached clips reused), TTS_CONCURRENCY lines at a time. The first line that needs speaking runs
- * alone: a shared-library voice is added on its first refusal, and every other line speaks under the id that add
- * returns. A line the account's concurrency limit still turns away (HTTP 429 after the retries) is spoken again, one at
- * a time, after the others. Throws an Error carrying `lineId` on the first other failure. `lines` is in script order.
- */
 async function speakAll({ script, setup, voice, key, call, paths, log, notes }) {
   const settings = { ...(TONE_VOICE[setup.tone] || TONE_VOICE.Playful), use_speaker_boost: true, speed: PACE_SPEED[setup.pace] || 1.05 };
   let voiceId = voice.id;

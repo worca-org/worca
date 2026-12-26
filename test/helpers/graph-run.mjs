@@ -20,7 +20,6 @@ export async function runGraphOffline({
   for (const n of template.nodes || []) {
     if (n.kind === 'agent' || n.kind === 'script') keyCount.set(n.key, (keyCount.get(n.key) || 0) + 1);
   }
-  // The {workflowSteps} data, the way _execCtx builds it from this.resolved.
   const workflowSteps = workflowStepsOf({ template, nodes: Object.fromEntries((template.nodes || []).map((n) => [n.id, { meta: (n.kind === 'script' ? scripts[n.key] : registry[n.key]) || {} }])) });
 
   const execute = async (args) => {

@@ -155,8 +155,6 @@ test('CONTRACT.md is product-neutral and carries the film rules agents rely on',
     /frozen hold longer than 1\.2 s/i, /no humans/i, /no arms and no hands/i, /prop attachment point/i, /original character/i, /character\.js/, /never cover the text/i,
     /no app chrome/i, /<sceneId>-<component>/, /<P>\/promo\/plates\/manifest\.json/, /<P>\/promo-kit\//]) assert.match(c, rule);
   for (const tool of ['build-data.mjs', 'snap.mjs', 'fluency.mjs', 'sheet.mjs', 'opening.mjs']) assert.ok(c.includes(`promo-kit/tools/${tool}`), tool);
-  // The mascot rules: designed mascots have no arms, the product's own keeps its anatomy, mascots off means none,
-  // human hands only (not every hand), the check runs only when a scene created a mascot, and the art is paths.
   const flat = c.replace(/\s+/g, ' ');
   for (const rule of [/A designed mascot has no arms and no hands/, /product's own mascot \(found in the product or attached by the person\) keeps its real anatomy/,
     /prop point is the hand that holds things/, /\*\*Only approved elements\.\*\*/, /With mascots off there is no mascot, whatever the request or the brand guide says/,
@@ -183,14 +181,12 @@ test('readMascots: the setup decides, a missing or unreadable setup means mascot
       [{ mascots: false }, false],
       ['{ not json', true],
       [[1, 2], true],
-      // D18: a readable setup without a mascots key is off; a value that is no plain object is unreadable (on).
       [{ values: {} }, false],
       [{}, false],
       [{ values: { mascotAmount: 40 } }, false],
       [{ values: { mascots: true } }, true],
       ['null', true],
       ['5', true],
-      // `values` that is no plain object: the flat doc is read, as answerValues (promo-common.mjs) does.
       [{ values: [1], mascots: true }, true],
       [{ values: 'x', mascots: false }, false],
     ]) { setup(doc); assert.equal(readMascots(promo), want, JSON.stringify(doc)); }

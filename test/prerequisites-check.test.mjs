@@ -1,8 +1,3 @@
-// test/prerequisites-check.test.mjs
-// The Prerequisites check (scripts/prerequisites-check.mjs) on the list the Prerequisites agent writes for a narrated
-// Promo video run — the ElevenLabs key with the permissions Narrate uses — and on programs, services and files:
-// ok / missing / could not verify, the verdict, the stop on a missing hard requirement, and that no key value reaches
-// any output or message. The shipped bench cases run through the real bench.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -19,7 +14,6 @@ const scratch = mkdtempSync(join(tmpdir(), 'worca-prereq-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 let seq = 0;
 
-/** The node-harness api the script child hands a program, over a fresh pipeline dir. */
 function apiFor(doc, { params = {}, cwd, task } = {}) {
   const dir = join(scratch, `p${++seq}`);
   mkdirSync(dir, { recursive: true });
@@ -47,8 +41,6 @@ const readOut = (dir) => ({
   json: JSON.parse(readFileSync(join(dir, 'prerequisites.json'), 'utf8')),
 });
 
-// What the Prerequisites agent writes for a narrated Promo video run: Narrate lists voices, speaks the script and
-// makes the sound effects (scripts/promo-voices.mjs, scripts/promo-narrate.mjs).
 const PROMO_KEY = {
   id: 'elevenlabs-key', kind: 'secret', name: 'ELEVENLABS_API_KEY', provider: 'elevenlabs',
   scopes: ['voices_read', 'text_to_speech', 'sound_generation'], hard: true,
@@ -226,7 +218,6 @@ test('a network path is never checked: a stat of it would reach out to that host
     { id: 'autofs', kind: 'file', path: ' /net/attacker/x' },
     { id: 'local', kind: 'file', path: '/tmp/x' },
     { id: 'rel', kind: 'file', path: 'docs/net/x' },
-    // `..` segments: checked on the path that is stat'ed, never on the text.
     { id: 'dots', kind: 'file', path: '/tmp/../net/h/x' },
     { id: 'homedots', kind: 'file', path: '~/../../net/h/x' },
     { id: 'reldots', kind: 'file', path: '../../net/h/x' },
@@ -238,7 +229,6 @@ test('a network path is never checked: a stat of it would reach out to that host
 });
 
 test('timeouts: every ElevenLabs call and every port probe is bounded, so the reports are written before the step timeout', async () => {
-  // A probe that only ends when its signal aborts; a ref'd 3 s bound so a missing timeout fails instead of hanging.
   const hung = [];
   const fetchImpl = (url, init = {}) => new Promise((res, rej) => {
     const bound = setTimeout(() => rej(Object.assign(new Error('hung'), { code: 'HUNG' })), 3000);
@@ -251,12 +241,10 @@ test('timeouts: every ElevenLabs call and every port probe is bounded, so the re
   assert.equal(hung.length, 1);
   assert.equal(row.status, 'unverified');
   assert.ok(!/HUNG/.test(row.detail), row.detail);
-  // A port that accepts nothing: the socket's own timeout ends the probe.
   const connect = () => {
     let t = null;
     return { setTimeout(ms, cb) { t = setTimeout(cb, ms); }, once() {}, destroy() { clearTimeout(t); } };
   };
-  // A private address is probed only when the request names it.
   const port = apiFor({ version: 1, requirements: [{ id: 'db', kind: 'service', host: '10.255.255.1', port: 5432, hard: true }] }, { task: 'The database runs at 10.255.255.1:5432.' });
   const bound = new Promise((res) => { const t = setTimeout(() => res('hung'), 3000); t.unref?.(); });
   const done = await Promise.race([prerequisitesCheck(port.api, { env: {}, probeMs: 50, connect }).then(() => 'done'), bound]);
@@ -513,7 +501,6 @@ test('the shipped cases pass through the real bench', async () => {
   for (const f of ['prerequisitesCheck.meta.json', 'prerequisitesCheck.tests.json', 'prerequisites-check.mjs', 'promo-common.mjs']) {
     copyFileSync(join(ROOT, 'scripts', f), join(root, 'scripts', f));
   }
-  // The script imports ../src/core/host-credentials.mjs; a junction needs no admin rights on Windows.
   symlinkSync(join(ROOT, 'src'), join(root, 'src'), 'junction');
   const r = await runPluginScriptCases(root, { home: join(scratch, 'bench-home') });
   assert.deepEqual(r.problems, []);
@@ -544,7 +531,6 @@ test('a host the request names and this machine are probed; a private address on
   ] }, { task: 'Film the app on https://staging.acme.example/dashboard' });
   await prerequisitesCheck(api, { env: {}, fetchImpl: f.impl });
   assert.deepEqual(f.calls.map((c) => new URL(c.url).hostname).sort(), ['127.0.0.1', 'staging.acme.example']);
-  // A private-network address is model output from an agent that read the project: probed only when the request names it.
   for (const lan of ['10.1.2.3', '192.168.1.1', '172.16.0.1', '169.254.169.254', 'fd00::1', 'fe80::1', '::ffff:10.0.0.1']) assert.equal(probeAllowed(lan, new Set()), false, lan);
   assert.equal(probeAllowed('192.168.1.5', requestHosts('record the app at http://192.168.1.5:3000/')), true);
   assert.equal(probeAllowed('[fd00::1]', requestHosts('see http://[fd00::1]:8080/')), true);
