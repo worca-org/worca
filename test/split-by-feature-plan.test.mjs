@@ -172,6 +172,14 @@ test('--apply writes ui/public/parts.json last, so an interrupted apply is never
   assert.equal(order.at(-1), 'ui/public/parts.json');
 });
 
+test('writeFiles writes ui/public/parts.json after every other file: it says that the split is finished', () => {
+  const order = [];
+  const files = new Map([['ui/public/parts.json', '{}'], ['ui/server.mjs', 's'], ['ui/routes/index.mjs', 'r'], ['docs/feature-files.md', 'd']]);
+  writeFiles(tmpDir('split-write-'), files, { onWrite: (rel) => order.push(rel) });
+  assert.equal(order.length, 4);
+  assert.equal(order.at(-1), 'ui/public/parts.json');
+});
+
 test('an apply cut off before parts.json: --apply and --check exit 1 naming the interrupted apply', async (t) => {
   if (SPLIT) return t.skip(UNSPLIT_ONLY);
   const d = plannerCopy(t);

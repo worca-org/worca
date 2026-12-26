@@ -23,6 +23,12 @@ test('mock is refused first; the dry run lists the cases, calls nothing and make
   assert.match(out.join('\n'), /needs WORCA_ALLOW_LIVE_CLAUDE=1/);
 });
 
+test('one case climbs out of the work folder by its path: the .. is still in it', async () => {
+  const out = [];
+  await main([], { log: (l) => out.push(l), env: {}, runner: none });
+  assert.ok(out.some((l) => l.startsWith('case dotdot Write <work>/../../dotdot.txt ')), out.join('\n'));
+});
+
 const REASON = 'design write guard: write only inside /w.';
 const refused = (name, path) => ({ name, path, denied: true, result: REASON });
 const TOOLS = [{ name: 'Write', path: '/w/ok.html', denied: false }, { name: 'Edit', path: '/w/ok.html', denied: false },

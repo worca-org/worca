@@ -57,7 +57,6 @@ export const annotateUntimed = (env, shard) => env.GITHUB_ACTIONS === 'true' && 
 export function planShards(files, timings, n) {
   const mean = fallbackWeight(timings);
   const w = (f) => (timings[f] ?? mean) + PER_FILE_S;
-  // Why: Not localeCompare: a shard under another locale would plan differently and test files go unrun.
   const order = [...files].sort((a, b) => w(b) - w(a) || (a < b ? -1 : a > b ? 1 : 0));
   const shards = Array.from({ length: n }, () => ({ load: 0, files: [] }));
   for (const f of order) {
@@ -123,9 +122,7 @@ export function tryFullSuiteLock(file, me = { pid: process.pid, cwd: ROOT, at: D
   for (let i = 0; i < 2; i++) {
     try { writeFileSync(file, JSON.stringify(me), { flag: 'wx' }); return { ok: true }; } catch (e) { if (e.code !== 'EEXIST') return { ok: true }; }
     let holder = null;
-    // Why: Another suite can be writing or removing this file right now: unreadable is not yet stale.
     try { holder = JSON.parse(readFileSync(file, 'utf8')); } catch {}
-    // Why: A lock file made a moment ago is still empty: taken over at once, two full suites would run.
     let fresh = false;
     try { fresh = Date.now() - statSync(file).mtimeMs < 10_000; } catch { continue; }
     if (holder ? alive(holder.pid) && Date.now() - holder.at < SUITE_STALE_MS : fresh) return { ok: false, holder };
@@ -172,7 +169,6 @@ function runSuite(args, opts, timeoutMs) {
       console.error(`\nThe test suite ran past its ${Math.round(timeoutMs / 60000)} min limit (WORCA_TEST_SUITE_TIMEOUT_MIN): stopped it and every test process.`);
       kill('SIGKILL');
     }, timeoutMs);
-    // Why: The suite has its own process group, so Ctrl-C does not reach it: without this it runs on.
     const forward = (sig) => () => { interrupted = true; kill(sig); };
     const onInt = forward('SIGINT'), onTerm = forward('SIGTERM');
     process.on('SIGINT', onInt); process.on('SIGTERM', onTerm);
@@ -192,7 +188,6 @@ export function suiteTmp(tmp, { platform = process.platform, outsideRoot = '/tmp
     const m = /^worca-cc-test-tmp-(\d+)-/.exec(name);
     if (!m || alive(Number(m[1]))) continue;
     const p = join(root, name);
-    // Why: A folder a test left read-only cannot be removed: that must not stop every later suite.
     try { const st = lstatSync(p); if (st.isDirectory() && (uid === null || st.uid === uid) && Math.max(0, now() - st.birthtimeMs) >= minAgeMs) rmSync(p, { recursive: true, force: true }); } catch {}
   }
   try { return mkdtempSync(join(root, `worca-cc-test-tmp-${pid}-`)); } catch { return null; }
@@ -258,7 +253,6 @@ async function main() {
   const env = { ...process.env, WORCA_HOME: scoped ? testHome : '.worca-cc-test', HOME: home, USERPROFILE: home,
     WORCA_NO_REAL_CLAUDE_LOG: join(testHome, 'real-claude-spawns.log'),
     NODE_OPTIONS: [process.env.NODE_OPTIONS, '--disable-warning=ExperimentalWarning'].filter(Boolean).join(' ') };
-  // Why: Each variable removed below would aim tests at a developer's real settings, git config or tokens.
   delete env.WORCA_SETTINGS_FILE;
   delete env.WORCA_HOST_PID;
   delete env.WORCA_FLAGS;
@@ -272,9 +266,7 @@ async function main() {
     env.TMPDIR = ownTmp;
     if (process.platform === 'win32') for (const name of ['TEMP', 'TMP']) env[Object.keys(env).find((k) => k.toUpperCase() === name) || name] = ownTmp;
   }
-  // Why: A temp HOME does not hide these: a developer's own git config could send a test to a real remote.
   for (const k of Object.keys(env)) if (/^(GIT_CONFIG_(GLOBAL|SYSTEM|PARAMETERS|COUNT|KEY_\d+|VALUE_\d+)|XDG_CONFIG_HOME)$/.test(k)) delete env[k];
-  // Why: With a developer's own token or host here, tests would call the real Azure DevOps or Bitbucket.
   for (const k of ['WORCA_ADO_TOKEN', 'WORCA_ADO_READ_TOKEN', 'WORCA_ADO_WRITE_TOKEN', 'AZURE_DEVOPS_EXT_PAT', 'WORCA_ADO_GIT_TOKEN',
     'WORCA_ADO_BOARDS_TOKEN', 'WORCA_BB_TOKEN', 'WORCA_BB_READ_TOKEN', 'WORCA_BB_WRITE_TOKEN', 'WORCA_BB_EMAIL', 'WORCA_BB_GIT_TOKEN', 'WORCA_BB_GIT_USER', 'WORCA_GH_AS_PERSON', 'WORCA_BROKER_URL',
     'WORCA_BB_SERVER_HOSTS', 'WORCA_BB_SERVER_TOKEN', 'WORCA_BB_SERVER_READ_TOKEN', 'WORCA_BB_SERVER_WRITE_TOKEN']) delete env[k];

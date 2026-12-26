@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { buildOne, defaultBaseUrlFromEnv, parseArgs, releaseBuildRefusal } from '../tools/build-extension.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -82,6 +82,13 @@ test('the CLI: an invalid address fails the build with a clear message; --zip re
     assert.match(z.stderr, /--zip/);
     assert.doesNotMatch(z.stdout, /built/, 'refused before building');
   }
+});
+
+test('the CLI also runs when it is called through a linked folder', () => {
+  const link = join(tmpDir('wx-build-'), 'tools');
+  symlinkSync(resolve('tools'), link, 'junction');
+  const r = spawnSync(process.execPath, [join(link, 'build-extension.mjs'), '--help'], { encoding: 'utf8' });
+  assert.match(r.stdout, /^usage: build-extension\.mjs/, r.stderr);
 });
 
 test('--pack is a production build of all three browsers, refused with a test address or a partial/test build', () => {

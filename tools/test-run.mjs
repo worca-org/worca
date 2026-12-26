@@ -15,7 +15,6 @@ const perFile = {};
 const wall = {};
 const rootRun = {};
 const TAIL_WARN_S = 2;
-// Why: A run that ends before its final summary must be red, and Node would exit 0.
 process.exitCode = 1;
 const stream = run({
   files: files.map((f) => resolve(f)),
@@ -44,7 +43,6 @@ const failed = new Set();
 const noteFailed = (f) => {
   if (failed.has(f)) return;
   failed.add(f);
-  // Why: Written at each failure: a suite killed at its time limit never gets to write a list at the end.
   if (failuresOut) writeFileSync(failuresOut, JSON.stringify([...failed].sort()));
 };
 stream.on('test:fail', (ev) => { if (ev.nesting === 0 && ev.file && !ev.todo) noteFailed(rel(ev.file)); });

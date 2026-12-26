@@ -77,15 +77,6 @@ test('under a coarse pointer every button must be at least 40px', () => {
   assert.deepEqual(run('<button class="btn">a</button>', {}, { coarse: true, height: 40 }), []);
 });
 
-test('auditButtons and auditSurface are self-contained: their source runs after a round-trip through Function', () => {
-  const fn = new Function(`return (${auditButtons})`)();
-  const doc = new JSDOM('<body><button>x</button></body>').window.document;
-  assert.equal(fn(doc.body, JSON.parse(JSON.stringify(BUTTON_SPEC)), { rect: () => ({ width: 1, height: 1 }), style: () => ({}) })[0].rule, 'not-the-component');
-  const surf = new Function(`return (${auditSurface})`)();
-  const d2 = new JSDOM('<body><button class="tab">x</button></body>').window.document;
-  assert.equal(surf(d2.body, JSON.parse(JSON.stringify(SURFACE_SPEC)), { rect: () => ({ width: 1, height: 36 }), style: () => ({}) })[0].rule, 'control-height');
-});
-
 test('corners are the 6px control token (decided 2026-10-19)', () => {
   assert.deepEqual(BUTTON_SPEC.corners, ['6px', '0px']);
 });
@@ -249,8 +240,16 @@ test('auditStray: a button outside .btn and outside the shared controls is liste
   const got = auditStray(window.document.getElementById('v'), STRAY_SPEC, env).map((f) => f.sig);
   assert.deepEqual(got, ['button.linkish', 'button.tp-chip-rm', 'div.odd']);
 });
-test('auditStray is self-contained (it runs in the page as its source)', () => {
-  assert.doesNotThrow(() => new Function(`return (${auditStray})`)());
+test('every audit finds the same when it is built again from its own source, as the page runs it', () => {
+  const doc = new JSDOM(`<body><button>x</button><button class="tab">y</button><input type="text"><div class="seg"><button>z</button></div>
+    <span class="badge">b</span><div class="card"><div>n</div></div></body>`).window.document;
+  const env = { rect: () => ({ width: 10, height: 47 }), over: () => true, size: () => ({ scroll: 9, client: 1 }),
+    style: () => ({ fontSize: '12.5px', borderTopWidth: '1px', borderTopStyle: 'solid', borderLeftWidth: '1px', borderLeftStyle: 'solid', borderRightWidth: '1px', borderRightStyle: 'solid' }) };
+  for (const [audit, spec] of [[auditButtons, BUTTON_SPEC], [auditSurface, SURFACE_SPEC], [auditSizes, SIZE_SPEC], [auditType, TYPE_SPEC], [auditStray, STRAY_SPEC]]) {
+    const found = audit(doc.body, spec, env);
+    assert.notEqual(found.length, 0, audit.name);
+    assert.deepEqual(new Function(`return (${audit})`)()(doc.body, JSON.parse(JSON.stringify(spec)), env), found, audit.name);
+  }
 });
 test('typed-plus: no label is excused any more (slice 3 emptied plusDebt)', () => {
   assert.deepEqual(BUTTON_SPEC.plusDebt, []);

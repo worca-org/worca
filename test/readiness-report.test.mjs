@@ -56,14 +56,16 @@ test('renderMarkdown writes the eleven sections in order, the rollback note, and
 
 test('PR titles, branches and files render as code spans: no table break, no link, no @mention', () => {
   assert.equal(code('a | [x](https://e.vil) @team `y`'), "`a \\| [x](https://e.vil) @team 'y'`");
+  assert.equal(code('one\n@two\r\nthree'), '`one @two three`');
   assert.equal(code(''), '—');
   assert.equal(cell('a | <b>'), 'a \\| &lt;b&gt;');
-  const t = { number: 7, url: 'https://github.com/o/r/pull/7', branch: 'feat/x', title: 'see [x](https://e.vil) @team',
-    dev: { conflict: false }, split: { conflict: true, files: ['ui/server.mjs'] }, action: 'catch up after the freeze (runbook recipe)' };
+  const t = { number: 7, url: 'https://github.com/o/r/pull/7', branch: 'feat/@team', title: 'see [x](https://e.vil)\n@team',
+    dev: { conflict: false }, split: { conflict: true, files: ['ui/server.mjs', 'ui/@team.mjs'] }, action: 'catch up after the freeze (runbook recipe)' };
   const row = renderMarkdown(make(all(), [t])).split('\n').find((l) => l.startsWith('| [#7]'));
   assert.ok(row.includes('`see [x](https://e.vil) @team`'), row);
-  assert.ok(!row.replace(/`[^`]*`/g, '').includes('](https://e.vil)'), row);
-  assert.ok(row.includes('`ui/server.mjs`'));
+  const outside = row.replace(/`[^`]*`/g, '');
+  assert.ok(!outside.includes('](https://e.vil)') && !outside.includes('@'), row);
+  assert.ok(row.includes('`ui/server.mjs, ui/@team.mjs`'));
 });
 
 test('commentBody starts with the marker, turns evidence and parity-reverted links into anchors and stays under 60 000 characters', () => {
@@ -91,6 +93,15 @@ test('commentBody: every #ev- link has exactly one <a id> target, a missing file
   assert.deepEqual([...links].sort(), [...ids].sort());
   assert.match(text, /tail not attached: no such file; see \$OUT\/evidence\/baseline\.log/);
   assert.deepEqual(omitted, [{ href: 'evidence/baseline.log', reason: 'no such file' }]);
+});
+
+test('commentBody never reads a link with .. in it, which a PR title can hold', () => {
+  const r = make(all(), [{ number: 7, url: 'https://github.com/o/r/pull/7', branch: 'b', title: '[x](evidence/../../own.txt) [y](crawl/a/../../../own.txt)', dev: { conflict: false }, split: { conflict: false }, action: 'none' }]);
+  const asked = [];
+  const { text } = commentBody(r, renderMarkdown(r), (href) => { asked.push(href); return 'tail'; });
+  assert.ok(asked.length > 0);
+  assert.deepEqual(asked.filter((href) => href.includes('..')), []);
+  assert.ok(text.includes('`[x](evidence/../../own.txt) [y](crawl/a/../../../own.txt)`'));
 });
 
 test('commentBody omits a tail the scan flags and keeps its anchor', () => {

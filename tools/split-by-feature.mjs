@@ -159,7 +159,6 @@ export function packFiles(plan, map) {
   return Object.assign(registrationOrder(files), { oversized });
 }
 
-// Why: Routes register in this order: if orderFlips checks another one, a route hides another unseen.
 export function registrationOrder(files) {
   const rank = new Map();
   for (const f of files) { const k = `${f.segment} ${f.feature}`; rank.set(k, Math.min(rank.get(k) ?? Infinity, f.stmtIdx[0])); }
@@ -351,7 +350,6 @@ export function patchDocsAndPackage(root, cssParts, out, map, owned = new Map())
 
 const MANIFEST_REL = 'ui/public/parts.json';
 const manifestLast = ([a], [b]) => (a === MANIFEST_REL) - (b === MANIFEST_REL) || (a < b ? -1 : a > b ? 1 : 0);
-// Why: parts.json marks the split as finished: written earlier, a killed --apply passes as complete.
 export function writeFiles(root, files, { onWrite = () => {} } = {}) {
   const changed = [];
   for (const [rel, text] of [...files].sort(manifestLast)) {

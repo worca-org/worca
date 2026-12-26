@@ -94,7 +94,6 @@ export function pngSize(buf) {
   return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
 }
 
-// Why: argv keeps a symlink in the path: without realpath the build then does nothing and exits 0.
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const o = parseArgs(process.argv.slice(2));
   const refusal = releaseBuildRefusal(o);

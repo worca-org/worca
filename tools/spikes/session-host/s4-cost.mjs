@@ -80,7 +80,6 @@ export async function main(args = process.argv.slice(2), { log = console.log } =
     costRestoredAfterKill: killed && U5 > 0 && t6.result?.total_cost_usd != null ? t6.result.total_cost_usd - pricedSeen(t6.frames) >= 0.8 * U5 : null,
   };
   facts.budgetCountsSessionTotal = facts.budgetStoppedBeforeAgent && /budget/i.test(facts.budgetSubtype ?? '');
-  // Why: Without === true an unknown fact gives pass:null, which reads as a skip and exits with 0.
   verdict('S4', facts.cumulativeAcrossResume && facts.includesChildSpend === true && facts.childUsagePresent
     && facts.resumeAfterDanglingToolUse === true, facts, { log });
 }

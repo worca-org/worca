@@ -82,7 +82,6 @@ export function createAgentIconPicker({
   };
   const glyphSvg = (body) => {
     const s = strokeSvg(doc, []);
-    // Why: A stored icon can be another person's markup with a script in it: only agentIconOf output here.
     s.innerHTML = body;
     return s;
   };
@@ -101,7 +100,6 @@ export function createAgentIconPicker({
     t.appendChild(glyphSvg(pic.svg));
     return t;
   }
-  // Why: Icons people add are other people's markup: drawn as 'builtin', they reach innerHTML unsanitised.
   const picOf = (entry, trusted) => agentIconOf({
     icon: entry.svg || '', iconImage: entry.image || '', origin: trusted ? 'builtin' : 'user',
   });

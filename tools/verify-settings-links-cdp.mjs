@@ -19,6 +19,7 @@ const links = SETTING_ENTRIES.filter((e) => e.type === 'card').map((e) => ({ hre
 const chrome = await connectCdp(await launchChrome({ args: ['--headless=new', '--window-size=1440,900', '--no-first-run',
   '--no-default-browser-check', '--use-mock-keychain', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] }));
 const errors = [];
+const MORE_STILL_FRAMES_THAN_JUMP_TO_WAITS_FOR = 30;
 
 async function open(hash, { hold = false, refuse = false } = {}) {
   const tab = await chrome.newTab('about:blank');
@@ -47,7 +48,6 @@ async function open(hash, { hold = false, refuse = false } = {}) {
     for (const end = Date.now() + 20_000; Date.now() < end; await sleep(50)) if (await fn()) return;
     throw new Error(`${hash}: ${what} did not happen in 20 s`);
   };
-  // Why: The page finishes a stalled scroll after some still frames: fewer here read the place too soon.
   const still = async () => {
     await until('the page', () => ev(`document.readyState === 'complete' && !!document.querySelector('.main')`));
     await ev(`new Promise((done) => {
@@ -56,7 +56,7 @@ async function open(hash, { hold = false, refuse = false } = {}) {
       const look = () => {
         const now = box.scrollTop + '/' + box.scrollHeight;
         same = now === was ? same + 1 : 0; was = now;
-        if (same < 30) requestAnimationFrame(look); else done();
+        if (same < ${MORE_STILL_FRAMES_THAN_JUMP_TO_WAITS_FOR}) requestAnimationFrame(look); else done();
       };
       look();
     })`);

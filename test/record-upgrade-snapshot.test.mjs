@@ -55,6 +55,24 @@ test('scrubSnapshot: only allowlisted columns survive', () => {
   }
 });
 
+test('scrubSnapshot: only these columns reach the committed file as they are; one with text, a path or a name never joins them', () => {
+  const AS_IS = {
+    pipelines: ['target', 'status', 'phase', 'cycle', 'started_at', 'updated_at', 'total_cost_usd', 'total_active_ms', 'archived_at',
+      'pr_number', 'pr_state', 'pr_checked_at', 'scheduled_for', 'human_hours', 'run_size', 'cost_cap_override'],
+    pipeline_steps: ['key', 'node_id', 'phase', 'step_index', 'cycle', 'status', 'started_at', 'updated_at', 'active_ms',
+      'running_since', 'cost_usd', 'ended_at'],
+    shape_features: ['perspectives', 'workflow_id', 'approve_each', 'status', 'proposed', 'merges', 'removals', 'created_at', 'updated_at'],
+    shape_feature_slices: ['idx', 'slice_id', 'ticket_id'],
+    schedules: ['rule', 'overlap', 'max_failures', 'failure_streak', 'if_missed', 'grace_min', 'status', 'runs_count',
+      'next_run_at', 'created_at', 'updated_at'],
+    scheduled_runs: ['id', 'run_at', 'status', 'if_missed', 'grace_min', 'attempts', 'queued', 'forced', 'after_kind', 'after_id',
+      'after_policy', 'source_from_previous', 'created_at', 'updated_at'],
+  };
+  const tables = Object.fromEntries(Object.entries(KEEP).map(([t, columns]) => [t, [Object.fromEntries(columns.map((c) => [c, `owner's ${c}`]))]]));
+  const { tables: out } = scrubSnapshot({ schemaVersion: 60, tables });
+  for (const [t, [row]] of Object.entries(out)) assert.deepEqual(Object.keys(row).filter((c) => row[c] === `owner's ${c}`), AS_IS[t], t);
+});
+
 test('scrubSnapshot: no title, prompt, free text, path, branch or original id survives', () => {
   const text = JSON.stringify(scrubSnapshot(RAW));
   for (const leak of ['Secret', 'secret', 'ACME', '/Users/x', 'realorg', '18-10-26-', 'proj-9f']) assert.ok(!text.includes(leak), leak);

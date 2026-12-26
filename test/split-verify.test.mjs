@@ -203,6 +203,16 @@ test('g keeps an extension/dist that was there before the run', async () => {
   assert.ok(existsSync(join(root, 'extension/dist/mine.txt')));
 });
 
+test('the crawl compares two trees that both hold an extension build', async () => {
+  const f = fakes(); const inner = f.deps.runLogged; let built = null;
+  f.deps.runLogged = (cmd, args, file, o) => {
+    if (args.includes('crawl')) built = [f.root, args[args.indexOf('--b') + 1].slice('tree:'.length)].map((dir) => existsSync(join(dir, 'extension/dist/chrome/manifest.json')));
+    return inner(cmd, args, file, o);
+  };
+  await go(f);
+  assert.deepEqual(built, [true, true]);
+});
+
 test('h runs the split at full depth and the package at screen level, four workers by default', async () => {
   const f = fakes(); await go(f);
   const h = f.calls.find((c) => c.includes('tools/parity.mjs crawl'));
@@ -242,6 +252,16 @@ test('--only reruns the named rows, carries the rest, and refuses another HEAD',
   assert.match(lines.join('\n'), /not an ancestor of HEAD/);
   assert.equal(await main(['--only', 'e'], { log: () => {} }), 2);
   assert.equal(await main(['--out', first.out, '--only', 'z'], { log: () => {}, head: () => HEAD, isAncestor: () => true }), 2);
+});
+
+test('each row that needs the split tree gets a new one in a rerun, never the tree that --keep left reverted', async () => {
+  const f = fakes(); const reused = [];
+  f.deps.cloneAt = (run, root, head, dir) => { if (existsSync(dir)) reused.push(dir); mkdirSync(dir, { recursive: true }); };
+  const first = await go(f, { keep: true });
+  assert.ok(existsSync(join(first.out, 'trees', 'split')), 'the tree is there before the rerun');
+  const prev = JSON.parse(readFileSync(join(first.out, 'split-verify.json'), 'utf8'));
+  for (const id of 'defhijk') await runVerify({ root: f.root, out: first.out, keep: true, only: new Set([id]), prev, log: () => {}, deps: f.deps });
+  assert.deepEqual(reused, []);
 });
 
 test('two chained --only runs: each carried row keeps the head it ran on, and the tail lists the changes since that head', async () => {

@@ -8,6 +8,7 @@ import { realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { applyIsolatedHome } from '../src/core/isolated-home.mjs';
 import { arg, connectCdp, createProof, launchChrome, proofChecks } from './lib/cdp.mjs';
 
 const ROOT = path.resolve(arg('--root', fileURLToPath(new URL('..', import.meta.url))));
@@ -22,10 +23,8 @@ const near = (a, b) => typeof a === 'number' && typeof b === 'number' && Math.ab
 const fromRoot = (rel) => import(pathToFileURL(path.join(ROOT, rel)).href);
 
 const home = await proof.tempDir('worca-toolhead-home-');
-const WH = path.join(home, '.worca-cc');
-await mkdir(WH, { recursive: true });
-// Why: This process opens the stores too: without these variables it writes into the real Worca home.
-Object.assign(process.env, { HOME: home, USERPROFILE: home, WORCA_HOME: WH, WORCA_TEST_ALLOW_HOME_FALLBACK: '1' });
+applyIsolatedHome(home);
+process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
 const { createDesign } = await fromRoot('src/core/design/store.mjs');
 const design = createDesign({ kind: 'web', title: 'Tool strip proof' });
 // Why: Never the inherited PORT: inside Worca that is the live app, and the proof would change its data.

@@ -37,12 +37,10 @@ export function createJwtValidator({ appId, fetchFn = globalThis.fetch, now = Da
     const jwksRes = await fetchFn(meta.jwks_uri);
     if (!jwksRes.ok) throw new Error(`jwks fetch failed: HTTP ${jwksRes.status}`);
     const jwks = await jwksRes.json();
-    // Why: An empty or broken key list must not replace the good keys: every message would get a 401.
     const next = new Map();
     for (const jwk of jwks.keys || []) {
       if (!jwk.kid) continue;
       try { next.set(jwk.kid, createPublicKey({ key: jwk, format: 'jwk' })); }
-      // Why: One key that Node cannot read must not throw here, or every message gets a 401.
       catch {}
     }
     if (!next.size) throw new Error('jwks contained no usable keys');
@@ -61,7 +59,6 @@ export function createJwtValidator({ appId, fetchFn = globalThis.fetch, now = Da
 
       let byKid;
       try { byKid = await loadKeys(); } catch (err) {
-        // Why: Without this limit a long outage would keep keys that Microsoft has withdrawn trusted.
         if (!keys || now() - fetchedAt > JWKS_STALE_MAX_MS) {
           return { ok: false, reason: `jwks unavailable: ${err.message}` };
         }
@@ -69,7 +66,6 @@ export function createJwtValidator({ appId, fetchFn = globalThis.fetch, now = Da
       }
       let key = byKid.get(jwt.header.kid);
       if (!key && now() - lastMissFetch > KID_REFRESH_MIN_MS) {
-        // Why: Without the throttle anyone could make this public webhook refetch the keys on every request.
         lastMissFetch = now();
         try { byKid = await loadKeys(true); } catch {}
         key = byKid.get(jwt.header.kid);

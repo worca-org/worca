@@ -35,6 +35,10 @@ export function fakeAzureBoards(o = {}) {
     if (!project) return answer(404, { message: `VS800075: The project with id '${seg[1]}' does not exist, or you do not have permission to access it.` });
     const types = opt.types[project];
     const rest = seg.slice(2).join('/');
+    const version = u.searchParams.get('api-version');
+    if (/\/(?:states|comments)$/i.test(rest) && !/-preview/.test(version)) {
+      return answer(400, { message: `The requested version "${version}" of the resource is under preview. The -preview flag must be supplied in the api-version for such requests.` });
+    }
     if (method === 'GET' && rest === '_apis/wit/workitemtypes') {
       return answer(200, { count: types.length, value: types.map((t) => ({ name: t.name, isDisabled: !!t.isDisabled, states: t.states.map((s) => ({ ...s, color: '007acc' })) })) });
     }

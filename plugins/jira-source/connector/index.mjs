@@ -241,7 +241,6 @@ export default function createTaskSource(ctx, deps = {}) {
     .map((m) => String(m).replace(/\s+/g, ' ').trim()).filter(Boolean).join('; ') || 'Jira gave no reason').replace(/\.+$/, '');
   // Why: An outage, 401 or 429 must throw: a returned line counts as reported, so it is never retried.
   const refusedMove = (e) => !!e && e.kind === 'plugin' && e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 429;
-  // Why: Only a refusal becomes a line: a server error must throw, or the move is never tried again.
   const unreadable = (e) => !!e && e.kind === 'plugin' && (e.status === 403 || e.status === 404);
   function needs(t) {
     const fields = t?.fields && typeof t.fields === 'object' ? t.fields : {};

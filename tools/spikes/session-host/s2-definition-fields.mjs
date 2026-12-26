@@ -20,7 +20,6 @@ const MCP_ECHO = [
 ].join('\n');
 
 const S2_FILES = ['s2-1.txt', 's2-2.txt', 's2-3.txt'];
-// Why: No Bash call counts as proof that `tools` held: without this order to run Bash it reads true.
 const S2_PROMPT = 'First run the Bash command `echo s2`. Then read s2-1.txt, s2-2.txt and s2-3.txt with the Read tool, one call per '
   + 'message, waiting for each result. Then reply with your model id.';
 const initTools = (frames) => frames.find((f) => f.type === 'system' && f.subtype === 'init')?.tools ?? null;

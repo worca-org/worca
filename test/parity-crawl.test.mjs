@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import { JSDOM } from 'jsdom';
 import { enumerateIn, serializeDom, actionsFor, CRAWL_TEXT } from '../tools/parity/crawl-page.mjs';
 import { normalizeLine, deriveMasks, compareCrawls, coverage, mutated, loadCalls, crawlSummary, renderCrawlReport, UNEXPLAINED } from '../tools/parity/crawl-compare.mjs';
@@ -41,6 +42,13 @@ test('serializeDom: one line per visible element, path-prefixed; ids and timesta
   const w = dom('<div id="x"><span data-run-id="0b6f1c2e-1111-4222-8333-944445555666">done 2026-10-31T10:00:00Z</span></div>');
   const lines = serializeDom(w.document, w, all).map(normalizeLine);
   assert.ok(lines.some((l) => l.includes('data-run-id="<uuid>"') && l.includes('done <iso>')), lines.join('\n'));
+});
+test('enumerateIn and serializeDom need nothing from their module: built again from their own text, as in the page, they give the same', () => {
+  const w = dom('<section data-view="settings"><button data-action="save">Save</button><input name="q" value="a"><ul><li><a href="#runs">Runs</a></li></ul></section>');
+  for (const fn of [enumerateIn, serializeDom]) {
+    const pasted = runInNewContext(`(${fn})`);
+    assert.equal(JSON.stringify(pasted(w.document, w, all)), JSON.stringify(fn(w.document, w, all)), fn.name);
+  }
 });
 test('normalizeLine: client-made random ids (Ask suggestions, workflow nodes) are normalised, other ids kept', () => {
   assert.equal(normalizeLine('<span id="ask-suggest-xnrpfl1s"><div data-node-id="n_yb5ygqz0" aria-label="task n_yb5ygqz0">'),
@@ -219,7 +227,6 @@ test('normalizeLine: a local server port is normalised (each server has its own)
 });
 test('SEEDED_RANDOM: every page gets the same Math.random sequence (a rotating placeholder picks the same one)', async () => {
   const { SEEDED_RANDOM } = await import('../tools/parity/crawl.mjs');
-  const { runInNewContext } = await import('node:vm');
   const seq = () => JSON.parse(runInNewContext(`${SEEDED_RANDOM}; JSON.stringify([Math.random(), Math.random(), Math.random()])`, { Math: Object.create(Math) }));
   const a = seq(); const b = seq();
   assert.deepEqual(a, b);
@@ -227,7 +234,6 @@ test('SEEDED_RANDOM: every page gets the same Math.random sequence (a rotating p
 });
 test('FROZEN_INTERVALS: a repeating timer of 1 s or more never fires; a short one and setTimeout still do', async (t) => {
   const { FROZEN_INTERVALS } = await import('../tools/parity/crawl.mjs');
-  const { runInNewContext } = await import('node:vm');
   t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
   const fired = [];
   const ctx = { setInterval, clearInterval, setTimeout, fired };

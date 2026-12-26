@@ -1,10 +1,13 @@
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import cp from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import http from 'node:http';
-import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { Readable } from 'node:stream';
 import { summarize, strip, runTurn, requestFacts, bigPrompt, toolResult, hostAgentCalls, assistantMessages, sumUsage,
   dryLine, runJsonl, recordingProxy, defaultUpstream, spikeContext, verdict } from '../tools/spikes/session-host/lib.mjs';
 import { main as s1 } from '../tools/spikes/session-host/s1-agents-per-resume.mjs';
@@ -19,6 +22,7 @@ import { main as s8b } from '../tools/spikes/session-host/s8b-continue-child.mjs
 import { main as s9 } from '../tools/spikes/session-host/s9-forwarding.mjs';
 import { main as s10 } from '../tools/spikes/session-host/s10-other-engines.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 const F = [
   { type: 'system', subtype: 'init', session_id: 'S', model: 'claude-haiku-4-5', tools: ['Agent', 'Bash'] },
@@ -70,6 +74,22 @@ test('toolResult, hostAgentCalls, assistantMessages, sumUsage: the per-call view
   assert.equal(assistantMessages(F, 'T1').length, 1);
   assert.deepEqual(sumUsage([{ input_tokens: 5 }, { input_tokens: 4, output_tokens: 1 }]),
     { input_tokens: 9, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 });
+});
+
+test('assistantMessages: a message split over two frames counts once, with its last usage', () => {
+  const part = (output_tokens) => ({ type: 'assistant', message: { id: 'm1', model: 'claude-haiku-4-5', usage: { output_tokens } } });
+  assert.deepEqual(assistantMessages([part(1), part(7)]), [{ id: 'm1', model: 'claude-haiku-4-5', usage: { output_tokens: 7 } }]);
+});
+
+test('strip: the text of a tool error does not survive', () => {
+  assert.equal(strip({ type: 'user', tool_use_result: 'Error: any words of the owner' }).tool_use_result, 'x');
+});
+
+test('strip: a repo inside the home folder shows as the repo, without the folders between them', async () => {
+  const home = dirname(process.cwd());
+  await withEnv({ HOME: home, USERPROFILE: home }, () => {
+    assert.equal(strip({ note: `${process.cwd()}/src` }).note, '/REPO/src');
+  });
 });
 
 test('strip: absolute paths and stderr do not survive either (the S9 fixture is committed)', () => {
@@ -131,6 +151,11 @@ test('runJsonl: JSONL frames, non-JSON lines kept in stderr, stdin closed, a bad
   assert.match(missing.stderr, /ENOENT/);
 });
 
+test('runJsonl: a CLI that ends without reading its input ends the turn, not the spike', async () => {
+  const r = await runJsonl({ bin: [process.execPath], argv: ['-e', 'process.exit(3)'], cwd: process.cwd(), input: 'x'.repeat(1 << 20) });
+  assert.equal(r.exitCode, 3);
+});
+
 test('recordingProxy: drops the client Host, forwards body and auth, streams the reply, records facts only', async () => {
   let seen = null;
   const up = http.createServer((req, res) => {
@@ -187,23 +212,44 @@ test('verdict: one JSON line; pass:null leaves the exit code alone', () => {
 
 const SPAWNERS = ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork'];
 
+async function withSpawners(fake, fn) {
+  const mocks = SPAWNERS.map((m) => mock.method(cp, m, fake(m)));
+  syncBuiltinESMExports();
+  try { return await fn(mocks); } finally {
+    for (const m of mocks) m.mock.restore();
+    syncBuiltinESMExports();
+  }
+}
+
+const verdictsIn = (lines) => lines.filter((l) => l.startsWith('{')).map((l) => JSON.parse(l));
+
 async function dryRun(main, env = {}) {
   const lines = [];
-  const saved = {};
-  for (const [k, v] of Object.entries(env)) { saved[k] = process.env[k]; process.env[k] = v; }
-  const mocks = SPAWNERS.map((m) => mock.method(cp, m, () => { throw new Error(`--dry must not call child_process.${m}`); }));
-  try {
+  const refuse = (m) => () => { throw new Error(`--dry must not call child_process.${m}`); };
+  await withEnv(env, () => withSpawners(refuse, async (mocks) => {
     await main(['--dry'], { log: (l) => lines.push(String(l)) });
     for (const m of mocks) assert.equal(m.mock.callCount(), 0, 'a --dry run spawned a process');
-  } finally {
-    for (const m of mocks) m.mock.restore();
-    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
-  }
-  return {
-    argv: lines.filter((l) => l.startsWith('dry ')),
-    notes: lines.filter((l) => l.startsWith('# ')),
-    verdicts: lines.filter((l) => l.startsWith('{')).map((l) => JSON.parse(l)),
+  }));
+  return { argv: lines.filter((l) => l.startsWith('dry ')), notes: lines.filter((l) => l.startsWith('# ')), verdicts: verdictsIn(lines) };
+}
+
+async function fakeLiveRun(main, framesOfTurn = () => []) {
+  const lines = [];
+  const turns = [];
+  const dir = tmpDir('spike-live-');
+  const spawn = (file, argv, { cwd }) => {
+    const at = argv.indexOf('--agents');
+    const n = turns.push({ files: readdirSync(cwd), agents: at < 0 ? {} : JSON.parse(readFileSync(argv[at + 1], 'utf8')) });
+    const child = Object.assign(new EventEmitter(), { pid: 1, stdout: Readable.from(framesOfTurn(n).map((f) => `${JSON.stringify(f)}\n`)) });
+    child.stdout.on('end', () => child.emit('close', 0, null));
+    return child;
   };
+  const saved = process.exitCode;
+  try {
+    await withEnv({ WORCA_ALLOW_LIVE_CLAUDE: '1', PATH: dir, TMPDIR: dir, TEMP: dir }, () => withSpawners((m) => (m === 'spawn' ? spawn : () => ''),
+      () => main([], { log: (l) => lines.push(String(l)) })));
+    return { turns, verdicts: verdictsIn(lines), exitCode: process.exitCode };
+  } finally { process.exitCode = saved; }
 }
 
 test('S1 --dry: five turns; turns 2–5 resume; turns 2, 3 and 5 carry agents-2.json; turn 4 a never-existing id', async () => {
@@ -228,6 +274,16 @@ test('S2 --dry: per CLI one control and four definition turns (10 lines), each d
   for (const l of argv.filter((x) => / s2bare: /.test(x))) assert.match(l, /ANTHROPIC_BASE_URL=http:\/\/127\.0\.0\.1:<port> .*--model claude-haiku-4-5 --effort low/);
   for (const l of argv.filter((x) => / s2: /.test(x))) assert.match(l, /--model claude-sonnet-4-5 --allowedTools Agent,Read,Bash/);
   for (const l of argv.filter((x) => / s2m: /.test(x))) assert.match(l, /--mcp-config \S*mcp\.json/);
+});
+
+test('S2 orders a child without the Bash tool to run Bash first: a child that never tries proves nothing', async () => {
+  const { turns } = await fakeLiveRun(s2);
+  const given = turns.map((x) => x.agents.s2).filter(Boolean);
+  assert.equal(given.length, 2);
+  for (const { prompt, tools } of given) {
+    assert.match(prompt, /^First run the Bash command /);
+    assert.deepEqual(tools, ['Read']);
+  }
 });
 
 test('S2 definitionFacts: null without child evidence; a child holding Bash or running past maxTurns reads false', () => {
@@ -315,6 +371,8 @@ test('S3 denyFacts: true only when the child is refused in the host\'s deny word
     { denyMatchesHost: false, denyReachesChildren: null }, 'the rule missed the host');
   assert.equal(denyFacts([use('H1', HOST), res('H1', NO_GRANT, true)], absent).denyMatchesHost, null, 'a no-grant refusal is not the rule');
   assert.equal(denyFacts([use('H1', HOST), res('H1', 'Exit code 1', true)], absent).denyMatchesHost, null, 'a failed command is not the rule');
+  assert.equal(denyFacts([use('H1', HOST), res('H1', 'Permission to use Bash has been denied because Claude Code is running in don\'t ask mode.', true)], absent)
+    .denyMatchesHost, null, 'a refusal by the permission mode is not the rule');
   assert.deepEqual(denyFacts([agent], absent), { denyMatchesHost: null, denyReachesChildren: null }, 'the host never tried');
 });
 
@@ -327,6 +385,18 @@ test('S4 --dry: six turns; the third and fourth carry --max-budget-usd', async (
   assert.match(argv[3], /--max-budget-usd 0\.02/);
   assert.doesNotMatch(argv[3], /--resume/);
   assert.match(argv[5], /--resume <session-5> /);
+});
+
+test('S4 fails, and does not pass for skipped, while a fact about cost or resume is unknown', async () => {
+  const member = [{ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'A1', name: 'Agent', input: { subagent_type: 's4m' } }] } },
+    { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'A1', content: 'x' }] },
+      tool_use_result: { resolvedModel: 'claude-haiku-4-5', usage: { input_tokens: 5 } } }];
+  for (const [unknown, extra] of [['includesChildSpend', []], ['resumeAfterDanglingToolUse', member]]) {
+    const { verdicts: [v], exitCode } = await fakeLiveRun(s4, (turn) => [...extra, { type: 'result', session_id: 'S', total_cost_usd: turn / 10 }]);
+    assert.equal(v.facts.cumulativeAcrossResume, true);
+    assert.equal(v.facts[unknown], null);
+    assert.deepEqual([v.pass, exitCode], [false, 3], unknown);
+  }
 });
 
 test('S6 --dry: five turns; (b0) and the three (b) turns carry the per-session cap env; (c) is a note', async () => {
@@ -387,6 +457,11 @@ test('S8b --dry: two turns; the second resumes and names the first child', async
   assert.doesNotMatch(argv[0], /--resume/);
   assert.match(argv[1], /--resume <session-1> /);
   assert.match(argv[1], /agent id <agent-id>/);
+});
+
+test('S8b: the word is gone from the folder before turn 2, so that only a continued child can know it', async () => {
+  const { turns } = await fakeLiveRun(s8b);
+  assert.deepEqual(turns.map((x) => x.files.includes('secret.txt')), [true, false]);
 });
 
 test('S9 --dry: with and without --forward-subagent-text per CLI; worca\'s sub-agent hook settings on all four', async () => {

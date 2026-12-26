@@ -211,9 +211,8 @@ writeWork(leaveWork, {
   files: { 'sections/l0/script.js': "location.href = 'elsewhere.html';" },
 });
 
-// Why: Never the inherited PORT: the POSTs below would change settings in the person's own Worca.
-const port = await freePort();
-const childEnv = { ...process.env, WORCA_FLAGS: 'design', WORCA_MOCK: '1', PORT: String(port) };
+const proofServerPort = await freePort();
+const childEnv = { ...process.env, WORCA_FLAGS: 'design', WORCA_MOCK: '1', PORT: String(proofServerPort) };
 for (const k of ['FORCE_COLOR', 'WORCA_HOST_PID', 'WORCA_HOST', 'WORCA_AGENT_USER', 'WORCA_AGENT_HOME', 'WORCA_ALLOWED_HOSTS']) delete childEnv[k];
 const server = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(ROOT, 'ui', 'server.mjs')],
   { cwd: ROOT, env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -228,13 +227,13 @@ proof.atEnd(async () => {
 let serverLog = '';
 server.stdout.on('data', (d) => { serverLog += d; });
 server.stderr.on('data', (d) => { serverLog += d; });
-const API = `http://127.0.0.1:${port}`;
+const API = `http://127.0.0.1:${proofServerPort}`;
 let up = false;
 for (let i = 0; i < 300 && !up && server.exitCode === null; i += 1) {
   try { up = (await fetch(`${API}/api/health`)).ok; } catch {}
   if (!up) await sleep(100);
 }
-if (!up) throw new Error(`server did not start on ${port}\n${serverLog}`);
+if (!up) throw new Error(`server did not start on ${proofServerPort}\n${serverLog}`);
 const postJson = (url, body) => fetch(`${API}${url}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 await postJson('/api/onboarding', { welcomeSeen: true });
 await postJson('/api/settings', { theme: 'light' });
@@ -246,7 +245,7 @@ const page = await ctx.newPage();
 const pageErrors = [];
 page.on('pageerror', (e) => pageErrors.push(String(e && e.message).split('\n')[0]));
 await ctx.addInitScript(() => { try { if (!localStorage.getItem('worca-cc.tools')) localStorage.setItem('worca-cc.terminal.width', '9999'); } catch {} });
-await page.goto(`http://localhost:${port}/#design/${ids.stage}`, { waitUntil: 'load', timeout: 60000 });
+await page.goto(`http://localhost:${proofServerPort}/#design/${ids.stage}`, { waitUntil: 'load', timeout: 60000 });
 console.log(`# browser=${NAME} version=${browser.version()} os=${process.platform} page=http://localhost:<port>/#design/<id>`);
 await page.evaluate(() => {
   document.getElementById('welcome-modal')?.remove();
@@ -661,11 +660,11 @@ const boxed = await until(() => {
   const a = Object.values(m.agents).find((x) => x.sectionId === 's4' && x.status === 'writing');
   return !!a?.box && !!Array.from(document.querySelectorAll('.overlay-doc.is-marks .dz-box')).find((b) => b.classList.length === 1);
 }, null, 8000);
+const DRAWS_SANDBOXED_FRAMES_SLOWLY_UNTIL_CLICKED = NAME === 'webkit';
 const scrollRows = [];
 const scrollRun = async (s) => {
   const f = await curFrame();
-  if (NAME === 'webkit') {
-    // Why: Until a click in it, WebKit draws a sandboxed frame once per 50 ms: the lag check would fail.
+  if (DRAWS_SANDBOXED_FRAMES_SLOWLY_UNTIL_CLICKED) {
     const p = await framePoint();
     await page.mouse.click(p.x, p.y);
   }
@@ -684,10 +683,10 @@ const scrollRun = async (s) => {
     const box = Array.from(document.querySelectorAll('.overlay-doc.is-marks .dz-box')).find((b) => b.classList.length === 1);
     const frame = document.querySelector('iframe.dz-frame:not(.is-next)');
     const clip = document.querySelector('.overlay-clip');
-    // Why: In the animation frame itself the stage has not painted yet: the box would read a frame late.
+    const afterThisFrameIsPainted = (fn) => setTimeout(fn, 0);
     const tick = (ts) => {
       if (!vs.scroll.on) return;
-      setTimeout(() => vs.scroll.samples.push([performance.timeOrigin + ts, box.getBoundingClientRect().top, frame.getBoundingClientRect().top, clip.style.visibility === 'hidden']), 0);
+      afterThisFrameIsPainted(() => vs.scroll.samples.push([performance.timeOrigin + ts, box.getBoundingClientRect().top, frame.getBoundingClientRect().top, clip.style.visibility === 'hidden']));
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);

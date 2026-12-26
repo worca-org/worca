@@ -22,7 +22,6 @@ const homeOf = (id) => path.join(home, id);
 const DIR = path.join(home, 'code', 'worca');
 const { base, load, switchHome } = await startProofServer({ root: ROOT, home,
   env: { WORCA_HOME: homeOf('s1'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1' },
-  // Why: Only in seed: under the real HOME git may ask for a signing key and hang, or run personal hooks.
   async seed() {
     await mkdir(DIR, { recursive: true });
     for (const a of [['init', '-q', '-b', 'main'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) execFileSync('git', a, { cwd: DIR });

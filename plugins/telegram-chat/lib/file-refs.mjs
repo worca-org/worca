@@ -41,7 +41,6 @@ export async function readCapped(res, cap) {
 }
 
 export function releaseBody(res) {
-  // Why: cancel() rejects on a broken body, and an unhandled rejection ends the worker.
   try { res?.body?.cancel?.()?.catch?.(() => {}); } catch {}
 }
 

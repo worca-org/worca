@@ -22,7 +22,6 @@ const proj = await proof.tempDir('worca-mark-proj-');
 const { mod, base, load } = await startProofServer({ home,
   env: { WORCA_HOME: path.join(home, '.worca-cc'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1', WORCA_FLAGS: 'requirements,design',
     WORCA_HOST_PID: undefined, WORCA_HOST: undefined, WORCA_AGENT_USER: undefined, WORCA_AGENT_HOME: undefined, WORCA_ALLOWED_HOSTS: undefined },
-  // Why: Only in seed: under the real HOME git may ask for a signing key and hang, or run personal hooks.
   async seed() {
     for (const a of [['init', '-q', '-b', 'main'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) execFileSync('git', a, { cwd: proj });
     await writeFile(path.join(proj, 'README.md'), '# option mark proof\n');

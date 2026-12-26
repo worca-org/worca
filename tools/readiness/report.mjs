@@ -21,7 +21,6 @@ const COMMIT_URL = (repo, sha) => `https://github.com/${repo}/commit/${sha}`;
 
 export const cell = (s) => String(s ?? '').replace(/\r?\n/g, ' ').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   .replace(/\|/g, '\\|');
-// Why: PR titles, branches and files are untrusted: outside a code span a mention or link goes live.
 export const code = (s) => {
   const t = String(s ?? '').replace(/\r?\n/g, ' ').replace(/`/g, "'").replace(/\|/g, '\\|').trim();
   return t ? `\`${t}\`` : '—';
@@ -124,7 +123,6 @@ export function renderMarkdown(r) {
 
 export const MAX_BODY = 60000;
 export const anchor = (href) => `ev-${href.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}`;
-// Why: A PR title can hold such a link: with `..` allowed, any file of this machine is read and posted.
 export const EVIDENCE_LINK = /\]\(((?:evidence|crawl|parity(?:-[a-z]+)?)\/(?:[\w-][\w.-]*\/)*[\w-][\w.-]*)\)/g;
 export function commentBody(r, md, read, { clean = (s) => s, flag = () => [] } = {}) {
   const marker = `**Readiness dry run** · dev ${r.devCommit.sha.slice(0, 9)} · ${r.generatedAt}`;

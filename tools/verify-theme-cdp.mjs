@@ -143,6 +143,7 @@ async function freeze(tag) {
     (document.getAnimations?.()||[]).forEach((a)=>{try{a.cancel();}catch{}});return 1;})()`);
   await settle(`${tag} freeze-1`); await settle(`${tag} freeze-2`);
 }
+const letListsFillAfterTheViewShows = () => sleep(400);
 async function go(hash) {
   await ev(`location.hash=${JSON.stringify(hash)};0`);
   await cdp('Page.reload', {});
@@ -151,8 +152,7 @@ async function go(hash) {
   const route = hash.split('/')[0];
   const view = ['running', 'history'].includes(route) ? 'runs' : route;
   await until(`document.querySelector('[data-view=${JSON.stringify(view)}]:not(.hidden)')`, `view ${view}`);
-  // Why: Lists still load after the view shows: without this wait the audit samples half-filled pages.
-  await sleep(400);
+  await letListsFillAfterTheViewShows();
   await ev(READY);
   await freeze(hash);
 }
@@ -282,15 +282,14 @@ function pumped(promise) {
   (async () => { for (let i = 0; i < 60 && !done; i += 1) { await kick(); if (!done) await sleep(50); } })();
   return promise;
 }
-// Why: Only a real Tab key shows the focus ring: after a script focus() this pass finds nothing.
-const tab = async () => {
+const pressTabKeySoTheFocusRingShows = async () => {
   for (const type of ['keyDown', 'keyUp']) await pumped(cdp('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 }));
 };
 async function focusSamples() {
   await ev('window.__prevActive=document.activeElement;if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();0');
   const out = [];
   for (let i = 0; i < 3; i += 1) {
-    await tab();
+    await pressTabKeySoTheFocusRingShows();
     await settle('tab');
     const { samples } = await ev(WALKER(null), 90000);
     out.push(...samples.filter((s) => s.kind === 'outline'));
@@ -735,11 +734,13 @@ const CONTROL_CHECKS = {
 const report = { light: [], dark: [], 'system-dark': [], 'system-light': [] };
 const identity = {};
 let sampleCount = 0; let cappedStates = [];
-async function auditCurrent(stateId) {
-  // Why: Without these two waits a sample lands inside a repaint, and correct code fails at random.
+const waitForThePrButtonMorphThatFreezeDoesNotEnd = () => until(`!document.querySelector('.rd-pr-slot:is(.is-morph,.is-out)')`, 'the PR button morph to finish');
+async function waitForRepaintsThatWouldSpoilASample() {
   await until(`!document.querySelector('#runs-list[aria-busy="true"]')`, 'the history refresh to settle');
-  // Why: Freezing does not end the PR button's morph: a sample mid-morph reads white on white, at random.
-  await until(`!document.querySelector('.rd-pr-slot:is(.is-morph,.is-out)')`, 'the PR button morph to finish');
+  await waitForThePrButtonMorphThatFreezeDoesNotEnd();
+}
+async function auditCurrent(stateId) {
+  await waitForRepaintsThatWouldSpoilASample();
   for (const theme of THEMES) {
     await setTheme(theme);
     if (theme[0] === 'light' || theme[0] === 'dark') {

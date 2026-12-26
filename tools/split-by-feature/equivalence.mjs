@@ -127,7 +127,6 @@ export function compareDumps(before, after) {
   return { equal: problems.length === 0, problems, acceptedDeltas };
 }
 
-// Why: If this turns async, a caller that returns it deletes the home folders while the apps still run.
 export function compareTrees(beforeRoot, afterRoot, { home }) {
   const probes = probesFor(readPartsManifest(join(afterRoot, 'ui/public')) ?? { css: [], html: [], dirs: [] });
   const before = dumpInChild(beforeRoot, probes, home); const after = dumpInChild(afterRoot, probes, home);

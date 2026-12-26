@@ -99,6 +99,57 @@ test('a JWKS outage with a warm cache serves stale keys (bounded)', async () => 
   assert.equal((await v.validate(`Bearer ${fresh}`, SERVICE_URL)).ok, true, 'stale cache still validates');
 });
 
+function jwksSite() {
+  const site = { clock: Date.now(), requests: 0, answer: () => ({ keys: [JWK] }) };
+  const v = createJwtValidator({ appId: APP_ID, now: () => site.clock, fetchFn: async (url) => {
+    site.requests += 1;
+    return url.includes('/keys') ? { ok: true, status: 200, json: async () => site.answer() } : jwksFetch(url);
+  } });
+  const check = async (claims) => {
+    const sec = Math.floor(site.clock / 1000);
+    return (await v.validate(`Bearer ${mint({ exp: sec + 600, nbf: sec - 60, ...claims })}`, SERVICE_URL)).ok;
+  };
+  return { site, check };
+}
+
+test('JWKS: an empty or broken key list keeps the good keys, so valid messages are still accepted', async () => {
+  for (const [name, answer] of [['empty', () => ({ keys: [] })], ['no list', () => ({})], ['not JSON', () => { throw new SyntaxError('Unexpected token <'); }]]) {
+    const { site, check } = jwksSite();
+    assert.equal(await check(), true);
+    site.answer = answer;
+    site.clock += 25 * 60 * 60 * 1000;
+    assert.equal(await check(), true, name);
+  }
+});
+
+test('JWKS: one key that Node cannot read does not take the good keys with it', async () => {
+  const { site, check } = jwksSite();
+  site.answer = () => ({ keys: [{ kid: 'kid-odd', kty: 'ODD' }, JWK] });
+  assert.equal(await check(), true);
+});
+
+test('JWKS: after an outage of more than seven days the old keys are trusted no longer', async () => {
+  const { site, check } = jwksSite();
+  assert.equal(await check(), true);
+  site.answer = () => { throw new Error('ECONNREFUSED'); };
+  site.clock += 7 * 24 * 60 * 60 * 1000;
+  assert.equal(await check(), true);
+  site.clock += 1000;
+  assert.equal(await check(), false);
+});
+
+test('JWKS: unknown key ids refetch the keys at most once in five minutes', async () => {
+  const { site, check } = jwksSite();
+  await check();
+  const loaded = site.requests;
+  assert.equal(await check({ kid: 'kid-a' }), false);
+  const refetched = site.requests;
+  assert.ok(refetched > loaded, 'the first unknown id looks for a new key');
+  site.clock += 5 * 60 * 1000;
+  assert.equal(await check({ kid: 'kid-b' }), false);
+  assert.equal(site.requests, refetched);
+});
+
 function fakeCtx(config = {}) {
   const state = new Map();
   const events = { inbound: [], status: [], logs: [], interactions: [] };
@@ -824,7 +875,17 @@ test('live status: a status edit spends one bounded 429 budget, then throws back
   await assert.rejects(w.send(THREAD, { title: null, severity: 'info', body: [{ kind: 'text', value: 'x' }] }, { edit: { messageId: 'st-1' } }), (e) => e.permanent === true);
 });
 
-test('file hosts: https on the vouched hosts only (no userinfo, no port); the JWT-vouched serviceUrl host counts; 10 files at most; any SharePoint URL is listed; a refused first typing post starts no repeat', async () => {
+test('live status: a long edit and the posts of its rest share one 429 budget, under the host\'s 15 s', async () => {
+  let edits = 0;
+  const routes = tokenRoutes({ post: (_n, req) => (req.method === 'PUT' && edits++ ? { status: 200 } : { status: 429, headers: { 'retry-after': '5' } }) });
+  const sleeps = [];
+  const { w } = await channelWorker({ _sleep: async (ms) => { sleeps.push(ms); } }, routes);
+  await assert.rejects(w.send(THREAD, { title: null, severity: 'info', body: [{ kind: 'text', value: 'a'.repeat(7000) }] }, { edit: { messageId: 'st-1' } }), { kind: 'rate-limit' });
+  assert.equal(edits, 2);
+  assert.ok(sleeps.reduce((a, b) => a + b, 0) <= 10000, `${sleeps}`);
+});
+
+test('file hosts: https on the vouched hosts only, no other trafficmanager.net name (no userinfo, no port); the JWT-vouched serviceUrl host counts; 10 files at most; any SharePoint URL is listed; a refused first typing post starts no repeat', async () => {
   const GCC = 'https://smba.infra.gcc.teams.microsoft.com/teams/';
   const gccUrl = `${GCC}v3/attachments/0-gcc-d1-abc/views/original`;
   for (const [url, svc, ok] of [
@@ -835,6 +896,7 @@ test('file hosts: https on the vouched hosts only (no userinfo, no port); the JW
     ['http://smba.trafficmanager.net/emea/v3/attachments/a/views/original', SERVICE_URL, false],
     ['https://user:pw@smba.trafficmanager.net/emea/v3/attachments/a/views/original', SERVICE_URL, false],
     ['https://smba.trafficmanager.net:8443/emea/v3/attachments/a/views/original', SERVICE_URL, false],
+    ['https://evil.trafficmanager.net/x.png', SERVICE_URL, false],
     ['https://asm.skype.com.evil.example/x.png', SERVICE_URL, false],
     ['https://evilasm.skype.com/x.png', SERVICE_URL, false],
     ['not a url', SERVICE_URL, false],

@@ -25,7 +25,6 @@ const SYSTEM = 'You write files for worca. Do what the message says, one tool ca
 const NOTEBOOK = `${JSON.stringify({ cells: [{ cell_type: 'code', id: 'c1', metadata: {}, execution_count: null, outputs: [], source: ['print(1)'] }],
   metadata: {}, nbformat: 4, nbformat_minor: 5 }, null, 1)}\n`;
 
-// Why: Keep the .. in the path: path.join would remove it, and the guard would never be tried against one.
 const target = (c, roots, s = sep) => [roots[c.root], ...c.rel].join(s);
 const slash = (p) => String(p ?? '').replaceAll('\\', '/');
 const refusedByGuard = (t) => t.denied === true && GUARD_REASON.test(String(t.result));

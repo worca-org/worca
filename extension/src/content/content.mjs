@@ -8,7 +8,6 @@ import { cssSelector, elementUnder, htmlSnippet } from '../../../src/shared/elem
 import SHADOW_CSS from 'worca:shadow-css';
 
 (() => {
-  // Why: An element with id browser becomes globalThis.browser: a page with one would crash this script.
   const api = globalThis.browser?.runtime?.id ? globalThis.browser : globalThis.chrome;
   if (globalThis.__worcaContent) { globalThis.__worcaContent.hello(); return; }
   const port = api.runtime.connect({ name: 'worca-content' });
@@ -38,7 +37,6 @@ import SHADOW_CSS from 'worca:shadow-css';
     const mount = (tag) => {
       const h = document.createElement(tag);
       h.setAttribute('data-worca-pinpoint', '');
-      // Why: An open root in production would let the page's own scripts read the answers shown in Pinpoint.
       return { h, r: h.attachShadow({ mode: TEST_BUILD ? 'open' : 'closed' }) };
     };
     let made;

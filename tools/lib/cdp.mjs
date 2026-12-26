@@ -10,6 +10,7 @@ import { isolatedHomeEnv } from '../../src/core/isolated-home.mjs';
 
 const TREE = fileURLToPath(new URL('../../', import.meta.url));
 const LIST = new URL('../proofs.json', import.meta.url);
+const COLD_CHROME_ON_CI_MS = 60_000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function within(ms, promise, late = () => undefined) {
@@ -127,7 +128,6 @@ export async function launchChrome({ args = [], env = process.env } = {}) {
     proc.once('error', (e) => { gone ||= e.message; resolve(); });
     proc.once('close', (code, signal) => { gone ||= signal ? `signal ${signal}` : `exit code ${code}`; resolve(); });
   });
-  // Why: Keep reading: a full stderr pipe stops Chrome.
   proc.stderr.on('data', (d) => { words = (words + d).slice(-4000); });
   async function close() {
     if (gone) return;
@@ -136,10 +136,8 @@ export async function launchChrome({ args = [], env = process.env } = {}) {
     proc.kill('SIGKILL');
     await within(4000, ended);
   }
-  // Why: Listed before Chrome answers: a proof stopped during the wait would else leave Chrome running.
   atEnd(close);
-  // Why: A cold Chrome on a busy CI runner has needed more than 15 s.
-  const until = Date.now() + 60_000;
+  const until = Date.now() + COLD_CHROME_ON_CI_MS;
   while (!gone && Date.now() < until) {
     try {
       const port = pinned || Number(readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]);
@@ -149,7 +147,7 @@ export async function launchChrome({ args = [], env = process.env } = {}) {
     } catch {}
     await sleep(100);
   }
-  const why = gone ? `Chrome ended before it answered (${gone})` : 'Chrome opened no page in 60 s';
+  const why = gone ? `Chrome ended before it answered (${gone})` : `Chrome opened no page in ${COLD_CHROME_ON_CI_MS / 1000} s`;
   await close();
   throw new Error([why, ...words.trim().split('\n').slice(-15)].join('\n').trim());
 }

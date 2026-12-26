@@ -167,7 +167,6 @@ export async function runVerify({ root = ROOT, out, keep = false, firefoxInCi = 
   });
 
   const split = join(out, 'trees', 'split');
-  // Why: Row k reverts this tree: a rerun that reused it would compare HEAD with itself, and pass.
   if (only && [...'defhijk'].some((id) => only.has(id))) rmSync(join(out, 'trees'), { recursive: true, force: true });
   if ([...'defhijk'].some((id) => !only || only.has(id))) try {
     d.cloneAt(d.run, root, ctx.head, split);
@@ -194,7 +193,6 @@ export async function runVerify({ root = ROOT, out, keep = false, firefoxInCi = 
     try {
       const b = d.buildExtension(E('h-build-extension.log'));
       if (b.code !== 0) return { ok: false, number: 'build-extension --pack failed', evidence: 'evidence/h-build-extension.log' };
-      // Why: /api/extension/install reports a build: in one tree only, it reads as a route that differs.
       cpSync(dist, sdist, { recursive: true });
       const o = join(out, 'crawl');
       const r = d.runLogged(NODE[0], [NODE[1], 'tools/parity.mjs', 'crawl', '--a', 'tree:.', '--b', `tree:${split}`, '--b-screens', 'package:.', '--out', o, ...(ctx.dev ? ['--dev', ctx.dev] : [])], E('h-crawl.log'), { cwd: root });

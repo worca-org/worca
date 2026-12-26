@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { judgeFlow, realEnv, FLOWS, answerFor, SETTLED } from '../tools/split-real-e2e.mjs';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { WebSocketServer } from 'ws';
+import { judgeFlow, realEnv, FLOWS, answerFor, SETTLED, waitRun } from '../tools/split-real-e2e.mjs';
 
 const side = (o = {}) => ({ ok: true, status: 'done', structure: { view: ['runs'], headings: ['h2:Runs'], tabs: [], buttons: 12 }, console: [], ...o });
 
@@ -35,4 +38,25 @@ test('answerFor: questions/clarify get the first option text; a gate continues; 
 
 test('SETTLED is the server\'s settled set, paused and interrupted included', () => {
   assert.deepEqual(SETTLED, ['done', 'stopped', 'error', 'paused', 'interrupted']);
+});
+
+test('waitRun answers a question asked while it waits: the server sends one only in the hello of a new socket, never in /api/runs', async () => {
+  const answers = [];
+  let hellos = 0;
+  const server = createServer((req, res) => {
+    const reply = (body) => res.end(JSON.stringify(body));
+    if (req.url === '/api/answer') { req.on('data', (d) => answers.push(JSON.parse(d))); req.on('end', () => reply({})); return; }
+    reply(req.url === '/api/projects' ? { projects: [] } : { live: [{ runId: 'r1', id: 'p1', status: answers.length ? 'done' : 'running' }], pipelines: [] });
+  });
+  const sockets = new WebSocketServer({ server }).on('connection', (ws) => {
+    hellos += 1;
+    const pendingQuestion = hellos > 1 ? { id: 'q', kind: 'gate' } : null;
+    ws.send(JSON.stringify({ type: 'hello', runs: [{ runId: 'r1', pipelineId: 'p1', pendingQuestion }] }));
+  });
+  await once(server.listen(0, '127.0.0.1'), 'listening');
+  try {
+    const done = await waitRun({ base: `http://127.0.0.1:${server.address().port}` }, 'r1', '/p', { timeoutMs: 30_000, everyMs: 1 });
+    assert.equal(done.value, 'done');
+    assert.deepEqual(answers, [{ runId: 'r1', id: 'q', payload: { decision: 'continue' } }]);
+  } finally { for (const ws of sockets.clients) ws.terminate(); server.closeAllConnections(); await new Promise((r) => server.close(r)); }
 });

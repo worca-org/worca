@@ -22,7 +22,6 @@ const home = await proof.tempDir('worca-runpage-home-');
 const proj = realpathSync(await proof.tempDir('worca-runpage-proj-'));
 const { mod, base, load: fromRoot } = await startProofServer({ home,
   env: { WORCA_HOME: path.join(home, '.worca-cc'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1' },
-  // Why: Only in seed: under the real HOME git may ask for a signing key and hang, or run personal hooks.
   async seed() {
     for (const a of [['init', '-q', '-b', 'main'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) execFileSync('git', a, { cwd: proj });
     await writeFile(path.join(proj, 'README.md'), '# run page proof\n');

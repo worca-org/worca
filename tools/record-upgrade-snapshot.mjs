@@ -4,8 +4,6 @@ import { writeFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-// Why: Rows come from a person's real database and the file is committed:
-// a column with text, paths or names leaks them.
 export const KEEP = Object.freeze({
   pipelines: ['id', 'project_key', 'workspace_key', 'target', 'title', 'status', 'phase', 'cycle', 'started_at', 'updated_at',
     'total_cost_usd', 'total_active_ms', 'resume_point', 'archived_at', 'pr_url', 'pr_number', 'pr_state', 'pr_checked_at',

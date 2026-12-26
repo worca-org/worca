@@ -1,6 +1,5 @@
 export const MOVE_MS = 650;
 
-// Why: The page runs easeInOut and hudCapX from their source text: a name from this module fails there.
 export function easeInOut(t) {
   if (t <= 0) return 0;
   if (t >= 1) return 1;

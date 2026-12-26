@@ -13,7 +13,6 @@ export function parseReadyLine(line) {
 export function hostEnv(base, { home, port, scenario }) {
   const env = { ...base, HOME: home, USERPROFILE: home, WORCA_HOME: home, PORT: String(port), WORCA_MOCK: '1',
     WORCA_DEMO_SCENARIO: scenario, GIT_CONFIG_NOSYSTEM: '1', WORCA_PROJECTS_ROOT: home };
-  // Why: Inherited config variables would lead the demo to the person's own git and Claude settings.
   for (const k of ['WORCA_HOST_PID', 'WORCA_AGENT_USER', 'WORCA_AGENT_HOME', 'WORCA_ALLOWED_HOSTS', 'CLAUDE_CONFIG_DIR',
     'XDG_CONFIG_HOME', 'GIT_CONFIG_GLOBAL', 'ORCH_MOCK']) delete env[k];
   return env;

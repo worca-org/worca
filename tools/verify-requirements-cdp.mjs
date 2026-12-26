@@ -29,7 +29,6 @@ const { mod: { _testing: { ctx: { runs } } }, base } = await startProofServer({ 
     WORCA_MOCK_READ_MS: String(READ_MS),
     WORCA_MOCK_DOWNLOAD_MS: '2500',
     WORCA_FLAGS: undefined,
-    // Why: An inherited CODEX_HOME outranks the moved HOME: the model list would be the person's own.
     CODEX_HOME: undefined,
   },
   async seed(load) {
@@ -40,6 +39,7 @@ const { mod: { _testing: { ctx: { runs } } }, base } = await startProofServer({ 
   } });
 const { MEMO_MS, STALENESS_TIMEOUT_MS, BRIEF_PRESS_PROBE_MS } = await import(new URL('../src/core/requirements/brief-job.mjs', import.meta.url).href);
 const BRIEF_WAIT_MS = STALENESS_TIMEOUT_MS + 10_000;
+const UPLOAD_AND_THEN_REFRESH_WAIT_MS = 2 * STALENESS_TIMEOUT_MS + 10_000;
 log(`server on ${base}`);
 
 // Why: On a busy machine the first calls wait for the page's load: the default limit would fail them.
@@ -67,6 +67,7 @@ async function openPage(url) {
 const A = await openPage(`${base}/#chat`);
 const navShown = () => A.evalJs(`(() => { const b = document.querySelector('.nav button[data-nav="requirements"]'); return !!b && getComputedStyle(b).display !== 'none'; })()`);
 const until = async (fn, ms = 8000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await fn()) return true; await sleep(100); } return false; };
+const waitForTransitionsToEnd = (ms) => until(() => A.evalJs(`document.getAnimations().length === 0`), ms);
 const startViaSetup = async (sel) => {
   await A.evalJs(`document.querySelector(${JSON.stringify(sel)}).click()`);
   const go = `document.querySelector('.req-runsetup [data-ui="runsetup-go"]')`;
@@ -338,11 +339,10 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {
   await A.evalJs(`location.hash = ${JSON.stringify(briefHash)}`);
   await until(() => A.evalJs(`!!document.querySelector('#requirements-host .req-docs')`), BRIEF_WAIT_MS);
   await pickFiles('#requirements-host .req-docs input[type="file"]', [['tone.md', 'Tone: friendly and short.\n', 'text/markdown']]);
-  // Why: The upload and the refresh after it each wait for git: one bound is too short on a busy machine.
   check("the brief's Documents card lists the document, read, with Send with every run, and the header says 1 document",
     await until(() => A.evalJs(`(() => { const r = document.querySelector('#requirements-host .req-docs .req-file');
       return !!r && /What Worca took from it/.test(r.textContent) && !!r.querySelector('[aria-label="Send tone.md with every run"]')
-        && [...document.querySelectorAll('#requirements-host .chip')].some((c) => c.textContent === '1 document'); })()`), 2 * STALENESS_TIMEOUT_MS + 10_000));
+        && [...document.querySelectorAll('#requirements-host .chip')].some((c) => c.textContent === '1 document'); })()`), UPLOAD_AND_THEN_REFRESH_WAIT_MS));
 
   const shot = async (name) => {
     if (!SHOTS) return;
@@ -442,8 +442,8 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {
         && [...document.querySelectorAll('.req-help-msg-po')].some((m) => m.textContent.endsWith('Propose this again for the current spec.'))
         && !!c && !c.querySelector('.btn'); })()`), 10000));
   await until(() => A.evalJs(`!document.querySelector('.req-help-waiting')`), 10000);
-  // Why: Held longer than the check below waits, or a slow machine finds no reply left to stop.
-  process.env.WORCA_MOCK_HELPER_MS = String(AFTER_HOLD_MS);
+  const LONGER_THAN_THE_CHECK_FOR_STOP_WAITS_MS = AFTER_HOLD_MS;
+  process.env.WORCA_MOCK_HELPER_MS = String(LONGER_THAN_THE_CHECK_FOR_STOP_WAITS_MS);
   await A.evalJs(`(() => { const ta = document.querySelector('[data-ui="helper-in"]'); ta.value = 'What edge cases am I missing?';
     ta.dispatchEvent(new Event('input')); document.querySelector('[data-ui="helper-send"]').click(); })()`);
   check('A3 card 8: Answering… with Stop while Worca answers; Send waits',
@@ -462,14 +462,13 @@ if (!ONLY_A6 && !ONLY_A61 && !ONLY_9C) {
   await A.evalJs(`document.documentElement.dataset.theme = 'light'`);
   const panelColor = () => A.evalJs(`getComputedStyle(document.querySelector('#requirements-host .req-help')).backgroundColor`);
   await until(async () => (await panelColor()) !== 'rgba(0, 0, 0, 0)');
-  await until(() => A.evalJs(`document.getAnimations().length === 0`));
+  await waitForTransitionsToEnd();
   const lightC = await helpColors();
   const lightLow = await lowContrast(A3_TEXT);
   const lightPanel = await panelColor();
   await A.evalJs(`document.documentElement.dataset.theme = 'dark'`);
   await until(async () => (await panelColor()) !== lightPanel);
-  // Why: Without this wait the contrast check reads colours inside a transition and fails at random.
-  await until(() => A.evalJs(`document.getAnimations().length === 0`));
+  await waitForTransitionsToEnd();
   const darkC = await helpColors();
   const darkLow = await lowContrast(A3_TEXT);
   await A.evalJs(`document.querySelector('.req-help-card.is-accepted').scrollIntoView({ block: 'start' })`);
@@ -638,7 +637,7 @@ const shot = async (name) => {
 const setTheme = async (t) => {
   await A.evalJs(`(() => { const r = document.documentElement; if (${JSON.stringify(t)}) r.dataset.theme = ${JSON.stringify(t)}; else delete r.dataset.theme; })()`);
   await sleep(150);
-  await until(() => A.evalJs(`document.getAnimations().length === 0`), 3000);
+  await waitForTransitionsToEnd(3000);
 };
 const lowContrast = (sels) => A.evalJs(`(() => {
   const cv = document.createElement('canvas'); cv.width = 1; cv.height = 1; const cx = cv.getContext('2d', { willReadFrequently: true });
@@ -1171,14 +1170,15 @@ if (!ONLY_A6 && !ONLY_A61) {
   await shot('9c-board7-new-phone');
   await A.send('Emulation.setDeviceMetricsOverride', DESKTOP);
 
-  // Why: Stored directly, this project sends the page no event: its cached list can miss it for a while.
-  const has9c = () => A.evalJs(`[...(document.getElementById('req-new-target')?.options || [])].some((o) => o.text === 'orders9c')`);
-  if (!(await until(has9c, 5000))) {
+  const reloadIfTheCachedListMissesTheStoredProject = async () => {
+    const has9c = () => A.evalJs(`[...(document.getElementById('req-new-target')?.options || [])].some((o) => o.text === 'orders9c')`);
+    if (await until(has9c, 5000)) return;
     await A.evalJs('location.reload()');
     await sleep(1500);
     await newForm();
     if (!(await until(has9c, 15000))) throw new Error('9c: the For list never offered orders9c');
-  }
+  };
+  await reloadIfTheCachedListMissesTheStoredProject();
   await A.evalJs(`(() => { const sel = document.getElementById('req-new-target'); const opt = [...sel.options].find((o) => o.text === 'orders9c'); sel.value = opt.value;
     sel.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   await setSel(`${WHO} .req-who-harness`, 'codex');

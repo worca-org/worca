@@ -10,8 +10,8 @@ const TOOLS = fileURLToPath(new URL('../tools', import.meta.url));
 const tool = () => import('../tools/test-each-alone.mjs');
 
 const env = () => ({ ...process.env, NODE_TEST_CONTEXT: undefined, FORCE_COLOR: undefined, WORCA_HOME: undefined });
-const node = (args) => {
-  const r = spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 90_000, env: env() });
+const node = (args, extra = {}) => {
+  const r = spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 90_000, env: { ...env(), ...extra } });
   return { status: r.status, stdout: r.stdout, out: r.stdout + r.stderr };
 };
 const eachAlone = (...files) => node([join(TOOLS, 'test-each-alone.mjs'), ...files]);
@@ -143,6 +143,12 @@ test('CLI: every test passing alone exits 0', () => withFixtures({ clean: CLEAN 
   assert.equal(r.status, 0, r.out);
   assert.ok(r.stdout.includes(`each alone: 2/2 passed in ${clean}`), r.out);
   assert.doesNotMatch(r.stdout, /✖ alone/);
+}));
+
+test('CLI: a shell that forces colours gets the same count', () => withFixtures({ one: lines(HEAD, "test('only', () => {});") }, ({ one }) => {
+  const r = node([join(TOOLS, 'test-each-alone.mjs'), one], { FORCE_COLOR: '1' });
+  assert.equal(r.status, 0, r.out);
+  assert.ok(r.stdout.includes(`each alone: 1/1 passed in ${one}`), r.out);
 }));
 
 test('CLI: with several files, one failing file makes the exit 1 and each file gets its count', () => withFixtures({ leftover: LEFTOVER, clean: CLEAN }, ({ leftover, clean }) => {

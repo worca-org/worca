@@ -167,8 +167,6 @@ async function variableNames(ctx, t, service = t.service) {
   const r = await ctx.exec('railway', ['variable', 'list', ...svcArgs(t, service), '--json']);
   if (r.code !== 0) throw new Error(`railway variable list failed: ${redact(r.stderr).trim().split('\n').pop()}`);
   let j;
-  // Why: This output holds raw secret values: only names may leave this
-  // function, never the text itself, also not in an error.
   try { j = JSON.parse(r.stdout); } catch { throw new Error('railway variable list returned no JSON'); }
   return Object.keys(j).sort().map((k) => ({ name: k, sealed: j[k] === null }));
 }
@@ -196,7 +194,6 @@ async function deploymentLogs(ctx, deploymentId, lines = 40) {
 
 function historyFile(t) { return join(dirname(t.file), `${t.name}.history`); }
 function recordImage(t, image) {
-  // Why: A throw here would stop an upgrade half way, only because the history cannot be written.
   try { appendFileSync(historyFile(t), `${new Date().toISOString()} ${image}\n`, { mode: 0o600 }); } catch {}
 }
 function previousImage(t, current) {
@@ -222,7 +219,6 @@ async function setImage(ctx, t, image, { record = true } = {}) {
   return dep;
 }
 
-// Why: Broker first: worca ends its boot when no broker answers, and a new one may need new endpoints.
 async function setImageBoth(ctx, t, image) {
   if (t.brokerService) {
     const b = await setImage(ctx, forService(t, 'broker'), image, { record: false });
@@ -309,8 +305,6 @@ async function sshConfig(ctx, t) {
   return { cfg, known: join(dir, 'known_hosts'), alias: `worca-${t.name}` };
 }
 
-// Why: ssh joins its arguments with spaces and the remote shell reads them
-// again: unquoted, a ; in one of them runs a second command.
 export const shellQuote = (a) => (/^[A-Za-z0-9_./:=@%+-]+$/.test(a) ? a : `'${String(a).replace(/'/g, `'\\''`)}'`);
 
 async function sshRun(ctx, t, remoteArgs, input = null) {
@@ -414,8 +408,6 @@ export async function main(argv, ctx) {
         throw new Error(`${key} does not belong on worca: it has a credential broker (each person adds their key on the key page; single mode: set WORCA_BROKER_KEY_* on --service broker)`);
       }
       const r = await ctx.exec('railway', ['variable', 'set', key, '--stdin', ...svcArgs(s), ...(a.flags['skip-deploys'] ? ['--skip-deploys'] : [])], { input: value });
-      // Why: No stderr in this error, unlike in the others: it could echo the
-      // secret value, and redact() does not know every kind.
       if (r.code !== 0) throw new Error(`railway variable set ${key} failed (exit ${r.code})`);
       ctx.out(`set ${key} on ${s.service}${a.flags['skip-deploys'] ? ' (no deploy; run redeploy when done)' : ' (deploying)'}; seal it in the dashboard if it is a secret`);
       return 0;
@@ -426,7 +418,6 @@ export async function main(argv, ctx) {
       const key = a.pos[0];
       if (!KEY_RE.test(String(key || ''))) throw new Error('unset <target> <KEY>');
       if (a.flags['skip-deploys']) {
-        // Why: railway variable delete refuses --skip-deploys, so that case goes through the API.
         const d = await gql(ctx, 'mutation($i:VariableDeleteInput!){ variableDelete(input:$i) }',
           { i: { projectId: t.projectId, environmentId: t.environmentId, serviceId: s.serviceId, name: key } });
         if (d?.variableDelete !== true) throw new Error(`railway api did not remove ${key}`);

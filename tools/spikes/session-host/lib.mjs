@@ -1,4 +1,3 @@
-// Why: A named import escapes the test's mock: a --dry run could then start a paid CLI unnoticed.
 import cp from 'node:child_process';
 import { accessSync, constants as FS, existsSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
@@ -61,7 +60,6 @@ export function runJsonl({ bin, argv, cwd, env = {}, input = null, signal = null
     child.stderr?.setEncoding('utf8').on('data', (chunk) => { stderr += chunk; });
     child.on('error', (err) => { stderr += `${err.name}: ${err.message}\n`; if (child.pid === undefined) finish(-1, null); });
     child.on('close', (code, sig) => finish(code, sig));
-    // Why: A CLI may exit before it reads its input: without this handler, that write ends the whole spike.
     if (input != null) { child.stdin.on('error', () => {}); child.stdin.end(input); }
   });
 }
@@ -160,7 +158,6 @@ export function childCall(frames, type) {
   return { call, result: call ? toolResult(frames, call.id) : null, frames: call ? frames.filter((f) => f.parent_tool_use_id === call.id) : [] };
 }
 
-// Why: stream-json can split one message over frames: counted per frame, its tokens and turns double.
 export function assistantMessages(frames, parent) {
   const byId = new Map();
   for (const f of frames) {
@@ -186,15 +183,12 @@ export function median(xs) {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 }
 
-// Why: A string tool_use_result is a tool error and can hold any text: the fixture made from these frames is committed.
 const STRIP_KEYS = new Set(['text', 'thinking', 'content', 'prompt', 'command', 'description', 'result', 'stdout',
   'stderr', 'cwd', 'path', 'file_path', 'filePath', 'pattern', 'old_string', 'new_string', 'output', 'tool_use_result',
   'transcript_path', 'scratchpad_dir', 'scratchpad_path', 'messaging_socket_path', 'output_file', 'summary', 'detail',
   'status_detail', 'task_description', 'signature', 'outputFile', 'needs_action', 'error', 'message', 'partial_json']);
 const BLANK_KEYS = new Set(['memory_paths', 'filenames', 'skills', 'slash_commands', 'agents', 'plugins', 'mcp_servers', 'tools']);
 
-// Why: Longest root first: with the home folder replaced first, the rest of
-// the repo path stays readable in the committed fixture.
 function stripRoots() {
   const real = (p) => { try { return realpathSync(p); } catch { return p; } };
   const pairs = [[homedir(), '/HOME'], [tmpdir(), '/TMP'], [real(tmpdir()), '/TMP'], [process.cwd(), '/REPO'],

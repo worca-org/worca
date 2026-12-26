@@ -230,6 +230,14 @@ test("Jira does not let Worca read the ticket's status or transitions (403, 404)
   assert.equal(silent.out.note, "Not moved: Jira did not let Worca read SHOP-12's transitions (Jira gave no reason).");
 });
 
+test('a server error while the status or the transitions are read throws, with no comment: the move can be tried again', async () => {
+  for (const down of [{ fail: { method: 'GET', path: '/rest/api/2/issue/SHOP-12', status: 500, body: {} } }, { refuseTransitionsRead: { status: 500, body: {} } }]) {
+    const { jira, src } = await site({ transitionSeed: [{ key: 'SHOP-12', project: 'SHOP', status: S.prog, transitions: [tr('71', 'Finish', S.done)] }], ...down });
+    await assert.rejects(src.reportResult('SHOP-12', { ...RESULT, move: { category: 'done' } }), { status: 500 }, Object.keys(down)[0]);
+    assert.deepEqual(jira.issues.get('SHOP-12').comments, [], Object.keys(down)[0]);
+  }
+});
+
 test("Don't move: no read, no transition, no line; a failed run passes none and only comments", async () => {
   const r = await report({ none: true }, { transitions: [tr('71', 'Finish', S.done)] });
   assert.deepEqual([r.reads.length, r.posts.length, r.out], [0, 0, { commented: true, transitioned: false, moved: null, note: '' }]);

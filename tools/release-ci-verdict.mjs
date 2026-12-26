@@ -1,4 +1,3 @@
-// Why: The release job runs no npm ci, so an import from node_modules would crash it.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import process from 'node:process';

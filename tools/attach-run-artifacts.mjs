@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// Why: Never getDb() here: it migrates, and the schema of a branch would then change the database of the installed app.
 import { DatabaseSync } from 'node:sqlite';
 import { copyFileSync, mkdirSync, existsSync, realpathSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';

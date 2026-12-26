@@ -27,11 +27,10 @@ const TITLES = {};
 const SHOTS = process.env.SETUP_GUIDE_SHOTS ? path.resolve(process.env.SETUP_GUIDE_SHOTS) : await mkdtemp(path.join(tmpdir(), 'worca-sg-shots-'));
 await mkdir(SHOTS, { recursive: true });
 const home = await proof.tempDir('worca-sg-home-');
-// Why: From the shell these would bring the person's own keys, proxy and Claude folder into the proof.
-const UNSET = ['HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'NO_PROXY'].flatMap((k) => [k, k.toLowerCase()])
+const NEVER_FROM_THE_SHELL = ['HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'NO_PROXY'].flatMap((k) => [k, k.toLowerCase()])
   .concat('CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'OPENAI_API_KEY', 'E2B_API_KEY');
 const { mod: { _testing }, base } = await startProofServer({ root: ROOT, home, env: {
-  WORCA_HOME: path.join(home, 'w'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1', ...Object.fromEntries(UNSET.map((k) => [k, undefined])) } });
+  WORCA_HOME: path.join(home, 'w'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1', ...Object.fromEntries(NEVER_FROM_THE_SHELL.map((k) => [k, undefined])) } });
 const fast = (v) => async () => v;
 const engine = (name, label, ready, cause) => ({ name, label, ready, reason: ready ? null : cause === 'signin' ? 'not signed in' : 'not installed', ...(cause ? { cause } : {}) });
 _testing.setSetupProbes({

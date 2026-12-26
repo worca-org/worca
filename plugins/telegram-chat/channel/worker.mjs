@@ -30,7 +30,6 @@ const TG_DOWNLOAD_MAX = 20 * 1024 * 1024;
 const FILE_PATH_RE = /^[A-Za-z0-9_./-]{1,256}$/;
 const TYPING_REFRESH_MS = 4 * 1000;
 const TYPING_MAX_MS = 30 * 60 * 1000;
-// Why: Every 429 wait of an edit must share this budget: past the host's 15 s the reply is posted twice.
 const EDIT_WAIT_BUDGET_MS = 10 * 1000;
 
 export const CALLBACK_ACK_MS = 2000;
@@ -440,7 +439,6 @@ export function createTelegramWorker(ctx, {
       }
       const surface = topicSurface(s.chat, topic);
       const wasBound = topics.has(surface);
-      // Why: Bind before the first post: an answer can come at once and would miss the conversation.
       topics.set(surface, 1);
       mark('topics');
       await flushState();
@@ -770,7 +768,6 @@ export function createTelegramWorker(ctx, {
       clearInterval(staleTimer);
       for (const p of pending.values()) if (p.timer) clearTimer(p.timer);
       for (const s of [...typingFor.keys()]) stopTyping(s);
-      // Why: Flush, do not only clear the timers: the cursor is saved, so Telegram never sends these again.
       for (const key of [...albums.keys()]) flushAlbum(key);
     },
 

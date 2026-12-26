@@ -7,7 +7,6 @@ import { createGatewayClient } from './gateway.mjs';
 const DISCORD_API = 'https://discord.com/api/v10';
 const MAX_MESSAGE_CHARS = 2000;
 const REACT_TIMEOUT_MS = 10 * 1000;
-// Why: Longer waits outlast the 60 s react timeout of the host, and a late call then undoes the next one.
 const REACT_MAX_WAIT_MS = 5 * 1000;
 const TYPING_REFRESH_MS = 8 * 1000;
 const TYPING_MAX_MS = 30 * 60 * 1000;
@@ -28,7 +27,6 @@ const CONTEXT_READ_TIMEOUT_MS = 5 * 1000;
 const HISTORY_MAX_WAIT_MS = 2 * 1000;
 const HISTORY_MAX = 50;
 const HISTORY_FRAME_BUDGET = 900 * 1024;
-// Why: Never above the limits of the host: it then drops the quote and every file of the message.
 const QUOTE_TEXT_MAX = 4000;
 const QUOTE_AUTHOR_MAX = 100;
 const ATTACHMENTS_MAX = 10;
@@ -178,7 +176,6 @@ export function createDiscordWorker(ctx, {
   };
   const wantsContext = (m) => mentionsSelf(m) || threads.has(String(m.channel_id));
 
-  // Why: A read that fails or times out must not throw here: the person's own message would be lost.
   async function readReferenced(m) {
     const ch = String(m.channel_id);
     const id = String(m.message_reference.message_id);
@@ -240,7 +237,6 @@ export function createDiscordWorker(ctx, {
     const cid = String(raw.data?.custom_id || '');
     const modal = raw.type === 3 && evt.kind === 'button' && parseCustomId(cid)?.opensModal
       ? (pendingModals.get(evt.ref) || fallbackModal(raw, cid)) : null;
-    // Why: Until Discord has this answer it refuses our replies, and after 3 seconds the click has failed.
     await callback(raw, modal ? { type: 9, data: renderModal(evt.ref, modal) } : { type: 6 });
     if (modal) return;
     const now = Date.now();
@@ -374,7 +370,6 @@ export function createDiscordWorker(ctx, {
           { name: options.thread.name, auto_archive_duration: 1440 });
         threadId = String(t?.data?.id || '');
         if (!threadId) throw sendError('plugin', 'thread creation returned no id');
-        // Why: Save it before the first post: an answer that comes at once in an unknown thread is dropped.
         await rememberThread(threadId);
         target = threadId;
       }

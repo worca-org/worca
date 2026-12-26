@@ -88,6 +88,17 @@ test('the preload acts in the test file\'s own process only: a forked child and 
   } finally { rmSync(dir, rmOpts); }
 });
 
+test('a green test file stays green when its open handles cannot be noted down', async () => {
+  const { preloadUrl } = await H();
+  const { spawnSync } = await import('node:child_process');
+  const dir = tmpDir('worca-cc-handles-');
+  try {
+    writeFileSync(join(dir, 'main.mjs'), 'setTimeout(() => {}, 60_000);\nsetImmediate(() => process.exit());\n');
+    const r = spawnSync(process.execPath, ['--import', preloadUrl(join(dir, 'missing')), join(dir, 'main.mjs')], { encoding: 'utf8', timeout: 30_000 });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+  } finally { rmSync(dir, rmOpts); }
+});
+
 test('what a file wrote arrives whole, also when it exits at once and its reader is slow', async () => {
   const { preloadUrl } = await H();
   const { spawn } = await import('node:child_process');

@@ -173,6 +173,18 @@ test('catchUpAll: one row per target, a gone head is a hand fix, all.json and re
   safe(calls);
 });
 
+test('main --all: the server of a fork PR is never started, also when a parity check is asked for', async () => {
+  const { calls, deps } = fakes();
+  deps.parity = (dev, applied) => { calls.push(`start the server of ${applied}`); return { code: 0, rep: null }; };
+  deps.listTargets = () => [{ kind: 'PR', number: 7, title: 'feat: a', branch: 'feat/a', head: 'e'.repeat(40), fork: true }]; deps.fetchHeads = () => [];
+  const lines = [];
+  const code = await main(['--all', '--m', 'abc', '--parity', 'quick', '--out', out()], { err: (m) => lines.push(m), log: (l) => lines.push(l), deps, root: '/root' });
+  assert.deepEqual(calls.filter((c) => c.startsWith('start the server')), []);
+  assert.equal(code, 0, lines.join('\n'));
+  assert.ok(lines.includes('#7: works'), lines.join('\n'));
+  safe(calls);
+});
+
 test('main: bad arguments exit 2; a fatal start exits 3; a hand fix exits 1', async () => {
   const errs = [];
   assert.equal(await main(['a', 'b'], { err: (m) => errs.push(m), log: () => {} }), 2);

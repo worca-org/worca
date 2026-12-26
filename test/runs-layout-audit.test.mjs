@@ -24,6 +24,15 @@ test('fails on a right edge 6px off (Known bug 5), a menu off-screen (Known bug 
   assert.deepEqual(auditRunsLayout(doc.getElementById('l'), bad, doc).map((p) => p.rule).sort(), ['fact-twice', 'off-screen', 'right-edge']);
 });
 
+test('the runs audit works in a page that gets only the text of the function', () => {
+  const inPage = new Function(`return (${auditRunsLayout});`)();
+  const doc = new JSDOM(html).window.document;
+  const bad = env({ r1: R(300, 334), r2: R(260, 340, 60, 80), m: R(250, 450, 10, 200) });
+  const found = inPage(doc.getElementById('l'), bad, doc);
+  assert.deepEqual(found.map((p) => p.rule), ['right-edge', 'off-screen']);
+  assert.deepEqual(found, auditRunsLayout(doc.getElementById('l'), bad, doc));
+});
+
 test('right-edge compares rows per tail shape: a member list with no ⌄ ends at its own x', () => {
   const item = (id, { expand = false } = {}) => `<div class="runs-item">
     <a class="runs-row"><span class="runs-row-right" id="${id}"></span></a>

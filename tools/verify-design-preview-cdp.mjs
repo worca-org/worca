@@ -157,9 +157,8 @@ writeFileSync(formShell, readFileSync(formShell, 'utf8').replace('<header>H</hea
 await mkdir(path.join(formWork, 'sections', 'other'), { recursive: true });
 writeFileSync(path.join(formWork, 'sections', 'other', 'index.html'), FORM_OTHER);
 
-// Why: Never the inherited PORT: the POSTs below would change settings in the person's own Worca.
-const port = await freePort();
-const childEnv = { ...process.env, WORCA_FLAGS: 'design', WORCA_MOCK: '1', PORT: String(port) };
+const proofServerPort = await freePort();
+const childEnv = { ...process.env, WORCA_FLAGS: 'design', WORCA_MOCK: '1', PORT: String(proofServerPort) };
 for (const k of ['FORCE_COLOR', 'WORCA_HOST_PID', 'WORCA_HOST', 'WORCA_AGENT_USER', 'WORCA_AGENT_HOME', 'WORCA_ALLOWED_HOSTS']) delete childEnv[k];
 const server = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(ROOT, 'ui', 'server.mjs')],
   { cwd: ROOT, env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -174,13 +173,13 @@ proof.atEnd(async () => {
 let serverLog = '';
 server.stdout.on('data', (d) => { serverLog += d; });
 server.stderr.on('data', (d) => { serverLog += d; });
-const API = `http://127.0.0.1:${port}`;
+const API = `http://127.0.0.1:${proofServerPort}`;
 let up = false;
 for (let i = 0; i < 300 && !up && server.exitCode === null; i += 1) {
   try { up = (await fetch(`${API}/api/health`)).ok; } catch {}
   if (!up) await sleep(100);
 }
-if (!up) throw new Error(`server did not start on ${port}\n${serverLog}`);
+if (!up) throw new Error(`server did not start on ${proofServerPort}\n${serverLog}`);
 await fetch(`${API}/api/onboarding`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ welcomeSeen: true }) });
 const bases = {};
 for (const [k, id] of Object.entries(designs)) {
@@ -193,7 +192,7 @@ const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, r
 const page = await ctx.newPage();
 const fontRequests = [];
 page.on('request', (r) => { if (/\/build\/assets\/p\.woff2$/.test(r.url())) fontRequests.push(r); });
-await page.goto(`http://localhost:${port}/`, { waitUntil: 'load', timeout: 60000 });
+await page.goto(`http://localhost:${proofServerPort}/`, { waitUntil: 'load', timeout: 60000 });
 console.log(`# browser=${NAME} version=${browser.version()} os=${process.platform} webm=${webmBy} page=http://localhost:<port>/`);
 await page.evaluate(() => {
   document.getElementById('welcome-modal')?.remove();

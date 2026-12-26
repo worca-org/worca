@@ -775,6 +775,20 @@ test('topics: a failed conversation start leaves an existing topic unbound, so i
   assert.equal((await receive(42, { text: 'more' })).chatId, '-1009:t7');
 });
 
+test('topics: an answer that arrives while the first post is still on its way belongs to the new conversation', async (t) => {
+  const forum = { id: -1009, type: 'supergroup', title: 'ops', is_forum: true };
+  const { w, api, events, stop } = await tgWorker(async (method, body) => {
+    if (method !== 'sendMessage' || body.message_thread_id !== 31) return;
+    api.push({ update_id: 2, message: { message_id: 22, chat: forum, from: ADA, message_thread_id: 31, is_topic_message: true, text: 'quick answer' } });
+    await waitFor(() => events.inbound.length === 2);
+  });
+  t.after(stop);
+  api.push({ update_id: 1, message: { message_id: 21, chat: forum, from: ADA, text: '@worca_bot hi', entities: mention() } });
+  await waitFor(() => events.inbound.length === 1);
+  await w.send('-1009', md('h'), { thread: { fromMessageId: '-1009:21', name: 'worca: hi' } });
+  assert.deepEqual([events.inbound[1].text, events.inbound[1].chatId], ['quick answer', '-1009:t31']);
+});
+
 test('topics: the pointer to a new topic escapes the thread name', async (t) => {
   const api = botApi();
   const { ctx, events } = fakeCtx();
@@ -859,6 +873,22 @@ test('albums: messages sharing a media_group_id go out as ONE message (the capti
     await w.stop();
     abort();
   }
+});
+
+test('albums: stop() sends an album that still waits for more photos', async () => {
+  const api = botApi();
+  const { ctx, events, abort } = fakeCtx();
+  const { timers, setTimer, clearTimer } = fakeTimers();
+  const w = createTelegramWorker(ctx, { fetchFn: api.fetchFn, _sleep: async () => {}, setTimer, clearTimer });
+  await w.start();
+  api.push(...[40, 41].map((id) => ({ update_id: id, message: { message_id: id, date: 1700000000, chat: { id: 111, type: 'private' }, from: ADA, media_group_id: 'g1',
+    photo: [{ file_id: `p-${id}`, file_unique_id: `u${id}`, file_size: 1000 }] } })));
+  await waitFor(() => timers.length === 2);
+  assert.equal(events.inbound.length, 0);
+  await w.stop();
+  abort();
+  assert.deepEqual(events.inbound.map((m) => m.attachments.map((x) => x.name)), [['photo-40.jpg', 'photo-41.jpg']]);
+  assert.ok(timers.every((x) => x.cleared), 'no timer stays behind');
 });
 
 test('fetchFile: getFile then the file URL; the largest photo within the cap; the token only in the download URL, never in an error; 20 MB and tooBig', async () => {
@@ -970,6 +1000,16 @@ test('live status: a status edit spends one 10 s budget of 429 waits, then throw
   const w = createTelegramWorker(ctx, { fetchFn: api.fetchFn, _sleep: async (ms) => { sleeps.push(ms); } });
   await assert.rejects(w.send('-500:r505', md('⏳ Working on it… · 5 s'), { edit: { messageId: '-500:507' } }), (e) => e.kind === 'rate-limit' && e.retryAfterMs === 5000);
   assert.ok(sleeps.reduce((a, b) => a + b, 0) <= 10000, `under the host's 15 s send RPC (${sleeps})`);
+});
+
+test('live status: a long reply spends one 10 s budget of 429 waits on its edit and the posts after it', async () => {
+  let edits = 0;
+  const api = botApi((method) => (method === 'sendMessage' || ++edits === 1 ? json({ ok: false, parameters: { retry_after: 6 } }, 429) : undefined));
+  const sleeps = [];
+  const w = createTelegramWorker(fakeCtx().ctx, { fetchFn: api.fetchFn, _sleep: async (ms) => { sleeps.push(ms); } });
+  await assert.rejects(w.send('-500:t12', md('a'.repeat(5000)), { edit: { messageId: '-500:507' } }), (e) => e.kind === 'rate-limit' && e.retryAfterMs === 6000);
+  assert.deepEqual([edits, api.of('sendMessage').length], [2, 1], 'the edit went through, the first post did not');
+  assert.deepEqual(sleeps, [6000], 'a second wait of 6 s no longer fits');
 });
 
 test('live status: a reply longer than one message edits the status message with the first chunk and posts the rest on the same surface, keyboard on the last', async () => {

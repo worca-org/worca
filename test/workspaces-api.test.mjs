@@ -413,6 +413,32 @@ test('a second member change supersedes the automatic re-scan; a scan the user s
   } finally { runs.delete('user-scan-1'); }
 });
 
+const parkedRescan = (id, workspace, pipelineId, more = {}) => runs.set(id, { id, pipelineId, kind: 'workspace-run', workspaceId: workspace.id,
+  status: 'paused', autoRescan: true, events: [], orch: { workflowId: 'wf_workspace_scan' }, ...more });
+
+test('a member change answers 200 even when the paused automatic re-scan cannot be stopped: the change is stored already', async () => {
+  const [a, b, c] = [await freshRepo(), await freshRepo(), await freshRepo()];
+  const { workspace } = await (await post('/api/workspaces', { name: 'Stuck Rescan', projectPaths: [a, b] })).json();
+  parkedRescan('auto-stuck', workspace, 'c1100003');
+  try {
+    const r = await post(`/api/workspaces/${workspace.id}/members`, { add: [c] });
+    assert.equal(r.status, 200, await r.clone().text());
+    assert.equal((await r.json()).workspace.projectPaths.length, 3);
+  } finally { runs.delete('auto-stuck'); }
+});
+
+test('a member change waits until the paused automatic re-scan has stopped: only then can a new one start', async () => {
+  const { workspace } = await (await post('/api/workspaces', { name: 'Parked Rescan', projectPaths: [await freshRepo(), await freshRepo()] })).json();
+  let unwound;
+  parkedRescan('auto-parked', workspace, 'c1100004', { launch: new Promise((r) => { unwound = r; }) });
+  testing.setAutoRescan(false);
+  try {
+    const statusAtAnswer = testing.afterMembersChanged(workspace).then(() => runs.get('auto-parked').status);
+    setImmediate(unwound);
+    assert.equal(await statusAtAnswer, 'stopped');
+  } finally { testing.setAutoRescan(true); runs.delete('auto-parked'); }
+});
+
 test('POST /api/workspaces/:id/members is 409 while ANOTHER process (the CLI) runs the workspace; a crashed one blocks nothing', async () => {
   const { seedPipelineRow } = await import('./helpers/db-seed.mjs');
   const { getDb } = await import('../src/core/db.mjs');
@@ -1040,6 +1066,28 @@ test('POST /api/workspaces/:id/members never discovers a Folder member\'s origin
   await delay(300);
   assert.equal(readTeamMetricsPrefs(projectKey(inner)), null, 'team metrics discovered for a Folder member');
   assert.equal(readTeamPolicyPrefs(projectKey(inner)), null, 'team policy discovered for a Folder member');
+});
+
+test('a member change whose metrics and policy discovery both fail leaves no unhandled rejection: the server stays up', async () => {
+  const [a, b, c] = [await freshRepo(), await freshRepo(), await freshRepo()];
+  const { workspace } = await (await post('/api/workspaces', { name: 'Discovery Down', projectPaths: [a, b] })).json();
+  let refused = 0;
+  const lost = [];
+  const onLost = (err) => lost.push(err.message);
+  getDb().function('refuse_settings', () => { refused += 1; throw new Error('the disk is full'); });
+  getDb().exec(`CREATE TEMP TRIGGER settings_full BEFORE INSERT ON project_config WHEN NEW.project_key = '${projectKey(c)}' BEGIN SELECT refuse_settings(); END`);
+  process.on('unhandledRejection', onLost);
+  testing.setAutoRescan(false);
+  try {
+    assert.equal((await post(`/api/workspaces/${workspace.id}/members`, { add: [c] })).status, 200);
+    await until(() => refused === 2);
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(lost, []);
+  } finally {
+    testing.setAutoRescan(true);
+    process.off('unhandledRejection', onLost);
+    getDb().exec('DROP TRIGGER settings_full');
+  }
 });
 
 test('POST /api/run chained from the previous run\'s branches on an all-Folder workspace: 400 at once; a mixed workspace is still scheduled', async () => {

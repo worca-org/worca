@@ -41,9 +41,7 @@ const PAGES = {
   kit: { secs: [['nav', 'height:80px'], ['h1', 'height:clamp(480px,60vh,800px)'], ['c1', 'height:300px'], ['c2', 'height:300px'], ['foot', 'height:300px']] },
 };
 
-// Why: Sent to the browser as source text: a name from this module is undefined there.
-
-function frameMain(cfg) {
+function frameMainSentAsText(cfg) {
   const post = (m) => parent.postMessage(m, '*');
   const abs = (t) => performance.timeOrigin + t;
   const docRect = (el) => {
@@ -166,7 +164,7 @@ function frameMain(cfg) {
   requestRects();
 }
 
-function parentMain(cfg) {
+function parentMainSentAsText(cfg) {
   const stage = document.getElementById('stage');
   const box = document.querySelector('.frame-box');
   const frame = box.querySelector('iframe');
@@ -444,7 +442,7 @@ html,body{margin:0;background:#fff}
 [hidden]{display:none}
 </style></head><body><div id="stage"><div class="frame-box"><iframe sandbox="allow-scripts" title="frame"></iframe><div class="overlay-doc"></div></div></div>
 <script src="/parent.js"></script></body></html>`;
-const PARENT_JS = `(${parentMain})(${JSON.stringify(PARENT_CFG)});\n`;
+const PARENT_JS = `(${parentMainSentAsText})(${JSON.stringify(PARENT_CFG)});\n`;
 
 function frameDoc(name) {
   const p = PAGES[name];
@@ -455,7 +453,7 @@ html{background:rgb(244,241,234)${p.smooth ? ';scroll-behavior:smooth' : ''}}
 body{margin:0;font:16px/1 sans-serif}
 section{display:block;box-sizing:border-box;overflow:hidden}
 .band{height:${BAND_GAP}px;box-sizing:border-box;border-top:6px solid ${rgb(BAND)}}
-</style></head><body>${secs}${bands}<script>(${frameMain})(${JSON.stringify({ page: name })});</script></body></html>`;
+</style></head><body>${secs}${bands}<script>(${frameMainSentAsText})(${JSON.stringify({ page: name })});</script></body></html>`;
 }
 
 function handler(req, res) {

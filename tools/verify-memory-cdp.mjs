@@ -2,6 +2,7 @@
 // Usage: npm run verify:memory [-- --report-only]
 import { execFileSync } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
+import { devNull } from 'node:os';
 import path from 'node:path';
 import { connectCdp, createProof, launchChrome, proofChecks, startProofServer } from './lib/cdp.mjs';
 
@@ -10,15 +11,15 @@ const { log } = proof;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const proj = await proof.tempDir('worca-mem-proj-');
+const gitWithoutPersonalConfig = (...args) => execFileSync('git', args, { cwd: proj, env: { ...process.env, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1' } });
 const { mod: { _testing: { ctx: { runs } } }, base, load } = await startProofServer({ home: await proof.tempDir('worca-mem-home-'),
-  // Why: Only in seed: under the real HOME git may ask for a signing key and hang, or run personal hooks.
   async seed() {
-    for (const a of [['init', '-q'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) {
-      execFileSync('git', a, { cwd: proj });
-    }
+    gitWithoutPersonalConfig('init', '-q');
+    gitWithoutPersonalConfig('config', 'user.email', 'proof@worca.local');
+    gitWithoutPersonalConfig('config', 'user.name', 'proof');
     await writeFile(path.join(proj, 'README.md'), '# memory proof\n');
-    execFileSync('git', ['add', '-A'], { cwd: proj });
-    execFileSync('git', ['commit', '-qm', 'init'], { cwd: proj });
+    gitWithoutPersonalConfig('add', '-A');
+    gitWithoutPersonalConfig('commit', '-qm', 'init');
   } });
 { const r = await fetch(`${base}/api/settings`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ uiLevel: 'expert' }) });
   if (!r.ok) throw new Error(`could not pin the interface mode: HTTP ${r.status}`); }
@@ -55,11 +56,10 @@ async function ev(expr) {
   if (r.exceptionDetails) throw new Error(`EVAL: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}\n${expr}`);
   return r.result.value;
 }
-// Why: Headless Chrome may draw no frame by itself, and the app paints from one: the waits would time out.
-const kick = () => cdp('Page.captureScreenshot', { format: 'jpeg', quality: 1, clip: { x: 0, y: 0, width: 16, height: 16, scale: 1 } }, 15000).catch(() => null);
+const forceAFrame = () => cdp('Page.captureScreenshot', { format: 'jpeg', quality: 1, clip: { x: 0, y: 0, width: 16, height: 16, scale: 1 } }, 15000).catch(() => null);
 async function settle(tag = '') {
   await ev('window.__rafHit=0;requestAnimationFrame(()=>{window.__rafHit=1;});0');
-  for (let i = 0; i < 10; i += 1) { if (await ev('window.__rafHit')) return; await kick(); }
+  for (let i = 0; i < 10; i += 1) { if (await ev('window.__rafHit')) return; await forceAFrame(); }
   throw new Error(`no animation frame after 10 forced frames (${tag})`);
 }
 
@@ -75,7 +75,7 @@ async function go(hash, { first = false } = {}) {
 async function until(expr, tag, tries = 100) {
   for (let i = 0; i < tries; i += 1) {
     if (await ev(`(()=>{try{return !!(${expr});}catch(e){return false;}})()`)) return true;
-    await kick(); await sleep(120);
+    await forceAFrame(); await sleep(120);
   }
   throw new Error(`timeout waiting for ${tag}`);
 }
@@ -150,13 +150,16 @@ const r = await api('/api/memory/global/defragment', { method: 'POST', headers: 
 if (r.status !== 200) throw new Error(`POST /api/memory/global/defragment -> ${r.status} ${JSON.stringify(r.body)}`);
 const entry = runs.get(r.body.runId);
 for (let i = 0; i < 300 && (!entry || !['done', 'error', 'stopped'].includes(String(entry.status))); i += 1) await sleep(200);
-// Why: A run says done before it writes the stamp: without this wait the check below races it.
-let rep = null;
-for (let i = 0; i < 150; i += 1) {
-  rep = (await api('/api/memory/global')).body;
-  if (rep && rep.health && rep.health.lastDefragRunId) break;
-  await sleep(200);
+async function reportOnceTheStampFollowsDone() {
+  let report = null;
+  for (let i = 0; i < 150; i += 1) {
+    report = (await api('/api/memory/global')).body;
+    if (report && report.health && report.health.lastDefragRunId) break;
+    await sleep(200);
+  }
+  return report;
 }
+const rep = await reportOnceTheStampFollowsDone();
 check('6a', 'the wrapper started one run (200 { runId }) that defragmented the global scope: the stamp names its pipeline, the write counter is reset and no defrag is live any more',
   typeof r.body.runId === 'string' && entry && entry.status === 'done' && rep.health.lastDefragRunId === entry.pipelineId
   && rep.health.writesSinceDefrag === 0 && rep.defragRunId === null,

@@ -39,6 +39,11 @@ test('host env is sandboxed: one home, mock + scenario on, agent/remote vars gon
   assert.equal(parseReadyLine('[worca-ui] listening'), null);
 });
 
+test('the demo host does not inherit where the git and Claude settings of the person are', () => {
+  const env = hostEnv({ CLAUDE_CONFIG_DIR: '/me/claude', XDG_CONFIG_HOME: '/me/config', GIT_CONFIG_GLOBAL: '/me/gitconfig', WORCA_AGENT_HOME: '/me/agent', PATH: '/bin' }, { home: '/tmp/h', port: 5000, scenario: '/s.json' });
+  assert.deepEqual(Object.keys(env).filter((k) => String(env[k]).startsWith('/me')), []);
+});
+
 test('ffconcat keeps real frame timing; encoder args make an H.264 yuv420p MP4', () => {
   const list = concatList([{ file: '/a.jpg', t: 10 }, { file: '/b.jpg', t: 12.5 }], 0.5);
   assert.match(list, /file '\/a\.jpg'\nduration 2\.5000/);

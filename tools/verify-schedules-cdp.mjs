@@ -29,7 +29,6 @@ const code = path.join(home, 'code');
 const PROJ = {};
 const { base, load, switchHome } = await startProofServer({ root: ROOT, home,
   env: { WORCA_HOME: homeA, WORCA_TEST_ALLOW_HOME_FALLBACK: '1' },
-  // Why: Only in seed: under the real HOME git may ask for a signing key and hang, or run personal hooks.
   async seed() {
     for (const name of ['lumen-docs', 'nimbus-crm']) {
       const dir = path.join(code, name);

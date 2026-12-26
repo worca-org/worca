@@ -10,8 +10,9 @@ import { spawnSync } from 'node:child_process';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { DIFF_PATCH_FILE } from '../src/core/results.mjs';
-// Why: Until this probe has run, the process takes git for missing and every run pauses.
-await (await import('../src/core/git-available.mjs')).gitState();
+import { gitState as probeGitSoRunsDoNotPause } from '../src/core/git-available.mjs';
+
+await probeGitSoRunsDoNotPause();
 
 function die(msg) {
   console.error(`smoke:workspace FAILED — ${msg}`);

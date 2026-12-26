@@ -1,4 +1,3 @@
-// Why: crawl.mjs pastes each function's source into the page: a name from this module's scope fails there.
 export const CRAWL_TEXT = 'parity crawl 919';
 
 export function enumerateIn(doc, win, opt = {}) {

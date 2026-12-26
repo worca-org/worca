@@ -7,7 +7,7 @@ import { seed } from './parity/seed.mjs';
 import { listRoutes, probeSignedIn, probeSignedOut } from './parity/routes.mjs';
 import { FLOWS, openBrowser, newPage, flowError } from './parity/flows.mjs';
 import { capture, diffPng, writeDiffPng } from './parity/visual.mjs';
-import { measureBoot, measurePageLoad, RUNS } from './parity/timing.mjs';
+import { measureBootInTurns, measurePageLoad, RUNS } from './parity/timing.mjs';
 import { compareSnapshots, renderReport, summaryLine, flowLine, timingLine } from './parity/compare.mjs';
 import { crawl } from './parity/crawl.mjs';
 import { crawlSummary } from './parity/crawl-compare.mjs';
@@ -145,7 +145,7 @@ export async function main(argv = process.argv.slice(2), { log = console.log } =
     if (o.cmd === 'run') {
       const A = resolveSpec(o.a); const B = resolveSpec(o.b);
       const samples = o.quick ? 1 : RUNS;
-      const boot = await measureBoot(A, B, samples, log);
+      const boot = await measureBootInTurns(A, B, samples, log);
       const loads = await pageLoads(A, B, samples, log);
       const sa = await snapshot(A, join(o.out, 'a'), { bootMs: boot.a, samples, log, side: 'A' });
       const sb = await snapshot(B, join(o.out, 'b'), { bootMs: boot.b, samples, log, side: 'B' });

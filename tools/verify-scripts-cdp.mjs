@@ -12,7 +12,6 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const proj = await proof.tempDir('worca-scripts-proj-');
 const { base, load } = await startProofServer({ home: await proof.tempDir('worca-scripts-home-'),
-  // Why: Only in seed: under the real HOME git may ask for a signing key and hang, or run personal hooks.
   async seed() {
     for (const a of [['init', '-q'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) {
       execFileSync('git', a, { cwd: proj });
@@ -86,8 +85,7 @@ const setField = (name, value, evName = 'input') => ev(
   `(()=>{const n=document.querySelector('${VIEW} [data-field="${name}"]');if(!n)throw new Error('no field ${name}');`
   + `n.value=${JSON.stringify(value)};n.dispatchEvent(new Event(${JSON.stringify(evName)},{bubbles:true}));return 1;})()`);
 const clickIn = (sel) => ev(`(()=>{const n=document.querySelector('${VIEW} ${sel}');if(!n)throw new Error('no ${sel}');n.click();return 1;})()`);
-// Why: A select fades its colour: read too soon, it can still show the old theme.
-const setTheme = async (attr) => {
+const setThemeAndLetFadesEnd = async (attr) => {
   await ev(`document.documentElement.dataset.theme=${JSON.stringify(attr)};0`);
   await settle(`theme ${attr}`);
   await until('!document.getAnimations().some((a) => a instanceof CSSTransition)', `theme ${attr}: its transitions ended`);
@@ -234,9 +232,9 @@ const readShell = () => ev(`(()=>{const v=document.querySelector('${PANE}');cons
     expectBg:getComputedStyle(b.querySelector('.bench-expect-head .ins-select')).backgroundColor,
     paneDisplay:getComputedStyle(v.querySelector('.wz-adv-body')).display,
     editorInk:getComputedStyle(document.querySelector('.code-editor .code-editor-hl')||v).color};})()`);
-await setTheme('light');
+await setThemeAndLetFadesEnd('light');
 const light = await readShell();
-await setTheme('dark');
+await setThemeAndLetFadesEnd('dark');
 const dark = await readShell();
 const opaque = (c) => /^rgba?\(/.test(c) && !/,\s*0\)$/.test(c);
 check('9', 'the page holds up in both themes: the panel, the ink and the Expect row`s field move with the theme, the status dot stays coloured, the hidden pane stays hidden and no prose appears',
@@ -245,7 +243,7 @@ check('9', 'the page holds up in both themes: the panel, the ink and the Expect 
   && opaque(light.dot) && opaque(dark.dot)
   && light.paneDisplay === 'none' && dark.paneDisplay === 'none',
   { light, dark });
-await setTheme('light');
+await setThemeAndLetFadesEnd('light');
 
 check('console', 'no page errors or exceptions', errors.length === 0, errors.slice(0, 5));
 await proof.shutdown();

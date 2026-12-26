@@ -27,7 +27,6 @@ const HISTORY_FRAME_BUDGET = 900 * 1024;
 const QUOTE_TEXT_MAX = 4000;
 const QUOTE_AUTHOR_MAX = 100;
 const ATTACHMENTS_MAX = 10;
-// Why: Every 429 wait of an edit must share this budget: past the host's 15 s the reply is posted twice.
 const EDIT_WAIT_BUDGET_MS = 10 * 1000;
 const TS_RE = /^\d{1,12}\.\d{1,8}$/;
 const CHANNEL_RE = /^[A-Z0-9]{2,32}$/;
@@ -61,7 +60,6 @@ const HINTS = {
 
 const refusal = (err) => Object.assign(err, { permanent: true });
 const plain = (text) => ({ type: 'plain_text', text });
-// Why: Half a surrogate pair is malformed JSON to some parsers: Slack could refuse the whole message.
 const clip = (s, n) => {
   const t = String(s ?? '');
   if (t.length <= n) return t;
@@ -271,7 +269,6 @@ export function createSlackWorker(ctx, {
       const contentType = typeof f.mimetype === 'string' && f.mimetype ? f.mimetype.slice(0, 128) : null;
       const url = typeof f.url_private_download === 'string' ? f.url_private_download : f.url_private;
       let host = null;
-      // Why: Slack sends some files without an address: a throw here ends the worker and loses the message.
       try { const u = new URL(String(url)); if (u.protocol === 'https:' && !u.username && !u.password && u.port === '') host = u.hostname.toLowerCase(); } catch {}
       if (f.mode === 'hidden_by_limit') out.push({ name, contentType, size, unavailable: 'hidden by the Slack plan\'s message history limit' });
       else if (f.is_external === true || f.mode === 'external') out.push({ name, contentType, size, unavailable: 'an external file link (not stored in Slack)' });
@@ -292,7 +289,6 @@ export function createSlackWorker(ctx, {
       link: slackPermalink(teamUrl, channel, m.ts, threadTs), ...(attachments.length ? { attachments } : {}) };
   }
 
-  // Why: Every failure answers null: a throw here would drop the person's mention itself.
   async function readRoot(channel, rootTs) {
     try {
       const out = await slackGet(fetchFn, 'conversations.replies', botToken, { channel, ts: rootTs, limit: 1, inclusive: true }, AbortSignal.timeout(CONTEXT_READ_TIMEOUT_MS));
@@ -322,8 +318,6 @@ export function createSlackWorker(ctx, {
         ts: ev.ts ?? null,
         threadTs: ev.thread_ts ?? null,
         team: env.payload?.team_id ?? null,
-        // Why: A group DM is a group too: taken for a 1:1 chat, any of its
-        // members could steer a live run without being listed.
         isGroup: ev.channel_type !== 'im',
         mentionsBot,
         botId: selfUserId == null ? null : String(selfUserId),
@@ -541,7 +535,6 @@ export function createSlackWorker(ctx, {
         threadId = `${channel}:${threadTs}`;
         fresh = !threads.has(threadId);
         budget = { left: EDIT_WAIT_BUDGET_MS };
-        // Why: Before the first post: a reply that comes sooner would count as a channel message and be ignored.
         await rememberThread(threadId);
       }
       const chunks = splitText(text, controls ? MAX_SECTION_CHARS : MAX_MESSAGE_CHARS);

@@ -56,7 +56,6 @@ if (dir && isMainThread) {
     // Why: macOS writes to a pipe in the background: the exit would cut off the last results. Linux CI cannot show it.
     process.stdout._handle?.setBlocking?.(true);
     const baseline = process.getActiveResourcesInfo();
-    // Why: A throw here would fail a test file whose tests all passed.
     process.on('exit', () => {
       try {
         const file = process.argv[1];

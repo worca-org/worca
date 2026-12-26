@@ -14,7 +14,6 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const proj = await proof.tempDir('worca-rm-proj-');
 const { mod: { _testing: { ctx: { runs } } }, base, load } = await startProofServer({ home: await proof.tempDir('worca-rm-home-'),
-  // Why: Only in seed: under the real HOME git may ask for a signing key and hang, or run personal hooks.
   async seed() {
     for (const a of [['init', '-q'], ['config', 'user.email', 'proof@worca.local'], ['config', 'user.name', 'proof']]) {
       execFileSync('git', a, { cwd: proj });
@@ -408,8 +407,7 @@ check('9b', "the drawer's Open in Logs narrows the log to `Label #ordinal` on th
   && chips.nodeSelect === 'n_clarify'
   && chips.filter.execution === 'x:n_clarify:1' && chips.filter.node === 'n_clarify', chips);
 
-// Why: Once History lists the finished run, the page moves there before the next check can read it.
-await ev(`(()=>{const pid=${JSON.stringify(entry.pipelineId)};const f=window.fetch.bind(window);
+const hideTheRunFromHistorySoThePageStaysOnIt = () => ev(`(()=>{const pid=${JSON.stringify(entry.pipelineId)};const f=window.fetch.bind(window);
   window.__realFetch=f;
   window.fetch=async(...a)=>{const r=await f(...a);const u=String((a[0]&&a[0].url)||a[0]);
     if(!/^\\/api\\/history(\\?|$)/.test(u.replace(location.origin,'')))return r;
@@ -417,6 +415,7 @@ await ev(`(()=>{const pid=${JSON.stringify(entry.pipelineId)};const f=window.fet
     if(Array.isArray(j.pipelines))j.pipelines=j.pipelines.filter((p)=>p.id!==pid);
     return new Response(JSON.stringify(j),{status:r.status,headers:r.headers});};
   return 1;})()`);
+await hideTheRunFromHistorySoThePageStaysOnIt();
 const q = entry.pendingQuestion;
 await api('/api/answer', { method: 'POST', headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ runId, id: q.id, payload: { answers: (q.questions || []).map((x) => ({ id: x.id, text: 'yes' })) } }) });
@@ -439,14 +438,17 @@ check('4b', 'under .rd-graph.settled a live wire is pinned still (animationName 
   && settledAnts.strokeDashoffset === '0px', settledAnts);
 await ev('window.fetch=window.__realFetch;delete window.__realFetch;0');
 
-// Why: A base check that lands later reloads the History page and closes the strip opened below.
-let hist, rec;
-for (let i = 0; i < 50; i += 1) {
-  hist = await api('/api/history');
-  rec = (hist.body.pipelines || []).find((p) => p.id === entry.pipelineId);
-  if (rec && rec.baseCheck) break;
-  await sleep(200);
+async function recordAfterTheBaseCheckThatReloadsHistory() {
+  let found;
+  for (let i = 0; i < 50; i += 1) {
+    const { body } = await api('/api/history');
+    found = (body.pipelines || []).find((p) => p.id === entry.pipelineId);
+    if (found?.baseCheck) break;
+    await sleep(200);
+  }
+  return found;
 }
+const rec = await recordAfterTheBaseCheckThatReloadsHistory();
 if (!rec) throw new Error(`pipeline ${entry.pipelineId} is not in /api/history`);
 const HD = '#hist-detail .hd-graph .run-flow-wrap';
 await go(`history/${rec.projectKey}/${rec.id}/details/workflow`);

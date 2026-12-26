@@ -128,7 +128,6 @@ export function createGatewayClient({
         return;
       }
       if ([4010, 4011, 4012, 4013].includes(code)) { onFatal(`unrecoverable gateway close ${code}`, 'plugin'); return; }
-      // Why: 4009 and 4901 are our own closes: dropping the session for them loses the messages sent meanwhile.
       if (![4900, 4901, 4009].includes(code) && code >= 4000) { sessionId = null; resumeUrl = null; }
       onState('disconnected', `gateway closed (${code || 'socket error'})`);
       await _sleep(RECONNECT_DELAYS[Math.min(reconnects++, RECONNECT_DELAYS.length - 1)]);

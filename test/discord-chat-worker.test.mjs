@@ -314,6 +314,28 @@ test('gateway: the INVALID_SESSION delayed close hits only the socket that recei
   ]);
 });
 
+test('gateway: a close it makes itself (missed heartbeat ACK, resumable invalid session) keeps the session: the next socket sends RESUME', async (t) => {
+  const timers = useAppTimers(t);
+  for (const [name, heartbeat_interval, cause] of [
+    ['a missed heartbeat ACK', 1000, () => {}],
+    ['a resumable invalid session', 100000, (socket) => socket.frame({ op: 9, d: true })],
+  ]) {
+    FakeWebSocket.instances = [];
+    const { client } = gatewayFixtureWith({ random: () => 0 });
+    client.start();
+    const [first] = FakeWebSocket.instances;
+    first.frame({ op: 10, d: { heartbeat_interval } });
+    first.frame({ op: 0, t: 'READY', s: 7, d: { session_id: 'sess', resume_gateway_url: 'wss://resume.test', user: {} } });
+    cause(first);
+    await timers.advance(1);
+    await timers.advance(1000);
+    const second = FakeWebSocket.instances[1];
+    second.frame({ op: 10, d: { heartbeat_interval } });
+    assert.deepEqual(second.sent[0], { op: 6, d: { token: 'tok', session_id: 'sess', seq: 7 } }, name);
+    client.stop();
+  }
+});
+
 test('gateway: heartbeat interval starts AFTER the jittered first beat, not in parallel', async (t) => {
   FakeWebSocket.instances = [];
   const { client } = gatewayFixtureWith({ WebSocketImpl: BeatWS, random: () => 0.5 });
@@ -558,6 +580,18 @@ test('worker react: PUT/DELETE only the bot\'s own reaction, emoji encoded; 429 
   await assert.rejects(w.react('C1', 'M1', '✅', true), (e) => e.kind === 'network' && e.permanent !== true);
 });
 
+test('worker react: gives up inside the 60 s the host waits for it, however long each request and each 429 wait takes', async (t) => {
+  let spent = 0;
+  let retry_after = 0;
+  t.mock.method(AbortSignal, 'timeout', (ms) => { spent += ms; return new AbortController().signal; });
+  const w = createDiscordWorker(workerCtx().ctx, { fetchFn: async () => json({ retry_after }, 429), WebSocketImpl: FakeWebSocket, _sleep: async (ms) => { spent += ms; } });
+  for (retry_after = 1; retry_after <= 60; retry_after++) {
+    spent = 0;
+    await assert.rejects(w.react('C1', 'M1', '✅', true), { kind: 'rate-limit' });
+    assert.ok(spent < 60_000, `retry_after ${retry_after} s: up to ${spent} ms`);
+  }
+});
+
 const ctxWorker = async (route, config = {}, state = {}) => {
   FakeWebSocket.instances = [];
   const calls = [];
@@ -599,10 +633,23 @@ test('worker chat context: a mention replying to a message carries it, its files
   assert.equal(calls.filter((c) => c.url.includes('/messages/')).length, 0, 'delivered on the event: no fetch');
 });
 
-test('worker chat context: a missing referenced_message is fetched once; a refused read still delivers the message; order holds', async () => {
+test('worker chat context: a quote longer than the host allows is cut to its limits, so the host keeps the quote and the files', async () => {
+  const { post, events } = await ctxWorker(() => null);
+  const files = Array.from({ length: 11 }, () => ATT);
+  post({ id: 'm1', content: '<@BOT1> sum up', mentions: MENTION, attachments: files, message_reference: { message_id: 'r1', channel_id: 'C1' },
+    referenced_message: { ...REFMSG, content: 'x'.repeat(5000), author: { id: 'BOT1', username: 'n'.repeat(150), bot: true }, attachments: files } });
+  const [m] = events.inbound;
+  assert.equal(isValidIncoming(m), true);
+  assert.deepEqual([m.replyTo.text.length, m.replyTo.author.length, m.replyTo.attachments.length, m.attachments.length], [4000, 100, 10, 10]);
+});
+
+test('worker chat context: a missing referenced_message is fetched once; a refused or failed read still delivers the message; order holds', async () => {
   let mode = 'ok';
   const { post, events, calls } = await ctxWorker((u) => {
-    if (u.endsWith('/channels/C1/messages/r1')) return mode === 'ok' ? json(REFMSG) : json({ message: 'x' }, Number(mode));
+    if (u.endsWith('/channels/C1/messages/r1')) {
+      if (mode === 'offline') throw new TypeError('fetch failed');
+      return mode === 'ok' ? json(REFMSG) : json({ message: 'x' }, Number(mode));
+    }
     return null;
   });
   post({ id: 'm1', content: '<@BOT1> and this?', mentions: MENTION, message_reference: { message_id: 'r1', channel_id: 'C1' } });
@@ -611,7 +658,7 @@ test('worker chat context: a missing referenced_message is fetched once; a refus
   assert.deepEqual(events.inbound.map((x) => x.meta.messageId), ['m1', 'm2'], 'the later message waits for the read');
   assert.equal(events.inbound[0].replyTo.author, 'Alice');
   assert.equal(calls.filter((c) => c.url.endsWith('/messages/r1')).length, 1);
-  for (const status of ['403', '404', '429', '500']) {
+  for (const status of ['403', '404', '429', '500', 'offline']) {
     mode = status;
     post({ id: `x${status}`, content: '<@BOT1> again', mentions: MENTION, message_reference: { message_id: 'r1', channel_id: 'C1' } });
     const m = await waitFor(() => events.inbound.find((x) => x.meta.messageId === `x${status}`));
@@ -775,4 +822,28 @@ test('discord-chat manifest: the history setting (off by default, not advanced) 
   assert.deepEqual(ch.attachmentHosts, ['cdn.discordapp.com', 'media.discordapp.net']);
   const f = ch.configSchema.find((x) => x.key === 'historyOnStart');
   assert.deepEqual([f.type, f.label, f.default, f.options, f.advanced ?? false], ['select', 'Read recent history when a conversation starts', 'off', ['off', '5', '10', '20', '50'], false]);
+});
+
+test('interactions: the host hears of a click only after Discord has answered the acknowledgement: before that it refuses a reply', async () => {
+  let acknowledge;
+  const { w, s, events } = await ctxWorker((u) => (u.includes('/interactions/') ? new Promise((r) => { acknowledge = () => r(json({})); }) : null));
+  s.frame({ op: 0, t: 'INTERACTION_CREATE', s: 30, d: { id: 'I1', token: 't', application_id: 'APP', type: 3, channel_id: 'C1',
+    member: { user: { id: 'U1' } }, data: { custom_id: 'w:AbCdEfGhIjKlMnOpQrStUvWx', component_type: 2 } } });
+  await waitFor(() => acknowledge);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(events.interactions.length, 0);
+  acknowledge();
+  await waitFor(() => events.interactions.length === 1);
+  await w.stop();
+});
+
+test('channelAllowlist: an answer that comes while the first post into a new thread is still running is delivered', async () => {
+  const { w, s, events } = await ctxWorker((u) => {
+    if (u.endsWith('/threads')) return json({ id: 'TH1' });
+    if (u.endsWith('/channels/TH1/messages')) threadMsg(s, 'm-quick');
+    return json({ id: 'M1' });
+  }, { channelAllowlist: 'C1' });
+  await w.send('C1', { title: null, severity: 'info', body: [{ kind: 'markdown', value: 'hi' }] }, { thread: { fromMessageId: 'U-MSG', name: 'worca chat' } });
+  assert.deepEqual(events.inbound.map((m) => m.chatId), ['TH1']);
+  await w.stop();
 });

@@ -14,7 +14,6 @@ export function chromePath(env = process.env, exists = existsSync) {
   return hit;
 }
 
-// Why: Without all of these flags two runs of the same tree differ by some pixels at rounded corners.
 export const CRAWL_CHROME_ARGS = ['--disable-gpu', '--disable-gpu-rasterization', '--num-raster-threads=1', '--disable-partial-raster',
   '--force-color-profile=srgb', '--disable-lcd-text', '--font-render-hinting=none', '--use-mock-keychain', '--password-store=basic'];
 export function chromeArgs(env = process.env, uid = process.getuid?.()) {
@@ -34,7 +33,6 @@ export async function newPage(browser, t, { pin = false } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, reducedMotion: 'reduce' });
   if (pin) { await ctx.addInitScript(SEEDED_RANDOM); await ctx.addInitScript(FROZEN_INTERVALS); }
   const page = await ctx.newPage();
-  // Why: The reports are posted: keep only counts, paths and status codes here, as error text can quote page data.
   page.parityErrors = [];
   page.parityPageErrors = 0;
   page.on('pageerror', () => { page.parityPageErrors += 1; });
@@ -52,7 +50,6 @@ export async function go(page, hash, view, sub) {
   if (view) await page.waitForSelector(`section.view[data-view="${view}"]:not(.hidden)`);
   if (sub) await page.waitForSelector(sub);
   await page.evaluate(() => document.fonts.ready);
-  // Why: The page still looks things up after load: without this a shot can show a spinner on one side.
   await page.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => {});
   await page.evaluate(() => Promise.race([new Promise((r) => setTimeout(r, 3000)), Promise.all(document.getAnimations()
     .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {})))]));

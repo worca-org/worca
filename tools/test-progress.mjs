@@ -1,4 +1,3 @@
-// Why: A throw in this file would turn a green suite red: each error is swallowed on purpose.
 import { spawnSync } from 'node:child_process';
 import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -33,7 +32,6 @@ function writeAtomic(file, text) {
   try { writeFileSync(tmp, text, { mode: 0o600 }); renameSync(tmp, file); } catch (e) { rmSync(tmp, { force: true }); throw e; }
 }
 
-// Why: The runner does not catch what this throws: a cache it cannot write would turn a green suite red.
 export function saveCounts(file, measured) {
   try {
     if (!Object.keys(measured).length) return;

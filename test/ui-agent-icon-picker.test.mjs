@@ -393,6 +393,27 @@ test('a value outside the gallery stays selected as the pinned "Custom icon" unt
   assert.equal(tile(el, 'agent:planner').getAttribute('aria-pressed'), 'true');
 });
 
+const HOSTILE_ICONS = ['<path d="M9 9h6" onload="alert(1)"/>', '<path d="M9 9h6"/><script>alert(1)</script>'];
+const drawnIn = (el, sel) => q(el, `${sel} .wfl-ic svg`).innerHTML;
+
+test('a stored icon with an event handler or a script in its markup is drawn as the placeholder, in the preview and in the gallery', async () => {
+  for (const icon of HOSTILE_ICONS) {
+    const { el } = await mount({ value: { icon, iconImage: '' } });
+    assert.equal(drawnIn(el, '.aip-preview'), USER_AGENT_ICON, icon);
+    assert.equal(drawnIn(el, '[data-icon-id="current"]'), USER_AGENT_ICON, icon);
+  }
+});
+
+test('an icon added to the gallery with an event handler or a script in its markup is drawn as the placeholder, picked or not', async () => {
+  for (const svg of HOSTILE_ICONS) {
+    const { el } = await mount({ fetch: makeFetch({ icons: [{ ...CUSTOM_GLYPH, svg }] }) });
+    assert.equal(drawnIn(el, `[data-icon-id="${CUSTOM_GLYPH.id}"]`), USER_AGENT_ICON, svg);
+    tile(el, CUSTOM_GLYPH.id).click();
+    assert.equal(q(el, '.aip-preview-name').textContent, CUSTOM_GLYPH.name);
+    assert.equal(drawnIn(el, '.aip-preview'), USER_AGENT_ICON, svg);
+  }
+});
+
 test('a gallery load failure keeps the built-in and general tiles and says so; upload and paste still work', async () => {
   const f = makeFetch({ failList: true });
   const { el } = await mount({ fetch: f });

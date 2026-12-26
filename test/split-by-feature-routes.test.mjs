@@ -87,6 +87,17 @@ test('registration order: features by their first statement per segment, areas i
   assert.equal(orderFlips(plan, files).size, 0);
 });
 
+test('the index registers mixed features in the order that was checked for a route hiding another one, not by name', () => {
+  const plan = planRoutes(wrap("app.get('/api/runs/x', a);\napp.get('/api/mcp/servers', b);\napp.get('/api/runs/groups', c);\napp.get('/api/runs/y', d);\napp.get('/api/mcp/preview', e);\n"), MAP);
+  const files = packFiles(plan, { ...MAP, naming: { ...MAP.naming, areaMinLines: 1 } });
+  assert.deepEqual(files.map((f) => f.name), ['runs/x', 'runs/y', 'mcp-servers/servers', 'mcp-servers/preview', 'run-groups/groups']);
+  const idx = routeIndex(files, plan);
+  const row = (file) => /^ {2}Object\.freeze\(\[(.*)\]\),$/m.exec(idx.get(file))[1].split(', ');
+  const featureOf = (spread) => /^\.\.\.m_(\w+)\./.exec(spread)[1].replaceAll('_', '-');
+  const registered = row('ui/routes/index.mjs').flatMap((spread) => row(`ui/routes/${featureOf(spread)}/index.mjs`));
+  assert.deepEqual(registered, files.map((f) => `m_${f.name.replace(/[/-]/g, '_')}`));
+});
+
 test('layering: a route file imports only ../../server.mjs and the re-pointed specifiers of its own statements', () => {
   const src = wrap("function rows() { return getDb().prepare('x').all(); }\napp.get('/api/runs', (q, s) => s.json(rows()));\nfunction shared() {}\napp.get('/api/runs/groups', shared);\napp.use(shared);\n");
   const plan = planRoutes(src, MAP);

@@ -69,9 +69,7 @@ const AUTHORED_CSS = 'deck-stage{display:block;position:relative;width:1920px;he
   + '[data-probe-box],[data-probe-over]{position:absolute;background:rgba(47,128,255,.35)}'
   + `[data-probe-text]{position:absolute;margin:0;left:120px;font-family:Arial,Helvetica,sans-serif;line-height:${LINE};white-space:normal}`;
 
-// Why: Sent to the browser as source text: a name from this module is undefined there.
-
-function docMain(cfg) {
+function docMainSentAsText(cfg) {
   const de = document.documentElement;
   const units = { cols: '', s: '', gap: 'px', pad: 'px', padB: 'px', r: 'px', bg: '' };
   const names = { padB: 'pad-b' };
@@ -132,7 +130,7 @@ function docMain(cfg) {
   addEventListener('load', () => { (document.fonts ? document.fonts.ready : Promise.resolve()).then(go, go); });
 }
 
-function parentMain(list) {
+function parentMainSentAsText(list) {
   const serve = new URLSearchParams(location.search).get('serve') === '1';
   const out = { ua: navigator.userAgent, dpr: devicePixelRatio, reports: {}, unmatched: 0, done: false };
   const status = (t) => { document.getElementById('status').textContent = t; };
@@ -174,7 +172,7 @@ const FRAMES = MODES.flatMap((mode) => CASES.map((c) => ({
 })));
 const SHELL_HTML = '<!doctype html><html><head><meta charset="utf-8"><title>worca R8 probe</title></head><body>'
   + '<h1>worca R8 probe</h1><p id="status">running</p><div id="frames"></div><script src="/parent.js"></script></body></html>';
-const PARENT_JS = `(${parentMain})(${JSON.stringify(FRAMES)});\n`;
+const PARENT_JS = `(${parentMainSentAsText})(${JSON.stringify(FRAMES)});\n`;
 
 function boardDoc({ c, mode, s, nonce }) {
   const tiles = Array.from({ length: c.n }, (_, i) => tileHtml(c.root, i)).join('');
@@ -183,7 +181,7 @@ function boardDoc({ c, mode, s, nonce }) {
     : `<deck-stage data-worca-board width="1920" height="1080">${tiles}<!--worca:sections--></deck-stage>`;
   const cfg = { id: c.id, mode, vars: { ...c.vars, s }, s, scroll: c.scroll || 0, line: LINE };
   return `<!doctype html><html><head><meta charset="utf-8"><title>r8 ${c.id} ${mode}</title>
-<script nonce="${nonce}">(${docMain})(${JSON.stringify(cfg)});</script>
+<script nonce="${nonce}">(${docMainSentAsText})(${JSON.stringify(cfg)});</script>
 <style>${AUTHORED_CSS}</style>
 <style data-worca-board-css>${boardCss(mode)}</style>
 </head><body>${root}</body></html>`;

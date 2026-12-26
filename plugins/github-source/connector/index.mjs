@@ -173,7 +173,6 @@ export default function createTaskSource(ctx, deps = {}) {
       let tasks = items.map((it) => toSummary(repo, it));
       const needle = String(search || '').trim().toLowerCase();
       if (needle) tasks = tasks.filter((t) => t.title.toLowerCase().includes(needle));
-      // Why: Count the raw page: without its pull requests it looks short, and later issues are never listed.
       return { tasks, ...(res.status !== 304 && res.json.length === PER_PAGE ? { cursor: String(page + 1) } : {}) };
     },
 

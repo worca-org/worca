@@ -147,7 +147,6 @@ export async function catchUpOne({ root, t, ctx, out, tests = 'related', parity 
     row.tests = { ran: true, full: rel.full, files: rel.tests.length, fail: parseFailures(r.text).length, unlisted: unlisted.length, log: 'tests.log' };
     if (unlisted.length) hand(`tests: ${unlisted.length} failures outside the flaky register (first: ${unlisted[0].file})`);
   }
-  // Why: This starts the PR's own server: never reach it for a fork, whose code is a stranger's.
   if (parity === 'quick') {
     step('6. quick parity: latest dev vs the caught-up tree');
     const devTree = ctx.devTree ?? lazyTree(ctx, 'devTree', d, ctx.devRepo, ctx.devRef, join(out, 'dev'));

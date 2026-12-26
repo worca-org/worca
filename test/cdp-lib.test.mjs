@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { userInfo } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tmpDir } from './helpers/tmp.mjs';
 import { arg, connectCdp, launchChrome, proofChecks } from '../tools/lib/cdp.mjs';
@@ -16,8 +16,10 @@ process.env.TMPDIR = scratch;
 const put = (file, text) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text); return file; };
 
 let n = 0;
-function runProof(body, { args = [], env = {} } = {}) {
-  const file = put(join(scratch, `proof-${n += 1}.mjs`), `import { connectCdp, createProof, launchChrome, startProofServer } from ${JSON.stringify(LIB)};\n${body}\n`);
+function runProof(body, options) {
+  return runFile(put(join(scratch, `proof-${n += 1}.mjs`), `import { connectCdp, createProof, launchChrome, startProofServer } from ${JSON.stringify(LIB)};\n${body}\n`), options);
+}
+function runFile(file, { args = [], env = {} } = {}) {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [file, ...args], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = ''; let err = '';
@@ -212,6 +214,8 @@ const args = process.argv.slice(2);
 const of = (k) => args.find((a) => a.startsWith(k + '=')).slice(k.length + 1);
 if (process.env.FAKE_LOG) writeFileSync(process.env.FAKE_LOG, JSON.stringify({ args, pid: process.pid, HOME: process.env.HOME }));
 if (process.env.FAKE_EXIT) { console.error('cannot start: ' + process.env.FAKE_EXIT); process.exit(7); }
+if (process.env.FAKE_CHATTER) await new Promise((r) => process.stderr.write('x'.repeat(Number(process.env.FAKE_CHATTER)), r));
+if (process.env.FAKE_STOPS_PROOF) { process.kill(process.ppid, 'SIGTERM'); await new Promise((r) => setTimeout(r, 30_000)); }
 const tabs = ['first'];
 const port = () => server.address().port;
 const target = (id) => ({ type: 'page', id, webSocketDebuggerUrl: 'ws://127.0.0.1:' + port() + '/' + encodeURIComponent(id) });
@@ -300,6 +304,19 @@ await new Promise(() => {});`, FAKE_ENV);
   assert.equal(alive(JSON.parse(readFileSync(chromeLog, 'utf8')).pid), false);
 });
 
+test('a proof stopped while it still waits for Chrome to answer ends that Chrome too', posix, async (t) => {
+  const r = await runProof(`createProof();\nawait launchChrome();`, { env: { ...FAKE_ENV, FAKE_STOPS_PROOF: '1' } });
+  const { pid } = JSON.parse(readFileSync(chromeLog, 'utf8'));
+  t.after(() => { if (alive(pid)) process.kill(pid, 'SIGKILL'); });
+  assert.match(r.last, /^FAIL the proof was stopped by SIGTERM \(/);
+  assert.equal(alive(pid), false);
+});
+
+test('launchChrome: a Chrome that writes far more to stderr than a pipe holds still starts', posix, async (t) => {
+  const chrome = await launch(t, { env: { ...FAKE_ENV, FAKE_CHATTER: '400000' } });
+  assert.ok(chrome.port > 0);
+});
+
 test('launchChrome: a Chrome that is missing or ends at once fails now, with its own words', posix, async () => {
   await assert.rejects(launchChrome({ env: { ...FAKE_ENV, CHROME_BIN: join(scratch, 'nowhere') } }), /no Chrome at .*nowhere: set CHROME_BIN/);
   const t0 = Date.now();
@@ -309,4 +326,25 @@ test('launchChrome: a Chrome that is missing or ends at once fails now, with its
     return true;
   });
   assert.ok(Date.now() - t0 < 20_000, 'it does not wait for the 60 s limit');
+});
+
+const PERSON = join(scratch, 'person');
+async function atItsFirstGitCall(name) {
+  const git = join(scratch, `git-for-${name}`, 'git');
+  put(git, `#!/bin/sh\nprintf '{"HOME":"%s","CODEX_HOME":"%s"}' "$HOME" "$CODEX_HOME" > "$0.json"\nexit 1\n`);
+  chmodSync(git, 0o755);
+  await runFile(fileURLToPath(new URL(`../tools/verify-${name}-cdp.mjs`, import.meta.url)),
+    { env: { PATH: `${dirname(git)}${delimiter}${process.env.PATH}`, HOME: PERSON, CODEX_HOME: join(PERSON, 'codex'), CHROME_BIN: join(scratch, 'nowhere') } });
+  return JSON.parse(readFileSync(`${git}.json`, 'utf8'));
+}
+
+test('a proof makes its repo after it left the person\'s home: git there could ask for a signing key or run personal hooks', posix, async () => {
+  const proofs = ['memory', 'option-mark', 'run-monitor', 'run-page', 'runs-list', 'schedule-dialog', 'schedules', 'schedules-line', 'scripts'];
+  const seen = await Promise.all(proofs.map(atItsFirstGitCall));
+  assert.deepEqual(proofs.filter((_, i) => seen[i].HOME === PERSON), []);
+});
+
+test('the requirements proof offers the models of its own home, not those of the CODEX_HOME in the shell', posix, async () => {
+  const { HOME, CODEX_HOME } = await atItsFirstGitCall('requirements');
+  assert.deepEqual([HOME === PERSON, CODEX_HOME], [false, '']);
 });

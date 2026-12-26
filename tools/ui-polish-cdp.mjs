@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { applyIsolatedHome } from '../src/core/isolated-home.mjs';
 import { auditButtons, auditSurface, BUTTON_SPEC, SURFACE_SPEC } from './button-audit.mjs';
 
 const view = (v) => `[data-view="${v}"]:not(.hidden)`;
@@ -59,9 +60,7 @@ async function main(argv) {
   }
 
   home = await mkdtemp(path.join(tmpdir(), 'worca-polish-home-'));
-  // Why: Settings live under HOME, not WORCA_HOME: without HOME this changes your real settings.
-  process.env.HOME = home; process.env.USERPROFILE = home;
-  process.env.WORCA_HOME = path.join(home, '.worca-cc');
+  applyIsolatedHome(home);
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   process.env.WORCA_MOCK = '1';
   const { server } = await import(new URL('../ui/server.mjs', import.meta.url).href);

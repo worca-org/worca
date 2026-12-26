@@ -21,7 +21,6 @@ export function selfOriginOf(runtime) {
 export function createWorcaClient({ fetch: f, getConfig, selfOrigin = null }) {
   async function call(path, { method = 'GET', body, auth = true, signal, raw = false, headers: extra = {} } = {}) {
     const { baseUrl: rawBase, token } = await getConfig();
-    // Why: Checked again at the last moment: a bad address in storage must never get the token.
     const baseUrl = normalizeBaseUrl(rawBase);
     if (!baseUrl) throw new WorcaError('offline', 'The Worca address must be http on 127.0.0.1, localhost or [::1]');
     const headers = { ...extra };

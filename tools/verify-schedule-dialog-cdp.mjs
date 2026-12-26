@@ -25,7 +25,6 @@ const code = path.join(home, 'code');
 const PROJ = {};
 const { base, load } = await startProofServer({ root: ROOT, home,
   env: { WORCA_HOME: path.join(home, 'w'), WORCA_TEST_ALLOW_HOME_FALLBACK: '1' },
-  // Why: Only in seed: under the real HOME git may ask for a signing key and hang, or run personal hooks.
   async seed() {
     for (const name of ['nimbus-crm', 'nimbus-web', 'lumen-docs']) {
       const dir = path.join(code, name);
@@ -151,8 +150,7 @@ async function waitFor(expr, what, ms = 15000) {
 const tryWait = (expr, ms = 15000) => waitFor(expr, '', ms).then(() => true, () => false);
 const settle = () => ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => r(true), 60))))');
 const q = (css) => `document.querySelector(${JSON.stringify(css)})`;
-// Why: A menu that just opened still moves: a click at its first place lands beside it.
-async function boxOf(expr) {
+async function boxOnceItStopsMoving(expr) {
   let last = null; let same = 0;
   for (const end = Date.now() + 5000; Date.now() < end; await sleep(50)) {
     const now = await ev(`(() => { const e = ${expr}; if (!e || !e.getClientRects().length) return null; e.scrollIntoView({ block: 'center' });
@@ -164,7 +162,7 @@ async function boxOf(expr) {
   throw new Error(`nothing to click: ${expr}`);
 }
 async function click(expr) {
-  const [x, y, w, h] = await boxOf(expr);
+  const [x, y, w, h] = await boxOnceItStopsMoving(expr);
   await clickAt(x + w / 2, y + h / 2);
 }
 async function clickAt(x, y) {

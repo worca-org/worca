@@ -28,8 +28,7 @@ const T0 = Date.now();
 const log = (m) => process.stderr.write(`[${((Date.now() - T0) / 1000).toFixed(1)}s] ${m}\n`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Why: Must run before HOME moves to the sandbox: later it reads the demo home and misses your names.
-const DENY = (() => {
+const PRIVATE_NAMES_FROM_REAL_HOME = (() => {
   const out = new Set();
   const add = (v) => { if (typeof v === 'string' && v.trim().length >= 4) out.add(v.trim()); };
   try { add(os.userInfo().username); } catch {}
@@ -319,7 +318,8 @@ const db = getDb();
 {
   const { PREDEFINED_MODELS } = await import(new URL('../src/core/config.mjs', import.meta.url).href);
   const pub = new Set(PREDEFINED_MODELS.flatMap((m) => [m.id, m.label].map((s) => s.toLowerCase())));
-  for (let i = DENY.length - 1; i >= 0; i -= 1) if (pub.has(DENY[i].toLowerCase())) DENY.splice(i, 1);
+  const names = PRIVATE_NAMES_FROM_REAL_HOME;
+  for (let i = names.length - 1; i >= 0; i -= 1) if (pub.has(names[i].toLowerCase())) names.splice(i, 1);
 }
 
 await api('/api/settings', { theme: 'light', uiLevel: 'expert' });
@@ -600,8 +600,7 @@ const turn = (threadId, usd, hoursAgo) => db.prepare('INSERT INTO ask_cost_ledge
   }
 }
 
-// Why: Another prompt may show your user and host name, and this picture is published.
-const BARE_BASH_PROMPT = /^bash-\d+(\.\d+)*[$#]$/;
+const PROMPT_WITHOUT_USER_AND_HOST = /^bash-\d+(\.\d+)*[$#]$/;
 let termThread = null;
 if (!ONLY.length || ONLY.includes('ask-terminal')) {
   const { askCommandEnv } = await import(new URL('../src/core/ask/command-policy.mjs', import.meta.url).href);
@@ -619,7 +618,7 @@ if (!ONLY.length || ONLY.includes('ask-terminal')) {
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[ -/]*[@-~]|\r/g, '').split('\n').at(-1).trim();
   const drawn = await until(() => terminals.sessions.get(s.id)?.atPrompt && promptLine(), 'the terminal prompt', 30_000).catch(() => '');
   await sleep(300);
-  if (!drawn || !BARE_BASH_PROMPT.test(promptLine())) {
+  if (!drawn || !PROMPT_WITHOUT_USER_AND_HOST.test(promptLine())) {
     log(`ask-terminal skipped: ${drawn ? 'the shell prompt is not bash\'s own' : 'the shell never reached its prompt'}`);
     await terminals.close(s.id);
     askStore.deleteThread(thread.id);
@@ -841,13 +840,12 @@ async function go(hash, { level, before = '' }) {
   await ev(READY);
 }
 
-// Why: Print only the entry's number: its value is a private name, path or host.
 async function leakCheck(name) {
   const text = String(await ev(`[document.title, document.body.innerText,
     ...[...document.querySelectorAll('input,textarea')].map((e)=>e.value),
     ...[...document.querySelectorAll('select')].map((s)=>s.selectedOptions[0]?.text||'')].join('\\n')`)).toLowerCase();
-  const hits = DENY.map((d, i) => (text.includes(d.toLowerCase()) ? i + 1 : 0)).filter(Boolean);
-  if (hits.length) throw new Error(`leak in ${name}: denylist entry #${hits.join(', #')}`);
+  const entryNumbers = PRIVATE_NAMES_FROM_REAL_HOME.map((d, i) => (text.includes(d.toLowerCase()) ? i + 1 : 0)).filter(Boolean);
+  if (entryNumbers.length) throw new Error(`leak in ${name}: denylist entry #${entryNumbers.join(', #')}`);
   if (/\[mock\]/i.test(text)) throw new Error(`mock blemish in ${name}: "[mock]" on the page`);
 }
 async function capture(name) {

@@ -14,6 +14,12 @@ test('easeInOut: 0 → 1, symmetric, slow at both ends, clamped outside [0,1]', 
   for (let t = 0; t < 1; t += 0.05) assert.ok(easeInOut(t + 0.05) >= easeInOut(t), 'monotonic');
 });
 
+test('easeInOut and hudCapX give the same when they are built again from their own source, as the page runs them', () => {
+  const again = (fn) => new Function(`return (${fn})`)();
+  for (const t of [-1, 0.2, 0.8, 2]) assert.equal(again(easeInOut)(t), easeInOut(t));
+  for (const args of [[FULL, null, 1920], [FULL, 1464, 1920], [FULL, 100, 1920], [FULL, 2500, 1920]]) assert.equal(again(hudCapX)(...args), hudCapX(...args));
+});
+
 test('fitRect: no target is the full frame', () => {
   assert.deepEqual(fitRect(null, { frame: FRAME }), FULL);
 });

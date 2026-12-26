@@ -210,7 +210,7 @@ test('mrkdwn render escapes Slack control sequences in every segment kind', () =
     { kind: 'code', value: 'x < y' },
     { kind: 'code_block', value: 'a & b' },
     { kind: 'link', value: '<label>', href: 'https://x.test/?a=1&b=2' },
-    { kind: 'markdown', value: 'plain <!channel> and `code <kept>`' },
+    { kind: 'markdown', value: 'plain <!channel>, `inline <!channel>` and ```fenced <!channel>```' },
   ]};
   const out = renderToMrkdwn(msg);
   assert.ok(!/<!channel>/.test(out), 'raw <!channel> must not survive');
@@ -312,6 +312,11 @@ test('Block Kit: buttons, selects, links and modals render inside Slack\'s limit
     blocks: [{ type: 'input', block_id: 'text', optional: false, label: { type: 'plain_text', text: 'What should change?' },
       element: { type: 'plain_text_input', action_id: 'text', multiline: true, max_length: 3000 } }] });
   assert.equal(view.title.text.length, 24, 'Slack caps a modal title at 24 characters');
+});
+
+test('Block Kit: a label cut inside an emoji drops the whole emoji, never half of it', () => {
+  const [button] = renderActions([{ kind: 'button', ref: REF, label: `${'a'.repeat(73)}😀 and more`, style: 'primary' }]).elements;
+  assert.equal(button.text.text, `${'a'.repeat(73)}…`);
 });
 
 test('interaction parsing: our action ids only; selects carry the value; threads the bot opened map to their chat id; modal fields', () => {
@@ -618,6 +623,28 @@ test('chat context: a start mention inside a thread the bot did not open quotes 
   assert.ok(events.inbound.slice(2).every((x) => x.replyTo === undefined));
 });
 
+test('chat context: a start mention is delivered without its quote when Slack cannot be reached for the thread root', async () => {
+  const { events, event } = await slackWorker(FF, { api: { 'conversations.replies': () => { throw new TypeError('fetch failed'); } } });
+  event(mentionIn(ROOT_TS));
+  const m = await waitFor(() => events.inbound[0]);
+  assert.deepEqual([m.text, m.replyTo], ['<@UBOT> what now?', undefined]);
+});
+
+test('a group DM is a group like a channel: only a 1:1 DM is not', async () => {
+  const { events, event } = await slackWorker();
+  for (const [i, channel_type] of ['mpim', 'group', 'channel', 'im'].entries()) event({ type: 'message', channel: `G${i}`, channel_type, user: 'U9', text: 'hi', ts: `100.${i + 1}` });
+  assert.deepEqual(events.inbound.map((m) => m.meta.isGroup), [true, true, true, false]);
+});
+
+test('send(options.thread): a reply that comes while the first post is still running already belongs to the thread', async () => {
+  const { w, events, event } = await slackWorker({}, { api: { 'chat.postMessage': () => {
+    event({ type: 'message', channel: 'C1', user: 'U1', text: 'quick answer', ts: '100.2', thread_ts: '100.1' });
+    return json({ ok: true, ts: '200.1' });
+  } } });
+  await w.send('C1', md('worca chat'), { thread: { fromMessageId: '100.1', name: 'x' } });
+  assert.deepEqual(events.inbound.map((m) => m.chatId), ['C1:100.1']);
+});
+
 test('send(options.thread): a start that throws forgets the binding, so the thread routes as the channel again; its 429 waits share one budget', async () => {
   let mode = 'refuse';
   const { w, events, event, state, sleeps } = await slackWorker(FF, { api: {
@@ -710,6 +737,19 @@ test('fetchFile: the bot token goes only to Slack\'s file host, with no redirect
   await assert.rejects(w.fetchFile('Z'.repeat(24), { maxBytes: 100 }), (e) => e.permanent === true && /expired/.test(e.message));
 });
 
+test('fetchFile: a refused download whose body breaks off leaves no unhandled rejection', async (t) => {
+  const lost = [];
+  const onLost = (err) => lost.push(err.message);
+  process.on('unhandledRejection', onLost);
+  t.after(() => process.off('unhandledRejection', onLost));
+  const broken = () => new Response(new ReadableStream({ start(c) { c.error(new Error('connection reset')); } }), { status: 403 });
+  const { w, event, events } = await slackWorker({}, { files: broken });
+  event({ type: 'message', subtype: 'file_share', channel: 'C1', user: 'U9', text: 'see file', ts: '100.1', files: [fileOf('plan.md')] });
+  await assert.rejects(w.fetchFile(events.inbound[0].attachments[0].ref, { maxBytes: 100 }), { permanent: true });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(lost, []);
+});
+
 test('live status: a status edit spends one bounded 429 budget, then throws back; a deleted status message is permanent; typing sends nothing', async () => {
   let mode = 'limit';
   const { w, calls, sleeps } = await slackWorker({}, { api: { 'chat.update': () => (mode === 'limit' ? json({}, 429, { 'retry-after': '5' }) : json({ ok: false, error: 'message_not_found' })) } });
@@ -721,6 +761,15 @@ test('live status: a status edit spends one bounded 429 budget, then throws back
   assert.deepEqual(await w.typing('C1:1.1', true), { ok: true });
   assert.deepEqual(await w.typing('C1:1.1', false), { ok: true });
   assert.equal(calls.length, before, 'Slack has no bot typing indicator in channels: no request');
+});
+
+test('live status: a long edit and the posts of its rest share one 429 budget, under the host\'s 15 s', async () => {
+  const limited = json({}, 429, { 'retry-after': '5' });
+  let edits = 0;
+  const { w, sleeps } = await slackWorker({}, { api: { 'chat.update': () => (edits++ ? json({ ok: true }) : limited), 'chat.postMessage': () => limited } });
+  await assert.rejects(w.send('C1:1.1', md('a'.repeat(3500)), { edit: { messageId: '200.1' } }), { kind: 'rate-limit' });
+  assert.equal(edits, 2);
+  assert.ok(sleeps.reduce((a, b) => a + b, 0) <= 10000, `${sleeps}`);
 });
 
 test('live status: a reply longer than one section edits the status message with the first chunk and posts the rest in the thread, controls on the last', async () => {
@@ -771,18 +820,18 @@ test('chat context guards: an app_mention twin without channel_type still lets h
   assert.equal(reads(), 1, 'freeform off: no read');
 });
 
-test('files: plan-hidden, check_file_info, tombstoned, odd-port and userinfo URLs never get a ref; at most 10 per message; a file 429 goes back with its wait', async () => {
+test('files: plan-hidden, check_file_info, tombstoned, address-less, odd-port and userinfo URLs never get a ref, and the message still comes; at most 10 per message; a file 429 goes back with its wait', async () => {
   let mode = 'ok';
   const { w, events, event } = await slackWorker({}, { files: () => (mode === '429' ? new Response('', { status: 429, headers: { 'retry-after': '7' } }) : new Response('x', { status: 200 })) });
   event({ type: 'message', subtype: 'file_share', channel: 'C1', channel_type: 'channel', user: 'U9', text: 'files', ts: '1700000000.000100', files: [
     fileOf('ok.md'), fileOf('ci.md', { file_access: 'check_file_info' }), fileOf('old.md', { mode: 'hidden_by_limit' }), fileOf('gone.md', { mode: 'tombstone' }),
     fileOf('port.md', { url_private: 'https://files.slack.com:8443/files-pri/T1-F1/port.md' }),
-    fileOf('cred.md', { url_private: 'https://u:p@files.slack.com/files-pri/T1-F1/cred.md' }),
+    fileOf('cred.md', { url_private: 'https://u:p@files.slack.com/files-pri/T1-F1/cred.md' }), fileOf('bare.md', { url_private: undefined }),
   ] });
   const m = await waitFor(() => events.inbound[0]);
   const no = 'Slack does not offer this file for download here';
   assert.deepEqual(m.attachments.map((a) => [a.name, a.ref ? 'ref' : a.unavailable]), [
-    ['ok.md', 'ref'], ['ci.md', no], ['old.md', 'hidden by the Slack plan\'s message history limit'], ['port.md', no], ['cred.md', no]]);
+    ['ok.md', 'ref'], ['ci.md', no], ['old.md', 'hidden by the Slack plan\'s message history limit'], ['port.md', no], ['cred.md', no], ['bare.md', no]]);
   event({ type: 'message', subtype: 'file_share', channel: 'C1', channel_type: 'channel', user: 'U9', text: 'many', ts: '1700000000.000200',
     files: Array.from({ length: 12 }, (_, i) => fileOf(`f${i}.md`)) });
   assert.equal((await waitFor(() => events.inbound[1])).attachments.length, 10);

@@ -126,14 +126,13 @@ export async function crawlSide(spec, { worker, workers = 1, port, fixed, templa
     const text = readFileSync(t.stubLog, 'utf8'); const fresh = text.slice(appsAt); appsAt = text.length;
     const lines = appLines(fresh); apps += lines.length; return lines;
   };
-  const collectCanary = () => { if (t?.canaryLog && existsSync(t.canaryLog)) canary.push(...readFileSync(t.canaryLog, 'utf8').split('\n').filter(Boolean).map(scrub)); };
+  const readCanaryBeforeWipe = () => { if (t?.canaryLog && existsSync(t.canaryLog)) canary.push(...readFileSync(t.canaryLog, 'utf8').split('\n').filter(Boolean).map(scrub)); };
   const start = async () => {
     t = await startLive(spec, { fixed, template, offline: true, clockMs: clock.now, ...(port ? { port } : {}) });
     appsAt = 0; held = null; heldPid = null;
     flagKeys = (await api(t, '/api/flags')).flags.filter((f) => !f.locked).map((f) => f.key).sort();
   };
-  // Why: The next start wipes home and the canary log in it: read that log before every stop.
-  const reset = async () => { collectCanary(); await t.stop(); await start(); };
+  const reset = async () => { readCanaryBeforeWipe(); await t.stop(); await start(); };
   const applyPass = async (flags, v) => {
     await api(t, '/api/flags', Object.fromEntries(flagKeys.map((k) => [k, flags === 'on'])), 'PATCH');
     await api(t, '/api/settings', { theme: v.theme, uiLevel: v.level });
@@ -188,12 +187,12 @@ export async function crawlSide(spec, { worker, workers = 1, port, fixed, templa
             .then((res) => { side.net.push(`${q.method()} ${path} ${r.status()} ${req} ${res}`); }));
         });
         const settle = () => timed('settle', settleNow);
+        const waitForWholeChatReply = () => page.waitForFunction(() => ![...document.querySelectorAll('[data-ask-stop]')].some((b) => !b.hidden && b.getBoundingClientRect().width > 0),
+          null, { timeout: 20000 }).catch(() => {});
         const settleNow = async () => {
           const end = Date.now() + 8000;
           side.lastIdle = Math.max(side.lastIdle, Date.now());
-          // Why: A mock reply pauses for longer than the quiet window: without this a record holds half a reply.
-          await page.waitForFunction(() => ![...document.querySelectorAll('[data-ask-stop]')].some((b) => !b.hidden && b.getBoundingClientRect().width > 0),
-            null, { timeout: 20000 }).catch(() => {});
+          await waitForWholeChatReply();
           await page.waitForSelector('section.view:not(.hidden)', { state: 'visible', timeout: 6000 }).catch(() => {});
           while (Date.now() < end && (side.pending > 0 || Date.now() - side.lastIdle < 300)) await sleep(50);
           if (process.env.CRAWL_DEBUG && side.pending > 0) log(`settle cap: ${[...inflight].map((r) => `${r.method()} ${r.url()}`).join(' ')}`);
@@ -231,13 +230,13 @@ export async function crawlSide(spec, { worker, workers = 1, port, fixed, templa
               hrefs: [...document.querySelectorAll('a[href^="#"]')].map((a) => a.getAttribute('href')) };
           })()`).catch((e) => ({ lines: [], hash: '', rendered: false, hrefs: [], err: String(e.message).split('\n')[0] })));
           const mask = [held, heldPid].filter(Boolean).map((x) => page.getByText(x, { exact: false }));
-          // Why: One shot can catch a paint half way, also with animations off: only two equal ones count.
           const shoot = () => page.screenshot({ animations: 'disabled', caret: 'hide', mask, maskColor: '#ff00ff' }).catch(() => null);
-          const png = await timed('png', async () => {
+          const shootUntilTwoAreEqual = async () => {
             let prev = await shoot();
             for (let n = 0; n < 3 && prev; n += 1) { await sleep(100); const next = await shoot(); if (next && next.equals(prev)) return next; prev = next; }
             return prev;
-          });
+          };
+          const png = await timed('png', shootUntilTwoAreEqual);
           const now = Date.now(); const ms = now - (side.lastRec ?? now); side.lastRec = now;
           const rec = { id, kind, route, ms, hash: scrub(normalizeLine(s.hash ?? '')), dom: st.putDom(s.lines.map((l) => scrub(normalizeLine(l)))), png: png ? st.putPng(png) : null,
             net: [...new Set(side.net.splice(0).map(scrub))].sort(), console: side.console.splice(0).map(scrub), rendered: s.rendered };
@@ -345,7 +344,7 @@ export async function crawlSide(spec, { worker, workers = 1, port, fixed, templa
         log(`crawl ${spec.label ?? spec.kind} w${worker}: ${flags}/${v.id} done (${queue.length} routes; ms ${Object.entries(side.prof).map(([k, n]) => `${k} ${n}`).join(', ')})`);
       }
     }
-  } finally { collectCanary(); await browser.close().catch(() => {}); await t?.stop(); }
+  } finally { readCanaryBeforeWipe(); await browser.close().catch(() => {}); await t?.stop(); }
   return { records, visits, counts, discovered: [...discovered], apps, canary };
 }
 
@@ -411,8 +410,7 @@ function pngTools(st, diffsDir) {
   };
 }
 
-// Why: One record at a time: with the DOM lines of all records loaded at once, memory runs out.
-function compareSides(a1all, b, masks, st, png, level = 'full') {
+function compareRecordByRecordToSaveMemory(a1all, b, masks, st, png, level = 'full') {
   const a1 = level === 'screen' ? a1all.filter((r) => r.kind === 'screen') : a1all;
   const byId = new Map(b.map((r) => [r.id, r]));
   const maskBy = new Map(); for (const m of masks) (maskBy.get(m.id) ?? maskBy.set(m.id, []).get(m.id)).push(m);
@@ -480,7 +478,7 @@ export async function crawl({ a, bs, out, workers = 4, screens = null, control =
     const B = []; for (const [i, b] of bs.entries()) B.push(await side(b, `b${i + 1}`, { exercise: b.level !== 'screen' }));
     const png = pngTools(st, join(out, 'diffs'));
     const masks = A2 ? controlMasks(A1.records, A2.records, st, png) : [];
-    const comparisons = B.map((x, i) => { const diffs = compareSides(A1.records, x.records, masks, st, png, bs[i].level); return { label: bs[i].label, level: bs[i].level ?? 'full', pass: !diffs.length, diffs }; });
+    const comparisons = B.map((x, i) => { const diffs = compareRecordByRecordToSaveMemory(A1.records, x.records, masks, st, png, bs[i].level); return { label: bs[i].label, level: bs[i].level ?? 'full', pass: !diffs.length, diffs }; });
     const externalApps = { stubbed: [A1, A2, ...B].filter(Boolean).reduce((n, x) => n + x.apps, 0), canary: [A1, A2, ...B].filter(Boolean).flatMap((x) => x.canary) };
     const registered = [...new Set([...routes, ...A1.discovered])].sort();
     const cov = coverage({ registered, visits: [A1, A2, ...B].filter(Boolean).flatMap((x) => x.visits) });

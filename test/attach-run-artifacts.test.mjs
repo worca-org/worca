@@ -8,7 +8,7 @@ import { tmpDir } from './helpers/tmp.mjs';
 const HOME = tmpDir('attach-home-');
 process.env.WORCA_HOME = HOME;
 process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
-const { getDb } = await import('../src/core/db.mjs');
+const { closeDb, getDb } = await import('../src/core/db.mjs');
 const { attach, pipelineIdOf, dbPath, KIND_RE } = await import('../tools/attach-run-artifacts.mjs');
 
 const now = new Date().toISOString();
@@ -39,6 +39,22 @@ test('a run with no pipelines row is refused and nothing is copied; a bad kind o
   assert.throws(() => attach({ dir, kind: 'Bad Kind', files: [], db: db() }), /bad kind/);
   assert.throws(() => pipelineIdOf('/tmp/nodash'), /not a run folder/);
   assert.equal(pipelineIdOf('/x/31-10-26-final-round-for-919-before-ship-merge-nothing-in-315d1de2'), '315d1de2');
+});
+
+test('the database is written as it is: a schema older than this checkout stays as old as it was', () => {
+  const home = tmpDir('attach-old-');
+  mkdirSync(join(home, '.worca-cc'));
+  const old = new DatabaseSync(join(home, '.worca-cc', 'worca-cc.db'));
+  old.exec(`PRAGMA user_version = 7; CREATE TABLE pipelines (id TEXT); INSERT INTO pipelines VALUES ('abc12345');
+    CREATE TABLE artifacts (pipeline_id, kind, rel_path, step_key, node_id, cycle, created_at, UNIQUE (pipeline_id, kind, rel_path))`);
+  const dir = join(home, 'run-abc12345');
+  closeDb();
+  process.env.WORCA_HOME = home;
+  try { attach({ dir, kind: 'split-verify', files: [file('f1.md', 'x')] }); } finally { closeDb(); process.env.WORCA_HOME = HOME; }
+  assert.equal(old.prepare('PRAGMA user_version').get().user_version, 7);
+  assert.deepEqual(old.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").all().map((t) => t.name), ['artifacts', 'pipelines']);
+  assert.equal(old.prepare('SELECT rel_path FROM artifacts').get().rel_path, 'split-proof/f1.md');
+  old.close();
 });
 
 test('KIND_RE is the kind rule of src/shared/graph/agent-meta.mjs (EXTRA_KIND_RE), copied, not drifted', () => {

@@ -43,6 +43,7 @@ async function startChrome(attempt = 1) {
     return startChrome(attempt + 1);
   }
 }
+const COLD_CHROME_ON_A_BUSY_MACHINE_MS = 120_000;
 async function openPage(url) {
   // Why: The first calls wait for the page's load, which can take over a minute on a busy machine.
   const { send, on } = await (await connectCdp(await startChrome(), { timeoutMs: 0 })).newTab(url);
@@ -69,9 +70,8 @@ async function openPage(url) {
   await send('Network.enable');
   await send('Runtime.enable');
   await send('Page.enable');
-  // Why: A cold headless Chrome on a busy machine can need over a minute to load the app's modules.
   let loaded = false;
-  for (let t0 = Date.now(); !loaded && Date.now() - t0 < 120_000;) {
+  for (let t0 = Date.now(); !loaded && Date.now() - t0 < COLD_CHROME_ON_A_BUSY_MACHINE_MS;) {
     loaded = await evalJs(`document.readyState === 'complete' && location.href !== 'about:blank'`).catch(() => false);
     if (!loaded) await sleep(100);
   }
@@ -94,15 +94,17 @@ const click = async (sel) => {
   return ok;
 };
 const textOf = (sel) => js(`return document.querySelector(${JSON.stringify(sel)})?.textContent ?? null;`);
+const waitForTheRefreshThatRepaintsTheSheet = async () => {
+  await until(() => A.net.refreshed, 30000);
+  await until(async () => A.net.inflight.size === 0 && Date.now() - A.net.changedAt >= 800
+    && !(await has('.mk-refresh[aria-busy="true"]')), 30000);
+};
 const openSheet = async () => {
   const listed = await until(() => has('button.mk-name[data-name="jira-source"]'), 60000);
   check('the jira-source row is listed', listed, listed ? '' : JSON.stringify(await js(`return { at: location.href,
     rows: [...document.querySelectorAll('.mk-name')].map((n) => n.dataset.name || n.textContent.trim()),
     text: (document.querySelector('main') || document.body).innerText.replace(/\\s+/g, ' ').slice(0, 300) };`).catch((e) => String(e))));
-  // Why: The background refresh repaints the sheet and can close an open popover: wait for its end first.
-  await until(() => A.net.refreshed, 30000);
-  await until(async () => A.net.inflight.size === 0 && Date.now() - A.net.changedAt >= 800
-    && !(await has('.mk-refresh[aria-busy="true"]')), 30000);
+  await waitForTheRefreshThatRepaintsTheSheet();
   await js(`for (const s of document.querySelectorAll('.mk-tu')) s.dataset.stale = '1'; return true;`);
   await click('button.mk-name[data-name="jira-source"]');
   return until(() => js(`const host = document.getElementById('mk-sheet-host'); const s = document.querySelector('#mk-sheet .mk-tu:not([data-stale])');
@@ -214,13 +216,15 @@ check('two chips, SHOP and CRM', await until(() => js(`return [...document.query
 
 check('Add a project rule is on the page and enabled', await until(() => js(`const b = document.querySelector('#mk-sheet .mk-tu-add-rule');
   return !!b && !b.disabled && b.getClientRects().length > 0;`)));
-// Why: The section can still repaint after Done and lose a click, so click until the row is there.
-let addedRow = false;
-for (let i = 0; i < 3 && !addedRow; i += 1) {
-  if (!(await has('#mk-sheet .mk-tu-project'))) await click('#mk-sheet .mk-tu-add-rule');
-  addedRow = await until(() => has('#mk-sheet .mk-tu-project'), 5000);
+async function clickAgainWhenARepaintLosesIt(button, result) {
+  let shown = false;
+  for (let i = 0; i < 3 && !shown; i += 1) {
+    if (!(await has(result))) await click(button);
+    shown = await until(() => has(result), 5000);
+  }
+  return shown;
 }
-check('the new row has a Project select', addedRow);
+check('the new row has a Project select', await clickAgainWhenARepaintLosesIt('#mk-sheet .mk-tu-add-rule', '#mk-sheet .mk-tu-project'));
 const projectChoices = () => js(`const s = document.querySelector('#mk-sheet .mk-tu-project');
   return s ? [...s.options].filter((o) => o.value).map((o) => o.value).join() : null;`);
 check('its Project select offers only SHOP and CRM', await until(async () => (await projectChoices()) === 'SHOP,CRM'), String(await projectChoices()));

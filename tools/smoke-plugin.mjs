@@ -7,8 +7,9 @@ import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { applyIsolatedHome } from '../src/core/isolated-home.mjs';
-// Why: Until this probe has run, the process takes git for missing and every run pauses.
-await (await import('../src/core/git-available.mjs')).gitState();
+import { gitState as probeGitSoRunsDoNotPause } from '../src/core/git-available.mjs';
+
+await probeGitSoRunsDoNotPause();
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const FIXTURE = resolve(__dirname, '..', 'test', 'fixtures', 'plugins', 'mock-source');
@@ -33,7 +34,6 @@ async function freshRepo() {
 async function main() {
   process.env.WORCA_MOCK = process.env.WORCA_MOCK || '1';
   const home = await mkdtemp(join(tmpdir(), 'worca-cc-smoke-plugin-home-'));
-  // Why: Started without npm, the smoke would else link its plugin into your own Worca home.
   applyIsolatedHome(home);
 
   const scratch = [home];

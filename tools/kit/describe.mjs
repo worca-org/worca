@@ -1,5 +1,3 @@
-// Why: The jig loads this file in the browser: an import from the repo is not served there and stops it.
-
 const GROUPS = ['variants', 'sizes', 'shapes', 'tones'];
 const GENERIC_PARTS = new Set(['ic', 'n', 'num', 'ti', 'tb', 'tt', 'td']);
 

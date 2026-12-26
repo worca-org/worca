@@ -106,9 +106,9 @@ try {
   await press(plan.x, plan.y); await settle('press');
   // Why: A late resize callback or a toast on screen also reads boxes, and the count below would fail.
   await settle('press-quiesce'); await settle('press-quiesce2');
-  // Why: A toast still on screen reads rectangles on every DOM change and fails the count below at random.
   await ev(`(()=>{const {c,v}=window.__gv();const st=v.stage;
-    const toasts=[...document.querySelectorAll('#toasts > .toast')].map((t)=>{const text=t.textContent;t.remove();return text;});
+    const removeToastsThatReadRects=()=>[...document.querySelectorAll('#toasts > .toast')].map((t)=>{const text=t.textContent;t.remove();return text;});
+    const toasts=removeToastsThatReadRects();
     window.__s0={f:c.stats.frames,g:v.stats.ghostUpdates,r:c.stats.rectReads,toasts};
     window.__gb=0;window.__oGB=Element.prototype.getBoundingClientRect;
     Element.prototype.getBoundingClientRect=function(){window.__gb++;return window.__oGB.apply(this,arguments);};

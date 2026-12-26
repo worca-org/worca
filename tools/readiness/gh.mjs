@@ -24,7 +24,6 @@ export function postReport({ run, root, body, marker, file }) {
   if (!originMatches(run, root)) throw new Error(`refusing to post: origin is not github.com/${REPO}`);
   writeFileSync(file, body);
   const hits = scanSecrets(body);
-  // Why: Every kind of finding must refuse, internal host names and addresses too: the comment is public once posted.
   if (hits.length) throw new Error(`refusing to post: ${describeFindings(hits)}`);
   const p = run('gh', ['issue', 'comment', String(ISSUE), '--repo', REPO, '--body-file', file]);
   if (p.code !== 0) throw new Error(`gh issue comment failed: ${p.stderr.trim()}`);

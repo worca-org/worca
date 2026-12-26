@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { once } from 'node:events';
+import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,6 +39,10 @@ test('unknown files get the mean weight and are still placed', () => {
   const skewed = { 'test/a.test.mjs': 10, 'test/b.test.mjs': 6, 'test/c.test.mjs': 0, 'test/d.test.mjs': 0, 'test/e.test.mjs': 0 };
   assert.deepEqual(planShards([...Object.keys(skewed), 'test/new.test.mjs'], skewed, 2),
     [['test/a.test.mjs', 'test/d.test.mjs'], ['test/b.test.mjs', 'test/new.test.mjs', 'test/c.test.mjs', 'test/e.test.mjs']]);
+});
+
+test('files of equal time are planned by code unit, so a shard in any locale makes the same plan', () => {
+  assert.deepEqual(planShards(['test/b.test.mjs', 'test/a.test.mjs', 'test/B.test.mjs'], {}, 1), [['test/B.test.mjs', 'test/a.test.mjs', 'test/b.test.mjs']]);
 });
 
 test('tier selection: slow globs and keepFast override', () => {
@@ -137,6 +143,22 @@ test('a test file never inherits WORCA_TEST_CONCURRENCY (the worker cap travels 
       { encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: undefined, WORCA_TEST_CONCURRENCY: '6' } });
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /pass 1\b/);
+  } finally { rmSync(dir, rmOpts); }
+});
+
+test('a test file never sees the settings, git config, hosts or tokens of the person who runs the suite', () => {
+  const dir = tmpDir('worca-cc-runner-env-');
+  try {
+    const personal = ['WORCA_SETTINGS_FILE', 'WORCA_HOST_PID', 'WORCA_FLAGS', 'WORCA_KIT',
+      'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0', 'XDG_CONFIG_HOME',
+      ...['TOKEN', 'READ_TOKEN', 'WRITE_TOKEN', 'GIT_TOKEN', 'BOARDS_TOKEN'].map((k) => `WORCA_ADO_${k}`), 'AZURE_DEVOPS_EXT_PAT',
+      ...['TOKEN', 'READ_TOKEN', 'WRITE_TOKEN', 'EMAIL', 'GIT_TOKEN', 'GIT_USER', 'SERVER_HOSTS', 'SERVER_TOKEN', 'SERVER_READ_TOKEN', 'SERVER_WRITE_TOKEN'].map((k) => `WORCA_BB_${k}`),
+      'WORCA_GH_AS_PERSON', 'WORCA_BROKER_URL'];
+    const file = join(dir, 'env.test.mjs');
+    writeFileSync(file, `import { test } from 'node:test';\ntest('env', () => console.log('sees:', ${JSON.stringify(personal)}.filter((k) => k in process.env)));\n`);
+    const r = spawnSync(process.execPath, [join(TOOLS, 'test.mjs'), file],
+      { encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: undefined, ...Object.fromEntries(personal.map((k) => [k, '0'])) } });
+    assert.match(r.stdout, /^sees: \[\]$/m, r.stdout + r.stderr);
   } finally { rmSync(dir, rmOpts); }
 });
 
@@ -374,6 +396,43 @@ test('the whole-suite timeout stops the run and every test process it started (W
   } finally { rmSync(dir, rmOpts); }
 });
 
+test('Ctrl-C and a stop signal reach the test processes, and the runner ends only after them', { skip: process.platform === 'win32' && 'no signals on Windows', timeout: 30_000 }, async () => {
+  const dir = tmpDir('worca-cc-runner-signal-');
+  const server = createServer((line) => line.resume());
+  await once(server.listen(0, '127.0.0.1'), 'listening');
+  try {
+    const file = join(dir, 'runs.test.mjs');
+    writeFileSync(file, `import { test } from 'node:test';\nimport { once } from 'node:events';\nimport { connect } from 'node:net';\ntest('runs until it is stopped', () => once(connect(${server.address().port}, '127.0.0.1'), 'close'));\n`);
+    for (const signal of ['SIGINT', 'SIGTERM']) {
+      const runner = spawn(process.execPath, [join(TOOLS, 'test.mjs'), file], { stdio: 'ignore', env: { ...process.env, NODE_TEST_CONTEXT: undefined } });
+      const ended = once(runner, 'close');
+      const [line] = await once(server, 'connection');
+      try {
+        const testProcessGone = once(line, 'close');
+        runner.kill(signal);
+        assert.deepEqual(await ended, [1, null], signal);
+        await testProcessGone;
+      } finally { line.destroy(); }
+    }
+  } finally { await new Promise((r) => server.close(r)); rmSync(dir, rmOpts); }
+});
+
+test('full-suite lock: an empty or half-written lock file counts as left behind only after ten seconds', () => {
+  const dir = tmpDir('worca-cc-runner-lock-');
+  try {
+    const me = { pid: process.pid, cwd: '/a', at: Date.now() };
+    for (const text of ['', '{"pid":']) {
+      const file = join(dir, `${text.length}.lock`);
+      writeFileSync(file, text);
+      assert.deepEqual(tryFullSuiteLock(file, me), { ok: false, holder: null });
+      const old = Date.now() / 1000 - 11;
+      utimesSync(file, old, old);
+      assert.deepEqual(tryFullSuiteLock(file, me), { ok: true });
+      assert.equal(JSON.parse(readFileSync(file, 'utf8')).cwd, '/a');
+    }
+  } finally { rmSync(dir, rmOpts); }
+});
+
 test('full-suite lock: one holder at a time, a dead holder is taken over, release only frees our own lock; only unscoped local runs take it', () => {
   const dir = tmpDir('worca-cc-runner-lock-');
   try {
@@ -427,6 +486,12 @@ test('mergeTimings: later measurements win, files that are gone drop out, keys s
   } finally { rmSync(dir, rmOpts); }
 });
 
+const testRun = (dir, list, nodeArgs = []) => {
+  const file = join(dir, 'list.json');
+  writeFileSync(file, JSON.stringify({ concurrency: 1, timingsOut: null, ...list }));
+  return spawnSync(process.execPath, [...nodeArgs, join(TOOLS, 'test-run.mjs'), file], { cwd: dir, encoding: 'utf8', timeout: 60_000, env: { ...process.env, NODE_TEST_CONTEXT: undefined } });
+};
+
 test('test-run exits like node --test: a failing test or an import crash is red, a failing todo is green', () => {
   const dir = tmpDir('worca-cc-runner-exit-');
   try {
@@ -438,14 +503,31 @@ test('test-run exits like node --test: a failing test or an import crash is red,
     for (const [name, body, want] of cases) {
       const file = join(dir, name);
       writeFileSync(file, `import { test } from 'node:test';\n${body}\n`);
-      const list = join(dir, `${name}.json`);
-      writeFileSync(list, JSON.stringify({ files: [file], concurrency: 1, timingsOut: null }));
-      const r = spawnSync(process.execPath, [join(TOOLS, 'test-run.mjs'), list],
-        { cwd: dir, encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: undefined } });
+      const r = testRun(dir, { files: [file] });
       assert.equal(r.status, want, `${name}\n${r.stdout}${r.stderr}`);
     }
   } finally { rmSync(dir, rmOpts); }
 });
+
+test('a failed file is on the failure list while the files after it still run, so a suite stopped at its time limit keeps the list', () => failuresFixture(({ dir, f }) => {
+  const failuresOut = join(dir, 'failures.json');
+  const later = join(dir, 'later.test.mjs');
+  writeFileSync(later, [
+    "import { test } from 'node:test';",
+    "import { existsSync } from 'node:fs';",
+    `test('sees the list', async () => { for (let i = 0; !existsSync(${JSON.stringify(failuresOut)}); i++) { if (i > 100) throw new Error('no list yet'); await new Promise((r) => setTimeout(r, 20)); } });`,
+  ].join('\n'));
+  const r = testRun(dir, { files: [f.bad, later], failuresOut });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(failuresOut, 'utf8')).map((p) => p.replace(/^.*\//, '')), ['bad.test.mjs']);
+}));
+
+test('a run that ends before its final summary is red, also when no test failed', () => failuresFixture(({ dir, f }) => {
+  const endsWithItsFirstFile = "import { subscribe } from 'node:diagnostics_channel'; subscribe('child_process', ({ process: child }) => child.on('exit', () => process.exit()));";
+  const r = testRun(dir, { files: [f.good] }, ['--import', `data:text/javascript,${encodeURIComponent(endsWithItsFirstFile)}`]);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.doesNotMatch(r.stdout, /ℹ pass/);
+}));
 
 test('every tiers.json entry matches at least one test file (a typo silently moves nothing)', () => {
   const tiers = JSON.parse(readFileSync(new URL('./tiers.json', import.meta.url), 'utf8'));
@@ -546,6 +628,19 @@ test('suiteTmp: minAgeMs 0 sweeps a dead runner\'s folder born in the same milli
     suiteTmp('/Users/u/.worca-cc/runs/ab12/.scratch', { platform: 'darwin', outsideRoot: root, pid: 778, minAgeMs: 0, now: () => born - 0.5 });
     assert.equal(readdirSync(root).includes(name), false);
   } finally { rmSync(root, rmOpts); }
+});
+
+test('suiteTmp: a dead suite\'s folder that cannot be removed never stops the next suite', { skip: (process.platform === 'win32' || process.getuid() === 0) && 'needs folders this user cannot write' }, () => {
+  const root = tmpDir('worca-cc-suite-tmp-');
+  const readOnly = join(root, `worca-cc-test-tmp-${2 ** 22 + 12345}-eeeeee`, 'read-only');
+  mkdirSync(readOnly, { recursive: true });
+  try {
+    writeFileSync(join(readOnly, 'file'), '');
+    chmodSync(readOnly, 0o500);
+    const got = suiteTmp(root, { platform: 'linux', pid: 781, minAgeMs: 0 });
+    assert.ok(got.startsWith(join(root, 'worca-cc-test-tmp-781-')), got);
+    assert.equal(existsSync(join(readOnly, 'file')), true, 'it could not be removed');
+  } finally { chmodSync(readOnly, 0o700); rmSync(root, rmOpts); }
 });
 
 const ALWAYS = '${{ always() }}';

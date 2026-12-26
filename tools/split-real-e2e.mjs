@@ -100,7 +100,6 @@ export async function waitRun(s, runId, project, { timeoutMs = 30 * 60_000, ever
       const key = projects.find((p) => realpathSync(p.path) === realpathSync(project))?.key;
       return { value, ref: { key, pid: pipelineId } };
     }
-    // Why: Only the hello frame carries the question: without a new socket per poll the run waits unanswered.
     const hello = await helloRun(s.base, runId);
     if (hello?.pipelineId) pipelineId = hello.pipelineId;
     const pq = hello?.pendingQuestion;

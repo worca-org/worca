@@ -156,12 +156,9 @@ test('a failed spike gate is a split-check fail row, and the rollback row and ve
   assert.ok(readFileSync(join(out, 'report.md'), 'utf8').includes(GATE_NOTE));
 });
 
-test('postFrom posts the run\'s report with every #ev- anchor resolved, .json evidence included', async () => {
-  const { out } = await go(fakeDeps());
+function postedBody(out) {
   let body = '';
-  const calls = [];
   const gh = (cmd, args) => {
-    calls.push([cmd, ...args].join(' '));
     if (cmd === 'gh' && args[0] === 'auth') return { code: 0, stdout: '', stderr: '✓ Logged in to github.com account someone (keyring)' };
     if (cmd === 'git' && args.includes('get-url')) return { code: 0, stdout: 'git@github.com:worca-org/worca.git\n', stderr: '' };
     if (cmd === 'gh' && args[1] === 'comment') { body = readFileSync(args[args.indexOf('--body-file') + 1], 'utf8'); return { code: 0, stdout: 'https://github.com/worca-org/worca/issues/919#issuecomment-1\n', stderr: '' }; }
@@ -169,6 +166,20 @@ test('postFrom posts the run\'s report with every #ev- anchor resolved, .json ev
     return { code: 1, stdout: '', stderr: 'unexpected' };
   };
   const r = postFrom({ root: '.', out, run: gh, log: () => {} });
+  return { ...r, body };
+}
+
+test('postFrom posts no file from outside its folder, also when a PR title links to one', async () => {
+  const { out } = await go(fakeDeps({ targets: [{ ...TARGET, title: 'see [x](evidence/../../own.txt)' }] }));
+  writeFileSync(join(out, '..', 'own.txt'), 'a line of my own');
+  const { body } = postedBody(out);
+  assert.ok(body.includes('evidence/../../own.txt'), 'the title is in the report');
+  assert.ok(!body.includes('a line of my own'));
+});
+
+test('postFrom posts the run\'s report with every #ev- anchor resolved, .json evidence included', async () => {
+  const { out } = await go(fakeDeps());
+  const { body, ...r } = postedBody(out);
   assert.match(r.url, /issuecomment-1$/);
   assert.deepEqual(r.omitted, []);
   assert.ok(body.startsWith(`**Readiness dry run** · dev ${SHA.slice(0, 9)} · 2026-10-30T12:00:00Z`));
@@ -275,13 +286,21 @@ test('--dev-ref: the run uses that commit, the report names it, and post refuses
   assert.throws(() => postFrom({ root: '.', out, run: () => ({ code: 0, stdout: '', stderr: '' }), log: () => {} }), /refusing to post: the report is a rehearsal on abc, not origin\/dev/);
 });
 
+const FAILING_SPLIT = {
+  run: (cmd, args) => (args.includes('rev-parse') ? { code: 0, stdout: `${'a'.repeat(40)}\n`, stderr: '' } : { code: 0, stdout: '', stderr: '' }),
+  runLogged: () => ({ code: 0, text: '' }), npmCi: (_r, _dir, log) => writeFileSync(log, 'npm ci\n'),
+  cloneAt: (_r, _root, _sha, dir) => { mkdirSync(join(dir, '.git'), { recursive: true }); return dir; },
+  applySplit: async () => { throw new Error('the split plan has 1 problem(s)'); }, commitMigration: () => 'c'.repeat(40),
+};
+
+test('splitAt refuses a folder that already holds a file, and that file stays', async () => {
+  const used = tmpDir('readiness-split-used-'); writeFileSync(join(used, 'mine.txt'), 'x');
+  await assert.rejects(() => splitAt({ root: '.', rev: 'HEAD', splitterRev: 'HEAD', out: used, deps: FAILING_SPLIT }), /is not empty/);
+  assert.deepEqual(readdirSync(used), ['mine.txt']);
+});
+
 test('a failed split removes its half-built out dir, and an empty out dir it was given is left empty', async () => {
-  const deps = {
-    run: (cmd, args) => (args.includes('rev-parse') ? { code: 0, stdout: `${'a'.repeat(40)}\n`, stderr: '' } : { code: 0, stdout: '', stderr: '' }),
-    runLogged: () => ({ code: 0, text: '' }), npmCi: (_r, _dir, log) => writeFileSync(log, 'npm ci\n'),
-    cloneAt: (_r, _root, _sha, dir) => { mkdirSync(join(dir, '.git'), { recursive: true }); return dir; },
-    applySplit: async () => { throw new Error('the split plan has 1 problem(s)'); }, commitMigration: () => 'c'.repeat(40),
-  };
+  const deps = FAILING_SPLIT;
   const out = outDir();
   await assert.rejects(() => splitAt({ root: '.', rev: 'HEAD', splitterRev: 'HEAD', out, deps }), /the split plan has 1 problem/);
   assert.equal(existsSync(out), false);

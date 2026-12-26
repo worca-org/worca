@@ -54,9 +54,7 @@ const ASSETS = {
   'assets/p.js': ['text/javascript; charset=utf-8', Buffer.from(P_JS)],
 };
 
-// Why: Sent to the browser as source text: a name from this module is undefined there.
-
-function parentMain() {
+function parentMainSentAsText() {
   const q = new URLSearchParams(location.search);
   const token = q.get('t') || '';
   const srcs = (q.get('src') || 'http').split(',');
@@ -108,7 +106,7 @@ function parentMain() {
   tick();
 }
 
-function buildBridge() {
+function buildBridgeSentAsText() {
   const post = (m) => parent.postMessage(m, '*');
   const violations = [];
   const trig = { onerror: false, onload: false };
@@ -139,7 +137,7 @@ function buildBridge() {
   });
 }
 
-function runBridge() {
+function runBridgeSentAsText() {
   const post = (m) => parent.postMessage(m, '*');
   const violations = [];
   document.addEventListener('securitypolicyviolation', (e) => {
@@ -164,12 +162,12 @@ function runBridge() {
 
 const SHELL_HTML = '<!doctype html><html><head><meta charset="utf-8"><title>worca R5 probe</title></head><body>'
   + '<h1>worca R5 probe</h1><p id="status">running</p><div id="frames"></div><script src="/parent.js"></script></body></html>';
-const PARENT_JS = `(${parentMain})();\n`;
+const PARENT_JS = `(${parentMainSentAsText})();\n`;
 
 function buildDoc({ nonce, src }) {
   const q = `?src=${src}`;
   return `<!doctype html><html><head><meta charset="utf-8"><title>build</title>
-<script nonce="${nonce}">(${buildBridge})();</script>
+<script nonce="${nonce}">(${buildBridgeSentAsText})();</script>
 <link rel="stylesheet" href="assets/p.css${q}">
 <style>@font-face{font-family:ProbeFont;src:url("assets/p.woff2${q}") format("woff2")}#font-probe{font-family:ProbeFont,monospace}</style>
 <script src="assets/p.js${q}"></script>
@@ -187,7 +185,7 @@ function buildDoc({ nonce, src }) {
 
 function runDoc({ src }) {
   return `<!doctype html><html><head><meta charset="utf-8"><title>run</title>
-<script>(${runBridge})();</script>
+<script>(${runBridgeSentAsText})();</script>
 <script>${MODEL('inline-script')}</script>
 <script src="assets/p.js?src=${src}"></script>
 </head><body><p>run doc</p></body></html>`;

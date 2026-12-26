@@ -23,7 +23,6 @@ export const BUTTON_SPEC = Object.freeze({
   plusDebt: [],
 });
 
-// Why: The page runs each audit from its source text: a name from this module's scope fails there.
 export function auditButtons(root, spec, env) {
   const win = root.ownerDocument.defaultView;
   const style = (env && env.style) || ((el) => win.getComputedStyle(el));

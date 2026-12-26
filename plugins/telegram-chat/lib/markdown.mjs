@@ -5,7 +5,6 @@ function escHtml(text) {
     .replace(/>/g, '&gt;');
 }
 
-// Why: Slack reads <!channel> as a control sequence: unescaped text, code too, can notify everyone.
 export function escapeSlackText(text) {
   return String(text)
     .replace(/&/g, '&amp;')

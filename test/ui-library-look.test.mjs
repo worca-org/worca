@@ -155,6 +155,14 @@ test('local look: layout-only hooks, shared state words, strings that are not cl
   clean('.zz{color:red;}', "const k = 'zz'; const l = ['zz'];");
 });
 
+test('local look: code after a string that holds a comment opener is read, and so is code after a stray backtick', () => {
+  const later = `\n${'const filler = 1;\n'.repeat(40)}`;
+  const at = [`${FEATURE} | .zz | color`];
+  assert.deepEqual(flagged('.zz{color:red;}', `const g = '**/secrets/**';\nconst b = h('button', 'zz');${later}/* later */`), at, 'a glob');
+  assert.deepEqual(flagged('.zz{color:red;}', `const b = h('button', s.replace(/\`/g, '') ? 'zz' : '');${later}const t = \`x\`;`), at, 'a regex');
+  assert.deepEqual(flagged('.zz{color:red;}', `const b = h('button', on // the \` key\n  ? 'zz' : '');${later}const t = \`x\`;`), at, 'a comment');
+});
+
 test('local look: the markup scan reads class contexts only', () => {
   assert.equal(flagged('.zz{color:red;}', 'e.classList.add("btn", "zz");').length, 1);
   assert.equal(flagged('.zz{color:red;}', "e.setAttribute('class', 'btn zz');").length, 1);

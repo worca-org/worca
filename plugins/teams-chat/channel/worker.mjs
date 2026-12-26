@@ -24,7 +24,6 @@ const FIELD_ID_RE = /^[a-z][a-z0-9_]{0,31}$/;
 const KINDS = new Set(['button', 'select', 'modal']);
 const ACTION_STYLE = { primary: 'positive', success: 'positive', danger: 'destructive' };
 const ATTACHMENTS_MAX = 10;
-// Why: Every 429 wait of an edit must share this budget: past the host's 15 s the reply is posted twice.
 const EDIT_WAIT_BUDGET_MS = 10 * 1000;
 const IMAGE_EXT = Object.freeze({ 'image/png': '.png', 'image/jpeg': '.jpg', 'image/jpg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp' });
 const SHAREPOINT_NOTE = 'a SharePoint or OneDrive file link: open it in Teams (worca does not download SharePoint files)';
@@ -193,7 +192,6 @@ export const invokeReply = (text) => ({
   bodyB64: Buffer.from(JSON.stringify({ statusCode: 200, type: 'application/vnd.microsoft.activity.message', value: String(text).slice(0, 2000) })).toString('base64'),
 });
 
-// Why: The bot token goes to every host accepted here: strangers can own other trafficmanager.net names.
 export function teamsFileHostOk(contentUrl, serviceUrl) {
   let u;
   try { u = new URL(String(contentUrl)); } catch { return false; }

@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PROGRESS_VERSION, countsFile, createProgress, notification, openProgressFile, progressDir, progressOptions, readCounts, saveCounts, sendNotification } from '../tools/test-progress.mjs';
+import { PROGRESS_VERSION, countsFile, createProgress, notification, openProgressFile, progressDir, progressOptions, readCounts, saveCounts, sendNotification, trackProgress } from '../tools/test-progress.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -99,7 +100,17 @@ test('sendNotification: macOS only, and the words are arguments, never script te
   assert.equal(cmd, '/usr/bin/osascript');
   assert.deepEqual(args.slice(6), ['B', 'T', words.subtitle, 'Basso']);
   assert.ok(!args.slice(0, 6).join(' ').includes('boom'));
+  assert.equal(sendNotification(words, { platform: 'darwin', run: () => { throw new Error('no osascript'); } }), false);
 });
+
+test('trackProgress: a progress or result file that cannot be written does not end the suite', () => withDir((d) => {
+  const gone = join(d, 'missing');
+  const stream = new EventEmitter();
+  trackProgress(stream, { file: join(gone, 'p.json'), resultFile: join(gone, 'r.json'), head: { startedAt: 0 }, files: ['a'] }, { rel: String, isFileLevel: () => true });
+  stream.emit('test:complete', { nesting: 0, file: 'a' });
+  assert.doesNotThrow(() => stream.emit('close'));
+  assert.equal(existsSync(gone), false);
+}));
 
 const suiteRepo = (d) => {
   const root = join(d, 'repo');
@@ -139,6 +150,16 @@ test('a real suite run: the file appears while it runs, names the failure early,
   const off = spawnSync(process.execPath, [join(root, 'tools', 'test.mjs')], { cwd: root, env, encoding: 'utf8' });
   assert.equal(off.status, 1, off.stdout + off.stderr);
   assert.equal(existsSync(dir), false);
+}));
+
+test('a green suite stays green when its counts cache cannot be written', () => withDir((d) => {
+  const { root, env } = suiteRepo(d);
+  for (const f of ['slow', 'red']) rmSync(join(root, 'test', `${f}.test.mjs`));
+  const notAFolder = join(d, 'file');
+  writeFileSync(notAFolder, '');
+  const r = spawnSync(process.execPath, [join(root, 'tools', 'test.mjs')], { cwd: root, env: { ...env, WORCA_TEST_PROGRESS: '1', XDG_CACHE_HOME: notAFolder }, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /pass 1\b/);
 }));
 
 const canRunSnippet = process.platform !== 'win32' && spawnSync('jq', ['--version']).status === 0 && spawnSync('bash', ['--version']).status === 0;

@@ -17,7 +17,6 @@ const contents = new Map();
 const queuedQuotes = new Map();
 const pending = createPendingCaptures();
 
-// Why: The page's process can read all that a content script holds, so the token is never sent to one.
 const getConfig = async () => {
   const s = await api.storage.local.get([STORAGE_KEYS.baseUrl, STORAGE_KEYS.token]);
   return { baseUrl: s[STORAGE_KEYS.baseUrl] || DEFAULT_BASE_URL, token: s[STORAGE_KEYS.token] || null };
@@ -49,7 +48,6 @@ async function tabBasics(tabId) {
 
 async function inject(windowId, tabId) {
   if (contents.has(tabId)) {
-    // Why: A script already in the tab sends no new hello: without this the sidebar shows the last tab's page.
     await autoReady;
     toContent(tabId, activateMsg());
     toContent(tabId, { type: 'collect', id: 'tab', withText: false });
@@ -77,7 +75,6 @@ function onMenuClick(info, tab) {
   const quote = { text: clipQuote(info.selectionText || ''), src: hostOf(info.frameUrl || info.pageUrl || tab.url) };
   if (sidebars.has(tab.windowId)) toSidebar(tab.windowId, { type: 'quote', quote });
   else queuedQuotes.set(tab.windowId, [...(queuedQuotes.get(tab.windowId) || []), { quote }]);
-  // Why: After a navigation only this click gives access to the page: without inject it stays unread.
   if (state.isOpen(tab.windowId)) void focus(tab.windowId, tab.id).then((did) => { if (!did) return inject(tab.windowId, tab.id); });
 }
 
@@ -150,7 +147,6 @@ function onSidebar(port) {
     }
   });
   port.onDisconnect.addListener(() => {
-    // Why: After a sidebar reload the old port can close last: it must not shut the new sidebar down.
     if (windowId == null || sidebars.get(windowId) !== port) return;
     sidebars.delete(windowId);
     const tabId = state.close(windowId);
@@ -166,7 +162,6 @@ function onContent(port) {
     if (!m || typeof m.type !== 'string') return;
     const windowId = state.windowOfActiveTab(tabId);
     if (m.type === 'hello') {
-      // Why: In-page navigation untracks a script that still runs: without this no message reaches it again.
       contents.set(tabId, port);
       if (windowId != null) {
         await autoReady;

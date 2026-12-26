@@ -1,9 +1,11 @@
-import { test } from 'node:test';
+import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { buildRow, buildComposer } from '../extension/src/sidebar/sidebar-view.mjs';
 import { appendDraftText, sizeInput } from '../ui/public/ask/composer-parts.mjs';
+import { bootSidebar, stopSidebar, pairedRoutes } from './helpers/sidebar-harness.mjs';
 
+afterEach(stopSidebar);
 const { document } = new JSDOM('<!doctype html><body></body>').window;
 const plain = { render: () => ({ kind: 'plain' }) };
 const row = (o) => ({ id: 'm1', role: 'assistant', text: '', blocks: [], status: 'error', ...o });
@@ -33,4 +35,19 @@ test('error line: suppressed by a classified notice; errorMessage otherwise; gen
   assert.deepEqual(lines(row({ blocks: [{ kind: 'notice', text: 'x' }] })), []);
   assert.deepEqual(lines(row({})), ['This turn ended with an error.']);
   assert.deepEqual(lines(row({ status: 'stopped', errorMessage: 'raw' })), []);
+});
+
+const boot = (more = {}) => bootSidebar({ storage: { 'worca.baseUrl': 'http://127.0.0.1:4888', 'worca.token': 'tok' }, route: pairedRoutes(), ...more });
+
+test('text typed right before the sidebar closes is stored at once, under its window', async () => {
+  const h = await boot();
+  h.type('the last words');
+  h.win.dispatchEvent(new h.win.Event('pagehide'));
+  assert.deepEqual(h.session, { 'worca.draft.1': 'the last words' });
+});
+
+test('a new sidebar brings back the text of its own window and keeps what a quote adds at that moment', async () => {
+  const onPost = (m, h) => { if (m.type === 'hello') void h.fromBackground({ type: 'quote', quote: { text: 'a line' }, text: 'Explain this' }); };
+  const h = await boot({ session: { 'worca.draft.1': 'half a question', 'worca.draft.2': 'another window' }, onPost });
+  assert.equal(h.$('textarea.ask-input').value, 'half a question\nExplain this');
 });

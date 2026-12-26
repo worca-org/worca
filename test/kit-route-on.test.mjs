@@ -52,6 +52,18 @@ test('/kit and /kit/ serve the two-pane page; /kit/pane serves one theme, an unk
   for (const q of ['?theme=light', '?theme=purple', '', '?theme[]=dark']) assert.match((await req(`/kit/pane${q}`)).body, /data-theme="light"/, q);
 });
 
+test('every script the kit and the jig load is served, with everything it imports', async () => {
+  const seen = new Set();
+  const load = async (path) => {
+    if (seen.has(path)) return;
+    seen.add(path);
+    const r = await req(path);
+    assert.deepEqual([r.status, r.headers['content-type']], [200, 'text/javascript; charset=utf-8'], path);
+    for (const m of r.body.matchAll(/^(?:import|export)\b[^'"`=;()]*['"]([^'"]+)['"]/gm)) await load(new URL(m[1], `http://kit${path}`).pathname);
+  };
+  for (const name of Object.keys(KIT_FILES)) if (name.endsWith('.mjs')) await load(`/kit/${name}`);
+});
+
 test('every response under /kit carries the kit headers (shell policy, framed by itself only)', async () => {
   for (const p of ['/kit', '/kit/pane', '/kit/kit.css', '/kit/outside-look.json', '/kit/nope']) {
     const { headers } = await req(p);

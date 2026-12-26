@@ -1,4 +1,3 @@
-// Why: Sent to the page as source text: an import or helper from this module is undefined there.
 export function auditRunsLayout(root, env, doc = root.ownerDocument) {
   const win = doc.defaultView;
   const rect = env && env.rect ? env.rect : (n) => n.getBoundingClientRect();

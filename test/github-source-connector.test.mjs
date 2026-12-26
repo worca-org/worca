@@ -96,6 +96,13 @@ test('listTasks filter: parseFilter defaults/tokens; PRs dropped, assignee:@me +
   ]);
 });
 
+test('listTasks: a full page that holds pull requests still offers the next page', async () => {
+  const page = Array.from({ length: 30 }, (_, i) => issue(i + 1, `Item ${i + 1}`, i < 5 ? { pull_request: { url: 'x' } } : {}));
+  const src = createTaskSource(makeCtx(), { fetch: fakeFetch([{ match: /\/issues\?/, reply: res(200, page) }]) });
+  const { tasks, cursor } = await src.listTasks({ inputs: { repo: 'acme/api' } });
+  assert.deepEqual([tasks.length, cursor], [25, '2']);
+});
+
 test('listTasks: sends If-None-Match on page 1 and serves the cached list on 304', async () => {
   const state = memState();
   let hits = 0;

@@ -10,8 +10,7 @@ export function withinBudget(a, b, { pct = BUDGET_PCT, floorMs = 0 } = {}) {
   return { pass: b <= a * (1 + pct / 100) || deltaMs <= floorMs, deltaPct, deltaMs };
 }
 
-// Why: Taken in turns: a slow moment of the machine must hit both sides, or one looks slower.
-export async function measureBoot(specA, specB, runs = RUNS, log = () => {}) {
+export async function measureBootInTurns(specA, specB, runs = RUNS, log = () => {}) {
   const a = []; const b = [];
   for (let i = 0; i < runs; i += 1) {
     for (const [name, spec, into] of [['A', specA, a], ['B', specB, b]]) {
@@ -24,7 +23,6 @@ export async function measureBoot(specA, specB, runs = RUNS, log = () => {}) {
 
 export async function measurePageLoad(pageA, urlA, pageB, urlB, runs = RUNS) {
   const one = async (page, url) => {
-    // Why: A goto that changes only the hash loads nothing: without this the old document is timed.
     await page.goto('about:blank');
     await page.goto(url, { waitUntil: 'commit' });
     await page.waitForFunction(() => !!(window.__np && window.__np.getRun));

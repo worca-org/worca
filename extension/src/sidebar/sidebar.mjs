@@ -71,8 +71,8 @@ async function connectBackground() {
   const pinned = TEST_BUILD && params.has('tabId') ? Number(params.get('tabId')) : null;
   bg.postMessage({ type: 'hello', windowId, pinnedTabId: pinned });
 }
-// Why: Chrome stops an idle service worker after 30 seconds, which closes Pinpoint and a capture.
-setInterval(() => { try { bg?.postMessage({ type: 'ping' }); } catch {} }, 20_000);
+const KEEP_WORKER_AWAKE_MS = 20_000;
+setInterval(() => { try { bg?.postMessage({ type: 'ping' }); } catch {} }, KEEP_WORKER_AWAKE_MS);
 doc.addEventListener('keydown', (e) => {
   if (!st.capturing || e.key !== 'Escape') return;
   e.preventDefault();
@@ -100,7 +100,6 @@ function saveDraft() {
   draftTimer = setTimeout(() => { api.storage.session.set({ [draftKey()]: st.draft }).catch?.(() => {}); }, 250);
 }
 function setDraft(v) { st.draft = v; saveDraft(); }
-// Why: The page dies before the delay in saveDraft ends: write now, or the last typed words are lost.
 addEventListener('pagehide', () => { clearTimeout(draftTimer); try { api.storage.session.set({ [draftKey()]: st.draft })?.catch?.(() => {}); } catch {} });
 function appendToDraft(text) {
   setDraft(appendDraftText(st.draft, text));
@@ -117,7 +116,6 @@ async function boot() {
   void api.storage.local.remove([...LEGACY_STORAGE_KEYS]).catch?.(() => {});
   void renderer.ensure();
   windowId = await resolveWindowId();
-  // Why: Keep this order: the draft key needs windowId, and a late load overwrites text a quote just added.
   st.draft = await loadDraft();
   await connectBackground();
   await probe();
@@ -148,7 +146,6 @@ async function probe() {
   }
 }
 
-// Why: Only the newest pairing loop may go on: an older one would paint its own screen over the live code.
 let pairGen = 0;
 async function startPairing() {
   const gen = ++pairGen;
@@ -170,7 +167,6 @@ async function startPairing() {
         st.token = p.token;
         resetActionMatch();
         await api.storage.local.set({ [STORAGE_KEYS.token]: p.token, [STORAGE_KEYS.pairedId]: p.id });
-        // Why: Already paired: without a retry here a failed first load leaves the pairing code on screen forever.
         return enterPaired().catch(() => probe());
       }
       return setPhase('expired');
@@ -237,7 +233,6 @@ async function openSocket() {
     if (st.ws !== ws) return;
     let f = null;
     try { f = JSON.parse(ev.data); } catch { return; }
-    // Why: Frames sent while the socket was down are lost: only a new snapshot ends a turn that finished then.
     if (f.type === 'hello') { if (st.threadId) void openThread(st.threadId).catch(reportLoadError); return; }
     if (f.type === 'ask-title' && typeof f.threadId === 'string') { st.threads = V.retitleThread(st.threads, f.threadId, f.title); patchHead(); }
     if (!st.model || f.threadId !== st.threadId) return;
@@ -251,7 +246,6 @@ async function openSocket() {
     if (f.type === 'ask-scope') adoptServerScope(f.scope, f.label);
     renderTranscript();
   };
-  // Why: Closing the old socket fires this later: without the check it drops the new socket and its frames.
   ws.onclose = (ev) => {
     if (st.ws !== ws) return;
     st.ws = null;
@@ -263,17 +257,13 @@ async function openSocket() {
 
 async function onPairingEnded() {
   const used = st.token;
-  // Why: Another window may have re-paired and stores its token up to 1.5 s
-  // later: wait, and never delete that new token.
   await new Promise((res) => setTimeout(res, 2000));
   const s = await api.storage.local.get(STORAGE_KEYS.token);
-  // Why: Another window may have paired again and stored its new token here; removing that ends its pairing.
   if (s[STORAGE_KEYS.token] === used) await forgetToken();
   else { st.token = s[STORAGE_KEYS.token] || null; resetActionMatch(); }
   await probe();
 }
 
-// Why: A slow answer for the chat before must not put its messages into the chat that is open now.
 let loadGen = 0;
 
 async function openThread(id) {
@@ -338,7 +328,6 @@ async function send() {
   st.error = null;
   patchComposer();
   const files = st.files;
-  // Why: openThread resets st.scope, and a reconnect can call it during any wait below: keep the chosen one.
   const scope = st.scope;
   try {
     if (!st.threadId) {
@@ -347,13 +336,10 @@ async function send() {
       st.threads = V.upsertThread(st.threads, r.thread);
       if (loadGen !== gen0) { st.posting = false; patchComposer(); return; }
       await openThread(r.thread.id);
-      // Why: Another chat may have been opened meanwhile, and this message would then be sent into it.
       if (st.threadId !== r.thread.id) { st.posting = false; patchComposer(); return; }
-      // Why: openThread set the new chat's empty scope: left so, the next message takes it off its project.
       st.scope = scope;
       patchHead();
     }
-    // Why: The user can open another chat during the waits here: the message must not land in that one.
     const threadId = st.threadId;
     const ctx = await collectContext(st.withText);
     const quote = st.quote;
@@ -364,11 +350,8 @@ async function send() {
     if (st.model && st.threadId === threadId) st.model.noteLocalUserMessage({ id: r.userMessageId, text: body.text, attachments: echoAttachments(r.attachments) });
     const sw = r && r.scope;
     if (st.threadId === threadId && sw && typeof sw === 'object' && sw.pinned === true && typeof sw.projectKey === 'string') adoptServerScope(sw, sw.label);
-    // Why: Clear only after the message is sent, or a failed send loses the text. And clear the state
-    // before the input: el can be null here, and the sent text would come back.
     setDraft('');
     st.quote = null;
-    // Why: A file or screenshot added while the message was on its way is not sent yet: keep it.
     st.files = st.files.filter((f) => !files.includes(f));
     st.withText = false;
     if (el) { el.input.value = ''; sizeInput(el.input); }
@@ -516,7 +499,6 @@ async function matchAction() {
     actionCache.set(origin, { at: t, match });
     while (actionCache.size > ACTION_CACHE_MAX) actionCache.delete(actionCache.keys().next().value);
   }
-  // Why: The tab can change during the lookup: the run of the old page would pin the chat to its project.
   if (st.actionOrigin !== origin) return;
   st.action = match;
   await maybeAutoPin();
