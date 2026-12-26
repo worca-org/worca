@@ -1,7 +1,3 @@
-// test/kit-inspect.test.mjs — the jig's inspector (tools/kit/inspect.mjs, jig.mjs) in jsdom: what it says about an
-// element (component lookup, "not in the library", the outside rules that match), and its events: swallowed and
-// default-prevented only while armed, disarmed by Shift up, another key, blur, visibilitychange, a pointer event
-// without Shift, or the pointer over the focused text field. Plan Step 5b.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -37,7 +33,6 @@ function page({ rules = RULES, loadRules } = {}) {
     return e;
   };
   const key = (type, k, init = {}) => win.document.body.dispatchEvent(new win.KeyboardEvent(type, { key: k, bubbles: true, cancelable: true, ...init }));
-  // What the app sees: a document-capture listener, as the real app has.
   const seen = [];
   for (const t of STOPPED) win.document.addEventListener(t, (e) => seen.push(e.type), true);
   const arm = (target = $('b')) => fire(target, 'pointermove', { shiftKey: true });
@@ -94,7 +89,7 @@ test('outside the library the panel leads with an orange warning sign', async ()
 test('matchingRules: selector must match, @media is evaluated, @container comes back as text, bad selectors are skipped', () => {
   const { $, win } = page();
   const hits = matchingRules($('b'), RULES, win);
-  assert.deepEqual(hits.map((h) => h.rule.file), ['ui/public/runs/a.css', 'ui/public/runs/c.css']);   // b.css: media false; d/e: unparsable / pseudo-element; f: no match
+  assert.deepEqual(hits.map((h) => h.rule.file), ['ui/public/runs/a.css', 'ui/public/runs/c.css']);
   assert.deepEqual(hits[0].conditions, []);
   assert.deepEqual(hits[1].conditions, ['@container (min-width: 400px)']);
   assert.deepEqual(matchingRules($('plain'), RULES, win), []);
@@ -110,7 +105,7 @@ test('isTextField / overFocusedField: text-like inputs and contenteditable count
   const ce = win.document.createElement('div'); ce.setAttribute('contenteditable', ''); ce.innerHTML = '<b id="in-ce">x</b>';
   win.document.body.append(ce);
   assert.equal(isTextField(win.document.getElementById('in-ce')), true);
-  assert.equal(overFocusedField($('in'), win.document), false);   // nothing focused
+  assert.equal(overFocusedField($('in'), win.document), false);
   $('in').focus();
   assert.equal(overFocusedField($('in'), win.document), true);
   assert.equal(overFocusedField($('b'), win.document), false);
@@ -118,12 +113,12 @@ test('isTextField / overFocusedField: text-like inputs and contenteditable count
 
 test('events pass untouched until armed; while armed they are stopped, and the four are default-prevented', () => {
   const { fire, seen, arm, $ } = page();
-  const before = fire($('b'), 'click', { shiftKey: true });                // not armed yet: a click with Shift is not a move
+  const before = fire($('b'), 'click', { shiftKey: true });
   assert.equal(before.defaultPrevented, false);
   assert.deepEqual(seen, ['click']);
   seen.length = 0;
   arm();
-  assert.deepEqual(seen, []);                                              // the arming move itself is swallowed
+  assert.deepEqual(seen, []);
   for (const type of STOPPED) {
     const e = fire($('a'), type, { shiftKey: true });
     assert.equal(e.defaultPrevented, PREVENTED.includes(type), type);
@@ -139,7 +134,7 @@ test('dblclick is stopped and default-prevented while armed; a pointer move with
   assert.equal(fire($('a'), 'dblclick', { shiftKey: true }).defaultPrevented, true);
   assert.deepEqual(seen, []);
   insp.disarm();
-  fire($('b'), 'pointermove', { shiftKey: true, buttons: 1 });             // a drag in progress: Shift does not arm it
+  fire($('b'), 'pointermove', { shiftKey: true, buttons: 1 });
   assert.equal(insp.isArmed(), false);
   seen.length = 0;
   fire($('b'), 'pointerup', { shiftKey: true });
@@ -166,15 +161,15 @@ test('Shift up, another key, blur, visibilitychange and a pointer event without 
     assert.equal(e.defaultPrevented, false, name);
   }
   arm();
-  key('keydown', 'Shift', { shiftKey: true });                              // Shift itself keeps it armed
+  key('keydown', 'Shift', { shiftKey: true });
   assert.equal(insp.isArmed(), true);
-  win.document.body.dispatchEvent(new win.FocusEvent('blur'));              // an element's blur is not the window's
+  win.document.body.dispatchEvent(new win.FocusEvent('blur'));
   assert.equal(insp.isArmed(), true);
 });
 
 test('it does not arm over the text field that has the focus, and disarms when the pointer moves onto it', () => {
   const { insp, fire, seen, arm, $ } = page();
-  arm($('in'));                                                             // not focused: arms
+  arm($('in'));
   assert.equal(insp.isArmed(), true);
   insp.disarm();
   $('in').focus();
@@ -183,7 +178,7 @@ test('it does not arm over the text field that has the focus, and disarms when t
   assert.equal(insp.isArmed(), false);
   assert.deepEqual(seen, ['pointermove']);
   assert.equal(e.defaultPrevented, false);
-  arm($('b'));                                                              // the focus is in a field, the pointer is elsewhere: arms
+  arm($('b'));
   assert.equal(insp.isArmed(), true);
   fire($('in'), 'pointermove', { shiftKey: true });
   assert.equal(insp.isArmed(), false);

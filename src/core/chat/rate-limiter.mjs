@@ -1,15 +1,6 @@
-// src/core/chat/rate-limiter.mjs
-// Outbound delivery rate limiter, ported from pre-1.0
-// integrations/rate_limiter.js: token bucket + FIFO worker + 429 retry ladder
-// + ring buffer of recently sent messages. Policy limiting lives HOST-side
-// (design §4.5) — workers only surface platform 429s; this ladder retries them.
-// The only port deltas: injectable `now`, retry keyed on err.kind==='rate-limit'
-// (PluginOpError vocabulary) in addition to err.status===429, and logger
-// injection instead of console.warn.
+import { sleep } from '../async-util.mjs';
 
 const BACKOFF_DELAYS = [1000, 5000, 30000];
-
-const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export class RingBuffer {
   constructor(size = 100) {
@@ -61,7 +52,7 @@ const isRateLimited = (err) => err?.status === 429 || err?.kind === 'rate-limit'
 export function createRateLimiter({
   ratePerMin = 20,
   ringSize = 100,
-  _sleep = defaultSleep,
+  _sleep = sleep,
   logger = () => {},
 } = {}) {
   const ring = new RingBuffer(ringSize);
@@ -116,7 +107,6 @@ export function createRateLimiter({
   }
 
   return {
-    /** Queue one message; resolves true (sent) / false (dropped after 429s). */
     send(msg, sendFn) {
       return new Promise((resolve, reject) => {
         pendingQueue.push({ msg, sendFn, resolve, reject });

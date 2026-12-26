@@ -1,22 +1,8 @@
-// src/core/plugin-shim.mjs
-// Ephemeral child-process shim for task-source connector operations (spec §7.2).
-// One spawn per op: the child (plugin-shim-child.mjs) imports the connector
-// through <plugin>/current/, runs ONE op, writes ONE JSON frame to stdout, exits.
-//   stdin  : { apiVersion, module, op, config, state, args }
-//   stdout : { ok:true, result, stateDelta, logs }
-//          | { ok:false, error:{ kind, message }, logs }
-// Config+secrets+state travel via STDIN — never argv (visible in `ps`), never env
-// (inherited by grandchildren). The child env is scrubbed to {PATH, HOME}, the
-// proxy variables (never a proxy URL with credentials) and the CA bundle paths, so
-// plugin Y's secrets and the host environment are not handed to plugin X. That is
-// all the env does: on a single-user install the child runs as worca, and its code
-// can still open every plugins/*/data/secrets.json from disk. Only a container
-// with a plugin user (pluginChildSpawn) puts a uid boundary there. stateDelta
-// is applied HOST-side via writePluginState (the child has no WORCA_HOME and
-// never touches the store). WORCA_MOCK=1 short-circuits the spawn with canned
-// per-op responses so smoke/tests run offline with zero plugins installed.
+// Why: Secrets go over stdin: arguments show in ps, and every grandchild inherits the environment.
 
 import { redactAskText } from './ask/redact.mjs';
+import { crashLine, crashWords } from '../shared/error-text.mjs';
+import { clipMiddle } from './run-text.mjs';
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -33,17 +19,9 @@ const CHILD_PATH = fileURLToPath(new URL('./plugin-shim-child.mjs', import.meta.
 
 export { DEFAULT_OP_TIMEOUT_MS };
 
-/** Error kinds an op can surface (spec §11) plus the host-synthesized
- *  'unimplemented' (the connector lacks the op — distinct from an implemented
- *  op that CRASHED, because callers like the capabilities probe must default
- *  differently for the two); anything else normalizes to 'plugin'. */
 const KINDS = new Set(['auth', 'rate-limit', 'network', 'plugin', 'timeout', 'protocol', 'unimplemented']);
 
 export class PluginOpError extends Error {
-  /**
-   * @param {'auth'|'rate-limit'|'network'|'plugin'|'timeout'|'protocol'|'unimplemented'} kind
-   * @param {string} message
-   */
   constructor(kind, message) {
     super(message);
     this.name = 'PluginOpError';
@@ -51,22 +29,15 @@ export class PluginOpError extends Error {
   }
 }
 
-// ── WORCA_MOCK=1: canned responses, never spawns ─────────────────────────────
-
-let _mockResponses = null; // op -> value | (args) => value; null = defaults only
-// The canned answers (plugin-shim-mock.mjs), imported on the first mock call only: a real run never loads the fixtures.
+let _mockResponses = null;
 let _mockModule = null;
 const mockFixtures = () => (_mockModule ??= import('./plugin-shim-mock.mjs'));
 
-/** Tests: override/extend the canned per-op responses. Pass null to reset (A6: the mock ticket numbers restart at 123). */
 export function setMockSourceResponses(map) {
   _mockResponses = map && typeof map === 'object' ? map : null;
-  // fixtures not loaded yet have nothing to reset; once loaded the reset runs before any later mock call reads them
   if (!_mockResponses && _mockModule) _mockModule.then((m) => m.resetMockTickets());
 }
 
-
-/** Same env-flag semantics as claude-runner.mjs#mockEnabled — one shared rule. */
 function mockMode() {
   return envFlag('WORCA_MOCK', 'ORCH_MOCK');
 }
@@ -74,8 +45,6 @@ function mockMode() {
 async function mockCall(op, args) {
   const entry = _mockResponses && op in _mockResponses ? _mockResponses[op] : (await mockFixtures()).MOCK_DEFAULTS[op];
   if (entry === undefined) {
-    // Mirror the real child's answer for an unimplemented op — Task 13's
-    // capabilities tolerant-default keys on exactly this kind.
     throw new PluginOpError('unimplemented', `mock: no canned response for op "${op}"`);
   }
   try {
@@ -86,9 +55,6 @@ async function mockCall(op, args) {
   }
 }
 
-// ── real path ──────────────────────────────────────────────────────────────────
-
-/** Resolve lock entry + manifest task-source, mapping every failure to kind 'plugin'. */
 function loadSource(plugin, sourceId) {
   const lock = readPluginsLock();
   const entry = lock[plugin];
@@ -105,29 +71,19 @@ function loadSource(plugin, sourceId) {
   }
   const source = (manifest.taskSources || []).find((s) => s.id === sourceId);
   if (!source) throw new PluginOpError('plugin', `plugin "${plugin}" has no task source "${sourceId}"`);
-  // Highest host API the manifest's range allows: an API-1 connector keeps
-  // receiving apiVersion 1 after a host API bump (design §4.3).
   const apiVersion = negotiatedApi(manifest.engines?.worcaApi) ?? WORCA_PLUGIN_API;
   return { dir, source, apiVersion };
 }
 
-// ── the op time limit ──────────────────────────────────────────────────────────
-
-/** One op's kill limit: the caller's value (any finite number above 0), else the
- *  source's `timeoutMs` (normalizeManifest is the range gate), else the default. */
 export function opTimeoutMs(source, callerMs) {
   if (Number.isFinite(callerMs) && callerMs > 0) return callerMs;
   return Number.isInteger(source?.timeoutMs) ? source.timeoutMs : DEFAULT_OP_TIMEOUT_MS;
 }
 
-/** A host feature's fixed limit, raised to a source's longer value and never lowered.
- *  Not Math.max: that is NaN for an undeclared value, and a NaN timer fires at once. */
 export function raisedTimeoutMs(floorMs, declaredMs) {
   return Number.isInteger(declaredMs) && declaredMs > floorMs ? declaredMs : floorMs;
 }
 
-/** The installed source's declared `timeoutMs`, or null: none declared, or the source
- *  cannot be loaded (the callSource that follows reports why). Never throws. */
 export function sourceTimeoutMs(plugin, sourceId) {
   try {
     const { timeoutMs } = loadSource(plugin, sourceId).source;
@@ -137,27 +93,12 @@ export function sourceTimeoutMs(plugin, sourceId) {
   }
 }
 
-/** Child env: PATH + HOME (spec §7.2), the proxy variables and the CA bundle
- *  paths. Notably NOT WORCA_*, tokens, npm_*. Exported for the channel-worker
- *  supervisor (chat/channel-host.mjs), which spawns persistent children under the
- *  same rule. `env` is the host env to read (tests pass a plain object: a Windows
- *  process.env answers every casing of a name). */
 export function scrubbedEnv(platform = process.platform, env = process.env) {
   const child = {};
   if (env.PATH) child.PATH = env.PATH;
   if (env.HOME) child.HOME = env.HOME;
-  // The proxy and CA variables are connectivity config: the child routes its
-  // fetch() through them (env-proxy.mjs), or it fails on a proxy-only network,
-  // and a proxy that re-signs TLS needs its CA. A proxy URL with credentials is a
-  // secret, though, so then NO proxy URL passes (one alone would half-route the
-  // child): it goes direct, and worca says why (withheldProxyNotice). NO_PROXY
-  // and the CA paths never carry one.
   const names = proxyUrlHasLogin(env) ? NO_PROXY_NAMES : [...PROXY_URL_NAMES, ...NO_PROXY_NAMES];
   for (const k of [...names, ...CA_NAMES]) if (env[k]) child[k] = env[k];
-  // Windows has no HOME and a child cannot even start without SYSTEMROOT (Node
-  // docs); the rest are the non-secret system vars node/npm need to resolve
-  // temp dirs, the shell, and the .cmd/.exe lookup. Still no WORCA_*, tokens
-  // or npm_* — the §7.2 rule is unchanged, only the platform baseline differs.
   if (platform === 'win32') {
     for (const k of WIN32_ENV_BASELINE) if (env[k]) child[k] = env[k];
   }
@@ -165,46 +106,29 @@ export function scrubbedEnv(platform = process.platform, env = process.env) {
 }
 
 const NO_PROXY_NAMES = ['NO_PROXY', 'no_proxy'];
-/** The CA names engines/spawn.mjs SPAWN_ENV_BASE passes too: node reads the first,
- *  the tools a connector may run (gh, curl, git, Python) the rest. */
 const CA_NAMES = ['NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'GIT_SSL_CAINFO', 'CURL_CA_BUNDLE', 'REQUESTS_CA_BUNDLE'];
 
 let withheldProxyNoticed = false;
 
-/** The warning, once per process, when scrubbedEnv() withholds the proxy URLs
- *  for their credentials; null otherwise (and after the first call). It names
- *  the variables only, never a value. The UI server prints it at boot, before
- *  any plugin spawn; every other process at its first one (warnWithheldProxy). */
 export function withheldProxyNotice() {
   if (withheldProxyNoticed || !proxyUrlHasLogin()) return null;
   withheldProxyNoticed = true;
   return 'proxy: HTTP(S)_PROXY carries credentials, which plugin code never receives, and the corporate proxy is not running; plugin connectors and chat channels go direct';
 }
 
-/** Every plugin spawn calls this: withheldProxyNotice() on stderr, the process's
- *  own output. Never through the caller's logger, which can be a no-op (Ask's task
- *  lookups pass one) and would spend the once-per-process warning unseen. */
 export function warnWithheldProxy() {
   const text = withheldProxyNotice();
   if (text) console.error(`worca: ${text}`);
 }
 
-/** Tests: the next withheldProxyNotice() fires again. */
 export function _resetWithheldProxyNotice() {
   withheldProxyNoticed = false;
 }
 
-/** Non-secret Windows system vars a child needs to run at all (spec §7.2 note). */
 export const WIN32_ENV_BASELINE = Object.freeze([
   'USERPROFILE', 'SYSTEMROOT', 'SYSTEMDRIVE', 'COMSPEC', 'PATHEXT', 'TEMP', 'TMP', 'APPDATA', 'LOCALAPPDATA',
 ]);
 
-/** The spawn for one plugin child (connector op, chat worker, channel check): node with
- *  `nodeArgs` under the scrubbed env. On a container with a plugin user (agent-user.mjs
- *  pluginIdentity) it runs as that user with its own HOME, in its own process group so
- *  killPluginChild reaches it behind sudo: there it cannot open plugins/<name>/data or worca's
- *  home. Without one it runs as worca, which can read both.
- *  @returns {{file:string, args:string[], options:{env:object, detached?:boolean}, user:object|null}} */
 export function pluginChildSpawn(nodeArgs, { env = process.env, platform = process.platform } = {}) {
   const childEnv = scrubbedEnv(platform, env);
   const user = platform !== 'win32' ? pluginIdentity(env) : null;
@@ -213,26 +137,12 @@ export function pluginChildSpawn(nodeArgs, { env = process.env, platform = proce
   return { file: s.file, args: s.args, options: { env: s.env, detached: true }, user };
 }
 
-/** SIGKILL a child from pluginChildSpawn. Under the plugin user the server can signal sudo
- *  but not the node behind it, so the group goes down through sudo too. */
 export function killPluginChild(child, user, killGroup = killAgentGroup) {
   const alive = child.exitCode == null && child.signalCode == null;
-  try { child.kill('SIGKILL'); } catch { /* gone */ }
+  try { child.kill('SIGKILL'); } catch {}
   if (user && alive) killGroup(child.pid, user);
 }
 
-/** The profile invariant, enforced in the shim itself so EVERY caller — the
- *  CLI's `worca plugin exec`, future workers — is safe by construction, not
- *  just the HTTP routes. Presence alone is not enough: a typo'd or deleted
- *  profile passes a presence check, silently runs against an EMPTY bucket
- *  (false "not configured" verdicts) and then persists state into a phantom
- *  bucket the DELETE route can never purge — so membership in the roster is
- *  checked here too. `allowLegacyDefault` is the host-internal exception, used twice:
- *  write-back for a pipeline row that predates profiles targets the
- *  DEFAULT_PROFILE bucket, because that is where the pre-upgrade flat config
- *  migrated — i.e. the instance the task actually came from (sources.mjs). The
- *  Ticket updates GET also uses it to ask `capabilities` before the first profile
- *  exists (ticket-updates-routes.mjs). */
 function assertProfileInvariant({ plugin, sourceId, source, profile, allowLegacyDefault }) {
   if (source.multiProfile === true) {
     if (!profile) {
@@ -253,12 +163,6 @@ function assertProfileInvariant({ plugin, sourceId, source, profile, allowLegacy
   }
 }
 
-/**
- * stdout parsed as one whole protocol frame, or null. A frame is what the child
- * writes: an object with a boolean `ok` AND a `logs` array. `ok` alone is not
- * enough: a connector that printed e.g. a Slack body `{"ok":true}` and crashed
- * must stay a protocol error.
- */
 function completeFrame(stdout) {
   try {
     const frame = JSON.parse(stdout);
@@ -268,36 +172,22 @@ function completeFrame(stdout) {
   }
 }
 
-/**
- * Run ONE connector op in an ephemeral child. Resolves with the op result;
- * rejects with PluginOpError. `logger(level, msg)` is optional — connector
- * ctx.log lines route there (default: console.error, since stdout is the UI's).
- * `allowLegacyDefault` (host-internal, never surfaced to CLI or a request) lets the
- * legacy write-back path name DEFAULT_PROFILE on a multiProfile source, and lets the
- * Ticket updates GET probe `capabilities` for a source whose roster is still empty
- * (plans/ticket-updates-plan.md Deviation 2) — see assertProfileInvariant.
- * The child is killed after `timeoutMs`: the caller's value, else the source's
- * manifest `timeoutMs`, else 30 s (opTimeoutMs).
- * @returns {Promise<any>}
- */
+function saidShort(said) {
+  if (said.length <= 400) return said;
+  const crash = crashWords(said);
+  if (crash) return clipMiddle(crash, 400);
+  const [ends, why] = [clipMiddle(said, 400), clipMiddle(crashLine(said), 200)];
+  return ends.includes(why) ? ends : `${why} (${clipMiddle(said, 200)})`;
+}
+
 export async function callSource({ plugin, sourceId, op, args = {}, profile, timeoutMs, logger, allowLegacyDefault = false } = {}) {
   const log = typeof logger === 'function'
     ? logger
     : (level, msg) => console.error(`[plugin:${plugin}] ${level}: ${msg}`);
-  // Which configuration of the source to run against (plugin-config.mjs
-  // profiles). Absent -> DEFAULT_PROFILE, which is what every single-profile
-  // source uses, so this parameter is invisible unless a plugin opts in.
   const prof = profile || DEFAULT_PROFILE;
-  // A vaulted secret in the config below is read synchronously: load the vault key first (only with a vault file).
   await (await import('./settings.mjs')).primeSettingsVaultIfEnabled();
 
   if (mockMode()) {
-    // Canned responses, no spawn, no plugin needed. The profile invariant still
-    // holds whenever the plugin IS installed (behavioral parity so mock runs
-    // catch missing/typo'd profiles too); an uninstalled plugin — the offline
-    // smoke's whole point — skips it. reportResult additionally records its
-    // args into the plugin state — mirroring the real-child stateDelta path —
-    // so the offline smoke (Task 19) can assert write-back ran.
     let mockSource = null;
     try { mockSource = loadSource(plugin, sourceId).source; } catch { mockSource = null; }
     if (mockSource) assertProfileInvariant({ plugin, sourceId, source: mockSource, profile, allowLegacyDefault });
@@ -311,11 +201,8 @@ export async function callSource({ plugin, sourceId, op, args = {}, profile, tim
   assertProfileInvariant({ plugin, sourceId, source, profile, allowLegacyDefault });
   const payload = JSON.stringify({
     apiVersion,
-    module: resolve(dir, source.module), // './'-relative, '..'-free (normalizeManifest)
+    module: resolve(dir, source.module),
     op,
-    // The connector sees ONE profile's config/state and is told which — a
-    // connector that keeps its own storage (jira-source hangs a $JTR_CONFIG_DIR
-    // off it) needs the id, not just the values.
     profile: prof,
     config: readPluginConfig(plugin, source.configSchema, prof),
     state: readPluginState(plugin, prof),
@@ -325,8 +212,6 @@ export async function callSource({ plugin, sourceId, op, args = {}, profile, tim
   warnWithheldProxy();
 
   const frame = await new Promise((resolveFrame, rejectFrame) => {
-    // WORCA_PLUGIN_INSPECT=1 attaches the debugger to the connector child
-    // (`worca plugin exec --inspect` sets it; spec §7.2 debuggability).
     const run = pluginChildSpawn([...(process.env.WORCA_PLUGIN_INSPECT ? ['--inspect-brk'] : []), CHILD_PATH]);
     const child = spawn(run.file, run.args, { ...run.options, stdio: ['pipe', 'pipe', 'pipe'] });
     let stdout = '';
@@ -335,15 +220,12 @@ export async function callSource({ plugin, sourceId, op, args = {}, profile, tim
     let settled = false;
     const killTimer = setTimeout(() => { timedOut = true; killPluginChild(child, run.user); }, limit);
     const settle = (fn, v) => { if (!settled) { settled = true; clearTimeout(killTimer); fn(v); } };
-    child.stdout.setEncoding('utf8').on('data', (c) => { stdout += c; });
-    child.stderr.setEncoding('utf8').on('data', (c) => { stderr += c; });
+    child.stdout?.setEncoding('utf8').on('data', (c) => { stdout += c; });
+    child.stderr?.setEncoding('utf8').on('data', (c) => { stderr += c; });
     child.on('error', (err) => settle(rejectFrame, new PluginOpError('protocol', `plugin "${plugin}": spawn failed: ${err.message}`)));
     child.on('close', (code, signal) => {
       const answered = completeFrame(stdout);
       if (timedOut) {
-        // A frame written just before the deadline can still be followed by a
-        // slow exit (leftover handle, grace period): the answer wins. An op
-        // that never answers has no frame and still ends as a timeout.
         if (answered) {
           log('warn', `plugin "${plugin}" op "${op}": the child was killed after answering `
             + `(timeout ${limit}ms); its answer is kept`);
@@ -352,27 +234,23 @@ export async function callSource({ plugin, sourceId, op, args = {}, profile, tim
         return settle(rejectFrame, new PluginOpError('timeout', `plugin "${plugin}" op "${op}" exceeded ${limit}ms (child killed)`));
       }
       if (code !== 0) {
-        // The child can die AFTER its frame is fully written: Node 24 on Windows
-        // asserts in libuv during process.exit(0) once a connector made one HTTPS
-        // fetch (exit 0xC0000409). A complete frame on stdout is the answer; keep
-        // it and say so. Anything less is still "crashed before the frame".
         if (answered) {
-          // The crash line is usually the last one, not the first. Connector
-          // stderr can carry credentials: only a redacted, capped line is logged.
           const lines = stderr.split(/\r?\n/).filter((l) => l.trim());
           const line = lines.length ? lines[lines.length - 1] : '';
           log('warn', `plugin "${plugin}" op "${op}": the child crashed on exit after answering `
-            + `(exit ${code ?? signal})${line ? `: ${redactAskText(line.trim().slice(0, 400)).slice(0, 160)}` : ''}; its answer is kept`);
+            + `(exit ${code ?? signal})${line ? `: ${redactAskText(line.trim()).slice(0, 160)}` : ''}; its answer is kept`);
           return settle(resolveFrame, answered);
         }
+        const said = redactAskText(stderr);
         return settle(rejectFrame, new PluginOpError('protocol',
-          `plugin "${plugin}" op "${op}": child exited ${code ?? signal}${stderr ? `: ${stderr.slice(0, 400)}` : ''}`));
+          `plugin "${plugin}" op "${op}": child exited ${code ?? signal}${said ? `: ${saidShort(said)}` : ''}`));
       }
       if (answered) return settle(resolveFrame, answered);
       settle(rejectFrame, new PluginOpError('protocol',
-        `plugin "${plugin}" op "${op}": non-JSON on stdout (stdout is protocol-reserved; use ctx.log); got: ${stdout.slice(0, 200)}`));
+        `plugin "${plugin}" op "${op}": non-JSON on stdout (stdout is protocol-reserved; use ctx.log); got: ${redactAskText(stdout).slice(0, 200)}`));
     });
-    child.stdin.end(payload); // config/secrets/state via stdin only
+    child.stdin?.on('error', () => {});
+    child.stdin?.end(payload);
   });
 
   for (const l of Array.isArray(frame.logs) ? frame.logs : []) {
@@ -382,7 +260,10 @@ export async function callSource({ plugin, sourceId, op, args = {}, profile, tim
     throw new PluginOpError(frame.error?.kind || 'plugin', frame.error?.message || `plugin "${plugin}" op "${op}" failed`);
   }
   if (frame.stateDelta && typeof frame.stateDelta === 'object' && Object.keys(frame.stateDelta).length) {
-    writePluginState(plugin, frame.stateDelta, prof); // host-side persist; child never touches the store
+    try { writePluginState(plugin, frame.stateDelta, prof); } catch (err) {
+      if (err?.code !== 'JSON_UNREADABLE') throw err;
+      log('error', `state not saved: ${err.message}`);
+    }
   }
   return frame.result;
 }

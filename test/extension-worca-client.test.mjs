@@ -25,6 +25,13 @@ test('sends the bearer token and never credentials', async () => {
   assert.equal(seen.o.headers.Authorization, 'Bearer wex_abc');
   assert.equal(seen.o.credentials, 'omit');
 });
+test('a stored address that is not this machine gets neither a request nor the token', async () => {
+  const sent = [];
+  const c = createWorcaClient({ fetch: async (u) => { sent.push(u); return new Response('{}'); }, getConfig: async () => ({ baseUrl: 'http://worca.example.com', token: 'wex_abc' }) });
+  await assert.rejects(c.call('/api/projects'), (e) => e.kind === 'offline');
+  await assert.rejects(c.wsUrl(), (e) => e.kind === 'offline');
+  assert.deepEqual(sent, []);
+});
 test('every call names the extension in X-Worca-Extension (Chrome may send no Origin to Worca\'s own tab)', async () => {
   const seen = [];
   const c = createWorcaClient({ fetch: async (u, o) => { seen.push(o.headers); return new Response('{}'); }, getConfig: async () => ({ baseUrl: 'http://127.0.0.1:4317', token: null }), selfOrigin: 'chrome-extension://abcdefghijklmnop' });

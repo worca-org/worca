@@ -1,6 +1,3 @@
-// test/ask-projects-key.test.mjs
-// P1/T3: listProjects() exposes the registry key (ask-worca-design.md §6.8) so the
-// chat catalog and propose_run resolve projects by key without re-deriving it.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -18,7 +15,7 @@ test('every row carries key = projectKey(path) and exactly {exists, key, name, p
   assert.deepEqual(Object.keys(list[0]).sort(), ['exists', 'key', 'name', 'path', 'vcs']);
   assert.equal(list[0].key, projectKey(dir));
   assert.match(list[0].key, /^[a-z0-9][a-z0-9-]*-[0-9a-f]{8}$/);
-  _resetForTests();                                    // reopen the DB: the key must come from the row, not from memory
+  _resetForTests();
   const again = await listProjects();
   assert.deepEqual(again, list, 'the persisted row carries the key');
 });

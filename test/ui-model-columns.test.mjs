@@ -2,7 +2,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { openModelColumns } from '../ui/public/models/model-columns.mjs';
-import { cssRules } from './helpers/css-rules.mjs';
+import { cssRules, zIndexOf } from './helpers/css-rules.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 const sign = (engine) => ({ kind: 'signin', engine });
 const prov = (provider, api, codex = false) => ({ kind: 'provider', provider, api, codex, prefer: 'claude' });
@@ -34,7 +34,6 @@ function rig({ value = null, engines = () => ENGINES, onAddModel } = {}) {
   const key = (k, t = doc.activeElement) => { const e = new win.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }); t.dispatchEvent(e); return e; };
   return { win, doc, anchor, picks, adds, open, pop, col, rows, row, names, key };
 }
-/** A getter in readyEngines' style that has no rows until land() runs its waiter. */
 function lateRows() {
   let rows = null; let waiter = null;
   return { get: (onLoad) => { if (!rows && onLoad) waiter = onLoad; return rows; }, land: () => { rows = ENGINES; if (waiter) waiter(); } };
@@ -75,7 +74,7 @@ test('a model on two harnesses: listed under each with "also on …", ticked und
   assert.deepEqual(r.picks, [{ model: 'openai-gpt-6.1-sol', engine: 'claude' }]);
 });
 test('keys: Up/Down/Home/End in a column, Right/Enter into the next, Left back; Enter picks after the trigger has the focus; no key reaches the page', () => {
-  const r = rig({ engines: () => null }); let at = null; let leaked = 0;   // no readiness known: every harness is listed
+  const r = rig({ engines: () => null }); let at = null; let leaked = 0;
   r.open({ onPick: (v) => { at = { v, open: !!r.pop(), focus: r.doc.activeElement === r.anchor }; } });
   r.doc.addEventListener('keydown', () => { leaked += 1; });
   r.key('ArrowDown');
@@ -170,7 +169,8 @@ test('placed below its trigger; the columns take the room there is, up to 420px'
 test('the skin: fixed, as wide as there is room up to 672px and scrolling sideways below it; three columns; tokens only', () => {
   const rules = cssRules(readStyleCss()).filter((x) => !x.media);
   const body = (sel) => rules.filter((x) => x.sel === sel).map((x) => x.body).join(';');
-  assert.match(body('.mdl-cols-pop'), /position:fixed;z-index:58;width:min\(672px,calc\(100vw - 16px\)\);overflow-x:auto/);
+  assert.match(body('.mdl-cols-pop'), /position:fixed;z-index:[^;]+;width:min\(672px,calc\(100vw - 16px\)\);overflow-x:auto/);
+  assert.equal(zIndexOf(body('.mdl-cols-pop')), 58);
   assert.match(body('.mdl-cols-pop .mdl-cols'), /grid-template-columns:204px 214px minmax\(238px,1fr\)/);
   assert.match(body('.mdl-cols-pop .mdl-cols'), /align-items:stretch/);
   assert.match(body('.mdl-cols-pop .mdl-cols'), /column-gap:0/);

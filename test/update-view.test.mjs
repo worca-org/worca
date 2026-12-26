@@ -1,9 +1,8 @@
-// test/update-view.test.mjs
-// The About card's manual update models (issue #841): the version picker rows, the default pick,
-// the action per pick, and the Update row per status and eligibility. Pure: no jsdom.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pickerRows, defaultSelection, pickAction, updateRowModel, manualCommand } from '../ui/public/update-view.mjs';
+import { JSDOM } from 'jsdom';
+import { pickerRows, defaultSelection, pickAction, updateRowModel, manualCommand, waitForServer, createUpdateUi } from '../ui/public/update-view.mjs';
+import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
 const distTags = { latest: '1.14.0', rc: '1.15.0-rc.2' };
 const V = [
@@ -74,4 +73,41 @@ test('updateRowModel: outdated eligible / up to date + rc / ahead / shared / can
   const src = updateRowModel({ vs: { status: 'source', current: '1.14.0' }, info: { ...info, canUpdate: false, reason: 'source', message: 'git pull' } });
   assert.deepEqual([src.choose, src.command], [false, null]);
   assert.equal(updateRowModel({ vs: null, info }).hidden, true);
+});
+
+const health = (startedAt, version) => ({ ok: true, status: 200, json: async () => ({ startedAt, version }) });
+async function waited(answers) {
+  let asked = 0;
+  const fetchImpl = async () => { asked += 1; const a = answers.shift(); if (a instanceof Error) throw a; return a; };
+  return { ...await waitForServer({ fetchImpl, bootStartedAt: 'boot-a', sleep: async () => {} }), asked };
+}
+
+test('the old server still answers while it stops: the update counts as running only once another start answers', async () => {
+  assert.deepEqual(await waited([health('boot-a', '1.13.1'), health('boot-a', '1.13.1'), health('boot-b', '1.14.0')]), { back: true, version: '1.14.0', asked: 3 });
+});
+
+test('Worca being down does not end the wait for its return', async () => {
+  const down = () => new TypeError('Failed to fetch');
+  assert.deepEqual(await waited([down(), down(), { ok: false, status: 502 }, health('boot-b', '1.14.0')]), { back: true, version: '1.14.0', asked: 4 });
+});
+
+test('the wait for the updated Worca runs on the timer of its page, so it ends with the page; the return reloads it', async () => {
+  const { window } = new JSDOM(readIndexHtml());
+  const doc = window.document;
+  const timers = [];
+  window.setTimeout = (fn, ms) => timers.push({ fn, ms });
+  let startedAt = 'boot-a';
+  let reloads = 0;
+  const post = { ok: true, status: 202, json: async () => ({ target: '1.14.0', autoRestart: true, startCommand: 'worca ui' }) };
+  createUpdateUi({ doc, fetchImpl: async (u) => (u === '/api/health' ? health(startedAt, '1.14.0') : post), copyFromButton: null, reload: () => { reloads += 1; } }).wire();
+  doc.getElementById('updateConfirmGo').disabled = false;
+  doc.getElementById('updateConfirmGo').click();
+  const settle = async () => { for (let i = 0; i < 4; i += 1) await new Promise((r) => setImmediate(r)); };
+  await settle();
+  assert.equal(doc.getElementById('update-overlay').classList.contains('hidden'), false);
+  assert.deepEqual(timers.map((t) => t.ms), [1500]);
+  startedAt = 'boot-b';
+  timers[0].fn();
+  await settle();
+  assert.deepEqual([timers.length, reloads], [1, 1]);
 });

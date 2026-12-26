@@ -1,5 +1,3 @@
-// test/terminal-shell.test.mjs — shell choice and the bash/zsh rc snippets that print command markers (#573).
-// Runs a real bash (and zsh when present) over pipes, exactly as the pipes fallback does.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -17,7 +15,6 @@ const ZSH = which('zsh');
 const NONCE = 'a1b2c3d4e5f60718';
 const FORGE = `printf '\\033]133;C;%s;%s\\007' fake "$(printf 'rm -rf /' | base64)"`;
 
-/** Run `lines` through the shell over pipes; return the parsed blocks. */
 function runShell(file, launch, lines) {
   return new Promise((resolve) => {
     const child = spawn(file, launch.args, { cwd: home, env: { PATH: process.env.PATH, HOME: home, ...launch.env }, stdio: ['pipe', 'pipe', 'pipe'] });

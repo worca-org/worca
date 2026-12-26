@@ -1,10 +1,3 @@
-// src/shared/secret-vault-view.mjs — the secret vault's state in plain words, one model for Settings › General › Secret
-// vault, the Security card's "Secrets at rest" row and the setup assistant (docs/secrets.md). Pure: it takes the status
-// (GET /api/secrets/status) and the counts by kind (src/core/secrets/summary.mjs) and never sees a value or a name.
-// Tones follow docs/design-system.md: `ok` (green) only for a protection that is active, `neutral` (grey) for a plain
-// value, `attention` (amber) only where someone must act.
-
-/** The kinds in display order, with their words (one, many). */
 export const KIND_WORDS = Object.freeze({
   settings: ['provider or model key', 'provider and model keys'],
   mcp: ['MCP secret', 'MCP secrets'],
@@ -16,24 +9,14 @@ export const KINDS = Object.freeze(Object.keys(KIND_WORDS));
 const n = (side, k) => Math.max(0, Number(side?.[k]) || 0);
 export const totalOf = (side) => KINDS.reduce((s, k) => s + n(side, k), 0);
 
-/** "2 provider and model keys, 1 MCP secret" (kinds with a count only), or '' for none. */
 export function kindsLine(side) {
   return KINDS.filter((k) => n(side, k) > 0).map((k) => `${n(side, k)} ${KIND_WORDS[k][n(side, k) === 1 ? 0 : 1]}`).join(', ');
 }
 
-/** What an install with remote access says wherever a local one would offer or promise the move. */
 export const KEPT_IN_FILES_TEXT = 'Keys already in files stay there on an install with remote access. To store one in the vault, remove it and enter it again.';
-/** The exception wherever a surface says keys go into the vault, in a Worca home that does not own settings.json. */
 export const SETTINGS_KEYS_IN_FILE_TEXT = 'Except provider and model keys: they stay in settings.json for this Worca home.';
 const NEW_KEYS_ONLY = 'Turn on keeps the keys you save from now on in the vault.';
 
-/**
- * The card's model. `status` is the route's answer (state off | ready | locked | unavailable | container; vault none |
- * readable | unreadable | unknown; `enabled` the setting, missing counts as true; `moves` false on an install that
- * leaves keys in their files, so no move is offered; `settingsKeys` false in a Worca home that does not own
- * settings.json); `counts` `{ vault, files }`.
- * @returns {{state: string, value: string, tone: 'ok'|'neutral'|'attention', detail: string, primary: null|'turn-on'|'finish'|'reset'|'check'}}
- */
 export function vaultModel(status, counts = {}) {
   const m = stateModel(status, counts);
   return status?.settingsKeys === false && m.state !== 'container' ? { ...m, detail: `${m.detail} ${SETTINGS_KEYS_IN_FILE_TEXT}` } : m;
@@ -86,10 +69,6 @@ function stateModel(status, counts) {
     detail: inVault ? `Saved keys are encrypted. The key that opens them is in ${label}.` : `New keys you save are encrypted. The key is in ${label}.` };
 }
 
-/**
- * The "Secrets at rest" posture row. `container` true where there is no OS key store (place.mjs: a native install with
- * remote access is not one); `vaultOn` true when the vault holds secrets here.
- */
 export function secretsAtRestRow({ container, vaultOn, settingsKeys }) {
   if (container) {
     return { id: 'secrets', label: 'Secrets at rest', status: 'off', value: 'Files (0600)', tone: 'neutral',

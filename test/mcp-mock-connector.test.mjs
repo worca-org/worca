@@ -1,5 +1,3 @@
-// test/mcp-mock-connector.test.mjs — D35: the stand-in a pretend try loads for each connector. It offers the recorded
-// tools, writes down every call, reads included, and sends nothing.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';

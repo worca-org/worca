@@ -12,7 +12,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 const roots = [];
 after(() => { for (const r of roots) rmSync(r, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
 
-/** A throwaway repo laid out like this one: { 'src/a.mjs': '…', … }. */
 function repo(files) {
   const root = tmpDir('worca-cc-related-');
   roots.push(root);
@@ -108,12 +107,10 @@ test('changedFiles: tracked changes against the base, plus untracked files', () 
   assert.deepEqual(changedFiles(root, first), ['src/a.mjs', 'src/b.mjs', 'src/new.mjs']);
 });
 
-// #919: tests read the shell sources through one reader module per file (read-style-css.mjs, read-index-html.mjs,
-// read-server-source.mjs); each names its own file, so the edges stay one per source.
 const REPO = new URL('../', import.meta.url).pathname;
-test('a change to ui/public/style.css does not select the readers of index.html or ui/server.mjs', () => {
+test('a change to ui/public/style.css selects the tests that load the server, which serves it, and not the readers of index.html', () => {
   const { tests } = relatedTests(REPO, [STYLE_CSS]);
-  assert.ok(!tests.includes('test/script-bench-dir-cwd.test.mjs'));
+  assert.ok(tests.includes('test/api-shared-static.test.mjs'));
   assert.ok(!tests.includes('test/index-html.test.mjs'));
 });
 test('a change to ui/public/style.css still selects a test that reads it through public-assets', () => {
@@ -148,4 +145,9 @@ test('the shell monoliths keep their reader edges when the file is gone (a split
   mkdirSync(join(d, 'src/core'), { recursive: true }); mkdirSync(join(d, 'test'), { recursive: true });
   writeFileSync(join(d, 'src/core/read-style-css.mjs'), `export const STYLE_CSS = new URL('../../${STYLE_CSS}', import.meta.url);\n`);
   assert.ok(referencesOf(d, 'src/core/read-style-css.mjs', readFileSync(join(d, 'src/core/read-style-css.mjs'), 'utf8')).has(STYLE_CSS));
+});
+test('any change brings the comment guard, which reads the whole tree and imports none of it', () => {
+  const root = repo({ ...FIXTURE, 'test/comments.test.mjs': '' });
+  assert.deepEqual(related(root, ['src/b.mjs']).tests, ['test/chain.test.mjs', 'test/comments.test.mjs']);
+  assert.deepEqual(related(root, []).tests, []);
 });

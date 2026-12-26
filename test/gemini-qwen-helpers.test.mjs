@@ -1,6 +1,3 @@
-// test/gemini-qwen-helpers.test.mjs — on a Gemini CLI or Qwen Code run worca's helper jobs (title, night decider) run on
-// Claude (model-env.mjs helperEngineFor): Claude's engine, no gemini/qwen bin, never the run's model. The Test button on
-// one of their models runs in a scratch cwd and names that CLI's sign-in when it is signed out.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';

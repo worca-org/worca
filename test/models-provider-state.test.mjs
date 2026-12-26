@@ -1,6 +1,3 @@
-// test/models-provider-state.test.mjs — the Providers tab's state words and folded summary lines (models-menu P3
-// Task 1): providerState / providerSummary / providerModelCounts (ui/public/models/provider-state.mjs) and the broker
-// pill's pure state, brokerState (ui/public/bridge-view.mjs), which the pill in each provider row's body is built from.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -12,7 +9,6 @@ const doms = [];
 afterEach(() => { for (const d of doms.splice(0)) d.window.close(); });
 const docOf = () => { const d = new JSDOM(''); doms.push(d); return d.window.document; };
 
-/** GET /api/providers with all eight blocks: nothing set up, broker off. */
 const base = Object.freeze({
   copilot: { connected: false, login: null, accountType: 'individual', maxConcurrent: 4, tokenSource: null, tokenRef: null },
   openrouter: { keySet: false, keySource: null, keyRef: null, keyMasked: null, legacyKey: false, maxConcurrent: 8 },
@@ -28,9 +24,7 @@ const base = Object.freeze({
   broker: { enabled: false },
 });
 
-/** The payload with `patch` merged into one block. */
 const withBlock = (name, patch) => ({ ...base, [name]: { ...base[name], ...patch } });
-/** providerState for one row, with `patch` merged into that row's block. */
 const st = (name, patch = {}, opts) => providerState(withBlock(name, patch), name, opts);
 const S = (tone, text, fix = '') => ({ tone, text, fix });
 const KEY_PAGE = 'https://keys.example/';
@@ -73,10 +67,8 @@ test('broker on: the pill\'s words, first letter capitalised; green is ok, red i
   assert.deepEqual(brokered({ providers: {} }, 'copilot'), S('need', 'Add your sign-in on the key page'));
   assert.deepEqual(brokered({ signInNeeded: true, providers: {} }, 'anthropic'), S('off', 'Sign in to see your key'));
   assert.deepEqual(brokered({ error: 'ECONNREFUSED', providers: { openai: { slot: 's' } } }, 'openai'), S('off', 'Key page unreachable'));
-  // The broker outranks the row's own settings, and hasModels never turns its words into a fix.
   const on = { ...withBlock('openai', { keySet: true, configured: true }), broker: { enabled: true, keyPage: KEY_PAGE, providers: { openai: { state: 'invalid' } } } };
   assert.deepEqual(providerState(on, 'openai', { hasModels: true }), S('fail', 'Your key was rejected'));
-  // Speech, images and sound ignore the broker, as today's badges do.
   const all = { ...base, broker: { enabled: true, keyPage: KEY_PAGE, signInNeeded: true, providers: {} } };
   assert.deepEqual(providerState(all, 'speech'), S('ok', 'In the browser'));
   assert.deepEqual(providerState({ ...all, images: { ...base.images, configured: true } }, 'images'), S('ok', 'Ready'));
@@ -107,7 +99,6 @@ test('brokerState: text, class, link and title, branch by branch', () => {
 
 test('a provider row\'s broker pill is built from brokerState with today\'s DOM', () => {
   const doc = docOf();
-  /** The four provider rows' body builders, each called as (providers, { doc }). */
   const BODY = {
     copilot: renderCopilotRow,
     openrouter: renderOpenRouterRow,
@@ -146,7 +137,6 @@ test('speech: in the browser, a configured server side, a server side not config
   assert.deepEqual(sp({}, { engine: 'server', configured: false }), S('need', 'Not configured'));
   assert.deepEqual(sp({ engine: 'server', configured: true, keyMissing: true, keyRef: '${STT}' }, {}), S('fail', 'Key ${STT} not set'));
   assert.deepEqual(sp({ engine: 'server', configured: false }, { engine: 'server', configured: true, keyMissing: true, keyRef: '${TTS}' }), S('fail', 'Key ${TTS} not set'));
-  // A browser side's leftover key is not the row's problem.
   assert.deepEqual(sp({ keyMissing: true, keyRef: '${STT}' }, {}), S('ok', 'In the browser'));
 });
 
@@ -154,10 +144,8 @@ test('images: ready, never saved, address, model, price and key missing, else no
   assert.deepEqual(st('images', { configured: true }), S('ok', 'Ready'));
   assert.deepEqual(st('images', { price: null, keySet: false }), S('off', 'Not set up'));
   assert.deepEqual(st('images', { service: 'other', baseUrl: '' }), S('need', 'Address missing'));
-  // Only Other's address is yours to fill in: a preset service is never "Address missing".
   assert.deepEqual(st('images', { baseUrl: '' }), S('off', 'Not set up'));
   assert.deepEqual(st('images', { service: 'other', baseUrl: 'http://x', model: '' }), S('need', 'Model missing'));
-  // A service with a model list has a model to pick, the row's own word.
   assert.deepEqual(st('images', { service: 'openrouter', model: '' }), S('need', 'Pick a model'));
   assert.deepEqual(st('images', { service: 'other', baseUrl: 'http://x', model: 'm', price: null }), S('need', 'Price missing'));
   assert.deepEqual(st('images', { price: null }), S('need', 'Price missing'));
@@ -184,7 +172,6 @@ test('summaries: account or host, requests at a time and the model count; the th
   assert.equal(providerSummary(base, 'images'), 'Design pictures · OpenAI · m-1');
   assert.equal(providerSummary(withBlock('images', { service: 'other', model: '' }), 'images'), 'Design pictures · Other (OpenAI-compatible)');
   assert.equal(providerSummary(base, 'sound'), 'Design voice and music · ElevenLabs');
-  // Counts are per row: another row's models never land on this line.
   assert.equal(providerSummary(base, 'openai', { copilot: 5, openrouter: 2 }), 'api.openai.com · 8 requests at a time');
 });
 

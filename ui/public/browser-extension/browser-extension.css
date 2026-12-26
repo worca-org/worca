@@ -1,4 +1,3 @@
-/* ---------- Browser extension pairings (Settings → General; docs/browser-extension.md) ---------- */
 .xp-list{display:flex;flex-direction:column;gap:8px;margin:0;padding:0;list-style:none;}
 .xp-row{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--panel);}
 .xp-main{flex:1 1 auto;min-width:0;}

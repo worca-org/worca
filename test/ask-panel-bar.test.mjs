@@ -22,7 +22,7 @@ test('Project: a dashed folder alone while none is picked; no arrow; the name st
   assert.equal(btn.querySelector('svg path').getAttribute('stroke-dasharray'), '2.6 3.2');
   assert.equal(btn.querySelector('svg').getAttribute('width'), '16');
   assert.deepEqual([btn.getAttribute('aria-label'), btn.dataset.tip, btn.hasAttribute('title')], ['Chat scope: No project', 'Chat scope: No project', false]);
-  assert.equal(btn.querySelector('.ask-scope-label').textContent, 'No project');   // kept in the DOM, hidden by CSS
+  assert.equal(btn.querySelector('.ask-scope-label').textContent, 'No project');
   assert.ok(btn.querySelector('.ask-scope-dot'));
   ctx.panel.setScope({ pinned: true, projectKey: 'demo', label: 'Demo' });
   assert.deepEqual([btn.classList.contains('is-bare'), btn.classList.contains('is-pinned'), btn.dataset.tip], [false, true, 'Chat scope: Demo']);
@@ -49,7 +49,6 @@ test('Sets: the layers icon and a bare number', () => {
   ctx.panel.destroy();
 });
 
-// A chat with a design (thread.designId): the panel mounts its designChat, which lends the composer its own parts.
 const DESIGN_TID = 'ask_0000000d';
 const designThreadGet = (url) => (url === `/api/ask/threads/${DESIGN_TID}`
   ? { ok: true, status: 200, json: async () => ({ thread: { id: DESIGN_TID, title: 'A tea shop', designId: 'd_00000000000d', context: { pinned: false }, engine: 'claude' }, messages: [], attachments: [], runLinks: [], inFlight: null }) }
@@ -77,7 +76,7 @@ test('fit: tiers rise only while the row overflows, stop at 6, clear when it fit
   ctx.panel.open();
   const row = ctx.doc.querySelector('.ask-composer-row');
   const ro = ctx.resizeObservers.find((o) => o.targets.includes(row));
-  let over = { undefined: 470, 1: 442, 2: 400 };      // keyed by the tier: fits after two tiers
+  let over = { undefined: 470, 1: 442, 2: 400 };
   const measuring = [];
   Object.defineProperty(row, 'clientWidth', { configurable: true, get: () => 400 });
   Object.defineProperty(row, 'scrollWidth', { configurable: true, get: () => { measuring.push(row.hasAttribute('data-measure')); return over[row.dataset.fit] ?? 380; } });
@@ -85,30 +84,26 @@ test('fit: tiers rise only while the row overflows, stop at 6, clear when it fit
   assert.equal(row.dataset.fit, '2');
   assert.ok(measuring.length && measuring.every(Boolean), 'measured with the tips hidden');
   assert.equal(row.hasAttribute('data-measure'), false);
-  over = { undefined: 470, 1: 400 };                  // one tier is enough: the first tier is '1'
+  over = { undefined: 470, 1: 400 };
   ro.cb([]);
   assert.equal(row.dataset.fit, '1');
-  // A 1px overflow is an overflow (Task 7 browser proof: at 400px Send stood 0.98px past the row, which failed
-  // row.scrollWidth <= row.clientWidth there and in verify:theme's rowScroll).
   over = { undefined: 470, 1: 401, 2: 400 };
   ro.cb([]);
   assert.equal(row.dataset.fit, '2');
-  // The Sets count is the last part to go (tier 6, composer-bar.css): a row that fits once the model name may shrink
-  // (tier 5) keeps it; only a row that still overflows there lets Sets shrink.
   over = { undefined: 470, 1: 460, 2: 450, 3: 440, 4: 430, 5: 400 };
   ro.cb([]);
   assert.equal(row.dataset.fit, '5');
   over = { undefined: 470, 1: 460, 2: 450, 3: 440, 4: 430, 5: 420, 6: 400 };
   ro.cb([]);
   assert.equal(row.dataset.fit, '6');
-  over = new Proxy({}, { get: () => 900 });           // never fits
+  over = new Proxy({}, { get: () => 900 });
   ro.cb([]);
   assert.equal(row.dataset.fit, '6');
   over = new Proxy({}, { get: () => 300 });
   ro.cb([]);
   assert.equal(row.dataset.fit, undefined);
   over = new Proxy({}, { get: () => 900 });
-  ctx.panel.setScope({ pinned: true, projectKey: 'demo', label: 'Demo' });   // no observer call: the painter refits
+  ctx.panel.setScope({ pinned: true, projectKey: 'demo', label: 'Demo' });
   assert.equal(row.dataset.fit, '6');
   ctx.panel.destroy();
 });
@@ -144,7 +139,7 @@ test('fit: each painter that changes the row refits after its change (the last m
   Object.defineProperty(row, 'scrollWidth', { configurable: true, get: () => {
     seen.push({ model: q('.ask-model-btn-label').textContent, sets: q('[data-ask-mcp-btn]').hidden, pull: q('[data-ask-pull-btn]').hidden,
       n: q('[data-ask-pull-btn] .ask-bar-n').textContent, ext: q('[data-ask-composer-ext]').hidden, stop: q('[data-ask-stop]').hidden });
-    return 900;                                       // never fits: every refit ends at tier 6
+    return 900;
   } });
   const refit = async (change) => { seen.length = 0; delete row.dataset.fit; await change(); return { fit: row.dataset.fit, last: seen.at(-1) || {} }; };
   let r = await refit(async () => { release.models(); await settle(); });
@@ -164,7 +159,6 @@ test('fit: each painter that changes the row refits after its change (the last m
   input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
   await settle();
   assert.equal(q('[data-ask-pull-btn] .ask-bar-n').textContent, '1', 'one feature attached');
-  // A removal pins no scope (an attach does, and updateScopeButton refits after it), so only paintPull refits here.
   r = await refit(() => doc.querySelector('[data-ask-attach-cards] [aria-label="Remove FEAT-5"]').click());
   assert.deepEqual([r.fit, r.last.n], ['6', ''], 'paintPull');
   seen.length = 0;

@@ -1,7 +1,3 @@
-// test/design-assemble-board.test.mjs — Design P7 Task 6: the deck and video build doc is a board of tiles. In build
-// mode a deck's fills sit in `<deck-stage data-worca-board>` and a video's in `<div data-film data-worca-board>`, each
-// holding the sections comment, with the board style last in the head block. No kit and no film script runs there:
-// the bridge is the only script. With no plan yet, the board comes from the `kind` argument.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync, copyFileSync } from 'node:fs';
@@ -32,7 +28,6 @@ const FILM_BASE = { 'shell.html': SHELL, 'sections/a/index.html': '<div data-sec
 const dirs = []; after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 function seed(files) { const d = tmpDir('dboard-'); dirs.push(d); const work = join(d, 'work'); mkdirSync(work); for (const [rel, text] of Object.entries(files)) { mkdirSync(dirname(join(work, rel)), { recursive: true }); writeFileSync(join(work, rel), text); } return work; }
 async function world(files = BASE, kind = 'pitch') { const work = seed(files); await stageDesignKit({ kind, workDir: work }); return work; }
-/** BASE with `shell`, and the three deck kit scripts copied in by hand, for rows that must stay sync. */
 function stagedSync(shell) { const work = seed({ ...BASE, 'shell.html': shell }); mkdirSync(join(work, '.kit')); for (const name of KIT_SCRIPTS) copyFileSync(join(DECK_KIT, name), join(work, '.kit', name)); return work; }
 const parse = (html) => new JSDOM(html).window.document;
 const ordered = (html, parts) => parts.reduce((at, p) => { const i = html.indexOf(p, at); assert.ok(i >= 0, `after ${at}: ${p}`); return i + p.length; }, 0);
@@ -48,7 +43,6 @@ test('build: every section is a slot or a finished tile on the board, the only s
   assert.equal(count(r.html, '<script'), 1);
   assert.equal(r.html.includes('customElements.define'), false);
   assert.deepEqual(r.sections.map((s) => s.state), ['included', 'slot']);
-  // The board style is the head block's last word, and the finished slide is the board's own child.
   ordered(r.html, ['data-worca-css="s1"', `<style data-worca-board-css>${boardCss()}</style></head>`]);
   assert.deepEqual([...parse(r.html).querySelector('body > deck-stage[data-worca-board]').children].map((e) => e.getAttribute('data-section') ?? e.getAttribute('data-worca-slot')), ['s1', 's2']);
 });
@@ -63,12 +57,10 @@ test('planning: with no plan yet the board is already there, from the kind', asy
   const r = assembleDesign({ workDir: await world({}), plan: null, kind: 'pitch', mode: 'build', bridge: BRIDGE });
   assert.ok(r.html.includes('<deck-stage data-worca-board width="1920" height="1080"><!--worca:sections--></deck-stage>'));
   assert.deepEqual(r.sections, []);
-  // The shell's own marker went through the board: it is the doc's one sections comment.
   assert.equal(count(r.html, '<!--worca:sections-->'), 1);
   const film = assembleDesign({ workDir: stagedSync(SHELL), plan: null, kind: 'video', mode: 'build', bridge: BRIDGE }).html;
   assert.ok(film.includes('<div data-film data-worca-board><!--worca:sections--></div>'));
   assert.ok(film.includes(`<style data-worca-board-css>${boardCss()}</style>`));
-  // The web takes no board, with or without a plan.
   const web = assembleDesign({ workDir: stagedSync(SHELL), plan: null, kind: 'web', mode: 'build', bridge: BRIDGE }).html;
   assert.equal(web.includes('data-worca-board'), false);
 });

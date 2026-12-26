@@ -1,7 +1,3 @@
-// test/run-sequence-verbs.test.mjs — plan 04 C8 (README S17), 04-3a: the one message and the three verbs, in the core
-// and without the server. A stop is found, not caught, and told once (keyed on the member and its ticket, never on the
-// notices, which are purged); Retry, Skip and Cancel the rest on the page's four plans, with a fake `resume` and a fake
-// `tell`.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -31,7 +27,6 @@ const T0 = Date.parse('2026-12-03T10:00:00Z');
 const MIN = 60_000;
 const DIR = '/tmp/worca-seq-verbs-proj';
 const KEY = projectKey(DIR);
-// The page's four plans (spec/shaper-rebuild.txt:105-112), as positions.
 const FOUR = [
   { title: 'Roles and permissions', dependsOn: [] },
   { title: 'Invites', dependsOn: [1] },
@@ -48,7 +43,6 @@ function make(list = FOUR, over = {}) {
 }
 let pidN = 0;
 const nextPid = () => `a${(++pidN).toString(16).padStart(7, '0')}`;
-/** Member `position`'s ticket fired and became a run with `status`. */
 function ran(made, position, status) {
   const pid = nextPid();
   seedPipelineRow({ id: pid, projectKey: KEY, title: `run ${position}`, status, startedAt: new Date(T0).toISOString() });
@@ -97,20 +91,17 @@ test('the copy of C15: a growth stop\'s head, its sentence for each reason, the 
     '“Plan: Team accounts”: It wrote 20 plans; a run sequence builds at most 19 after its planning run.');
   assert.equal(growStopText(view({ state: 'failed', reason: 'refused', text: 'Run 3: the plan file is gone.' })),
     'The plans of “Plan: Team accounts” could not be queued: Run 3: the plan file is gone.');
-  // Not a growth stop: no sentence (the caller says the plain head).
   assert.equal(growStopText({ title: 'T', grow: null, stop: { position: 2, title: 'Invites', reason: 'failed' } }), '');
   assert.equal(growStopText(null), '');
   assert.equal(isGrowStop({ reason: 'no-plans' }), true);
   assert.equal(isGrowStop({ reason: 'failed' }), false);
   assert.equal(isGrowStop(null), false);
-  // The answered card: a Retry on a growth stop reads "Planning again"; Build anyway reads its own words.
   assert.equal(sequenceVerbWord('retry'), 'Retried');
   assert.equal(sequenceVerbWord('retry', { grow: true }), 'Planning again');
   assert.equal(sequenceVerbWord('build', { grow: true }), 'Building anyway');
   assert.equal(sequenceVerbWord('cancel', { grow: true }), 'Canceled the rest');
   assert.equal(sequenceVerbWord('nope'), null);
   assert.equal(sequenceVerbWord(undefined), null);
-  // The build runs: the members without plans.
   const grown = { members: [{ position: 1, title: 'Plan', plans: true }, { position: 2, title: 'A' }, { position: 3, title: 'B' }] };
   assert.deepEqual(buildMembersOf(grown).map((m) => m.position), [2, 3]);
   assert.deepEqual(buildMembersOf({ members: [{ position: 1 }, { position: 2 }] }).map((m) => m.position), [1, 2], 'a plain sequence: every member');
@@ -132,11 +123,32 @@ test('noteSequenceStates tells a stop once: a second call, and a call after the 
     projectDir: DIR, waiting: 2, alsoSkips: [] });
   assert.equal(seqRow(made.id).stop_key, `2:${made.members[1].ticketId}`, 'keyed on the member and its ticket');
   assert.deepEqual(await noteSequenceStates({ now: T0, tell }), { stopped: 0, ended: 0 });
-  // The notices are purged after 90 days; the key is the sequence's own.
   getDb().exec('DELETE FROM notifications');
   assert.deepEqual(await noteSequenceStates({ now: T0, tell }), { stopped: 0, ended: 0 });
   assert.equal(told.length, 1);
   assert.ok(run1);
+});
+
+test('two passes that overlap tell a stop once, also while the first is still telling it', async () => {
+  ran(make(), 1, 'error');
+  let told = 0; let release;
+  const held = new Promise((r) => { release = r; });
+  const tell = async () => { told += 1; await held; return null; };
+  const passes = [noteSequenceStates({ now: T0, tell }), noteSequenceStates({ now: T0, tell })];
+  release();
+  assert.deepEqual(await Promise.all(passes), [{ stopped: 1, ended: 0 }, { stopped: 0, ended: 0 }]);
+  assert.equal(told, 1);
+});
+
+test('a listener that throws does not end the pass: the stop of the next sequence is told too', async () => {
+  const stopped = [make(), make(FOUR, { now: T0 + MIN })];
+  for (const made of stopped) ran(made, 1, 'error');
+  const offThrows = onSequenceEvent(() => { throw new Error('the listener broke'); });
+  const { events, off } = listen();
+  try {
+    assert.deepEqual(await noteSequenceStates({ now: T0 }), { stopped: 2, ended: 0 });
+    assert.deepEqual(events.map((e) => e.id), stopped.map((made) => made.id));
+  } finally { offThrows(); off(); }
 });
 
 test('the stopped event carries the card id tell returned, or null with no chat', async () => {
@@ -151,12 +163,10 @@ test('the stopped event carries the card id tell returned, or null with no chat'
     const byId = Object.fromEntries(events.map((e) => [e.id, e]));
     assert.deepEqual(byId[withChat.id], { type: 'stopped', id: withChat.id, position: 1, reason: 'stopped', threadId: 'ask_0000c001', cardId: 'card_0000c001' });
     assert.deepEqual(byId[noChat.id], { type: 'stopped', id: noChat.id, position: 1, reason: 'failed', threadId: null, cardId: null });
-    // No tell at all: the stop is still told once, with no card.
     const bare = make(FOUR.slice(0, 2));
     ran(bare, 1, 'error');
     await noteSequenceStates({ now: T0 });
     assert.equal(events.at(-1).cardId, null);
-    // A tell that throws keeps the key (told once, D6) and still emits the event.
     const throws = make(FOUR.slice(0, 2));
     ran(throws, 1, 'error');
     assert.deepEqual(await noteSequenceStates({ now: T0, tell: async () => { throw new Error('boom'); } }), { stopped: 1, ended: 0 });
@@ -179,7 +189,6 @@ test('the end is told once and removes the staged files', async () => {
     assert.deepEqual(events, [{ type: 'ended', id: made.id, threadId: 'ask_0000e001' }]);
     assert.deepEqual(await noteSequenceStates({ now: T0 + 2 * MIN }), { stopped: 0, ended: 0 });
     assert.equal(events.length, 1);
-    // A done member still committing its work keeps the sequence open.
     const busy = make(FOUR.slice(0, 2));
     ran(busy, 1, 'done');
     const last = ran(busy, 2, 'done');
@@ -191,7 +200,7 @@ test('the end is told once and removes the staged files', async () => {
 test('two reads that overlap end a sequence once: the read held in a tell meets an end the other read already wrote', async () => {
   const stopped = make(FOUR.slice(0, 2));
   ran(stopped, 1, 'error');
-  const finished = make(FOUR.slice(0, 2), { now: T0 + MIN });   // read after `stopped` (created_at order)
+  const finished = make(FOUR.slice(0, 2), { now: T0 + MIN });
   ran(finished, 1, 'done');
   ran(finished, 2, 'done');
   const { events, off } = listen();
@@ -254,7 +263,6 @@ test('Retry on a member the person stopped: the same as a failure', async () => 
   assert.equal(r.ok, true, r.error);
   assert.deepEqual(ticketOf(made.id, 2).after, { kind: 'pipeline', id: run1, policy: 'hold' });
   assert.deepEqual(JSON.parse(memberRow(made.id, 2).attempts), [run2]);
-  // A member that never started: its still-open ticket is canceled, and no attempt is added.
   const never = make(FOUR.slice(0, 2));
   getDb().prepare("UPDATE scheduled_runs SET status = 'failed' WHERE id = ?").run(never.members[0].ticketId);
   assert.equal(readRunSequence(never.id).stop.reason, 'not-started');
@@ -311,8 +319,6 @@ test('Skip on member 1 with nothing finished: member 2 gets a new ticket due now
   assert.equal(t.runAt, new Date(T0 + MIN).toISOString());
   assert.equal(t.request.sourceBranch, 'main');
   assert.deepEqual(ticketOf(made.id, 3).after, { kind: 'ticket', id: t.id, policy: 'hold' }, 'the member after it is re-pointed');
-  // Skip 1 of a line where a later member builds on a skipped one: the member after the skipped one waits for the
-  // nearest one left before it.
   const five = make([{ title: 'A', dependsOn: [] }, { title: 'B', dependsOn: [] }, { title: 'C', dependsOn: [2] }, { title: 'D', dependsOn: [] }]);
   const a = ran(five, 1, 'done');
   ran(five, 2, 'error');
@@ -357,10 +363,8 @@ test('Cancel the rest while member 2\'s ticket is firing: member 2 starts with i
   assert.equal(getTicket(t2).status, 'firing', 'a starting member is left alone');
   assert.ok(existsSync(staged), 'its run still copies its files');
   assert.equal(existsSync(sequenceFilesDir(made.id, 3)), false);
-  // The boot sweep keeps a canceled sequence's folder while a member is starting…
   sweepCanceledSequenceFiles();
   assert.ok(existsSync(staged));
-  // …and the folder goes once its run is known (its run has its own copy).
   const pid = nextPid();
   seedPipelineRow({ id: pid, projectKey: KEY, title: 'Invites', status: 'running', startedAt: new Date(T0).toISOString() });
   markTicketFired(t2, { pipelineId: pid, now: T0 + MIN });
@@ -401,7 +405,6 @@ test('a paused member holds the line without a stop, and once it is done the nex
   const start = async (t) => { fired.push(t.id); return { ok: true }; };
   await runDueTickets({ now: T0 + MIN, start });
   assert.deepEqual(fired, [], 'the next member waits');
-  // Retry through the API resumes the paused member: the same run goes on.
   const resumed = [];
   const r = await retryMember(made.id, { resume: async (pid) => { resumed.push(pid); return { ok: true }; } });
   assert.equal(r.ok, true, r.error);
@@ -415,15 +418,13 @@ test('a paused member holds the line without a stop, and once it is done the nex
 test('M5: a member whose ticket fired but never got a run is working for three minutes, then stops not-started, and Retry re-tickets it', async () => {
   const made = make(FOUR.slice(0, 2));
   const t1 = made.members[0].ticketId;
-  markTicketFired(t1, { now: T0 });   // the harness threw before createPipeline: no pipeline id, no row
+  markTicketFired(t1, { now: T0 });
   const told = [];
   const tell = async (view, stop) => { told.push(stop); return null; };
   assert.equal(readRunSequence(made.id, { now: T0 + 2 * MIN }).state, 'working');
   assert.deepEqual(await noteSequenceStates({ now: T0 + 2 * MIN, tell }), { stopped: 0, ended: 0 });
   assert.equal(readRunSequence(made.id, { now: T0 + 2 * MIN, isLive: (id) => id === t1 }).state, 'working');
-  // Still live in this process: still working, whatever the clock says.
   assert.deepEqual(await noteSequenceStates({ now: T0 + 10 * MIN, isLive: (id) => id === t1, tell }), { stopped: 0, ended: 0 });
-  // Retry and Skip read the same clock and the same live probe: not stopped yet.
   assert.deepEqual(await retryMember(made.id, { now: T0 + 2 * MIN, resume: noResume }), { ok: false, error: SEQUENCE_REFUSALS.notStopped });
   assert.deepEqual(skipMember(made.id, { now: T0 + 10 * MIN, isLive: (id) => id === t1 }), { ok: false, error: SEQUENCE_REFUSALS.notStopped });
   assert.deepEqual(await noteSequenceStates({ now: T0 + 10 * MIN, tell }), { stopped: 1, ended: 0 });
@@ -481,18 +482,13 @@ test('M7: with the run before the stop archived, Retry and Skip refuse and say w
   const sk = skipMember(made.id, { now: T0 + MIN });
   assert.deepEqual(sk, { ok: false, error: SEQUENCE_REFUSALS.archivedBefore(1) });
   for (const k of [2, 3, 4]) assert.equal(memberRow(made.id, k).skipped_at, null, `member ${k} is not skipped`);
-  // Cancel the rest still answers.
   assert.equal(cancelRest(made.id, { now: T0 + MIN }).ok, true);
 });
 
-// ── Chat flow C15: the answers to a growing sequence's stop ────────────────────────────────────────────────────────
-
 const GROW = { v: 1, workflowId: 'wf_build', shared: {}, state: 'pending' };
-/** A growing sequence: one member, its planning run. */
 const makeGrowing = (over = {}) => make([{ title: 'Plan: Team accounts', dependsOn: [] }], { grow: GROW, ...over });
 const setGrow = (id, g) => getDb().prepare('UPDATE run_sequences SET grow = ? WHERE id = ?').run(JSON.stringify({ ...GROW, ...g }), id);
 const growOf = (id) => JSON.parse(seqRow(id).grow);
-/** The build runs as growth writes them: member 2 due now from the source branch, each later one after the ticket before. */
 function grownWith(made, titles) {
   let before = null;
   titles.forEach((title, i) => {
@@ -508,7 +504,6 @@ function grownWith(made, titles) {
   setGrow(made.id, { state: 'done', plans: titles.length });
 }
 const OPEN = { state: 'held', reason: 'open-plans', plans: 3, open: [{ id: 'invites', title: 'Invites' }] };
-/** growSequences' deps where the build workflow wf_build takes a plan (its Task step seeds the plan store). */
 const TAKES_PLANS = { readWorkflow: async (id) => (id === 'wf_build' ? { id, name: 'Build it', nodes: [{ id: 'n_task', kind: 'task', config: { planStoreSeed: true } }] } : null) };
 
 test('a growth stop is told once, keyed grow:{reason}:{member 1\'s ticket}; a pending growth tells nothing and ends nothing', async () => {
@@ -526,7 +521,6 @@ test('a growth stop is told once, keyed grow:{reason}:{member 1\'s ticket}; a pe
     run: told[0].stop.run, projectDir: DIR, waiting: 0, alsoSkips: [] });
   assert.deepEqual(told[0].view.grow, { state: 'held', workflowId: 'wf_build', reason: 'open-plans', plans: 3, open: [{ id: 'invites', title: 'Invites' }] });
   assert.deepEqual(await noteSequenceStates({ now: T0, tell }), { stopped: 0, ended: 0 }, 'told once');
-  // Another reason at the same ticket is a new stop (Build anyway that could not queue its plans).
   setGrow(made.id, { state: 'failed', reason: 'refused', text: 'Run 3: gone' });
   assert.deepEqual(await noteSequenceStates({ now: T0, tell }), { stopped: 1, ended: 0 });
 });
@@ -548,7 +542,6 @@ test('Retry on a growth stop plans again: a new ticket for member 1, due now fro
   assert.deepEqual(growOf(made.id), GROW, 'pending again; the stop\'s reason, count and open plans are gone');
   assert.equal(r.view.stop, null);
   assert.equal(r.view.state, 'waiting');
-  // A planning run that failed is an ordinary stop: Retry re-tickets it and the growth stays pending.
   const two = makeGrowing();
   ran(two, 1, 'error');
   const again = await retryMember(two.id, { now: T0 + MIN, resume: noResume, deps: TAKES_PLANS });
@@ -570,7 +563,6 @@ test('Plan again while the build workflow cannot take the plans: refused with th
   assert.equal(memberRow(made.id, 1).ticket_id, before.ticket_id, 'member 1 keeps its ticket');
   assert.equal(tickets(), n0, 'no new ticket: no paid planning run');
   assert.deepEqual(growOf(made.id), { ...GROW, state: 'failed', reason: 'refused', text: GONE }, 'the stop stays');
-  // A workflow that no longer takes a plan, and one the start's own gate refuses (a disabled plugin's).
   const noPlan = { readWorkflow: async (id) => ({ id, name: 'Default', nodes: [{ id: 'n_task', kind: 'task', config: {} }] }) };
   const r1 = await retryMember(made.id, { now: T0 + MIN, resume: noResume, deps: noPlan });
   assert.equal(r1.ok, false);
@@ -578,20 +570,17 @@ test('Plan again while the build workflow cannot take the plans: refused with th
   const gated = { ...TAKES_PLANS, runnableRefusal: async () => ({ error: 'its plugin is disabled' }) };
   assert.deepEqual(await retryMember(made.id, { now: T0 + MIN, resume: noResume, deps: gated }),
     { ok: false, error: 'The workflow "wf_build" cannot run in a run sequence: its plugin is disabled.' });
-  // Any growth stop (open plans), and Retry of a failed planning run: the same check.
   setGrow(made.id, OPEN);
   assert.deepEqual(await retryMember(made.id, { now: T0 + MIN, resume: noResume, deps: gone }), { ok: false, error: GONE });
   const failed = makeGrowing();
   ran(failed, 1, 'error');
   assert.deepEqual(await retryMember(failed.id, { now: T0 + MIN, resume: noResume, deps: gone }), { ok: false, error: GONE });
   assert.equal(tickets(), n0 + 1, 'still no new ticket (the second sequence made its own one)');
-  // Put back: Plan again starts the new planning run.
   setGrow(made.id, { state: 'failed', reason: 'refused', text: GONE });
   const r = await retryMember(made.id, { now: T0 + MIN, resume: noResume, deps: TAKES_PLANS });
   assert.equal(r.ok, true, r.error);
   assert.notEqual(memberRow(made.id, 1).ticket_id, before.ticket_id);
   assert.deepEqual(growOf(made.id), GROW);
-  // A build run's stop starts no planning run: its Retry reads no workflow.
   const built = makeGrowing();
   ran(built, 1, 'done');
   grownWith(built, ['Invites']);
@@ -602,7 +591,6 @@ test('Plan again while the build workflow cannot take the plans: refused with th
 });
 
 test('Plan again while the planning workflow can no longer leave plans: refused with the door\'s sentence and no new planning run', async () => {
-  // Member 1's request names wf_default (req). The build workflow takes the plans; the planning one is read live.
   const planning = { id: 'wf_default', name: 'Plan it', nodes: [{ id: 'n_task', kind: 'task', config: {} }] };
   const readWorkflow = async (id) => (id === 'wf_default' ? planning : TAKES_PLANS.readWorkflow(id));
   const asked = [];
@@ -618,19 +606,16 @@ test('Plan again while the planning workflow can no longer leave plans: refused 
   assert.deepEqual(asked, ['wf_default'], 'the planning workflow of member 1\'s request was asked');
   assert.equal(memberRow(made.id, 1).ticket_id, before.ticket_id, 'member 1 keeps its ticket');
   assert.equal(tickets(), n0, 'no new ticket: no paid planning run');
-  // Gone, or refused by the start's own gate: the same sentences as the build workflow's.
   const gone = { readWorkflow: async (id) => (id === 'wf_default' ? null : TAKES_PLANS.readWorkflow(id)), leavesPlans: async () => true };
   assert.deepEqual(await retryMember(made.id, { now: T0 + MIN, resume: noResume, deps: gone }),
     { ok: false, error: 'The workflow "wf_default" no longer exists. Pick another one.' });
   const gated = { readWorkflow, leavesPlans: async () => true, runnableRefusal: async (id) => (id === 'wf_default' ? { error: 'its graph is invalid' } : null) };
   assert.deepEqual(await retryMember(made.id, { now: T0 + MIN, resume: noResume, deps: gated }),
     { ok: false, error: 'The workflow "wf_default" cannot run in a run sequence: its graph is invalid.' });
-  // A failed planning run's Retry: the same check.
   const failed = makeGrowing();
   ran(failed, 1, 'error');
   assert.deepEqual(await retryMember(failed.id, { now: T0 + MIN, resume: noResume, deps: leaves(false) }), { ok: false, error: NO_PLANS });
   assert.equal(tickets(), n0 + 1, 'still no new ticket (the second sequence made its own one)');
-  // A request that names no workflow runs wf_default, as a start does: that one is asked.
   const bare = makeGrowing();
   ran(bare, 1, 'done');
   setGrow(bare.id, { state: 'failed', reason: 'no-plans', text: 'x' });
@@ -640,7 +625,6 @@ test('Plan again while the planning workflow can no longer leave plans: refused 
   asked.length = 0;
   assert.deepEqual(await retryMember(bare.id, { now: T0 + MIN, resume: noResume, deps: leaves(false) }), { ok: false, error: NO_PLANS });
   assert.deepEqual(asked, ['wf_default']);
-  // Its output put back: Plan again starts the new planning run.
   const r = await retryMember(made.id, { now: T0 + MIN, resume: noResume, deps: leaves(true) });
   assert.equal(r.ok, true, r.error);
   assert.notEqual(memberRow(made.id, 1).ticket_id, before.ticket_id);
@@ -658,7 +642,6 @@ test('Plan again reads the facts again after its workflow check: a sequence canc
   } };
   assert.deepEqual(await retryMember(made.id, { now: T0 + MIN, resume: noResume, deps: canceling }), { ok: false, error: SEQUENCE_REFUSALS.canceled });
   assert.equal(tickets(), n0, 'no new ticket');
-  // The failed planning run going again meanwhile (resumed elsewhere): no longer stopped, no ticket.
   const failed = makeGrowing();
   const pid = ran(failed, 1, 'error');
   const n1 = tickets();
@@ -693,7 +676,6 @@ test('Cancel the rest works on a growth stop (it is not This run sequence is don
     assert.equal(r.ok, true, `${g.state}: ${r.error}`);
     assert.equal(r.view.state, 'canceled');
   }
-  // Grown and every build run done: done, as before.
   const made = makeGrowing();
   ran(made, 1, 'done');
   grownWith(made, ['Invites']);
@@ -723,7 +705,6 @@ test('the first build run starts from the source branch, also when the planning 
   const t = ticketOf(made.id, 2);
   assert.equal(t.after, null, 'due now, not after the planning run');
   assert.equal(t.request.sourceBranch, 'main');
-  // Skip the first build run: the next one gets a new ticket due now from the source branch.
   const two = makeGrowing();
   ran(two, 1, 'done');
   grownWith(two, ['Invites', 'Billing']);
@@ -732,11 +713,9 @@ test('the first build run starts from the source branch, also when the planning 
   const next = ticketOf(two.id, 3);
   assert.equal(next.after, null);
   assert.equal(next.request.sourceBranch, 'main');
-  // A build run's stop is told with the plain key and Skip works on it.
   assert.equal(readRunSequence(two.id).members[1].state, 'skipped');
 });
 
-// A build run that finished done but delivered nothing stops the line as `no-changes`; the three verbs work from it.
 function unchanged(pid) {
   getDb().prepare('UPDATE pipelines SET outcome = ? WHERE id = ?').run(JSON.stringify({ nothingChanged: true }), pid);
 }

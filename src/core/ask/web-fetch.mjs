@@ -1,15 +1,16 @@
-// src/core/ask/web-fetch.mjs
-// Ask Worca's ONLY network path (docs/guardrails.md "Web access"): server-enforced web_fetch/web_search.
-// Every rule here holds regardless of what the model asks — the model only supplies a URL/query.
 import { request as httpsRequest } from 'node:https';
 import { lookup as dnsLookup } from 'node:dns';
-import { BlockList, isIP, connect as netConnect } from 'node:net';
+import { isIP, connect as netConnect } from 'node:net';
 import { connect as tlsConnect } from 'node:tls';
 import { pipeline } from 'node:stream';
 import { createGunzip, createInflate, createBrotliDecompress } from 'node:zlib';
 import { hostAllowed } from '../web-allowlist.mjs';
 import { httpsProxyFor } from '../env-proxy.mjs';
+import { classifyAddress } from '../net-address.mjs';
+import { readBodyCapped } from '../http-body.mjs';
+import { abortError } from '../async-util.mjs';
 import { htmlToText } from './html-text.mjs';
+import { redactAskText } from './redact.mjs';
 
 export const WEB_LIMITS = Object.freeze({
   timeoutMs: 15_000, maxBytes: 2 * 1024 * 1024, maxTextChars: 100_000, maxRedirects: 3,
@@ -17,9 +18,7 @@ export const WEB_LIMITS = Object.freeze({
   searchQueryMaxChars: 200, searchMaxBytes: 1024 * 1024, searchMaxResults: 10,
 });
 const USER_AGENT = 'worca-ask/1 (+https://github.com/worca-org/worca)';
-// Pages get a browser-style agent that still names Worca: some sites (chatgpt.com share links, for
-// one) answer any non-browser agent with an empty crawler stub, so the page read came back blank.
-// Keep the Chrome major roughly current: some bot defences flag an old one.
+// Why: Some sites answer a non-browser agent with an empty page, and some block an old Chrome version.
 export const PAGE_USER_AGENT = `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 ${USER_AGENT}`;
 const FETCH_HEADERS = Object.freeze({ 'user-agent': PAGE_USER_AGENT, accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,application/json;q=0.8,*/*;q=0.1', 'accept-encoding': 'gzip, deflate, br' });
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
@@ -28,11 +27,7 @@ export class WebAccessError extends Error {
   constructor(message, { code = 'refused', status = null } = {}) { super(message); this.name = 'WebAccessError'; this.code = code; this.status = status; }
 }
 
-// ── URL rule ──
 const safeDecode = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
-// A "data run" is ≥ dataRunChars of [A-Za-z0-9+=_-] ('/' deliberately excluded: path segments are
-// judged one by one). It is allowed only when word-like: every -/_ part ≤ 20 chars and letters-only,
-// digits-only or ≤ 4 chars. Slugs/titles pass; base64, base64url, hex and tokens do not.
 const WORDY_PART = (p) => p.length <= 20 && (/^[A-Za-z]*$/.test(p) || /^\d*$/.test(p) || p.length <= 4);
 export function looksLikeData(s, runChars = WEB_LIMITS.dataRunChars) {
   const re = new RegExp(`[A-Za-z0-9+=_-]{${runChars},}`, 'g');
@@ -61,34 +56,8 @@ export function checkWebUrl(raw, allowedDomains, { redirect = false, limits = WE
   return u;
 }
 
-// ── SSRF guard ──
-const BLOCKED = new BlockList();
-for (const [n, p] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12],
-  ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.88.99.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24],
-  ['203.0.113.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4]]) BLOCKED.addSubnet(n, p, 'ipv4');
-// IPv6 rules. NEVER add '::ffff:0:0/96' here: node's BlockList checks an IPv4 address against IPv6
-// rules in its v4-mapped form, so that rule matches ALL of IPv4 (every fetch would be refused).
-// v4-mapped and NAT64 addresses are instead decoded and checked against the IPv4 rules above.
-// '::/96' covers '::', '::1' and the deprecated IPv4-compatible '::a.b.c.d'.
-for (const [n, p] of [['::', 96], ['64:ff9b:1::', 48], ['100::', 64], ['2001::', 32], ['2001:db8::', 32],
-  ['2002::', 16], ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8]]) BLOCKED.addSubnet(n, p, 'ipv6');
+export const isBlockedAddress = (addr) => classifyAddress(addr) !== 'public';
 
-const canon6 = (a) => { try { return new URL(`http://[${a}]/`).hostname.slice(1, -1); } catch { return a.toLowerCase(); } };
-const hexV4 = (hi, lo) => { const h = parseInt(hi, 16); const l = parseInt(lo, 16); return `${h >> 8}.${h & 255}.${l >> 8}.${l & 255}`; };
-
-export function isBlockedAddress(addr) {
-  const a = String(addr ?? '');
-  const fam = isIP(a);
-  if (fam === 4) return BLOCKED.check(a, 'ipv4');
-  if (fam !== 6) return true;
-  const c = canon6(a);                                      // WHATWG canonical: '64:ff9b:0:0:0:0:7f00:1' → '64:ff9b::7f00:1'
-  const m = /^(::ffff:|64:ff9b::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(c);   // v4-mapped + NAT64 well-known prefix
-  if (m) return BLOCKED.check(hexV4(m[2], m[3]), 'ipv4');
-  if (/^(::ffff:|64:ff9b::)/.test(c)) return true;
-  return BLOCKED.check(c, 'ipv6');
-}
-
-/** A net/https `lookup` that refuses when ANY answer is non-public — checked on the address actually dialled. */
 export function makeGuardedLookup(resolve = dnsLookup) {
   return function guardedLookup(hostname, options, callback) {
     if (typeof options === 'function') { callback = options; options = {}; }
@@ -108,10 +77,6 @@ export function makeGuardedLookup(resolve = dnsLookup) {
 }
 export const guardedLookup = makeGuardedLookup();
 
-// ── transport: GET only, decompressed body. Direct: no agent (fresh socket ⇒ lookup always
-// runs). Through HTTPS_PROXY (NO_PROXY and loopback go direct): a CONNECT tunnel, then TLS to
-// the target inside it — the proxy resolves the host, so the guarded lookup runs first as a
-// best-effort check (a private answer is refused; no answer at all is the proxy-only network). ──
 function decoded(res) {
   const enc = String(res.headers['content-encoding'] || '').trim().toLowerCase();
   const z = enc === 'gzip' || enc === 'x-gzip' ? createGunzip() : enc === 'deflate' ? createInflate() : enc === 'br' ? createBrotliDecompress() : null;
@@ -130,10 +95,9 @@ function get(url, options) {
   });
 }
 
-/** The guarded lookup's refusal, or null; rejects when `signal` aborts first (a stalled DNS never outlives the deadline). */
 function refusedByLookup(host, lookup, signal) {
   return new Promise((resolve, reject) => {
-    const onAbort = () => reject(signal.reason ?? Object.assign(new Error('aborted'), { name: 'AbortError' }));
+    const onAbort = () => reject(signal.reason ?? abortError());
     if (signal?.aborted) return onAbort();
     signal?.addEventListener('abort', onAbort, { once: true });
     lookup(host, { all: true }, (err) => {
@@ -144,11 +108,9 @@ function refusedByLookup(host, lookup, signal) {
 }
 
 const TUNNEL_HEAD_MAX = 16 * 1024;
-/** A raw socket to host:443 through an http(s):// proxy's CONNECT; the caller does TLS over it. */
 export function openTunnel(proxyUrl, host, { signal } = {}) {
   let p;
   try { p = new URL(proxyUrl); } catch { p = null; }
-  // Never echo the proxy URL: it often carries user:password.
   if (!p || (p.protocol !== 'http:' && p.protocol !== 'https:')) return Promise.reject(new WebAccessError('HTTPS_PROXY / HTTP_PROXY is not a valid proxy URL', { code: 'network' }));
   return new Promise((resolve, reject) => {
     const hostname = p.hostname.replace(/^\[|\]$/g, '');
@@ -161,7 +123,7 @@ export function openTunnel(proxyUrl, host, { signal } = {}) {
     };
     const onError = (err) => done(err);
     const onClose = () => done(Object.assign(new Error('the proxy closed the connection'), { code: 'ECONNRESET' }));
-    const onAbort = () => done(signal.reason ?? Object.assign(new Error('aborted'), { name: 'AbortError' }));
+    const onAbort = () => done(signal.reason ?? abortError());
     const onData = (chunk) => {
       head = Buffer.concat([head, chunk]);
       const end = head.indexOf('\r\n\r\n');
@@ -183,7 +145,6 @@ export function openTunnel(proxyUrl, host, { signal } = {}) {
   });
 }
 
-/** `env` and `ca` exist for tests: the proxy variables (read per call, so a runtime change applies) and an extra trusted CA. */
 export async function httpsTransport({ url, signal, lookup = guardedLookup, headers, env = process.env, ca, method = 'GET' }) {
   const host = url.hostname;
   const proxy = httpsProxyFor(host, { env });
@@ -191,18 +152,9 @@ export async function httpsTransport({ url, signal, lookup = guardedLookup, head
   const blocked = await refusedByLookup(host, lookup, signal);
   if (blocked) throw blocked;
   const socket = await openTunnel(proxy, host, { signal });
-  // No agent: the request runs on this one TLS socket (a global proxy agent never sees it).
+  // Why: Never `agent: false` here: Node then ignores createConnection and
+  // connects directly, past the proxy and the address check.
   return get(url, { method, headers, signal, ca, createConnection: () => tlsConnect({ socket, host, servername: host, ca, ALPNProtocols: ['http/1.1'] }) });
-}
-
-async function readCapped(body, max) {
-  const chunks = []; let n = 0; let truncated = false;
-  for await (const c of body) {
-    const b = Buffer.isBuffer(c) ? c : Buffer.from(c);
-    if (n + b.length > max) { chunks.push(b.subarray(0, max - n)); n = max; truncated = true; break; }
-    chunks.push(b); n += b.length;
-  }
-  return { buf: Buffer.concat(chunks, n), truncated };
 }
 
 const TEXTUAL = (mime) => /^text\/(html|plain|markdown|csv|xml)$/.test(mime) || mime === 'application/xhtml+xml'
@@ -219,12 +171,9 @@ function decodeText(buf, charset, mime) {
   try { return new TextDecoder(label || 'utf-8').decode(buf); } catch { return new TextDecoder('utf-8').decode(buf); }
 }
 
-// Failures that mean the host could not be reached at all: on a worca with no route to the
-// internet (compose.egress.yml's internal network, a firewall) every public host fails this way.
 const UNREACHABLE = new Set(['ENOTFOUND', 'EAI_AGAIN', 'EAI_FAIL', 'ECONNREFUSED', 'ETIMEDOUT', 'ENETUNREACH', 'EHOSTUNREACH']);
 const noInternetHint = (host) => ` — could not reach ${host || 'the host'}. This worca may not have internet access (the operator may have locked outbound traffic down); check the host name, or ask them.`;
 
-/** `reached`: whether the host answered at all (a timeout before that is a connection timeout). */
 function wrapNetError(err, deadline, limits, { host = null, reached = false } = {}) {
   if (err instanceof WebAccessError) return err;
   if (deadline.aborted) {
@@ -263,29 +212,28 @@ export function createWebFetcher({ allowedDomains, transport = httpsTransport, l
       if (res.status < 200 || res.status >= 300) { res.destroy(); throw new WebAccessError(`HTTP ${res.status} from ${url.hostname}`, { code: 'http', status: res.status }); }
       const type = parseContentType(res.headers['content-type']);
       if (!TEXTUAL(type.mime)) { res.destroy(); throw new WebAccessError(`unsupported content type "${type.mime || 'unknown'}" — web_fetch reads HTML and text only`); }
-      const { buf, truncated: rawCut } = await readCapped(res.body, limits.maxBytes);
+      const { buf, truncated: rawCut } = await readBodyCapped(res.body, limits.maxBytes, { truncate: true });
       res.destroy();
       entry.bytes = buf.length;
       const decodedText = decodeText(buf, type.charset, type.mime);
       const isHtml = type.mime === 'text/html' || type.mime === 'application/xhtml+xml';
+      const plain = isHtml ? '' : redactAskText(decodedText);
       const conv = isHtml ? await htmlToText(decodedText, url.href, { maxChars: limits.maxTextChars })
-        : { title: null, text: decodedText.slice(0, limits.maxTextChars), truncated: decodedText.length > limits.maxTextChars };
+        : { title: null, text: plain.slice(0, limits.maxTextChars), truncated: plain.length > limits.maxTextChars };
       entry.ok = true;
       return { url: String(raw).trim(), finalUrl: url.href, status: res.status, contentType: type.mime, title: conv.title, text: conv.text, truncated: rawCut || conv.truncated, bytes: buf.length };
     } catch (err) {
       const e = wrapNetError(err, deadline, limits, net);
-      entry.error = e.message.slice(0, 300);
+      entry.error = redactAskText(e.message).slice(0, 300);
       throw e;
     } finally {
-      try { log(entry); } catch { /* logging never breaks a fetch */ }
+      try { log(entry); } catch {}
     }
   }
   return { fetch: fetchUrl };
 }
 
-// ── web_search: any GET JSON search API. The endpoint is user-configured, so it is not
-// allowlist-checked — but it is https-only and SSRF-guarded like every other request. ──
-const clip = (v, n) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, n) : '');
+const clip = (v, n) => (typeof v === 'string' ? redactAskText(v).replace(/\s+/g, ' ').trim().slice(0, n) : '');
 export function normalizeSearchResults(json, count) {
   const arrays = [json?.web?.results, json?.results, json?.items, json?.data, json?.organic, json?.webPages?.value];
   const arr = arrays.find((a) => Array.isArray(a)) || [];
@@ -326,7 +274,7 @@ export function createWebSearcher({ search, key = '', allowedDomains = [], trans
       entry.status = res.status;
       if (REDIRECTS.has(res.status)) { res.destroy(); throw new WebAccessError('the search endpoint redirected — configure its final URL in Settings'); }
       if (res.status < 200 || res.status >= 300) { res.destroy(); throw new WebAccessError(`the search endpoint answered HTTP ${res.status}`, { code: 'http', status: res.status }); }
-      const { buf } = await readCapped(res.body, limits.searchMaxBytes);
+      const { buf } = await readBodyCapped(res.body, limits.searchMaxBytes, { truncate: true });
       res.destroy();
       entry.bytes = buf.length;
       let json; try { json = JSON.parse(buf.toString('utf8')); } catch { throw new WebAccessError('the search endpoint did not return JSON'); }
@@ -335,10 +283,10 @@ export function createWebSearcher({ search, key = '', allowedDomains = [], trans
       return { query: q, results };
     } catch (err) {
       const e = wrapNetError(err, deadline, limits, { host, reached });
-      entry.error = e.message.slice(0, 300);
+      entry.error = redactAskText(e.message).slice(0, 300);
       throw e;
     } finally {
-      try { log(entry); } catch { /* never breaks a search */ }
+      try { log(entry); } catch {}
     }
   }
   return { search: run };

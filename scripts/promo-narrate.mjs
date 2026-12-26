@@ -1,21 +1,3 @@
-// scripts/promo-narrate.mjs — the `promoNarrate` card: the approved narration script becomes the
-// film's TIMELINE (promo/timeline.json), which the kit's build-data, the scene builders, the
-// reviewer and the renderer all read.
-//
-// Narrated (setup says so, a key is in the environment, a voice was picked):
-//   · one ElevenLabs TTS clip per line (`/v1/text-to-speech/{voice}/with-timestamps`,
-//     previous_text/next_text for continuity, mp3_44100_128), word timing from the alignment,
-//     clip length from the MP3's own frames — promo/audio/vo/<id>.mp3 + <id>.json;
-//   · when the setup keeps music on: a music bed per section (a chapter starts a section;
-//     `/v1/music`, stitched with 0.15 s fades by ffmpeg) and the kit's SFX library
-//     (`/v1/sound-generation`, one file per kit SFX name and variant, prompts from the kit's
-//     tools/sfx.mjs, existing files kept).
-// Anything that fails on the narrated path (no key, a refused key, no network, a line that will
-// not render) falls back to the SILENT timeline — the same layout from estimated word timing —
-// with the reason in the report. Music or SFX failures only drop music or SFX.
-//
-// Then the film folder is initialised (kit init-film) and film/data.js built (kit build-data).
-// The key is read from the environment only and never written anywhere.
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -25,9 +7,6 @@ import {
   OUTPUT_FORMAT, TTS_MODEL, WORDS_PER_SEC,
 } from './promo-common.mjs';
 
-/** Seconds. chapterLead: before a chapter scene's first line; lineGap: between two lines of one
- *  scene; tail: after a scene's last line; finalHold: after the film's last line; firstLead: before
- *  the first line of a film that opens without a chapter; emptySceneSec: a scene with no line. */
 export const LAYOUT = Object.freeze({ chapterLead: 1.2, lineGap: 0.45, tail: 0.6, finalHold: 3, firstLead: 0.5, emptySceneSec: 2.5 });
 const FPS = 60;
 const MUSIC_FADE = 0.15;
@@ -50,16 +29,13 @@ const MUSIC_BASE = Object.freeze({
 });
 const MUSIC_TAIL = ' No vocals, no choir, no distortion. Light, spacious mix that leaves room for a narrator.';
 
-/** Used only when the kit's SFX library (assets/promo-kit/tools/sfx.mjs) cannot be read. */
 const FALLBACK_SFX_STYLE = ' Clean isolated single sound effect, no music, no voice, no background noise, soft rounded cartoon UI foley, high quality.';
-/** `{prompt, seconds, variants, maxTrim}` for one SFX name: the kit's spec, or a plain one. */
 const sfxSpec = (specs, name) => (isObject(specs?.[name]) ? specs[name]
   : { prompt: `Short ${String(name).replace(/-/g, ' ')} sound effect, cartoon UI style`, seconds: 0.8, variants: 1, maxTrim: 0.6 });
 
 const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
 
-/** promo/script.json → `{title, lines:[{id, scene, text}], scenes:[{id, chapter?, minSec?}]}`. Tolerant. */
 export function normalizeScript(raw) {
   const doc = isObject(raw) ? raw : {};
   const seen = new Set();
@@ -86,15 +62,6 @@ export function normalizeScript(raw) {
   return { title: str(doc.title), lines, scenes };
 }
 
-/**
- * Lay the lines onto the scenes. Pure.
- * Scenes run in order; each is `[start, max(start + minSec, lastLineEnd + tail)]`, a chapter scene
- * waits `chapterLead` before its first line, lines of one scene are `lineGap` apart, and the film
- * holds `finalHold` after its last line. A line naming no known scene joins the scene of the line
- * before it (or the first scene).
- * @param {{script: object, lines: Record<string, {dur:number, speechStart:number, speechEnd:number, words:Array}>}} a
- * @returns {{duration:number, vo:object, scenes:Array, warnings:string[]}}
- */
 export function layoutTimeline({ script, lines }) {
   const s = normalizeScript(script);
   const warnings = [];
@@ -142,14 +109,11 @@ export function layoutTimeline({ script, lines }) {
     out.push(row);
     t = row.end;
   });
-  // vo in SCRIPT order (the kit and the captions read it in that order)
   const ordered = {};
   for (const l of s.lines) if (vo[l.id]) ordered[l.id] = vo[l.id];
   return { duration: out[out.length - 1].end, vo: ordered, scenes: out, warnings };
 }
 
-/** Music sections: a chapter scene (after the first) starts a new one; a section shorter than
- *  MUSIC_MIN_SECTION joins the one before it. `[{at, dur}]`, covering `[0, duration]`. Pure. */
 export function musicSections(scenes, duration, { single = false } = {}) {
   const cuts = single ? [0] : [0, ...scenes.filter((x, i) => i > 0 && x.chapter).map((x) => x.start)];
   const out = [];
@@ -178,14 +142,9 @@ function defaultRunFfmpeg(ffmpeg) {
   };
 }
 
-// ── narrated path ──────────────────────────────────────────────────────────────
-
-/** Every line spoken (cached clips reused). Throws an Error carrying `lineId` on the first failure. */
 async function speakAll({ script, setup, voice, key, call, paths, log, notes }) {
   const settings = { ...(TONE_VOICE[setup.tone] || TONE_VOICE.Playful), use_speaker_boost: true, speed: PACE_SPEED[setup.pace] || 1.05 };
   let voiceId = voice.id;
-  // A library voice added on an earlier attempt speaks under the id the account gave it: reuse that id
-  // (and its clips) instead of adding the voice a second time.
   for (const l of script.lines) {
     const rec = readJson(join(paths.vo, `${l.id}.json`));
     if (rec && rec.pickedVoiceId === voice.id && typeof rec.voiceId === 'string' && rec.voiceId) { voiceId = rec.voiceId; break; }
@@ -214,7 +173,7 @@ async function speakAll({ script, setup, voice, key, call, paths, log, notes }) 
     try {
       res = await tts(voiceId);
     } catch (e) {
-      // A shared-library voice is spoken only once it is in the account: add it, then try again.
+      // Why: A shared library voice can be spoken only after it is added to the account.
       if (!added && voiceId === voice.id && voice.entry?.source === 'library' && voice.entry.publicOwnerId && [400, 404].includes(e?.status)) {
         added = true;
         const got = await call(`/v1/voices/add/${encodeURIComponent(voice.entry.publicOwnerId)}/${encodeURIComponent(voice.id)}`,
@@ -288,7 +247,6 @@ async function makeMusic({ timeline, setup, call, paths, ffmpeg, runFfmpeg, log 
   return { ok: true, cached: false, sections: sections.length };
 }
 
-/** Seconds of audio ffmpeg can decode from `file` (0 when it cannot). */
 function decodedSeconds(file, runFfmpeg) {
   const r = runFfmpeg(['-v', 'error', '-i', file, '-f', 's16le', '-ac', '1', '-ar', '8000', '-'], { binary: true });
   if (r.status !== 0) return 0;
@@ -296,12 +254,7 @@ function decodedSeconds(file, runFfmpeg) {
   return n / 2 / 8000;
 }
 
-/**
- * Peak-normalise, trim, fade one SFX clip (the film's foley sits well under the voice).
- * Normalise FIRST so the silence thresholds act on a known level: a quiet, short clip used to be trimmed to a bare
- * header (pop-high, 2026-10-16), and one undecodable clip failed the whole mix. The result must decode to ≥ 30 ms;
- * otherwise retry without the tail trim, and as a last resort keep the generator's own file.
- */
+// Why: Normalise first: a quiet, short clip would otherwise be trimmed to nothing.
 export function finishSfx({ raw, file, keep, ffmpeg, runFfmpeg }) {
   if (!ffmpeg || !runFfmpeg) { copyFileSync(raw, file); return; }
   const probe = runFfmpeg(['-hide_banner', '-i', raw, '-af', 'volumedetect', '-f', 'null', '-']);
@@ -318,7 +271,6 @@ export function finishSfx({ raw, file, keep, ffmpeg, runFfmpeg }) {
 
 async function makeSfx({ names, specs, style, call, paths, ffmpeg, runFfmpeg, log }) {
   mkdirSync(paths.sfx, { recursive: true });
-  // One job per FILE: a name with variants has <name>.mp3, <name>-2.mp3 … (the mix alternates them by occurrence).
   const jobs = [];
   for (const name of names) {
     const spec = sfxSpec(specs, name);
@@ -353,8 +305,6 @@ async function makeSfx({ names, specs, style, call, paths, ffmpeg, runFfmpeg, lo
   log('info', `sfx: ${made} made, ${jobs.length - todo.length} kept`);
   return { made, kept: jobs.length - todo.length, failed, stopped, total: jobs.length };
 }
-
-// ── the card ──────────────────────────────────────────────────────────────────
 
 function pickVoice({ inputs, paths, env }) {
   const answered = answerValues(readJson(inputs.answers?.path)) || answerValues(readJson(paths.voicePort));
@@ -397,11 +347,6 @@ function reportText({ timeline, setup, mode, reason, voice, speak, music, sfx, n
   return L.join('\n') + '\n';
 }
 
-/**
- * @param {object} api the node harness api
- * @param {{fetchImpl?:Function, env?:object, sleep?:Function, kit?:{initFilm:Function, buildData:Function},
- *   ffmpeg?:string|null, runFfmpeg?:Function, sfxNames?:string[]}} [deps] injected in tests
- */
 export default async function promoNarrate(api, deps = {}) {
   const { inputs = {}, outputs = {}, ctx = {} } = api;
   const log = typeof api.log === 'function' ? api.log : () => {};
@@ -411,7 +356,6 @@ export default async function promoNarrate(api, deps = {}) {
   const paths = promoPaths(pipelineDir);
   const setup = readSetup(pipelineDir);
   const script = normalizeScript(readJson(inputs.script?.path) ?? readJson(paths.script));
-  // Nothing to lay out at all: one scene as long as the setup asked for, so the film still has a clock.
   if (!script.lines.length && !script.scenes.length) script.scenes = [{ id: 'main', minSec: setup.lengthSec }];
   const key = elevenKey(env);
   const notes = [];
@@ -424,7 +368,6 @@ export default async function promoNarrate(api, deps = {}) {
   }
   const runFfmpeg = deps.runFfmpeg || (ffmpeg ? defaultRunFfmpeg(ffmpeg) : null);
 
-  // 1. who speaks — or why nobody does
   const voice = pickVoice({ inputs, paths, env });
   let reason = null;
   if (!setup.narrated) reason = 'the setup chose a silent video';
@@ -453,7 +396,6 @@ export default async function promoNarrate(api, deps = {}) {
   timeline.vo = laid.vo;
   timeline.scenes = laid.scenes;
 
-  // 2. music and sound effects: narrated films with music on only
   let music = null;
   let sfx = null;
   if (narrated && setup.music) {
@@ -481,7 +423,6 @@ export default async function promoNarrate(api, deps = {}) {
   writeJson(paths.timeline, timeline);
   if (outputs.timeline?.path) writeJson(outputs.timeline.path, timeline);
 
-  // 3. the film folder (the kit runtime) and its data.js
   const kit = deps.kit || {};
   try {
     const initFilm = kit.initFilm || (await loadKitTool('init-film')).initFilm;

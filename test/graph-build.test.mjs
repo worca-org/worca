@@ -1,7 +1,3 @@
-// test/graph-build.test.mjs
-// Unit + integration tests for the in-worktree graphify build: the agent
-// instruction, the spawn-with-timeout helper, the orchestrator's
-// _buildWorktreeGraph guards, and the end-to-end leak-safety guarantees.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, chmod, readFile } from 'node:fs/promises';
@@ -15,6 +11,8 @@ import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { waitFor } from './helpers/wait.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 const POSIX_SHIM = { skip: process.platform === 'win32' ? 'fake claude shim is a POSIX shell script (no .exe stand-in on Windows)' : false };
 
@@ -24,7 +22,6 @@ async function makeTmpDir(prefix = 'worca-cc-graph-') {
   tmpDirs.push(dir);
   return dir;
 }
-// Write an executable fake `graphify` into binDir and return that PATH value.
 async function fakeGraphify(binDir, body) {
   await writeFile(join(binDir, 'graphify'), body, 'utf8');
   await chmod(join(binDir, 'graphify'), 0o755);
@@ -35,7 +32,6 @@ after(async () => {
 });
 
 test('worktreeGraphInstruction: dated to the run start, never "fresh", and names the refresh command', () => {
-  // Every step of a run gets this same text, also after the code has changed.
   const text = worktreeGraphInstruction();
   assert.match(text, /built at the start of this run/);
   assert.doesNotMatch(text, /fresh/i);
@@ -44,15 +40,14 @@ test('worktreeGraphInstruction: dated to the run start, never "fresh", and names
 
 test('runGraphifyUpdate: success — runs in cwd and targets the dir arg', POSIX_SHIM, async () => {
   const binDir = await makeTmpDir('worca-cc-bin-');
-  const work = await makeTmpDir('worca-cc-work-');   // the dir arg (target)
-  const cwd = await makeTmpDir('worca-cc-cwd-');      // the spawn cwd
-  // Fake graphify: prove it received the dir as argv[2] and ran in `cwd`.
+  const work = await makeTmpDir('worca-cc-work-');
+  const cwd = await makeTmpDir('worca-cc-cwd-');
   await fakeGraphify(
     binDir,
     '#!/bin/sh\nmkdir -p "$2/graphify-out"\ntouch "$PWD/ran-here"\nexit 0\n',
   );
   const prevPath = process.env.PATH;
-  process.env.PATH = binDir + ':' + prevPath; // keep /usr/bin:/bin so mkdir/touch resolve
+  process.env.PATH = binDir + ':' + prevPath;
   try {
     const res = await runGraphifyUpdate({ dir: work, cwd, timeoutMs: 10000 });
     assert.equal(res.ok, true, JSON.stringify(res));
@@ -67,7 +62,7 @@ test('runGraphifyUpdate: success — runs in cwd and targets the dir arg', POSIX
 test('runGraphifyUpdate: missing binary → ok:false, never throws', async () => {
   const work = await makeTmpDir('worca-cc-work-');
   const prevPath = process.env.PATH;
-  process.env.PATH = ''; // nothing named graphify resolvable (intentional)
+  process.env.PATH = '';
   try {
     const res = await runGraphifyUpdate({ dir: work, cwd: work, timeoutMs: 10000 });
     assert.equal(res.ok, false);
@@ -79,8 +74,6 @@ test('runGraphifyUpdate: missing binary → ok:false, never throws', async () =>
 test('runGraphifyUpdate: non-zero exit → ok:false, timedOut:false (clean failure)', POSIX_SHIM, async () => {
   const binDir = await makeTmpDir('worca-cc-bin-');
   const work = await makeTmpDir('worca-cc-work-');
-  // Binary runs and FAILS — exercises the close(code!==0) branch, distinct from
-  // both the missing-binary (spawn error) and the timeout (SIGKILL) paths.
   await fakeGraphify(binDir, '#!/bin/sh\necho "boom" 1>&2\nexit 1\n');
   const prevPath = process.env.PATH;
   process.env.PATH = binDir + ':' + prevPath;
@@ -99,7 +92,7 @@ test('runGraphifyUpdate: overrun is killed and reported as timedOut', POSIX_SHIM
   const work = await makeTmpDir('worca-cc-work-');
   await fakeGraphify(binDir, '#!/bin/sh\nsleep 5\nexit 0\n');
   const prevPath = process.env.PATH;
-  process.env.PATH = binDir + ':' + prevPath; // keep /usr/bin:/bin so `sleep` resolves and blocks
+  process.env.PATH = binDir + ':' + prevPath;
   try {
     const res = await runGraphifyUpdate({ dir: work, cwd: work, timeoutMs: 200 });
     assert.equal(res.ok, false);
@@ -108,8 +101,6 @@ test('runGraphifyUpdate: overrun is killed and reported as timedOut', POSIX_SHIM
     process.env.PATH = prevPath;
   }
 });
-
-// --- constructor timeout resolution (spec open question: default + configurable) ---
 
 test('graphBuildTimeoutMs: default 600000, option, env, option beats env, invalid env falls back', async () => {
   const dir = await makeTmpDir();
@@ -123,15 +114,11 @@ test('graphBuildTimeoutMs: default 600000, option, env, option beats env, invali
         assert.equal(mk({}).graphBuildTimeoutMs, 600000);
       } },
       { name: 'graphBuildTimeoutMs: option / env / precedence / invalid-env fallback', run: () => {
-        // Constructor option wins outright (no env).
         delete process.env.WORCA_GRAPH_TIMEOUT_MS;
         assert.equal(mk({ graphBuildTimeoutMs: 5000 }).graphBuildTimeoutMs, 5000, 'option used');
-        // Env is used when no option is given.
         process.env.WORCA_GRAPH_TIMEOUT_MS = '7000';
         assert.equal(mk({}).graphBuildTimeoutMs, 7000, 'env used when no option');
-        // Option beats env.
         assert.equal(mk({ graphBuildTimeoutMs: 5000 }).graphBuildTimeoutMs, 5000, 'option beats env');
-        // Invalid env falls back to the default.
         process.env.WORCA_GRAPH_TIMEOUT_MS = 'not-a-number';
         assert.equal(mk({}).graphBuildTimeoutMs, 600000, 'invalid env → default');
       } },
@@ -142,8 +129,6 @@ test('graphBuildTimeoutMs: default 600000, option, env, option beats env, invali
   }
 });
 
-// --- _buildWorktreeGraph decision logic, exercised on the raw instance (no full run) ---
-
 function newOrch(projectDir) {
   return createOrchestrator({ projectDir, prompt: 'x', auto: true, claude: { mock: false } });
 }
@@ -153,9 +138,9 @@ test('_buildWorktreeGraph guards: mock skips, no worktree skips, kind!=cli clear
     { name: '_buildWorktreeGraph: mock mode skips the build (offline smoke stays clean)', run: async () => {
       const dir = await makeTmpDir();
       const orch = createOrchestrator({ projectDir: dir, prompt: 'x', claude: { mock: true } });
-      orch.workDir = await makeTmpDir(); // pretend a worktree exists
+      orch.workDir = await makeTmpDir();
       orch.state.tools = { kind: 'cli' };
-      orch.pipeline = { dir }; // appendAudit/_log target
+      orch.pipeline = { dir };
       orch.toolInstruction = 'SENTINEL';
       await orch._buildWorktreeGraph();
       assert.equal(orch.toolInstruction, 'SENTINEL', 'mock must not touch the instruction');
@@ -163,7 +148,6 @@ test('_buildWorktreeGraph guards: mock skips, no worktree skips, kind!=cli clear
     { name: '_buildWorktreeGraph: no worktree (workDir===projectDir) skips', run: async () => {
       const dir = await makeTmpDir();
       const orch = newOrch(dir);
-      // workDir defaults to projectDir until _setupRunRoot runs.
       orch.state.tools = { kind: 'cli' };
       orch.pipeline = { dir };
       orch.toolInstruction = 'SENTINEL';
@@ -213,20 +197,19 @@ test('_buildWorktreeGraph: build failure clears the instruction and logs a warni
   const dir = await makeTmpDir();
   const work = await makeTmpDir('worca-cc-work-');
   const binDir = await makeTmpDir('worca-cc-bin-');
-  await fakeGraphify(binDir, '#!/bin/sh\necho "kaboom" 1>&2\nexit 1\n'); // on PATH, but fails
+  await fakeGraphify(binDir, `#!/bin/sh\necho "Traceback (most recent call last):${' File graphify.py in main'.repeat(20)}" 1>&2\necho "PermissionError: kaboom" 1>&2\nexit 1\n`);
   const orch = newOrch(dir);
   orch.workDir = work;
   orch.state.tools = { kind: 'cli' };
   orch.pipeline = { dir };
   orch.toolInstruction = 'SENTINEL';
-  // Spy on _log to prove the failure is observable (spec: emit an event on failure).
   const logs = [];
   orch._log = (source, level, text) => logs.push({ source, level, text });
   const prevPath = process.env.PATH;
   process.env.PATH = binDir + ':' + prevPath;
   try {
-    await orch._buildWorktreeGraph(); // must NOT throw
-    await orch._graphBuild.done;      // the build runs in the background
+    await orch._buildWorktreeGraph();
+    await orch._graphBuild.done;
   } finally {
     process.env.PATH = prevPath;
   }
@@ -235,6 +218,7 @@ test('_buildWorktreeGraph: build failure clears the instruction and logs a warni
     logs.some((l) => l.level === 'warn' && /fail|timed out/i.test(l.text)),
     'a warn-level failure event was logged',
   );
+  if (process.platform !== 'win32') assert.ok(logs.some((l) => /Traceback .*…?.*PermissionError: kaboom$/.test(l.text)), 'and it ends with the reason');
 });
 
 test('_buildWorktreeGraph: success builds in the worktree and sets the worktree instruction', POSIX_SHIM, async () => {
@@ -245,10 +229,10 @@ test('_buildWorktreeGraph: success builds in the worktree and sets the worktree 
   const orch = newOrch(dir);
   orch.workDir = work;
   orch.state.tools = { kind: 'cli' };
-  orch.pipeline = { dir }; // appendAudit writes here
+  orch.pipeline = { dir };
   orch.toolInstruction = 'SENTINEL';
   const prevPath = process.env.PATH;
-  process.env.PATH = binDir + ':' + prevPath; // keep /usr/bin:/bin so `mkdir` resolves
+  process.env.PATH = binDir + ':' + prevPath;
   try {
     await orch._buildWorktreeGraph();
     assert.equal(orch.toolInstruction, '', 'returns at once: no instruction until the background build is done');
@@ -264,7 +248,6 @@ test('_buildWorktreeGraph: the run never waits for the build; a stop kills it an
   const dir = await makeTmpDir();
   const work = await makeTmpDir('worca-cc-work-');
   const binDir = await makeTmpDir('worca-cc-bin-');
-  // Writes the sentinel like the real build would, then takes 30 s.
   await fakeGraphify(binDir, '#!/bin/sh\nmkdir -p "$2/graphify-out"\nprintf "*\\n" > "$2/graphify-out/.gitignore"\nexec sleep 30\n');
   const orch = newOrch(dir);
   orch.workDir = work;
@@ -286,7 +269,6 @@ test('_buildWorktreeGraph: the run never waits for the build; a stop kills it an
   } finally {
     process.env.PATH = prevPath;
   }
-  // A resume into a checkout whose build finished reuses it without spawning graphify.
   writeFileSync(join(work, 'graphify-out', '.worca-built'), '');
   const again = newOrch(dir);
   again.workDir = work;
@@ -297,6 +279,48 @@ test('_buildWorktreeGraph: the run never waits for the build; a stop kills it an
   assert.equal(again.toolInstruction, worktreeGraphInstruction());
 });
 
+async function graphOrch(work, script) {
+  const [dir, binDir] = [await makeTmpDir(), await makeTmpDir('worca-cc-bin-')];
+  await fakeGraphify(binDir, `#!/bin/sh\n${script}\n`);
+  const orch = newOrch(dir);
+  Object.assign(orch, { workDir: work, pipeline: { dir }, members: [{ projectKey: 'a', projectDir: dir }], workDirs: new Map([['a', work]]) });
+  orch.state.tools = { kind: 'cli' };
+  return { orch, onPath: (fn) => withEnv({ PATH: `${binDir}:${process.env.PATH}` }, fn) };
+}
+
+test('a graph that a killed build left half done is built again on resume, in a project and in a workspace run', POSIX_SHIM, async () => {
+  for (const build of ['_buildWorktreeGraph', '_buildWorktreeGraphAll']) {
+    const work = await makeTmpDir('worca-cc-work-');
+    const graph = join(work, 'graphify-out', 'graph.json');
+    mkdirSync(join(work, 'graphify-out'));
+    writeFileSync(graph, '{"nodes": [');
+    const { orch, onPath } = await graphOrch(work, 'echo whole > "$2/graphify-out/graph.json"');
+    await onPath(async () => { await orch[build](); await orch._graphBuild?.done; });
+    assert.equal(await readFile(graph, 'utf8'), 'whole\n', build);
+  }
+});
+
+test('a build in a repository that tracks graphify-out/ leaves nothing of Worca there for its branch to commit', POSIX_SHIM, async () => {
+  const work = templateRepo('tracked', { branch: 'main', files: { 'graphify-out/graph.json': '{}\n' } });
+  tmpDirs.push(work);
+  const { orch, onPath } = await graphOrch(work, 'exit 0');
+  await onPath(async () => { await orch._buildWorktreeGraph(); await orch._graphBuild.done; });
+  assert.equal(orch.toolInstruction, worktreeGraphInstruction(), 'the build went well');
+  assert.equal(spawnSync('git', ['-C', work, 'status', '--porcelain', '--untracked-files=all']).stdout.toString(), '');
+});
+
+test('a stop of the graph build ends only once graphify is gone, so the checkout can be deleted next', POSIX_SHIM, async () => {
+  const work = await makeTmpDir('worca-cc-work-');
+  const { orch, onPath } = await graphOrch(work, 'echo $$ > "$2/pid.part"; mv "$2/pid.part" "$2/pid"; exec sleep 30');
+  await onPath(async () => {
+    await orch._buildWorktreeGraph();
+    await waitFor(() => existsSync(join(work, 'pid')));
+  });
+  const pid = Number(await readFile(join(work, 'pid'), 'utf8'));
+  await orch._stopGraphBuild();
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+});
+
 test('_buildWorktreeGraph: success is fail-safe even when the audit write fails', POSIX_SHIM, async () => {
   const dir = await makeTmpDir();
   const work = await makeTmpDir('worca-cc-work-');
@@ -305,7 +329,6 @@ test('_buildWorktreeGraph: success is fail-safe even when the audit write fails'
   const orch = newOrch(dir);
   orch.workDir = work;
   orch.state.tools = { kind: 'cli' };
-  // pipeline.dir is a FILE, so appendAudit's write rejects (ENOTDIR) — the method must still not throw.
   const notADir = join(await makeTmpDir('worca-cc-pipe-'), 'iam-a-file');
   writeFileSync(notADir, 'x');
   orch.pipeline = { dir: notADir };
@@ -313,7 +336,7 @@ test('_buildWorktreeGraph: success is fail-safe even when the audit write fails'
   const prevPath = process.env.PATH;
   process.env.PATH = binDir + ':' + prevPath;
   try {
-    await orch._buildWorktreeGraph(); // must NOT throw despite the failing audit write
+    await orch._buildWorktreeGraph();
     await orch._graphBuild.done;
   } finally {
     process.env.PATH = prevPath;
@@ -322,13 +345,6 @@ test('_buildWorktreeGraph: success is fail-safe even when the audit write fails'
   assert.ok(existsSync(join(work, 'graphify-out')), 'graph still built inside the worktree');
 });
 
-// ── §5.2 step 6: the two graph-build paths must NOT be unified ────────────────
-// _buildWorktreeGraph (single) is the ONLY writer of the scalar this.toolInstruction
-// that every execution consumes via _execCtx.toolInstruction -> buildSystemPrompt.
-// _buildWorktreeGraphAll (workspace) fills only the toolInstructions MAP. Collapsing
-// single mode into the workspace helper would silently strip in-worktree graphify
-// grounding from every single-project prompt — this is the regression guard for the
-// collapse that must not happen, asserted on the ctx a real node receives.
 test('a single-project run\'s node ctx still carries worktreeGraphInstruction() after the relocation', POSIX_SHIM, async () => {
   for (const mode of ['legacy', 'detached']) {
     const prev = process.env.WORCA_RUN_ROOT;
@@ -350,16 +366,13 @@ test('a single-project run\'s node ctx still carries worktreeGraphInstruction() 
       const prevPath = process.env.PATH;
       process.env.PATH = binDir + ':' + prevPath;
       try {
-        await orch._buildWorktreeGraph();       // the single-project path, as run() calls it
-        await orch._graphBuild.done;            // it builds in the background
+        await orch._buildWorktreeGraph();
+        await orch._graphBuild.done;
       } finally {
         process.env.PATH = prevPath;
       }
       assert.equal(orch.toolInstruction, worktreeGraphInstruction(),
         `[${mode}] the scalar instruction is set by the single-project graph build`);
-      // The value a dispatched execution actually receives. _execCtx reads
-      // this.resolved.ports(node) and allocates the node's outputs, so the
-      // minimum stub is a port-less node.
       orch.resolved = { ports: () => ({ inputs: [], outputs: [] }) };
       const node = { id: 'n1', kind: 'agent', key: 'implementer', config: {} };
       const ctx = orch._execCtx(node, { key: 'implementer' }, { executionId: 'x:n1:1', ordinal: 1 });
@@ -368,7 +381,6 @@ test('a single-project run\'s node ctx still carries worktreeGraphInstruction() 
       assert.equal(ctx.projectDir, orch.runCwd, `[${mode}] and cwd is the run cwd`);
       assert.ok(existsSync(join(orch.runCwd, 'graphify-out')),
         `[${mode}] the graph was built INSIDE the worktree the node runs in`);
-      // Teardown so nothing leaks out of the test.
       orch.state.status = 'done';
       await orch._teardownRunRoot();
     } finally {
@@ -378,8 +390,6 @@ test('a single-project run\'s node ctx still carries worktreeGraphInstruction() 
   }
 });
 
-// A real git repo whose tracked .gitignore excludes graphify-out/ (mirrors the
-// product repo), so the worktree checkout inherits the ignore rule.
 function freshRepoIgnoringGraph() {
   const dir = templateRepo('int', { branch: 'main', user: true,
     files: { 'seed.txt': 'seed\n', '.gitignore': 'node_modules/\ngraphify-out/\n' } });
@@ -397,48 +407,37 @@ test('integration: in-worktree graph is present but never leaks (reviewer diff, 
     claude: { mock: true },
     branch: { source: 'main', feature: 'feat/graph-int' },
   });
-  // Minimal real preflight state that _setupRunRoot/_commitWork rely on.
   orch.pipeline = { id: 'p-int', dir: pipelineDir, promptText: 'integration' };
   orch.state.id = 'p-int';
   orch.state.pipelineDir = pipelineDir;
-  // The reviewer diffs against the checkpoint; main's HEAD is exactly that base.
   orch.checkpointRef = spawnSync('git', ['-C', repo, 'rev-parse', 'HEAD']).stdout.toString().trim();
 
-  // Real worktree off main (checks out the tracked .gitignore). Unpinned mode: this
-  // assertion set is mode-agnostic (it drives the worktree, not its location), and
-  // the default is `legacy` through Phase 4.
   await orch._setupRunRoot();
   const wt = orch.workDir;
   assert.notEqual(wt, repo, 'a worktree should have been created');
 
-  // Stand in for _buildWorktreeGraph's output + a real agent edit.
   mkdirSync(join(wt, 'graphify-out'), { recursive: true });
   writeFileSync(join(wt, 'graphify-out', 'graph.json'), '{}\n');
   writeFileSync(join(wt, 'graphify-out', 'GRAPH_REPORT.md'), '# report\n');
   writeFileSync(join(wt, 'agent-output.txt'), 'work from the agent\n');
 
-  // (a) the graph is physically present in the worktree.
   assert.ok(existsSync(join(wt, 'graphify-out', 'graph.json')), '(a) graph built inside the worktree');
 
-  // (b) reviewer surface: stage intent-to-add, then diff against the checkpoint.
   await orch._stageWorkingTree();
   const diff = spawnSync('git', ['-C', wt, 'diff', '--name-only', orch.checkpointRef]).stdout.toString();
   assert.match(diff, /agent-output\.txt/, '(b) reviewer diff includes the agent edit');
   assert.doesNotMatch(diff, /graphify-out/, '(b) reviewer diff EXCLUDES the gitignored graph');
 
-  // Keep + commit the branch the way teardown does on success.
   orch.state.status = 'done';
   await orch._teardownWorktree();
   assert.ok(!existsSync(wt), 'worktree dir removed at teardown');
   const feature = orch.getState().branch.feature;
 
-  // (c) kept-branch commit carries the agent file but NOT the graph.
   const fileInCommit = spawnSync('git', ['-C', repo, 'show', `${feature}:agent-output.txt`]);
   assert.equal(fileInCommit.status, 0, '(c) agent-output.txt committed on the kept branch');
   const graphInCommit = spawnSync('git', ['-C', repo, 'show', `${feature}:graphify-out/graph.json`]);
   assert.notEqual(graphInCommit.status, 0, '(c) graphify-out is NOT in the kept-branch commit');
 
-  // (d) main is untouched: never had the graph, in its tree or on disk.
   const graphOnMain = spawnSync('git', ['-C', repo, 'show', 'main:graphify-out/graph.json']);
   assert.notEqual(graphOnMain.status, 0, '(d) main tree has no graphify-out');
   assert.ok(!existsSync(join(repo, 'graphify-out')), '(d) main working dir has no graphify-out');
@@ -450,7 +449,7 @@ test('integration: a repo that does NOT gitignore graphify-out/ still never gets
   g(['init', '-q', '-b', 'main']);
   g(['config', 'user.email', 't@t']);
   g(['config', 'user.name', 't']);
-  await writeFile(join(repo, 'seed.txt'), 'seed\n', 'utf8');            // no .gitignore at all
+  await writeFile(join(repo, 'seed.txt'), 'seed\n', 'utf8');
   g(['add', '-A']);
   g(['commit', '-qm', 'init']);
   const pipelineDir = await makeTmpDir('worca-cc-pipe-');
@@ -466,7 +465,6 @@ test('integration: a repo that does NOT gitignore graphify-out/ still never gets
   const wt = orch.workDir;
   assert.notEqual(wt, repo, 'a worktree should have been created');
 
-  // The real build path: runGraphifyUpdate with a graphify that writes a graph, then an agent edit.
   const binDir = await makeTmpDir('worca-cc-bin-');
   await fakeGraphify(binDir, '#!/bin/sh\nmkdir -p "$2/graphify-out/cache"\necho "{}" > "$2/graphify-out/graph.json"\necho x > "$2/graphify-out/cache/stat-index.json"\nexit 0\n');
   const prevPath = process.env.PATH;
@@ -480,14 +478,11 @@ test('integration: a repo that does NOT gitignore graphify-out/ still never gets
   assert.equal(await readFile(join(wt, 'graphify-out', '.gitignore'), 'utf8'), '*\n', 'the output ignores itself');
   writeFileSync(join(wt, 'agent-output.txt'), 'work from the agent\n');
 
-  // An agent's own `git add -A` skips it.
   assert.equal(spawnSync('git', ['-C', wt, 'status', '--porcelain', '--untracked-files=all']).stdout.toString(), '?? agent-output.txt\n');
-  // Reviewer surface.
   await orch._stageWorkingTree();
   const diff = spawnSync('git', ['-C', wt, 'diff', '--name-only', orch.checkpointRef]).stdout.toString();
   assert.match(diff, /agent-output\.txt/);
   assert.doesNotMatch(diff, /graphify-out/, 'reviewer diff excludes the graph');
-  // Kept-branch commit.
   orch.state.status = 'done';
   await orch._teardownWorktree();
   const feature = orch.getState().branch.feature;
@@ -511,7 +506,7 @@ test('runGraphifyUpdate: a repo that tracks graphify-out/ gets no sentinel (it c
   writeFileSync(join(repo, 'graphify-out', 'graph.json'), '{}\n');
   g(['add', '-A']);
   g(['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'init']);
-  const binDir = await makeTmpDir('worca-cc-bin-');      // an empty PATH dir: no graphify, so the build itself fails
+  const binDir = await makeTmpDir('worca-cc-bin-');
   const prevPath = process.env.PATH;
   process.env.PATH = binDir + ':/usr/bin:/bin';
   try { await runGraphifyUpdate({ dir: repo, cwd: repo, timeoutMs: 5000 }); } finally { process.env.PATH = prevPath; }

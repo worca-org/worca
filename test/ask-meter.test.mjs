@@ -1,4 +1,3 @@
-// test/ask-meter.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as M from '../ui/public/ask-meter.mjs';

@@ -1,13 +1,3 @@
-// scripts/c4-render.mjs — the `c4Render` card: images of a checked C4 file. SVG always (the
-// headless renderer in c4-view.mjs, with the vendored dagre); JPEG/PNG through a headless
-// Chrome-family browser (c4-raster.mjs) when one is installed, else the card says so and ships
-// the SVGs. Which formats, and whether the images go into the checkout, come from — in order —
-// the card's params (wire-settable, so Ask Worca can set them), the person's answers on the
-// C4 setup form (c4-setup.json in the pipeline dir), and the defaults.
-//
-// Every render, and a copy of the .c4 file itself, also lands in <pipelineDir>/c4/, which the
-// `renders` port indexes as run artifacts: the Artifacts tab opens the .c4 in the viewer and the
-// images as images, whether or not they were committed.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { parseC4, renderToSVG } from '../ui/public/c4/c4-view.mjs';
@@ -17,14 +7,12 @@ import { resolveC4Path, toPosixRel, c4Roots } from './c4-paths.mjs';
 
 const FORMATS = new Set(['svg', 'jpeg', 'png']);
 const EXT = { svg: 'svg', jpeg: 'jpg', png: 'png' };
-const SETUP_FILE = 'c4-setup.json';          // architectSetup's `answers` filename
+const SETUP_FILE = 'c4-setup.json';
 
-/** The setup form's values, or {} when the run had none (a resumed or hand-built graph). */
 function setupValues(pipelineDir) {
   try { const j = JSON.parse(readFileSync(join(pipelineDir, SETUP_FILE), 'utf8')); return (j && j.values) || {}; } catch { return {}; }
 }
 
-/** "svg, JPEG,jpg" → ['svg','jpeg']; unknown names dropped. */
 export function parseFormats(value) {
   const list = Array.isArray(value) ? value : String(value || '').split(',');
   const out = [];
@@ -35,7 +23,6 @@ export function parseFormats(value) {
   return out;
 }
 
-/** Resolve what to render from params → setup answers → defaults. Pure. */
 export function renderPlan(params = {}, setup = {}) {
   const fromParams = parseFormats(params.formats);
   const fromSetup = parseFormats(setup.exports);
@@ -68,12 +55,10 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   const views = (env.views || []).filter((v) => (plan.viewKind === 'listed' ? plan.views.includes(v.id)
     : plan.viewKind === 'deployment' ? v.type === 'deployment' : true));
 
-  // Run artifacts: a fresh c4/ folder every cycle, so a view the architect removed leaves no stale image.
   const artDir = join(ctx.pipelineDir, 'c4');
   rmSync(artDir, { recursive: true, force: true });
   mkdirSync(artDir, { recursive: true });
   copyFileSync(file, join(artDir, basename(file)));
-  // The checkout copy, committed with the run, beside the file unless told otherwise.
   const outDir = plan.commit ? (plan.outDir ? join(dirname(file), plan.outDir) : join(dirname(file), `${stem}.renders`)) : null;
   if (outDir) mkdirSync(outDir, { recursive: true });
 

@@ -1,27 +1,20 @@
-// src/cli/runs.mjs
-// `worca runs` — list and inspect pipeline runs from the terminal (issue #481).
-//
-// The CLI could START, RESUME and SCHEDULE runs but not SEE them: the run list
-// lived only in the web UI (ui/server.mjs /api/runs + /api/history) and the
-// store. This module reads the same store directly — listAllPipelines() for the
-// list (the exact reader /api/history uses, in `lite` form: no git/gh spawns),
-// a prefix lookup on the pipelines table for the detail view — so listing works
-// with NO Worca server up. Only the `worca ui` deep link at the bottom of the
-// detail view needs a server (and it is just a URL, not a request).
-
 import { basename } from 'node:path';
 
 import { getDb } from '../core/db.mjs';
-import { listAllPipelines, readPipelineByKey, readStoreMeta, rowElapsedMs } from '../core/artifacts.mjs';
+import { listAllPipelines } from '../core/runs/run-history.mjs';
+import { readPipelineByKey } from '../core/runs/run-lookup.mjs';
+import { readStoreMeta } from '../core/runs/run-rows.mjs';
+import { rowElapsedMs } from '../core/runs/run-state.mjs';
 import { readRunTags } from '../core/run-tags-store.mjs';
 import { readUiInstance } from '../core/ui-instance.mjs';
-import { fmtDur, executionCount, loopDeliveries, formatResumeHints } from './render.mjs';
+import { fmtDur, pauseReasonWords, executionCount, loopDeliveries, formatResumeHints } from './render.mjs';
 import { formatInstant } from '../shared/schedule/recurrence.mjs';
 import { runCostLabel, engineLabel } from '../shared/engine-switch.mjs';
 import { parseTag, hasTag } from '../shared/run-tags.mjs';
 import { runStatusLine } from '../core/run-status.mjs';
 import { liveFeature } from '../core/workspace-prs.mjs';
 import { reviewReasonShown } from '../shared/reviewer-stop-words.mjs';
+import { fmtUsd } from '../shared/format.mjs';
 
 export const RUNS_HELP = `worca runs: list and inspect pipeline runs
 
@@ -41,14 +34,12 @@ A paused run shows its pause reason next to the status; the detail view adds
 the full message.
 `;
 
-/** The statuses a pipelines row carries today (writeState / reconcileStaleRunning). */
 const STATUSES = ['created', 'running', 'paused', 'stopped', 'interrupted', 'done'];
 
 const STATUS_COLOR = { running: 'cyan', paused: 'yellow', interrupted: 'yellow', done: 'green', stopped: 'red' };
 
-const usd = (n) => `$${(Number(n) || 0).toFixed(2)}`;
+const usd = (n) => fmtUsd(n, { empty: '$0.00', round: 'fixed' });
 
-/** "just now" / "5m ago" / "2h ago" / "3d ago" — the list's time column. */
 function ago(iso) {
   const ms = Date.parse(iso);
   if (!Number.isFinite(ms)) return '—';
@@ -64,27 +55,18 @@ const oneLine = (s, max = 60) => {
   return line.length > max ? `${line.slice(0, max)}…` : line;
 };
 
-/** `--status paused` and `--status=paused` both land here; null when unset. */
 function valueFlag(rest, name) {
   const i = rest.indexOf(`--${name}`);
   const inline = rest.find((a) => a.startsWith(`--${name}=`));
   if (inline !== undefined) return inline.slice(name.length + 3);
   if (i !== -1) {
     const v = rest[i + 1];
-    if (v === undefined || v.startsWith('-')) return null; // a flag, not a value
+    if (v === undefined || v.startsWith('-')) return null;
     return v;
   }
   return null;
 }
 
-/**
- * `<id or prefix>` -> the one pipelines row id, straight from the DB (the
- * resolveAfterId idiom: LIKE with escaped metacharacters, capped at 21 so the
- * ambiguity count stays exact). `unknownVerb` only changes the not-found
- * message: a bare `worca runs lst` must not read as "your runs are gone".
- * Exported for sibling verbs that accept the same refs (#531 logs, #513
- * stop/pause).
- */
 export function resolveRunRef(ref, fail, { unknownVerb = false } = {}) {
   const q = String(ref || '').trim();
   if (!q) fail('an id is required (see: worca runs list)');
@@ -100,17 +82,14 @@ export function resolveRunRef(ref, fail, { unknownVerb = false } = {}) {
   return hits[0].id;
 }
 
-/** The store key a row lives under (workspaces route to their own subtree). */
 const storeKeyOf = (row) => (row.target === 'workspace' && row.workspace_key ? row.workspace_key : row.project_key);
 
-/** The list/detail "project" label: the registered name, else the raw store key. */
 function projectLabel(row) {
   const m = readStoreMeta(storeKeyOf(row));
   const name = m && (m.name || m.workspaceName);
   return name ? String(name) : storeKeyOf(row);
 }
 
-/** `worca ui`'s URL for one run's detail screen (app.js routes `#history/<key>/<id>`). */
 function uiUrl(row) {
   const inst = readUiInstance();
   if (!inst) return null;
@@ -118,10 +97,7 @@ function uiUrl(row) {
   return `http://${host}:${inst.port}/#history/${encodeURIComponent(storeKeyOf(row))}/${row.id}`;
 }
 
-// ── list ────────────────────────────────────────────────────────────────────────
-
 async function runsList(rest, { out, c, fail }) {
-  // `--status`/`--project` given but valueless fail here, not silently as "unset".
   for (const name of ['status', 'project']) {
     if (rest.includes(`--${name}`) && valueFlag(rest, name) === null && !rest.some((a) => a.startsWith(`--${name}=`))) {
       fail(`--${name} needs a value (see: worca runs help)`);
@@ -130,7 +106,7 @@ async function runsList(rest, { out, c, fail }) {
   const status = valueFlag(rest, 'status');
   const project = valueFlag(rest, 'project');
   const json = rest.includes('--json');
-  // --tag is repeatable and ANDed: `client` = any client, `client:acme` = exactly that (#718).
+
   const tagQueries = [];
   for (let i = 0; i < rest.length; i++) {
     if (rest[i] === '--tag') {
@@ -167,13 +143,10 @@ async function runsList(rest, { out, c, fail }) {
   const rows = [];
   for (const r of runs) {
     const st = r.pauseReason
-      ? `${r.status} (${String(r.pauseReason).replace(/_/g, ' ')})`
+      ? `${r.status} (${pauseReasonWords(r.pauseReason)})`
       : String(r.status || 'unknown');
     rows.push({ id: r.id, status: st, color: STATUS_COLOR[r.status] || '', engine: engineLabel(r.runEngine), started: ago(r.startedAt), project: oneLine(r.projectName || r.projectKey || '—', 24), title: oneLine(r.title) });
   }
-  // Padded columns, widths from the data (capped where a value can be long).
-  // Widths are computed on PLAIN text; the status cell is colored after padding,
-  // so ANSI codes never break the alignment.
   const HEADER = ['ID', 'STATUS', 'ENGINE', 'STARTED', 'PROJECT', 'TITLE'];
   const cell = (r) => [r.id, r.status, r.engine, r.started, r.project, r.title];
   const width = (i) => Math.max(HEADER[i].length, ...rows.map((r) => cell(r)[i].length));
@@ -186,8 +159,6 @@ async function runsList(rest, { out, c, fail }) {
   return 0;
 }
 
-// ── detail ──────────────────────────────────────────────────────────────────────
-
 async function runsShow(argv, { out, c, fail, unknownVerb = false }) {
   const json = argv.includes('--json');
   const unknown = argv.filter((a) => a.startsWith('-') && a !== '--json');
@@ -195,8 +166,6 @@ async function runsShow(argv, { out, c, fail, unknownVerb = false }) {
   const ref = argv.find((a) => !a.startsWith('-'));
   const id = resolveRunRef(ref, fail, { unknownVerb });
 
-  // One row by id — the same columns listAllPipelines SELECTs, plus phase/cycle
-  // for the detail view. pauseReason/pauseDetail live in the resume_point JSON.
   const row = getDb().prepare(`
     SELECT id, project_key, workspace_key, target, title, status, phase, cycle,
            started_at, updated_at, total_cost_usd, total_active_ms, elapsed_ms, elapsed_since, heartbeat_at, started_by, prompt, branch,
@@ -206,9 +175,6 @@ async function runsShow(argv, { out, c, fail, unknownVerb = false }) {
   `).get(id);
   if (!row) fail(`no run matches "${ref}" (see: worca runs list)`);
 
-  // The same full read the web UI's detail screen does (run-report readPipelineByKey),
-  // for the two fields it shows that the DB row alone cannot answer: the persisted
-  // diff summary (+A −R, results.json) and the End result. Nulls mean "not there".
   const full = await readPipelineByKey(storeKeyOf(row), id).catch(() => null);
   const sums = full && full.results && full.results.summary ? full.results.summary : null;
   const added = sums ? sums.linesAdded : null;
@@ -216,8 +182,6 @@ async function runsShow(argv, { out, c, fail, unknownVerb = false }) {
   const st = (full && full.state) || {};
   const resultPath = st.endReached === true && st.result && st.result.path ? String(st.result.path) : null;
   const completed = st.endReached === true;
-  // The identity convention (identity.mjs, as schedule.mjs' person()): 'local' is
-  // the machine, never shown — only a real person's name is worth a line.
   const startedBy = typeof row.started_by === 'string' && row.started_by && row.started_by !== 'local' ? row.started_by : null;
   const executions = executionCount(st);
   const loops = loopDeliveries(st);
@@ -227,7 +191,6 @@ async function runsShow(argv, { out, c, fail, unknownVerb = false }) {
     : null;
 
   const branch = (() => {
-    // 07-3 C14: a branch dropped as unchanged is gone (its name may be a newer run's): no feature.
     try { const b = JSON.parse(row.branch); return b && typeof b === 'object' ? { ...b, feature: liveFeature(b) } : null; } catch { return null; }
   })();
   const link = uiUrl(row);
@@ -269,11 +232,9 @@ async function runsShow(argv, { out, c, fail, unknownVerb = false }) {
   out(`  id       ${row.id}`);
   out(`  project  ${projectLabel(row)}${row.target === 'workspace' ? `  (${basename(String(row.workspace_key || ''))})` : ''}`);
   const where = row.pause_detail ? `: ${row.pause_detail}` : '';
-  out(`  status   ${row.status}${row.pause_reason ? ` (${String(row.pause_reason).replace(/_/g, ' ')})${where}` : ''}`);
+  out(`  status   ${row.status}${row.pause_reason ? ` (${pauseReasonWords(row.pause_reason)})${where}` : ''}`);
   if (statusLine) out(`  state    ${statusLine}`);
   if (row.status === 'stopped' && st.reviewStop) out(`  reason   stopped by the reviewer: ${reviewReasonShown(st.reviewStop.reason)}`);
-  // The cycle scalar is harness-local (run-harness _phase) — the UI never shows
-  // it either; it surfaces loop traffic as "N loop deliveries" instead. JSON keeps it.
   out(`  phase    ${row.phase || '—'}`);
   out(`  engine   ${engineLabel(st.runEngine)}`);
   out(`  started  ${ago(row.started_at)}${startedClock ? ` (${startedClock})` : ''}`);
@@ -281,17 +242,13 @@ async function runsShow(argv, { out, c, fail, unknownVerb = false }) {
     ? formatInstant(Date.parse(row.updated_at), tz)
     : null;
   if (row.updated_at) out(`  updated  ${ago(row.updated_at)}${updatedClock ? ` (${updatedClock})` : ''}`);
-  // The DURATION sub-line's counts, the web UI's wording (app.js histCountsLine):
-  // `9 executions · 2 loop deliveries`.
   const counts = [];
   if (executions != null) counts.push(`${executions} execution${executions === 1 ? '' : 's'}`);
   if (loops != null) counts.push(`${loops} loop deliver${loops === 1 ? 'y' : 'ies'}`);
   out(`  duration ${fmtDur(rowElapsedMs(row) ?? row.total_active_ms)}${counts.length ? ` · ${counts.join(' · ')}` : ''}`);
-  // COST's sub-line, the web UI's wording (app.js: `across ${steps.length} steps`).
   const steps = Array.isArray(st.steps) ? st.steps : [];
   out(`  cost     ${runCostLabel(st.runEngine, row.total_cost_usd, usd, st.runEngines)}${steps.length ? ` · across ${steps.length} step${steps.length === 1 ? '' : 's'}` : ''}`);
   if (branch && (branch.feature || branch.source)) {
-    // The web UI's order (hd-base: `dev → worca-cc/…`), for one mental model.
     const b = branch.source && branch.feature
       ? `${branch.source} → ${branch.feature}`
       : (branch.feature || `from ${branch.source}`);
@@ -303,29 +260,19 @@ async function runsShow(argv, { out, c, fail, unknownVerb = false }) {
   if (startedBy) out(`  by       ${startedBy}`);
   const task = oneLine(row.prompt, 100);
   if (task) out(`  task     ${task}`);
-  if (link) out(c('gray', `  open     ${link}`));  // only when a Worca server is recorded — no nag line otherwise
-  // A paused or interrupted run: how to pick it up again, and after a usage limit its engine hit, on each other engine.
+  if (link) out(c('gray', `  open     ${link}`));
   if (row.status === 'paused' || row.status === 'interrupted') {
     for (const l of formatResumeHints({ reason: row.pause_reason, limitEngine: st.limitEngine }, row.id, { color: c })) out(`  ${l}`);
   }
   return 0;
 }
 
-// ── dispatch ────────────────────────────────────────────────────────────────────
-
-/**
- * `worca runs` — the bare command lists; a known verb dispatches; anything else
- * is read as a run id (unique prefix). Unknown input never falls through to a
- * full list: it resolves as an id first and the combined error names BOTH
- * readings, so a typo'd verb cannot masquerade as a missing run.
- * @returns {Promise<number>} exit code
- */
 export async function cmdRuns(argv, { out, c, fail }) {
   const verb = argv[0];
   const rest = argv.slice(1);
   if (verb === 'help' || verb === '--help' || verb === '-h') { process.stdout.write(RUNS_HELP); return 0; }
   if (verb === 'list') return runsList(rest, { out, c, fail });
   if (verb === 'show') return runsShow(rest, { out, c, fail });
-  if (!verb || verb.startsWith('-')) return runsList(argv, { out, c, fail });  // flags belong to the list
-  return runsShow(argv, { out, c, fail, unknownVerb: true });                  // a run id (or a typo)
+  if (!verb || verb.startsWith('-')) return runsList(argv, { out, c, fail });
+  return runsShow(argv, { out, c, fail, unknownVerb: true });
 }

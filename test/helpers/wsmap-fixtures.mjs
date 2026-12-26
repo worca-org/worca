@@ -1,11 +1,3 @@
-// test/helpers/wsmap-fixtures.mjs
-// Fixture workspaces for the workspace-map detector tests (P3, P4). Each member
-// is a git repo copied from one `git init` template with its files written
-// untracked, so listMemberFiles (--others) sees them the way extract does.
-// runDetector replays extract's per-member loop for ONE
-// detector (claims → detect → finish) WITHOUT extract's try/catch: a detector
-// that throws fails the test instead of being swallowed. It also stamps each
-// fact with `norm` (normKey) and `test` (isTestPath) exactly as extract does.
 import { mkdir, writeFile, rm } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -24,10 +16,6 @@ function git(cwd, args) {
   return r.stdout;
 }
 
-/** Writes files into git repos, one per member (each a copy of one `git init` template; nothing
- *  is committed, so no global hook — a secret scanner — sees the fake secrets); returns Member[]
- *  (dir = projectDir) and a cleanup function. spec: { [memberName]: { [relPath]: string } }.
- *  remotes: { [memberName]: originUrl } adds `origin` to that member's repo. */
 export async function makeWorkspace(spec, { prefix = 'worca-cc-wsmap-', remotes = {} } = {}) {
   const root = tmpDir(prefix);
   const members = [];
@@ -44,7 +32,6 @@ export async function makeWorkspace(spec, { prefix = 'worca-cc-wsmap-', remotes 
   return { root, members, cleanup: () => rm(root, { recursive: true, force: true, maxRetries: 3 }) };
 }
 
-/** Runs one detector over one member the way extract does (claims → detect → finish). */
 export async function runDetector(detector, member, members) {
   const { files } = await listMemberFiles(member.dir);
   const ctx = { member, members, files, state: {} };
@@ -67,12 +54,10 @@ export async function runDetector(detector, member, members) {
   return out;
 }
 
-/** Sorted `key`s of the facts of one kind + dir (the usual assertion shape). */
 export function keysOf(result, kind, dir) {
   return result.facts.filter((f) => f.kind === kind && f.dir === dir).map((f) => f.key).sort();
 }
 
-/** Every fact is well-formed and its `match` is a literal substring of its cited line. */
 export function assertEvidence(member, result) {
   for (const f of result.facts) {
     const where = `${f.kind} ${f.dir} ${f.key} @ ${f.file}:${f.line}`;

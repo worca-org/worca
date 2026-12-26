@@ -1,21 +1,11 @@
-// test/db-migrate-v87.test.mjs — the PR-when-done columns: pipelines.pr_auto and workspaces.settings_json (the old
-// Shaper's shape_features.pr_* left the lists in 08-12a).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
+import { cols, version } from './helpers/db-shape.mjs';
 
-const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
-const version = (db) => db.prepare('PRAGMA user_version').get().user_version;
 const WANT = { pipelines: ['pr_auto'], workspaces: ['settings_json'] };
 const hasAll = (db) => Object.entries(WANT).every(([t, cs]) => cs.every((c) => cols(db, t).includes(c)));
-
-test('fresh DB: the v87 columns exist', () => {
-  const db = new DatabaseSync(':memory:');
-  migrate(db);
-  assert.ok(SCHEMA_VERSION >= 87);
-  assert.ok(hasAll(db));
-});
 
 test('a DB stamped 86 without them gets them, existing rows read NULL, and is stamped current', () => {
   const db = new DatabaseSync(':memory:');

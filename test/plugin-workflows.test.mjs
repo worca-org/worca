@@ -1,9 +1,3 @@
-// test/plugin-workflows.test.mjs
-// Plugin workflow templates (spec §9.3): import at install upserts namespaced
-// rows (wfp_<name>_<slug>, origin plugin:<name>); user duplicates (origin NULL)
-// are separate rows and untouched; removal is guarded by references
-// (project_config.active_workflow_id + paused pipelines' resume_point).
-// Per-test fresh WORCA_HOME + DB reset, mirroring test/workflows-db.test.mjs.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile } from 'node:fs/promises';
@@ -36,12 +30,10 @@ async function freshHome() {
 beforeEach(freshHome);
 after(async () => {
   _resetForTests();
-  process.env.WORCA_HOME = join(tmpdir(), 'worca-cc-test-quarantine'); // never the real ~/.worca-cc
+  process.env.WORCA_HOME = join(tmpdir(), 'worca-cc-test-quarantine');
   await Promise.all(homes.map((d) => rm(d, { recursive: true, force: true })));
 });
 
-/** Installed-plugin layout (versions/<sha7> + current symlink + lock entry) with
- *  ONE agent (key demoAgent) and the given { filename: templateObject } map. */
 function installFakePlugin(name, workflows = {}) {
   const versionDir = join(pluginDir(name), 'versions', 'abc1234');
   mkdirSync(join(versionDir, 'agents'), { recursive: true });
@@ -57,8 +49,6 @@ function installFakePlugin(name, workflows = {}) {
   for (const [file, tpl] of Object.entries(workflows)) {
     writeFileSync(join(versionDir, 'workflows', file), JSON.stringify(tpl));
   }
-  // 'junction' on Windows (a plain/dir symlink needs elevated privileges there);
-  // versionDir is absolute, as junctions require. Mirrors plugin-store's swap.
   symlinkSync(versionDir, join(pluginDir(name), 'current'), process.platform === 'win32' ? 'junction' : 'dir');
   writePluginsLock({ ...readPluginsLock(), [name]: {
     repo: 'https://example.com/p.git', subdir: name, pinnedSha: 'a'.repeat(40),
@@ -67,8 +57,6 @@ function installFakePlugin(name, workflows = {}) {
   return versionDir;
 }
 
-/** The smallest legal v2 plugin template: task -> demoAgent -> end. V20 and V21
- *  apply to plugin templates too, so both flow cards are mandatory. */
 function graphTpl(name = 'Demo Flow', key = 'demoAgent') {
   return {
     name, version: 2, domain: 'general',
@@ -184,7 +172,7 @@ test('removePluginWorkflows throws ReferencedError when a project pins the workf
   const versionDir = installFakePlugin('demo', { 'simple.json': TPL });
   await importPluginWorkflows('demo', versionDir);
   const proj = tmpDir('worca-cc-pwf-proj-'); homes.push(proj);
-  await setActiveWorkflow(proj, 'wfp_demo_simple'); // config.mjs:465 — writes project_config.active_workflow_id
+  await setActiveWorkflow(proj, 'wfp_demo_simple');
   await assert.rejects(() => removePluginWorkflows('demo'), (err) => {
     assert.ok(err instanceof ReferencedError);
     assert.match(err.message, /wfp_demo_simple/);
@@ -202,12 +190,26 @@ test('but an ARCHIVED pipeline releases the pin — archive must not strand `wor
   getDb().prepare('UPDATE pipelines SET resume_point = ? WHERE id = ?')
     .run(JSON.stringify({ version: 1, kind: 'boundary', workflowId: 'wfp_demo_simple' }), id);
   await assert.rejects(() => removePluginWorkflows('demo'), ReferencedError);
-  // History "Archive" soft-deletes the row (archived_at stamped, resume_point kept).
-  // It is unresumable and invisible from there on, so the pin must lift — the hard
-  // DELETE it replaced used to lift it, and there is no UI escape hatch otherwise.
   getDb().prepare('UPDATE pipelines SET archived_at = ? WHERE id = ?')
     .run(new Date().toISOString(), id);
   assert.deepEqual(await removePluginWorkflows('demo'), { removed: ['wfp_demo_simple'] });
+});
+
+test('an interrupted run can still resume, so it keeps its plugin template', async () => {
+  await importPluginWorkflows('demo', installFakePlugin('demo', { 'simple.json': TPL }));
+  const proj = tmpDir('worca-cc-pwf-proj6-'); homes.push(proj);
+  const { id } = await seedPipeline(proj, { status: 'interrupted' });
+  getDb().prepare('UPDATE pipelines SET resume_point = ? WHERE id = ?')
+    .run(JSON.stringify({ version: 1, kind: 'boundary', workflowId: 'wfp_demo_simple' }), id);
+  await assert.rejects(() => removePluginWorkflows('demo'), ReferencedError);
+  assert.ok(await readWorkflow('wfp_demo_simple'));
+});
+
+test('a damaged agent file of a plugin does not hide the agents after it from the remove check', async () => {
+  const versionDir = installFakePlugin('demo', {});
+  writeFileSync(join(versionDir, 'agents', 'broken.meta.json'), '{');
+  await writeGraphWorkflow({ id: 'wf_mine', name: 'Mine', domain: 'general', nodes: TPL.nodes, wires: TPL.wires });
+  assert.deepEqual(referencedPluginAgents('demo'), [{ workflowId: 'wf_mine', name: 'Mine', keys: ['demoAgent'] }]);
 });
 
 test('referencedPluginAgents finds this plugin\'s keys inside NON-plugin workflows', async () => {
@@ -224,14 +226,9 @@ test('referencedPluginAgents finds this plugin\'s keys inside NON-plugin workflo
 });
 
 test('referencedPluginAgents over graph rows: agent nodes of non-plugin rows only (flow cards with a stray key and the plugin\'s own imports never count)', async () => {
-  // One home: a user row running demoAgent, a user row whose flow cards carry the
-  // key, and the plugin's own imported template. Only wf_mine pins the plugin.
   const versionDir = installFakePlugin('demo', { 'simple.json': TPL });
   await importPluginWorkflows('demo', versionDir);
   await writeGraphWorkflow({ id: 'wf_mine', name: 'Mine', domain: 'general', nodes: TPL.nodes, wires: TPL.wires });
-  // Guards the kind narrowing: a task/end/gate card never names an agent, so a
-  // key-only walk would pin an agent no pipeline actually runs and would block
-  // `worca plugin remove` forever.
   await writeGraphWorkflow({
     id: 'wf_flowonly', name: 'Flow Only', domain: 'general',
     nodes: [
@@ -254,14 +251,10 @@ test('referencedPluginAgents over graph rows: agent nodes of non-plugin rows onl
   ]);
 });
 
-// Disabling a plugin withdraws its agents/skills/sources; its workflow templates
-// follow (#421 review): hidden from the list (the composer, the New Pipeline
-// picker, Ask's catalog all read listWorkflows) and refused by the run gate with
-// a coded error naming the fix. Re-enabling brings them back untouched.
 test('a disabled plugin\'s workflows are hidden from the list and refused by the run gate; enabling restores them', async () => {
   const versionDir = installFakePlugin('demo', { 'simple.json': TPL });
   await importPluginWorkflows('demo', versionDir);
-  await writeGraphWorkflow({ ...graphTpl('Mine', 'demoAgent'), name: 'Mine' });   // a user row stays visible throughout
+  await writeGraphWorkflow({ ...graphTpl('Mine', 'demoAgent'), name: 'Mine' });
   const { listWorkflows, assertRunnableWorkflow } = await import('../src/core/workflows.mjs');
   assert.ok((await listWorkflows()).some((w) => w.id === 'wfp_demo_simple'), 'precondition: listed while enabled');
 
@@ -283,7 +276,6 @@ test('a disabled plugin\'s workflows are hidden from the list and refused by the
   assert.equal((await assertRunnableWorkflow('wfp_demo_simple', { checkGraph: false })).id, 'wfp_demo_simple');
 });
 
-/** task -> script -> end over the script's await gate; `out` is the output port wired to End. */
 function scriptTpl(name, key, out) {
   return {
     name, version: 2, domain: 'general',
@@ -327,7 +319,6 @@ test('readPluginWorkflows validates a template\'s session settings: a bad mode i
   assert.deepEqual(skipped[0].errors, [`V30: session 's_k3f9a2b1' mode must be 'subagents' or 'shared' (got "auto")`]);
 });
 
-/** Add a shipped script (sidecar + source + an empty cases file) to a fake plugin. */
 function addPluginScript(versionDir, key) {
   mkdirSync(join(versionDir, 'scripts'), { recursive: true });
   writeFileSync(join(versionDir, 'scripts', `${key}.mjs`), 'export default async () => ({});\n');
@@ -347,7 +338,6 @@ test('referencedPluginScripts: script nodes in non-plugin rows only (never flow 
     nodes: [
       { id: 'n_task', kind: 'task', x: 0, y: 0, config: {} },
       { id: 'n_s', kind: 'script', key: 'demoScript', x: 200, y: 0, config: {} },
-      // A flow card carrying a stray key must NOT pin the plugin forever.
       { id: 'n_end', kind: 'end', x: 400, y: 0, config: {}, key: 'demoScript' },
     ],
     wires: [],
@@ -367,10 +357,6 @@ test('referencedPluginScripts: script nodes in non-plugin rows only (never flow 
 });
 
 test('referencedPluginScripts skips a key ANOTHER owner holds: the author who links their own export can still remove it', async () => {
-  // `worca workflow export --format plugin` bundles the USER's script under its own
-  // key. Linked on the author's host, the plugin's copy collides with the user's
-  // and is never loaded — the workflow below runs the USER's script, so removing
-  // the plugin breaks nothing and the guard must not name it.
   const versionDir = installFakePlugin('demo', {});
   addPluginScript(versionDir, 'sharedKey');
   addPluginScript(versionDir, 'pluginOnly');
@@ -391,7 +377,6 @@ test('referencedPluginScripts skips a key ANOTHER owner holds: the author who li
   });
   assert.deepEqual(referencedPluginScripts('demo'), [], 'the user owns sharedKey on this host');
 
-  // A key the plugin really owns still guards — also in the same workflow.
   await writeGraphWorkflow({
     id: 'wf_both', name: 'Both Keys', domain: 'general',
     nodes: [
@@ -405,7 +390,6 @@ test('referencedPluginScripts skips a key ANOTHER owner holds: the author who li
     { workflowId: 'wf_both', name: 'Both Keys', keys: ['pluginOnly'] },
   ]);
 
-  // A DISABLED plugin loads nothing, so nobody "else" holds pluginOnly: it still guards.
   writePluginsLock({ ...readPluginsLock(), demo: { ...readPluginsLock().demo, enabled: false } });
   assert.deepEqual(referencedPluginScripts('demo').map((r) => r.keys), [['pluginOnly']]);
 });
@@ -419,7 +403,6 @@ test('pluginWorkflowPins names the project and the paused run that pin an import
   getDb().prepare('UPDATE pipelines SET resume_point = ? WHERE id = ?')
     .run(JSON.stringify({ version: 1, kind: 'boundary', workflowId: 'wfp_demo_simple' }), id);
   getDb().prepare('INSERT INTO projects (key, name, path, created_at) VALUES (?, ?, ?, ?)').run(key, 'Demo project', proj, '2026-10-21T00:00:00.000Z');
-  // Another project's pin and another paused run hold a workflow that is not this plugin's: neither is listed.
   const other = tmpDir('worca-cc-pwf-proj5-'); homes.push(other);
   await setActiveWorkflow(other, 'wf_not_the_plugins');
   const unrelated = await seedPipeline(other, { status: 'paused', title: 'Other run' });

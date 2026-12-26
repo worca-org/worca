@@ -1,5 +1,3 @@
-// test/ui-workflow-test-plugins-off-dialog.test.mjs — workflow tests 3b, Task 12 (board 34, P43, P44): Test a version says what
-// Pretend switches off: the person's own plugins, skills and hooks; the project's hooks and plugins; other engines' own setup.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

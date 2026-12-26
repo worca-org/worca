@@ -1,6 +1,3 @@
-// test/ui-chat-home-flip.test.mjs — worca Chat P6: the composer's glide between the home's hero slot and the thread
-// dock. P1 re-parents the composer; this records the box's rect before the switch and plays a 460 ms spring after
-// chat-page[data-view] flips. Reduced motion, an unarmed change and a stale arm never animate.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -37,7 +34,7 @@ test('hero → dock: a send armed on the home glides the composer box from its h
   const s = setup();
   assert.equal(s.flip.arm(), true);
   assert.deepEqual(s.flip.armed().rect, { left: 100, top: 300, width: 720, height: 56 });
-  s.setRect({ left: 60, top: 820, width: 760, height: 52 });     // P1 re-parented it into the dock
+  s.setRect({ left: 60, top: 820, width: 760, height: 52 });
   s.page.dataset.view = 'thread';
   await tick(s.window);
   const glide = s.calls.find((c) => c.el === s.box);
@@ -145,18 +142,18 @@ test('reduced motion switched on after the arm: the change is instant', async ()
 
 test('a click after a send that never switched the view drops the arm: what the user opens next does not glide', async () => {
   const s = setup();
-  assert.equal(s.flip.arm(), true);                                 // a home send the server refused: no view change
+  assert.equal(s.flip.arm(), true);
   s.doc.querySelector('.chat-feat').dispatchEvent(new s.window.MouseEvent('click', { bubbles: true }));
   assert.equal(s.flip.armed(), null, 'any click in the page but New chat drops it');
-  s.page.dataset.view = 'thread';                                   // a Recent chat / History pick loads another chat
+  s.page.dataset.view = 'thread';
   await tick(s.window);
   assert.equal(s.calls.length, 0);
 });
 
 test('an arm recorded after the view already changed (its observer not run yet) never plays', async () => {
   const s = setup();
-  s.page.dataset.view = 'thread';                                   // P1 switched; the observer runs on the next microtask
-  assert.equal(s.flip.arm(), true);                                 // armed in the same tick, from the new view
+  s.page.dataset.view = 'thread';
+  assert.equal(s.flip.arm(), true);
   await tick(s.window);
   assert.equal(s.calls.length, 0, 'the arm belongs to "thread", not to the home → thread change');
 });
@@ -166,7 +163,7 @@ test('Ask worca beside the page: arm refuses while the chat page is in the side 
   s.page.dataset.host = 'dock';
   assert.equal(s.flip.arm(), false);
   assert.equal(s.flip.armed(), null);
-  s.doc.querySelector('[data-ask-new-btn]').click();              // the capture-phase New chat arm refuses too
+  s.doc.querySelector('[data-ask-new-btn]').click();
   s.page.dataset.view = 'home';
   await tick(s.window);
   assert.equal(s.calls.length, 0, 'nothing glides in the column');

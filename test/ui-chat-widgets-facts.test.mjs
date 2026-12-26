@@ -1,7 +1,3 @@
-// test/ui-chat-widgets-facts.test.mjs — the browser's facts for a chat's bound widget rows (plan 02 C9, 02-2b): a run
-// the tab holds comes from the live run store; one it does not hold is read once over REST; a finished run's steps
-// come from the server; a run's files are read again a moment after its artifact frames. A fake run store and `fetch`,
-// a neutral graph (O6, O7), mocked `setTimeout` for the debounce and the re-read.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createWidgetFacts } from '../ui/public/chat/widget-facts.mjs';
@@ -14,7 +10,6 @@ const node = (id, kind, label, inputs, outputs) => ({
   ports: { inputs, outputs, await: kind === 'agent' },
 });
 const wire = (id, from, fromPort, to, toPort) => ({ id, from: { node: from, port: fromPort }, to: { node: to, port: toPort }, loop: false });
-/** task → a → b → c → end. */
 const NEUTRAL = {
   version: 2, template: { id: 'wf_neutral', name: 'Neutral' },
   graph: {
@@ -34,7 +29,6 @@ const NEUTRAL = {
 const row = (nodeId, status) => ({ key: `x:${nodeId}:1`, executionId: `x:${nodeId}:1`, nodeId, status, ordinal: 1 });
 const DONE_ROWS = [row('n_a', 'done'), row('n_b', 'done'), row('n_c', 'done')];
 
-/** A live snapshot as app.js askRunSnapshot gives it (only what the facts read). */
 const held = (over = {}, run = {}) => {
   const status = over.status || 'running';
   return {
@@ -43,7 +37,6 @@ const held = (over = {}, run = {}) => {
     run: { status, stepper: NEUTRAL, steps: [row('n_a', 'start')], active: [{ nodeId: 'n_a', executionId: 'x:n_a:1' }], ...run },
   };
 };
-/** A REST detail state (artifacts.mjs rowToState, only what snapshotFromState and the facts read). */
 const restState = (over = {}) => ({
   id: P, title: 'Saved run', status: 'running', projectKey: 'proj-0001', target: 'project', stepper: NEUTRAL,
   steps: [row('n_a', 'done'), row('n_b', 'start')], active: [{ nodeId: 'n_b', executionId: 'x:n_b:1' }], ...over,
@@ -64,7 +57,6 @@ function store(snaps = []) {
   };
 }
 
-/** `answers[url]` is a response or a function of the call count; any other URL answers 404. */
 function rig({ snaps = [], answers = {} } = {}) {
   const runStore = store(snaps);
   const calls = [];
@@ -89,7 +81,6 @@ test('facts: a held run comes from the store, with no request', async () => {
   assert.deepEqual(r.facts.facts('steps', P).map((s) => [s.name, s.state]), [['A', 'working'], ['B', 'waiting'], ['C', 'waiting']]);
   await flush();
   assert.deepEqual(r.calls, []);
-  // A move of the held run reads at once: the store is the truth.
   r.runStore.byRun.set('r1', held({ status: 'done' }, { steps: DONE_ROWS, active: [] }));
   assert.equal(r.facts.facts('run', P).state, 'ready');
   assert.deepEqual(r.calls, [], 'a run the tab holds is never asked');
@@ -113,14 +104,12 @@ test('facts: a run the tab does not hold is read once; 404 is gone', async (t) =
   r.facts.facts('run', Q);
   await flush();
   assert.equal(r.calls.length, 2, 'asked once, not on every paint');
-  // A REST answer that is not terminal is read again every rehydrateMs while wanted.
   t.mock.timers.tick(29_999);
   await flush();
   assert.equal(r.calls.length, 2);
   t.mock.timers.tick(1);
   await flush();
   assert.deepEqual(r.calls.slice(2), [runUrl(P)], 'the running run is read again; the gone one is not');
-  // Dropped from memory once unwanted: wanted again, it is read again.
   r.facts.want([]);
   t.mock.timers.tick(60_000);
   await flush();
@@ -133,7 +122,6 @@ test('facts: a run the tab does not hold is read once; 404 is gone', async (t) =
 });
 
 test('facts: a finished run\'s steps come from the server', async () => {
-  // After a reload the tab holds the hello stub: status done, no steps.
   const stub = held({ status: 'done' }, { steps: [], active: [] });
   const r = rig({
     snaps: [stub],
@@ -152,7 +140,6 @@ test('facts: a finished run\'s steps come from the server', async () => {
   r.facts.facts('steps', P);
   await flush();
   assert.deepEqual(r.calls, [runUrl(P), runUrl(P)], 'a new terminal status reads again');
-  // A live run's steps are the store's again.
   r.runStore.byRun.set('r1', held());
   assert.deepEqual(r.facts.facts('steps', P).map((s) => s.state), ['working', 'waiting', 'waiting']);
   await flush();
@@ -186,12 +173,10 @@ test('facts: files are read again 400ms after an artifact frame, once for three 
   await flush();
   assert.deepEqual(r.calls.slice(2), [filesUrl(P)], 'read once for three frames');
   assert.deepEqual(r.facts.facts('files', P).map((f) => f.name), ['p1t1-plan.md', 'p1t2-plan.md']);
-  // A state frame does not read the files again.
   r.runStore.poke('r1', 'state');
   t.mock.timers.tick(1000);
   await flush();
   assert.equal(r.calls.length, 3);
-  // A frame whose debounce ends while a read is out reads once more when that read answers.
   let release;
   const held4 = new Promise((res) => { release = res; });
   r.runStore.poke('r1', 'artifact');
@@ -200,7 +185,6 @@ test('facts: files are read again 400ms after an artifact frame, once for three 
   assert.equal(r.calls.length, 4);
   files = [...files, { relPath: 'plans/p1t3-plan.md' }];
   const first = r.calls.length;
-  // Hold the next answer: the read is out when the next frame's debounce ends.
   const answers = r.answers;
   answers[filesUrl(P)] = () => held4.then(() => json(200, { artifacts: files, nextOffset: null }));
   r.runStore.poke('r1', 'artifact');
@@ -236,13 +220,11 @@ test('facts: log frames change nothing; an unwanted run\'s frames change nothing
   await flush();
   assert.equal(r.changes(), base, 'no change');
   assert.equal(r.calls.length, asked, 'no request');
-  // A frame of a wanted run tells the column once per microtask.
   r.runStore.poke('r1', 'state');
   r.runStore.poke('r1', 'state');
   r.runStore.poke('r1', 'question');
   await flush();
   assert.equal(r.changes(), base + 1);
-  // Destroyed: no listener, no timer.
   r.facts.destroy();
   assert.equal(r.runStore.subs.size, 0);
   r.runStore.poke('r1', 'state');
@@ -274,7 +256,6 @@ test('facts: a failed run read is asked again on its own and repaints (a 500, th
   assert.equal(thrown, 1);
   assert.equal(r.facts.facts('run', P), undefined, 'the failure keeps "not loaded"');
   assert.equal(r.calls.length, 2);
-  // A paint inside the rest asks nothing.
   r.facts.facts('steps', P);
   r.facts.facts('run', Q);
   await flush();
@@ -301,7 +282,6 @@ test('facts: a failing files read, repainted on each change as the column does, 
   f.want([{ kind: 'files', id: P }]);
   await flush(200);
   const n = calls.length;
-  // Destroy before asserting: a read loop would keep the file alive.
   f.destroy();
   assert.equal(n, 1, `one GET, not a loop (${n})`);
   assert.deepEqual(calls, [filesUrl(P)]);
@@ -374,9 +354,6 @@ test('facts: a run that just ended keeps the steps the tab saw while the server 
   r.facts.destroy();
 });
 
-// ---- 02-4: the items of a step that runs once per item, and a run sequence ----
-
-/** The neutral graph with `n_b` running once per item: its input expands and is wired from `n_a`. */
 const EXPANDING = {
   ...NEUTRAL,
   graph: {
@@ -397,7 +374,6 @@ test('facts: the tasks are read when a count appears and when its total changes'
   assert.equal(stepB().count, null, 'no count yet: the step has not expanded');
   await flush();
   assert.deepEqual(r.calls, [], 'so no tasks are read');
-  // The run splits n_b into 4: the count appears, and the tasks are read once.
   live.run = { ...live.run, progressFacts: { tasks: { n_b: 4 } } };
   assert.deepEqual(stepB(), { name: 'B', state: 'working', count: { done: 0, total: 4 }, items: null }, 'the count before the items');
   stepB();
@@ -412,7 +388,6 @@ test('facts: the tasks are read when a count appears and when its total changes'
   r.runStore.poke('r1', 'state');
   await flush();
   assert.equal(r.calls.length, 1, 'the same total is not read again');
-  // The total changes: read again.
   tasks = [...tasks, entry('p1t5', 'Exports', 'pending')];
   live.run = { ...live.run, progressFacts: { tasks: { n_b: 5 } } };
   stepB();
@@ -472,7 +447,7 @@ test('facts: a sequence is read again after a run-groups poke; a member\'s live 
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let seq = view([member('Roles and permissions', 'working', P), member('Invites', 'waiting')]);
   const other = { ...held({ runId: 'r2', pipelineId: Q, status: 'done' }, { status: 'done' }) };
-  const live = held();   // P, running: the member's live run
+  const live = held();
   const r = rig({ snaps: [live, other], answers: { [seqUrl(SEQ)]: () => json(200, seq) } });
   r.facts.want([{ kind: 'group', id: SEQ }]);
   assert.equal(r.facts.facts('group', SEQ), undefined, 'loading');
@@ -482,7 +457,6 @@ test('facts: a sequence is read again after a run-groups poke; a member\'s live 
     id: SEQ, title: 'Build all in a row', state: 'working', done: 0, total: 2,
     members: [{ title: 'Roles and permissions', state: 'working', run: P }, { title: 'Invites', state: 'waiting', run: null }],
   });
-  // The member's live run wins over the stored state.
   seq = view([member('Roles and permissions', 'waiting', P), member('Invites', 'waiting')]);
   r.runStore.poke(null, 'run-groups');
   t.mock.timers.tick(399);
@@ -497,7 +471,6 @@ test('facts: a sequence is read again after a run-groups poke; a member\'s live 
   live.run = { ...live.run, status: 'done', steps: DONE_ROWS, active: [] };
   assert.equal(r.facts.facts('group', SEQ).members[0].state, 'done', 'the run store is read on every paint');
   assert.equal(r.facts.facts('group', SEQ).done, 1);
-  // A member run's done frame reads the sequence again (through the member → sequence index, Δ3).
   r.runStore.poke('r1', 'done');
   t.mock.timers.tick(400);
   await flush();
@@ -511,7 +484,6 @@ test('facts: a sequence is read again after a run-groups poke; a member\'s live 
   t.mock.timers.tick(1000);
   await flush();
   assert.equal(r.calls.length, 4, 'another frame of a member, or a run that is no member: no read');
-  // A member that joins (a new answer) is in the index from then on.
   seq = view([member('Roles and permissions', 'done', P), member('Invites', 'working', Q)]);
   r.runStore.poke(null, 'run-groups');
   t.mock.timers.tick(400);
@@ -521,7 +493,6 @@ test('facts: a sequence is read again after a run-groups poke; a member\'s live 
   t.mock.timers.tick(400);
   await flush();
   assert.equal(r.calls.length, 6, 'the new member\'s done reads it again');
-  // Not wanted any more: forgotten; a poke reads nothing.
   r.facts.want([]);
   r.runStore.poke(null, 'run-groups');
   t.mock.timers.tick(1000);
@@ -535,7 +506,6 @@ test('facts: a run-groups poke while a sequence read is out reads once more when
   let release;
   const gate = new Promise((res) => { release = res; });
   let seq = view([member('Roles and permissions', 'working', P), member('Invites', 'waiting')]);
-  // Each read answers the sequence as it was when it was asked; the second is held.
   const r = rig({ answers: { [seqUrl(SEQ)]: (n) => { const v = seq; return n === 2 ? gate.then(() => json(200, v)) : json(200, v); } } });
   r.facts.want([{ kind: 'group', id: SEQ }]);
   await flush();
@@ -544,7 +514,6 @@ test('facts: a run-groups poke while a sequence read is out reads once more when
   t.mock.timers.tick(400);
   await flush();
   assert.equal(r.calls.length, 2, 'the read is out');
-  // The sequence moves on the server, and its poke lands while the read is still out.
   seq = view([member('Roles and permissions', 'done', P), member('Invites', 'working')]);
   r.runStore.poke(null, 'run-groups');
   t.mock.timers.tick(400);

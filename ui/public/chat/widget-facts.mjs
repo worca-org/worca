@@ -1,18 +1,5 @@
-// ui/public/chat/widget-facts.mjs — the browser's facts for a chat's bound widget rows (plan 02 C9, README S6). The
-// column (widgets-column.mjs) names what its cards bind (`want`, from `bindTargets`) and reads `facts(kind, id)`
-// while it paints: `undefined` while a fact loads, `null` when its target is gone, else the facts of
-// src/shared/chat-widgets/facts.mjs. A run the tab holds is read from the live run store; one it does not hold is
-// asked over REST once (D16), and again every `rehydrateMs` while it is not over. A finished run's steps come from the
-// server, read once per terminal status: after a reload the tab holds the hello stub, with no steps. A run's files
-// are one page of `GET /api/runs/:id/artifacts` (at most 200 rows; no paging in M2), read again `debounceMs` after an
-// artifact, artifact-gone or done frame of that run. A frame of a wanted run calls `onChange` once per microtask; log
-// frames never do. A failed read is asked again on its own, `rehydrateMs` later and backing off to 8 times that, and at
-// once on `again()` (the column's reload). The items of a step that runs once per item (02-4) are
-// `GET /api/runs/:id/tasks`, read when a step's count first appears and again when its total changes. A run sequence
-// (02-4) is `GET /api/run-sequences/:id`, read again `debounceMs` after a `run-groups` poke and after a `done` or `error`
-// frame of a member's run, found through a member → sequence index rebuilt from every answer; a member the tab holds
-// reads its live run's state. No state in module scope.
 import { snapshotFromState } from '../ask-run-card.mjs';
+import { createRunReads } from './run-source.mjs';
 import { runFactsOf, stepFactsOf, fileFactsOf, groupFactsOf } from '../../../src/shared/chat-widgets/facts.mjs';
 import { runModel } from '../../../src/shared/run-model.mjs';
 
@@ -20,24 +7,18 @@ const FILE_FRAMES = new Set(['artifact', 'artifact-gone', 'done']);
 const MEMBER_FRAMES = new Set(['done', 'error']);
 const tasksUrl = (id) => `/api/runs/${encodeURIComponent(id)}/tasks`;
 const sequenceUrl = (id) => `/api/run-sequences/${encodeURIComponent(id)}`;
-const runUrl = (id) => `/api/ask/runs/${encodeURIComponent(id)}`;
 const filesUrl = (id) => `/api/runs/${encodeURIComponent(id)}/artifacts`;
 
-/**
- * @param {{ runStore?: { get(runId), byPipeline(pid), subscribe(fn) }|null, fetch: Function, now?: () => number,
- *   onChange: () => void, debounceMs?: number, rehydrateMs?: number }} deps
- * @returns {{ facts(kind: string, id: string): any, want(targets: Array<{ kind: string, id: string }>): void,
- *   refOf(runId: string): object|null, again(): void, destroy(): void }}
- */
-export function createWidgetFacts({ runStore = null, fetch, now = () => Date.now(), onChange, debounceMs = 400,
+export function createWidgetFacts({ runStore = null, fetch, reads = null, now = () => Date.now(), onChange, debounceMs = 400,
   rehydrateMs = 30000 }) {
+  const reader = (reads || createRunReads({ fetch, now, rereadMs: rehydrateMs })).reader();
   let destroyed = false;
-  let wanted = new Map();        // `${kind}:${id}` → { kind, id }
-  const rest = new Map();        // run id → { snap: undefined|null|object, runId, inflight, readFor, failedAt, fails, timer, retry }
-  const files = new Map();       // run id → { value: undefined|null|array, inflight, again, failedAt, fails, timer, retry }
-  const tasks = new Map();       // run id → { value: null|array, want, readFor, inflight, failedAt, fails, retry }
-  const groups = new Map();      // sequence id → { view: undefined|null|object, inflight, again, failedAt, fails, timer, retry }
-  let memberOf = new Map();      // a member's pipeline id → Set of sequence ids (Δ3), from the sequences' last answers
+  let wanted = new Map();
+  const rest = new Map();
+  const files = new Map();
+  const tasks = new Map();
+  const groups = new Map();
+  let memberOf = new Map();
   let queued = false;
 
   const store = runStore && typeof runStore.byPipeline === 'function' ? runStore : null;
@@ -45,7 +26,6 @@ export function createWidgetFacts({ runStore = null, fetch, now = () => Date.now
   const wants = (kind, id) => wanted.has(`${kind}:${id}`);
   const wantsRun = (id) => wants('run', id) || wants('steps', id);
 
-  /** A failed read: asked again `rehydrateMs` later, doubling per failure up to 8 times that; no outside paint needed. */
   function failed(e, readAgain) {
     e.failedAt = now();
     e.fails += 1;
@@ -72,27 +52,17 @@ export function createWidgetFacts({ runStore = null, fetch, now = () => Date.now
     });
   }
 
-  // ---- a run over REST (GET /api/ask/runs/:id) ----
-
-  async function readRun(id, e) {
+  async function readRun(id, e, how = 'fresh') {
     e.inflight = true;
     const forStatus = e.want;
-    let res;
-    let body = null;
-    try {
-      res = await fetch(runUrl(id));
-      if (res.ok) body = await res.json();
-    } catch {
-      res = null;
-    }
+    const { status, body } = await reader[how](id);
     if (destroyed || rest.get(id) !== e) return;
     e.inflight = false;
-    const snap = res && res.ok && body ? snapshotFromState(body.state, { now: now(), extras: body.extras || null }) : null;
-    if (res && res.status === 404) {
+    const snap = body ? snapshotFromState(body.state, { now: now(), extras: body.extras || null }) : null;
+    if (status === 404) {
       e.snap = null;
       succeeded(e);
     } else if (!snap) {
-      // Offline, a refusal or no state: keep what is known; asked again later.
       failed(e, () => { if (rest.get(id) === e && wantsRun(id)) readRun(id, e); });
       return;
     } else {
@@ -104,14 +74,13 @@ export function createWidgetFacts({ runStore = null, fetch, now = () => Date.now
         clearTimeout(e.timer);
         e.timer = setTimeout(() => {
           e.timer = null;
-          if (!destroyed && rest.get(e.id) === e && wantsRun(e.id) && !e.inflight) readRun(e.id, e);
+          if (!destroyed && rest.get(e.id) === e && wantsRun(e.id) && !e.inflight) readRun(e.id, e, 'due');
         }, rehydrateMs);
       }
     }
     changed();
   }
 
-  /** The REST entry of a run, read when nothing is known yet or when `forStatus` (a terminal status) is new. */
   function restRun(id, forStatus = null) {
     let e = rest.get(id);
     if (!e) {
@@ -120,14 +89,12 @@ export function createWidgetFacts({ runStore = null, fetch, now = () => Date.now
     }
     if (e.inflight) return e;
     const stale = e.snap === undefined || (forStatus && e.snap !== null && e.readFor !== forStatus);
-    if (stale && e.failedAt == null) {   // after a failure the retry reads (or again())
+    if (stale && e.failedAt == null) {
       e.want = forStatus;
-      readRun(id, e);
+      readRun(id, e, forStatus ? 'fresh' : 'first');
     }
     return e;
   }
-
-  // ---- a run's files (one page of GET /api/runs/:id/artifacts) ----
 
   async function readFiles(id, e) {
     e.inflight = true;
@@ -149,10 +116,9 @@ export function createWidgetFacts({ runStore = null, fetch, now = () => Date.now
       e.value = fileFactsOf(body.artifacts.filter((a) => a && typeof a.relPath === 'string'));
       succeeded(e);
     } else {
-      // Keep what is shown; asked again later.
       failed(e, () => { if (files.get(id) === e && wants('files', id)) readFiles(id, e); });
     }
-    if (e.again) readFiles(id, e);   // a frame came while this read was out
+    if (e.again) readFiles(id, e);
     changed();
   }
 
@@ -178,9 +144,6 @@ export function createWidgetFacts({ runStore = null, fetch, now = () => Date.now
     }, debounceMs);
   }
 
-  // ---- the items of a step that runs once per item (GET /api/runs/:id/tasks) ----
-
-  /** The counts the run alone gives (`progressFacts.tasks`): a new one, or a new total, is a reason to read the tasks. */
   function countsOf(run) {
     return stepFactsOf(run).map((st, i) => (st.count ? `${i}:${st.count.total}` : '')).filter(Boolean).join(',');
   }
@@ -209,11 +172,10 @@ export function createWidgetFacts({ runStore = null, fetch, now = () => Date.now
     } else {
       failed(e, () => { if (tasks.get(id) === e && wants('steps', id)) readTasks(id, e); });
     }
-    if (e.failedAt == null && e.readFor !== e.want) readTasks(id, e);   // a total changed while this read was out
+    if (e.failedAt == null && e.readFor !== e.want) readTasks(id, e);
     changed();
   }
 
-  /** A run's steps, with the items of each step that runs once per item once its count is known. */
   function stepsOf(id, run) {
     const counts = countsOf(run);
     let e = tasks.get(id);
@@ -228,9 +190,6 @@ export function createWidgetFacts({ runStore = null, fetch, now = () => Date.now
     return stepFactsOf(run, { tasks: e ? e.value : null });
   }
 
-  // ---- a run sequence (GET /api/run-sequences/:id) ----
-
-  /** A member's state from the run the tab holds, else undefined (the sequence's stored word then). */
   function runState(run) {
     const held = typeof run === 'string' ? heldOf(run) : null;
     if (!held || !held.run) return undefined;
@@ -272,7 +231,7 @@ export function createWidgetFacts({ runStore = null, fetch, now = () => Date.now
       failed(e, () => { if (groups.get(id) === e && wants('group', id)) readGroup(id, e); });
     }
     indexMembers();
-    if (e.again) readGroup(id, e);   // a poke came while this read was out
+    if (e.again) readGroup(id, e);
     changed();
   }
 
@@ -304,8 +263,6 @@ export function createWidgetFacts({ runStore = null, fetch, now = () => Date.now
     return groupFactsOf(e.view, { runState });
   }
 
-  // ---- what the cards read ----
-
   function runFacts(id) {
     const held = heldOf(id);
     if (held) return runFactsOf({ id, title: held.title, run: held.run });
@@ -320,12 +277,9 @@ export function createWidgetFacts({ runStore = null, fetch, now = () => Date.now
     const status = held ? String(held.status || '') : null;
     const e = restRun(id, status);
     if (held) {
-      // D16: the steps of a finished run are the server's, read for this terminal status.
       if (e.snap && e.readFor === status) return stepsOf(id, e.snap.run);
-      // Until they come (or while their read fails), the steps the tab saw; never the hello stub's empty ledger,
-      // which would read every step Skipped.
       if (Array.isArray(held.run && held.run.steps) && held.run.steps.length) return stepsOf(id, held.run);
-      if (e.snap) return stepsOf(id, e.snap.run);   // read for an earlier status
+      if (e.snap) return stepsOf(id, e.snap.run);
       return e.snap === null ? null : undefined;
     }
     if (e.snap === undefined || e.snap === null) return e.snap;
@@ -354,10 +308,9 @@ export function createWidgetFacts({ runStore = null, fetch, now = () => Date.now
     let gone = false;
     for (const [id, e] of groups) if (!wants('group', id)) { forget(e); groups.delete(id); gone = true; }
     if (gone) indexMembers();
-    for (const { kind, id } of next.values()) facts(kind, id);   // start what is not loaded yet
+    for (const { kind, id } of next.values()) facts(kind, id);
   }
 
-  /** Ask every failed read again now (the column's reload: the server may be back). */
   function again() {
     if (destroyed) return;
     for (const [id, e] of rest) {
@@ -382,7 +335,6 @@ export function createWidgetFacts({ runStore = null, fetch, now = () => Date.now
     }
   }
 
-  /** The fullest reference known for `openRun`, or null. */
   function refOf(id) {
     const held = heldOf(id);
     const snap = rest.get(id)?.snap || null;
@@ -412,7 +364,7 @@ export function createWidgetFacts({ runStore = null, fetch, now = () => Date.now
     if (FILE_FRAMES.has(type) && wants('files', pid)) filesAgain(pid);
     const seqs = memberOf.get(pid);
     if (seqs && MEMBER_FRAMES.has(type)) for (const gid of seqs) if (wants('group', gid)) groupAgain(gid);
-    if (wantsRun(pid) || wants('files', pid) || seqs) changed();   // a member's live state repaints its row
+    if (wantsRun(pid) || wants('files', pid) || seqs) changed();
   }) : null;
 
   return Object.freeze({
@@ -433,7 +385,7 @@ export function createWidgetFacts({ runStore = null, fetch, now = () => Date.now
       groups.clear();
       memberOf = new Map();
       wanted = new Map();
-      try { unsubscribe?.(); } catch { /* the store's own trouble */ }
+      try { unsubscribe?.(); } catch {}
     },
   });
 }

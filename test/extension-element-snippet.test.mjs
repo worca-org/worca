@@ -1,4 +1,3 @@
-// test/extension-element-snippet.test.mjs — what the area capture tells the agent about the DOM under the rectangle.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -47,7 +46,7 @@ test('htmlSnippet drops scripts and handlers, hides password values, shortens lo
   assert.ok(!s.includes('hunter2'));
   assert.ok(!s.includes('y'.repeat(300)));
   assert.match(s, /data-x="y+…"/);
-  assert.equal(doc.getElementById('w').getAttribute('onclick'), 'steal()');   // the page's own DOM is untouched
+  assert.equal(doc.getElementById('w').getAttribute('onclick'), 'steal()');
   const big = dom(`<p id="b">${'z'.repeat(SNIPPET_MAX * 2)}</p>`);
   const clipped = htmlSnippet(big.getElementById('b'));
   assert.equal(clipped.length, SNIPPET_MAX + 1);

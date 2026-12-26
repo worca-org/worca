@@ -1,7 +1,3 @@
-// Base conflicts (#620, D4): POST /api/runs/:id/resolve-terminal checks the run out, starts
-// `git merge --no-ff --no-commit <base>` there (conflicts left in place), opens the run terminal in that
-// checkout and marks the member. Same gates as every run terminal (raw fields, same origin). Pipes mode
-// (WORCA_TERMINAL_PTY=0) so it runs anywhere bash does.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -13,12 +9,12 @@ import { writeStoreMeta, findPipelineRowById } from '../src/core/artifacts.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { g, GITCONFIG, world as makeWorld, teammatePush, commitOnFeat } from './helpers/base-world.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 const ENV_KEYS = ['WORCA_HOME', 'HOME', 'USERPROFILE', 'WORCA_TERMINAL_PTY', 'SHELL', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'WORCA_RUN_ROOT'];
 const prev = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 let root, srv, port, base, id, key, mod, projectDir;
 
-/** fetch() drops a caller-set Host and Origin; this sends them as given. */
 function req(method, p, body, headers = { host: `127.0.0.1:${port}` }) {
   const data = body === undefined ? null : JSON.stringify(body);
   return new Promise((resolve, reject) => {
@@ -70,7 +66,7 @@ test('resolve-terminal refuses raw fields like the terminal route (400 RAW_FIELD
 test('resolve-terminal cross-origin is 403 like every terminal route', async () => {
   const r = await req('POST', `/api/runs/${id}/resolve-terminal?projectKey=${key}`, {},
     { host: `127.0.0.1:${port}`, origin: 'http://127.0.0.1:4401' });
-  assert.equal(r.status, 403);   // G10: the global Origin check refuses it before the terminal gate
+  assert.equal(r.status, 403);
   assert.equal(JSON.parse(findPipelineRowById(id).branch).baseResolve, undefined);
 });
 
@@ -93,11 +89,24 @@ test('POST resolve-terminal checks out, starts the merge, opens a run shell and 
   assert.deepEqual(br.baseResolve.files, ['f.txt']);
 });
 
+test('resolve-terminal in a shell that records no commands answers 201 and the server goes on', { skip: process.platform === 'win32' && 'no /bin/sh' }, async () => {
+  const lost = [];
+  const onLost = (e) => lost.push(e.code || e.message);
+  process.on('unhandledRejection', onLost);
+  try {
+    const r = await withEnv({ SHELL: '/bin/sh' }, () => req('POST', `/api/runs/${id}/resolve-terminal?projectKey=${key}`, {}));
+    assert.deepEqual([r.status, r.json.session.shellKind], [201, 'other'], JSON.stringify(r.json));
+    await new Promise((resolve) => setImmediate(resolve));
+  } finally { process.off('unhandledRejection', onLost); }
+  assert.deepEqual(lost, []);
+});
+
 test('an open terminal resolution holds the branch for Watch PR; closing the shell releases it', async () => {
-  const held = () => mod._testing.terminalResolveOnBranch({ projectDir, branch: 'feat' });
+  const held = () => mod._testing.prWatcherDeps.liveOnBranch({ projectDir, branch: 'feat' });
   const live = mod._testing.terminals.live().filter(({ snap }) => snap.runId === id);
   assert.ok(live.length, 'the previous test left its shells open');
   assert.equal(held(), true);
+  if (existsSync(projectDir.toUpperCase())) assert.equal(mod._testing.terminalResolveOnBranch({ projectDir: projectDir.toUpperCase(), branch: 'feat' }), true, 'the same folder typed in another letter case');
   assert.equal(mod._testing.terminalResolveOnBranch({ projectDir, branch: 'other' }), false);
   for (const { snap } of live) await mod._testing.terminals.close(snap.id);
   assert.equal(held(), false);

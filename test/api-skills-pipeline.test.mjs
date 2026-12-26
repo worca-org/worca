@@ -1,7 +1,3 @@
-// test/api-skills-pipeline.test.mjs — skills registry design §4.3, §4.5, §7: POST /api/mcp/preview's
-// `skills` block and set counts, and the skill keys of `mcpOptOut` (validated by the widened
-// membership grammar, unknown ones dropped, the rest reaching the run). App imported (no port bind),
-// real fetch, WORCA_MOCK=1, temp WORCA_HOME, sets and library skills through the real APIs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -16,7 +12,6 @@ import { projectKey } from '../src/core/store.mjs';
 import { addManualServer, putMember } from '../src/core/mcp/store.mjs';
 import { skillSkipMessage, skillSkipReasonText, skillLayerText } from '../src/core/skills-registry/texts.mjs';
 import { writeTeamPolicyPrefs } from '../src/core/config.mjs';
-import * as policyEffective from '../src/core/policy/effective.mjs';
 
 useTempHome(after);
 let srv, base, runs, dir, key, set;
@@ -25,7 +20,7 @@ const post = (p, b) => fetch(`${base}${p}`, { method: 'POST', headers: { 'Conten
 before(async () => {
   process.env.WORCA_MOCK = '1';
   const mod = await import('../ui/server.mjs');
-  runs = mod.runs;
+  runs = mod._testing.ctx.runs;
   srv = appServer(mod.app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -82,10 +77,7 @@ test('POST /api/mcp/preview: a workspace target unions its members\' set skills,
   await rm(other, { recursive: true, force: true });
 });
 
-// P5 adds the `skills.required` policy field (normalizePolicyDoc drops it as unknown before) and skillDeviations:
-// until it lands no cached policy can require a skill, so this test has nothing to observe.
-const P5 = typeof policyEffective.skillDeviations === 'function';
-test('POST /api/mcp/preview: the Team set\'s required skills come from the cached policy — a missing one is an off-policy deviation', { skip: !P5 && 'needs P5 (skills.required field, skillDeviations)' }, async () => {
+test('POST /api/mcp/preview: the Team set\'s required skills come from the cached policy — a missing one is an off-policy deviation', async () => {
   const other = gitDir('skills-api-team');
   await addProject({ name: 'skills-api-team', path: other });
   const k = projectKey(other);
@@ -93,7 +85,6 @@ test('POST /api/mcp/preview: the Team set\'s required skills come from the cache
     'plugins.required': { kind: 'soft', value: [{ name: 'acme', marketplace: 'acme' }] },
     'skills.required': { kind: 'soft', value: [{ plugin: 'acme', skill: 'deploy-checklist' }] },
   };
-  // What a policy fetch leaves in project_config.extra.teamPolicy (no git, no network).
   writeTeamPolicyPrefs(k, { slug: 'acme/team', hasOrigin: true, present: true, docKnown: true, headSha: 'abc1234', checkedAt: new Date().toISOString(), doc: { schema: 1, title: 'Acme', fields } });
   const body = await (await post('/api/mcp/preview', { target: { projectKey: k } })).json();
   assert.ok(body.deviations.some((d) => d.code === 'skill-missing:acme/deploy-checklist'), JSON.stringify(body.deviations));
@@ -136,7 +127,7 @@ test('POST /api/mcp/preview on another engine: each set skill shows the name .ag
 
 test('POST /api/run: skill keys in mcpOptOut pass validation; unknown ones are dropped; the rest reaches the run', async () => {
   await addSkills(set.id, ['incident-triage']);
-  await addSkills(set.id, ['quiet-hours'], { enabled: false });   // a skipped membership is known too
+  await addSkills(set.id, ['quiet-hours'], { enabled: false });
   const bad = await post('/api/mcp/preview', { target: { projectKey: key }, mcpOptOut: [`${set.id}|skill:library:Bad_Name`] });
   assert.equal(bad.status, 400);
   assert.match((await bad.json()).error, /mcpOptOut must be at most 100 "<setId>\|<serverId>" or "<setId>\|<skillId>" entries/);

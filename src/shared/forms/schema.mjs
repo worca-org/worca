@@ -1,8 +1,5 @@
-// src/shared/forms/schema.mjs
-// The ask-forms schema dialect (spec §3.1): a closed JSON Schema subset plus `file`,
-// `enumFrom` and `defaultFrom`. One validator for all three gates, server and browser.
-// Closed on purpose: it is what keeps the text projection and the form-def checks decidable.
 import { isValidPath, resolvePath } from './paths.mjs';
+import { isObj } from '../is.mjs';
 
 export const SCHEMA_TYPES = Object.freeze(['string', 'number', 'integer', 'boolean', 'array', 'object', 'file']);
 export const SCHEMA_FORMATS = Object.freeze(['date', 'date-time', 'email', 'uri']);
@@ -10,8 +7,6 @@ const KEYS = new Set(['type', 'enum', 'enumFrom', 'default', 'defaultFrom', 'req
   'multipleOf', 'minLength', 'maxLength', 'pattern', 'patternHint', 'format', 'items', 'minItems', 'maxItems',
   'uniqueItems', 'properties', 'title', 'description', 'accept']);
 const TYPES = new Set(SCHEMA_TYPES);
-/** The types a keyword can act on. One that sits elsewhere (`minItems` on the items node, a
- *  `minimum` on a string) would be ignored by validate() — so it is refused here, by name. */
 const SCALARS = Object.freeze(['string', 'number', 'integer', 'boolean']);
 const APPLIES = Object.freeze({
   minLength: ['string'], maxLength: ['string'], pattern: ['string'], patternHint: ['string'], format: ['string'],
@@ -21,20 +16,17 @@ const APPLIES = Object.freeze({
   enum: SCALARS, enumFrom: SCALARS,
 });
 const FORMATS = new Set(SCHEMA_FORMATS);
-/** Is this JSON value of that scalar type? */
 const FITS = Object.freeze({
   string: (v) => typeof v === 'string', number: (v) => typeof v === 'number', integer: (v) => Number.isInteger(v), boolean: (v) => typeof v === 'boolean',
 });
-const MAX_DEPTH = 3;   // object → array → object, then scalars
+const MAX_DEPTH = 3;
 
-const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 const isScalar = (v) => ['string', 'number', 'boolean'].includes(typeof v);
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const err = (path, code, message) => ({ path, code, message });
-/** A shape alone lets 2026-13-45 through, and the agent would resume with it: the day must exist. */
 function realDate(y, m, d) {
   const t = new Date(0);
-  t.setUTCFullYear(y, m - 1, d);   // not Date.UTC(): that maps the years 0–99 onto 1900–1999
+  t.setUTCFullYear(y, m - 1, d);
   return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
 }
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -54,14 +46,11 @@ function compiles(pattern) {
   try { return Boolean(new RegExp(pattern)); } catch { return false; }
 }
 
-/** Is `schema` inside the dialect? `side` is 'data' (may use `file`, may hold opaque
- *  objects) or 'answer' (may use `enumFrom` / `defaultFrom`). → [{ path, code, message }] */
 export function checkDialect(schema, { side }) {
   const errors = [];
   const bad = (path, message) => errors.push(err(path, 'dialect', message));
   (function walk(node, path, depth) {
-    if (!isObject(node)) { bad(path, 'schema must be an object'); return; }
-    // lists nest too: object → array → object → a list of scalars is the deepest shape there is
+    if (!isObj(node)) { bad(path, 'schema must be an object'); return; }
     if (depth > MAX_DEPTH + 1) { bad(path, 'nesting is limited to object → array → object'); return; }
     const before = errors.length;
     for (const k of Object.keys(node)) if (!KEYS.has(k)) bad(path, `unsupported keyword "${k}"`);
@@ -75,7 +64,6 @@ export function checkDialect(schema, { side }) {
       else if (!isValidPath(node[k])) bad(path, `"${k}" is not a valid path`);
     }
     if (node.enum !== undefined && (!Array.isArray(node.enum) || node.enum.length === 0 || !node.enum.every(isScalar))) bad(path, '"enum" is a non-empty list of scalars');
-    // a value of another type can never be answered: `{ type: 'integer', enum: ['a'] }` is a field nobody can fill
     else if (node.enum !== undefined && Object.hasOwn(FITS, node.type) && !node.enum.every(FITS[node.type])) bad(path, `"enum" values must be of type ${node.type}`);
     if (node.enum !== undefined && node.enumFrom !== undefined) bad(path, 'use "enum" or "enumFrom", not both');
     if (node.pattern !== undefined && (typeof node.pattern !== 'string' || !compiles(node.pattern))) bad(path, '"pattern" does not compile');
@@ -97,20 +85,16 @@ export function checkDialect(schema, { side }) {
       if (depth >= MAX_DEPTH) bad(path, 'nesting is limited to object → array → object');
       if (node.properties === undefined) {
         if (side !== 'data' || depth === 0) bad(path, 'an object needs "properties"');
-      } else if (!isObject(node.properties)) bad(path, '"properties" must be an object');
+      } else if (!isObj(node.properties)) bad(path, '"properties" must be an object');
       else for (const [k, v] of Object.entries(node.properties)) {
-        // the one name an assignment cannot hold: `out[k] = v` would set a prototype instead
         if (k === '__proto__') bad(path, '"__proto__" cannot be a property name');
         else walk(v, path ? `${path}.${k}` : k, depth + 1);
       }
       if (node.required !== undefined) {
         if (!Array.isArray(node.required) || !node.required.every((r) => typeof r === 'string')) bad(path, '"required" is a list of property names');
-        else for (const r of node.required) if (!isObject(node.properties) || !Object.hasOwn(node.properties, r)) bad(path, `"required" names unknown property "${r}"`);
+        else for (const r of node.required) if (!isObj(node.properties) || !Object.hasOwn(node.properties, r)) bad(path, `"required" names unknown property "${r}"`);
       }
     }
-    // A `default` prefills the web form even where auto mode never looks (a `when`-hidden field),
-    // so it is held to its own node here. Only a node that is otherwise sound is run: check()
-    // assumes the shape this walk has just verified. `enumFrom` is unknown until ask time.
     if (node.default !== undefined && errors.length === before) {
       const own = [];
       check(node, node.default, path, own);
@@ -126,10 +110,8 @@ function check(schema, v, path, errors) {
   const push = (code, message) => errors.push(err(path, code, message));
   switch (schema.type) {
     case 'object': {
-      if (!isObject(v)) { push('type', 'Must be an object.'); return; }
+      if (!isObj(v)) { push('type', 'Must be an object.'); return; }
       if (!schema.properties) return;
-      // own keys only: `constructor` and `toString` are inherited by every object, and are neither
-      // a declared property nor a supplied value
       for (const k of schema.required || []) if (!Object.hasOwn(v, k) || isMissing(v[k])) errors.push(err(path ? `${path}.${k}` : k, 'required', 'Required.'));
       for (const k of Object.keys(v)) {
         if (!Object.hasOwn(schema.properties, k)) { errors.push(err(path ? `${path}.${k}` : k, 'unknown-key', 'Not a declared property.')); continue; }
@@ -172,19 +154,16 @@ function check(schema, v, path, errors) {
   if (schema.enum !== undefined && !schema.enum.includes(v)) push('enum', 'Not one of the allowed choices.');
 }
 
-/** → { ok, errors: [{ path, code, message }] }. An empty string counts as missing. */
 export function validate(schema, value) {
   const errors = [];
   check(schema, value, '', errors);
   return { ok: errors.length === 0, errors };
 }
 
-/** Materialize `enumFrom` → `enum` and `defaultFrom` → `default` against the agent's
- *  data. Done once at ask time and stored with the ask, so gate 3 sees a closed set. */
 export function resolveAnswerSchema(answerSchema, data) {
   const out = clone(answerSchema);
   (function walk(node) {
-    if (!isObject(node)) return;
+    if (!isObj(node)) return;
     if (node.enumFrom !== undefined) {
       const found = resolvePath(node.enumFrom, { data });
       node.enum = (Array.isArray(found) ? found : [found]).filter(isScalar);
@@ -192,14 +171,12 @@ export function resolveAnswerSchema(answerSchema, data) {
     }
     if (node.defaultFrom !== undefined) {
       const found = resolvePath(node.defaultFrom, { data });
-      // A list field takes a list and any other field one value. `null` and an empty list suggest
-      // nothing: the field then has no default, and auto mode falls back to its first choice.
       const usable = found !== undefined && found !== null && Array.isArray(found) === (node.type === 'array') && !(Array.isArray(found) && found.length === 0);
       if (usable) node.default = clone(found);
       delete node.defaultFrom;
     }
     if (node.items) walk(node.items);
-    if (isObject(node.properties)) for (const v of Object.values(node.properties)) walk(v);
+    if (isObj(node.properties)) for (const v of Object.values(node.properties)) walk(v);
   })(out);
   return out;
 }

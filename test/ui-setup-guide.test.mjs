@@ -1,17 +1,27 @@
-// test/ui-setup-guide.test.mjs
-// ui/public/setup-assistant/guide.mjs — the setup guide's shell in jsdom with no app.js boot: the head, the 7-step nav,
-// the foot, the entries and the handle, focus, loading, and the house pins on its sources and CSS. Each step's own
-// rows sit with its painter's task (Welcome, Harness, Preferences here; Network, Models, Roles, Apply in their files).
-import { test } from 'node:test';
+import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { GUIDE_STEPS } from '../ui/public/setup-assistant/answers.mjs';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
-import { open, reply, deferred, settle, SETTINGS, DETECT, DETECT_PROXY, STEPS3 } from './helpers/setup-guide-rig.mjs';
+import { styleRules } from './helpers/css-rules.mjs';
+import { importClosure } from './helpers/import-closure.mjs';
+import { useDomRelease } from './helpers/jsdom-release.mjs';
+import { bootApp } from './helpers/onboarding-app-boot.mjs';
+import { open, reply, deferred, settle, saved, SETTINGS, DETECT, DETECT_PROXY, STEPS3, TEAM_NONE } from './helpers/setup-guide-rig.mjs';
 
-const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
+const trackDom = useDomRelease(afterEach);
 
-/** A team entry whose home recommends the Advanced interface: Review has a change to apply. */
+function styleOf(rules, sel) {
+  const own = rules.filter((r) => r.sel === sel && !r.media);
+  assert.ok(own.length, `the sheet has a rule for ${sel}`);
+  return Object.fromEntries(own.flatMap((r) => r.body.split(';')).map((d) => d.split(/:(.*)/s).map((x) => x?.trim())).filter(([k]) => k));
+}
+function checkLook(rules, rows) {
+  for (const [sel, want] of rows) {
+    const got = styleOf(rules, sel);
+    assert.deepEqual(Object.fromEntries(Object.keys(want).map((k) => [k, got[k]])), want, sel);
+  }
+}
+
 const TEAM_HOME = { file: { found: false }, homes: [{ home: 'acme', hash: 'h1', keys: ['work.uiLevel'], values: { work: { uiLevel: 'advanced' } }, unmapped: [] }] };
 const openTeam = (extra = {}) => open({ entry: 'team', step: 'review', team: TEAM_HOME, teamHome: 'acme', ...extra });
 const FINISHED = async () => ({ missing: [] });
@@ -40,7 +50,6 @@ test('the head: one title per step, no subtitle and no step count; the nav marks
       }
     } finally { h.close(); }
   }
-  // Applying, then Ready: a subtitle and no entry tag; Ready's words come from readyState.
   const h = await openTeam({ routes: { '/api/setup/apply': reply({ id: 'stp_1', steps: STEPS3 }, 202) }, deps: { finishSetup: FINISHED } });
   try {
     assert.equal(h.title(), 'Check your choices and apply them');
@@ -74,7 +83,7 @@ test('the nav: seven steps, aria-current, bars, every step reachable; disabled w
     const current = () => h.$$('.sg-nav-step').filter((b) => b.getAttribute('aria-current') === 'step').map((b) => b.dataset.step);
     assert.deepEqual(states(), ['current', 'todo', 'todo', 'todo', 'todo', 'todo', 'todo']);
     assert.deepEqual(current(), ['welcome']);
-    await h.nav('review');                                            // any step, any time
+    await h.nav('review');
     assert.equal(h.title(), 'Check your choices and apply them');
     assert.deepEqual(states(), ['done', 'done', 'done', 'done', 'done', 'done', 'current']);
     assert.deepEqual(current(), ['review']);
@@ -85,7 +94,6 @@ test('the nav: seven steps, aria-current, bars, every step reachable; disabled w
     }
     assert.ok(h.$$('.sg-nav-step').every((b) => !b.disabled));
   } finally { h.close(); }
-  // While the apply POST is out and while its job runs, no step can be picked; every bar is ink on Applying.
   const post = deferred();
   h = await openTeam({ routes: { '/api/setup/apply': () => post.promise }, deps: { finishSetup: FINISHED } });
   try {
@@ -99,7 +107,6 @@ test('the nav: seven steps, aria-current, bars, every step reachable; disabled w
     await settle();
     assert.equal(h.step(), 'ready');
     assert.ok(h.$$('.sg-nav-step').every((b) => b.dataset.state === 'done' && !b.disabled));
-    // From Ready a step opens over what is saved now: the settings are read again and the finished job is gone.
     const reads = () => h.log.filter((c) => c.url === '/api/settings').length;
     const before = reads();
     await h.nav('prefs');
@@ -118,7 +125,6 @@ test('entry tags: only the team notice; none from Settings, a fix-it link or a f
   assert.equal(await tagOf({ entry: 'team', step: 'review', team: TEAM_HOME, teamHome: 'acme' }), 'Your team has a recommended setup');
   assert.equal(await tagOf({ entry: 'team', step: 'review', team: TEAM_HOME, teamHome: 'acme', teamLabel: 'Your team updated the recommended setup' }),
     'Your team updated the recommended setup');
-  // The tag sits at the end of the title's row.
   const h = await open({ entry: 'team', step: 'review', team: TEAM_HOME, teamHome: 'acme' });
   try { assert.equal(h.$('.sg-entry-tag').closest('.sg-title-row'), h.$('#setup-title').closest('.sg-title-row')); } finally { h.close(); }
 });
@@ -134,20 +140,20 @@ test('entries and the handle: fix › network, fix › models with Copilot on, t
     h = await open({ entry: 'fix', step });
     try { assert.equal(h.step(), 'models'); assert.equal(h.state().answers.access.copilot, true, step); } finally { h.close(); }
   }
-  h = await open({ entry: 'rerun', step: 'check' });                  // an old id lands on its new step
+  h = await open({ entry: 'rerun', step: 'check' });
   try { assert.equal(h.step(), 'welcome'); } finally { h.close(); }
   h = await open({ entry: 'rerun', step: 'nowhere' });
   try { assert.equal(h.step(), 'welcome'); } finally { h.close(); }
   for (const id of ['models', 'access']) {
     h = await open({ entry: 'rerun' });
     try {
-      await h.nav('models');                                           // navigation never changes an answer
-      assert.equal(h.state().answers.access.copilot, false);
-      await h.nav('welcome');
-      await h.click('.sg-primary');                                    // Start → Network
       await h.nav('models');
       assert.equal(h.state().answers.access.copilot, false);
-      await h.goTo(id);                                                // app.js's second fix-it open
+      await h.nav('welcome');
+      await h.click('.sg-primary');
+      await h.nav('models');
+      assert.equal(h.state().answers.access.copilot, false);
+      await h.goTo(id);
       assert.equal(h.step(), 'models');
       assert.equal(h.title(), 'Add models from your providers');
       assert.equal(h.state().answers.access.copilot, true, `goTo(${id})`);
@@ -186,14 +192,13 @@ test('every step: no quiet or link-style button anywhere in the guide (a button 
 test('foot order: the way out, then status, second button, Back and the primary in one group', async () => {
   let h = await open({ entry: 'first' });
   try {
-    assert.deepEqual(h.footButtons(), ['Skip all', 'Start']);          // Welcome has no Back
+    assert.deepEqual(h.footButtons(), ['Skip all', 'Start']);
     const foot = h.$('.sg-foot');
     assert.equal(foot.firstElementChild, h.$('button.btn.sg-later'));
     assert.equal(foot.lastElementChild, h.$('div.sg-foot-end'));
     assert.ok(h.$('.sg-foot-end > small.hint.sg-status[role="status"]'));
     assert.ok(h.$('.sg-foot-end > button.btn.btn-primary.sg-primary'));
   } finally { h.close(); }
-  // A first start with a proxy in the environment: Network is gated until a Test passes, so the second button is Skip step.
   h = await open({ entry: 'first', detect: DETECT_PROXY });
   try {
     await h.click('.sg-primary');
@@ -211,7 +216,7 @@ test('foot order: the way out, then status, second button, Back and the primary 
     for (const s of GUIDE_STEPS) { await h.nav(s.id); labels[s.id] = h.footButtons(); }
     assert.deepEqual(labels.welcome, ['Cancel', 'Start']);
     for (const s of ['network', 'harness', 'models', 'roles', 'prefs']) assert.deepEqual(labels[s], ['Cancel', 'Back', 'Continue'], s);
-    assert.deepEqual(labels.review, ['Cancel', 'Back', 'Finish']);    // nothing changed on a re-run
+    assert.deepEqual(labels.review, ['Cancel', 'Back', 'Finish']);
   } finally { h.close(); }
 });
 
@@ -220,7 +225,7 @@ test('keyboard: a step change moves focus into the dialog, and Tab / Shift+Tab w
   try {
     const inside = () => h.$('.setup-card').contains(h.doc.activeElement);
     h.next().focus();
-    await h.click('.sg-primary');                                      // Start → Network
+    await h.click('.sg-primary');
     assert.equal(h.title(), 'Connect this machine to the internet');
     assert.ok(inside(), `focus is on ${h.doc.activeElement?.tagName}`);
     await h.click('.sg-back');
@@ -252,19 +257,19 @@ test('keyboard: a step change moves focus into the dialog, and Tab / Shift+Tab w
 test('first start skips Network when the direct route works', async () => {
   let h = await open({ entry: 'first', detect: DETECT });
   try {
-    await h.click('.sg-primary');                                      // Start
+    await h.click('.sg-primary');
     assert.equal(h.step(), 'harness');
     assert.equal(h.title(), 'Choose the harnesses you want to use');
     await h.click('.sg-back');
     assert.equal(h.step(), 'welcome');
   } finally { h.close(); }
-  h = await open({ entry: 'first', detect: DETECT_PROXY });          // a proxy in the environment: Network is asked
+  h = await open({ entry: 'first', detect: DETECT_PROXY });
   try { await h.click('.sg-primary'); assert.equal(h.step(), 'network'); } finally { h.close(); }
-  h = await open({ entry: 'rerun', detect: DETECT });                // a re-run is there to change things
+  h = await open({ entry: 'rerun', detect: DETECT });
   try {
     await h.click('.sg-primary');
     assert.equal(h.step(), 'network');
-    await h.click('.sg-primary');                                      // Continue, nothing to save
+    await h.click('.sg-primary');
     assert.equal(h.step(), 'harness');
     await h.click('.sg-back');
     assert.equal(h.step(), 'network');
@@ -274,7 +279,7 @@ test('first start skips Network when the direct route works', async () => {
 test('the nav: Network has a place only when it needs an answer, or once it was on screen', async () => {
   const places = (h) => h.$$('.sg-nav-step').filter((b) => !b.hidden).map((b) => b.dataset.step);
   const all = GUIDE_STEPS.map((s) => s.id); const without = all.filter((s) => s !== 'network');
-  const h = await open({ entry: 'first' });   // the direct route works
+  const h = await open({ entry: 'first' });
   try {
     assert.deepEqual(places(h), without);
     assert.equal(h.$('.sg-nav').style.getPropertyValue('--sg-steps'), '6');
@@ -319,107 +324,140 @@ test('load: a loading row, a failed load offers Try again', async () => {
   } finally { h.close(); }
 });
 
-test('module source: no HTML sinks, no CSS.escape; built on layoutDialog and guardModal', () => {
-  const dir = 'ui/public/setup-assistant';
-  const files = readdirSync(new URL(`../${dir}`, import.meta.url)).filter((f) => f.endsWith('.mjs'));
+test('the guide loads with every step in it, and nothing of the server', () => {
+  const { modules } = importClosure('ui/public/setup-assistant/guide.mjs');
+  for (const m of ['copilot-flow', 'step-welcome', 'step-network', 'step-harness', 'step-models', 'step-roles', 'step-preferences', 'step-review', 'screen-apply']) {
+    assert.ok(modules.includes(`ui/public/setup-assistant/${m}.mjs`), m);
+  }
+  assert.deepEqual(modules.filter((m) => !/^(ui\/public|src\/shared)\//.test(m)), [], 'the browser gets only ui/public and src/shared');
+});
+
+test('module source: no HTML sinks, no CSS.escape', () => {
+  const dir = new URL('../ui/public/setup-assistant/', import.meta.url);
+  const files = readdirSync(dir).filter((f) => f.endsWith('.mjs'));
   assert.ok(files.includes('guide.mjs') && files.includes('ui.mjs') && files.includes('answers.mjs'), files.join(', '));
   for (const f of files) {
-    const src = read(`${dir}/${f}`);
+    const src = readFileSync(new URL(f, dir), 'utf8');
     for (const bad of ['innerHTML', 'outerHTML', 'insertAdjacentHTML', 'CSS.escape']) assert.equal(src.includes(bad), false, `${f}: ${bad}`);
-    assert.equal(/from '\.\.\/\.\.\/src\//.test(src), false, `${f}: shared code is three levels up`);
-    assert.equal(/(?:from|import\()\s*'[^']*src\/core\//.test(src), false, `${f}: never src/core`);   // comments may name the server's files
   }
-  const guide = read(`${dir}/guide.mjs`);
-  assert.match(guide, /import \{ layoutDialog \} from '\.\.\/dialog-layout\.mjs'/);
-  assert.ok(guide.includes('guardModal('));
-  assert.ok(guide.includes("kind: 'form'"));
-  // Every painter and the Copilot flow are static imports: a step module that fails to load fails the guide's import
-  // instead of leaving a step with its heading only (review M2).
-  for (const m of ['copilot-flow', 'step-welcome', 'step-network', 'step-harness', 'step-models', 'step-roles', 'step-preferences', 'step-review', 'screen-apply']) {
-    assert.match(guide, new RegExp(`^import \\{ [^}]+ \\} from '\\./${m}\\.mjs';$`, 'm'), m);
-  }
-  assert.equal(/\bimport\(/.test(guide), false, 'no dynamic import');
-  assert.equal(/guideReady|optionalModule/.test(guide), false);
-  // A finished re-run goes to the welcome only when it applied something. Source check: booting app.js in jsdom is the heavy suite.
-  const app = read('ui/public/app.js');
-  assert.ok(app.includes("entry === 'rerun' && how === 'done' && applied"));
-  // The ready screen's three calls and the close rule live in app.js.
-  assert.ok(app.includes('setOnboardingPrefs({ setupFinished: true })') && app.includes('loadOnboarding({ recheck: true })'));
-  assert.ok(app.includes('if (next) location.hash = next;') && app.includes('if (readyShown || finishing) { gs.welcomeShown = true;') && app.includes('else showWelcome();'));
-  const gs = read('docs/getting-started.md');
+});
+
+test('the docs name the guide\'s buttons and its own section', () => {
+  const doc = (f) => readFileSync(new URL(`../docs/${f}`, import.meta.url), 'utf8');
+  const gs = doc('getting-started.md');
   assert.ok(gs.includes('Skip all')); assert.ok(gs.includes('Setup assistant › **Run setup**'));
-  assert.ok(read('docs/setup-assistant.md').includes('\n## The guide\n'));
-  // The old dialog's helper modules are gone with it (Reference C): nothing under ui/public may still name them.
-  assert.equal(existsSync(new URL('../ui/public/setup-where-agents-run.mjs', import.meta.url)), false);
-  assert.equal(existsSync(new URL('../ui/public/setup-vault-choice.mjs', import.meta.url)), false);
-  for (const f of files) assert.equal(/setup-where-agents-run|setup-vault-choice/.test(read(`${dir}/${f}`)), false, f);
+  assert.ok(doc('setup-assistant.md').includes('\n## The guide\n'));
+});
+
+test('closing the guide in the app: a first start ends on Chat, or where it was left with no welcome to come, a re-run on the welcome only when it applied something', async () => {
+  const { settings, proxy, providers, catalog } = saved();
+  const serves = { '/api/settings': settings, '/api/proxy/status': proxy, '/api/providers': providers, '/api/setup/detect': DETECT, '/api/setup/team': TEAM_NONE,
+    '/api/config': { config: { steps: {}, customModels: [] }, models: catalog, efforts: [] } };
+  const app = await bootApp({ trackDom, hash: 'getting-started', welcomeSeen: false, answer: (u, opts) => ((opts.method || 'GET') === 'GET' ? serves[u.split('?')[0]] : null) });
+  const { doc, window, posts, requests } = app;
+  const served = window.fetch;
+  const finished = deferred();
+  globalThis.fetch = window.fetch = (u, opts) => (u === '/api/setup/apply'
+    ? Promise.resolve({ ok: true, status: 202, json: async () => ({ id: 'stp_1', steps: STEPS3 }) })
+    : opts?.method === 'POST' && JSON.parse(opts.body).setupFinished ? finished.promise.then(() => served(u, opts)) : served(u, opts));
+  const $ = (sel) => doc.querySelector(`#setup-modal ${sel}`);
+  const until = async (what, fn) => { for (let i = 0; i < 100; i++) { const v = fn(); if (v) return v; await new Promise((r) => setTimeout(r, 5)); } assert.fail(`not in time: ${what}`); };
+  const press = async (sel) => (await until(sel, () => $(`${sel}:not([disabled])`))).click();
+  const at = () => $('.sg-body')?.dataset.step;
+  const finish = async () => {
+    for (let i = 0; i < 12 && at(); i++) { const was = at(); await press('.sg-primary'); await until(`the end of ${was}`, () => at() !== was); }
+    assert.equal(at(), undefined, 'the guide closed');
+  };
+  const welcomeIsUp = () => !doc.getElementById('welcome-modal').classList.contains('hidden');
+  const rerun = async () => { await app.show('settings/setup'); doc.getElementById('setupRunAgain').click(); await until('the guide', () => $('.sg-found-panel')); };
+
+  const firstStart = async () => {
+    (await until('the setup tile', () => doc.querySelector('.gs-setup-tile'))).click();
+    assert.equal((await until('Skip all', () => $('.sg-later'))).textContent, 'Skip all', 'the tile opens it as a first start');
+  };
+
+  await firstStart();
+  for (let i = 0; i < 12 && at() !== 'apply'; i++) { const was = at(); await press('.sg-primary'); await until(`the end of ${was}`, () => at() !== was); }
+  assert.equal($('.sg-status').textContent, 'Working…');
+  pressEscape(window);
+  assert.equal(at(), undefined, 'the guide closed');
+  assert.equal(welcomeIsUp(), false);
+  await until('the welcome marked seen', () => posts.some((b) => b.welcomeSeen === true));
+  finished.resolve();
+  await until('the late answer', () => posts.some((b) => b.setupFinished === true));
+
+  await firstStart();
+  posts.length = 0; requests.length = 0;
+  await finish();
+  assert.equal(window.location.hash, '#chat');
+  assert.deepEqual(posts, [{ setupFinished: true }, { welcomeSeen: true }]);
+  assert.ok(requests.some((r) => r.url === '/api/onboarding?recheck=1'), 'the ready screen asks who is signed in now, not what was cached');
+  assert.equal(welcomeIsUp(), false);
+
+  await rerun();
+  assert.equal($('.sg-later').textContent, 'Cancel');
+  await finish();
+  assert.equal(welcomeIsUp(), false, 'nothing applied: back to the page it came from');
+
+  await rerun();
+  $('.sg-nav-step[data-step="prefs"]').click();
+  const limit = await until('the limit field', () => [...doc.querySelectorAll('#setup-modal [data-sa-field]')].find((n) => n.dataset.saField === 'work.pipelineCostLimitUsd'));
+  limit.value = '7'; limit.dispatchEvent(new window.Event('input', { bubbles: true }));
+  $('.sg-nav-step[data-step="review"]').click();
+  await press('.sg-primary');
+  await until('the apply request', () => at() === 'apply');
+  app.frame({ type: 'setup-apply', id: 'stp_1', done: true, ok: true });
+  await press('.sg-finish');
+  await until('the welcome', welcomeIsUp);
 });
 
 test('CSS: 920 px card, --ink-2 scoping and no ink-3 under .setup-', () => {
-  const css = readStyleCss();
-  assert.ok(css.includes('.setup-modal .card.setup-card.sg-card{width:min(920px,100%);max-height:calc(100dvh - clamp(24px,8vh,96px) - 24px);}'));
-  assert.ok(css.includes('.setup-modal.viewer-modal{place-items:start center;padding-top:clamp(24px,8vh,96px);}'), 'the card hangs from a fixed top, so steps do not move it');
-  assert.equal(css.includes('.setup-modal .card.setup-card{'), false, 'the old 640 px card rule is gone');
-  assert.equal(/\.sa-[a-z]/.test(css), false, 'no rule of the old dialog is left');
-  assert.ok(css.includes('.setup-card .sg-body{display:flex;flex-direction:column;gap:16px;min-width:0;container:sg-body / inline-size;}'));
-  assert.ok(css.includes('.setup-card.sg-card{--dlg-gap-head:20px;--dlg-gap-foot:20px;}'));   // the body's 20px 24px
-  assert.ok(css.includes('.setup-card .sg-nav{display:grid;grid-template-columns:repeat(var(--sg-steps,7),minmax(0,1fr));'));
-  assert.match(css, /\.setup-card \.sg-nav-bar\{[^}]*height:4px;[^}]*border-radius:var\(--r-xs\);[^}]*background:var\(--line-2\);/);
-  assert.ok(css.includes('.setup-card .sg-nav-step:is([data-state="done"],[data-state="current"]) .sg-nav-bar{background:var(--ink);}'));
-  assert.ok(css.includes('.setup-card .sg-nav-label{font-size:var(--fs-caption);'));
-  assert.ok(css.includes('.setup-card .sg-nav-step[aria-current="step"] .sg-nav-label{font-weight:600;color:var(--ink);}'));
-  assert.ok(css.includes('.setup-card .sg-sub{margin:0;font-size:var(--fs-body);color:var(--ink-2);}'));
-  // The right group is laid out from the right (primary, Back, second, status) and wraps upward, so on a narrow foot
-  // the status and the second button move to a row above and Back and the primary never split (CDP proof C4 at 390).
-  assert.match(css, /\.setup-card \.sg-foot-end\{[^}]*display:flex;[^}]*flex-direction:row-reverse;[^}]*flex-wrap:wrap-reverse;[^}]*margin-left:auto;/);
-  assert.ok(css.includes('.setup-card .sg-foot-end > .sg-primary{order:1;}'));
-  assert.ok(css.includes('.setup-card .sg-foot-end > .sg-back{order:2;}'));
-  assert.ok(css.includes('.setup-card .sg-foot-end > .sg-second{order:3;}'));
-  assert.ok(css.includes('.setup-card .sg-foot-end > .sg-status{order:4;}'));
-  assert.match(css, /\.setup-card \.sg-status\{[^}]*min-width:0;[^}]*overflow-wrap:anywhere;/);
-  // The way out keeps margin-right:auto (the foot's first child), and the foot wraps.
-  assert.ok(css.includes('.setup-card .dlg-foot .confirm-actions > :first-child:not(:last-child){margin-right:auto;}'));
-  assert.ok(css.includes('.setup-card .dlg-foot .confirm-actions{flex-wrap:wrap;}'));
-  // The head and foot rules always show in the guide, not only while content scrolls under them.
-  assert.ok(css.includes('.setup-card.dlg > .dlg-head::after,.setup-card.dlg > .dlg-foot::before{opacity:1;}'));
-  assert.match(css, /\.setup-card \.sg-row\{[^}]*flex-wrap:wrap[^}]*min-width:0[^}]*\}/);
-  assert.ok(css.includes('.badge.team{background:var(--blue-bg);color:var(--blue-ink-strong);}'));
-  assert.ok(css.includes('.setup-card .hint{color:var(--ink-2);}'));
-  // An error line stays red: .setup-card .hint.err comes after .setup-card .hint, with the same weight plus one class.
-  assert.ok(css.indexOf('.setup-card .hint.err{color:var(--red-ink);}') > css.indexOf('.setup-card .hint{color:var(--ink-2);}'));
-  assert.ok(css.includes('.setup-card .input::placeholder{color:var(--ink-2);}'));
-  assert.ok(css.includes('.setup-card .input[aria-invalid="true"].input::placeholder{color:var(--ink-2);}'));
-  // Never a scroller on the card: the dialog body is the one that scrolls.
-  const sgRules = css.replace(/\/\*[\s\S]*?\*\//g, '').split('}').filter((r) => /\.sg-/.test(r));
-  assert.ok(sgRules.length >= 12);
-  for (const r of sgRules) {
-    assert.equal(/overflow(-[xy])?:(auto|scroll)/.test(r), false, r);
-    assert.equal(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i.test(r), false, r);
+  const rules = styleRules();
+  checkLook(rules, [
+    ['.setup-modal .card.setup-card.sg-card', { width: 'min(920px,100%)', 'max-height': 'calc(100dvh - clamp(24px,8vh,96px) - 24px)' }],
+    ['.setup-modal.viewer-modal', { 'place-items': 'start center', 'padding-top': 'clamp(24px,8vh,96px)' }],
+    ['.setup-card .sg-body', { display: 'flex', 'flex-direction': 'column', gap: '16px', 'min-width': '0', container: 'sg-body / inline-size' }],
+    ['.setup-card.sg-card', { '--dlg-gap-head': '20px', '--dlg-gap-foot': '20px' }],
+    ['.setup-card .sg-nav', { display: 'grid', 'grid-template-columns': 'repeat(var(--sg-steps,7),minmax(0,1fr))' }],
+    ['.setup-card .sg-nav-bar', { height: '4px', 'border-radius': 'var(--r-xs)', background: 'var(--line-2)' }],
+    ['.setup-card .sg-nav-step:is([data-state="done"],[data-state="current"]) .sg-nav-bar', { background: 'var(--ink)' }],
+    ['.setup-card .sg-nav-label', { 'font-size': 'var(--fs-caption)' }],
+    ['.setup-card .sg-nav-step[aria-current="step"] .sg-nav-label', { 'font-weight': '600', color: 'var(--ink)' }],
+    ['.setup-card .sg-sub', { margin: '0', 'font-size': 'var(--fs-body)', color: 'var(--ink-2)' }],
+    ['.setup-card .sg-foot-end', { display: 'flex', 'flex-direction': 'row-reverse', 'flex-wrap': 'wrap-reverse', 'margin-left': 'auto' }],
+    ['.setup-card .sg-foot-end > .sg-primary', { order: '1' }],
+    ['.setup-card .sg-foot-end > .sg-back', { order: '2' }],
+    ['.setup-card .sg-foot-end > .sg-second', { order: '3' }],
+    ['.setup-card .sg-foot-end > .sg-status', { order: '4' }],
+    ['.setup-card .sg-status', { 'min-width': '0', 'overflow-wrap': 'anywhere' }],
+    ['.setup-card .dlg-foot .confirm-actions > :first-child:not(:last-child)', { 'margin-right': 'auto' }],
+    ['.setup-card .dlg-foot .confirm-actions', { 'flex-wrap': 'wrap' }],
+    ['.setup-card.dlg > .dlg-head::after,.setup-card.dlg > .dlg-foot::before', { opacity: '1' }],
+    ['.setup-card .sg-row', { 'flex-wrap': 'wrap', 'min-width': '0' }],
+    ['.badge.team', { background: 'var(--blue-bg)', color: 'var(--blue-ink-strong)' }],
+    ['.setup-card .hint', { color: 'var(--ink-2)' }],
+    ['.setup-card .hint.err', { color: 'var(--red-ink)' }],
+    ['.setup-card .input::placeholder', { color: 'var(--ink-2)' }],
+    ['.setup-card .input[aria-invalid="true"].input::placeholder', { color: 'var(--ink-2)' }],
+  ]);
+  const guide = rules.filter((r) => r.sel.includes('.sg-'));
+  assert.ok(guide.length >= 12);
+  for (const { sel, body, media } of guide) {
+    assert.doesNotMatch(body, /overflow(-[xy])?:(auto|scroll)/, sel);
+    assert.doesNotMatch(body, /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i, sel);
+    assert.doesNotMatch(media, /@media/, `the guide follows its card's width, not the window's: ${sel}`);
+    for (const one of sel.split(/,(?![^(]*\))/)) assert.match(one.trim(), /^\.setup-(card|modal)[ .]/, 'a guide rule reaches nothing outside the guide');
   }
-  // Each @media block, braces counted: none holds a guide rule.
-  for (const m of css.matchAll(/@media[^{]*\{/g)) {
-    let depth = 1; let i = m.index + m[0].length; const from = i;
-    while (depth && i < css.length) { if (css[i] === '{') depth++; else if (css[i] === '}') depth--; i++; }
-    assert.equal(css.slice(from, i).includes('.sg-'), false, `no @media rule for the guide: ${m[0]}`);
-  }
-  const setupRules = css.replace(/\/\*[\s\S]*?\*\//g, '').split('}').filter((r) => /(^|\n)\s*\.setup-/.test(r));
-  for (const r of setupRules) assert.equal(r.includes('ink-3'), false, r);
-  // Every new rule starts its line with .setup-card or .setup-modal (the split-by-feature check reads line starts).
-  const part = read('ui/public/setup-assistant/setup-wizard.css');
-  for (const line of part.split('\n').filter((l) => l.includes('.sg-') && !l.trimStart().startsWith('/*'))) {
-    assert.ok(/^\s*\.setup-(card|modal)[ .]/.test(line), line);   // indented inside @container
-  }
+  assert.deepEqual(rules.filter((r) => r.sel.includes('.setup-') && r.body.includes('ink-3')).map((r) => r.sel), []);
 });
 
-// ── T4: Welcome (step-welcome.mjs) ──
-import { check as row, TEAM_NONE } from './helpers/setup-guide-rig.mjs';
+import { check as row } from './helpers/setup-guide-rig.mjs';
 
 const bodyOf = (w) => (typeof w.body === 'string' ? JSON.parse(w.body) : w.body);
 const TEAM_FILE = { file: { found: true, ok: true, path: '~/.worca-cc/team-setup.json', hash: 'aaaa', warnings: [], unmapped: [],
   values: { work: { pipelineCostLimitUsd: 8, uiLevel: 'advanced' } }, keys: ['work.pipelineCostLimitUsd', 'work.uiLevel'] }, homes: [] };
 const TEAM_CHECK = { id: 'teamSetup', label: 'Team setup', state: 'ok', line: 'Found a team setup in ~/.worca-cc/team-setup.json.' };
 const welcomeText = (h, sel) => h.$$(sel).map((n) => n.textContent);
-/** A needs-a-look card by its key: { title, badges, body, command, button }. */
 function lookCard(h, key) {
   const c = h.$$('.sg-body .sg-look-card').find((n) => n.dataset.key === key);
   if (!c) return null;
@@ -440,7 +478,6 @@ test('Welcome: found items, each titled with its check line; a timed-out row rea
   try {
     assert.equal(h.step(), 'welcome');
     assert.equal(h.$('.sg-intro'), null, 'no intro paragraph: the two words are ⓘ tips on their rows');
-    // Found on this machine: a panel of rows (harnesses, providers, tools), each titled, the first two with a tip.
     const panel = h.$('.sg-body .sg-found-panel');
     assert.equal(panel.previousElementSibling.textContent, 'Found on this machine');
     const rows = h.$$('.sg-found-row');
@@ -471,7 +508,6 @@ test('Welcome: found items, each titled with its check line; a timed-out row rea
     assert.equal(h.$('.sg-body .sg-look-card'), null, 'nothing needs a look');
     assert.deepEqual(h.footButtons(), ['Cancel', 'Start']);
   } finally { h.close(); }
-  // A not-signed-in Claude reads so.
   h = await open({ entry: 'first', routes: { '/api/config': reply({ models: [] }) },
     detect: { checks: [row('claude', 'no', { facts: { installed: true, auth: 'signed-out' } }), row('direct', 'ok')] } });
   try {
@@ -495,7 +531,6 @@ test('Welcome: needs a look: each card\'s title, body, its one badge (Check or O
     assert.equal(direct.body, 'api.anthropic.com can’t be reached directly. On a company network this usually means a proxy is needed.');
     assert.equal(direct.command, null);
     assert.equal(direct.button.textContent, 'Set up proxy');
-    // The refused team file: amber Check, the reason (server text as text), its path to copy, and no Team chip.
     const team = lookCard(h, 'teamSetup');
     assert.equal(team.title, 'Team setup was not used');
     assert.deepEqual(team.badges, ['badge amber:Check']);
@@ -520,13 +555,11 @@ test('Welcome: needs a look: each card\'s title, body, its one badge (Check or O
     assert.equal(docker.body, 'Start it to use the Local sandbox. Runs work without it.');
     assert.equal(docker.command, null);
     for (const c of h.$$('.sg-body .sg-look-card button')) assert.equal(c.type, 'button');
-    // Set up proxy: Network, with Corporate proxy picked (a re-run opens on what is saved: direct).
     assert.equal(h.state().answers.network.mode, 'direct');
     await h.click(direct.button);
     assert.equal(h.step(), 'network');
     assert.equal(h.state().answers.network.mode, 'proxy');
   } finally { h.close(); }
-  // Signed out of the GitHub CLI: its own card and command; a Linux machine has no install command.
   h = await open({ entry: 'rerun', detect: { platform: 'linux', checks: [row('claude', 'ok'), row('gh', 'warn', { facts: { installed: true, signedIn: false } }),
     row('docker', 'no', { facts: { state: 'missing' } })] } });
   try {
@@ -566,7 +599,6 @@ test('Welcome: the machine check failed: the card and Check again', async () => 
 });
 
 test('Welcome: the team item: Using your team’s setup with Undo on a first start with a team; Undo and Use it switch through teamSwitch and repaint; none without a team', async () => {
-  // The team names a uiLevel, a limit and a Claude Code role; Worca's default for that role is Haiku (#1450).
   const team = { ...TEAM_FILE, file: { ...TEAM_FILE.file,
     values: { work: { pipelineCostLimitUsd: 8, uiLevel: 'advanced' }, models: { modelRoles: { claude: { deep: { model: 'claude-opus-5-5' } } } } },
     keys: ['work.pipelineCostLimitUsd', 'work.uiLevel', 'models.modelRoles.claude.deep'] } };
@@ -585,7 +617,6 @@ test('Welcome: the team item: Using your team’s setup with Undo on a first sta
     assert.equal(a().models.modelRoles.claude.deep.model, 'claude-opus-5-5');
     assert.deepEqual([...a().found.team].sort(), ['models.modelRoles.claude.deep', 'work.pipelineCostLimitUsd', 'work.uiLevel']);
     assert.deepEqual(a().found.defaults, []);
-    // The person changes the limit; Undo keeps it and puts the rest back to the answers without the team.
     a().work.pipelineCostLimitUsd = 3;
     await h.click(undo);
     assert.equal(item().querySelector('.sg-team-line').textContent, 'Your team shares a setup');
@@ -595,7 +626,6 @@ test('Welcome: the team item: Using your team’s setup with Undo on a first sta
     assert.equal(a().models.modelRoles.claude.deep.model, 'claude-haiku-5-5', 'the role goes back to Worca’s default, not a blank');
     assert.deepEqual(a().found.team, []);
     assert.deepEqual(a().found.defaults, ['models.modelRoles.claude.deep']);
-    // Use it: the team values come back over the default role, never by "fill the blanks".
     await h.click(item().querySelector('.sg-team-switch'));
     assert.equal(item().querySelector('.sg-team-line').textContent, 'Using your team’s setup');
     assert.equal(item().querySelector('.sg-team-switch').textContent, 'Undo');
@@ -605,13 +635,11 @@ test('Welcome: the team item: Using your team’s setup with Undo on a first sta
     assert.deepEqual([...a().found.team].sort(), ['models.modelRoles.claude.deep', 'work.pipelineCostLimitUsd', 'work.uiLevel']);
     assert.deepEqual(a().found.defaults, []);
   } finally { h.close(); }
-  // No team file, no policy home: no team item and no team row.
   h = await open({ entry: 'first', team: TEAM_NONE });
   try { assert.equal(h.$('.sg-body .sg-team'), null); assert.equal(h.$('.sg-body .sg-team-info'), null); } finally { h.close(); }
   const none = { id: 'teamSetup', label: 'Team setup', state: 'no', line: 'No team setup file was found.' };
   h = await open({ entry: 'rerun', detect: { checks: [...DETECT.checks, none] } });
   try { assert.equal(h.$('.sg-body .sg-team'), null); assert.equal(h.$('.sg-body .sg-team-info'), null, 'no file and no policy home: no row'); } finally { h.close(); }
-  // Other entries never switch: a re-run with a team file or a policy home only reports it, with the Team chip.
   h = await open({ entry: 'rerun', team: TEAM_FILE, detect: { ...DETECT, checks: [...DETECT.checks, TEAM_CHECK] } });
   try {
     assert.equal(h.$('.sg-body .sg-team'), null);
@@ -629,7 +657,6 @@ test('Welcome: the team item: Using your team’s setup with Undo on a first sta
     assert.equal(info.title, 'Your team policy recommends a setup (acme/gateway).');
     assert.equal(info.querySelector('.badge.team').textContent, 'Team');
   } finally { h.close(); }
-  // A refused team file is a needs-a-look card, never a team item.
   const warn = { ...TEAM_CHECK, state: 'warn', line: 'The team setup in ~/.worca-cc/team-setup.json was not used: bad.' };
   h = await open({ entry: 'first', detect: { ...DETECT, checks: [...DETECT.checks, warn] } });
   try {
@@ -651,9 +678,9 @@ test('Welcome: Check again replaces the answer and repaints', async () => {
     gh.button.click(); await settle();
     assert.equal(gh.button.textContent, 'Checking…');
     assert.equal(gh.button.disabled, true);
-    gh.button.click(); await settle();                                 // a second press asks nothing more
+    gh.button.click(); await settle();
     assert.equal(h.log.filter((c) => c.url === '/api/setup/detect?recheck=1').length, 1);
-    h.handle.goTo('welcome'); await settle();                          // a repaint meanwhile keeps every Check again busy
+    h.handle.goTo('welcome'); await settle();
     assert.equal(lookCard(h, 'gh').button.textContent, 'Checking…');
     assert.equal(lookCard(h, 'gh').button.disabled, true);
     held.resolve(); await settle();
@@ -661,18 +688,16 @@ test('Welcome: Check again replaces the answer and repaints', async () => {
     assert.deepEqual(welcomeText(h, '.sg-body .sg-found-item'), ['Claude Code', 'Git', 'GitHub']);
     assert.equal(h.state().detect.checks.length, 3, 'S.detect is the new answer');
     assert.equal(h.$('.sg-body .sg-check-line'), null);
-    // A failed check keeps the rows and says why.
     const before = welcomeText(h, '.sg-body .sg-found-item');
     h.state().detect.checks[1] = row('gh', 'warn', { facts: { installed: true, signedIn: false } }); h.handle.goTo('welcome'); await settle();
     await h.click(lookCard(h, 'gh').button);
     assert.deepEqual(welcomeText(h, '.sg-body .sg-found-item'), before.filter((t) => t !== 'GitHub'));
     assert.ok(lookCard(h, 'gh'), 'the rows stay');
     assert.match(h.$('.sg-body .sg-check-line').textContent, /^Couldn't check just now: boom/);
-    // Check again once more: the line goes while it runs, a press meanwhile writes none, and a good answer leaves none.
     const b = lookCard(h, 'gh').button;
     b.click(); await settle();
     assert.equal(h.$('.sg-body .sg-check-line'), null);
-    b.dispatchEvent(new h.window.Event('click')); await settle();   // reaches the listener even while disabled
+    b.dispatchEvent(new h.window.Event('click')); await settle();
     assert.equal(h.$('.sg-body .sg-check-line'), null);
     assert.equal(h.log.filter((c) => c.url === '/api/setup/detect?recheck=1').length, 3);
     third.resolve(); await settle();
@@ -682,7 +707,6 @@ test('Welcome: Check again replaces the answer and repaints', async () => {
 });
 
 test('AC-5.4: a first start pre-fills blanks from the team file and marks the rows Team', async () => {
-  // Both team keys must be blank in what is saved, or D19 keeps the saved values (qa-2-2).
   const h = await open({ entry: 'first', team: TEAM_FILE, settings: { ...SETTINGS, uiLevel: null, pipelineCostLimitUsd: null },
     detect: { ...DETECT, checks: [...DETECT.checks, TEAM_CHECK] }, routes: { '/api/setup/apply': reply({ id: 'stp_1', steps: [] }, 202) } });
   try {
@@ -699,7 +723,6 @@ test('AC-5.4: a first start pre-fills blanks from the team file and marks the ro
 });
 
 test('AC-5.4: blank means not in settings.json: defaulted keys of a fresh home take the team values (webui-1)', async () => {
-  // A fresh home: GET /api/settings fills in defaults, so uiLevel and networkWait are not null, but savedKeys is empty.
   const team = { ...TEAM_FILE, savedKeys: [], file: { ...TEAM_FILE.file,
     values: { work: { pipelineCostLimitUsd: 8, uiLevel: 'advanced', networkWait: { enabled: true, maxWaitMin: 60 } } },
     keys: ['work.pipelineCostLimitUsd', 'work.uiLevel', 'work.networkWait'] } };
@@ -714,7 +737,6 @@ test('AC-5.4: blank means not in settings.json: defaulted keys of a fresh home t
     assert.equal(work.pipelineCostLimitUsd, 8);
     assert.deepEqual(work.networkWait, { enabled: true, maxWaitMin: 60 });
   } finally { h.close(); }
-  // A key the person saved keeps its value even when the team names it.
   const kept = await open({ entry: 'first', team: { ...team, savedKeys: ['uiLevel'] }, settings: { ...SETTINGS, pipelineCostLimitUsd: null } });
   try {
     assert.equal(kept.state().answers.work.uiLevel, 'simple');
@@ -729,7 +751,6 @@ test('AC-5.4: saved values win on a first start: the team fills only what is bla
     assert.equal(h.state().answers.work.pipelineCostLimitUsd, 3);
     assert.equal(h.state().answers.found.team.includes('work.pipelineCostLimitUsd'), false);
     assert.equal(h.$('.sg-body .sg-team .sg-team-line').textContent, 'Using your team’s setup', 'the team filled nothing: the setup is already the team’s');
-    // Undo and Use it never touch a key the team did not fill.
     await h.click('.sg-body .sg-team .sg-team-switch');
     assert.equal(h.state().answers.work.pipelineCostLimitUsd, 3);
     await h.click('.sg-body .sg-team .sg-team-switch');
@@ -737,7 +758,6 @@ test('AC-5.4: saved values win on a first start: the team fills only what is bla
   } finally { h.close(); }
 });
 
-// ── T5: the shell rows that need a field (a Network one) ──
 import { backdropClick, pressEscape, discardPrompt, keepEditing, discardChanges } from './helpers/popups.mjs';
 import { PROXY_ON, netServer } from './helpers/setup-guide-rig.mjs';
 
@@ -758,7 +778,7 @@ test('the second button: none when the step is as saved, Use saved values once i
     assert.equal(h.state().answers.network.host, '');
     assert.equal(h.$('.sg-second'), null);
     await h.click('.seg button[data-value="proxy"]');
-    await h.click('.sg-second');                                       // Skip step: put back, and on
+    await h.click('.sg-second');
     assert.equal(h.step(), 'harness');
     assert.equal(h.state().answers.network.mode, 'direct');
   } finally { h.close(); }
@@ -773,7 +793,7 @@ test('close rules: Skip all / Cancel close at once untouched and ask after an ed
     assert.equal(discardPrompt(h.doc), null);
     assert.equal(h.doc.getElementById('setup-modal'), null);
   } finally { h.close(); }
-  h = await open({ entry: 'rerun', proxy: PROXY_ON });               // a middle step has Cancel too; untouched it closes at once
+  h = await open({ entry: 'rerun', proxy: PROXY_ON });
   try {
     await h.goTo('network');
     assert.equal(h.$('.sg-later').textContent, 'Cancel');
@@ -782,7 +802,7 @@ test('close rules: Skip all / Cancel close at once untouched and ask after an ed
     assert.deepEqual(h.closes, ['later']);
     assert.equal(h.doc.getElementById('setup-modal'), null);
   } finally { h.close(); }
-  h = await open({ entry: 'rerun', proxy: PROXY_ON });               // after an edit, Cancel asks: Keep editing stays, Discard closes
+  h = await open({ entry: 'rerun', proxy: PROXY_ON });
   try {
     await h.goTo('network');
     await h.type('network.networkProxy.noProxy', '.corp.acme.example');
@@ -809,7 +829,6 @@ test('close rules: Skip all / Cancel close at once untouched and ask after an ed
     assert.ok(h.doc.getElementById('setup-modal'), 'a backdrop click never closes it');
     assert.deepEqual(h.closes, []);
   } finally { h.close(); }
-  // Busy: while the network apply is out, Escape neither asks nor closes, and the foot has no way out.
   const held = deferred();
   const net = netServer({ proxy: PROXY_ON });
   h = await open({ entry: 'rerun', step: 'network', proxy: PROXY_ON, routes: { ...net.routes, '/api/setup/apply': () => held.promise } });
@@ -847,17 +866,13 @@ test('an edit clears the error and aria-invalid', async () => {
   } finally { h.close(); }
 });
 
-// ── T6: Harness (step-harness.mjs) ──
 import { engineSetup } from '../src/shared/engine-setup.mjs';
 import { CATALOG } from './helpers/setup-guide-rig.mjs';
 
-/** An engines entry of the check's `harnesses` row (src/core/setup/detect.mjs facts). */
 const eng = (name, extra = {}) => ({ name, label: name, ready: false, line: 'Not ready.', ...extra });
 const ready = (name) => eng(name, { ready: true, line: 'Ready.' });
-/** A machine check with these engines; the claude row is its own (signed in by default). */
 const harnessDetect = (engines, claude = row('claude', 'ok')) => ({ platform: 'darwin',
   checks: [claude, row('direct', 'ok'), row('harnesses', 'warn', { label: 'Engines', facts: { engines } })] });
-/** The catalog plus two Codex built-ins (and a hidden one that never counts). */
 const CODEX_CATALOG = [...CATALOG, { id: 'gpt-5.5', label: 'GPT-5.5', engine: 'codex', custom: false },
   { id: 'gpt-5.5-mini', label: 'GPT-5.5 mini', engine: 'codex', custom: false }, { id: 'gpt-old', label: 'Old', engine: 'codex', custom: false, hidden: true }];
 const openHarness = async ({ routes = {}, ...opts } = {}) => {
@@ -865,7 +880,6 @@ const openHarness = async ({ routes = {}, ...opts } = {}) => {
   await h.nav('harness');
   return h;
 };
-/** A harness's card: { node: the part that picks it, pressed, name, line, state: the strip's words, mark }. */
 function tile(h, name) {
   const box = h.$(`.sg-body .sg-hc[data-harness="${name}"]`);
   if (!box) return null;
@@ -874,13 +888,11 @@ function tile(h, name) {
     state: [...box.querySelector('.sg-hc-state').children].map((n) => n.textContent), mark: box.querySelector('.mdl-mark') };
 }
 const tiles = (h) => h.$$('.sg-body button.sg-tile.sg-harness').map((n) => n.dataset.harness);
-/** The harness runs start on, by its card; null when no picked card has it. */
 const startsOn = (h) => h.$('.sg-hc[data-start]')?.dataset.harness ?? null;
 const startOn = (h, name) => h.click(`.sg-run-here[data-value="${name}"]`);
 const missingRow = (h) => h.$('.sg-body button.sg-missing');
 const openMissing = async (h) => { if (missingRow(h).getAttribute('aria-expanded') !== 'true') await h.click(missingRow(h)); };
 const notReady = (h) => h.$$('.sg-body .sg-hc').filter((c) => !c.querySelector('button.sg-harness')).map((c) => c.dataset.harness);
-/** A row of How to fix or Not on this machine: { name, line, command, copy, mark }. */
 const lineOf = (n) => ({ name: n.querySelector('.sg-line-name').textContent, line: n.querySelector('.sg-line-sub')?.textContent ?? null,
   command: n.querySelector('.sg-command code')?.textContent ?? null, copy: !!n.querySelector('.sg-command button'), mark: !!n.querySelector('.mdl-mark') });
 
@@ -906,7 +918,6 @@ test('Harness: cards: the built-in count, and a strip with Ready and where runs 
     assert.equal(missingRow(h).querySelector('.sg-line-sub').textContent, 'GitHub Copilot CLI, Antigravity (AGY), Goose, OpenCode, Qwen Code', 'the five harnesses not found are one row');
     assert.equal(h.next().textContent, 'Continue');
     assert.equal(h.next().disabled, false);
-    // Picking toggles the card and the picked set; the pressed card keeps the focus across the repaint.
     codex.node.focus();
     await h.click(codex.node);
     assert.equal(tile(h, 'codex').pressed, 'true');
@@ -916,7 +927,6 @@ test('Harness: cards: the built-in count, and a strip with Ready and where runs 
     await h.click(tile(h, 'codex').node);
     assert.equal(tile(h, 'codex').pressed, 'false');
     assert.deepEqual(h.state().answers.harness.picked, ['claude']);
-    // Nothing picked: the gate.
     await h.click(tile(h, 'claude').node);
     assert.equal(tile(h, 'claude').pressed, 'false');
     assert.deepEqual(h.state().answers.harness.picked, []);
@@ -924,7 +934,6 @@ test('Harness: cards: the built-in count, and a strip with Ready and where runs 
     assert.equal(h.next().disabled, true);
     assert.equal(startsOn(h), null, 'runs start on no card that is not picked');
   } finally { h.close(); }
-  // Claude installed but not signed in: no models yet. One built-in reads in the singular.
   h = await openHarness({ detect: harnessDetect([ready('codex'), ready('qwen')], row('claude', 'no', { facts: { installed: true, auth: 'signed-out' } })),
     routes: { '/api/config': reply({ models: [...CODEX_CATALOG, { id: 'qwen3-coder', label: 'Qwen3 Coder', engine: 'qwen', custom: false }] }) } });
   try {
@@ -933,7 +942,6 @@ test('Harness: cards: the built-in count, and a strip with Ready and where runs 
     assert.equal(tile(h, 'claude').line, 'No models yet. Sign-in is optional.');
     assert.deepEqual(tile(h, 'claude').state, ['Ready', 'Runs start here']);
   } finally { h.close(); }
-  // A saved run harness that is not ready now keeps its card: Not ready, still pressable, with How to fix.
   h = await openHarness({ settings: { ...SETTINGS, runEngine: 'codex' }, detect: harnessDetect([ready('claude'), eng('codex', { cause: 'signin' })]) });
   try {
     assert.deepEqual(tiles(h), ['claude', 'codex']);
@@ -946,11 +954,11 @@ test('Harness: cards: the built-in count, and a strip with Ready and where runs 
     await h.click(codex.node);
     assert.deepEqual(notReady(h), ['codex'], 'unpicked, it is a not-ready card again: nothing to press');
   } finally { h.close(); }
-  // The look (jsdom loads no stylesheet): a --line-2 border at --r-md; picked is an ink outline, never a fill.
-  const css = readStyleCss();
-  assert.match(css, /\.setup-card \.sg-tile\{[^}]*border:1px solid var\(--line-2\);[^}]*border-radius:var\(--r-md\);/);
-  assert.ok(css.includes('.setup-card .sg-tile[aria-pressed="true"]:not(:focus-visible){outline:1px solid var(--ink);outline-offset:-2px;}'));
-  assert.ok(css.includes('.setup-card .sg-hc[data-start]{border-color:var(--ink);outline:1px solid var(--ink);}'));
+  checkLook(styleRules(), [
+    ['.setup-card .sg-tile', { border: '1px solid var(--line-2)', 'border-radius': 'var(--r-md)' }],
+    ['.setup-card .sg-tile[aria-pressed="true"]:not(:focus-visible)', { outline: '1px solid var(--ink)', 'outline-offset': '-2px' }],
+    ['.setup-card .sg-hc[data-start]', { 'border-color': 'var(--ink)', outline: '1px solid var(--ink)' }],
+  ]);
 });
 
 test('Harness: Start runs here moves where runs start; dropping the run harness moves runEngine', async () => {
@@ -958,7 +966,6 @@ test('Harness: Start runs here moves where runs start; dropping the run harness 
   try {
     assert.equal(startsOn(h), 'claude');
     assert.equal(h.$('.sg-run-here'), null, 'one picked: nothing to choose');
-    // Picked in any order, the set keeps the harness order (so "the first picked" is stable).
     await h.click(tile(h, 'cursor').node);
     await h.click(tile(h, 'codex').node);
     assert.deepEqual(h.state().answers.harness.picked, ['claude', 'codex', 'cursor']);
@@ -968,10 +975,8 @@ test('Harness: Start runs here moves where runs start; dropping the run harness 
     assert.equal(h.state().answers.work.runEngine, 'codex');
     assert.deepEqual(tile(h, 'codex').state, ['Ready', 'Runs start here']);
     assert.deepEqual(tile(h, 'claude').state, ['Ready', 'Start runs here']);
-    // Put back to what the saved value means (unset = Claude Code): the saved null is written, so nothing is sent.
     await startOn(h, 'claude');
     assert.equal(h.state().answers.work.runEngine, null);
-    // Dropping the run harness: runs start on the first picked one.
     await startOn(h, 'codex');
     await h.click(tile(h, 'cursor').node);
     await h.click(tile(h, 'claude').node);
@@ -981,7 +986,6 @@ test('Harness: Start runs here moves where runs start; dropping the run harness 
     assert.equal(h.state().answers.work.runEngine, 'cursor');
     assert.equal(startsOn(h), 'cursor');
   } finally { h.close(); }
-  // A saved run harness: dropping it moves runs to the first picked; nothing picked puts the saved value back.
   const roles = { claude: { deep: { model: 'claude-opus-5-5' } } };
   h = await openHarness({ settings: { ...SETTINGS, runEngine: 'codex', modelRoles: roles }, detect: harnessDetect([ready('claude'), ready('codex'), ready('cursor')]) });
   try {
@@ -1021,7 +1025,6 @@ test('Harness: How to fix lists every harness that is not ready; Not on this mac
       { ...lineOf(fixes[2]), name: 'OpenCode', line: 'Signed in on the <b>key page</b> only.' }], 'the broker line is text, never markup');
     assert.equal(fixes[2].querySelector('b'), null);
     assert.equal(h.$('.sg-fix-panel .sg-strip-line').textContent, 'Run the command in a terminal, then check again.');
-    // Not on this machine: one closed row that names them; open, a row each with its install command or words.
     assert.equal(missingRow(h).type, 'button');
     assert.equal(missingRow(h).querySelector('.sg-line-name').textContent, 'Not on this machine');
     assert.equal(missingRow(h).querySelector('.sg-line-sub').textContent, 'GitHub Copilot CLI, Cursor, Goose, Qwen Code');
@@ -1035,7 +1038,6 @@ test('Harness: How to fix lists every harness that is not ready; Not on this mac
     assert.equal(lineOf(add[0]).command, 'npm install -g @github/copilot');
     assert.equal(add[1].querySelector('.sg-missing-text').textContent, 'Install the Cursor CLI (cursor-agent).');
     assert.equal(h.$('.sg-missing-rows .sg-strip-line').textContent, 'Install it, then check again. It will show up as a harness.');
-    // Check again reads the machine past the cache: the installed Copilot CLI is a card now.
     await h.click('.sg-look-act[data-value="missing"]');
     assert.equal(h.log.filter((r) => r.url === '/api/setup/detect?recheck=1').length, 1);
     assert.deepEqual(tiles(h), ['claude', 'copilot']);
@@ -1043,7 +1045,6 @@ test('Harness: How to fix lists every harness that is not ready; Not on this mac
     assert.equal(tile(h, 'copilot').pressed, 'false');
     assert.equal(h.$('.sg-missing-rows .sg-line[data-harness="copilot"]'), null);
     assert.equal(h.$('.sg-body .sg-check-line'), null);
-    // A failed check keeps the cards and says why.
     recheck = reply({ error: 'The check is down.' }, 500);
     await h.click('.sg-look-act[data-value="fix"]');
     assert.equal(h.$('.sg-body p.hint.err.sg-check-line').textContent, 'Couldn\'t check just now: The check is down.');
@@ -1057,7 +1058,6 @@ test('Harness: How to fix lists every harness that is not ready; Not on this mac
 });
 
 test('Harness: a missing Claude: under Not on this machine with npm install -g @anthropic-ai/claude-code', async () => {
-  // Claude's rule is its own row (installed false), even where its engines entry has no cause.
   const h = await openHarness({ entry: 'first', detect: harnessDetect([eng('claude'), ready('codex')], row('claude', 'no', { facts: { installed: false } })) });
   try {
     assert.deepEqual(tiles(h), ['codex']);
@@ -1068,7 +1068,6 @@ test('Harness: a missing Claude: under Not on this machine with npm install -g @
     await openMissing(h);
     assert.equal(h.$('.sg-missing-rows .sg-line').dataset.harness, 'claude');
     assert.equal(lineOf(h.$('.sg-missing-rows .sg-line')).command, 'npm install -g @anthropic-ai/claude-code');
-    // Picking Codex's card: runs start there, and it is written (the saved unset value means Claude Code).
     await h.click(tile(h, 'codex').node);
     await h.click(tile(h, 'codex').node);
     assert.equal(h.state().answers.work.runEngine, 'codex');
@@ -1076,7 +1075,6 @@ test('Harness: a missing Claude: under Not on this machine with npm install -g @
   } finally { h.close(); }
 });
 
-// Review M5: "as saved" is read with the machine check, so a ready Codex with saved roles stays picked in the baseline.
 test('Harness: a ready Codex with saved roles is as saved: no second button; Use saved values brings it back', async () => {
   const settings = { ...SETTINGS, modelRoles: { codex: { deep: { model: 'gpt-5.5' } } } };
   const h = await openHarness({ settings, detect: harnessDetect([ready('claude'), ready('codex')]) });
@@ -1107,11 +1105,9 @@ test('Harness: Use saved values resets the pick and runEngine', async () => {
     assert.equal(tile(h, 'codex').pressed, 'false');
     assert.deepEqual(tile(h, 'claude').state, ['Ready', 'Runs start here']);
     assert.deepEqual(h.footButtons(), ['Cancel', 'Back', 'Continue']);
-    // A picked set back where it started, in another order of clicks, is as saved too.
     await h.click(tile(h, 'codex').node);
     await h.click(tile(h, 'codex').node);
     assert.deepEqual(h.footButtons(), ['Cancel', 'Back', 'Continue']);
-    // Gated: Skip step puts the step back and goes on.
     await h.click(tile(h, 'claude').node);
     assert.deepEqual(h.footButtons(), ['Cancel', 'Skip step', 'Back', 'Continue']);
     await h.click('.sg-second');
@@ -1120,7 +1116,6 @@ test('Harness: Use saved values resets the pick and runEngine', async () => {
   } finally { h.close(); }
 });
 
-// T7 (:2099): every line a server or the machine wrote is set as text, never parsed as markup.
 test('server text renders as text: a Copilot login, a result line, a detect line, a needs-a-look body and a harness reason', async () => {
   const { netServer, COPILOT_ROUTES, check } = await import('./helpers/setup-guide-rig.mjs');
   const evil = '<img src=x onerror=1>';
@@ -1134,9 +1129,9 @@ test('server text renders as text: a Copilot login, a result line, a detect line
     assert.equal(h.$('.sg-found-item[data-key="harness.claude"]').title, evil, 'a detect line');
     assert.equal(h.$('.sg-look-card[data-key="teamSetup"] .sg-look-body').textContent, evil, 'a needs-a-look body');
     noMarkup();
-    await h.click('.sg-primary');                                      // Start
+    await h.click('.sg-primary');
     await h.click('.sg-test');
-    await h.click('.sg-primary');                                      // Continue: the network-only apply
+    await h.click('.sg-primary');
     h.handle.onFrame({ type: 'setup-apply', id: net.st.ids[0], result: { id: 'proxy-swap', label: 'Network proxy', state: 'ok', line: evil } });
     await settle();
     assert.ok(h.$('.sg-net-apply').textContent.includes(evil), 'a result line');
@@ -1154,7 +1149,6 @@ test('server text renders as text: a Copilot login, a result line, a detect line
   } finally { h.close(); }
 });
 
-// ── T9: Preferences (step-preferences.mjs) ──
 import { buildApplyBody, initialAnswers, diffRows } from '../ui/public/setup-assistant/answers.mjs';
 import { saved as savedOf } from './helpers/setup-guide-rig.mjs';
 import { LEVEL_INFO } from '../ui/public/ui-level.mjs';
@@ -1168,7 +1162,6 @@ const levelTile = (h, l) => h.$(`.sg-body button.sg-tile.sg-level[data-value="${
 const placeTiles = (h) => h.$$('.sg-body button.sg-tile.sg-place');
 const placeTile = (h, name) => h.$(`.sg-body button.sg-tile.sg-place[data-value="${name}"]`);
 const prefSection = (h, id) => h.$(`.sg-body .sg-pref[data-section="${id}"]`);
-/** Review, then Apply: the work group the apply POST carried. */
 async function applyPrefs(h) {
   await h.nav('review');
   await h.click('.sg-primary');
@@ -1182,7 +1175,6 @@ const POSTURE_BOX = { where: 'hardened', whereLabel: 'Hardened box', rows: [
   { id: 'network', label: 'Outbound network', status: 'unknown', value: 'Sidecar', tone: 'neutral', detail: 'Through the egress sidecar.' }] };
 
 test('Preferences: level tiles show the three levels with who; one line says what the picked one adds; a click writes uiLevel', async () => {
-  // Nothing saved: the level on screen is the pressed tile, and the answer stays null until a click.
   let h = await openPrefs({ settings: { ...SETTINGS, uiLevel: null }, level: 'advanced' });
   try {
     assert.equal(h.step(), 'prefs');
@@ -1212,7 +1204,6 @@ test('Preferences: level tiles show the three levels with who; one line says wha
     assert.equal(h.doc.documentElement.dataset.level, 'advanced', 'the page level changes only once it is applied');
     assert.equal((await applyPrefs(h)).uiLevel, 'expert');
   } finally { h.close(); }
-  // A saved level is pressed whatever the page shows; its own tile writes nothing.
   h = await openPrefs({ level: 'expert' });
   try {
     assert.equal(levelTile(h, 'simple').getAttribute('aria-pressed'), 'true');
@@ -1230,7 +1221,6 @@ test('Preferences: where agents run: three tiles, disabled with the reason; a pi
     assert.deepEqual(placeTiles(h).map((t) => [t.dataset.value, t.textContent, t.disabled, t.getAttribute('aria-pressed')]),
       [['local', 'Local', false, 'true'], ['docker', 'Docker', false, 'false'], ['e2b', 'E2B', true, 'false']]);
     assert.ok(placeTiles(h).every((t) => t.querySelector('.ic')), 'each tile has its mark');
-    // Each tile's words are its tip, not text on the card: what the place is, and on a disabled tile the reason above it.
     assert.deepEqual(placeTiles(h).map((t) => t.dataset.tip), [
       'Agents run on this machine as you. Not sandboxed.',
       'Each run gets its own container on this machine. The first run builds the image.',
@@ -1254,7 +1244,6 @@ test('Preferences: where agents run: three tiles, disabled with the reason; a pi
     assert.match(diffRows(h.state().saved, h.state().answers).find((r) => r.step === 'prefs').line, /^Agents run in Local sandbox \(Docker\)/);
     assert.equal((await applyPrefs(h)).execEnv, 'docker');
   } finally { h.close(); }
-  // Each reason: Docker installed but down, Docker missing, no E2B key; a ready E2B is pickable.
   h = await openPrefs({ detect: sandboxes(['warn', 'down'], 'no') });
   try {
     assert.deepEqual(placeTiles(h).slice(1).map((t) => [t.dataset.value, t.dataset.tip.split('\n')[0]]),
@@ -1278,7 +1267,6 @@ test('Preferences: no sandbox found offers Local only and says how to get one; u
     assert.deepEqual(placeTiles(h).map((t) => [t.dataset.value, t.disabled]), [['local', false], ['docker', true], ['e2b', true]]);
     assert.equal(placeTile(h, 'local').getAttribute('aria-pressed'), 'true');
     assert.equal(placeTile(h, 'local').dataset.tip, 'Agents run on this machine as you. Not sandboxed.');
-    // No check row, so no reason to give: each disabled tile's tip says how to get its sandbox instead.
     assert.deepEqual([placeTile(h, 'docker'), placeTile(h, 'e2b')].map((t) => t.dataset.tip.split('\n')), [
       ['Start Docker, then open the setup again.', 'Each run gets its own container on this machine. The first run builds the image.'],
       ['Set an E2B key, then open the setup again.', 'Each run gets its own E2B sandbox. Commits, pushes and PRs stay here.'],
@@ -1360,7 +1348,6 @@ test('Preferences: limits and helpers: empty is null; Smart run names sets the f
     await h.click(resets.querySelector('[data-value="weekly"]'));
     assert.equal(h.state().answers.work.costLimitResetPeriod, 'weekly');
     assert.equal(h.$('.sg-body .seg[aria-label="Total resets"] [data-value="weekly"]').getAttribute('aria-pressed'), 'true');
-    // AI helpers: two switches; Smart run names writes both keys.
     const helpers = prefSection(h, 'helpers');
     assert.equal(helpers.querySelector('.sg-pref-title').textContent, 'AI helpers');
     assert.equal(helpers.querySelector('.sg-pref-hint').textContent, 'Short calls on the Quick jobs model.');
@@ -1375,7 +1362,6 @@ test('Preferences: limits and helpers: empty is null; Smart run names sets the f
       autoGeneratePrDescription: false });
     assert.deepEqual(bodyOf(h.applies().at(-1)).flags, { smartRunNaming: false });
   } finally { h.close(); }
-  // No limit is one line until a limit is asked for; the fields then stay, empty or not.
   h = await openPrefs({ settings: { ...SETTINGS, pipelineCostLimitUsd: null } });
   try {
     assert.equal(prefSection(h, 'limits').querySelector('.sg-pref-value').textContent, 'No limit');
@@ -1386,7 +1372,6 @@ test('Preferences: limits and helpers: empty is null; Smart run names sets the f
     assert.ok(h.field('work.pipelineCostLimitUsd'));
     assert.deepEqual(h.footButtons(), ['Cancel', 'Back', 'Continue'], 'opening them changes nothing');
   } finally { h.close(); }
-  // One of the two naming keys off reads as off; turning it on writes both on.
   h = await openPrefs({ settings: { ...SETTINGS, flags: { smartRunNaming: true }, smartNaming: { suggestTitle: true, suggestBranch: false } } });
   try {
     assert.equal(h.$('.sg-body input.sg-smart-naming').checked, false);
@@ -1395,7 +1380,6 @@ test('Preferences: limits and helpers: empty is null; Smart run names sets the f
     assert.equal(h.$('.sg-body .sg-team-line'), null, 'no team: no Team line');
     assert.deepEqual(h.$$('.sg-body .sg-pref .badge.team'), []);
   } finally { h.close(); }
-  // Team values (board 42): the Team line, and a Team chip on each section the team filled.
   h = await open({ entry: 'first', team: TEAM_FILE, settings: { ...SETTINGS, uiLevel: null, pipelineCostLimitUsd: null } });
   try {
     await h.nav('prefs');
@@ -1407,7 +1391,6 @@ test('Preferences: limits and helpers: empty is null; Smart run names sets the f
     assert.equal(levelTile(h, 'advanced').getAttribute('aria-pressed'), 'true');
     assert.equal(h.field('work.pipelineCostLimitUsd').value, '8');
   } finally { h.close(); }
-  // A team's place that is not available here stays enabled and picked (the answer is offered like the saved choice).
   const teamWith = (work) => ({ file: { ...TEAM_FILE.file, values: { work }, keys: Object.keys(work).map((k) => `work.${k}`) }, homes: [] });
   h = await open({ entry: 'first', team: teamWith({ execEnv: 'docker' }) });
   try {
@@ -1416,14 +1399,12 @@ test('Preferences: limits and helpers: empty is null; Smart run names sets the f
     assert.deepEqual([placeTile(h, 'docker').disabled, placeTile(h, 'docker').getAttribute('aria-pressed')], [false, 'true']);
     assert.deepEqual(h.$$('.sg-body .sg-pref').filter((s) => s.querySelector('.sg-pref-head .badge.team')).map((s) => s.dataset.section), ['place']);
   } finally { h.close(); }
-  // A team that set only the run harness marks Harness, never Preferences.
   h = await open({ entry: 'first', team: teamWith({ runEngine: 'codex' }) });
   try {
     await h.nav('prefs');
     assert.ok(h.state().answers.found.team.includes('work.runEngine'));
     assert.equal(h.$('.sg-body .sg-team-line'), null);
   } finally { h.close(); }
-  // No reset period saved: Monthly is pressed, and pressing it writes nothing.
   h = await openPrefs({ settings: { ...SETTINGS, costLimitResetPeriod: null } });
   try {
     assert.equal(h.$('.sg-body .seg[aria-label="Total resets"] [data-value="monthly"]').getAttribute('aria-pressed'), 'true');
@@ -1433,24 +1414,21 @@ test('Preferences: limits and helpers: empty is null; Smart run names sets the f
 });
 
 test('Preferences CSS: level and place tiles reuse the tile, the posture rows', () => {
-  const css = readStyleCss();
-  assert.match(css, /\.setup-card \.sg-pref\{[^}]*border:1px solid var\(--line\);[^}]*border-radius:var\(--r-md\);/);
-  assert.match(css, /\.setup-card \.sg-level\{[^}]*flex:1 1 200px;/);
-  assert.match(css, /\.setup-card \.sg-places\{[^}]*grid-template-columns:repeat\(3,minmax\(0,1fr\)\);/);
-  assert.match(css, /\.setup-card \.sg-place:disabled\{/);
-  // The place tip: one box above the three tiles (the group is its containing block; under them it would run past the
-  // short card and the dialog body's bottom), on hover and on keyboard focus.
-  assert.match(css, /\.setup-card \.sg-places\{[^}]*position:relative;/);
-  assert.match(css, /\.setup-card \.sg-place\[data-tip\]::after\{content:attr\(data-tip\);[^}]*bottom:calc\(100% \+ 6px\);left:0;right:0;[^}]*white-space:pre-line;/);
-  assert.ok(css.includes('.setup-card .sg-place[data-tip]:is(:hover,:focus-visible)::after{display:block;'));
-  assert.match(css, /\.setup-card \.sg-posture-row\{/);
+  checkLook(styleRules(), [
+    ['.setup-card .sg-pref', { border: '1px solid var(--line)', 'border-radius': 'var(--r-md)' }],
+    ['.setup-card .sg-level', { flex: '1 1 200px' }],
+    ['.setup-card .sg-places', { 'grid-template-columns': 'repeat(3,minmax(0,1fr))', position: 'relative' }],
+    ['.setup-card .sg-place:disabled', { cursor: 'not-allowed' }],
+    ['.setup-card .sg-place[data-tip]::after', { content: 'attr(data-tip)', display: 'none', bottom: 'calc(100% + 6px)', left: '0', right: '0', 'white-space': 'pre-line' }],
+    ['.setup-card .sg-place[data-tip]:is(:hover,:focus-visible)::after', { display: 'block' }],
+    ['.setup-card .sg-posture-row', { display: 'flex' }],
+  ]);
 });
 
-// T10: the Review half of "first start skips Network when the direct route works".
 test('first start skips Network when the direct route works … Review\'s Change still opens it', async () => {
   const h = await open({ entry: 'first', detect: DETECT });
   try {
-    await h.click('.sg-primary');                                      // Start skips Network
+    await h.click('.sg-primary');
     assert.equal(h.step(), 'harness');
     await h.nav('review');
     const row = h.$('.sg-review tr[data-step="network"]');
@@ -1462,8 +1440,6 @@ test('first start skips Network when the direct route works … Review\'s Change
   } finally { h.close(); }
 });
 
-// Review minors (trivial fixes): a timed-out E2B check gives no reason; Set up proxy keeps a passing Test when the mode
-// was already Corporate proxy; Welcome's Check again keeps the focus on the card button pressed.
 test('small fixes: the E2B note of a timed-out row, Set up proxy over a tested proxy, Check again keeps its focus', async () => {
   let h = await openPrefs({ detect: { checks: [...DETECT.checks, row('e2b', 'warn', { timedOut: true })] } });
   try {

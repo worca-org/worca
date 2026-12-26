@@ -1,21 +1,13 @@
-
-/* ========================================================================== */
-/* Workflows view (full screen): the canvas card and the Library card side by  */
-/* side; every control floats over the canvas in small 40px bars             */
-/* (composer-mockup.html base + canvas CSS). Prefix wfv- (chrome), wfl-        */
-/* (Library), wfc- (chat).                                                     */
-/* ========================================================================== */
 body.view-workflows .sidebar,body.view-workflows #topnav{display:none !important;}
 body.view-workflows .main{padding:0;overflow:hidden;display:flex;flex-direction:column;}
 .view[data-view="workflows"]{flex:1 1 auto;min-height:0;position:relative;}
 .wfv{position:absolute;inset:0;display:flex;gap:8px;padding:8px;background:var(--bg);font-size:12px;}
-/* The house placeholder and "(optional)" grey (--ink-3) misses 4.5:1 on these fields and cards. */
 .wfv :is(input,textarea)::placeholder{color:var(--ink-2);}
 .wfv .field .opt{color:var(--ink-2);}
 .wfv-stage{position:relative;flex:1 1 auto;min-width:0;border-radius:var(--r-sm);border:1px solid var(--line);overflow:hidden;isolation:isolate;background:var(--canvas-2);}
 .wfv-canvas{position:absolute;inset:0;}
 .wfv-canvas.is-drop::after{content:"";position:absolute;inset:6px;border-radius:var(--r-sm);border:1.5px dashed var(--ink-3);background:color-mix(in srgb,var(--field) 45%,transparent);pointer-events:none;z-index:5;}
-.wfv-float{position:absolute;z-index:20;}
+.wfv-float{position:absolute;z-index:var(--z-float);}
 .wfv-tl{top:12px;left:12px;max-width:calc(100% - 32px - var(--wfv-tr-w,0px));}
 .wfv-tl .wfv-bar{max-width:100%;}
 .wfv-tr{top:12px;right:12px;display:flex;align-items:center;gap:8px;height:40px;}
@@ -23,26 +15,17 @@ body.view-workflows .main{padding:0;overflow:hidden;display:flex;flex-direction:
 .wfv-br{right:12px;bottom:14px;display:flex;gap:8px;transition:bottom .2s;}
 .wfv-br.is-up{bottom:66px;}
 @media (prefers-reduced-motion:reduce){.wfv-br{transition:none;}}
-.wfv-dock{left:50%;bottom:14px;transform:translateX(-50%);display:flex;align-items:flex-end;gap:8px;z-index:30;max-width:calc(100% - 24px);}
+.wfv-dock{left:50%;bottom:14px;transform:translateX(-50%);display:flex;align-items:flex-end;gap:8px;z-index:var(--z-panel);max-width:calc(100% - 24px);}
 .wfv-dock > .wfv-bar{flex:0 0 auto;}
 .wfv-bar{display:flex;align-items:center;height:40px;box-sizing:border-box;padding:4px;gap:2px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-sm);}
 .wfv-sep{width:1px;align-self:stretch;margin:6px 4px;background:var(--line);}
-/* Bar buttons are .btn (quiet, icon or text); an open menu keeps a tint. */
 .wfv-bar .btn-quiet:is([aria-pressed="true"],[aria-expanded="true"]){background:var(--hover);color:var(--ink);}
-/* Top right: the status bar (the document badge and the validation chip; no bar while neither shows), then Open (the
-   Library toggle), Save version and Save, which stand apart, each a .btn on its own surface (Save is primary), in line
-   with the top-left bar's buttons; the toggle keeps a tint while the Library is open.
-   The two top groups never meet (top-fit.mjs measures them): the right group keeps its own width, the top-left bar
-   takes what is left (--wfv-tr-w; its name gives way), and when even that is too narrow the status bar folds: the
-   badge stays for screen readers, the chip goes into the menu of one "!" in the chip's dress. With the badge alone
-   there is nothing to open, so the bar goes too. */
 .wfv-status:not(:has(> :not([hidden]))){display:none;}
 .wfv-status[data-compact="true"] > .wfv-errchip:not(.wfv-status-more){display:none;}
 .wfv-status[data-compact="true"] > .wfv-doc,.wfv-status[data-compact="true"]:has(> .wfv-status-more[hidden]){position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;}
 .wfv-tr .btn[aria-pressed="true"]{background:var(--hover);}
 .wfv-bar .btn-icon svg{width:16px;height:16px;}
 .wfv-bar .btn:not(.btn-icon) svg,.wfv-tr .btn:not(.btn-icon) svg{width:15px;height:15px;}
-/* Bottom right, after the zoom menu: How it works in a bar of its own (how-it-works.mjs fills it). */
 .wfv-howto-bar:not(:has(> .btn:not([hidden]))){display:none;}
 .wfv-bar .wfv-chev{width:12px;height:12px;color:var(--ink-2);}
 .wfv-savewrap{display:inline-flex;}
@@ -51,7 +34,6 @@ input.wfv-name{width:auto;height:32px;min-width:56px;max-width:280px;field-sizin
 input.wfv-name:hover{background:var(--hover);}
 input.wfv-name:focus{background:var(--field);outline:none;}
 input.wfv-name:focus-visible{box-shadow:0 0 0 2px var(--ink);}
-/* What the canvas holds (#1127): Editing (yours) / Unsaved copy (Use as template) / Built-in / Not saved. */
 .wfv-doc{flex:0 1 auto;min-width:0;max-width:160px;height:22px;margin:0 4px 0 2px;padding:0 8px;border-radius:var(--r-xs);background:var(--field);color:var(--ink-2);font:500 11px/22px var(--sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .wfv-doc[data-kind="edit"]{background:var(--green-bg);color:var(--green-ink-strong);}
 .wfv-doc:is([data-kind="copy"],[data-kind="new"]){background:var(--amber-bg);color:var(--amber-ink-strong);}
@@ -59,22 +41,19 @@ input.wfv-name:focus-visible{box-shadow:0 0 0 2px var(--ink);}
 .wfv-status-more{margin:0 2px;}
 .wfv-errchip.is-incomplete{background:var(--field);color:var(--ink-2);}
 .wfv-errchip.is-warning{background:var(--amber-bg);color:var(--amber-ink-strong);}
-/* .btn-danger:hover:not(:disabled) is (0,3,0); without these arms a grey or amber chip turns red on hover. */
 .wfv-errchip.is-incomplete:hover:not(:disabled){background-color:color-mix(in srgb,var(--ink) 7%,var(--field));color:var(--ink-2);}
 .wfv-errchip.is-warning:hover:not(:disabled){background-color:color-mix(in srgb,var(--ink) 7%,var(--amber-bg));color:var(--amber-ink-strong);}
 #wfv-dialog-host{display:contents;}
 .wfv-zoom{justify-content:space-between;font-variant-numeric:tabular-nums;}
-/* 40px square: the chat pill and the Auto-layout / zoom bars are 40px, and the dock bottom-aligns, so a 32px .btn-icon sat low. */
 .wfv-plus{flex:0 0 auto;width:40px;height:40px;}
 .wfv-plus svg{width:17px;height:17px;stroke-width:2;}
-.wfv-menu{position:fixed;z-index:45;min-width:180px;max-height:min(60vh,420px);overflow:auto;}
+.wfv-menu{position:fixed;z-index:calc(var(--z-nav) + 5);min-width:180px;max-height:min(60vh,420px);overflow:auto;}
 .wfv-menu-hint{margin-left:auto;color:var(--ink-2);font-size:11px;}
 .wfv-menu-hint.is-zero{color:var(--ink-3);}
-/* The View menus (Runs list, Chats column): 256px, and openMenu's segmented item spans it with the one .seg skin. */
 .wfv-view-menu{width:256px;}
 .wfv-menu .wfv-seg{display:flex;margin:0 0 4px;}
 .wfv-menu .wfv-seg > button{flex:1 1 auto;min-width:0;padding:0 6px;}
-.wfv-overlay{position:absolute;inset:0;pointer-events:none;z-index:10;}
+.wfv-overlay{position:absolute;inset:0;pointer-events:none;z-index:var(--z-sticky);}
 .wfv-tb{position:absolute;pointer-events:auto;display:flex;align-items:center;gap:1px;box-sizing:border-box;padding:2px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-sm);box-shadow:var(--shadow-pop);white-space:nowrap;max-width:calc(100% - 16px);overflow-x:auto;scrollbar-width:none;}
 .wfv-tb .btn-quiet:is([aria-expanded="true"],[aria-pressed="true"]){background:var(--hover);color:var(--ink);}
 .wfv-tb .btn[aria-pressed="true"]{font-weight:600;}
@@ -87,7 +66,7 @@ input.wfv-name:focus-visible{box-shadow:0 0 0 2px var(--ink);}
 .wfv-step output{min-width:18px;text-align:center;font-variant-numeric:tabular-nums;}
 .wfv-pop{position:absolute;pointer-events:auto;width:300px;max-height:min(60vh,520px);overflow:auto;padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-card);box-shadow:var(--shadow-pop);}
 .wfv-pop button:focus-visible{outline:2px solid var(--ink);outline-offset:1px;}
-.wfv-sheet{position:absolute;inset:0;z-index:40;display:grid;place-items:center;padding:24px;background:var(--scrim-soft);}
+.wfv-sheet{position:absolute;inset:0;z-index:var(--z-nav);display:grid;place-items:center;padding:24px;background:var(--scrim-soft);}
 .wfv-sheet-card{width:min(1080px,100%);max-height:100%;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-card);box-shadow:var(--shadow-sheet);overflow:hidden;}
 .wfv-sheet-head{display:flex;align-items:center;gap:8px;height:46px;flex:0 0 auto;padding:0 10px 0 16px;border-bottom:1px solid var(--line);}
 .wfv-sheet-title{margin:0;font-size:13px;font-weight:600;}
@@ -97,15 +76,11 @@ input.wfv-name:focus-visible{box-shadow:0 0 0 2px var(--ink);}
 @media (max-width:760px){.wfv-tr{top:58px;}.wfv-sheet{padding:8px;}}
 @media (prefers-reduced-motion:reduce){}
 
-/* Library card (wfl-): 380px beside the canvas; an overlay on phones. A header whose search box slides over the title,
-   the Agents · Scripts · Workflows selector, folder rows that open in place, then roomy item rows (library.mjs). */
 .wfl{flex:0 0 380px;width:380px;display:flex;flex-direction:column;min-height:0;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-sm);overflow:hidden;transition:width .22s,opacity .18s,visibility .22s;}
-/* visibility:hidden takes the closed card's controls out of the Tab order (it flips at the END of the close). */
 .wfl[data-open="false"]{width:0;flex-basis:0;opacity:0;border-width:0;margin-left:-8px;pointer-events:none;visibility:hidden;}
 .wfl-head{position:relative;display:flex;align-items:center;gap:2px;height:46px;flex:0 0 auto;padding:0 8px 0 14px;border-bottom:1px solid var(--line);}
 .wfl-title{margin:0 auto 0 0;transition:opacity .16s,visibility .16s;}
 .wfl-head.is-searching .wfl-title{opacity:0;visibility:hidden;}
-/* Folded, the search box is just its button beside ✕; open, its left edge slides to the card's edge and the field fills it. */
 .wfl-sbox{position:absolute;top:9px;right:40px;left:calc(100% - 70px);height:28px;display:flex;align-items:center;gap:4px;overflow:hidden;transition:left .24s cubic-bezier(.2,.8,.2,1);}
 .wfl-head.is-searching .wfl-sbox{left:7px;}
 .wfl-filter-btn{flex:0 0 auto;}
@@ -198,18 +173,14 @@ input.wfv-name:focus-visible{box-shadow:0 0 0 2px var(--ink);}
 .wfl-fold > .wfl-empty{margin:6px 8px 8px;text-align:left;}
 .wfl-empty{margin:20px 10px;color:var(--ink-2);text-align:center;font-size:13px;}
 .wfl-foot{flex:0 0 auto;height:38px;display:flex;align-items:center;padding:0 14px;border-top:1px solid var(--line);color:var(--ink-2);font-size:12px;}
-@media (max-width:760px){.wfl{position:absolute;top:8px;right:8px;bottom:8px;z-index:35;width:min(380px,calc(100% - 16px));box-shadow:var(--shadow-sheet);}}
+@media (max-width:760px){.wfl{position:absolute;top:8px;right:8px;bottom:8px;z-index:calc(var(--z-panel) + 5);width:min(380px,calc(100% - 16px));box-shadow:var(--shadow-sheet);}}
 @media (prefers-reduced-motion:reduce){.wfl{transition:none;}.wfl-item.is-flash{animation:none;}}
-/* Workflow versions (plans/workflow-tests-plan.md Part 1). The Canvas · Versions buttons keep the .seg 28px (A5). */
 .wfv-vstatus{margin:0 4px;white-space:nowrap;color:var(--ink-2);}
-/* The page sits on the stage above the canvas overlay (10) and under the top bars (20); the canvas tools leave while it shows.
-   The bars' room is the page's top border, outside what scrolls: the page's text never passes under them. */
-.wfv-versions{position:absolute;inset:0;z-index:15;overflow:auto;background:var(--bg);border-top:64px solid var(--bg);padding:8px 32px 48px;}
+.wfv-versions{position:absolute;inset:0;z-index:calc(var(--z-sticky) + 5);overflow:auto;background:var(--bg);border-top:64px solid var(--bg);padding:8px 32px 48px;}
 .wfv-changes{margin:4px 0 12px;padding-left:18px;}
 .wfv-changes li{margin:2px 0;}
 .wfv-check{display:flex;align-items:center;gap:8px;font-size:13px;}
 .wfv-stage:has(> .wfv-versions:not([hidden])) > .wfv-dock,.wfv-stage:has(> .wfv-versions:not([hidden])) > .wfv-br > :not(.wfv-howto-bar){display:none;}
-/* The Versions page (Task 8, canvas board 7): the draft row, one row per version, then every save with Restore. */
 .wfv-vpage{max-width:1080px;margin:0 auto;display:flex;flex-direction:column;gap:20px;}
 .wfv-vt{padding:0;overflow-x:auto;}
 .wfv-vt-draft,.wfv-vt-row{display:grid;grid-template-columns:64px minmax(0,1fr) 120px 320px;gap:16px;align-items:center;padding:14px 18px;border-bottom:1px solid var(--line);}
@@ -226,9 +197,5 @@ input.wfv-name:focus-visible{box-shadow:0 0 0 2px var(--ink);}
 .wfv-vt-draft > .btn{grid-column:4;justify-self:end;}
 @media (max-width:760px){.wfv-versions{border-top-width:112px;padding:0 16px 32px;}}
 @media (max-width:700px){.wfv-vt-draft,.wfv-vt-row{grid-template-columns:48px minmax(0,1fr);}.wfv-vt-used,.wfv-vt-acts,.wfv-vt-draft > .btn{grid-column:2;justify-content:flex-start;}.wfv-vt-draft > .btn{justify-self:start;}}
-/* Narrow: the top-left bar may shrink (the name gives way first) and never outgrows the stage; the status line stays for screen readers. */
 @media (max-width:760px){.wfv-tl{max-width:calc(100% - 24px);}.wfv-tl .wfv-bar{max-width:100%;}.wfv-tl .wfv-name{min-width:0;flex:0 1 auto;}.wfv-tl .wfv-menu-btn{flex:0 0 auto;}.wfv-tl .wfv-menu-btn > span{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;}.wfv-tl .wfv-pages .flag-chip{display:none;}.wfv-tl .wfv-pages{flex:0 0 auto;}.wfv-tl .wfv-pages button{padding:0 8px;}.wfv-vstatus{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;}}
-/* Phone width: Canvas · Tests · Versions had squeezed the name to one letter ("F"). With the switch shown it is compact (no
-   separator before it, smaller buttons, the Workflows menu button as its icon only) and the bar's other pieces keep their
-   size, so the name has the rest and ends in "…" ("Fix a bu…" at 390px). Without the switch (flag off) the bar is as before. */
 @media (max-width:480px){:root[data-flags~="workflowTests"] .wfv-tl .wfv-bar > :not(.wfv-name){flex-shrink:0;}:root[data-flags~="workflowTests"] .wfv-tl .wfv-name{text-overflow:ellipsis;}:root[data-flags~="workflowTests"] .wfv-tl .wfv-sep[data-flag]{display:none;}:root[data-flags~="workflowTests"] .wfv-tl .wfv-menu-btn{padding:0 8px;}:root[data-flags~="workflowTests"] .wfv-tl .wfv-chev{display:none;}:root[data-flags~="workflowTests"] .wfv-tl .wfv-pages button{padding:0 4px;font-size:var(--fs-meta);}}

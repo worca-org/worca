@@ -1,4 +1,3 @@
-// checkThreadProposal (05-1, C1 and C3): a proposal's check with or without a chat turn. It writes nothing.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createProposalChecker, PROPOSAL_TOOLS, replacesError } from '../src/core/ask/proposal-check.mjs';
@@ -8,7 +7,6 @@ const TID = 'ask_0000aaaa';
 const OLD = 'card_0000beef';
 const cardBlock = (over = {}, card = {}) => ({ kind: 'card', id: OLD, state: 'proposed', card: { target: 'project', projectKey: 'demo-00000001', brief: 'x', ...card }, ...over });
 
-/** A checker on fakes; `calls.validate` records each validator call as [input, opts]. */
 function rig({ thread = { id: TID, context: { pinned: true, projectKey: 'demo-00000001', timeZone: 'Europe/Sofia' } }, cards = {}, members = {}, validate, ...over } = {}) {
   const calls = { validate: [], threads: [], minted: 0 };
   const checker = createProposalChecker({
@@ -16,7 +14,6 @@ function rig({ thread = { id: TID, context: { pinned: true, projectKey: 'demo-00
     listAttachments: (id) => (id === TID ? [{ id: 'att_1', name: 'a.txt' }] : []),
     findCard: (id, cardId) => (id === TID && cards[cardId] ? { message: { id: 'askm_1', blocks: [cards[cardId]] }, block: cards[cardId] } : null),
     workspaceMemberKeys: async (id) => members[id] || [],
-    // A map is the checker's own (both tools); a function is propose_run's validator.
     validate: validate && typeof validate === 'object' ? validate
       : { propose_run: validate || (async (input, opts) => { calls.validate.push([input, opts]); return { ok: true, card: { ...input } }; }) },
     scheduleDefaults: () => ({ ifMissed: 'skip' }),
@@ -49,7 +46,6 @@ test('the sequence tool: checked by its own validator, with the same scope steps
   assert.equal(seqCalls[0][1].timeZone, 'America/New_York');
   const out = await check({ threadId: TID, tool: 'propose_run_sequence', input: { plans, projectKey: 'other-00000002' } });
   assert.equal(out.outOfScope, true);
-  // The real default map: a sequence with one plan is refused by validateRunSequence's own words.
   const real = createProposalChecker({ getThread: () => ({ id: TID, context: { pinned: true, projectKey: 'demo-00000001' } }), listAttachments: () => [], scheduleDefaults: () => ({}) });
   assert.deepEqual(await real.checkThreadProposal({ threadId: TID, tool: 'propose_run_sequence', input: { plans: [plans[0]] }, turn: TURN }),
     { ok: false, errors: ['One plan is one run. Use propose_run with plan.'] });
@@ -75,12 +71,10 @@ test('a named project outside the stored scope is refused with scopeRefusalText 
   const r = await check({ threadId: TID, tool: 'propose_run', input: { projectKey: 'other-00000002', brief: 'x' } });
   assert.deepEqual(r, { ok: false, errors: [scopeRefusalText({ projectKey: 'demo-00000001' }, { projectKey: 'other-00000002' })], outOfScope: true });
   assert.equal(calls.validate.length, 0);
-  // A workspace scope takes its members; a named member is in scope.
   const ws = rig({ thread: { id: TID, context: { pinned: true, workspaceId: 'wks-team-0000abcd' } }, members: { 'wks-team-0000abcd': ['a-00000001'] } });
   assert.equal((await ws.check({ threadId: TID, tool: 'propose_run', input: { projectKey: 'a-00000001', brief: 'x' } })).ok, true);
   const out = await ws.check({ threadId: TID, tool: 'propose_run', input: { projectKey: 'b-00000002', brief: 'x' } });
   assert.equal(out.outOfScope, true);
-  // A member reader that throws counts no member.
   const broken = rig({ thread: { id: TID, context: { pinned: true, workspaceId: 'wks-team-0000abcd' } }, workspaceMemberKeys: async () => { throw new Error('gone'); } });
   assert.equal((await broken.check({ threadId: TID, tool: 'propose_run', input: { projectKey: 'a-00000001', brief: 'x' } })).outOfScope, true);
 });
@@ -92,7 +86,6 @@ test('no target takes the stored scope; a gated chat with none adds noProject: t
   const none = rig({ thread: { id: TID, context: { pinned: false } } });
   await none.check({ threadId: TID, tool: 'propose_run', input: { brief: 'x' } });
   assert.deepEqual(none.calls.validate[0][0], { brief: 'x', noProject: true });
-  // A No-project chat refuses a named project (no turn: always gated); noProject: true is never gated.
   assert.equal((await none.check({ threadId: TID, tool: 'propose_run', input: { projectKey: 'demo-00000001', brief: 'x' } })).outOfScope, true);
   await none.check({ threadId: TID, tool: 'propose_run', input: { noProject: true, brief: 'y' } });
   assert.deepEqual(none.calls.validate[1][0], { noProject: true, brief: 'y' });
@@ -104,7 +97,6 @@ test('turn values win: a turn with gated false checks with no gate', async () =>
   assert.equal(r.ok, true);
   await check({ threadId: TID, tool: 'propose_run', input: { brief: 'x' }, turn: { ...TURN, gated: false, scope: null } });
   assert.deepEqual(calls.validate[1][0], { brief: 'x' }, 'no gate, no scope: nothing is filled');
-  // The turn's scope, not the stored one.
   const named = await check({ threadId: TID, tool: 'propose_run', input: { projectKey: 'demo-00000001', brief: 'x' }, turn: { ...TURN, scope: { projectKey: 'turn-00000003' } } });
   assert.deepEqual(named.errors, [scopeRefusalText({ projectKey: 'turn-00000003' }, { projectKey: 'demo-00000001' })]);
   await check({ threadId: TID, tool: 'propose_run', input: { brief: 'x' }, turn: TURN });
@@ -120,7 +112,6 @@ test('the attachments, the time zone of the thread and the viewer reach the vali
   const [, opts] = calls.validate[0];
   assert.deepEqual(opts, { cardId: 'card_1234abcd', attachments: [{ id: 'att_1', name: 'a.txt' }], timeZone: 'Europe/Sofia', nowMs: 1700000000000,
     scheduleDefaults: { ifMissed: 'skip' }, lookupTask: 'LOOKUP', owner: 'eve' });
-  // No viewer, no owner key; no turn, no claudeAuth key.
   await check({ threadId: TID, tool: 'propose_run', input: { brief: 'x' } });
   assert.equal('owner' in calls.validate[1][1], false);
   assert.equal('claudeAuth' in calls.validate[1][1], false);
@@ -171,7 +162,6 @@ test('replaces: the four errors of C3, word for word; a valid one names a propos
   assert.equal(calls.validate.length, 0, 'a refused replaces never reaches the validator');
   assert.equal((await run(OLD)).ok, true);
   assert.equal((await run('card_0000d15d')).ok, true);
-  // Absent (or null / empty) is no replaces at all, with or without a turn.
   assert.equal((await run(undefined, null)).ok, true);
   assert.equal((await run(null, null)).ok, true);
 });
@@ -189,7 +179,6 @@ test('a card with from cannot be replaced', async () => {
   const { check } = rig({ cards: { [OLD]: from } });
   assert.deepEqual((await check({ threadId: TID, tool: 'propose_run', input: { brief: 'x', replaces: OLD }, turn: TURN })).errors,
     [`replaces: ${OLD} is not one of your proposals in this chat`]);
-  // The pure check: no replaces is no error; a missing card is not one of yours.
   assert.equal(replacesError({ brief: 'x' }, null), null);
   assert.equal(replacesError({ replaces: OLD }, null), `replaces: ${OLD} is not one of your proposals in this chat`);
   assert.equal(replacesError({ replaces: OLD }, { message: {}, block: cardBlock() }), null);

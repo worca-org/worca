@@ -1,14 +1,3 @@
-// test/scan-auth-gate-engine.test.mjs
-// The Claude sign-in gates of a workspace scan are Claude-only: a signed-out Claude never refuses a scan that runs on
-// codex (the first-scan route, the re-scan route and a member change's automatic re-scan), while a Claude first scan is
-// still refused. A codex install the preflight cannot run is refused before the run starts, and that refusal is not
-// consentable.
-//
-// Real mode: under WORCA_MOCK the sign-in probe answers `unknown` and the engine preflight is skipped, so neither gate
-// can be pinned in a mock-mode file. WORCA_CLAUDE_BIN points at a fake `claude` that answers `auth status` as signed
-// out and fails everything else; WORCA_CODEX_BIN at a fake codex that answers `login status` as signed in and fails
-// every turn. Both are read at import, so the server is imported only after they are set. HOME is sandboxed.
-// POSIX-only (shell scripts as the bins).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile, readFile, chmod } from 'node:fs/promises';
@@ -29,7 +18,7 @@ const ENV_KEYS = ['WORCA_MOCK', 'ORCH_MOCK', 'WORCA_CLAUDE_BIN', 'ORCH_CLAUDE_BI
 let srv, base, runs, scratch, codexBin, _testing, createWorkspace, execCliTesting;
 const JSONH = { 'Content-Type': 'application/json' };
 const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH, body: JSON.stringify(body) });
-const CODEX_MODEL = 'gpt-5.5';   // a builtin catalog model that runs on codex only
+const CODEX_MODEL = 'gpt-5.5';
 const CODEX_PICK = { engine: 'codex', scanModel: CODEX_MODEL, scanEffort: null, agentModel: null, agentEffort: null };
 let repoSeq = 0;
 
@@ -54,8 +43,6 @@ before(async () => {
     'exit 1',
   ].join('\n') + '\n');
   await chmod(bin, 0o755);
-  // The stock fake reads stdin for every argv, so `codex login status` would wait out execCli's 10 s timeout:
-  // answer it at once, before the helper's `cat > /dev/null`.
   codexBin = fakeCodex(scratch, null, { fail: '401 Unauthorized' }).bin;
   const script = await readFile(codexBin, 'utf8');
   await writeFile(codexBin, script.replace('#!/bin/sh\n', '#!/bin/sh\nif [ "$1" = "login" ] && [ "$2" = "status" ]; then echo "Logged in using ChatGPT" >&2; exit 0; fi\n'));
@@ -69,7 +56,7 @@ before(async () => {
   ({ createWorkspace } = await import('../src/core/workspaces.mjs'));
   ({ _testing: execCliTesting } = await import('../src/core/engines/exec-cli.mjs'));
   const mod = await import('../ui/server.mjs');
-  ({ runs, _testing } = mod);
+  ({ _testing, _testing: { ctx: { runs } } } = mod);
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;

@@ -1,9 +1,3 @@
-// test/guardrail-store.test.mjs
-// guardrail-store.mjs stores named guardrail sets in SQLite (table: guardrail_sets);
-// the built-ins Permissive/Normal/Strict stay virtual (GUARDRAIL_PRESETS). All
-// functions async, reads never throw. Per-test throwaway WORCA_HOME + DB reset
-// (the test/workflows-db.test.mjs pattern). Reference kind in the per-run model:
-// pipelines.resume_point.guardrailsId pins ONLY — there are no project refs.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -45,11 +39,9 @@ test('built-ins are virtual: readGuardrailSet resolves Permissive/Normal/Strict 
   assert.equal(strict.name, 'Strict', 'display rename — wire id stays "secure"');
   assert.equal(strict.origin, 'builtin');
   assert.deepEqual(strict.settings, sanitizeGuardrails(GUARDRAIL_PRESETS.secure));
-  // Fresh copies each call — mutating a result never corrupts the code table.
   strict.settings.deny.push('Bash(x)');
   assert.deepEqual((await readGuardrailSet('secure')).settings.deny,
     sanitizeGuardrails(GUARDRAIL_PRESETS.secure).deny);
-  // Never a DB row.
   assert.equal(getDb().prepare('SELECT 1 FROM guardrail_sets WHERE id = ?').get('secure'), undefined);
   assert.deepEqual(listBuiltinGuardrailSets().map((s) => [s.id, s.name, s.origin]),
     [['permissive', 'Permissive', 'builtin'], ['normal', 'Normal', 'builtin'], ['secure', 'Strict', 'builtin']]);
@@ -116,11 +108,9 @@ test('deleteGuardrailSet: built-in refused (false), missing false, unreferenced 
 
 test('deleteGuardrailSet: pinned by a resume_point -> ReferencedError; the historical guardrails_id COLUMN never blocks', async () => {
   const saved = await writeGuardrailSet({ name: 'Pinned', settings: {} });
-  // A paused run pins via its resume point (resume re-reads the set by id)…
   getDb().prepare(
     "INSERT INTO pipelines (id, project_key, status, resume_point, guardrails_id) VALUES ('p1', 'k1', 'paused', ?, ?)"
   ).run(JSON.stringify({ version: 1, guardrailsId: saved.id }), saved.id);
-  // …while a FINISHED run records the selection in the column only (resume_point NULL).
   getDb().prepare(
     "INSERT INTO pipelines (id, project_key, status, guardrails_id) VALUES ('p2', 'k1', 'done', ?)"
   ).run(saved.id);
@@ -134,9 +124,6 @@ test('deleteGuardrailSet: pinned by a resume_point -> ReferencedError; the histo
   assert.ok(await readGuardrailSet(saved.id), 'nothing deleted');
   assert.deepEqual(await guardrailSetReferences(saved.id),
     [{ id: saved.id, referencedBy: ['pipeline p1'] }]);
-  // The pinned run finishes (resume point nulled, the done-path behavior): the
-  // done rows' guardrails_id columns alone must NOT block — history is a record,
-  // not a reference (the id is not a content snapshot; sets stay editable).
   getDb().prepare("UPDATE pipelines SET resume_point = NULL, status = 'done' WHERE id = 'p1'").run();
   assert.deepEqual(await guardrailSetReferences(saved.id), [], 'no pins left');
   assert.equal(await deleteGuardrailSet(saved.id), true, 'historical column references never block deletion');
@@ -149,10 +136,6 @@ test('an ARCHIVED row releases its pin — archive must not strand a set forever
   ).run(JSON.stringify({ version: 1, guardrailsId: saved.id }));
   assert.deepEqual(await guardrailSetReferences(saved.id),
     [{ id: saved.id, referencedBy: ['pipeline p1'] }], 'live paused row pins');
-  // History "Archive" soft-deletes (pipeline-delete.mjs stamps archived_at and
-  // leaves the row otherwise intact). An archived run is invisible in History and
-  // unresumable, so its resume point is no longer a reference — before the archive
-  // change the hard DELETE released it, and nothing may pin the set permanently.
   getDb().prepare('UPDATE pipelines SET archived_at = ? WHERE id = ?')
     .run(new Date().toISOString(), 'p1');
   assert.deepEqual(await guardrailSetReferences(saved.id), [], 'archived rows do not pin');

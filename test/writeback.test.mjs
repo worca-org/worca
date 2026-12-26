@@ -1,6 +1,3 @@
-// test/writeback.test.mjs — spec §7.5 result write-back, all in WORCA_MOCK mode.
-// The first test sets no capabilities answer, so it exercises the tolerant-default: PluginOpError kind 'unimplemented' =>
-// writeBack:true. The mock registry's own capabilities answer (A6) keeps writeBack true, so the others behave the same.
 import { test, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, mkdirSync } from 'node:fs';
@@ -17,7 +14,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 process.env.WORCA_MOCK = '1';
-// a failing test must not leave its mock answers behind to cascade into the next ones
 afterEach(() => { setMockSourceResponses(null); });
 after(() => { delete process.env.WORCA_MOCK; setMockSourceResponses(null); });
 
@@ -40,7 +36,6 @@ async function seedDonePluginPipeline(meta = META) {
 
 test('done plugin pipeline reports completed with a diffstat summary (capabilities op absent => default writeBack)', async () => {
   const calls = [];
-  // capabilities: undefined = no canned answer, so the op is absent and the tolerant default (writeBack true) is what runs
   setMockSourceResponses({ capabilities: undefined, reportResult: (args) => { calls.push(args); return { ok: true }; } });
   const p = await seedDonePluginPipeline();
 
@@ -65,7 +60,6 @@ test("error/stopped rows report 'failed' even WITHOUT results.json (design PR12:
       promptText: '# x', sourceType: 'plugin', sourceMeta: META, title: 'Broken run',
     });
     getDb().prepare('UPDATE pipelines SET status = ? WHERE id = ?').run(status, p.id);
-    // no results.json on purpose: failed runs often die before _buildResults
     const out = await retryWriteback(p.id);
     assert.deepEqual(out, { ok: true }, status);
     assert.equal(calls[i].status, 'failed', `row status '${status}' maps to 'failed'`);
@@ -89,7 +83,6 @@ test('the run\'s pinned source inputs reach capabilities AND reportResult (per-r
   const caps = [];
   const calls = [];
   setMockSourceResponses({
-    // A jira-source-style connector: write-back is whatever THIS run chose.
     capabilities: (args) => { caps.push(args); return { writeBack: args.inputs?.writeBack === 'yes', incrementalSync: false }; },
     reportResult: (args) => { calls.push(args); return { ok: true }; },
   });
@@ -104,22 +97,18 @@ test('the run\'s pinned source inputs reach capabilities AND reportResult (per-r
   assert.deepEqual(await retryWriteback(optedOut.id), { ok: true, skipped: true });
   assert.equal(calls.length, 1, 'an opted-out run is never reported');
 
-  // A row with no pinned inputs (predates the field) probes with an empty bag.
   const legacy = await seedDonePluginPipeline();
   assert.deepEqual(await retryWriteback(legacy.id), { ok: true, skipped: true });
   assert.deepEqual(caps.at(-1), { inputs: {} });
 });
 
 test('probe transport error with NO pinned inputs fails OPEN: the report still runs', async () => {
-  // No pinned inputs means no per-run opt-out was possible, so a transient
-  // rate-limit/timeout on the probe must not silently drop the ticket comment
-  // — the pre-profiles behavior, which reportResult itself then confirms.
   const calls = [];
   setMockSourceResponses({
     capabilities: () => { throw Object.assign(new Error('capabilities timed out'), { kind: 'timeout' }); },
     reportResult: (args) => { calls.push(args); return { ok: true }; },
   });
-  const p = await seedDonePluginPipeline(); // META has no inputs
+  const p = await seedDonePluginPipeline();
   assert.deepEqual(await retryWriteback(p.id), { ok: true });
   assert.equal(calls.length, 1, 'write-back proceeded despite the failed probe');
 });
@@ -138,11 +127,6 @@ test('probe transport error WITH a pinned writeBack input fails CLOSED: the opt-
 });
 
 test('probe transport error with pinned inputs but NO writeBack key fails OPEN', async () => {
-  // The UI pins EVERY source-panel input (defaults and empty strings included),
-  // so "has pinned inputs" is true for essentially every plugin run — it must
-  // not be what flips the probe to fail-closed. Only the reserved `writeBack`
-  // input can carry a per-run opt-out; without it a transient probe error must
-  // not silently drop the ticket comment.
   const calls = [];
   setMockSourceResponses({
     capabilities: () => { throw Object.assign(new Error('rate limited'), { kind: 'rate-limit' }); },
@@ -154,12 +138,9 @@ test('probe transport error with pinned inputs but NO writeBack key fails OPEN',
 });
 
 test('an implemented capabilities() that CRASHES with a pinned writeBack input fails CLOSED', async () => {
-  // A crash (kind "plugin") is not "op not implemented" (kind "unimplemented"):
-  // the connector HAS an opt-out concept and we could not hear its answer, so
-  // writing could violate an explicit per-run opt-out.
   const calls = [];
   setMockSourceResponses({
-    capabilities: () => { throw new Error('bad response parse'); }, // no kind -> 'plugin'
+    capabilities: () => { throw new Error('bad response parse'); },
     reportResult: (args) => { calls.push(args); return { ok: true }; },
   });
   const p = await seedDonePluginPipeline({ ...META, inputs: { writeBack: 'no' } });
@@ -175,7 +156,6 @@ test('reportResult failure returns {ok:false,error} and NEVER throws', async () 
   const out = await retryWriteback(p.id);
   assert.equal(out.ok, false);
   assert.match(out.error, /rate limited/);
-  // direct-call variant: reportResultForPipeline is equally throw-proof
   const row = getDb().prepare('SELECT * FROM pipelines WHERE id = ?').get(p.id);
   const direct = await reportResultForPipeline(row, { results: RESULTS, branch: null, prUrl: null });
   assert.equal(direct.ok, false);
@@ -192,12 +172,6 @@ test('prompt-source pipelines never call the connector (silent skip); unknown id
 });
 
 test('a pre-profiles row still writes back after its plugin turns multiProfile (legacy default bucket)', async () => {
-  // The row's source_ref pinned NO profile (it predates the field). Once the
-  // plugin's manifest declares multiProfile, a bare callSource would refuse it
-  // with CLI-flavored advice, retry would fail identically forever, and the
-  // migrated flat config would sit unreachable in the reserved default bucket.
-  // The legacy path reports against DEFAULT_PROFILE explicitly — that bucket
-  // IS the instance the task came from.
   const P = 'legacy-mp';
   const cur = pluginCurrentDir(P);
   mkdirSync(cur, { recursive: true });
@@ -215,9 +189,7 @@ test('a pre-profiles row still writes back after its plugin turns multiProfile (
       version: null, enabled: true, installedAt: '2026-07-12T00:00:00.000Z',
     },
   });
-  createProfile(P, 'work', 'Work'); // a roster exists, but the legacy row names none of it
-  // Canary: the fixture manifest actually loads and the profile invariant is
-  // live for this plugin — otherwise this test would pass vacuously.
+  createProfile(P, 'work', 'Work');
   await assert.rejects(
     callSource({ plugin: P, sourceId: 'jira', op: 'listTasks', profile: 'nope' }),
     /has no profile "nope"/,
@@ -230,8 +202,6 @@ test('a pre-profiles row still writes back after its plugin turns multiProfile (
   assert.deepEqual(await retryWriteback(p.id), { ok: true });
   assert.equal(calls.length, 1, 'the legacy row reported instead of being stranded');
   assert.equal(calls[0].id, 'L-1');
-  // The mock reportResult path persists into the profile it ran against: the
-  // legacy DEFAULT bucket, never a phantom one.
   assert.ok(readPluginState(P).lastReport, 'state landed in the default bucket');
   assert.deepEqual(readPluginState(P, 'work'), {}, 'the roster profile stays untouched');
 });
@@ -260,13 +230,6 @@ test('e2e: write-back failure completes the run anyway, with a warn log event', 
     'failure surfaced as a warn log event (UI shows it + offers manual retry)',
   );
 });
-
-// ── forced pauses write back too ───────────────────────────────────────────────
-// A run that parks ITSELF (auto-mode auth/quota, usage limit, cost cap,
-// exhausted recoverable retries — pauseReason is set) has nobody attached, so
-// without a report the external task stays claimed "in progress" forever. A
-// MANUAL pause is the opposite — the user is present and resuming shortly — and
-// must stay silent: the resumed run's own terminal path reports the outcome.
 
 test("e2e: a forced pause (auto-mode auth) reports 'needs-human' to the task source", async () => {
   const calls = [];
@@ -308,8 +271,6 @@ test('e2e: a MANUAL pause never writes back — the user is driving', async () =
     projectDir, auto: true, claude: { mock: true },
     source: { type: 'plugin', plugin: 'gh', sourceId: 'issues', taskId: 'T-4' },
     runners: {
-      // Request the pause mid-node, exactly like the UI/CLI pause button: the
-      // engine unwinds at the next boundary with NO pauseReason recorded.
       producer: async () => { orch.pause(); return { status: 'ok', summary: 'done' }; },
       verifier: async () => ({ status: 'ok', issues: [], review: { issues: [] }, summary: '' }),
     },
@@ -335,7 +296,6 @@ test("e2e: a SIGTERM pause (pauseForSignal) reports 'needs-human': a stopped CLI
     projectDir, auto: true, claude: { mock: true },
     source: { type: 'plugin', plugin: 'gh', sourceId: 'issues', taskId: 'T-5' },
     runners: {
-      // The CLI's SIGTERM handler, mid-node.
       producer: async () => { accepted = orch.pauseForSignal('SIGTERM'); return { status: 'ok', summary: 'done' }; },
       verifier: async () => ({ status: 'ok', issues: [], review: { issues: [] }, summary: '' }),
     },
@@ -400,7 +360,6 @@ test('e2e: a SIGTERM while a resume still sets up (idle) pauses it as soon as it
   assert.deepEqual(calls.map((c) => c.status), ['started', 'needs-human', 'needs-human'], 'a resume posts no second started');
 });
 
-// ── Ticket updates (plans/ticket-updates-design.md D6, D7, D11) ─────────────────
 const TU_RULES = { projects: [{ value: 'SHOP', label: 'Shop' }], rules: [
   { project: '', moment: 'finished', target: { kind: 'category', value: 'done' } },
   { project: 'SHOP', label: 'Shop', moment: 'finished', target: { kind: 'status', value: '10012', label: 'Resolved', category: 'done' } }] };
@@ -416,7 +375,7 @@ test('Ticket updates: a move only with ticketUpdates and a record; project rule,
   const calls = [];
   const answer = (args) => (args.move && args.move.status
     ? { moved: { from: 'In Progress', to: args.move.name }, note: `Moved to ${args.move.name}.` } : { moved: null, note: '' });
-  setMockSourceResponses({ reportResult: (args) => { calls.push(args); return answer(args); } });   // capabilities: the mock's, ticketUpdates true
+  setMockSourceResponses({ reportResult: (args) => { calls.push(args); return answer(args); } });
   writeTicketUpdates('tu-gh', 'default', 'issues', TU_RULES);
   await withFlag(true, async () => {
     let p = await seedDonePluginPipeline(tuMeta('SHOP'));
@@ -523,7 +482,7 @@ test('Ticket updates (PR #1072 review): retryWriteback answers the cleaned note 
 
 test("e2e (D6, D11): the task's meta.project picks the rule; the audit line ends with the plugin's note", async () => {
   setMockSourceResponses({ getTask: { id: 'SHOP-9', title: 'Demo', url: 'https://x.test/SHOP-9', state: 'open', updatedAt: '2026-07-12T00:00:00Z',
-    body: 'demo body', meta: { key: 'SHOP-9', project: 'SHOP' } } });   // reportResult: the mock's (D17), it answers by the move
+    body: 'demo body', meta: { key: 'SHOP-9', project: 'SHOP' } } });
   writeTicketUpdates('tu-e2e', 'default', 'issues', TU_RULES);
   await withFlag(true, async () => {
     const projectDir = tmpDir('worca-cc-wb-tu-');
@@ -540,13 +499,12 @@ test("e2e (D6, D11): the task's meta.project picks the rule; the audit line ends
   setMockSourceResponses(null);
 });
 
-// ── a comment per run event (#1456): started, paused, failed, completed, PR opened ──
 const rowOf = (id) => getDb().prepare('SELECT * FROM pipelines WHERE id = ?').get(id);
 const PR = 'https://github.com/octo/hello/pull/7';
 
 test('run events: started and pr-opened carry their own status, summary and an empty move, even with a completed rule', async () => {
   const calls = [];
-  setMockSourceResponses({ reportResult: (args) => { calls.push(args); return { ok: true }; } });   // capabilities: the mock's, ticketUpdates true
+  setMockSourceResponses({ reportResult: (args) => { calls.push(args); return { ok: true }; } });
   writeTicketUpdates('tu-gh', 'default', 'issues', TU_RULES);
   await withFlag(true, async () => {
     const p = await seedDonePluginPipeline(tuMeta('SHOP'));
@@ -669,9 +627,11 @@ test('e2e run events: a run posts started then completed, once each; the termina
 
 test('e2e run events: a manual pause still settles run() only after a slow started report', async () => {
   const calls = [];
+  let send;
+  const sent = new Promise((r) => { send = r; });
   setMockSourceResponses({
     getTask: GET_TASK('T-21'),
-    reportResult: async (args) => { if (args.status === 'started') await delay(80); calls.push(args); return { ok: true }; },
+    reportResult: async (args) => { if (args.status === 'started') await sent; calls.push(args); return { ok: true }; },
   });
   let orch;
   orch = createOrchestrator({ projectDir: tmpDir('worca-cc-wb-ev-'), auto: true, claude: { mock: true },
@@ -680,8 +640,15 @@ test('e2e run events: a manual pause still settles run() only after a slow start
       producer: async () => { orch.pause(); return { status: 'ok', summary: 'done' }; },
       verifier: async () => ({ status: 'ok', issues: [], review: { issues: [] }, summary: '' }),
     } });
-  const res = await orch.run();
-  assert.equal(res.status, 'paused');
+  let settled = false;
+  const closeLog = orch.logWriter.close.bind(orch.logWriter);
+  const closed = new Promise((r) => { orch.logWriter.close = () => closeLog().finally(r); });
+  const running = orch.run().finally(() => { settled = true; });
+  await closed;
+  await new Promise((r) => setImmediate(r));
+  assert.equal(settled, false, 'the pause is through and run() still waits for the report');
+  send();
+  assert.equal((await running).status, 'paused');
   assert.deepEqual(calls.map((c) => c.status), ['started'], 'run() drained the in-flight started report');
 });
 
@@ -709,7 +676,6 @@ test('a run whose branch was dropped as unchanged (07-3 C14): no report names th
   setMockSourceResponses({ reportResult: (args) => { calls.push(args); return { ok: true }; } });
   const p = await seedDonePluginPipeline();
   const setBranch = (b) => getDb().prepare('UPDATE pipelines SET branch = ? WHERE id = ?').run(JSON.stringify(b), p.id);
-  // Control: the same row with its branch kept names it, so the assertions below can see a leak.
   setBranch({ source: 'dev', feature: 'fix/login', branchKept: true });
   assert.deepEqual(await retryWriteback(p.id), { ok: true });
   assert.ok(calls.at(-1).summary.includes('- Branch: `fix/login`'), 'a kept branch is reported');

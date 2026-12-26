@@ -1,6 +1,3 @@
-// test/chat-widgets-facts.test.mjs — the one place that turns a run into widget facts (plan 02 C2, README S6).
-// A neutral graph written here (O6, O7): no workflow of the product is a fixture. Every node carries
-// `ports: { inputs, outputs, await }`, as the manifest does (`manifestPortsFn` reads `cell.ports.await` unguarded).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -16,7 +13,6 @@ const node = (id, kind, label, inputs, outputs, extra = {}) => ({
 });
 const wire = (id, from, fromPort, to, toPort) => ({ id, from: { node: from, port: fromPort }, to: { node: to, port: toPort }, loop: false });
 
-/** task → a → b (an `items` input that expands) → c → end. `extra` adds nodes' outputs and wires. */
 function graph({ cOutputs = [OUT], aInputs = [{ id: 'in', type: 'md' }], wires = [], labels = {} } = {}) {
   return {
     version: 2, template: { id: 'wf_neutral', name: 'Neutral' },
@@ -46,14 +42,12 @@ const asObject = (map) => Object.fromEntries(map);
 
 test('facts: stepOrderOf ranks the steps that do work', () => {
   assert.deepEqual(stepOrderOf(NEUTRAL), ['n_a', 'n_b', 'n_c']);
-  // A loop wire from n_c back to n_a: a blocking output, as classifyLoops reads it.
   const loopA = graph({
     cOutputs: [OUT, { id: 'back', type: 'md', when: 'blocking' }],
     aInputs: [{ id: 'in', type: 'md' }, { id: 'fix', type: 'md', loop: true }],
     wires: [{ ...wire('w5', 'n_c', 'back', 'n_a', 'fix'), loop: true }],
   });
   assert.deepEqual(stepOrderOf(loopA), ['n_a', 'n_b', 'n_c']);
-  // Δ6: task → n_b → n_a → n_c → end, a blocking loop n_c → n_b. Only the cut gives the run's order.
   const order = {
     version: 2, template: { id: 'wf_neutral2', name: 'Neutral 2' },
     graph: {
@@ -71,7 +65,6 @@ test('facts: stepOrderOf ranks the steps that do work', () => {
     },
   };
   assert.deepEqual(stepOrderOf(order), ['n_b', 'n_a', 'n_c']);
-  // Ties by the workflow's own order: two steps on one rank keep their index.
   const tie = graph({ wires: [] });
   tie.graph.nodes.splice(1, 0, node('n_z', 'script', 'Z', [{ id: 'in', type: 'md' }], [OUT]));
   tie.graph.wires.push(wire('w9', 'n_task', 'task', 'n_z', 'in'));
@@ -148,7 +141,6 @@ test('facts: runFactsOf', () => {
   assert.equal(runFactsOf({ id: 'x', title: 'T', run: run({ status: 'done', steps: [row('n_a', 1, 'done')] }) }).state, 'ready');
   assert.equal(runFactsOf({ id: 'x', title: 'T', run: run({ status: 'error', steps: [row('n_a', 1, 'error')] }) }).state, 'failed');
   assert.equal(runFactsOf({ id: 'x', title: 'T', run: run({ status: 'stopped', steps: [row('n_a', 1, 'stopped')] }) }).state, 'stopped');
-  // The first active node that is a step: a flow card in `active` is passed over.
   const flow = runFactsOf({ id: 'x', title: 'T', run: run({ steps: [row('n_a', 1, 'done')], active: [active('n_task'), active('n_b')] }) });
   assert.equal(flow.step, 'B');
 });
@@ -160,7 +152,6 @@ test('facts: a step that runs once per item', () => {
     { id: 'p2t1', phaseOrdinal: 2, taskIndex: 1, title: 'Billing data', nodeId: 'x:n_b:1:p2t1', status: 'pending' },
     { id: 'p2t2', phaseOrdinal: 2, taskIndex: 2, title: 'Billing page', nodeId: 'x:n_b:1:p2t2', status: 'pending' },
   ].map(taskEntryOf);
-  // p1t1 has two ledger rows: its LAST row is the one that counts (Δ2).
   const st = run({
     steps: [row('n_a', 1, 'done'), slice('n_b', 'p1t1', 'start'), slice('n_b', 'p1t1', 'done'), slice('n_b', 'p1t2', 'start')],
     active: [active('n_b')], progressFacts: { tasks: { n_b: 4 }, reviews: {} },
@@ -174,23 +165,18 @@ test('facts: a step that runs once per item', () => {
   });
   assert.deepEqual(facts[0], { name: 'A', state: 'done', count: null, items: null });
   assert.deepEqual(facts[2], { name: 'C', state: 'waiting', count: null, items: null });
-  // Before the expansion: nothing names n_b.
   const before = stepFactsOf(run({ steps: [row('n_a', 1, 'done')], active: [active('n_b')] }), { tasks: [] });
   assert.deepEqual(before[1], { name: 'B', state: 'working', count: null, items: null });
-  // Δ5: tasks null → items null, the count from the facts and the ledger.
   const noTasks = stepFactsOf(st);
   assert.deepEqual(noTasks[1], { name: 'B', state: 'working', count: { done: 1, total: 4 }, items: null });
-  // `tasks` alone names it, and the larger total wins.
   const more = stepFactsOf({ ...st, progressFacts: { tasks: {}, reviews: {} } }, { tasks: entries });
   assert.deepEqual(more[1].count, { done: 1, total: 4 });
   const bigger = stepFactsOf({ ...st, progressFacts: { tasks: { n_b: 6 }, reviews: {} } }, { tasks: entries });
   assert.deepEqual(bigger[1].count, { done: 1, total: 6 });
-  // An entry's own word when the ledger has no row for it; an error row reads failed.
   const failed = stepFactsOf({ ...st, steps: [...st.steps, slice('n_b', 'p2t1', 'error')] },
     { tasks: entries.map((e) => (e.id === 'p2t2' ? { ...e, status: 'done' } : e)) });
   assert.deepEqual(failed[1].items.map((i) => i.state), ['done', 'working', 'failed', 'done']);
   assert.deepEqual(failed[1].count, { done: 2, total: 4 });
-  // A label-less step is named by its key, then its id.
   const unnamed = graph();
   unnamed.graph.nodes[1] = { ...unnamed.graph.nodes[1], label: '' };
   assert.equal(stepFactsOf(run({ stepper: unnamed }))[0].name, 'key_a');
@@ -202,7 +188,6 @@ test('facts: a step with an expands input but no wire into it runs once', () => 
   g.graph.wires = g.graph.wires.filter((w) => w.id !== 'w2');
   const st = run({ stepper: g, progressFacts: { tasks: { n_b: 4 }, reviews: {} } });
   assert.deepEqual(stepFactsOf(st, { tasks: [] }).find((s) => s.name === 'B'), { name: 'B', state: 'waiting', count: null, items: null });
-  // The same step with its wire counts from the facts.
   assert.deepEqual(stepFactsOf({ ...st, stepper: NEUTRAL }, { tasks: [] })[1].count, { done: 0, total: 4 });
 });
 

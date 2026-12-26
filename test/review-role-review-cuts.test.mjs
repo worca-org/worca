@@ -1,5 +1,3 @@
-// test/review-role-review-cuts.test.mjs — plan 08 (08-1, C2): the three cuts in src/shared/review/role-review.mjs,
-// which change no output. The stubs at the old paths left with the old Shaper (08-12a).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { roleSummaries, liveRoleRows, fixingFacts, REQUIREMENTS_ROLE_CHECKLIST } from '../src/shared/review/role-review.mjs';
@@ -17,7 +15,6 @@ test('labels replaces criteria', () => {
   assert.deepEqual(roleSummaries(reviews).map((r) => r.label), ['Correctness', 'Requirements']);
   assert.deepEqual(roleSummaries(reviews, { labels: {} }).map((r) => r.label), ['Correctness', 'Requirements']);
   assert.equal(JSON.stringify(reviews), stored, 'the stored labels are untouched');
-  // Only the labels' own keys count: `constructor` is a valid role key.
   const ctor = { rounds: [{ pass: 1, round: 1, roles: [role('constructor', 'Builder')] }] };
   assert.equal(roleSummaries(ctor, { labels: {} })[0].label, 'Builder');
   assert.equal(roleSummaries(ctor, { labels: { constructor: 'Maker' } })[0].label, 'Maker');
@@ -53,7 +50,6 @@ test('the moved requirements provider has no roundPlan', () => {
   assert.equal(typeof REQUIREMENTS_ROLE_CHECKLIST.brief, 'function');
 });
 
-// Moved from the old Shaper's shape-run-facts.test.mjs (plan 08, 08-12a): the plan version a plan path names.
 test('planVersionOf: -vN.md gives N, anything else 1', () => {
   assert.equal(planVersionOf('plans/x-v2.md'), 2);
   assert.equal(planVersionOf('x-v12.md'), 12);

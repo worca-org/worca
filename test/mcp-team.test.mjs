@@ -1,5 +1,3 @@
-// test/mcp-team.test.mjs — the Team set's pure core (MCP registry spec §11.2, §11.3):
-// consent hash, seeded values, the checklist state of every mcp.required entry.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizePolicyDoc } from '../src/core/policy/registry.mjs';
@@ -31,8 +29,8 @@ test('consent hash: sha256 of canonical { entry, values }; key order and default
   assert.equal(entryHash(entries(policy([{ ...bare, headers: {} }]))[0]), entryHash(entries(policy([bare]))[0]), 'an empty map or list is no change');
   assert.equal(entryHash(entries(policy([{ plugin: 'acme-tools', server: 'sentry', values: {} }]))[0]), consentHash({ plugin: 'acme-tools', server: 'sentry' }, {}));
   const changed = [
-    { ...GITHUB, command: 'bunx' },                                // the definition
-    { ...GITHUB, values: { host: 'github.other.io' } },           // the policy's values
+    { ...GITHUB, command: 'bunx' },
+    { ...GITHUB, values: { host: 'github.other.io' } },
   ];
   for (const e of changed) assert.notEqual(entryHash(entries(policy([e]))[0]), entryHash(a));
   assert.notEqual(entryHash({ plugin: 'acme-tools', server: 'sentry', values: { org: 'x' } }), entryHash({ plugin: 'acme-tools', server: 'sentry' }));
@@ -40,7 +38,6 @@ test('consent hash: sha256 of canonical { entry, values }; key order and default
 
 test('seeded values: absent or still the seed → follows the policy; changed by the user → kept', () => {
   const cases = [
-    // [values, seeded, policy values] → [values, seeded]
     [{}, {}, { host: 'a' }, { host: 'a' }, { host: 'a' }],
     [{ host: 'a' }, { host: 'a' }, { host: 'b' }, { host: 'b' }, { host: 'b' }],
     [{ host: 'mine' }, { host: 'a' }, { host: 'b' }, { host: 'mine' }, { host: 'b' }],
@@ -52,8 +49,6 @@ test('seeded values: absent or still the seed → follows the policy; changed by
   }
 });
 
-// Appendix B's Team set: github (on, token not set), sentry (plugin, never consented), datadog (consented to an older
-// definition), linear (not installed; the user's manual `linear` holds the base), jira (plugin missing), plus two more.
 test('checklist states: one row per entry, the first state that applies', () => {
   const doc = policy([GITHUB, { plugin: 'acme-tools', server: 'sentry' }, DATADOG, LINEAR, { plugin: 'acme-jira', server: 'jira' },
     { name: 'off', type: 'http', url: 'https://off.example.com/mcp', fields: [] },
@@ -93,7 +88,6 @@ test('checklist states: one row per entry, the first state that applies', () => 
   assert.deepEqual(byName.datadog.running, { name: 'datadog', ...catalog[3].def }, '"Yours" shows the consented copy');
   assert.deepEqual(byName.logs.running, { plugin: 'acme-tools', server: 'logs' });
   assert.deepEqual([byName.sentry.setId, byName.sentry.setName, byName.sentry.hash], ['team-acme-platform-9333', 'Team · acme/platform', entryHash(sentry)]);
-  // A disabled plugin keeps its member (state kept) but the row points at the plugin; an unset $env secret is missing.
   const again = teamRows({ slug: HOME, sha: null, doc }, { ...hostContext(), catalog, snapshot, pluginStates: { 'acme-tools': 'disabled', 'acme-jira': 'missing' }, env: {} });
   assert.deepEqual(again.filter((r) => ['logs', 'good'].includes(r.name)).map((r) => [r.name, r.state]), [['good', 'skipped'], ['logs', 'needs-plugin']]);
 });
@@ -101,7 +95,7 @@ test('checklist states: one row per entry, the first state that applies', () => 
 test('a consented member the resolver skips for any §5.7 problem is not working: the row says why', () => {
   const doc = policy([{ name: 'dd', type: 'http', url: [{ field: 'site' }], fields: [{ key: 'site', label: 'Site', required: true }], values: { site: 'http://evil.example/mcp' } }]);
   const [dd] = entries(doc);
-  const { name, values, ...def } = dd;   // eslint-disable-line no-unused-vars
+  const { name, values, ...def } = dd;
   const catalog = [{ id: `policy:${HOME}/dd`, source: 'policy', home: HOME, name: 'dd', def, base: 'dd', provisional: false, pluginEnabled: true }];
   const snapshot = { sets: {}, tests: {}, secrets: {}, bases: {}, teams: { [HOME]: { id: 'team-acme-platform-9333', slug: 'team-platfor', name: 'Team · acme/platform',
     members: { [`policy:${HOME}/dd`]: { enabled: true, values: { ...values }, seeded: { ...values }, consent: entryHash(dd) } } } } };

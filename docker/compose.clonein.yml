@@ -8,11 +8,10 @@
 #
 # /projects becomes a named volume. Results leave the container only as pushed
 # branches and PRs, so git credentials (GH_TOKEN or the ssh overlay) are needed.
-# `!override` REPLACES the base file's volume list (compose merges lists by
-# target otherwise, which would keep the host bind mount).
 
 services:
   worca:
+    # Why: compose merges a plain list with compose.yml's, which would keep the mount of your host folder.
     volumes: !override
       - worca-home:/worca
       - claude-config:/home/worca/.claude

@@ -56,10 +56,6 @@ test('resolveGraph returns the template, per-node effective config, wire budgets
 
 test('overlay precedence: run-config wins, and effort never inherits across a model change', async () => {
   const { id } = await writeGraphWorkflow({ ...GRAPH(), id: 'wf_rg2' });
-  // Catalog ids only past a SETTER: setNodeModel/setStep validate `model`
-  // against listModels() and `effort` against that model's own efforts list
-  // (`setNodeModel` `config.mjs:617-629`, `setStep` `:400-414`; EFFORTS = medium/high/xhigh/max — there is
-  // no 'low'). The RAW template config below (`tpl-model`) is never validated.
   await setNodeModel(projectDir, id, 'n_plan', { model: 'claude-opus-5-5' });
   const g = await resolveGraph(projectDir, id, REG());
   assert.equal(g.nodes.n_plan.model, 'claude-opus-5-5');
@@ -106,10 +102,6 @@ test('workspace resolve substitutes the variant, checks its port signature and f
   assert.equal(g.agentsByKey.workspaceReviewer.key, 'workspaceReviewer');
   assert.equal(g.template.nodes.find((n) => n.id === 'n_rev').key, 'workspaceReviewer', 'the resolved template carries the substituted key');
   assert.equal(g.nodes.n_rev.authoredKey, 'reviewer', 'the authored key is kept for the legacy layer');
-  // The sharp pin for A1: with the template walked under AUTHORED keys against a
-  // SUBSTITUTED index, `n_rev` resolves known:false, classifyLoops finds NO loop
-  // wire and `g.wires` comes back `{}` — a size >= 1 check would still pass on a
-  // half-broken map, so pin the exact sets.
   assert.deepEqual([...g.loops.loopWireIds].sort(), ['w5'],
     'loop classification sees the substituted reviewer\'s ports');
   assert.deepEqual(g.wires, { w5: { maxCycles: 4 } }, 'per-wire budgets survive the substitution');
@@ -126,11 +118,21 @@ test('the legacy per-role layer applies to wf_default only', async () => {
   assert.equal((await resolveGraph(projectDir, id, REG())).nodes.n_plan.model, 'tpl-model', 'saved rows ignore it');
 });
 
+test('the default workflow resolves without a project folder', async () => {
+  const g = await resolveGraph(null, 'wf_default', REG());
+  assert.ok(g.agentKeys.has('planner'));
+});
+
+test('a workspace run of the default workflow keeps the model the person chose for the reviewer', async () => {
+  await setStep(projectDir, 'reviewer', { model: 'claude-opus-4-8' });
+  const g = await resolveGraph(projectDir, 'wf_default', REG(), undefined, { isWorkspace: true });
+  const reviewer = Object.values(g.nodes).find((n) => n.key === 'workspaceReviewer');
+  assert.equal(reviewer.model, 'claude-opus-4-8');
+});
+
 test('workflowNodeDefaults / setWorkflowNodeDefaults on a v2 row rewrite graph.nodes[].config', async () => {
   const { id } = await writeGraphWorkflow({ ...GRAPH(), id: 'wf_def' });
   assert.deepEqual(workflowNodeDefaults(await readWorkflow(id)), { n_plan: { model: 'tpl-model', effort: 'high' } });
-  // `sanitizeNodeDefaults` DROPS an effort outside EFFORTS (and warns), so an
-  // effort like `low` would silently vanish and fail this deepEqual.
   const updated = await setWorkflowNodeDefaults(id,
     { n_plan: { model: 'claude-sonnet-5', effort: 'medium' }, n_impl: { fanOut: true } });
   assert.deepEqual(updated.nodes.find((n) => n.id === 'n_plan').config, { model: 'claude-sonnet-5', effort: 'medium' });
@@ -141,7 +143,6 @@ test('workflowNodeDefaults / setWorkflowNodeDefaults on a v2 row rewrite graph.n
   await assert.rejects(() => setWorkflowNodeDefaults('wf_default', { x: null }), /cannot store defaults/);
 });
 
-/** A script layer with one node-runtime script; `passAt` and a required `cmd` param. */
 function scriptLayer() {
   const sdir = tmpDir('worca-rg-scripts-');
   writeFileSync(join(sdir, 'runTests.mjs'), 'export default async () => ({ summary: "ok" });\n');
@@ -155,7 +156,6 @@ function scriptLayer() {
   }));
   return { sdir, scripts: loadScriptRegistry({ scriptsDir: sdir, userScriptsDir: null, includePlugins: false, agentKeys: null }) };
 }
-/** task -> plan -> impl -> runTests -> rev -> end, with runTests.fail -> impl.fix (3). rev.review stays unwired. */
 const SCRIPT_GRAPH = (config) => ({
   ...GRAPH(),
   nodes: [...GRAPH().nodes, { id: 'n_tests', kind: 'script', key: 'runTests', x: 750, y: 0, config }],

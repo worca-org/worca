@@ -1,22 +1,20 @@
-// P1/T8: ask_* persistence (ask-worca-design.md §7). Every test runs on a temp
-// home; ids are minted by the store and read back from the returned objects.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
-import { existsSync, readFileSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import {
-  ASK_ID_RE, newAskId, askRoot, attachmentsDir, askOutDir,
+  ASK_ID_RE, newAskId, askRoot, attachmentsDir, askOutDir, askOutRoot,
   createThread, getThread, listThreads, updateThread, setThreadTitle, addThreadTotals, addThreadContexts, deleteThread, sweepEmptyThreads,
   countThreads, listThreadIds, countWorktrees, countAttachments,
   appendMessage, getMessage, listMessages, finishMessage, setMessageBlocks, findCard, updateCardBlock, sweepStreamingMessages,
-  findPullRequestCards, findFixRunCards, sweepStartingCards, markReadOutside,
+  findPullRequestCards, findFixRunCards, sweepStartingCards, sweepCloningCards, sweepRunQuestionCards, sweepDesignRoundCards, markReadOutside,
   addAttachment, listAttachments, getAttachment, readAttachmentText, readAttachmentRaw,
-  attachmentPath, attachmentSourcePath, attachmentSourceOrigin,
+  attachmentPath, attachmentSourcePath, attachmentSourceOrigin, threadFolder,
   linkRun, updateRunLink, listRunLinks, getRunLink, RUN_LINK_ORIGINS, linkStartedByChat,
   listThreadsPage, setArchived, setPinned, THREAD_SORTS, switchThreadEngine,
   supersedeRefusal, appendSupersedingMessage, firstUserText, SUPERSEDE_MAX_AGE_MS, setActiveDesign,
@@ -64,7 +62,6 @@ test('threads: create/get/update/setThreadTitle; listThreads newest-first with r
       assert.equal(u.model, 'claude-opus-5-5', 'untouched keys survive');
       assert.ok(u.updatedAt >= t.updatedAt);
       assert.equal(updateThread(t.id, { context: null }).context, null);
-      // MCP registry §9.4: the picker's choices round-trip as JSON like `context`; null clears.
       assert.deepEqual(updateThread(t.id, { mcpOff: { sets: ['billing'], members: ['shop|manual:pg'] } }).mcpOff, { sets: ['billing'], members: ['shop|manual:pg'] });
       assert.equal(getThread(t.id).context, null, 'an mcpOff patch leaves the context alone');
       assert.equal(updateThread(t.id, { mcpOff: null }).mcpOff, null);
@@ -73,7 +70,6 @@ test('threads: create/get/update/setThreadTitle; listThreads newest-first with r
       updateThread(t.id, { bogus: 1 });
       assert.equal(getThread(t.id).title, 'First', 'unknown keys in the patch are ignored');
 
-      // D13: the background title replaces the deterministic one UNLESS the user renamed it meanwhile
       assert.equal(setThreadTitle(t.id, 'Generated', { onlyIf: 'First' }), true);
       assert.equal(getThread(t.id).title, 'Generated');
       assert.equal(setThreadTitle(t.id, 'Generated 2', { onlyIf: 'First' }), false, 'title moved on; not replaced');
@@ -96,8 +92,6 @@ test('threads: create/get/update/setThreadTitle; listThreads newest-first with r
       assert.equal(list.find((x) => x.id === a.id).runLinks, 0);
       assert.equal(listThreads({ limit: 1 }).length, 1);
     } },
-    // The History popover shows the TOTAL, not the capped page; the bulk delete
-    // walks EVERY id. Neither may go through listThreads (LIMIT 50/200).
     { name: 'countThreads / listThreadIds ignore the list cap; countWorktrees / countAttachments are global', run: () => {
       const before = countThreads();
       const made = [];
@@ -121,12 +115,14 @@ test('threads: create/get/update/setThreadTitle; listThreads newest-first with r
       assert.equal(countWorktrees(), wtBefore, 'the worktree row cascaded with its thread');
       assert.equal(countAttachments(), attBefore);
     } },
+    { name: 'listThreadIds of one owner leaves out the chats of others and the chats with no owner', run: () => {
+      const [mine, theirs, nobodys] = ['ann', 'bob', null].map((createdBy) => createThread({ createdBy }).id);
+      assert.deepEqual(listThreadIds({ ownedBy: 'ann' }), [mine]);
+      for (const id of [mine, theirs, nobodys]) deleteThread(id);
+    } },
   ]);
 });
 
-// The History column's search (GET /api/ask/threads?q=): the title OR any message's text, case-insensitive, with `%`,
-// `_` and `\` taken literally; the owner and surface filters still apply and the count is the filtered list's. The
-// file shares one home, so every row carries a word no other test writes.
 test('listThreads / countThreads query: title or message text, wildcards literal, owner and mode filters kept, count = the list', async () => {
   const tag = `zq${newAskId('x').slice(2)}`;
   const ids = (list) => list.map((x) => x.id).sort();
@@ -215,11 +211,6 @@ test('listThreads / countThreads query: title or message text, wildcards literal
   ]);
 });
 
-// db.mjs:44 designs for a second writing process (the CLI running a pipeline, a
-// second UI). appendMessage reads MAX(seq) before it writes, so under a deferred
-// BEGIN its transaction started as a WAL read snapshot and had to UPGRADE to a
-// write lock — SQLITE_BUSY_SNAPSHOT, which the busy handler never retries. The
-// whole tx() threw "database is locked" and the user's message was gone.
 test('appendMessage: concurrent writer processes lose no row (the tx takes the write lock up front)', async () => {
   const t = createThread({ model: 'claude-opus-5-5', effort: 'high' });
   const storeUrl = new URL('../src/core/ask/store.mjs', import.meta.url).href;
@@ -313,10 +304,8 @@ test('cards: findCard / updateCardBlock patch only state, runId, error', () => {
   assert.deepEqual(flipped.card, card.card, 'only state/runId/error are patchable');
   assert.deepEqual(getMessage(m.id).blocks[0], { kind: 'notice', text: 'n' }, 'sibling blocks untouched');
   assert.equal(updateCardBlock(t.id, 'card_ffffffff', { state: 'dismissed' }), null);
-  // Run chains: `after` is a patchable key — the scheduled flip carries the predecessor to the card.
   const chained = updateCardBlock(t.id, 'card_00000001', { state: 'scheduled', runId: 'run-9', after: { kind: 'pipeline', id: 'p1', title: 'Refactor' } });
   assert.deepEqual(chained.after, { kind: 'pipeline', id: 'p1', title: 'Refactor' });
-  // 05-1: a revised proposal names its newer card; a card for several runs its sequence. The card itself stays.
   const replaced = updateCardBlock(t.id, 'card_00000001', { state: 'superseded', supersededBy: 'card_0000beef', sequenceId: 'seq_00000001', card: { hacked: true } });
   assert.deepEqual([replaced.state, replaced.supersededBy, replaced.sequenceId], ['superseded', 'card_0000beef', 'seq_00000001']);
   assert.deepEqual(replaced.card, card.card, 'a run card\'s card is never patched');
@@ -464,7 +453,7 @@ test('addThreadTotals: sums every turn (null cost adds 0 but counts), usage.ctx 
 test('sweepStreamingMessages marks streaming rows error with a notice (others untouched) and fails a building workflow card with the sweep text', async () => {
   await checkRows([
     { name: 'sweepStreamingMessages marks streaming rows error with a notice; others untouched', run: () => {
-      sweepStreamingMessages();               // the sweep is GLOBAL: drain rows earlier tests in this file left streaming
+      sweepStreamingMessages();
       const t = createThread();
       const s1 = appendMessage(t.id, { role: 'assistant', status: 'streaming', blocks: [{ kind: 'tool', id: 'x', name: 'n', input: {}, status: 'running' }] });
       const s2 = appendMessage(t.id, { role: 'assistant', status: 'streaming' });
@@ -493,8 +482,6 @@ test('a non-array blocks column cannot brick the sweep or the card lookup', () =
   const t = createThread();
   const poisoned = appendMessage(t.id, { role: 'assistant', status: 'streaming' });
   const healthy = appendMessage(t.id, { role: 'assistant', status: 'streaming', blocks: [{ kind: 'notice', text: 'keep' }] });
-  // a JSON object parses truthy, so `parse(...) || []` handed a non-array to blocks.push():
-  // the TypeError rolled the whole tx() back and left EVERY streaming row unswept, forever.
   getDb().prepare('UPDATE ask_messages SET blocks = ? WHERE id = ?').run(JSON.stringify({ kind: 'notice' }), poisoned.id);
   assert.equal(sweepStreamingMessages(), 2, 'both rows are swept');
   assert.deepEqual(getMessage(poisoned.id).blocks, [{ kind: 'notice', text: 'interrupted by restart' }], 'the poisoned value is replaced');
@@ -505,6 +492,32 @@ test('a non-array blocks column cannot brick the sweep or the card lookup', () =
   getDb().prepare('UPDATE ask_messages SET blocks = ? WHERE id = ?').run(JSON.stringify({ kind: 'card', id: 'card_00000001' }), m.id);
   assert.equal(findCard(t2.id, 'card_00000001'), null, 'findCard skips it instead of throwing');
   assert.equal(updateCardBlock(t2.id, 'card_00000001', { state: 'started' }), null);
+});
+
+test('the card sweeps: a value that is no list of blocks is passed over, and the cards after it are still swept', () => {
+  const t = createThread();
+  const broken = appendMessage(t.id, { role: 'assistant', status: 'done' });
+  const raw = JSON.stringify({ state: 'cloning', starting: true, card: { type: 'design-round' }, more: { type: 'run-question' } });
+  getDb().prepare('UPDATE ask_messages SET blocks = ? WHERE id = ?').run(raw, broken.id);
+  const cards = appendMessage(t.id, { role: 'assistant', status: 'done', blocks: [
+    { kind: 'text', text: 'one of each' },
+    { kind: 'tool', id: 'tool_1', state: 'cloning', starting: true, card: { type: 'clone' } },
+    { kind: 'card', id: 'card_0000d001', state: 'cloning', card: { type: 'clone', url: 'u' } },
+    { kind: 'card', id: 'card_0000d002', state: 'proposed', card: { type: 'run-question', run: 'p' } },
+    { kind: 'card', id: 'card_0000d003', state: 'running', card: { type: 'design-round', buildId: 'b1' } },
+    { kind: 'card', id: 'card_0000d004', state: 'proposed', card: { brief: 'b' }, starting: true },
+  ] });
+  assert.equal(sweepCloningCards({ text: 'cut short' }), 1);
+  assert.equal(sweepRunQuestionCards(), 1);
+  assert.equal(sweepDesignRoundCards((id) => (id === 'b1' ? 'interrupted' : null)), 1);
+  assert.equal(sweepStartingCards(), 1);
+  const [text, tool, clone, question, round, run] = getMessage(cards.id).blocks;
+  assert.deepEqual([text, tool], [{ kind: 'text', text: 'one of each' }, { kind: 'tool', id: 'tool_1', state: 'cloning', starting: true, card: { type: 'clone' } }], 'only a card is swept');
+  assert.deepEqual([clone.state, clone.error, clone.card], ['failed', 'cut short', { type: 'clone', url: 'u', result: { ok: false, code: 'failed', error: 'cut short' } }]);
+  assert.deepEqual([question.state, question.card.reason], ['closed', 'restart']);
+  assert.equal(round.state, 'interrupted');
+  assert.deepEqual([run.state, run.starting, run.held.code], ['proposed', null, 'refused']);
+  assert.equal(getDb().prepare('SELECT blocks FROM ask_messages WHERE id = ?').get(broken.id).blocks, raw, 'the unreadable value is left as it was');
 });
 
 test('attachments: text under askRoot/<thread>/att/<id>.txt, binary raw under <id>.<ext> with kind/mime; thread-scoped reads, byte totals, text readers refuse binaries', async () => {
@@ -544,19 +557,46 @@ test('attachments: text under askRoot/<thread>/att/<id>.txt, binary raw under <i
       const raw = readAttachmentRaw(t.id, a.id);
       assert.deepEqual(raw.buffer, png);
       assert.equal(raw.kind, 'image');
-      // text rows still read raw too (the download route uses one reader for both)
       const txt = addAttachment(t.id, m.id, { name: 'n.txt', text: 'hey' });
       assert.equal(txt.kind, 'text');
       assert.equal(readAttachmentRaw(t.id, txt.id).buffer.toString('utf8'), 'hey');
       assert.throws(() => addAttachment(t.id, m.id, { name: 'x.png', kind: 'image', mime: 'image/png' }),
         /Buffer/, 'a non-text attachment without a Buffer body is refused');
-      // a row that outlived its body must not hand out a dangling pointer
       unlinkSync(file);
       assert.equal(attachmentPath(t.id, a.id), null, 'no path for a body that is gone');
       assert.equal(readAttachmentRaw(t.id, a.id), null);
       assert.ok(getAttachment(t.id, a.id), 'the row itself is still there');
     } },
   ]);
+});
+
+test('a link in place of a chat folder: nothing is stored, read or made through it, and the refusal says so', { skip: process.platform === 'win32' && 'links' }, () => {
+  const t = createThread();
+  const m = appendMessage(t.id, { role: 'user', text: 'see file' });
+  const kept = addAttachment(t.id, m.id, { name: 'a.txt', text: 'mine' });
+  const elsewhere = join(HOME, 'elsewhere');
+  mkdirSync(elsewhere);
+  writeFileSync(join(elsewhere, `${kept.id}.txt`), 'theirs');
+  rmSync(attachmentsDir(t.id), { recursive: true });
+  for (const name of ['att', 'out', 'wt']) symlinkSync(elsewhere, join(askRoot(), t.id, name), 'dir');
+  const refused = (err) => err.code === 'CHAT_FOLDER' && /was replaced by a link, so nothing was saved or read there; start a new chat$/.test(err.message);
+  assert.throws(() => addAttachment(t.id, m.id, { name: 'b.txt', text: 'secret' }), refused);
+  assert.throws(() => addAttachment(t.id, m.id, { name: 'b.png', kind: 'image', mime: 'image/png', data: Buffer.from('x') }), refused);
+  for (const name of ['att', 'out', 'wt']) assert.throws(() => threadFolder(t.id, name), refused, name);
+  assert.deepEqual(readdirSync(elsewhere), [`${kept.id}.txt`]);
+  assert.equal(listAttachments(t.id).length, 1, 'no row for a body that was not stored');
+  assert.equal(readAttachmentText(t.id, kept.id), null);
+  assert.equal(attachmentPath(t.id, kept.id), null);
+  assert.equal(askOutRoot(t.id).code, 'ROOT_GONE');
+  unlinkSync(attachmentsDir(t.id));
+  mkdirSync(attachmentsDir(t.id));
+  symlinkSync(join(elsewhere, `${kept.id}.txt`), join(attachmentsDir(t.id), `${kept.id}.txt`));
+  assert.equal(attachmentPath(t.id, kept.id), null, 'a link in place of the file itself');
+  rmSync(join(askRoot(), t.id), { recursive: true });
+  symlinkSync(elsewhere, join(askRoot(), t.id), 'dir');
+  assert.throws(() => addAttachment(t.id, m.id, { name: 'b.txt', text: 'secret' }), refused);
+  assert.throws(() => threadFolder('../elsewhere', 'att'), /never minted/);
+  unlinkSync(join(askRoot(), t.id));
 });
 
 test('run links: insert, update, list', () => {
@@ -594,7 +634,7 @@ test('run links: origin is stored, never patched, and must be known', () => {
 test('a list row names the runs its chat started (run cards), oldest first; a tracked run is not one', () => {
   const t = createThread({ title: 'started-refs one' });
   linkRun(t.id, { runId: 'run-s1', cardId: 'card_00000001', pipelineId: 'aa11' });
-  linkRun(t.id, { runId: 'run-t1' });                       // track_run: no card
+  linkRun(t.id, { runId: 'run-t1' });
   linkRun(t.id, { runId: 'run-s2', cardId: 'card_00000002' });
   const row = listThreadsPage({ query: 'started-refs' }).threads.find((x) => x.id === t.id);
   assert.deepEqual(row.startedRunRefs.map((r) => r.runId).sort(), ['run-s1', 'run-s2']);
@@ -606,10 +646,9 @@ test('a list row names the runs its chat started (run cards), oldest first; a tr
 
 test('a list row counts a sequence member\'s run as started by its chat: it has no card id, and it is named under the chat', () => {
   const t = createThread({ title: 'member-refs one' });
-  // run-sequences.mjs linkMemberRun: a member's link carries no card id (one failed member must not fail the sequence card).
   linkRun(t.id, { runId: 'run-m1', cardId: null, pipelineId: 'bb11', origin: 'sequence' });
-  linkRun(t.id, { runId: 'run-m2' });                       // track_run: not started here
-  linkRun(t.id, { runId: 'run-m3' });                       // a tracked link from before the origin column: NULL
+  linkRun(t.id, { runId: 'run-m2' });
+  linkRun(t.id, { runId: 'run-m3' });
   getDb().prepare("UPDATE ask_run_links SET origin = NULL WHERE thread_id = ? AND run_id = 'run-m3'").run(t.id);
   for (const row of [listThreadsPage({ query: 'member-refs' }).threads.find((x) => x.id === t.id), listThreads({ query: 'member-refs' }).find((x) => x.id === t.id)]) {
     assert.deepEqual(row.startedRunRefs, [{ runId: 'run-m1', pipelineId: 'bb11' }]);
@@ -621,7 +660,7 @@ test('a list row counts a sequence member\'s run as started by its chat: it has 
 test('linkStartedByChat: a run card\'s link and a sequence member\'s link, never a tracked one', () => {
   const t = createThread();
   linkRun(t.id, { runId: 'run-k1', cardId: 'card_00000001', origin: 'card' });
-  linkRun(t.id, { runId: 'run-k2', cardId: 'card_00000002' });                    // a card link written with the default origin
+  linkRun(t.id, { runId: 'run-k2', cardId: 'card_00000002' });
   linkRun(t.id, { runId: 'run-k3', cardId: null, origin: 'sequence' });
   linkRun(t.id, { runId: 'run-k4' });
   assert.deepEqual(['run-k1', 'run-k2', 'run-k3', 'run-k4'].map((id) => linkStartedByChat(getRunLink(t.id, id))), [true, true, true, false]);
@@ -647,9 +686,6 @@ test('deleteThread cascades rows and removes the attachment directory', () => {
 test('an id the store never minted is refused by deleteThread (rm -rf never leaves askRoot) and by the attachment write/read paths', async () => {
   await checkRows([
     { name: 'deleteThread refuses an id the store never minted — the rm -rf can never leave askRoot()', run: () => {
-      // The attachment root is join(askRoot(), id). A row no store call created (raw
-      // SQL, a foreign writer, a future import) with id `..` aimed that rmSync at the
-      // whole worca home; the boot sweep would then run it unattended.
       const home = worcaHome();
       const keeper = createThread();
       const km = appendMessage(keeper.id, { role: 'user', text: 'keep me' });
@@ -669,11 +705,6 @@ test('an id the store never minted is refused by deleteThread (rm -rf never leav
       db.prepare('DELETE FROM ask_threads WHERE id IN (?, ?, ?)').run('..', '', '../..');
     } },
     { name: 'the attachment WRITE and READ paths refuse an id the store never minted', run: () => {
-      // Same precondition as deleteThread above — a row no store call created — on the
-      // other two sides of the same path build. `addAttachment('..')` wrote its body to
-      // <home>/.worca-cc/att/, `addAttachment('../../etc')` outside the worca home
-      // entirely, and a foreign ask_attachments row let readAttachmentText return a file
-      // from anywhere on disk.
       const home = worcaHome();
       const db = getDb();
       const old = '2000-01-01T00:00:00.000Z';
@@ -686,17 +717,18 @@ test('an id the store never minted is refused by deleteThread (rm -rf never leav
       assert.ok(!existsSync(join(askRoot(), '..', 'att')), 'nothing was written next to the ask root');
       assert.ok(!existsSync(join(home, '..', 'etc', 'att')), 'and nothing outside the worca home');
 
-      // a legitimate thread carrying a foreign attachment row: the id is what builds the
-      // file path, so it is shape-checked before the read, not just looked up
       const t = createThread();
       const m = appendMessage(t.id, { role: 'user', text: 'hi' });
       const good = addAttachment(t.id, m.id, { name: 'k.md', text: 'keep' });
+      const outside = '../../../server-notes';
+      writeFileSync(join(attachmentsDir(t.id), `${outside}.txt`), 'SECRET');
       db.prepare('INSERT INTO ask_attachments (id, thread_id, message_id, name, bytes, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-        .run('../../../../etc/hosts', t.id, m.id, 'hosts', 0, old);
-      assert.equal(readAttachmentText(t.id, '../../../../etc/hosts'), null, 'a traversal attachment id reads nothing');
+        .run(outside, t.id, m.id, 'notes', 0, old);
+      assert.equal(readAttachmentText(t.id, outside), null, 'an attachment id that leads to a file outside the chat reads nothing');
+      assert.equal(attachmentPath(t.id, outside), null, 'and gives no path');
       assert.deepEqual(readAttachmentText(t.id, good.id), { ...good, text: 'keep' }, 'a real attachment still reads');
 
-      db.prepare('DELETE FROM ask_attachments WHERE id = ?').run('../../../../etc/hosts');
+      db.prepare('DELETE FROM ask_attachments WHERE id = ?').run(outside);
       db.prepare('DELETE FROM ask_threads WHERE id IN (?, ?)').run(...badThreads);
     } },
   ]);
@@ -713,7 +745,6 @@ test('sweepEmptyThreads removes only message-less threads older than the cutoff'
   assert.equal(getThread(oldEmpty.id), null);
   assert.ok(getThread(oldUsed.id));
   assert.ok(getThread(newEmpty.id));
-  // D1: ledger rows neither save an empty thread from the sweep nor die with it.
   const stray = createThread();
   getDb().prepare('UPDATE ask_threads SET created_at = ? WHERE id = ?').run(old, stray.id);
   getDb().prepare('INSERT INTO ask_cost_ledger (thread_id, amount_usd, ts) VALUES (?, ?, ?)')
@@ -856,8 +887,8 @@ test('findPullRequestCards: an applied card by its url or a workspace member url
     { url: 'https://github.com/o/web/pull/6', draft: false, existed: false, memberKey: 'web-22222222' }] },
     { projectKey: 'workspaces/wk1', workspaceId: 'wk1', pipelineId: 'bbbb2222' });
   appendMessage(b.id, { role: 'assistant', text: '', blocks: [ws], status: 'done' });
-  appendMessage(c.id, { role: 'assistant', text: '', blocks: [card('failed', { url: PR1, error: 'x' })], status: 'done' });   // not applied
-  appendMessage(d.id, { role: 'assistant', text: '', blocks: [card('applied', { url: `${PR1}0`, draft: false, existed: false })], status: 'done' }); // …/pull/10
+  appendMessage(c.id, { role: 'assistant', text: '', blocks: [card('failed', { url: PR1, error: 'x' })], status: 'done' });
+  appendMessage(d.id, { role: 'assistant', text: '', blocks: [card('applied', { url: `${PR1}0`, draft: false, existed: false })], status: 'done' });
 
   assert.deepEqual(findPullRequestCards(PR1),
     [{ threadId: a.id, cardId: one.id, pipelineId: 'aaaa1111', projectKey: 'shop-00000001', workspaceId: null, memberKey: null }]);
@@ -922,7 +953,6 @@ test('#948 s2: archive, pin and the paged list', async () => {
         assert.equal(new Set(seen).size, 51);
         assert.deepEqual([...seen].sort(), [...made].sort());
       } finally {
-        // The file shares one DB: 51 rows left behind would push other cases' threads off a 50-row listThreads page.
         for (const id of made) deleteThread(id);
       }
     } },
@@ -983,7 +1013,6 @@ test('a generic binary keeps its original extension on disk; attachmentPath and 
   assert.deepEqual(readAttachmentRaw(t.id, z.id).buffer, data);
 });
 
-// ---- a voice merge replaces the fragment turn (docs/speech.md): hidden with a flag, never deleted ----
 function fragmentThread({ replyBlocks = [{ kind: 'tool', id: 'toolu_1', name: 'mcp__worca__list_runs', status: 'done' }], status = 'done' } = {}) {
   const t = createThread();
   const first = appendMessage(t.id, { role: 'user', text: 'earlier question' });
@@ -1154,6 +1183,29 @@ test('the list row names the active design, else the newest', () => {
   const elsewhere = createDesign({ kind: 'web', title: 'Elsewhere', threadId: createThread({ title: 'another chat' }).id });
   setActiveDesign(t.id, elsewhere.id);
   assert.equal(row().designId, newer.id, 'a pick naming another chat\'s design: the newest of this chat');
+});
+
+test('updateCardBlock: which card types take a card sub-patch, one by one', () => {
+  const t = createThread();
+  let seq = 0;
+  const takes = (type, more = {}) => {
+    seq += 1;
+    const id = `card_${String(seq).padStart(8, '0')}`;
+    appendMessage(t.id, { role: 'assistant', status: 'done', blocks: [{ kind: 'card', id, state: 'proposed', card: { ...(type ? { type } : {}), keep: 1, ...more } }] });
+    const { card, state } = updateCardBlock(t.id, id, { state: 'applied', card: { added: 2 } });
+    assert.equal(state, 'applied', `${type}: the state is patched on every card`);
+    assert.equal(card.keep, 1, `${type}: the other keys stay`);
+    return card.added === 2;
+  };
+  for (const type of ['schedule', 'model', 'web', 'script-approval', 'workspace', 'actions', 'mcp', 'proxy', 'environment', 'clone', 'project',
+    'metrics', 'policy', 'away', 'workflow', 'command', 'question', 'run-question', 'receipt', 'run-stop', 'pull-request', 'changes', 'sequence-stop',
+    'scope-switch', 'canvas-edit', 'workflow-build', 'agent-draft', 'script-draft', 'design-round', 'design-questions', 'design-sound', 'design-gate']) {
+    assert.equal(takes(type), true, `${type} takes a sub-patch`);
+  }
+  assert.equal(takes('progress', { fix: { prUrl: 'u' } }), true, 'the card of a pull request fix run');
+  for (const type of [null, 'progress', 'run-sequence', 'ship', 'route', 'req-change', 'files', 'a-new-kind']) {
+    assert.equal(takes(type), false, `${type || 'a run card'} keeps its card as it was proposed`);
+  }
 });
 
 test('cards: a design-gate card takes a card sub-patch (the gate fields and designId)', () => {

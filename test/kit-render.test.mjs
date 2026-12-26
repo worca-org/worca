@@ -1,6 +1,3 @@
-// test/kit-render.test.mjs — the /kit page pieces that need no server: renderKit (one section per registry component, a
-// labelled cell per option, escaping), the specimens that replace the old theme fixture, the pane's pseudo-state mirror,
-// the page's iframe sizing and name filter, and kit.css (only .kit-* selectors). Plan Step 3a.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -21,7 +18,6 @@ const doc = parse(html);
 const sectionOf = (id) => doc.querySelector(`section[data-kit-component="${id}"]`);
 const opts = (cell) => (cell.getAttribute('data-kit-opts') ?? '').split(' ');
 
-// The 238 classes of test/fixtures/theme-kitchen-sink.html, captured before the fixture moved here (plan D11).
 const FIXTURE_CLASSES = `
   agent-chip agent-origin agent-type-pill any ask-answer ask-answer-plain ask-cmd-pill ask-md ask-orb
   ask-rc-pill ask-thinking ask-thinking-label ask-thinking-meter badge btn btn-danger btn-icon btn-primary
@@ -38,12 +34,12 @@ const FIXTURE_CLASSES = `
   mdl-cols-add mdl-cols-empty mdl-cols-hint mdl-cols-inherit mdl-cols-inherit-t mdl-cols-name mdl-cols-note
   mdl-cols-pop mdl-cols-prov mdl-cols-row mdl-cols-two mdl-st menu menu-item menu-sep n n-amber n-grey nav-count
   nbody need nlabel node nrun num ok on origin-review origin-user pn prod prow ps-pill qanswered qblock qfree qn
-  qopen qopt qopts qpanel qpanel-foot qpanel-head qtext rc-sic rc-status-word rd-fact-link rd-fact-tx rd-ov-chip
+  qopen qopt qopts qpanel qpanel-foot qpanel-head qtext rd-fact-link rd-fact-tx rd-ov-chip
   rd-route rd-route-copy rd-route-dot rd-route-fold rd-route-fold-tx rd-route-head rd-route-label rd-route-list
-  rd-route-main rd-route-name rd-route-place rd-route-row rd-route-second results-chip results-chips
-  results-clean results-narrative results-trunc run-warn runs-check runs-count runs-item runs-pick runs-row
+  rd-route-main rd-route-name rd-route-place rd-route-row rd-route-second
+  run-warn runs-check runs-count runs-item runs-pick runs-row
   runs-row-right runs-row-sub runs-row-tail runs-row-title runs-sec-head seg sel select sev-critical sev-major
-  sev-minor sev-suggestion skill-pill slate st-amber st-blue st-green st-peach st-red st-violet status-dot
+  sev-minor sev-suggestion skill-pill slate st-amber st-blue st-green st-peach st-red status-dot
   status-sym sub-agent sw-input switch switch-label switch-row switch-why table table-main table-wrap tag-chip
   tag-missing tag-x tp-tab-badge tt txt viewer void wired
 `.trim();
@@ -128,7 +124,7 @@ test('renderKit: a literal tone in a template gives way to the tone a cell shows
 test('renderKit: every class of the old theme fixture is on the kit page', () => {
   const have = new Set([...doc.querySelectorAll('[class]')].flatMap((e) => [...e.classList]));
   const classes = FIXTURE_CLASSES.split(/\s+/);
-  assert.equal(classes.length, 238);
+  assert.equal(classes.length, 230);
   assert.deepEqual(classes.filter((c) => !have.has(c)), []);
 });
 

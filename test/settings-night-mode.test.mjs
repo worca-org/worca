@@ -1,11 +1,9 @@
-// test/settings-night-mode.test.mjs
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import { setNightMode, nightModeSettings, setNightModeToggle, nightModeToggle, nightModeHereSince } from '../src/core/settings.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// settings.json is read from $HOME/.worca-cc (NOT WORCA_HOME): swap HOME/USERPROFILE.
 let home; const prev = {};
 before(async () => {
   home = tmpDir('worca-night-settings-');
@@ -19,9 +17,9 @@ after(async () => {
 test('nightMode round-trips a validated partial; null clears', async () => {
   await setNightMode({ enabled: true, window: '22:00-08:00' });
   assert.deepEqual(nightModeSettings(), { enabled: true, window: '22:00-08:00' });
-  await setNightMode({ minConfidence: 70 });                   // merge
+  await setNightMode({ minConfidence: 70 });
   assert.equal(nightModeSettings().enabled, true);
-  await setNightMode({ __unset: ['window'] });                 // remove one field so the team value applies again
+  await setNightMode({ __unset: ['window'] });
   assert.equal(nightModeSettings().window, undefined);
   await assert.rejects(() => setNightMode({ strategy: 'dice' }), /strategy/);
   await setNightMode(null);

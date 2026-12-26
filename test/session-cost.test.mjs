@@ -1,11 +1,10 @@
-// test/session-cost.test.mjs — every dollar of a turn lands once: the step's share plus the main agent's overhead.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { splitTurnCost, splitCarried, reconcileTurn, reconcileEpoch, estimateMemberUsd, priceUsage, toleranceFor, usageTokens,
   RECONCILE_EST_ABS_USD, RECONCILE_EST_REL } from '../src/core/session-cost.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
-const HOST = { input_tokens: 1000, output_tokens: 20 };              // Haiku 4.5: 1000×1 + 20×5 per Mtok = $0.0011
+const HOST = { input_tokens: 1000, output_tokens: 20 };
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-12, `${a} vs ${b}`);
 
 test('pricing and tolerances', () => {
@@ -93,7 +92,6 @@ test('conservation property: Σ(member + host) === Σ Δ over 500 seeded turns',
   near(sumBooked, sumDelta);
 });
 
-// ── v2: every row, gate, fallback and field of the Interfaces has its own assert (project rule session-groups-correction-tests) ──
 import { RECONCILE_ABS_USD, RECONCILE_REL } from '../src/core/session-cost.mjs';
 
 test('v2 — usageTokens reads the API shape and the demux shape ({in,out,cr,cw}); the API key wins; a bad count is 0', async () => {
@@ -220,7 +218,6 @@ test('v2 — reconcileEpoch: the opening baseline, a missing side counts as 0, t
   ]);
 });
 
-// ── v3: a second sweep, its mutants taken from the Interfaces text ──
 test('v3 — hook and estimate rows book the priced host unclamped; cache-creation buckets price as estimateCost does; the epoch tolerance is the harness figure\'s', () => {
   const hook = splitTurnCost({ deltaUsd: NaN, hookUsd: 0.0005, hostUsage: HOST, hostModel: 'claude-haiku-4-5', engineCost: true });
   assert.equal(hook.costSource, 'hook'); near(hook.memberUsd, 0.0005); near(hook.hostOverheadUsd, 0.0011);
@@ -234,7 +231,6 @@ test('v3 — hook and estimate rows book the priced host unclamped; cache-creati
   near(priceUsage('claude-haiku-4-5', { input: 1000, output: 20 }), 0.0011);
 });
 
-// ── v4: a third sweep (refine cycle 3), its mutants taken from Interfaces lines no assert read yet ──
 test('v4 — a null API count falls to the demux key; a harness side that is missing is 0, the opening is not subtracted', () => {
   assert.deepEqual(usageTokens({ input_tokens: null, in: 5, output_tokens: null, out: 6, cache_read_input_tokens: null, cr: 7, cache_creation_input_tokens: null, cw: 8 }),
     { in: 5, out: 6, cr: 7, cw: 8 }, 'null is a missing count, so the next key is read');
@@ -245,11 +241,10 @@ test('v4 — a null API count falls to the demux key; a harness side that is mis
   near(priceUsage('claude-haiku-4-5[1m]', HOST), 0.0011, 'so does a [1m] twin');
 });
 
-// ── v5: a fourth sweep (refine cycle 4) ──
 test('v5 — each demux key prices on its own; an investigator without a model is skipped; the bridge row reports the estimate too', () => {
   near(priceUsage('claude-haiku-4-5', { in: 1e6 }), 1);
   near(priceUsage('claude-haiku-4-5', { out: 1e6 }), 5);
-  near(priceUsage('claude-haiku-4-5', { cr: 1e6 }), 0.1);                // a demux cache read is priced, not dropped
+  near(priceUsage('claude-haiku-4-5', { cr: 1e6 }), 0.1);
   near(estimateMemberUsd({ memberUsage: HOST, memberModel: 'claude-haiku-4-5', investigators: [{ usage: HOST }] }), 0.0011);
   const b = splitTurnCost({ deltaUsd: 0.5, bridgeUsd: 0.3, hostUsage: HOST, hostModel: 'claude-haiku-4-5', memberUsage: HOST, memberModel: 'claude-haiku-4-5' });
   assert.equal(b.costSource, 'bridge');

@@ -1,4 +1,3 @@
-// test/ask-spawn-codex.test.mjs — the Codex chat spawn (cascading-settings-design.md D13, §8 test 14).
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, readFileSync, rmSync } from 'node:fs';
@@ -38,6 +37,13 @@ test('images ride the options; a relayed turn passes no key variable', () => {
   assert.deepEqual(o.envAllowlist, ['SSH_AUTH_SOCK']);
 });
 
+test('a Codex chat hands on the names of the Codex sign-in that are set, and no other secret; a relayed one none', () => {
+  const env = { OPENAI_API_KEY: 'k', CODEX_HOME: '/c', OPENAI_BASE_URL: '', GITHUB_TOKEN: 'other' };
+  const names = (over) => buildAskSpawnOptions({ ...base({ web: null, env, ...over }), engine: 'codex' }).envAllowlist;
+  assert.deepEqual(names(), ['SSH_AUTH_SOCK', 'CODEX_HOME', 'OPENAI_API_KEY']);
+  assert.deepEqual(names({ relayed: true }), ['SSH_AUTH_SOCK']);
+});
+
 test('a Claude chat is unchanged by the engine argument', () => {
   const strip = ({ signal, onEvent, ...o }) => o;
   assert.deepEqual(strip(buildAskSpawnOptions({ ...base(), engine: 'claude' })), strip(buildAskSpawnOptions(base())));
@@ -52,8 +58,6 @@ test('no MCP env value rides the codex argv', POSIX, async () => {
     writeFileSync(cfg, JSON.stringify(buildMcpConfig({ homeBase: dir, threadId: 'ask_00000001', serverPath: ASK_MCP_SERVER_PATH, env: {}, engine: 'codex',
       relay: null, reader: 'Pat Example' })));
     const o = buildAskSpawnOptions({ ...base({ mcpConfigPath: cfg, scratchDir: dir }), engine: 'codex' });
-    // Task 0 (a) was NOT CONFIRMED: CODEX_ASK_LOCKDOWN is null and askLockdown:true refuses (codex-ask-adapter test), so
-    // the spawn passes the candidate list explicitly to reach the argv.
     await runClaude({ ...o, askLockdown: ['--disable', 'shell_tool', '--disable', 'unified_exec', '-c', 'web_search="disabled"'], bin: fake.bin });
     const argv = fake.args().join(' ');
     assert.match(argv, /--sandbox read-only/);

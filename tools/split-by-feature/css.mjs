@@ -1,16 +1,9 @@
-// tools/split-by-feature/css.mjs
-// Cuts ui/public/style.css into per-feature parts at its section markers (#919), one part per section, named by its
-// heading (file-names.mjs). Parts concatenate to the original bytes; order is source order (the cascade depends on
-// it, style.css:2261).
-// scanLines is its own scanner: test/helpers/css-rules.mjs and tools/extension-css.mjs cutPiece do not
-// handle strings and keep no per-line depth, and a cut must land only on a depth-0 line.
 import { featureForCss } from './plan.mjs';
 import { NAMING_DEFAULTS, NameError, checkName, cssTitle, uniqueNames } from './file-names.mjs';
 
 const ONE_LINE = /^\/\* *(?:[-=#]{3,}|─{2,}) *(.+?) *[-=#─]*\s*(?:\*\/)?\s*$/;
 const BANNER = /^\/\* *={10,}\s*$/;
 
-/** Line start offsets and brace depth at the start of each line (comments and strings skipped). */
 export function scanLines(css) {
   const lines = [{ start: 0, depth: 0 }]; let depth = 0;
   let inComment = false; let quote = null;
@@ -27,7 +20,6 @@ export function scanLines(css) {
   return lines;
 }
 
-/** [{ title, line, start }] for every depth-0 marker line. */
 export function sections(css) {
   const lines = scanLines(css); const text = css.split('\n'); const out = [];
   for (let n = 0; n < text.length; n++) {
@@ -42,8 +34,6 @@ export function sections(css) {
 export const lineCount = (t) => t.split('\n').length - (t.endsWith('\n') ? 1 : 0);
 
 const CLASS_PREFIX = /^\.([a-z0-9]+)/;
-/** Where an over-cap section is cut: the first depth-0 rule of its most common class prefix, with the blank and comment
- *  lines right above it. Returns { offset, prefix } or null when the section has no class rules. */
 export function prefixCut(text) {
   const lines = scanLines(text); const raw = text.split('\n'); const count = new Map();
   raw.forEach((l, n) => { const m = lines[n].depth === 0 && CLASS_PREFIX.exec(l); if (m) count.set(m[1], (count.get(m[1]) ?? 0) + 1); });
@@ -55,12 +45,6 @@ export function prefixCut(text) {
 }
 
 const COMMENT = /^\s*\/\*/;
-/**
- * naming.cssBlocks inside one section: [{ start, end, block }] covering `text`, block null for the section's own rules.
- * A statement is a depth-0 rule or at-rule with the comment and blank lines right above it. A rule belongs to the first
- * block of this section whose selectors start it; an at-rule (@media, @keyframes) goes with the rule before it. Cuts
- * fall where the owner changes; parts.json keeps the byte order, so the served /style.css stays byte-identical.
- */
 export function blockCuts(text, blocks) {
   const lines = scanLines(text); const raw = text.split('\n'); const out = [];
   let owner; let prevCode = null; let lead = -1;
@@ -84,12 +68,6 @@ export function blockCuts(text, blocks) {
   return out.filter((c) => c.end > c.start);
 }
 
-/**
- * Parts: [{ feature, file, text, line }] in source order; problems for unmapped/ambiguous titles and over-cap sections.
- * One unit per section; a unit under naming.minLines joins its same-feature neighbour (the previous one, else the next);
- * names are the shortest unique heading prefix per folder (D9). A unit over the cap is cut at its most common class
- * prefix when naming.cssPrefixes names it, else at blank lines with a problem (it needs a recorded raise).
- */
 export function splitCss(css, map, cap = 1000) {
   const naming = { ...NAMING_DEFAULTS, ...map?.naming };
   const secs = sections(css); const problems = []; const text = css.split('\n');
@@ -99,7 +77,7 @@ export function splitCss(css, map, cap = 1000) {
   secs.forEach((s, k) => {
     const f = map ? featureForCss(map, s.title) : 'shell';
     if (!f || f.startsWith('ambiguous:')) problems.push(`${f ? 'ambiguous' : 'unmapped'} CSS section: "${s.title}"${f ? ' → ' + f.slice(10) : ''} (ui/public/style.css:${s.line})`);
-    const under = text[s.line] ?? '';                       // the line right under the marker (s.line is 1-based)
+    const under = text[s.line] ?? '';
     units.push({ feature: f && !f.startsWith('ambiguous:') ? f : 'shell', heading: s.title, firstComment: /^\s*\/\*/.test(under) ? under : '',
       start: s.start, end: k + 1 < secs.length ? secs[k + 1].start : css.length });
   });
@@ -130,7 +108,7 @@ export function splitCss(css, map, cap = 1000) {
     const small = (x) => len(x) < naming.minLines;
     if (last && last.feature === u.feature && !last.fixedName && !u.fixedName && (small(u) || small(last)) && lineCount(css.slice(last.start, u.end)) <= cap) {
       last.end = u.end;
-      if (last.heading == null) Object.assign(last, { heading: u.heading, firstComment: u.firstComment });   // the text before the first marker
+      if (last.heading == null) Object.assign(last, { heading: u.heading, firstComment: u.firstComment });
     } else merged.push({ ...u });
   }
   const folders = new Map();
@@ -151,7 +129,6 @@ export function splitCss(css, map, cap = 1000) {
   return { parts, problems };
 }
 
-/** Split text over `cap` lines at depth-0 blank lines; a single rule over the cap stays whole (reported by the caller). */
 export function chunk(text, cap) {
   if (lineCount(text) <= cap) return [{ text, offset: 0 }];
   const lines = scanLines(text); const raw = text.split('\n'); const out = []; let from = 0; let fromLine = 0; let lastCut = -1;

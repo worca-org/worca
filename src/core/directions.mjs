@@ -1,71 +1,45 @@
-// src/core/directions.mjs
-// The direction inbox: <pipelineDir>/directions.ndjson, append-only, one JSON
-// object per line, three record shapes:
-//   {"id":"d3","ts":"…","source":"ui","text":"cut the roadmap section"}
-//   {"id":"d3","ts":"…","consumedBy":"x:n_build:2"}
-//   {"id":"d3","ts":"…","deliveredTo":"x:n_build:2"}
-// The host writes deliveries (the model answered in an execution whose prompt held
-// the direction); the agent writes consumptions; the ingress writes directions.
-// Append-only NDJSON is crash-safe and needs no lock for single-line POSIX
-// appends (run-log.mjs precedent). Three writers exist — the HTTP/chat ingress, the host's
-// delivery records and the agent's own consumption records — so every write is ONE appendFile of ONE
-// line; never read-modify-write. Readers tolerate a torn final line.
-import { appendFile, open, readFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
+import { appendRegularFile, openRegularFile, readRegularText } from './regular-file.mjs';
+import { ENDED_SET } from '../shared/run-status.mjs';
+import { DIRECTION_MAX_CHARS } from '../shared/run-limits.mjs';
+
+export { DIRECTION_MAX_CHARS };
 
 export const DIRECTIONS_FILE = 'directions.ndjson';
-/** Artifact kind indexed in the `artifacts` table (mirrors RUN_LOG_KIND). */
 export const DIRECTIONS_KIND = 'directions';
-export const DIRECTION_MAX_CHARS = 4000;
 
-/** Run statuses whose inbox no step will ever read again, so a direction posted
- *  now would be written and silently never applied. A PAUSED run is deliberately
- *  NOT one of them: resume replays directions.ndjson, which is the whole point of
- *  accepting a direction for a run that is not currently live.
- *
- *  Lives HERE because both surfaces that accept a direction must agree on it —
- *  the HTTP route (postDirection in ui/server.mjs) and the chat `/direct` command
- *  (command-router.mjs). They disagreed: chat resolved against a live-only set
- *  that excluded `paused`, so the one state the inbox exists for was refused on
- *  the one surface built for it. */
-export const DIRECTIONS_CLOSED = Object.freeze(new Set(['done', 'error', 'stopped']));
+export const DIRECTIONS_CLOSED = ENDED_SET;
 
 export function newDirectionId() {
   return 'd' + randomBytes(4).toString('hex');
 }
 
-/** A time read from the ledger as `toISOString()`, or null. The ledger is a file agents append to, so a time field
- *  holds whatever was written: free text (Date.parse accepts words in parentheses), an object or a huge string.
- *  Only a canonical string leaves this module. */
 export function isoTime(v) {
   if (typeof v !== 'string') return null;
   const ms = Date.parse(v);
   return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
 }
 
-// The leading newline rides in the SAME appendFile as the record (one write, still one append): an agent's own line
-// can lack its trailing newline, and a record glued to it would be one unreadable line that loses both. The reader
-// skips the blank line this leaves on a well-formed file.
+async function endsMidLine(file) {
+  let fh;
+  try { fh = await openRegularFile(file); } catch { return false; }
+  try {
+    const { size } = await fh.stat();
+    if (!size) return false;
+    const last = Buffer.alloc(1);
+    await fh.read(last, 0, 1, size - 1);
+    return last[0] !== 0x0a;
+  } catch { return false; } finally { await fh.close().catch(() => {}); }
+}
+
+// Why: An agent appends to this file from its own process: rewriting the file would lose a line it adds meanwhile.
 async function appendLine(pipelineDir, record) {
   const file = join(pipelineDir, DIRECTIONS_FILE);
-  let lead = '';
-  try {
-    const fh = await open(file, 'r');
-    try {
-      const { size } = await fh.stat();
-      if (size > 0) {
-        const b = Buffer.alloc(1);
-        await fh.read(b, 0, 1, size - 1);
-        if (b[0] !== 0x0a) lead = '\n';
-      }
-    } finally { await fh.close(); }
-  } catch { /* no inbox yet */ }
-  await appendFile(file, lead + JSON.stringify(record) + '\n', 'utf8');
+  await appendRegularFile(file, `${await endsMidLine(file) ? '\n' : ''}${JSON.stringify(record)}\n`);
   return record;
 }
 
-/** Append a user direction. `source` is 'ui' | 'cli' | 'chat:<platform>'. */
 export async function appendDirection(pipelineDir, { text, source = 'ui' }) {
   const clean = String(text || '').trim();
   if (!clean) throw Object.assign(new Error('direction text is required'), { code: 'EMPTY_DIRECTION' });
@@ -74,22 +48,45 @@ export async function appendDirection(pipelineDir, { text, source = 'ui' }) {
   });
 }
 
-/** Append a consumption record: `consumedBy` is the executionId (x:<node>:<n>). */
 export async function appendConsumption(pipelineDir, { id, consumedBy }) {
   return appendLine(pipelineDir, { id: String(id), ts: new Date().toISOString(), consumedBy: String(consumedBy) });
 }
 
-/** Append a delivery record: `deliveredTo` is the executionId whose prompt held the
- *  direction and whose model answered. Written by the host, never by the agent. */
 export async function appendDelivery(pipelineDir, { id, deliveredTo }) {
   return appendLine(pipelineDir, { id: String(id), ts: new Date().toISOString(), deliveredTo: String(deliveredTo) });
 }
 
-/** Tolerant reader: { directions: [...in file order], consumed: Map<id, string[]>,
- *  consumptions: Map<id, {by, at}[]>, deliveries: Map<id, {to, at}[]>, malformed: n }. */
+export function deliveryStamp(pipelineDir, { pending, executionId, onRecord = () => {} }) {
+  let records = null;
+  const write = async () => {
+    try {
+      const have = (await readDirections(pipelineDir)).deliveries;
+      for (const { id } of pending) {
+        if (have.get(id)?.some((x) => x.to === executionId)) continue;
+        await appendDelivery(pipelineDir, { id, deliveredTo: executionId });
+        onRecord(id);
+      }
+    } catch {}
+  };
+  return Object.assign(() => (records ??= write()), { settled: async () => { await records; } });
+}
+
+const fromMainModel = (e) => !!e && (e.parentId ?? null) === null
+  && (e.type === 'tool' || e.type === 'thinking' || (e.type === 'text' && !e.delta && (e.from == null || e.from === 'assistant')));
+
+export function deliveryWatch(delivered) {
+  let told = typeof delivered !== 'function';
+  const answered = () => {
+    if (told) return;
+    told = true;
+    try { void Promise.resolve(delivered()).catch(() => {}); } catch {}
+  };
+  return { answered, see: (e) => { if (!told && fromMainModel(e)) answered(); } };
+}
+
 export async function readDirections(pipelineDir) {
   let text = '';
-  try { text = await readFile(join(pipelineDir, DIRECTIONS_FILE), 'utf8'); } catch { /* no inbox yet */ }
+  try { text = await readRegularText(join(pipelineDir, DIRECTIONS_FILE)); } catch {}
   const directions = [];
   const consumed = new Map();
   const consumptions = new Map();
@@ -122,17 +119,13 @@ export function pendingDirections(parsed) {
 
 const CONSUMED_FUTURE_SLACK_MS = 60_000;
 
-/** Pure: one row per direction, in file order, with the furthest state it reached.
- *  `consumed` is the agent's own report, so a time that cannot be true (unparseable,
- *  before the direction was sent, or more than a minute ahead of `now`) is null; a valid one is
- *  returned as `toISOString()`, never as the agent's own string (Date.parse accepts free text in parentheses). */
 export function directionStates(parsed, { now = Date.now() } = {}) {
   const deliveries = parsed.deliveries || new Map();
   const consumptions = parsed.consumptions || new Map();
   return parsed.directions.map((d) => {
     const dels = deliveries.get(d.id) || [];
     const cons = consumptions.get(d.id) || (parsed.consumed?.get(d.id) || []).map((by) => ({ by, at: null }));
-    const sentMs = Date.parse(d.ts);   // NaN for a non-string
+    const sentMs = Date.parse(d.ts);
     let consumedAt = null;
     if (cons.length) {
       const ms = Date.parse(cons[0].at);
@@ -153,14 +146,6 @@ export function directionStates(parsed, { now = Date.now() } = {}) {
   });
 }
 
-/** The prompt block phases.runOpts appends. '' when nothing is pending, so the
- *  byte-equality prompt snapshots (test/graph-prompt-parity) are untouched.
- *
- *  `pipelineDir` is interpolated into the instruction as an ABSOLUTE path. The
- *  agent's cwd is the project worktree, not the run folder, so "append to
- *  directions.ndjson in the pipeline directory" gets the file created in the
- *  user's repo — after which _reconcileDirections finds no consumption record
- *  and reports every honored direction as never applied. */
 export function renderDirectionsBlock(pending, executionId, pipelineDir) {
   if (!Array.isArray(pending) || pending.length === 0) return '';
   const lines = pending.map((d) => `- **${d.id}** (${d.source}, ${d.ts}): ${d.text.replace(/\s+/g, ' ')}`);

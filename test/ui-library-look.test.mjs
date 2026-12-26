@@ -1,6 +1,3 @@
-// test/ui-library-look.test.mjs — feature CSS may place a library component; it may not change how it looks
-// (tools/kit/look-rules.mjs). Samples pin each detection rule; the real tree must match the list of known offenders
-// in test/fixtures/ui-debt/, which only shrinks. No DOM.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
@@ -20,7 +17,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const DEBT_DIR = join(ROOT, 'test/fixtures/ui-debt');
 
-// ---- samples -----------------------------------------------------------------------------------------------------
 const FEATURE = 'ui/public/runs/run-detail.css';
 const offenders = (css, js = '', html = '', file = FEATURE) => {
   const markup = markupIndex([{ file: 'ui/public/x.mjs', text: js }, { file: 'ui/public/x.html', text: html }], COMPONENTS);
@@ -64,13 +60,13 @@ test('outside override: a look property on a library class or a bare native cont
 
 test('outside override: placement passes, and so do the cases the rules exempt', () => {
   clean('.run-head .btn{margin:0 0 0 auto;width:120px;flex:1 1 auto;gap:4px;display:flex;position:relative;}');
-  clean('.card{padding:20px;}');          // height / min-height / padding do not count on a surface (D4)
-  clean('.card .on{color:red;}');         // a weak subject stands for a control, field or chip only
-  clean('.acc.green{background:red;}');   // `green` is a Badge tone only beside a badge base class
+  clean('.card{padding:20px;}');
+  clean('.card .on{color:red;}');
+  clean('.acc.green{background:red;}');
   clean('.nstat.done{color:red;}');
   clean('.x:not(.btn){background:red;}');
   clean('.a:has(.btn){background:red;}');
-  clean('.btn{background:red;}', '', '', 'ui/public/design-system/buttons-component.css'); // a library file
+  clean('.btn{background:red;}', '', '', 'ui/public/design-system/buttons-component.css');
   clean('.btn{background:red;}', '', '', 'ui/public/shell/self-hosted.css');
 });
 
@@ -85,18 +81,14 @@ test('height, min-height and padding count on a control, field and chip; opacity
 });
 
 test('local look: one failing sample per rule', () => {
-  // beside: in one class string with a library control, field or chip class
   assert.deepEqual(flagged('.rd-go{height:20px;}', 'const e = h("div", "btn rd-go");'), [`${FEATURE} | .rd-go | height`]);
   assert.deepEqual(flagged('.pp-send{color:red;}', '', '<span class="badge pp-send">x</span>'), [`${FEATURE} | .pp-send | color`]);
-  // control: on a button, select, textarea, input or summary, or role=button|tab|option|switch|menuitem
   assert.deepEqual(flagged('.zz{color:red;}', '', '<button class="zz">x</button>'), [`${FEATURE} | .zz | color`]);
   assert.deepEqual(flagged('.zq{color:red;}', '', '<input class="zq">'), [`${FEATURE} | .zq | color`]);
   assert.deepEqual(flagged('.zs{color:red;}', '', '<summary class="zs">x</summary>'), [`${FEATURE} | .zs | color`]);
   assert.deepEqual(flagged('.zr{color:red;}', '', '<div role="tab" class="zr">x</div>'), [`${FEATURE} | .zr | color`]);
   assert.deepEqual(flagged('.zr{color:red;}', '', '<div class="zr" role="menuitem">x</div>'), [`${FEATURE} | .zr | color`]);
-  // named: the last word is btn, button, badge, pill or chip
   for (const w of ['btn', 'button', 'badge', 'pill', 'chip']) assert.deepEqual(flagged(`.my-${w}{color:red;}`), [`${FEATURE} | .my-${w} | color`], w);
-  // a local look keeps its component for the message
   assert.equal(offenders('.my-pill{color:red;}').local[0].rule, 'named');
   assert.equal(offenders('.zz{color:red;}', '', '<button class="zz">x</button>').local[0].component, 'button');
   assert.equal(offenders('.rd-go{color:red;}', 'h("div", "btn rd-go")').local[0].component, 'button');
@@ -121,10 +113,21 @@ test('local look: every JS shape that puts a class on a control', () => {
   for (const [name, js] of Object.entries(shapes)) assert.deepEqual(flagged('.zz{color:red;}', js), [`${FEATURE} | .zz | color`], name);
 });
 
+test('local look: the shared button builders, under the name the file imports them by', () => {
+  const css = '.zz{color:red;}.save{color:red;}';
+  const at = [`${FEATURE} | .zz | color`];
+  assert.deepEqual(flagged(css, "import { button } from './dom.mjs';\nconst b = button(doc, 'save', { size: 'sm', cls: 'zz' });"), at, 'the text is not a class');
+  assert.deepEqual(flagged(css, "import { h, button as make } from '../dom.mjs';\nconst b = make(doc, 'save', {\n  cls: 'zz', icon: icon(doc, 'x', 16) });"), at, 'a bare class sits on a button');
+  assert.deepEqual(flagged(css, "import { makeButton } from './button.mjs';\nmakeButton(document, { label: 'save', hook: 'zz' });"), at, 'a hook takes no look');
+  clean(css, "import { button } from './dom.mjs';\nbutton(doc, 'save', { size: 'sm' });");
+  const { libOf, controlTag } = markupIndex([{ file: 'ui/public/x.mjs', text: "import { button } from './dom.mjs';\nbutton(doc, 'Go', { size: 'sm', variant: on ? 'primary' : 'quiet', cls: 'zz' });" }], COMPONENTS);
+  assert.deepEqual([...libOf.get('zz')].sort(), ['btn', 'btn-primary', 'btn-quiet', 'btn-sm']);
+  assert.deepEqual([...controlTag.get('zz')], ['button']);
+});
+
 test('local look: a btn(…) wrapper\'s label and title words are not classes', () => {
   clean('.view{padding:0;}.stack{color:red;}.run{color:red;}', "const btn = (doc, cls, text) => h(doc, 'button', cls, text);\nbtn(doc, 'btn btn-sm cr-delete-view', 'Delete view');\nbtn(doc, 'btn', 'Stop stack');");
   clean('.view{padding:0;}.stack{color:red;}', "btn('Fit workflow to view', '+', fit); btn('Stop stack', go); btn(doc, 'btn', 'view');");
-  // a local definition says which parameters are classes: here the second one
   const js = "function button(doc, cls, label, title) { return h(doc, 'button', cls, label); }\nbutton(doc, 'zz', 'view', 'stack');";
   assert.deepEqual(flagged('.zz{color:red;}.view{color:red;}.stack{color:red;}', js), [`${FEATURE} | .zz | color`]);
 });
@@ -146,13 +149,18 @@ test('local look: layout-only hooks, shared state words, strings that are not cl
   clean('.on{color:red;}.active{color:red;}.open{color:red;}.sel{color:red;}.hidden{color:red;}.mono{color:red;}.muted{color:red;}.has-x{color:red;}',
     '', '<button class="on active open sel hidden mono muted has-x is-y has-z">x</button>');
   clean('.zz{color:red;}', "const a = 'btn zz'; const b = ['btn', 'zz']; x.mode = 'zz'; const open = 'open';");
-  // `/*` inside a string must not blank the lines after it
   const js = "const g = '**/secrets/** and /* x';\nconst b = h('button', 'zz');\n";
   assert.deepEqual(flagged('.zz{color:red;}', js), [`${FEATURE} | .zz | color`]);
-  // a whole-line comment is not markup
   clean('.zz{color:red;}', "// h('button', 'zz');\n/* h('button', 'zz'); */\n * h('button', 'zz');");
-  // a plain string that is a class name, outside a class context
   clean('.zz{color:red;}', "const k = 'zz'; const l = ['zz'];");
+});
+
+test('local look: code after a string that holds a comment opener is read, and so is code after a stray backtick', () => {
+  const later = `\n${'const filler = 1;\n'.repeat(40)}`;
+  const at = [`${FEATURE} | .zz | color`];
+  assert.deepEqual(flagged('.zz{color:red;}', `const g = '**/secrets/**';\nconst b = h('button', 'zz');${later}/* later */`), at, 'a glob');
+  assert.deepEqual(flagged('.zz{color:red;}', `const b = h('button', s.replace(/\`/g, '') ? 'zz' : '');${later}const t = \`x\`;`), at, 'a regex');
+  assert.deepEqual(flagged('.zz{color:red;}', `const b = h('button', on // the \` key\n  ? 'zz' : '');${later}const t = \`x\`;`), at, 'a comment');
 });
 
 test('local look: the markup scan reads class contexts only', () => {
@@ -161,7 +169,6 @@ test('local look: the markup scan reads class contexts only', () => {
   assert.equal(flagged('.zz{color:red;}', 'const t = `<div class="btn ${x ? "zz" : ""}">`;').length, 1);
   assert.equal(flagged('.zz{color:red;}', 'm({ cls: "btn zz" });').length, 1);
   assert.equal(flagged('.zz{color:red;}', 'e.className = `btn ${on ? "zz" : ""}`;').length, 1);
-  // a class that sits beside a library class that is not a control, field or chip is not local
   clean('.zz{color:red;}', 'h("div", "card zz")');
 });
 
@@ -195,7 +202,6 @@ test('a permanent exception removes its entries and is reported as used', () => 
   assert.deepEqual([...r.usedExceptions], [0]);
 });
 
-// ---- messages ----------------------------------------------------------------------------------------------------
 test('the message names file, selector, property and component, and never the list of known offenders', () => {
   const r = offenders('.run-head .btn{height:30px;}.my-btn{color:red;}');
   const text = explain([...r.outside, ...r.local]);
@@ -230,7 +236,6 @@ test('an entry that turns from local to outside is the same entry', () => {
   assert.equal(after.outside.length, 1);
 });
 
-// ---- the registry (the parts the checks rely on) -----------------------------------------------------------------
 test('every guide heading under Components is a component or a pattern', () => {
   const guide = readFileSync(join(ROOT, 'docs/design-system.md'), 'utf8');
   const section = guide.slice(guide.indexOf('\n## Components\n'), guide.indexOf('\n## Patterns\n'));
@@ -345,7 +350,6 @@ test('addedSinceBase: an entry added, swapped in or changed fails; a moved style
   assert.ok(addedSinceBase(root, 'B', () => { throw new Error('no dir'); }).skip, 'a base with no lists is skipped');
 });
 
-// ---- the real tree -----------------------------------------------------------------------------------------------
 const real = collect(ROOT);
 const found = [...real.outside, ...real.local].map(debtKey).sort();
 const listed = baselineKeys(DEBT_DIR);
@@ -420,7 +424,6 @@ test('permanent exceptions: each has a reason and still matches code', () => {
   });
 });
 
-// ---- the debt tool -----------------------------------------------------------------------------------------------
 function fixtureRoot(css, js = '') {
   const root = tmpDir('kit-debt-');
   mkdirSync(join(root, 'ui/public/runs'), { recursive: true });
@@ -510,7 +513,6 @@ test('ui:debt --move renames a file\'s entries, and their start count when the f
   const start = JSON.parse(readFileSync(join(root, 'test/fixtures/ui-debt/start-counts.json'), 'utf8'));
   assert.deepEqual(start.counts, { chat: { outside: 1, local: 0 } });
   assert.deepEqual(start.start, { chat: { outside: 1, local: 0 } });
-  // an entry the new file does not hold stops the move
   const root2 = fixtureRoot({ 'runs/a.css': '.a .btn{height:1px;}' });
   run(root2, '--init');
   writeFileSync(join(root2, 'ui/public/chat/a.css'), '.other .btn{height:1px;}');
@@ -524,7 +526,7 @@ test('ui:debt --move keeps the total: an entry that changed label since the star
   run(root, '--init');
   const file = join(root, 'test/fixtures/ui-debt/start-counts.json');
   const start = JSON.parse(readFileSync(file, 'utf8'));
-  start.counts = { runs: { outside: 0, local: 1 } };                                   // it was `local` at the start; it is `outside` now
+  start.counts = { runs: { outside: 0, local: 1 } };
   writeFileSync(file, JSON.stringify(start));
   writeFileSync(join(root, 'ui/public/chat/a.css'), '.a .btn{height:1px;}');
   writeFileSync(join(root, 'ui/public/parts.json'), JSON.stringify({ version: 1, css: ['chat/a.css'], html: [], dirs: [] }));

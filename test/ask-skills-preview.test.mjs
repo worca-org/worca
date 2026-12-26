@@ -1,7 +1,3 @@
-// test/ask-skills-preview.test.mjs — skills registry §4.4/§7: POST /api/ask/mcp-preview's body gains `skills`
-// (mounted, plugins, skipped with the qualified name, message and why, started, layer) and every set row its skill counts;
-// the turn-end worktree notice names the skills a new worktree brings. Resolvers faked (P3 tests their rules), but one
-// row runs P3's real resolver over a fixed snapshot: the names it gives skipped rows reach the picker unchanged.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { askMcpPreview, askMcpJoinNotice } from '../src/core/ask/mcp.mjs';
@@ -26,7 +22,6 @@ const m = (setId, setName, pluginName, name, projects = []) => ({
   id: `skill:library:${name}`, name, qualifiedName: `${pluginName}:${name}`, pluginName, setId, setName, setSlug: setId === 'general' ? null : setId,
   dir: `/lib/${name}`, projects, description: `${name} help`, plugin: null,
 });
-// A skipped row as P3 writes it: its set's plugin name and the name the skill would load as.
 const sk = (setId, setName, pluginName, name, reason, skillId = `skill:library:${name}`) => ({ setId, setName, pluginName, qualifiedName: `${pluginName}:${name}`, skillId, name, reason });
 const SKILLS = () => ({
   mounted: [m('billing', 'Billing', 'billing', 'deploy-checklist', ['billing-00000001']), m('general', 'General', 'general', 'graphify')],
@@ -48,7 +43,6 @@ const SKILLS = () => ({
 const deps = (over = {}) => ({
   ...readers(), cachedTeamFor: () => null, cachedSkillTeamFor: async () => null,
   resolveRegistry: async () => MCP(), resolveSkillRegistry: async () => SKILLS(),
-  // MCP() skips nothing, so nothing may read the store: the skills block takes its names from the resolve.
   readMcpStore: async () => { throw new Error('the preview read the store again'); }, loadCatalog: async () => [],
   ...over,
 });
@@ -65,7 +59,7 @@ test('askMcpPreview: a skills block beside the MCP fields — mounted (no host p
   assert.deepEqual(p.skills.layer, { blocked: null, text: null });
   assert.equal(p.skills.newer, false);
   assert.deepEqual(p.skills.skipped.map((x) => [x.qualifiedName, x.reason, x.why, x.problem]), [
-    ['billing:db-migrations', 'off', skillSkipReasonText({ reason: 'off' }), false],          // P3's qualifiedName, unchanged
+    ['billing:db-migrations', 'off', skillSkipReasonText({ reason: 'off' }), false],
     ['billing:old', 'missing-skill', skillSkipReasonText({ reason: 'missing-skill' }), true],
     ['shop-set:notes', 'chat-off', skillSkipReasonText({ reason: 'chat-off' }), false],
     ['team-platfor:deploy-checklist', 'needs-consent', skillSkipReasonText({ reason: 'needs-consent' }), false],
@@ -86,9 +80,9 @@ test('askMcpPreview over the real P3 resolver: a skipped skill shows the plugin 
   const p = await askMcpPreview({ ctx: { pinned: true, projectKey: 'billing-00000001' }, off: null }, deps({ resolveSkillRegistry: real,
     cachedSkillTeamFor: async (t) => (t.projectKey === 'billing-00000001' ? team : null) }));
   assert.deepEqual(p.skills.skipped.map((x) => [x.setId, x.qualifiedName, x.reason]), [
-    ['shop', 'shop-set-2:notes', 'off'],                                          // `shop` is installed and `shop-set` is a set's slug
+    ['shop', 'shop-set-2:notes', 'off'],
     ['shop-set', 'shop-set:stock', 'off'],
-    ['team-acme-platform-9333', 'team-platfor:deploy-checklist', 'needs-consent'],   // provisional: no store.teams record
+    ['team-acme-platform-9333', 'team-platfor:deploy-checklist', 'needs-consent'],
   ]);
   assert.ok(!JSON.stringify(p).includes('/lib/'), 'no host path anywhere in the preview');
 });

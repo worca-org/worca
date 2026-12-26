@@ -1,20 +1,17 @@
-// test/cli-ui.test.mjs
-// `worca ui start|stop|restart|status` and the `--ui` alias. The probe-only arms
-// run against fake occupants (a Worca-shaped health server, a foreign server, a
-// free port); the lifecycle arm boots the REAL ui/server.mjs on a free port in
-// mock mode and drives start -> restart -> stop through the CLI.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { rm, readFile } from 'node:fs/promises';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdir, rm, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { useTempHome } from './helpers/temp-home.mjs';
-import { UI_HEALTH_NAME, probeUi, waitForUiState } from '../src/core/ui-instance.mjs';
+import { UI_HEALTH_NAME, probeUi, processAlive, waitForUiState } from '../src/core/ui-instance.mjs';
+import { UPDATE_EXIT_CODE, readUpdateRecord, writeUpdateRecord } from '../src/core/ui-update.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLI = resolve(__dirname, '..', 'src', 'cli', 'worca-cc.mjs');
@@ -41,7 +38,6 @@ function run(args, { home, extraEnv } = {}) {
   });
 }
 
-/** Start the CLI and keep it running (a `ui start` that spawns the real server). */
 function runDetachedCli(args, { home, extraEnv } = {}) {
   const env = { ...process.env, ...(extraEnv || {}) };
   if (home) env.WORCA_HOME = home;
@@ -60,6 +56,8 @@ async function serve(handler) {
 }
 const json = (res, code, body) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
 async function freePort() { const { port, close } = await serve(() => {}); await close(); return port; }
+const preload = (code) => ({ NODE_OPTIONS: `${process.env.NODE_OPTIONS || ''} --import=data:text/javascript,${encodeURIComponent(code)}` });
+const serverStandIn = (code) => preload(`if (/server\\.mjs$/.test(process.argv[1] || '')) { ${code}; await new Promise(() => {}); }`);
 
 test('ui help / bad verb / bad port', async () => {
   let r = await run(['ui', 'help']);
@@ -117,7 +115,6 @@ test('ui start against a running Worca: friendly block, exit 0, no server spawne
     assert.equal(r.code, 0);
     assert.match(r.stdout, /running at http:\/\/127\.0\.0\.1:\d+ \(pid 4242, v1\.0\.0\)/);
 
-    // PORT env is honoured when --port is absent.
     r = await run(['ui', 'status'], { home, extraEnv: { PORT: String(port) } });
     assert.equal(r.code, 0);
   } finally { await close(); }
@@ -144,9 +141,6 @@ test('ui start against another program: three-line conflict on stderr, exit 1', 
 });
 
 test('ui stop without --port never signals a Worca UI this WORCA_HOME did not start', { skip: process.platform === 'win32' && 'signal semantics differ on Windows' }, async () => {
-  // Incident 2026-10-02: no instance file, so the portless stop fell back to PORT
-  // (inherited 4317) and SIGTERMed the pid the real UI's /api/health reported.
-  // Here PORT points at a fake Worca UI reporting a bystander pid the test owns.
   const bystander = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' });
   let signalled = null;
   bystander.on('exit', (_c, sig) => { signalled = sig || 'exited'; });
@@ -161,7 +155,68 @@ test('ui stop without --port never signals a Worca UI this WORCA_HOME did not st
     assert.match(r.stderr, /does not name this server/);
     await new Promise((res) => setTimeout(res, 200));
     assert.equal(signalled, null, 'the bystander must not be signalled');
-  } finally { try { bystander.kill('SIGKILL'); } catch { /* gone */ } await close(); }
+  } finally { try { bystander.kill('SIGKILL'); } catch {} await close(); }
+});
+
+test('worca ui restart on a broken install refuses, and the UI that runs is left alone', async () => {
+  const asked = [];
+  const { port, close } = await serve((req, res) => {
+    asked.push(req.url);
+    if (req.url === '/api/health') return json(res, 200, { name: UI_HEALTH_NAME, version: '1.0.0', pid: 2 ** 30 });
+    json(res, 202, {});
+  });
+  try {
+    const home = await freshHome();
+    await mkdir(join(home, '.worca-cc'));
+    await writeFile(join(home, '.worca-cc', 'ui.json'), JSON.stringify({ pid: 2 ** 30, host: '127.0.0.1', port, token: 't' }));
+    const noYaml = preload(`import fs from 'node:fs'; const read = fs.readFileSync;
+      fs.readFileSync = (f, ...o) => { if (/node_modules.yaml.package\\.json$/.test(f)) throw new Error('not installed'); return read(f, ...o); };`);
+    const r = await run(['ui', 'restart'], { home, extraEnv: noYaml });
+    assert.equal(r.code, 1, r.stdout);
+    assert.match(r.stderr, /missing +yaml@/);
+    assert.deepEqual(asked, []);
+  } finally { await close(); }
+});
+
+test('worca ui --open keeps running on a machine that has no program to open a browser', { skip: process.platform === 'win32' && 'a PATH does not hide cmd.exe' }, async () => {
+  const home = await freshHome();
+  const port = await freePort();
+  const answersOnceThenEnds = serverStandIn(`const { createServer } = await import('node:http');
+    createServer((_q, res) => { res.end('{"name":"${UI_HEALTH_NAME}"}'); setTimeout(() => process.exit(0), 300); }).listen(process.env.PORT, '127.0.0.1')`);
+  const r = await run(['ui', '--open', '--port', String(port)], { home, extraEnv: { ...answersOnceThenEnds, PATH: home } });
+  assert.deepEqual([r.code, r.stderr], [0, '']);
+});
+
+test('SIGTERM during an update ends npm and `worca ui`, and no server is started again', { skip: process.platform === 'win32' && 'a shell script stands in for npm' }, async () => {
+  const home = await freshHome();
+  const [npmPid, starts, record] = ['npm.pid', 'starts', 'update.json'].map((f) => join(home, '.worca-cc', f));
+  writeUpdateRecord({ state: 'requested', from: '1.14.0', to: '1.15.0' }, record);
+  writeFileSync(join(home, 'npm'), `#!/bin/sh\necho $$ > "${npmPid}"\nexec sleep 60\n`, { mode: 0o755 });
+  const asksForTheUpdate = serverStandIn(`(await import('node:fs')).appendFileSync(${JSON.stringify(starts)}, 'x'); process.exit(${UPDATE_EXIT_CODE})`);
+  const ui = runDetachedCli(['ui', '--port', String(await freePort())], { home, extraEnv: { ...asksForTheUpdate, PATH: `${home}:${process.env.PATH}` } });
+  const guard = setTimeout(() => ui.child.kill('SIGKILL'), 20_000);
+  let pid = 0;
+  try {
+    pid = await waitFor(() => existsSync(npmPid) && Number(readFileSync(npmPid, 'utf8')));
+    ui.child.kill('SIGTERM');
+    assert.equal(await ui.exited, 130, ui.err());
+    await waitFor(() => !processAlive(pid));
+    assert.equal(readFileSync(starts, 'utf8'), 'x');
+    assert.equal(readUpdateRecord(record).state, 'failed');
+  } finally { clearTimeout(guard); ui.child.kill('SIGKILL'); if (processAlive(pid)) process.kill(pid); }
+});
+
+test('the code that finishes an update is loaded before npm replaces the files', () => {
+  const log = join(tmpDir('worca-cc-cli-ui-imports-'), 'imports.log');
+  const recorder = pathToFileURL(resolve(__dirname, 'helpers', 'import-recorder.mjs')).href;
+  const r = spawnSync(process.execPath, ['--import', recorder, CLI, '--version'], { env: { ...process.env, WORCA_TEST_IMPORT_LOG: log }, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const loaded = readFileSync(log, 'utf8').split('\n');
+  for (const file of ['ui-supervisor.mjs', 'ui-update.mjs']) assert.ok(loaded.some((url) => url.endsWith(`/src/core/${file}`)), file);
+});
+
+const waitForInstanceFileThatUiStopReads = (file, pid) => waitFor(async () => {
+  try { return JSON.parse(await readFile(file, 'utf8')).pid === pid; } catch { return false; }
 });
 
 test('lifecycle: real server start -> instance file -> restart (new pid) -> stop (graceful, exit 0)', { timeout: 90000 }, async () => {
@@ -184,7 +239,6 @@ test('lifecycle: real server start -> instance file -> restart (new pid) -> stop
     assert.equal(inst.port, port);
     assert.match(inst.token, /^[0-9a-f]{64}$/);
 
-    // stop/status/restart find the port from the instance file — no --port needed.
     let r = await run(['ui', 'status'], { home });
     assert.equal(r.code, 0, r.stdout + r.stderr);
     assert.match(r.stdout, new RegExp(`127\\.0\\.0\\.1:${port} \\(pid ${pid1}`));
@@ -200,15 +254,7 @@ test('lifecycle: real server start -> instance file -> restart (new pid) -> stop
         await new Promise((res) => setTimeout(res, 150));
       }
       assert.ok(pid2, `restart did not bring up a new server: ${second.out()} ${second.err()}`);
-      // The server answers /api/health before it writes ui.json; a portless stop in
-      // that window resolves PORT/4317 instead (incident 2026-10-02). Wait for the
-      // file to name the new server before relying on it.
-      let named = false;
-      for (let i = 0; i < 100 && !named; i++) {
-        try { named = JSON.parse(await readFile(file, 'utf8')).pid === pid2; } catch { /* not yet */ }
-        if (!named) await new Promise((res) => setTimeout(res, 50));
-      }
-      assert.ok(named, 'restarted server wrote its instance file');
+      await waitForInstanceFileThatUiStopReads(file, pid2);
       assert.match(second.out(), /Starting Worca UI/);
       assert.doesNotMatch(second.out(), /not running/, 'restart is quiet about the stop it just did');
 
@@ -218,8 +264,8 @@ test('lifecycle: real server start -> instance file -> restart (new pid) -> stop
       assert.equal(await second.exited, 0, `stopped server exits 0, stderr: ${second.err()}`);
       assert.ok(!existsSync(file), 'instance file removed on exit');
       assert.deepEqual(await probeUi({ port }), { state: 'free' });
-    } finally { try { second.child.kill('SIGKILL'); } catch { /* gone */ } }
-  } finally { try { first.child.kill('SIGKILL'); } catch { /* gone */ } }
+    } finally { try { second.child.kill('SIGKILL'); } catch {} }
+  } finally { try { first.child.kill('SIGKILL'); } catch {} }
 });
 
 test('node ui/server.mjs on a taken port: two lines, no stack, exit 1', { timeout: 60000 }, async () => {

@@ -1,13 +1,10 @@
-// test/history-workspace-members.test.mjs
-// A workspace History row carries per-member { affected, survived, pr } so the UI can
-// decide eligibility across ALL members (the primary-only survived/branch trap).
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { rm, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { _resetForTests } from '../src/core/db.mjs';
 import { _testing as gitInfo } from '../src/core/git-info.mjs';
-import { listAllPipelines, enrichPipelinesPr, persistMemberPrState, readMemberPrStates } from '../src/core/artifacts.mjs';
+import { listAllPipelines, enrichPipelinesPr, memberChangeFacts, persistMemberPrState, readMemberPrStates } from '../src/core/artifacts.mjs';
 import { setWatch, updateWatch } from '../src/core/pr-watch.mjs';
 import { seedWorkspacePipeline } from './helpers/db-seed.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -15,9 +12,9 @@ import { tmpDir } from './helpers/tmp.mjs';
 let home, prevHome, runId, runDir;
 const WK = 'wks-team-00000001';
 const M = [
-  { projectKey: 'api-00000001', projectDir: '/r/api', projectName: 'api' },   // primary: NO changes (frozen)
-  { projectKey: 'web-00000002', projectDir: '/r/web', projectName: 'web' },   // frozen: changed
-  { projectKey: 'doc-00000003', projectDir: '/r/doc', projectName: 'doc' },   // not in results.json -> live rev-list
+  { projectKey: 'api-00000001', projectDir: '/r/api', projectName: 'api' },
+  { projectKey: 'web-00000002', projectDir: '/r/web', projectName: 'web' },
+  { projectKey: 'doc-00000003', projectDir: '/r/doc', projectName: 'doc' },
 ];
 const BR = { 'api-00000001': { source: 'main', feature: 'f-api' }, 'web-00000002': { source: 'main', feature: 'f-web' },
   'doc-00000003': { source: 'main', feature: 'f-doc' } };
@@ -26,7 +23,7 @@ function stub({ ahead = '2' } = {}) {
   gitInfo.setRunner((cmd, args, opts = {}) => {
     const ok = (stdout) => Promise.resolve({ ok: true, stdout, stderr: '', code: 0 });
     if (cmd === 'gh' && args[0] === '--version') return ok('gh 2');
-    if (cmd === 'git' && args[0] === 'rev-parse') return ok('abc\n');                 // every branch exists
+    if (cmd === 'git' && args[0] === 'rev-parse') return ok('abc\n');
     if (cmd === 'git' && args[0] === 'for-each-ref') return ok(['f-api', 'f-web', 'f-doc'].map((b) => `refs/heads/${b} abc`).join('\n'));
     if (cmd === 'git' && args[0] === 'rev-list') return ok(opts.cwd === '/r/doc' ? `${ahead}\n` : '0\n');
     if (cmd === 'git' && args[0] === 'diff') return ok(' 1 file changed, 4 insertions(+), 1 deletion(-)\n');
@@ -75,6 +72,30 @@ test('members: frozen results win, live rev-list fills the gaps; primary-only fa
   assert.equal('pr' in by['web-00000002'], false, 'no withPr -> pr stays undefined (pending)');
 });
 
+test('members: results carried over from a lost checkout are no proof of a change; the branch decides', async () => {
+  const file = join(runDir, 'results.json');
+  const saved = await readFile(file, 'utf8');
+  const results = JSON.parse(saved);
+  results.perProject['web-00000002'].carriedOver = true;
+  results.perProject['doc-00000003'] = { summary: { filesNew: 1 }, carriedOver: true };
+  await writeFile(file, JSON.stringify(results));
+  try {
+    stub();
+    const row = (await listAllPipelines()).find((p) => p.id === runId);
+    const facts = await memberChangeFacts({ target: 'workspace', workspace_meta: null }, M.map((m) => ({ ...m, br: BR[m.projectKey] })), results);
+    for (const [key, affected, frozen] of [['api-00000001', false, true], ['web-00000002', false, false], ['doc-00000003', true, false]]) {
+      const m = row.members.find((x) => x.memberKey === key);
+      assert.deepEqual([m.affected, m.diffFrozen, facts.get(key).affected], [affected, frozen, affected], key);
+    }
+  } finally { await writeFile(file, saved); }
+});
+
+test('members: with no answer from git a member is unknown, never unchanged', async () => {
+  gitInfo.setRunner(() => Promise.resolve({ ok: false, stdout: '', stderr: 'fatal: bad revision', code: 128 }));
+  const facts = await memberChangeFacts({ target: 'workspace', workspace_meta: null }, [{ ...M[2], br: BR['doc-00000003'] }], null);
+  assert.equal(facts.get('doc-00000003').affected, null);
+});
+
 test('lite rows carry no members (no git)', async () => {
   stub();
   const row = (await listAllPipelines({ lite: true })).find((p) => p.id === runId);
@@ -98,8 +119,6 @@ test('enrichPipelinesPr resolves + persists per member and sends a rollup; a clo
 
 test('a persisted member pr_url is used (repo-agnostic view) for that member', async () => {
   persistMemberPrState(runId, 'doc-00000003', { url: 'https://github.com/o/doc/pull/3', number: 3, state: 'OPEN' });
-  // `gh pr view <url>` answers BY URL (args[2]) — web's persisted pull/8 must not come
-  // back as doc's PR (v2 review m8).
   const VIEW = {
     'https://github.com/o/doc/pull/3': '{"number":3,"state":"MERGED","url":"https://github.com/o/doc/pull/3"}',
     'https://github.com/o/web/pull/8': '{"number":8,"state":"OPEN","url":"https://github.com/o/web/pull/8"}',
@@ -125,9 +144,6 @@ test('a persisted member pr_url is used (repo-agnostic view) for that member', a
 
 test('a legacy workspace row (no workspace_meta.projects) keeps its primary-only pr and gets members: []', async () => {
   const primary = tmpDir('worca-cc-wsm-legacy-');
-  // The 4th argument feeds the workspace STORE META (projectPaths[0] = primary = the row's
-  // repoDir). `state` carries no `projects`, so workspace_meta.projects stays [] — the
-  // pre-member-facts shape (see the grounding table's seedWorkspacePipeline note).
   const legacy = await seedWorkspacePipeline(primary, 'wks-old-00000009', {
     title: 'Old WS', status: 'done', branch: { source: 'main', feature: 'f-old' },
   }, [{ projectKey: 'old-00000009', projectDir: primary, projectName: 'old' }]);
@@ -165,14 +181,12 @@ test('a live Watch PR fix round marks that member PR fixing, in the enrich batch
   assert.equal(prOf(row.members, 'web-00000002').fixing, true, 'the History row reads the same');
 });
 
-// Quota: git answers, every `gh pr …` call fails.
 function stubQuota() {
   gitInfo.setRunner((cmd, args) => {
     const ok = (stdout) => Promise.resolve({ ok: true, stdout, stderr: '', code: 0 });
     if (cmd === 'gh' && args[0] === '--version') return ok('gh 2');
     if (cmd === 'gh' && args[0] === 'pr') return Promise.resolve({ ok: false, stdout: '', stderr: 'GraphQL: API rate limit exceeded', code: 1 });
     if (cmd === 'git' && args[0] === 'rev-parse') return ok('abc\n');
-    // Local branches only: no remote-tracking ref, so a member with nothing stored is "never pushed", not unknown.
     if (cmd === 'git' && args[0] === 'for-each-ref') return ok(args.some((a) => a.startsWith('refs/remotes/*/')) ? ''
       : ['f-api', 'f-web', 'f-doc'].map((b) => `refs/heads/${b} abc`).join('\n'));
     return ok('');
@@ -181,7 +195,7 @@ function stubQuota() {
 
 test('a failed member lookup resends its stored PR stale and never clears it', async () => {
   const WEB9 = 'https://github.com/o/web/pull/9';
-  persistMemberPrState(runId, 'web-00000002', { url: WEB9, number: 9, state: 'OPEN' });   // a merged one is never asked again
+  persistMemberPrState(runId, 'web-00000002', { url: WEB9, number: 9, state: 'OPEN' });
   const before = readMemberPrStates(runId);
   const fresh = await seedWorkspacePipeline(tmpDir('worca-cc-wsm-fresh-'), WK, {
     title: 'WS fresh', status: 'done', workspaceName: 'Team', projects: M, projectKeys: M.map((m) => m.projectKey), branches: BR,
@@ -197,7 +211,7 @@ test('a failed member lookup resends its stored PR stale and never clears it', a
   assert.equal(prOf('web-00000002').url, WEB9);
   assert.equal(prOf('web-00000002').stale, true);
   assert.equal(prOf('api-00000001'), null, 'nothing stored for this member: null');
-  assert.equal(it.pr.state, 'MERGED');   // the rollup: another member's PR is merged
+  assert.equal(it.pr.state, 'MERGED');
   assert.equal(it.pr.stale, true);
   assert.deepEqual(readMemberPrStates(runId), before, 'a failed lookup writes nothing');
   assert.equal(items.find((x) => x.id === fresh.id), undefined, 'every member failed, nothing stored: the row is omitted');
@@ -206,7 +220,7 @@ test('a failed member lookup resends its stored PR stale and never clears it', a
 
 test('History rows: a failed member lookup keeps that member’s stored PR, stale', async () => {
   const WEB9 = 'https://github.com/o/web/pull/9';
-  persistMemberPrState(runId, 'web-00000002', { url: WEB9, number: 9, state: 'OPEN' });   // a merged one is never asked again
+  persistMemberPrState(runId, 'web-00000002', { url: WEB9, number: 9, state: 'OPEN' });
   const before = readMemberPrStates(runId);
   stubQuota();
   const row = (await listAllPipelines({ withPr: true })).find((p) => p.id === runId);

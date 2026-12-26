@@ -1,7 +1,3 @@
-// test/ask-markdown.test.mjs — the sandboxed markdown pipeline (spec §10.7)
-// against the REAL pinned marked@18.0.10 + dompurify@3.4.16 under jsdom.
-// npm ci is a prerequisite — without it both imports fail for reasons
-// unrelated to this module.
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -170,6 +166,17 @@ test('ask-markdown: hostile hljs output is rejected — code stays plain', async
   assert.equal(host.querySelector('img'), null);
   assert.equal(host.querySelector('.hljs-keyword'), null, 'the whole block is rejected, not partially applied');
   assert.equal(host.querySelector('code').textContent, 'const a = 1;\n');
+});
+
+test('ask-markdown: code stays plain when the highlighter lets one foreign tag, attribute or class through', async () => {
+  let html = '';
+  const r = await makeReady({ hljsLoader: { forLanguage: async (lang) => ({ lang, highlight: () => html }) } });
+  for (html of ['<b>const</b> a = 1;\n', '<span class="hljs-keyword" onclick="alert(1)">const</span> a = 1;\n', '<span class="btn">const</span> a = 1;\n']) {
+    const host = dom.window.document.createElement('div');
+    host.appendChild(r.render('```js\nconst a = 1;\n```').frag);
+    await r.highlight(host);
+    assert.equal(host.querySelector('code').innerHTML, 'const a = 1;\n', html);
+  }
 });
 
 test('ask-markdown: render() never throws on garbage', async () => {

@@ -1,8 +1,3 @@
-// test/api-workflow-test-plugins-off.test.mjs — workflow tests 3b, Task 3 (D70, D70a, D72): through the run handler (mock
-// engine). A Pretend try's spawns load no user settings; in a project try the project's own hooks and plugins are off in the
-// checkout, its other settings, agents and CLAUDE.md stay, and none of it is in what the try changed. A Real try keeps both.
-// Final review E2: a skill Worca mounts after that (here the projects root's) loses its frontmatter hooks in a Pretend try,
-// project or not, and keeps them in a Real try and a normal run.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -20,12 +15,10 @@ useTempHome(after);
 let homeDir, prevHome, prevEnv, srv, base, runs, _testing, artifacts, real, key, pin, copyDir, settled, executor, realRunClaude, stopRun;
 const extra = [];
 const spawns = [];
-// E2: the projects root's skill, with a frontmatter hook, and what each spawn found mounted in its working folder.
 const ROOT_SKILL = '---\nname: hooky\ndescription: d\nhooks:\n  Stop:\n    - hooks:\n        - type: command\n          command: echo hi\n---\nbody\n';
 const ROOT_SKILL_OFF = '---\nname: hooky\ndescription: d\n---\nbody\n';
 const mountedSkill = new Map();
 let prevRoot, rootDir, prevManaged, libSkillFile;
-// Final review O3: a skill with a frontmatter hook in the person's General set, and what each spawn's --plugin-dir held.
 const SET_SKILL = '---\nname: hookyset\ndescription: d\nhooks:\n  Stop:\n    - hooks:\n        - type: command\n          command: echo hi\n---\nbody\n';
 const SET_SKILL_OFF = '---\nname: hookyset\ndescription: d\n---\nbody\n';
 const setSkill = new Map();
@@ -48,8 +41,6 @@ const GRAPH = {
 };
 const PROJECT_SETTINGS = { hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'echo hi' }] }] }, enabledPlugins: { 'p@m': true },
   permissions: { allow: ['Bash(npm test:*)'] } };
-// D70a: a try loads the run's own sources minus the user's. This hermetic home keeps no sign-in in its user settings, so a
-// run here is project-only, and so is a Pretend try's spawn.
 const RUN_SOURCES = ['project'];
 
 before(async () => {
@@ -67,16 +58,15 @@ before(async () => {
   writeFileSync(join(rootDir, '.claude', 'skills', 'hooky', 'SKILL.md'), ROOT_SKILL);
   prevRoot = process.env.WORCA_PROJECTS_ROOT;
   process.env.WORCA_PROJECTS_ROOT = rootDir;
-  executor._testing.runClaude = async (o) => {   // every agent spawn's options, and the root skill it found mounted
+  executor._testing.runClaude = async (o) => {
     spawns.push(o);
     const f = join(String(o.cwd || ''), '.claude', 'skills', 'hooky', 'SKILL.md');
     mountedSkill.set(o, existsSync(f) ? readFileSync(f, 'utf8') : null);
     setSkill.set(o, setSkillOf(o));
     return realRunClaude(o);
   };
-  // O3: the library skill through the real import, in General (every target's set unless left out).
   prevManaged = process.env.WORCA_CLAUDE_MANAGED_SETTINGS;
-  process.env.WORCA_CLAUDE_MANAGED_SETTINGS = join(homeDir, 'no-managed.json');   // sideloading allowed whatever this machine says
+  process.env.WORCA_CLAUDE_MANAGED_SETTINGS = join(homeDir, 'no-managed.json');
   const setSrc = join(tmpDir('worca-cc-wftpoff-set-'), 'hookyset');
   extra.push(dirname(setSrc));
   mkdirSync(setSrc);
@@ -91,7 +81,7 @@ before(async () => {
   await putSkillMember('general', entry.id, { enabled: true }, { entry, siblingNames: [] });
   libSkillFile = join(entry.dir, 'SKILL.md');
   const mod = await import('../ui/server.mjs');
-  ({ runs, _testing, stopRun } = mod);
+  ({ _testing, _testing: { ctx: { runs, stopRun } } } = mod);
   settled = runSettled({ runs, answerRun: _testing.answerRun });
   artifacts = await import('../src/core/artifacts.mjs');
   srv = http.createServer(mod.app);
@@ -106,7 +96,7 @@ before(async () => {
   key = (await import('../src/core/store.mjs')).projectKey(real);
   const { pinStart } = await import('../src/core/workflow-tests/project-copy.mjs');
   pin = await pinStart({ key, name: 'tickets', projectDir: real });
-  copyDir = join(homeDir, '.worca-cc', 'workflow-tests', 'repos', key);   // worcaHome() is <WORCA_HOME>/.worca-cc
+  copyDir = join(homeDir, '.worca-cc', 'workflow-tests', 'repos', key);
   assert.equal((await post('/api/workflows', GRAPH)).status, 201);
 });
 after(async () => {
@@ -152,27 +142,23 @@ test('a Pretend project try: no user settings on any spawn; the project\'s hooks
   const paths = [...results.newFiles, ...results.changedFiles].map((f) => f.path);
   assert.ok(paths.includes('src/feature.mjs'), 'the mock implementer\'s work is the change');
   assert.ok(!paths.includes('.claude/settings.json'), 'Worca\'s switch-off is not');
-  // 3b Task 6 (D73): so the scope checks do not count it either.
   const { projectChanges } = await import('../src/core/workflow-tests/result.mjs');
   const { runCheck } = await import('../src/shared/workflow-tests/checks.mjs');
   const changes = projectChanges(results);
   assert.ok(!changes.touched.some((p) => p.startsWith('.claude/')), 'the change list has no .claude file');
   assert.equal(runCheck({ kind: 'unchanged', patterns: ['.claude/**'] }, { changes }).met, true);
   assert.equal(runCheck({ kind: 'under', dirs: ['src/', 'test/'] }, { changes }).met, true, JSON.stringify(changes.touched));
-  // The mock implementer writes exactly two files (src/feature.mjs, test/feature.test.mjs): two is Met, one is Not met.
   assert.deepEqual(changes.touched, ['src/feature.mjs', 'test/feature.test.mjs']);
   assert.deepEqual(runCheck({ kind: 'max-files', max: 2 }, { changes }), { met: true, value: '2 files' });
   assert.deepEqual(runCheck({ kind: 'max-files', max: 1 }, { changes }), { met: false, value: '2 files' });
   assert.equal(git(copyDir, 'show', `${br.feature}:.claude/settings.json`), JSON.stringify(PROJECT_SETTINGS, null, 2), 'nor is it committed');
   assert.equal(repoSnapshot(real), was, 'nothing in the person\'s repository changed');
-  // E2: the projects root's skill, mounted after the switch-off, is a copy without its hooks; the person's file keeps them.
   for (const o of mine) assert.equal(mountedSkill.get(o), ROOT_SKILL_OFF);
   assert.equal(readFileSync(join(rootDir, '.claude', 'skills', 'hooky', 'SKILL.md'), 'utf8'), ROOT_SKILL);
   assert.ok(!paths.some((p) => p.startsWith('.claude/skills/hooky')), 'the mount is not a change of the try');
   const { readRunManifest } = await import('../src/core/run-manifest.mjs');
   const warnings = (await readRunManifest(entry.orch.runRoot))?.warnings || [];
   assert.ok(!warnings.some((w) => /modified mounted skill `hooky`/.test(w)), `Worca's own strip is not an agent's edit: ${JSON.stringify(warnings)}`);
-  // O3: the General set's skill reaches the spawn through --plugin-dir without its hooks; the library keeps them.
   for (const o of mine) assert.equal(setSkill.get(o), SET_SKILL_OFF);
   assert.equal(readFileSync(libSkillFile, 'utf8'), SET_SKILL);
 });
@@ -181,7 +167,6 @@ test('a Real project try keeps them: user settings as a normal run loads them, a
   const { row, br, mine } = await projectTry('real', 'Test: Ticket 482 · try 2');
   assert.equal(row.status, 'done');
   assert.ok(mine.length > 0);
-  // #943: a normal run is project-only here too; a Real try is a normal run's spawn (no pluginsOff, no carry).
   for (const o of mine) { assert.deepEqual(o.settingSources, RUN_SOURCES); assert.equal('pluginsOff' in o, false); }
   assert.deepEqual(JSON.parse(readFileSync(join(br.worktreeDir, '.claude', 'settings.json'), 'utf8')), PROJECT_SETTINGS);
   for (const o of mine) assert.equal(mountedSkill.get(o), ROOT_SKILL, 'E2: a Real try mounts the root skill as a normal run does');
@@ -222,10 +207,6 @@ test('a switch-off Worca cannot write: no step runs, and the try is Worca\'s pro
   const { PLUGINS_OFF_STAGE } = await import('../src/core/workflow-tests/project-claude-settings.mjs');
   const { worcaProblemOf, pauseVerdict } = await import('../src/core/workflow-tests/runner.mjs');
   const { TRY_SETUP_STAGE } = await import('../src/core/workflow-tests/shell-step.mjs');
-  // The person's setup (which runs first) leaves the settings file and its .claude folder read-only: Worca's write then
-  // fails (EACCES / EPERM). Both, because Worca replaces the file through a temp file and a rename (M6, 4435f05ca): on Linux
-  // and macOS a rename replaces a read-only file, so only the read-only folder (no temp file can be made in it) refuses the
-  // write; on Windows a folder's read-only flag refuses nothing, and the rename over the read-only file is what fails.
   const setupCmd = 'node -e "const fs=require(\'fs\');fs.chmodSync(\'.claude/settings.json\',0o444);fs.chmodSync(\'.claude\',0o555)"';
   const from = spawns.length;
   const out = await _testing.invokeStartRun(await projectBody('Test: Ticket 482 · try 3'), null,
@@ -245,8 +226,8 @@ test('a switch-off Worca cannot write: no step runs, and the try is Worca\'s pro
     assert.equal(spawns.slice(from).filter((o) => String(o.cwd || '').startsWith(br.worktreeDir)).length, 0, 'before any step');
   } finally {
     const { chmodSync } = await import('node:fs');
-    try { chmodSync(join(br.worktreeDir, '.claude'), 0o755); } catch { /* already gone */ }   // first: the cleanup removes its files
-    try { chmodSync(join(br.worktreeDir, '.claude', 'settings.json'), 0o644); } catch { /* already gone */ }
+    try { chmodSync(join(br.worktreeDir, '.claude'), 0o755); } catch {}
+    try { chmodSync(join(br.worktreeDir, '.claude', 'settings.json'), 0o644); } catch {}
     await stopRun(out.body.runId).catch(() => {});
   }
 });

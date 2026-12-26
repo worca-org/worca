@@ -1,11 +1,6 @@
-// src/core/engines/mock.mjs
-// The offline mock engine: deterministic role writers keyed by the MOCK_* marker
-// protocol (see the header of src/core/claude-runner.mjs). Spawns nothing.
 import { writeFile, mkdir, appendFile, readFile, access, readdir } from 'node:fs/promises';
 import { constants as FS, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-// The offline classifier and the shape normalizer the mock ask role answers
-// propose_workflow with — both pure (no DB, no spawn).
 import { mockShapeFor } from '../auto/recipes.mjs';
 import { normalizeShape } from '../../shared/graph/assemble.mjs';
 import { extractChecklist } from '../../shared/review/checklist.mjs';
@@ -16,23 +11,18 @@ import { safeEmit } from './spawn.mjs';
 import { writeMockC4 } from '../c4-mock.mjs';
 import { demoAskReply, demoChunks } from '../demo-scenario.mjs';
 import { runMockDesign } from './mock-design.mjs';
-import { validateDesignQuestions } from '../ask/design-payload.mjs';
+import { abortError } from '../async-util.mjs';
+import { parseJsonOr } from '../json-file.mjs';
+import { validateDesignQuestions } from '../design/chat/design-payload.mjs';
 
 export const MOCK_SPAWN_LOG_MAX = 500;
 export const mockSpawnLog = [];
-// `execEnv` (the sandbox id of an e2b run) and `resume` join the record only when present: a local
-// mock spawn's record keeps its three keys (deep-equal pins in the engine tests).
 export function recordMockSpawn({ engine, sandbox, model, execEnv, resume } = {}) {
   mockSpawnLog.push({ engine: engine || 'claude', sandbox: sandbox ?? null, model: model ?? null,
     ...(execEnv ? { execEnv } : {}), ...(resume ? { resume } : {}) });
   if (mockSpawnLog.length > MOCK_SPAWN_LOG_MAX) mockSpawnLog.splice(0, mockSpawnLog.length - MOCK_SPAWN_LOG_MAX);
 }
 
-// ── Mock execution ───────────────────────────────────────────────────────────
-
-/**
- * Parse "KEY: value" markers from the prompt (preferred) and systemPrompt.
- */
 function parseMarkers(prompt, systemPrompt) {
   const markers = {};
   const scan = (txt) => {
@@ -50,20 +40,8 @@ function parseMarkers(prompt, systemPrompt) {
   return markers;
 }
 
-/** Parse a MOCK_*_FORM marker's one-line JSON, or null. A malformed marker must
- *  degrade to the canned body, never throw inside the mock. */
-function tryParseMockJson(raw) {
-  try {
-    const v = JSON.parse(String(raw));
-    return v && typeof v === 'object' ? v : null;
-  } catch {
-    return null;
-  }
-}
+const tryParseMockJson = (raw) => parseJsonOr(raw, null, { accept: 'object' });
 
-/** The MOCK_ASK_FORM body, or null. MOCK_ASK_FORM_DATA (`<file>#<key>`) replaces its `data` with
- *  a JSON file an earlier card wrote into the pipeline dir (beside `askPath`), so a mock form shows
- *  what THIS run found; a missing file or key keeps the marker's own data. */
 async function mockFormBody(m, askPath) {
   const formBody = m.MOCK_ASK_FORM ? tryParseMockJson(m.MOCK_ASK_FORM) : null;
   if (formBody && m.MOCK_ASK_FORM_DATA && askPath) {
@@ -90,22 +68,11 @@ async function exists(p) {
   }
 }
 
-/** Emit a canned log line and yield to the event loop. */
 async function emitLog(onEvent, text) {
   safeEmit(onEvent, { type: 'assistant', text, raw: { mock: true, text } });
-  // Let consumers process the event; keeps mock async-realistic.
   await new Promise((r) => setTimeout(r, 0));
 }
 
-/**
- * The roles the offline mock runner can SERVE — one per arm of the role switch
- * below (the `ask` arm is the Ask-Worca assistant, not a writer role). Exported
- * because three consumers need the vocabulary and none of them may hard-code it:
- * meta v2 validation (an unknown `mockRole` is a warning + drop), GET /api/agents
- * (the Agents view's role picker) and the graph executor's mock-role chain.
- * test/mock-graph.test.mjs ("MOCK_WRITER_ROLES is exactly the writer switch case set") parses the
- * switch and pins the lockstep.
- */
 export const MOCK_WRITER_ROLES = new Set([
   'clarify', 'planner-plan', 'refiner', 'decomposer', 'implementer', 'reviewer', 'plan-review', 'code-review',
   'workspace-scan', 'agent-gen', 'workspace-reviewer', 'manual-tests-checklist', 'manual-web-ui-testing', 'memory-defrag',
@@ -114,39 +81,22 @@ export const MOCK_WRITER_ROLES = new Set([
   'requirements-review',
 ]);
 
-/** Named so the executor's mock-role chain and the switch cannot drift apart. */
 export const MOCK_ROLE_CLARIFY = 'clarify';
 export const MOCK_ROLE_DECOMPOSER = 'decomposer';
 
-/** The memory defragmenter's role, exported like the other two named roles (the switch below
- *  still uses the literal string: test/mock-graph.test.mjs parses the switch arms). */
 export const MOCK_ROLE_MEMORY_DEFRAG = 'memory-defrag';
 
-/**
- * The mock-fan-out roles (mirror the orchestrator's FANOUT_ELIGIBLE intent): the
- * roles whose real runs may spawn sub-agents. Keyed by the MOCK_ROLE strings.
- */
 const MOCK_FANOUT_ROLES = new Set([
   'planner-plan', 'refiner', 'implementer', 'plan-review',
   'workspace-reviewer', 'workspace-scan', 'workspace-usage', 'c4-architect',
 ]);
 
-/**
- * Emit a couple of fake sub-agent spawn (assistant.tool_use Agent) + finish
- * (user.tool_result) events for a fan-out-eligible role so the offline mock
- * exercises the sub-agent lifecycle indicator. No-op for other roles. The ids are
- * role-namespaced so concurrent mock nodes never collide on a tool_use id.
- */
 async function emitMockSubAgents(role, onEvent, signal) {
   if (!MOCK_FANOUT_ROLES.has(role)) return;
   const labels = ['investigate area A', 'investigate area B'];
-  const types = ['general-purpose', 'Explore'];   // exercise both a built-in and a named type
+  const types = ['general-purpose', 'Explore'];
   const ids = labels.map((_, i) => `mock_${role}_${i + 1}`);
 
-  // (1) MAIN-agent skill + MCP-tool use (no parent_tool_use_id) -> the step/group
-  // header gets a blue `skill:graphify` pill AND a green three-part
-  // `mcp:playwright:browser_snapshot` pill, so an offline run exercises BOTH pill
-  // kinds on the header row, not just the sub-agent rows (§7.6).
   safeEmit(onEvent, {
     type: 'assistant',
     raw: { type: 'assistant', message: { content: [
@@ -154,7 +104,6 @@ async function emitMockSubAgents(role, onEvent, signal) {
       { type: 'tool_use', id: `mock_${role}_mcp`, name: 'mcp__plugin_playwright_playwright__browser_snapshot', input: {} },
     ] } },
   });
-  // (2) Spawns (one assistant event carrying both Agent tool_use blocks).
   safeEmit(onEvent, {
     type: 'assistant',
     raw: { type: 'assistant', message: { content: ids.map((id, i) => ({
@@ -163,9 +112,6 @@ async function emitMockSubAgents(role, onEvent, signal) {
   });
   await new Promise((r) => setTimeout(r, 0));
   abortIfNeeded(signal);
-  // (3) The FIRST sub-agent uses a skill + TWO tools of the SAME MCP server (child
-  // stream: parent_tool_use_id). Two tools on one server is the §7.1 granularity
-  // change made visible offline: it yields TWO pills where it used to yield one.
   safeEmit(onEvent, {
     type: 'assistant',
     raw: { type: 'assistant', parent_tool_use_id: ids[0], message: { content: [
@@ -176,7 +122,6 @@ async function emitMockSubAgents(role, onEvent, signal) {
   });
   await new Promise((r) => setTimeout(r, 0));
   abortIfNeeded(signal);
-  // (4) Matching tool_result finishes.
   for (const id of ids) {
     safeEmit(onEvent, {
       type: 'user',
@@ -186,9 +131,6 @@ async function emitMockSubAgents(role, onEvent, signal) {
   }
 }
 
-// ── Ask Worca mock role (ask-worca-design.md §6.7) ───────────────────────────
-
-/** Emit a raw stream-json frame through the SAME envelope runClaudeProcess uses (the rl 'line' handler above). */
 export function emitRaw(onEvent, raw) {
   const cost = extractResultCost(raw);
   const text = extractText(raw);
@@ -196,23 +138,12 @@ export function emitRaw(onEvent, raw) {
 }
 
 const ASK_CONTEXT_BLOCK_RE = /\[worca context\][\s\S]*?\[\/worca context\]\s*/;
-// The Workflows chat's open canvas (canvas-summary.mjs; forged markers inside are rewritten, so the first end is its own).
 const COMPOSER_CANVAS_BLOCK_RE = /\[composer canvas\][\s\S]*?\[\/composer canvas\]\s*/;
-// #943: the transcript a fresh session gets after an engine switch (ask/prompt.mjs buildHandoffPrompt) leads the
-// prompt; the mock answers the turn's own message, so it skips the transcript and its fence.
 const ASK_HANDOFF_BLOCK_RE = /^Conversation so far in this chat\.[^\n]*\n(`{4,})text\n[\s\S]*?\n\1\n\n/;
-// Freeform chat context (ask/prompt.mjs renderChatContextPrompt): someone else's quoted messages after the user's words;
-// the mock answers the user's own words (forged delimiters inside are neutralised, so the first end is its own).
 const ASK_CHAT_CONTEXT_BLOCK_RE = /\s*\[chat context\][\s\S]*?\[\/chat context\]/;
-// Design chat (ask/design-payload.mjs renderDesignBlock): the open design's state and pins. A turn carrying it takes
-// the design arm; the mock answers the person's words, so the block is stripped from them (forged markers inside are
-// rewritten, so the first end is its own).
 const DESIGN_CHAT_BLOCK_RE = /\[design chat\][\s\S]*?\[\/design chat\]\s*/;
 
-/** Test seam: holdFrame(frame, index) may return a promise that holds a MOCK_SLOW turn after that
- *  frame until it settles (or the turn is aborted). Unset = the real 300 ms per frame. */
 export const _testing = { holdFrame: null };
-/** MOCK_SLOW's per-frame pace: WORCA_MOCK_SLOW_MS (50–5000, read per call so a test can set it), else 300 ms. */
 export function mockSlowMs() {
   const n = Number(process.env.WORCA_MOCK_SLOW_MS);
   return Number.isFinite(n) && n >= 50 && n <= 5000 ? Math.round(n) : 300;
@@ -225,70 +156,41 @@ function untilSettledOrAborted(p, signal) {
   return Promise.race([Promise.resolve(p), aborted]).finally(() => signal.removeEventListener('abort', onAbort));
 }
 
-/**
- * The offline Ask Worca assistant: frames in the shapes probed on claude 2.1.239
- * (system/init → message_start → text deltas → assistant blocks → tool_use /
- * tool_result pairs → message_delta → result), chosen from the USER text so
- * tests control the scenario. Never touches the filesystem, never reads prompt
- * markers, never spawns the MCP child. The limit / failure scenarios emit their
- * `result` frame and then REJECT exactly like the real CLI (exit 1, empty stderr).
- */
 async function mockAsk({ markers, prompt, cwd, onEvent, signal, resumeSessionId }) {
   const userText = String(prompt ?? '').replace(ASK_HANDOFF_BLOCK_RE, '').replace(ASK_CONTEXT_BLOCK_RE, '').replace(COMPOSER_CANVAS_BLOCK_RE, '').replace(ASK_CHAT_CONTEXT_BLOCK_RE, '').replace(DESIGN_CHAT_BLOCK_RE, '');
   const designBlock = (DESIGN_CHAT_BLOCK_RE.exec(String(prompt ?? '')) || [''])[0];
   let card = {};
   try { card = markers.MOCK_ASK_CARD ? JSON.parse(markers.MOCK_ASK_CARD) : {}; } catch { card = {}; }
   if (!card || typeof card !== 'object' || Array.isArray(card)) card = {};
-  // Chat flow C16: the server's card carries the two workflow ids "plan first" needs (the catalog's marks); they are
-  // never written here. Taken off the card, so no other arm sends them.
   const { planFirst: planPair, ...cardRest } = card;
   card = cardRest;
   const fail = /\bMOCK_FAIL\b/.test(userText);
   const maxTurns = /\bMOCK_MAX_TURNS\b/.test(userText);
   const maxBudget = /\bMOCK_MAX_BUDGET\b/.test(userText);
   const slow = /\bMOCK_SLOW\b/.test(userText);
-  // P3 (PD11): a workflow-card EVENT is matched first — it contains the words "workflow" and, when thenRun, "run",
-  // which would otherwise trip the two arms below. Then the workflow trigger, then the run proposal.
   const wfEvent = /^\s*\[worca event\] workflow card (card_[0-9a-f]{8}) (?:(declined)|saved as (\S+) "([^"]*)"; thenRun=(true|false))/.exec(userText);
-  // A metrics-card EVENT, then the metrics trigger — both before the run arm, whose \brun\b would otherwise fire on
-  // "include my runs"-style prose (it does not, \b stops at the s, but "propose" would).
   const tmEvent = /^\s*\[worca event\] (?:metrics|policy|model|mcp) card (card_[0-9a-f]{8}) (applied|declined|failed)/.exec(userText);
-  // Ask agent mode (#574): a command Ask ran ended. Before every later arm: the command text ("npm run dev") would trip them.
   const trEvent = /\[worca event\] terminal block (t-[0-9a-f]{10}:\d+) exited (\S+?);/.exec(userText);
-  // The metrics arm wants a CHANGE, not a question: "metrics" plus a verb of intent ("stop recording my metrics",
-  // "route ... to the metrics home"). A bare "which workspaces use team metrics?" gets the generic echo answer.
   const metrics = !wfEvent && !tmEvent && !trEvent && /\bmetrics\b/i.test(userText)
     && /\b(?:stop|start|turn|toggle|switch|record\w*|route|change|enable|disable|set)\b/i.test(userText);
-  // Scheduled runs (docs/scheduled-runs.md "Chat"): a schedule-card EVENT; a CHANGE to an existing schedule
-  // (its id in the text); or a new run to schedule ("schedule …"). All before the run arm, whose \brun\b would fire.
   const scEvent = /^\s*\[worca event\] schedule card (card_[0-9a-f]{8}) (applied|declined|failed)/.exec(userText);
   const scId = /\b(sch_[0-9a-f]{8}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/i.exec(userText);
   const scChange = !wfEvent && !tmEvent && !trEvent && !scEvent && !!scId && /\b(?:run now|move|delete|cancel|edit|change)\b/i.test(userText);
   const scNew = !wfEvent && !tmEvent && !trEvent && !scEvent && !scChange && /\bschedul/i.test(userText);
-  // The team-policy arm, the metrics rule: "policy" plus a verb of intent ("raise the policy cap to $30").
-  // It proposes an edit of the context project's per-pipeline cap: `$<n>` in the text, else $30.
   const policy = !wfEvent && !tmEvent && !trEvent && !metrics && !scEvent && !scNew && !scChange && /\bpolicy\b/i.test(userText)
     && /\b(?:raise|lower|set|change|edit|make|cap)\b/i.test(userText);
-  // A tracker task named by key ("fix jira bug PROJ-123"): the run's task is the issue (mock-source's
-  // fixture plugin), and "auto" asks for the Auto workflow. Folds into the schedule and run arms.
   const taskKey = !wfEvent && !tmEvent && !trEvent && !scEvent && /\b(?:issue|ticket|bug|task)\b/i.test(userText) ? /\b([A-Z][A-Z0-9]+-\d+)\b/.exec(userText) : null;
   const wantsAuto = /\bauto\b/i.test(userText);
   const workflow = !wfEvent && !tmEvent && !trEvent && !metrics && !policy && !scNew && !scChange && !taskKey && /\bworkflow\b/i.test(userText);
   const agents = !wfEvent && !tmEvent && !trEvent && /\bagents?\b/i.test(userText);
-  // Models (docs/models.md "Chat"): "add a local llama model" proposes a keyless llama.cpp entry; "remove model
-  // <id>" its removal. The parent re-validates the INPUT against the real catalog and mints the card.
   const modelAdd = !wfEvent && !tmEvent && !trEvent && !scEvent && /\bllama\b/i.test(userText) && /\b(?:add|register)\b/i.test(userText);
   const modelRemove = !wfEvent && !tmEvent && !trEvent && !scEvent && !modelAdd ? /\bremove model ([A-Za-z0-9._-]+)/i.exec(userText) : null;
-  // Freeform chat (D5): MOCK_CHOICE / MOCK_TEXT_Q ask a question card; its answer event replies with the answer.
   const qEvent = /^\s*\[worca event\] question card (card_[0-9a-f]{8}) answered: (.*)$/m.exec(userText);
   const qChoice = !qEvent && /\bMOCK_CHOICE\b/.test(userText);
   const qText = !qEvent && !qChoice && /\bMOCK_TEXT_Q\b/.test(userText);
-  // Chat flow C16: the words "plan first" make one growing sequence (propose_run_sequence with plansFirst and a large
-  // size), when the server's card names the two workflows. Never on a woken turn's event text.
   const planFirst = !!(planPair && typeof planPair.planning === 'string' && typeof planPair.build === 'string')
     && !/^\s*\[worca event\]/.test(userText) && /\bplans? (?:it )?first\b/i.test(userText);
   const propose = !planFirst && !wfEvent && !tmEvent && !trEvent && !scEvent && !workflow && !metrics && !policy && !scNew && !scChange && !modelAdd && !modelRemove && !qEvent && !qChoice && !qText && (!!taskKey || /\b(propose|start|run)\b/i.test(userText));
-  // The proposal both arms send: a brief, or the task reference instead of one.
   const proposal = () => {
     if (!taskKey) return { ...card, ...(wantsAuto ? { workflowId: 'wf_auto' } : {}) };
     const { brief: _brief, ...rest } = card;
@@ -318,12 +220,8 @@ async function mockAsk({ markers, prompt, cwd, onEvent, signal, resumeSessionId 
     usage: USAGE, modelUsage: {}, permission_denials: [], terminal_reason: 'completed', result: ANSWER, ...over });
   const MSG1 = 'msg_mock_ask_1';
   const MSG2 = 'msg_mock_ask_2';
-  // The turn's reply. Every arm answers ANSWER except the design arm, which sets its own.
   let replyText = ANSWER;
 
-  // Design chat (P5): chosen on the person's words; the status and the pins are read from the block, since the
-  // words have it stripped. An answered questions card's event turn on a design with no plan shows `sections: none
-  // yet`, so it starts the build too. The mock writes each tool's result itself; it never runs the MCP child.
   const designCall = () => {
     if (/\bMOCK_DESIGN_CHAT\b/.test(userText)) return null;
     if (/\bMOCK_DESIGN_ASK\b/.test(userText)) {
@@ -331,7 +229,6 @@ async function mockAsk({ markers, prompt, cwd, onEvent, signal, resumeSessionId 
         options: [{ label: 'Plain', value: 'plain' }, { label: 'Playful', value: 'playful' }] }] };
       return { name: 'mcp__worca__design_questions', input, out: { ok: true, ...input, note: 'end your turn' } };
     }
-    // MOCK_DESIGN_FIELDS: the card's second shape, one of each kind of component, compiled as the real tool does.
     if (/\bMOCK_DESIGN_FIELDS\b/.test(userText)) {
       const input = { heading: 'A few things before the crew starts', fields: [
         { id: 'name', widget: 'text', label: 'What is the product called?', placeholder: 'Acme' },
@@ -367,13 +264,12 @@ async function mockAsk({ markers, prompt, cwd, onEvent, signal, resumeSessionId 
     return out;
   };
 
-  // Demo video (tools/demo/extension-video): a scripted answer instead of "[mock] …", only under WORCA_DEMO_SCENARIO.
   const demo = demoAskReply(userText);
   if (demo) {
     const text = demo.title || demo.answer;
     const usage = { ...USAGE, ...(demo.usage || {}) };
     const start = mstart(MSG1);
-    start.event.message.usage = usage;   // message_start carries its message under `event`
+    start.event.message.usage = usage;
     const answer = atext(MSG1, text);
     answer.message.usage = usage;
     const demoFrames = [init, start, ...demoChunks(text).map(delta), answer,
@@ -401,7 +297,6 @@ async function mockAsk({ markers, prompt, cwd, onEvent, signal, resumeSessionId 
       ? result({ subtype: 'error_max_turns', is_error: true, errors: ['Reached maximum number of turns (1)'], terminal_reason: 'max_turns', num_turns: 2, stop_reason: 'tool_use', result: undefined })
       : result({ subtype: 'error_max_budget_usd', is_error: true, errors: ['Reached maximum budget ($0.0001)'], terminal_reason: 'budget_exhausted', result: undefined }));
   } else if (designBlock) {
-    // L5.13: before every other arm, so words in a brief ("run", "agents", "workflow") cannot trip them.
     frames.push(...designFrames());
   } else {
     let answerMsg = MSG1;
@@ -419,9 +314,7 @@ async function mockAsk({ markers, prompt, cwd, onEvent, signal, resumeSessionId 
       answerMsg = MSG2;
     }
     if (workflow) {
-      // The result the real MCP child would return (plan PD1) — the parent re-assembles it with the real registry.
       const shape = normalizeShape(mockShapeFor(userText, { humanInLoop: true }));
-      // The card's target: a workspace-scoped chat carries workspaceId, a project chat projectKey — never both.
       const target = card.workspaceId ? { workspaceId: card.workspaceId } : { projectKey: card.projectKey || null };
       const targetName = card.workspaceId ? { workspaceName: null } : { projectName: null };
       const wfInput = { task: userText.slice(0, 2000), ...target, thenRun: /\brun\b/i.test(userText) };
@@ -432,8 +325,6 @@ async function mockAsk({ markers, prompt, cwd, onEvent, signal, resumeSessionId 
       answerMsg = MSG2;
     }
     if (metrics) {
-      // The MCP child's validation result (metrics-proposal.mjs): the parent re-validates the INPUT and mints the card,
-      // so a mock card always targets the context project's "Include my runs" switch (no git involved when applied).
       const tmInput = { kind: 'record', projectKey: card.projectKey || null, record: false, note: 'mock: stop recording my runs here' };
       frames.push(delta('[mock] '), delta('proposing '), delta('a metrics change'), atext(MSG1, 'Proposing a metrics change card.'),
         atool(MSG1, 'toolu_mock_metrics', 'mcp__worca__propose_metrics_change', tmInput),
@@ -449,8 +340,6 @@ async function mockAsk({ markers, prompt, cwd, onEvent, signal, resumeSessionId 
       answerMsg = MSG2;
     }
     if (scNew) {
-      // The parent re-validates the INPUT with the real validator: "every" in the text makes a weekday series,
-      // anything else a one-off two minutes out (short enough to watch the server start it).
       const every = /\bevery\b/i.test(userText);
       const input = { ...proposal(), ...(every ? { every: 'weekdays 02:00' } : { when: '+2m' }) };
       frames.push(...taskFrames(MSG1));
@@ -483,7 +372,6 @@ async function mockAsk({ markers, prompt, cwd, onEvent, signal, resumeSessionId 
       answerMsg = MSG2;
     }
     if (wfEvent) {
-      // Every event arm answers on MSG2: a second atext on MSG1 would REPLACE the first reply's text.
       if (wfEvent[2] === 'declined') {
         frames.push(delta('[mock] '), delta('declined'), atext(MSG1, 'Declined. Want another auto workflow, tell me what to change, or pick a saved workflow?'));
       } else if (wfEvent[5] === 'true') {
@@ -525,7 +413,6 @@ async function mockAsk({ markers, prompt, cwd, onEvent, signal, resumeSessionId 
       answerMsg = MSG2;
     }
     if (propose) {
-      // Chat flow C5: MOCK_CONFIRM sends the chat's confirm line; MOCK_OUTSIDE reads a web page first (the card then asks).
       const confirm = /\bMOCK_CONFIRM\b/.test(userText) ? { confirm: 'This deletes the old tables.' } : {};
       const outside = /\bMOCK_OUTSIDE\b/.test(userText)
         ? [atool(MSG1, 'toolu_mock_web', 'mcp__worca__web_fetch', { url: 'https://example.com/' }), uresult('toolu_mock_web', JSON.stringify({ ok: true, text: 'Example Domain' }))] : [];
@@ -551,9 +438,6 @@ async function mockAsk({ markers, prompt, cwd, onEvent, signal, resumeSessionId 
   }
   abortIfNeeded(signal);
   if (fail || maxTurns || maxBudget) {
-    // Probed on 2.1.239: these subtypes exit 1 with EMPTY stderr, so runClaudeProcess rejects with the
-    // stdout `result` text (MOCK_FAIL) or 'no stderr' (the limits). turn.mjs (P2) reads the
-    // reducer's resultSubtype before classifying the rejection.
     const err = new Error(`claude exited with code 1: ${fail ? 'mock failure' : 'no stderr'}`);
     err.errorClass = null;
     throw err;
@@ -562,32 +446,15 @@ async function mockAsk({ markers, prompt, cwd, onEvent, signal, resumeSessionId 
 }
 
 function abortIfNeeded(signal) {
-  if (signal?.aborted) {
-    const err = new Error('aborted');
-    err.name = 'AbortError';
-    throw err;
-  }
+  if (signal?.aborted) throw abortError('aborted');
 }
 
-/**
- * Offline mock: emits a few log lines and performs role-appropriate writes.
- */
 export async function runMock({ cwd, systemPrompt, prompt, onEvent, signal, resumeSessionId, workspaceWriteTargets, permissionMode }) {
   abortIfNeeded(signal);
-  // Ask Worca mock role (ask-worca-design.md §6.7): detected from the SYSTEM PROMPT
-  // ONLY and dispatched before any prompt-sourced marker is honoured — a chat
-  // message containing `MOCK_ASK: /x.json` (or any MOCK_* line) must never reach
-  // the MOCK_ASK file-write arm below, and the user text can never pick the role.
-  // `dontAsk` is the ask recipe's permission mode and has no legacy caller
-  // (spawn.mjs:20), so it takes the ask arm markers or not: a P2 turn that forgot
-  // `turn.mock` must not fall through to parseMarkers(prompt)/inferRole, where the
-  // chat text alone picks a role that writes to the scratch cwd.
   const sysMarkers = parseMarkers('', systemPrompt);
   if (sysMarkers.MOCK_ROLE === 'ask' || permissionMode === 'dontAsk') {
     return mockAsk({ markers: sysMarkers, prompt, cwd, onEvent, signal, resumeSessionId });
   }
-  // The Design roles (mock-design.mjs), the same way: from the system prompt only, before the writer switch, so they
-  // stay out of MOCK_WRITER_ROLES and a chat message can never pick one.
   if (String(sysMarkers.MOCK_ROLE || '').startsWith('design-')) {
     return runMockDesign({ role: sysMarkers.MOCK_ROLE, cwd, prompt, onEvent, signal, resumeSessionId, emit: (f) => emitRaw(onEvent, f) });
   }
@@ -595,8 +462,6 @@ export async function runMock({ cwd, systemPrompt, prompt, onEvent, signal, resu
   const role = m.MOCK_ROLE || inferRole(prompt, systemPrompt);
   const cycle = Number(m.MOCK_CYCLE || '1') || 1;
 
-  // Pause/Resume parity with the real runner: deterministic per-role session ids,
-  // and an assertable log line when a session is re-attached.
   const sessionId = `mock-session-${role || 'unknown'}-c${cycle}`;
   safeEmit(onEvent, { type: 'session', sessionId });
   if (resumeSessionId) await emitLog(onEvent, `[mock] resumed session ${resumeSessionId}`);
@@ -604,14 +469,8 @@ export async function runMock({ cwd, systemPrompt, prompt, onEvent, signal, resu
   await emitLog(onEvent, `[mock] starting role=${role || 'unknown'} cycle=${cycle}`);
   abortIfNeeded(signal);
 
-  // Ask-then-resume (spec 2026-07-11): asking replaces the role side effects
-  // for this invocation; the orchestrator gates the user and resumes. The
-  // session event above already fired, so the resume has a session id.
-  if (m.MOCK_ASK && permissionMode !== 'dontAsk') {   // belt and braces: dontAsk already took the ask arm above
+  if (m.MOCK_ASK && permissionMode !== 'dontAsk') {
     await ensureDir(m.MOCK_ASK);
-    // MOCK_ASK_FORM (ask-forms §4): a one-line {"form","data"} payload, written
-    // verbatim. Unparseable => the canned questions body, so a typo degrades to
-    // today's behaviour instead of writing garbage the gate then refuses.
     const formBody = await mockFormBody(m, m.MOCK_ASK);
     const body = formBody || {
       questions: [{ id: 'q1', question: `Mock question from ${role}?`, options: ['Option A', 'Option B'], allowFreeText: true }],
@@ -624,7 +483,6 @@ export async function runMock({ cwd, systemPrompt, prompt, onEvent, signal, resu
   }
 
   let text = `[mock] role ${role} complete`;
-  // B4 (D17): a Split challenge round is marked by its output file, whatever agent runs it.
   if (m.MOCK_SPLIT_CHALLENGE) {
     text = await mockSplitChallenge(m, cycle, onEvent);
     safeEmit(onEvent, { type: 'result', costUsd: 0, raw: { mock: true, type: 'result', total_cost_usd: 0 } });
@@ -653,8 +511,6 @@ export async function runMock({ cwd, systemPrompt, prompt, onEvent, signal, resu
       text = await mockPlanReview(m, cycle, onEvent, prompt);
       break;
     case 'code-review':
-      // A code role slice: the role mode with no prompt, so the plan's house-brief duplicate check finds nothing. It
-      // reports the plan's checklist (spec D7) like the plain reviewer; the orchestrator judges it on the merged verdict.
       text = await mockPlanReview(m, cycle, onEvent, '', { planChecklist: true });
       break;
     case 'workspace-scan':
@@ -685,8 +541,6 @@ export async function runMock({ cwd, systemPrompt, prompt, onEvent, signal, resu
       text = await mockGenericProducer(m, onEvent);
       break;
     case 'generic-verifier':
-      // Reuses the reviewer mock: writes MOCK_OUT md + MOCK_JSON verdict with the
-      // standard cycle-decreasing severity, so generic loops terminate offline.
       text = await mockReviewer(m, cycle, onEvent);
       break;
     case 'deck-builder':
@@ -710,23 +564,13 @@ export async function runMock({ cwd, systemPrompt, prompt, onEvent, signal, resu
   }
 
   abortIfNeeded(signal);
-  // Offline sub-agent indicator: for the fan-out-eligible roles, emit a couple of
-  // fake Task/Agent spawn tool_use blocks + matching tool_result finishes so
-  // `npm run smoke` exercises the sub-agent lifecycle (squares/pill) with no real
-  // claude. Shapes mirror the real stream: spawn = assistant.tool_use(Agent) with
-  // an id; finish = user.tool_result with that tool_use_id. Non-fan-out roles emit
-  // nothing, so their mock output is unchanged.
   await emitMockSubAgents(role, onEvent, signal);
   abortIfNeeded(signal);
-  // No model was called, so the truthful spend is $0. Emit a result event the
-  // orchestrator attributes to the current phase, so mock/demo runs still show
-  // a (zero) per-phase and total cost in the UI.
   safeEmit(onEvent, { type: 'result', costUsd: 0, raw: { mock: true, type: 'result', total_cost_usd: 0 } });
   await emitLog(onEvent, `[mock] done role=${role}`);
   return { text, exitCode: 0 };
 }
 
-/** Best-effort role inference if MOCK_ROLE is absent. */
 function inferRole(prompt, systemPrompt) {
   const hay = `${prompt}\n${systemPrompt}`.toLowerCase();
   if (hay.includes('clarif')) return 'clarify';
@@ -739,14 +583,7 @@ function inferRole(prompt, systemPrompt) {
 
 async function mockClarify(m, cycle, onEvent) {
   const out = m.MOCK_OUT;
-  // Ask one question while no answers have been fed back; once the user's prior
-  // answers are present (MOCK_PRIOR > 0) report no further questions so the
-  // orchestrator's clarify loop terminates naturally. This mirrors the real fix:
-  // the loop converges because answers are returned to the planner.
   const hasPrior = Number(m.MOCK_PRIOR || '0') > 0;
-  // MOCK_ASK_FORM (ask-forms §4): a one-line {"form","data"} payload, written VERBATIM
-  // to the answers port instead of the canned questions — the clarifier's half of the
-  // marker (the producer's half is the MOCK_ASK arm in runMock). Unparseable => canned.
   const formBody = out ? await mockFormBody(m, out) : null;
   const payload = formBody || (hasPrior
     ? { questions: [] }
@@ -760,9 +597,8 @@ async function mockClarify(m, cycle, onEvent) {
               'Fail fast with a clear error',
               'Coerce to a safe default',
               'Ignore and continue',
-              'Reject at the boundary', // 4 options — exercises the upper bound
+              'Reject at the boundary',
             ],
-            // Recommendation fields (normalizeClarify): bars, badge and night mode's weights strategy.
             confidence: [70, 15, 5, 10],
             recommended: 'Fail fast with a clear error',
             allowFreeText: true,
@@ -770,7 +606,7 @@ async function mockClarify(m, cycle, onEvent) {
           {
             id: 'delete-behavior',
             question: 'Should delete be a hard delete or a soft delete?',
-            options: ['Hard delete', 'Soft delete'], // 2 options — exercises the relaxed floor
+            options: ['Hard delete', 'Soft delete'],
             allowFreeText: true,
           },
         ],
@@ -788,9 +624,6 @@ async function mockClarify(m, cycle, onEvent) {
   return JSON.stringify(payload);
 }
 
-/** Generic producer mock: deterministic content to MOCK_OUT (json if the path
- *  ends .json, else markdown). Lets user-defined agents run offline with no
- *  bespoke mock branch. */
 async function mockGenericProducer(m, onEvent) {
   const out = m.MOCK_OUT;
   await emitLog(onEvent, '[mock] generic producer writing output artifact');
@@ -801,7 +634,6 @@ async function mockGenericProducer(m, onEvent) {
   await ensureDir(out);
   await writeFile(out, body, 'utf8');
   safeEmit(onEvent, { type: 'tool_use', text: `wrote ${out}`, raw: { mock: true, file: out } });
-  // The node's other declared outputs (MOCK_OUTS, '|'-separated): a real agent writes them all.
   for (const extra of String(m.MOCK_OUTS || '').split('|').filter(Boolean)) {
     await ensureDir(extra);
     await writeFile(extra, extra.endsWith('.json') ? JSON.stringify({ mock: true, note: 'generic artifact' }, null, 2) + '\n'
@@ -810,13 +642,6 @@ async function mockGenericProducer(m, onEvent) {
   return `[mock] generic artifact written to ${out}`;
 }
 
-/** The scope dirs the `## Worca memory` block of a system prompt names (memory-store.mjs
- *  renderMemoryBlock: `<label> — <abs dir>:` lines under the heading; the block is contiguous,
- *  so the first blank line ends it). The mock defragmenter finds its mount exactly the way the
- *  real agent is told to — from its system prompt — so no MOCK marker is needed. Exported for
- *  the parity test against a real renderMemoryBlock output. Both captures are greedy: a project
- *  LABEL may itself contain ` — ` (the renderer's separator is the last one on the line), and a
- *  Windows dir carries a drive colon while the line still ends with `:`. */
 export function memoryDirsFromPrompt(systemPrompt) {
   const text = String(systemPrompt || '');
   const at = text.indexOf('## Worca memory');
@@ -830,10 +655,6 @@ export function memoryDirsFromPrompt(systemPrompt) {
   return out;
 }
 
-/** Memory defragment mock (agent-memory-design.md §7.1): in the FIRST scope dir the system
- *  prompt names, fold the second (sorted) file's body into the first and EMPTY it (amendment
- *  B19 — the memory tool set cannot unlink, so this is the path the real agent takes), then
- *  write the report to MOCK_OUT. A defrag run mounts exactly ONE scope dir. */
 async function mockMemoryDefrag(m, systemPrompt, onEvent) {
   const out = m.MOCK_OUT;
   const dir = memoryDirsFromPrompt(systemPrompt)[0] || null;
@@ -849,7 +670,7 @@ async function mockMemoryDefrag(m, systemPrompt, onEvent) {
       const bodyB = (await readFile(join(dir, b), 'utf8')).replace(/^---\n[\s\S]*?\n---\n/, '');
       const text = `${await readFile(join(dir, a), 'utf8')}\n## Merged from ${b.slice(0, -3)}\n\n${bodyB}`;
       await writeFile(join(dir, a), text, 'utf8');
-      await writeFile(join(dir, b), '', 'utf8');            // B19: an EMPTIED mount file is a deletion request
+      await writeFile(join(dir, b), '', 'utf8');
       merged = [a, b];
       lines.push(`- ${dir}: merged ${b} into ${a}; emptied ${b} (worca removes it at sync-back)`);
       safeEmit(onEvent, { type: 'tool_use', text: `merged ${join(dir, b)} into ${join(dir, a)}`, raw: { mock: true, file: join(dir, a) } });
@@ -865,24 +686,17 @@ async function mockMemoryDefrag(m, systemPrompt, onEvent) {
   return merged ? `[mock] memory defragment: merged ${merged[1]} into ${merged[0]}` : '[mock] memory defragment: nothing to merge';
 }
 
-/** A 1×1 opaque PNG — enough for a real image/png magic number and a viewer <img>. */
 const MOCK_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 
 const MOCK_KIT_FILES = ['deck-stage.js', 'deck-enhance.js', 'deck-export.js', 'deck-audit.js'];
 
-/** Smallest structurally-valid PDF: one empty page. The golden run asserts the
- *  deliverable EXISTS and is a PDF; it never parses it. */
 const MOCK_PDF = Buffer.from(
   '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n'
   + '2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n'
   + '3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 1920 1080]>>endobj\n'
   + 'trailer<</Root 1 0 R>>\n%%EOF\n', 'latin1');
 
-/** Writes deck-manifest.md (MOCK_OUT) plus deck/{deck,proof}.html and stub kit
- *  copies beside it — the subfolder tree the sidecar's extraFiles index. */
-/** The Architecture (C4) architect: a small real LikeC4 file that honours the setup answers, and
- *  the `model` envelope the check and render cards read (src/core/c4-mock.mjs). */
 async function mockC4Architect(m, cwd, onEvent) {
   if (!m.MOCK_OUT) return '[mock] c4-architect: no MOCK_OUT given';
   const env = writeMockC4({ modelPath: m.MOCK_OUT, cwd });
@@ -919,25 +733,14 @@ async function mockDeckBuilder(m, onEvent) {
   return `[mock] deck written to ${deckDir}`;
 }
 
-/** Writes the two single-file deliverables beside the deck, then a clean
- *  verdict. Mocked as bytes, not built — the offline run proves the pipeline
- *  CARRIES deliverables to the end, which is the check that was missing when a
- *  run finished "clean" having produced neither. */
 async function mockDeckExport(m, cycle, onEvent) {
   const jsonPath = m.MOCK_JSON;
   const mdPath = m.MOCK_OUT;
-  // Degrade the way mockDeckBuilder does: a graph that wires neither the verdict
-  // nor the report port would otherwise throw TypeError out of node:path.
   if (!jsonPath && !mdPath) return '[mock] deck-export: no MOCK_JSON or MOCK_OUT given';
   const pdir = dirname(jsonPath || mdPath);
   const deckDir = join(pdir, 'deck');
   await mkdir(deckDir, { recursive: true });
   const src = await readFile(join(deckDir, 'deck.html'), 'utf8').catch(() => '<!DOCTYPE html>\n');
-  // FALLBACK ONLY, mirroring the real agent: the deckBundle card owns the single
-  // file, and this step builds one itself only when the card left none — a host
-  // with no python interpreter, or a mock run, where the card writes just its
-  // report. A real standalone inlines every companion; the mock mirrors the
-  // property the golden run asserts, not the bundler's actual output.
   const standalone = join(deckDir, 'deck.standalone.html');
   if (!existsSync(standalone)) {
     await writeFile(standalone,
@@ -954,13 +757,9 @@ async function mockDeckExport(m, cycle, onEvent) {
   return `[mock] deliverables written to ${deckDir}`;
 }
 
-/** Writes shots/s01..s03.png beside the verdict, then the standard
- *  cycle-decreasing verdict (major on cycle 1, suggestion after). */
 async function mockDeckAudit(m, cycle, onEvent) {
   const jsonPath = m.MOCK_JSON;
   const mdPath = m.MOCK_OUT;
-  // Degrade the way mockDeckBuilder does: a graph that wires neither the verdict
-  // nor the report port would otherwise throw TypeError out of node:path.
   if (!jsonPath && !mdPath) return '[mock] deck-audit: no MOCK_JSON or MOCK_OUT given';
   const pdir = dirname(jsonPath || mdPath);
   const shots = join(pdir, 'shots');
@@ -983,15 +782,12 @@ async function mockDeckAudit(m, cycle, onEvent) {
   return JSON.stringify(review);
 }
 
-/** Shape it first: the checklist prefixes a Perspectives block asks for (`R-arch-1`, `R-qa-1`, …), in order. */
 export function mockChecklistPrefixes(prompt) {
   const out = [];
   for (const x of String(prompt || '').matchAll(/`R-([a-z]+)-1`/g)) if (!out.includes(x[1])) out.push(x[1]);
   return out;
 }
 
-/** B4 (D17): one Split challenge round. `WORCA_MOCK_SPLIT_CHALLENGE` is a JSON list of objections `{role, fix, severity?,
- *  status?, ids?}` raised every round, or a list of such lists, one per round; unset = no objections. */
 async function mockSplitChallenge(m, cycle, onEvent) {
   let table = [];
   try { table = JSON.parse(process.env.WORCA_MOCK_SPLIT_CHALLENGE || '[]') || []; } catch { table = []; }
@@ -1022,7 +818,6 @@ async function mockPlannerPlan(m, onEvent, prompt = '') {
 }
 
 export function mockPlanMarkdown(base, version, prefixes = []) {
-  // Under a heading no perspective owns, so the shape check's `checklists` result is unchanged.
   const checklists = prefixes.map((p) =>
     `## Mock checklist (${p})\n\n### Checklist\n\n- [ ] R-${p}-1 The mock feature rejects an empty input with a clear error.\n\n`).join('');
   return (
@@ -1060,7 +855,6 @@ async function mockRefiner(m, cycle, onEvent) {
   const base = m.MOCK_BASE || 'feature';
   await emitLog(onEvent, `[mock] refiner reviewing plan (cycle ${cycle})`);
 
-  // Seed the -vN plan from the input plan if available, else from template.
   if (out) {
     let body = '';
     if (m.MOCK_IN && (await exists(m.MOCK_IN))) {
@@ -1080,7 +874,6 @@ async function mockRefiner(m, cycle, onEvent) {
     safeEmit(onEvent, { type: 'tool_use', text: `wrote ${out}`, raw: { mock: true, file: out } });
   }
 
-  // Cycle 1 has one blocking (major) issue; cycle >=2 has only minor.
   const review =
     cycle <= 1
       ? {
@@ -1111,8 +904,6 @@ async function mockRefiner(m, cycle, onEvent) {
             },
           ],
         };
-  // Role reviews (spec §3): the refiner fed the merged findings says which ids it fixed — here, every one listed (or,
-  // with a dispositions file, every one the knob leaves fixed).
   if (m.MOCK_FINDINGS) {
     const findings = await readFile(m.MOCK_FINDINGS, 'utf8').catch(() => '');
     review.addressed = (await mockDispositions(findings)) ?? [...findings.matchAll(FINDING_ID_RE)].map((x) => x[1]);
@@ -1151,28 +942,13 @@ async function mockDecomposer(m, onEvent) {
   return '[mock] decomposer complete';
 }
 
-/**
- * §8.10: the mock's only cwd-dependent role. `workspaceWriteTargets` (threaded
- * runOpts -> runClaude -> runMock -> here) redirects the writes into EVERY member
- * checkout on a detached workspace run, where `cwd` is the run root and therefore no
- * repository: writing there would leave every member clean, commit nothing, and
- * produce an empty patch. Empty/absent targets keep today's exact single-dir
- * behavior — the same `edited …` event and the same returned text — so single-project
- * runs and legacy workspace runs are byte-identical. `ctx.workspace` is NOT available
- * here by design; these absolute paths are the only channel.
- */
 const FINDING_ID_RE = /\*\*([a-z]+-\d+-\d+)\*\*/g;
 
-/** Role findings (#990 slice 3): the sink's answer, written to the path the findings text's `Dispositions file:` line
- *  names. `WORCA_MOCK_DISPOSITIONS='{"ux-1-1":"disputed"}'` answers an id fixed | disputed | omit (default: fixed);
- *  `WORCA_MOCK_CONFLICTS` is a JSON array passed through. Returns the ids left fixed; null without that line. */
 async function mockDispositions(findingsText) {
-  // The last such line: dispositionsBlock ends every findings file with it, so finding text above cannot redirect the write.
   const path = [...String(findingsText || '').matchAll(/^Dispositions file: (.+)$/gm)].at(-1)?.[1]?.trim();
   if (!path) return null;
   const knob = (name) => { try { return JSON.parse(process.env[name] || 'null'); } catch { return null; } };
   const table = knob('WORCA_MOCK_DISPOSITIONS') || {};
-  // An entry may name the `round` it is raised in (the findings' ids carry it); one without a round goes in every round.
   const round = Math.max(0, ...[...findingsText.matchAll(FINDING_ID_RE)].map(([, id]) => Number(id.split('-')[1]) || 0));
   const rawConflicts = knob('WORCA_MOCK_CONFLICTS');
   const conflicts = Array.isArray(rawConflicts)
@@ -1190,12 +966,10 @@ async function mockDispositions(findingsText) {
 
 async function mockImplementer(m, cwd, onEvent, workspaceWriteTargets) {
   await emitLog(onEvent, '[mock] implementer applying plan via TDD (red-green-refactor)');
-  // A role review's implementer sink: its first bound input (`fix`) is the findings file.
   if (m.MOCK_IN) await mockDispositions(await readFile(m.MOCK_IN, 'utf8').catch(() => ''));
   const targets = Array.isArray(workspaceWriteTargets) && workspaceWriteTargets.length
     ? workspaceWriteTargets
     : [cwd];
-  // One stamp for the whole invocation, so a multi-member pass is deterministic.
   const stamp = new Date().toISOString();
   const written = [];
   for (const target of targets) {
@@ -1207,7 +981,6 @@ async function mockImplementer(m, cwd, onEvent, workspaceWriteTargets) {
     const srcFile = join(srcDir, 'feature.mjs');
     const testFile = join(testDir, 'feature.test.mjs');
 
-    // Append (not overwrite) so repeated fix cycles keep producing a non-empty diff.
     const srcContent =
       `// generated by mock implementer @ ${stamp}\n` +
       `export function feature(input) {\n` +
@@ -1242,8 +1015,6 @@ async function mockImplementer(m, cwd, onEvent, workspaceWriteTargets) {
     written.map((w) => w.srcFile).join(', ');
 }
 
-/** Shape it first (C10): the code reviewer's report on the plan's checklist (MOCK_IN), or null when it has none.
- *  Cycle 1 leaves the first item unmet, so the checklist loops once; cycle 2 meets it and marks the last item n/a. */
 async function planChecklistReport(m, cycle) {
   let items = [];
   if (m.MOCK_IN) { try { items = extractChecklist(await readFile(m.MOCK_IN, 'utf8')); } catch { items = []; } }
@@ -1259,7 +1030,6 @@ async function mockReviewer(m, cycle, onEvent) {
   const jsonPath = m.MOCK_JSON;
   await emitLog(onEvent, `[mock] reviewer reviewing git diff (cycle ${cycle})`);
 
-  // Cycle 1: one major. Cycle >=2: only suggestion. Loop terminates by cycle 2.
   const review =
     cycle <= 1
       ? {
@@ -1312,9 +1082,6 @@ async function mockReviewer(m, cycle, onEvent) {
 const COMPONENT_PATH_RE = /([\w./-]+\.(?:mjs|js|jsx|tsx|vue|svelte))\b/;
 const stemOf = (p) => p.split('/').pop().replace(/\.(?:mjs|js|jsx|tsx|vue|svelte)$/, '');
 
-/** Mock Project fit (slice 3): the brief's `## Components` paths, then every plan line marked `(new)` that cites a
- *  non-test file whose name carries an existing component's stem. One entry per existing component.
- *  → [{ existing, added }] */
 export function fitDuplicates(planText, briefText) {
   const comps = [];
   let inComponents = false;
@@ -1335,10 +1102,6 @@ export function fitDuplicates(planText, briefText) {
   return out;
 }
 
-/** Role mode (spec §3): `WORCA_MOCK_ROLE_REVIEW='{"ux":{"1":"critical"}}'` picks a role's severity per round;
- *  'none' = no issue. An object value's `findings` (2–4) raises that many findings (small runs B3 conflict tests). Default: one minor finding (non-blocking), so mock shape runs do one round unless a test asks.
- *  An object value `{"severity":"major","requirement":"R-po-1"}` also names the agreed requirement the finding
- *  concerns (Shaper requirements s3, D15). */
 function roleSeverity(role, cycle) {
   let table = {};
   try { table = JSON.parse(process.env.WORCA_MOCK_ROLE_REVIEW || '{}') || {}; } catch { table = {}; }
@@ -1356,10 +1119,7 @@ async function mockPlanReview(m, cycle, onEvent, prompt = '', { planChecklist = 
     const { severity, requirement, count } = roleSeverity(role, cycle);
     const blocking = severity === 'critical' || severity === 'major';
     const ids = String(m.MOCK_CHECKLIST || '').split(',').map((s) => s.trim()).filter(Boolean);
-    // Project fit (slice 3): a plan that adds a second copy of a component the house brief lists.
     const dups = role === 'fit' && m.MOCK_IN ? fitDuplicates(await readFile(m.MOCK_IN, 'utf8').catch(() => ''), prompt) : [];
-    // The code review's Requirements role (checklist 'coverage'): every id met, except WORCA_MOCK_DIFF_UNCOVERED's in
-    // round 1, each filed as the fixed-title major issue, so the run passes in round 2.
     const uncovered = role === 'requirements' && cycle <= 1
       ? new Set(String(process.env.WORCA_MOCK_DIFF_UNCOVERED || '').split(',').map((x) => x.trim()).filter((id) => ids.includes(id)))
       : new Set();
@@ -1436,9 +1196,6 @@ async function mockPlanReview(m, cycle, onEvent, prompt = '', { planChecklist = 
   return JSON.stringify(review);
 }
 
-/** Mock the Workspace scan's survey stage (wsmap D20; role workspace-scan, the repurposed
- *  workspaceScanner): survey.json off the extract the brief names (MOCK_IN = the survey brief) —
- *  workspace-scan-mock.mjs writeMockSurvey. */
 async function mockWorkspaceSurvey(m, onEvent) {
   if (!m.MOCK_OUT) return '[mock] workspace-scan: no MOCK_OUT given';
   const r = await writeMockSurvey({ briefPath: m.MOCK_IN, outPath: m.MOCK_OUT });
@@ -1447,8 +1204,6 @@ async function mockWorkspaceSurvey(m, onEvent) {
   return `[mock] workspace survey written to ${m.MOCK_OUT}`;
 }
 
-/** Mock the Workspace scan's usage stage (wsmap D20): usage.json off the catalog the brief names
- *  (MOCK_IN = the usage brief), every candidate confirmed — workspace-scan-mock.mjs writeMockUsage. */
 async function mockWorkspaceUsage(m, onEvent) {
   if (!m.MOCK_OUT) return '[mock] workspace-usage: no MOCK_OUT given';
   const r = await writeMockUsage({ briefPath: m.MOCK_IN, outPath: m.MOCK_OUT });
@@ -1457,8 +1212,6 @@ async function mockWorkspaceUsage(m, onEvent) {
   return `[mock] workspace usage written to ${m.MOCK_OUT}`;
 }
 
-/** Mock the Workspace scan's synthesis stage (wsmap D20): synthesis.json off the map the brief names
- *  (MOCK_IN = the synthesis brief) — workspace-scan-mock.mjs writeMockSynthesis. */
 async function mockWorkspaceSynth(m, onEvent) {
   if (!m.MOCK_OUT) return '[mock] workspace-synth: no MOCK_OUT given';
   const r = await writeMockSynthesis({ briefPath: m.MOCK_IN, outPath: m.MOCK_OUT });
@@ -1467,11 +1220,6 @@ async function mockWorkspaceSynth(m, onEvent) {
   return `[mock] workspace synthesis written to ${m.MOCK_OUT}`;
 }
 
-/**
- * Mock the agent builder. Writes a deterministic meta JSON to MOCK_JSON and —
- * ONLY when MOCK_OUT is present (Mode A) — a deterministic agent body to MOCK_OUT.
- * Mode B (user-pasted markdown) omits MOCK_OUT so the mock never writes a body.
- */
 async function mockAgentGen(m, onEvent) {
   const name = m.MOCK_BASE || 'Custom Agent';
   await emitLog(onEvent, `DRAFTING agent metadata for ${name}`);
@@ -1501,19 +1249,11 @@ async function mockAgentGen(m, onEvent) {
   return '[mock] agent draft written';
 }
 
-/**
- * Mock the in-pipeline workspace reviewer. Mirrors mockReviewer: the blocking-issue
- * count DECREASES with `cycle` so the workspace review -> implementer loop terminates
- * deterministically. Writes ONE merged review markdown + ONE merged review JSON
- * (the union shape the real synthesizer produces, with projectKey-prefixed locations).
- */
 async function mockWorkspaceReviewer(m, cycle, onEvent) {
   const mdPath = m.MOCK_OUT;
   const jsonPath = m.MOCK_JSON;
   await emitLog(onEvent, `[mock] workspace reviewer synthesizing per-project reviews (cycle ${cycle})`);
 
-  // Cycle 1: two major issues across two members (a real union). Cycle >=2: only a
-  // suggestion. The loop terminates by cycle 2 (no critical/major remain).
   const review =
     cycle <= 1
       ? {
@@ -1585,7 +1325,6 @@ async function mockManualWebUiTesting(m, cycle, onEvent) {
   const mdPath = m.MOCK_OUT;
   const jsonPath = m.MOCK_JSON;
   await emitLog(onEvent, `[mock] manual web UI testing run (cycle ${cycle})`);
-  // Cycle 1: one major (a case fails). Cycle >=2: only a suggestion. Terminates by cycle 2.
   const review =
     cycle <= 1
       ? {

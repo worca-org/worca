@@ -1,4 +1,3 @@
-// test/guardrails.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -9,14 +8,12 @@ import {
 } from '../src/core/guardrails.mjs';
 import { askPathDenied } from '../src/core/ask/deny-rules.mjs';
 
-// The floor every policy with rules carries: Worca's secret files (Read+Edit) and the keychain/export command denies.
 const LAUNCHERS = ['worca', 'worca-cc', 'npx worca', 'npx worca-cc', 'npx @worca/app', 'npm exec worca', 'npm exec @worca/app'];
 const KEYCHAIN = ['security find-generic-password', 'security find-internet-password', 'security find-key', 'security dump-keychain',
   'security export', 'secret-tool lookup', 'secret-tool search',
   ...['export', 'reset', 'ack', 'status --check'].flatMap((verb) => LAUNCHERS.map((l) => `${l} secrets ${verb}`)),
   'env -u WORCA_HOST_PID', 'env --unset=WORCA_HOST_PID', 'unset WORCA_HOST_PID', 'env -i', 'env --ignore-environment'].flatMap((c) => [`Bash(${c})`, `Bash(${c}:*)`]);
 
-// Whether a Bash command matches a deny rule, as Claude Code's prefix rules do: `Bash(p)` exact, `Bash(p:*)` p or p + space.
 const bashDenied = (cmd, rules) => rules.some((r) => {
   const m = /^Bash\((.*)\)$/.exec(r);
   if (!m) return false;
@@ -28,8 +25,6 @@ const FLOOR = [
   'Read(//**/proxy-login.json*)', 'Edit(//**/proxy-login.json*)', 'Read(//**/worca-vault*)', 'Edit(//**/worca-vault*)',
   ...KEYCHAIN,
 ];
-
-// ── 5-key settings layer (unchanged from v1 semantics) ───────────────────────
 
 test('sanitizeGuardrails: garbage in -> defaults out, never throws', () => {
   for (const raw of [undefined, null, 'x', 42, [], { deny: 'not-an-array' }]) {
@@ -47,7 +42,7 @@ test('sanitizeGuardrails: trims strings, drops empties and non-strings, keeps bo
   assert.equal(g.envScrub, true);
   assert.deepEqual(g.envAllowlist, ['NPM_TOKEN']);
   assert.deepEqual(g.protectedPaths, ['.env*']);
-  assert.deepEqual(g.deny, ['Bash(git push:*)']);   // invalid rule silently dropped on the read path
+  assert.deepEqual(g.deny, ['Bash(git push:*)']);
 });
 
 test('validateGuardrails: strict — bad deny rule is an error, not a silent drop', () => {
@@ -64,11 +59,11 @@ test('isPermissionRule: Tool(pattern), bare tool, and mcp__ shapes', () => {
   assert.ok(isPermissionRule('Bash(git push)'));
   assert.ok(isPermissionRule('Edit(./secrets/**)'));
   assert.ok(isPermissionRule('WebFetch(domain:github.com)'));
-  assert.ok(isPermissionRule('WebFetch'));            // bare tool name is a valid rule
+  assert.ok(isPermissionRule('WebFetch'));
   assert.ok(isPermissionRule('mcp__db__write'));
-  assert.ok(isPermissionRule('*'));                   // deny-all-tools glob is a valid rule
-  assert.ok(isPermissionRule('mcp__*'));              // deny-all-MCP glob
-  assert.ok(!isPermissionRule('rm -rf /'));           // shell text is not a rule
+  assert.ok(isPermissionRule('*'));
+  assert.ok(isPermissionRule('mcp__*'));
+  assert.ok(!isPermissionRule('rm -rf /'));
   assert.ok(!isPermissionRule('(oops)'));
 });
 
@@ -77,7 +72,6 @@ test('guardrailsToPermissionRules: protectedPaths expand to Read+Edit deny (NO W
     protectedPaths: ['.env*'], deny: ['Bash(curl:*)', 'Read(.env*)'],
   });
   assert.deepEqual(rules, {
-    // no Write leg — the CLI never consults it and warns per rule per spawn; the secret-file floor follows
     deny: ['Read(.env*)', 'Edit(.env*)', 'Bash(curl:*)', ...FLOOR],
   });
 });
@@ -99,29 +93,23 @@ test('mergePermissionRules: de-duped union per key, null when both empty', () =>
 test('unionGuardrails: deny-safe union — scrub if ANY scrubs, restriction lists union, allowlist ONLY from scrubbing members', () => {
   const u = unionGuardrails([
     { ...DEFAULT_GUARDRAILS, envScrub: true, envAllowlist: ['A'], protectedPaths: ['.env*'] },
-    // member2 does NOT scrub; its allowlist is dormant config and must NOT widen member1's scrub.
     { ...DEFAULT_GUARDRAILS, envScrub: false, envAllowlist: ['A', 'B'], deny: ['Bash(curl:*)'] },
   ]);
   assert.equal(u.envScrub, true);
   assert.deepEqual(u.envAllowlist, ['A'], 'only the scrubbing member contributes to the allowlist');
-  assert.deepEqual(u.protectedPaths, ['.env*']);   // restriction lists still union across ALL members
+  assert.deepEqual(u.protectedPaths, ['.env*']);
   assert.deepEqual(u.deny, ['Bash(curl:*)']);
-  // when a NON-scrubbing member also scrubs, its allowlist joins:
   const u2 = unionGuardrails([
     { ...DEFAULT_GUARDRAILS, envScrub: true, envAllowlist: ['A'] },
     { ...DEFAULT_GUARDRAILS, envScrub: true, envAllowlist: ['A', 'B'] },
   ]);
   assert.deepEqual(u2.envAllowlist, ['A', 'B']);
-  // no members scrub -> empty allowlist regardless of dormant lists
   assert.deepEqual(
     unionGuardrails([{ ...DEFAULT_GUARDRAILS, envAllowlist: ['X'] }]).envAllowlist, [],
   );
-  // honorProjectSettings is still unioned (advisory only — per-member honor gates the Task 6 lift; see there)
   assert.equal(unionGuardrails([{ ...DEFAULT_GUARDRAILS, honorProjectSettings: false }, { ...DEFAULT_GUARDRAILS }]).honorProjectSettings, true);
   assert.deepEqual(unionGuardrails([]), { ...DEFAULT_GUARDRAILS });
 });
-
-// ── preset levels layer (new in v2) ──────────────────────────────────────────
 
 test('preset table snapshot — changing a preset is a deliberate, release-noted act', () => {
   assert.deepEqual(GUARDRAIL_LEVELS, ['permissive', 'normal', 'secure', 'custom']);
@@ -189,12 +177,18 @@ test('preset table snapshot — changing a preset is a deliberate, release-noted
       'WebFetch', 'WebSearch',
     ],
   });
-  // Every preset value passes the strict validator (rules well-formed by construction).
   for (const level of ['permissive', 'normal', 'secure']) {
     assert.equal(validateGuardrails(GUARDRAIL_PRESETS[level]).ok, true, `${level} preset is valid`);
   }
-  // Presets are deep-frozen — mutation attempts throw or no-op, never corrupt the table.
   assert.throws(() => { GUARDRAIL_PRESETS.normal.deny.push('Bash(x)'); }, TypeError);
+});
+
+test('every preset path with a slash counts outside the run\'s folder too, and every Bash rule also with arguments', () => {
+  for (const [level, { protectedPaths, deny }] of Object.entries(GUARDRAIL_PRESETS)) {
+    assert.deepEqual(protectedPaths.filter((p) => p.includes('/') && !/^(?:\*\*\/|\/\/|~\/)/.test(p)), [], level);
+    const bash = deny.filter((r) => /^Bash\(.*[^*]\)$/.test(r));
+    assert.deepEqual(bash.filter((r) => !deny.includes(r.replace(/\)$/, ':*)'))), [], level);
+  }
 });
 
 test('Strict denies the extra egress commands (exact+prefix); Normal denies none', () => {
@@ -237,8 +231,6 @@ test('worca state: runs/store/memory and ~/.claude/** are deliberately not denie
 });
 
 test('worca state: plugin secrets are protected by exact path, not a blanket secrets.json match', () => {
-  // run worktrees live under <home>/runs/<id>/, so a `.worca-cc/**/secrets.json`
-  // glob would also deny a project's own secrets.json file.
   for (const level of ['normal', 'secure']) {
     const paths = GUARDRAIL_PRESETS[level].protectedPaths;
     assert.ok(paths.includes('//**/.worca-cc/plugins/*/data/secrets.json'), `${level}: plugin secrets path`);
@@ -260,9 +252,7 @@ test('resolveGuardrails: preset levels resolve from the CODE table; custom resol
   assert.deepEqual(resolveGuardrails({ level: 'secure' }), { ...GUARDRAIL_PRESETS.secure });
   const custom = { honorProjectSettings: false, envScrub: true, envAllowlist: ['X'], protectedPaths: ['*.sqlite'], deny: ['Bash(curl:*)'] };
   assert.deepEqual(resolveGuardrails({ level: 'custom', custom }), custom);
-  // custom level with nothing stored degrades to the empty policy, never throws
   assert.deepEqual(resolveGuardrails({ level: 'custom' }), { ...DEFAULT_GUARDRAILS });
-  // resolved preset objects are fresh copies — mutating them must not corrupt the table
   const r = resolveGuardrails({ level: 'normal' });
   r.deny.push('Bash(x)');
   assert.equal(GUARDRAIL_PRESETS.normal.deny.includes('Bash(x)'), false);
@@ -278,11 +268,9 @@ test('sanitizeGuardrailsConfig: v1 bare 5-key blob upgrades losslessly to custom
   const cfg = sanitizeGuardrailsConfig(v1);
   assert.equal(cfg.level, 'custom');
   assert.deepEqual(cfg.custom, sanitizeGuardrails(v1));
-  // garbage / unset -> permissive
   for (const raw of [undefined, null, 'x', 42, [], {}]) {
     assert.deepEqual(sanitizeGuardrailsConfig(raw), { level: 'permissive', custom: null });
   }
-  // unknown level string -> permissive (fail-open to parity), custom preserved if valid
   assert.deepEqual(sanitizeGuardrailsConfig({ level: 'paranoid' }), { level: 'permissive', custom: null });
 });
 
@@ -293,11 +281,8 @@ test('validateGuardrailsConfig: level enum, custom validation, custom-required r
   const bad = validateGuardrailsConfig({ level: 'custom', custom: { deny: ['rm -rf /'] } }, { hasStoredCustom: false });
   assert.equal(bad.ok, false);
   assert.ok(bad.errors.some((e) => e.includes('rm -rf /')));
-  // custom level with neither a payload nor a stored blob -> error
   assert.equal(validateGuardrailsConfig({ level: 'custom' }, { hasStoredCustom: false }).ok, false);
-  // ...but fine when a dormant custom already exists in the DB
   assert.equal(validateGuardrailsConfig({ level: 'custom' }, { hasStoredCustom: true }).ok, true);
-  // unknown wrapper keys rejected
   assert.equal(validateGuardrailsConfig({ level: 'normal', extra: 1 }, { hasStoredCustom: false }).ok, false);
 });
 
@@ -305,21 +290,14 @@ test('detectPreset: round-trips every preset, order-insensitive, null on any per
   assert.equal(detectPreset(GUARDRAIL_PRESETS.permissive), 'permissive');
   assert.equal(detectPreset(GUARDRAIL_PRESETS.normal), 'normal');
   assert.equal(detectPreset(GUARDRAIL_PRESETS.secure), 'secure');
-  // reordering a list is NOT a customization (lists are semantically sets)
   const reordered = { ...GUARDRAIL_PRESETS.normal, deny: [...GUARDRAIL_PRESETS.normal.deny].reverse() };
   assert.equal(detectPreset(reordered), 'normal');
-  // any real perturbation -> null (Custom)
   assert.equal(detectPreset({ ...GUARDRAIL_PRESETS.normal, envScrub: true }), null);
   assert.equal(detectPreset({ ...GUARDRAIL_PRESETS.normal, deny: [...GUARDRAIL_PRESETS.normal.deny, 'Bash(curl:*)'] }), null);
   assert.equal(detectPreset({ ...GUARDRAIL_PRESETS.normal, protectedPaths: [] }), null);
 });
 
-// ── the memory floor (agent-memory-design.md §13) ────────────────────────────
-
 test('no preset protects a memory mount path: a defragment run is never blocked by a protected-path rule', () => {
-  // The documented protectedPaths semantics (guardrails.mjs, "Rule-spelling invariants"): a
-  // slash-less pattern is a BASENAME glob matched at any depth; a slash-containing pattern is a
-  // path glob anchored at the run cwd unless it opens with `**/`.
   const esc = (p) => p.replace(/[.+^${}()|[\]\\]/g, '\\$&');
   const globRe = (p) => new RegExp(`^${p.split('**/').map((part) => esc(part).replace(/\*/g, '[^/]*')).join('(?:.*/)?')}$`);
   const protects = (pat, rel) => (pat.includes('/') ? globRe(pat).test(rel) : globRe(pat).test(rel.split('/').pop()));
@@ -335,8 +313,6 @@ test('no preset protects a memory mount path: a defragment run is never blocked 
     }
   }
 });
-
-// ── Worca's secret files and keychain reads (secrets in the OS store, slice 1) ─────────────────
 
 const SECRET_HOME_FILES = ['/srv/worca/worca-vault.enc', '/srv/worca/worca-vault.enc.unreadable-20261121T101500Z',
   '/srv/worca/worca-vault.key', '/srv/worca/proxy-login.json'];
@@ -357,7 +333,6 @@ test('secret floor: every env -i and env --ignore-environment command is refused
   const deny = guardrailsToPermissionRules(GUARDRAIL_PRESETS.normal).deny;
   for (const cmd of ['env -i PATH=$PATH worca secrets export --yes', 'env -i worca secrets export', 'env -i A=1 worca secrets export',
     'env --ignore-environment npx @worca/app secrets reset', 'env -i security find-generic-password -s x',
-    // A harmless env -i use is refused too: the accepted cost of the broad rule.
     'env -i PATH=/usr/bin make test', 'env -i', 'env --ignore-environment ls']) assert.ok(bashDenied(cmd, deny), cmd);
 });
 

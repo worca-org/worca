@@ -1,4 +1,3 @@
-// test/git-capability-api.test.mjs — the server's git exposure, in-process (flags-api.test.mjs's harness).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -16,7 +15,6 @@ before(async () => {
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_HOME', 'WORCA_TEST_ALLOW_HOME_FALLBACK', 'WORCA_GIT']) prev[k] = process.env[k];
   process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_HOME = join(home, 'worca-home');
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
-  // S1: WORCA_GIT wins on every call, so this file lifts it and drives the STORED state (the one that flips and broadcasts).
   delete process.env.WORCA_GIT;
   cap.set({ available: true, version: '2.43.0', path: '/usr/bin/git', reason: 'ok' });
   (await import('../src/core/db.mjs'))._resetForTests();

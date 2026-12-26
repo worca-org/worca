@@ -1,4 +1,3 @@
-// test/no-project-store.test.mjs — P3: rows, meta, History tagging and schedule refusals for the reserved key.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -16,7 +15,7 @@ const nightly = { freq: 'daily', time: '02:00', tz: 'Europe/Berlin', anchor: '20
 test('createPipeline on a work folder: the given id, the reserved key, the No project meta', async () => {
   const id = newPipelineId();
   assert.match(id, /^[0-9a-f]{8}$/);
-  const p = await createPipeline(noProjectWorkDir(id), { prompt: 'a deck', id, projectKey: NO_PROJECT_KEY });   // the S52 path
+  const p = await createPipeline(noProjectWorkDir(id), { prompt: 'a deck', id, projectKey: NO_PROJECT_KEY });
   assert.equal(p.id, id);
   assert.ok(p.dir.startsWith(join(worcaHome(), 'store', NO_PROJECT_KEY, 'pipelines')), p.dir);
   assert.equal(findPipelineRowById(id).project_key, NO_PROJECT_KEY);
@@ -26,7 +25,7 @@ test('createPipeline on a work folder: the given id, the reserved key, the No pr
   const row = (await listAllPipelines()).find((r) => r.id === id);
   assert.deepEqual([row.projectKey, row.projectName, row.projectDir], [NO_PROJECT_KEY, 'No project', noProjectWorkDir(id)]);
   await assert.rejects(createPipeline(noProjectWorkDir(id), { prompt: 'again', id }), { message: `createPipeline: pipeline id ${id} is already taken` });
-  const g = newPipelineId();                    // no projectKey given: the projectKey(work) guard yields the same store
+  const g = newPipelineId();
   assert.equal(findPipelineRowById((await createPipeline(noProjectWorkDir(g), { prompt: 'guard', id: g })).id).project_key, NO_PROJECT_KEY);
   await assert.rejects(createPipeline(noProjectWorkDir(id), { prompt: 'x', id: 'XYZ' }), { message: 'createPipeline: id must be 8 hex characters' });
 });

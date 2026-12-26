@@ -1,24 +1,11 @@
 #!/usr/bin/env node
-// tools/install.mjs
-//
-// Copy the orchestrator agents and the /worca skill into a target project's
-// .claude directory so that opening Claude Code there lets the user run:
-//   /worca <prompt>
-//
-// Usage:
-//   node tools/install.mjs <targetDir> [--force]
-//
-// - agents/*.md            -> <targetDir>/.claude/agents/
-// - skills/worca/**        -> <targetDir>/.claude/skills/worca/
-//
-// Without --force, existing files are left untouched (and reported as skipped).
-// ESM, no external dependencies.
 
 import { readdir, mkdir, copyFile, stat, access, readFile, writeFile } from 'node:fs/promises';
 import { constants as FS } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve, join, relative } from 'node:path';
 import process from 'node:process';
+import { agentCopies } from '../src/core/agent-copies.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -59,21 +46,15 @@ async function exists(p) {
   }
 }
 
-/**
- * Copy a single file, honoring --force. Returns "copied" | "skipped".
- */
-async function copyOne(src, dest, force) {
+async function placeFile(dest, force, write) {
   await mkdir(dirname(dest), { recursive: true });
   if (!force && (await exists(dest))) {
     return 'skipped';
   }
-  await copyFile(src, dest);
+  await write();
   return 'copied';
 }
 
-/**
- * Recursively copy a directory tree. Returns counts { copied, skipped }.
- */
 async function copyTree(srcDir, destDir, force) {
   const counts = { copied: 0, skipped: 0 };
   let entries;
@@ -90,19 +71,13 @@ async function copyTree(srcDir, destDir, force) {
       counts.copied += sub.copied;
       counts.skipped += sub.skipped;
     } else if (ent.isFile()) {
-      const r = await copyOne(src, dest, force);
+      const r = await placeFile(dest, force, () => copyFile(src, dest));
       counts[r] += 1;
     }
   }
   return counts;
 }
 
-/**
- * Rewrite the `<WORCA_REPO>` placeholder in the installed SKILL.md to the real
- * absolute path of this orchestrator repo, so /worca works on the target
- * machine without manual editing. Best-effort: never fails the install.
- * @returns {Promise<boolean>} true if the file was rewritten.
- */
 async function rewriteSkillRepoPath(skillDest, repoRoot) {
   const skillMd = join(skillDest, 'SKILL.md');
   try {
@@ -112,9 +87,7 @@ async function rewriteSkillRepoPath(skillDest, repoRoot) {
       await writeFile(skillMd, rewritten, 'utf8');
       return true;
     }
-  } catch {
-    /* no SKILL.md or unreadable — skip */
-  }
+  } catch {}
   return false;
 }
 
@@ -151,34 +124,25 @@ async function main() {
   log(`Installing worca-cc into: ${targetDir}`);
   if (force) log('(--force: existing files will be overwritten)');
 
-  // Agents: copy only the *.md files.
-  let agentEntries = [];
-  try {
-    agentEntries = (await readdir(AGENTS_SRC, { withFileTypes: true }))
-      .filter((e) => e.isFile() && e.name.endsWith('.md'))
-      .map((e) => e.name);
-  } catch {
-    agentEntries = [];
-  }
+  const agents = (await exists(AGENTS_SRC)) ? await agentCopies(AGENTS_SRC) : [];
 
   const agentCounts = { copied: 0, skipped: 0 };
-  if (agentEntries.length === 0) {
+  if (agents.length === 0) {
     log(`! No agent markdown files found in ${relative(REPO_ROOT, AGENTS_SRC) || AGENTS_SRC}.`);
   } else {
     await mkdir(agentsDest, { recursive: true });
-    for (const name of agentEntries) {
-      const r = await copyOne(join(AGENTS_SRC, name), join(agentsDest, name), force);
+    for (const { name, text } of agents) {
+      const dest = join(agentsDest, name);
+      const r = await placeFile(dest, force, () => writeFile(dest, text));
       agentCounts[r] += 1;
       log(`  ${r === 'copied' ? '+' : '='} agents/${name}`);
     }
   }
 
-  // Skill: copy the whole skills/worca tree.
   let skillCounts = { copied: 0, skipped: 0 };
   if (await exists(SKILL_SRC)) {
     skillCounts = await copyTree(SKILL_SRC, skillDest, force);
     log(`  ${skillCounts.copied ? '+' : '='} skills/worca/ (${skillCounts.copied} copied, ${skillCounts.skipped} skipped)`);
-    // Personalize the copied skill so /worca targets this repo's real path.
     if (await rewriteSkillRepoPath(skillDest, REPO_ROOT)) {
       log(`  ~ skills/worca/SKILL.md (rewrote <WORCA_REPO> -> ${REPO_ROOT})`);
     }

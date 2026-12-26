@@ -1,5 +1,3 @@
-// test/ask-panel-attach.test.mjs — the Chat composer's Requirements attach: the `#` popover, the card strip, send gating,
-// the queue, the scope guard, sent feature cards and the shaped card's start body. jsdom, like the other ask-panel suites.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -11,7 +9,6 @@ const MID = 'askm_00000001';
 const FEATURE = { seq: 5, id: 'FEAT-5', title: 'Login flow', criteriaCount: 3, startable: true };
 const OTHER = { seq: 6, id: 'FEAT-6', title: 'Logout flow', criteriaCount: 2, startable: true };
 
-/** A panel pinned to project p1 with the flag on. `state.resolve` decides what attach/resolve answers. */
 function rig({ messages, resolve } = {}) {
   const state = { posted: [], resolveCalls: 0, resolve: resolve || ((seqs) => seqs.map((seq) => ({ seq, status: 'ok' }))), features: [FEATURE, OTHER] };
   const handler = (url, opts) => {
@@ -54,8 +51,6 @@ const goTo = async (ctx, id) => { await openChat(ctx, id); await settle(ctx); };
 const CHAT_A = 'ask_0000000a';
 const CHAT_B = 'ask_0000000b';
 
-/** Two stored chats, A in project p1 and B in p2, opened on `open` (null = a bare open). `state.hold`: a promise the
- *  attach/resolve answer waits on. */
 async function twoChats({ storage, open = { threadId: CHAT_A } } = {}) {
   const state = { posted: [], features: [FEATURE], hold: null };
   const json = (body, status = 200) => ({ ok: true, status, json: async () => body });
@@ -82,7 +77,6 @@ async function twoChats({ storage, open = { threadId: CHAT_A } } = {}) {
   return { ctx, state };
 }
 
-/** Attach FEATURE the way a person does: `#`, the popover lists it, Enter attaches the highlighted row. */
 async function attachViaHash(ctx, input) {
   typeText(ctx, input, '#');
   await settle(ctx);
@@ -293,7 +287,6 @@ const PROJECT_CARD = {
   note: '', attachments: [],
 };
 
-/** A chat whose snapshot holds `userWithFeature` and a card from the reply that answers it. */
 async function openWithFeatureCard(card, runBodies, runReply = () => ({ ok: true, status: 200, json: async () => ({ runId: 'run-1' }) })) {
   const snap = {
     thread: { id: TID, title: 'T', createdAt: 't', updatedAt: 't', model: null, effort: null, sessionId: null, context: null, totals: {} },
@@ -309,7 +302,6 @@ async function openWithFeatureCard(card, runBodies, runReply = () => ({ ok: true
       if (url === '/api/projects') return json({ projects: [{ name: 'proj', path: '/repos/proj', exists: true }] });
       if (url === '/api/workflows') return json({ workflows: [{ id: 'wf_default', name: 'Default' }] });
       if (url === '/api/guardrails') return json({ guardrails: [{ id: 'normal', name: 'Normal' }] });
-      // Chat runs: source branch: Auto (HEAD), so a branchless card starts as today.
       if (url.startsWith('/api/run-defaults')) return json({ chatSourceBranch: { mode: 'current', source: 'default', needs: [] } });
       return json({});
     },
@@ -379,7 +371,6 @@ test('Cancel on the live-run question sends nothing more', async () => {
   assert.match(ctx.doc.querySelector('.rpc-extra[role="status"]').textContent, /cancelled/i);
 });
 
-// Moved from test/ask-panel-card.test.mjs (05-7, G5): the only pin of collectCardExtras' refusals, now through the card.
 test('a card Start refuses the attachments inline and starts nothing: over 100 MB, or a file that cannot be read', async () => {
   const runBodies = [];
   const ctx = await openWithFeatureCard({ ...PROJECT_CARD, attachments: [{ id: 'att_00000001', name: 'big.pdf', bytes: 100 * 1024 * 1024 + 1, kind: 'binary' }] }, runBodies);
@@ -397,7 +388,6 @@ test('a card Start refuses the attachments inline and starts nothing: over 100 M
   assert.equal(runBodies2.length, 0);
 });
 
-// ---- one set of features per chat (and New chat), saved with its draft -----------------------------------------
 test('New chat starts without the current chat\'s features; New chat\'s own features keep their scope', async () => {
   const { ctx, state, input } = rig();
   typeText(ctx, input, 'first');
@@ -431,7 +421,6 @@ test('attached features are per chat, each keeping its own scope; a switch makes
   const patches = () => ctx.fetchCalls.filter((c) => c.opts.method === 'PATCH').length;
   await goTo(ctx, CHAT_B);
   assert.equal(strip(ctx).length, 0, 'B has none');
-  // Back from a chat with fewer features: loading A's set is not an attach, so B's scope is not pinned onto it.
   const quiet = patches();
   await goTo(ctx, CHAT_A);
   assert.equal(savedFeatures(ctx)[CHAT_A].scope.projectKey, 'p1');
@@ -473,7 +462,6 @@ test('features survive a reload per chat; New chat\'s come back in their project
     await settle(home.ctx);
     assert.deepEqual(home.state.posted[0].requirements, [{ seq: 6 }]);
     assert.equal(home.state.posted[0].context.projectKey, 'p2');
-    // put New chat's draft back for the next row (the send above took it)
     await newChat(home.ctx);
     home.ctx.panel.setScope({ pinned: true, projectKey: 'p2', label: 'P2' });
     home.state.features = [OTHER];

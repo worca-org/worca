@@ -1,0 +1,274 @@
+import { coerceDraftIcon } from '../../../src/shared/graph/agent-icon.mjs';
+import { failureText, lostAnswer } from '../action-errors.mjs';
+import { notify } from '../feedback.mjs';
+import { safeJson } from '../http.mjs';
+import { holdStill } from '../pending-saves.mjs';
+import { agentEditSnap, agentFormRead, ICON_STAGED_MSG } from './agent-form.mjs';
+
+function buildChipChecks(host, options, selected) {
+  host.innerHTML = '';
+  const sel = new Set(Array.isArray(selected) ? selected : []);
+  for (const opt of options) {
+    const row = document.createElement('label');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.value = opt;
+    cb.checked = sel.has(opt);
+    const txt = document.createElement('span');
+    txt.textContent = opt;
+    row.append(cb, txt);
+    host.appendChild(row);
+  }
+}
+
+const chipValues = (host) => [...host.querySelectorAll('input:checked')].map((c) => c.value);
+
+const AGW_STEP1_HINT = 'Name + purpose are required (or paste your own markdown).';
+
+export function createAgentWizard({ host: el, deps }) {
+  const {
+    state, agents, agentFormRender, loadAgentsList, setAgentsMsg, invalidateAgentCaches, gvLoadAgents, routeWorkflows,
+    showClaudeSignedOut, wfvGoCanvas, wfvRefocus,
+  } = deps;
+
+  let wizard;
+  resetAgentWizard();
+
+  function resetAgentWizard() {
+    wizard = { step: 1, genId: '', abort: null, draft: null, opening: false, ownMd: false };
+  }
+
+  async function enterAgentWizard({ draft = null } = {}) {
+    const keepDraft = !draft && (wizard.opening || (wizard.draft && wizard.step === 3));
+    if (draft) { leaveAgentWizard(); wizard.opening = true; } else if (!keepDraft && !wizard.genId && !wizard.abort) resetAgentWizard();
+    const mine = wizard;
+    if (!agents.list.length) await loadAgentsList();
+    if (wizard !== mine) return;
+    const keys = agents.list.filter((a) => a.scope !== 'workspace-only').map((a) => a.key);
+    buildChipChecks(el.agwBefore, keys, []);
+    buildChipChecks(el.agwAfter, keys, []);
+    if (draft && draft.meta) {
+      if (el.agwName) el.agwName.value = draft.meta.displayName || draft.meta.key || '';
+      if (el.agwPurpose) el.agwPurpose.value = draft.meta.description || '';
+      wizard.draft = draft;
+      wizard.opening = false;
+      agentFormRender(document.getElementById('agw-step-3'), draft.meta, {
+        markdown: draft.markdown || '', mockWriterRoles: agents.mockWriterRoles, registryKeys: agents.list.map((a) => a.key),
+      });
+      const s3 = document.getElementById('agw-step-3');
+      s3.__agentBase = agentEditSnap(s3);
+      wizard.fromChat = true;
+      wizard.chatKey = draft.meta.key || '';
+      showAgentWizardStep(3);
+    } else {
+      showAgentWizardStep(wizard.step || 1);
+    }
+    syncAgwStartEnabled();
+  }
+
+  async function openAgentDraft(draft) {
+    deps.wfvPendingDraft.agent = draft && draft.meta ? { ...draft, meta: coerceDraftIcon(draft.meta) } : draft;
+    if (location.hash.slice(1) === 'workflows/agents/new') await routeWorkflows('agents/new');
+    else location.hash = 'workflows/agents/new';
+  }
+
+  function showAgentWizardStep(step) {
+    wizard.step = step;
+    for (let i = 1; i <= 3; i++) {
+      const pane = document.getElementById(`agw-step-${i}`);
+      if (pane) pane.classList.toggle('hidden', i !== step);
+    }
+    wfvRefocus(document.getElementById(`agw-step-${step}`).querySelector('input, button'));
+  }
+
+  function syncAgwStartEnabled() {
+    const name = el.agwName ? el.agwName.value.trim() : '';
+    const purpose = el.agwPurpose ? el.agwPurpose.value.trim() : '';
+    const own = wizard.ownMd;
+    const md = el.agwOwnMd ? el.agwOwnMd.value.trim() : '';
+    if (el.agwStart) el.agwStart.disabled = !(name && (own ? md : purpose));
+  }
+
+  async function startAgentGenerate() {
+    if (wizard.step === 1) wizard.chatKey = '';
+    wizard.genId = '';
+    if (el.agwStatus) el.agwStatus.textContent = 'Starting…';
+    if (el.agwMsg) el.agwMsg.textContent = '';
+    showAgentWizardStep(2);
+    const abort = new AbortController();
+    wizard.abort = abort;
+    const body = {
+      name: el.agwName.value.trim(),
+      purpose: el.agwPurpose.value.trim(),
+      details: el.agwDetails.value,
+      expectedBefore: chipValues(el.agwBefore),
+      expectedAfter: chipValues(el.agwAfter),
+    };
+    if (wizard.ownMd && el.agwOwnMd.value.trim()) body.userMarkdown = el.agwOwnMd.value;
+    try {
+      const res = await fetch('/api/agents/generate', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body), signal: abort.signal,
+      });
+      const data = await safeJson(res);
+      if (abort.signal.aborted) return;
+      if (!res.ok || !data.genId) {
+        wizard.abort = null;
+        showAgentWizardStep(1);
+        setAgwStep1Error(data.error || res.status, data.code);
+        return;
+      }
+      wizard.genId = data.genId;
+      const ws = state.ws;
+      if (ws && state.wsReady) { try { ws.send(JSON.stringify({ type: 'subscribe', genId: data.genId })); } catch {} }
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+      wizard.abort = null;
+      showAgentWizardStep(1);
+      setAgwStep1Error(lostAnswer(err) ? `The generation may have started. ${failureText(err)}` : err.message);
+    }
+  }
+
+  function resetAgwStep1Hint() {
+    const hint = el.agwStep1Hint;
+    if (!hint) return;
+    deps.claudeSignedOutHints.delete(hint);
+    hint.classList.remove('err');
+    hint.textContent = AGW_STEP1_HINT;
+  }
+
+  function setAgwStep1Error(message, code) {
+    const hint = el.agwStep1Hint;
+    if (!hint) return;
+    if (code === 'claude-signed-out') { showClaudeSignedOut(hint, resetAgwStep1Hint); return; }
+    deps.claudeSignedOutHints.delete(hint);
+    hint.classList.add('err');
+    hint.textContent = `Generation error: ${message}`;
+  }
+
+  function onAgentGenEvent(msg) {
+    if (!msg || !msg.genId || msg.genId !== wizard.genId) return;
+    if (msg.type === 'agentgen-progress') {
+      if (el.agwStatus) el.agwStatus.textContent = msg.message || '';
+      return;
+    }
+    if (msg.type === 'agentgen-done') {
+      wizard.abort = null;
+      wizard.draft = msg.draft || null;
+      wizard.fromChat = false;
+      const root = document.getElementById('agw-step-3');
+      if (root && msg.draft) {
+        agentFormRender(root, msg.draft.meta || {}, {
+          markdown: msg.draft.markdown || '',
+          mockWriterRoles: agents.mockWriterRoles,
+          registryKeys: agents.list.map((a) => a.key),
+        });
+      }
+      showAgentWizardStep(3);
+      return;
+    }
+    if (msg.type === 'agentgen-error') {
+      wizard.abort = null;
+      wizard.genId = '';
+      showAgentWizardStep(1);
+      setAgwStep1Error(msg.message || 'failed');
+    }
+  }
+
+  async function saveGeneratedAgent() {
+    const mine = wizard;
+    const root = document.getElementById('agw-step-3');
+    const { meta, markdown, problems } = agentFormRead(root);
+    if (wizard.chatKey) meta.key = wizard.chatKey;
+    else delete meta.key;
+    if (root.querySelector('.agent-f-iconstaged')?.value === '1') {
+      if (el.agwMsg) { el.agwMsg.textContent = ICON_STAGED_MSG; el.agwMsg.className = 'form-msg err'; }
+      return;
+    }
+    if (problems.length) {
+      if (el.agwMsg) { el.agwMsg.textContent = problems.join(' · '); el.agwMsg.className = 'form-msg err'; }
+      return;
+    }
+    if (el.agwMsg) { el.agwMsg.textContent = ''; el.agwMsg.className = 'form-msg'; }
+    if (el.agwSave) el.agwSave.disabled = true;
+    const release = holdStill(root.querySelector('.agent-form'));
+    const refused = (text) => {
+      if (wizard !== mine) setAgentsMsg(`Agent "${meta.displayName}": ${text}`, 'err');
+      else if (el.agwMsg) { el.agwMsg.textContent = text; el.agwMsg.className = 'form-msg err'; }
+    };
+    try {
+      const res = await fetch('/api/agents', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ meta, markdown }),
+      });
+      const data = await safeJson(res);
+      if (!res.ok) {
+        refused(data.error || `HTTP ${res.status}`);
+        return;
+      }
+      invalidateAgentCaches();
+      setAgentsMsg(`Agent "${data.meta.key}" created.`, 'ok');
+      if (wizard === mine) { resetAgentWizard(); location.hash = 'workflows/agents'; }
+      void gvLoadAgents().then(() => deps.wfvLibrary?.highlight('agent', data.meta.key));
+    } catch (err) {
+      refused(failureText(err));
+    } finally {
+      if (el.agwSave) el.agwSave.disabled = false;
+      release();
+    }
+  }
+
+  function abortAgentGen() {
+    const genId = wizard.genId;
+    if (wizard.abort) { try { wizard.abort.abort(); } catch {} }
+    if (genId) {
+      fetch('/api/agents/generate/stop', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ genId }),
+      }).catch((e) => notify({ tone: 'err', title: 'The generation may still be running', detail: failureText(e), key: 'agent-gen-stop' }));
+      const ws = state.ws;
+      if (ws && state.wsReady) { try { ws.send(JSON.stringify({ type: 'unsubscribe', genId })); } catch {} }
+    }
+    wizard.abort = null;
+    wizard.genId = '';
+  }
+
+  function leaveAgentWizard() {
+    if (wizard.genId || wizard.abort) abortAgentGen();
+    resetAgentWizard();
+  }
+
+  function agentWizardLoss() {
+    if (wizard.step === 2) return 'The agent is still being generated. Stop it and discard the result?';
+    if (wizard.step === 3 && wizard.fromChat) {
+      const s3 = document.getElementById('agw-step-3');
+      return agentEditSnap(s3) === s3.__agentBase ? '' : 'Your changes to this draft are not saved (its chat card keeps the original). Leave and discard them?';
+    }
+    if (wizard.step === 3) return 'The generated agent is not saved yet. Leave and discard it?';
+    return '';
+  }
+
+  function wire() {
+    if (el.agwStart) el.agwStart.addEventListener('click', () => startAgentGenerate());
+    if (el.agwAbort) el.agwAbort.addEventListener('click', () => { abortAgentGen(); showAgentWizardStep(1); });
+    if (el.agwRegen) el.agwRegen.addEventListener('click', () => startAgentGenerate());
+    if (el.agwSave) el.agwSave.addEventListener('click', () => saveGeneratedAgent());
+    if (el.agwClose) el.agwClose.addEventListener('click', () => wfvGoCanvas());
+    for (const input of [el.agwName, el.agwPurpose, el.agwOwnMd]) {
+      if (input) input.addEventListener('input', syncAgwStartEnabled);
+    }
+    if (el.agwOwnToggle) el.agwOwnToggle.addEventListener('click', () => {
+      wizard.ownMd = !wizard.ownMd;
+      el.agwOwnToggle.classList.toggle('on', wizard.ownMd);
+      el.agwOwnToggle.setAttribute('aria-checked', String(wizard.ownMd));
+      if (el.agwOwnPane) el.agwOwnPane.classList.toggle('hidden', !wizard.ownMd);
+      syncAgwStartEnabled();
+    });
+    if (el.agwOwnToggle) el.agwOwnToggle.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+      e.preventDefault();
+      el.agwOwnToggle.click();
+    });
+  }
+
+  return { enterAgentWizard, leaveAgentWizard, agentWizardLoss, openAgentDraft, onAgentGenEvent, wire };
+}

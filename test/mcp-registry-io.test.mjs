@@ -1,6 +1,3 @@
-// test/mcp-registry-io.test.mjs
-// MCP registry §5 IO shell, §5.6 spawn limit, §9.2/§11.2 team readers: resolveRegistry binds the store,
-// the catalog and this host's facts; the policy cache (never git) gives the Team set input.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, writeFileSync, existsSync, readdirSync, statSync } from 'node:fs';

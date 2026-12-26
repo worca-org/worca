@@ -1,10 +1,3 @@
-// tools/kit/specimens.mjs — the feature surfaces the old theme fixture (test/fixtures/theme-kitchen-sink.html) covered
-// that are not library components: log levels, diff lines, graph nodes, run route, question panel and the rest. /kit draws
-// each as one section after the components, so the theme proof keeps measuring them. The markup is trusted repo text,
-// written with fake names only, and is inserted as it is (render.mjs escapes nothing here). `html` may use any class of
-// ui/public; a test requires every class of the old fixture to appear on the kit page, in a component cell or here.
-//   { id, name, note, html }
-
 export const SPECIMENS = Object.freeze([
   {
     id: "card-head", name: "Card head",
@@ -29,22 +22,14 @@ export const SPECIMENS = Object.freeze([
     id: "counts", name: "Counts and status words",
     note: "Nav counts and the run status words.",
     html: `<p><span class="nav-count">3</span> <span class="nav-count n-amber">2</span> <span class="nav-count n-grey">1</span> <span class="n-amber">amber</span></p>
-  <p><span class="rc-sic st-green">done</span> <span class="rc-status-word st-green">Done</span> <span class="rd-ov-chip st-red">error</span>
-     <span class="rc-sic st-blue">run</span> <span class="rc-status-word st-violet">Review</span> <span class="ask-rc-pill st-peach">Running</span> <span class="rd-ov-chip st-amber">paused</span></p>`,
+  <p><span class="rd-ov-chip st-red">error</span>
+     <span class="rd-ov-chip st-blue">run</span> <span class="ask-rc-pill st-peach">Running</span> <span class="rd-ov-chip st-amber">paused</span></p>`,
   },
   {
     id: "pills", name: "Feature pills",
     note: "Skill, agent and origin pills.",
     html: `<p><span class="skill-pill">skill</span> <span class="skill-pill is-mcp">mcp</span> <span class="agent-type-pill">type</span> <span class="graphify-pill">graphify</span>
      <span class="agent-chip prod">producer</span> <span class="agent-chip cons">consumer</span> <span class="agent-origin origin-user">user</span> <span class="issue-origin origin-review">review</span></p>`,
-  },
-  {
-    id: "results", name: "Results",
-    note: "The results chips, narrative, clean and truncated lines.",
-    html: `<div class="results-chips"><span class="results-chip">3 files</span></div>
-  <div class="results-narrative">Narrative text on the field wash.</div>
-  <div class="results-clean">No issues found</div>
-  <div class="results-trunc">truncated after 200 lines</div>`,
   },
   {
     id: "issues", name: "Review issues",

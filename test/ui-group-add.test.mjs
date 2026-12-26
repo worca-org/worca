@@ -1,4 +1,3 @@
-// test/ui-group-add.test.mjs — Add to group's shared pieces (ui/public/group-add.mjs): recent groups and the toast.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readRecentGroups, noteRecentGroup, addedNotice } from '../ui/public/group-add.mjs';
@@ -14,7 +13,7 @@ test('recent groups: newest first, deduped, per list, at most 8; a throwing stor
   assert.equal(readRecentGroups(s, 'runs').length, 8);
   const bad = { getItem() { throw new Error('SecurityError'); }, setItem() { throw new Error('SecurityError'); } };
   assert.deepEqual(readRecentGroups(bad, 'runs'), []);
-  noteRecentGroup(bad, 'runs', 'x');   // never throws
+  noteRecentGroup(bad, 'runs', 'x');
 });
 
 test('the toast: the group in the title, the item or the count, the skip note, Undo only with a token', () => {

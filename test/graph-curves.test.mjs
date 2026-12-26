@@ -1,5 +1,3 @@
-// test/graph-curves.test.mjs — the one wire shape (mockup:2060-2097): forward/S cubics, the same-row swoop
-// under the cards with its lowest point as the pill anchor, samples that hitRoute can test.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { wireCurve, ghostCurve, SWOOP_DROP, CURVE_SAMPLES } from '../src/shared/graph/curves.mjs';

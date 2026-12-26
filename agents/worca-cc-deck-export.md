@@ -134,13 +134,3 @@ This check is not limited to the two files above. Whatever the task asks for, th
   "summary": "28 slides, 28 PDF pages, standalone 6.2 MB with no external refs. task.md named one PDF: present." }
 ```
 Report `[]` with a factual summary when every deliverable is present and correct. Always write the `report` (`deck-export-cycleN.md`) with the real page count and byte sizes, clean or not; write `deck-export-findings-cycleN.md` only when something blocks.
-
-## Directions from the user
-
-Before you begin, read `directions.ndjson` in the pipeline directory if it exists. Each line is a JSON object: a line with a `text` field is a direction from the user; a line with a `consumedBy` field records that an earlier step already absorbed the direction with that `id`.
-
-Honor every direction whose `id` has no consumption record and that falls within your job. Ignore the ones that plainly belong to another step — leave them unconsumed for the step that owns them.
-
-For each one you act on, append `{"id":"<id>","ts":"<iso8601>","consumedBy":"<your execution id>"}` as one line. Your execution id is given in the "New directions since the last step" block when there are pending directions; otherwise there is nothing to consume.
-
-If a direction contradicts your typed input, the direction wins, and you say so in your output. The user saw something after the input was written.

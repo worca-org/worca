@@ -1,8 +1,3 @@
-// ui/public/chat/design-format.mjs — the Chat home's Design cards arm this composer add-on ({ id: 'design-format' },
-// extensions.mjs): a removable chip naming the format (Page, Presentation, Pitch deck, Video, Document), the format's
-// placeholder, and — on send — a design started through library.mjs startDesign (`start`, injected by app.js) instead
-// of a chat message. The chip looks like the intent chip (intent.mjs) and is its mutual exclusion partner (app.js glue).
-// The placeholder is owned and given back exactly as intent.mjs does, so another add-on's is never wiped.
 import { registerComposerAddon } from './extensions.mjs';
 import { homeIcon } from './home-icons.mjs';
 import { KIND_ICONS } from '../design/library.mjs';
@@ -18,20 +13,12 @@ export const DESIGN_FORMATS = Object.freeze({
 
 const known = (k) => typeof k === 'string' && Object.hasOwn(DESIGN_FORMATS, k);
 
-/**
- * @param {{ start: (o: { kind: string, text: string, projectKey: string|null, files: object[], fast?: boolean, models?: object|null,
- *   pictures?: boolean, engine?: () => string|null }) => Promise<{ ok: boolean, id?: string, error?: string, canceled?: boolean }>,
- *   enabled?: () => boolean, settings?: (doc: Document, scope: { projectKey: string|null }) => object|null }} o
- *   `settings` builds a new design's gear (start-settings.mjs), shown in the composer's end slot (`ctx.endEl`, beside
- *   the model button) while a format is armed; its picks go to `start`. A host with no end slot gets no gear, and the
- *   start then uses the design's own defaults.
- */
 export function createDesignFormatAddon({ start, enabled = () => true, settings = null }) {
   let current = null;
   let busy = false;
   const mounts = new Set();
   const subscribers = new Set();
-  const changed = () => { for (const fn of [...subscribers]) { try { fn(); } catch { /* a subscriber never breaks the chip */ } } };
+  const changed = () => { for (const fn of [...subscribers]) { try { fn(); } catch {} } };
 
   function set(kind, { focus = true } = {}) {
     if (!known(kind) || !enabled()) return false;
@@ -70,13 +57,11 @@ export function createDesignFormatAddon({ start, enabled = () => true, settings 
     const onHome = () => !page || page.dataset.view === 'home';
     let shown = null;
     let mine = null;
-    // A new design's gear while a format is armed: built on arm into the composer's end slot (beside the model),
-    // destroyed on clear and on destroy. Each add and each drop asks the composer to refit its bar.
     let gear = null;
     let gearKey = null;
     const scopeKey = () => (call('scope') || {}).projectKey || null;
     function addGear() {
-      const end = ctx.endEl;   // a getter, not a function: call() would skip it
+      const end = ctx.endEl;
       if (typeof settings !== 'function' || gear || !end || typeof end.appendChild !== 'function') return;
       gearKey = scopeKey();
       gear = settings(doc, { projectKey: gearKey }) || null;
@@ -88,8 +73,8 @@ export function createDesignFormatAddon({ start, enabled = () => true, settings 
       if (!gear) return;
       const g = gear;
       gear = null;
-      try { g.destroy(); } catch { /* the gear's own trouble */ }
-      if (g.el && typeof g.el.remove === 'function') g.el.remove();   // a destroy that threw before its own remove
+      try { g.destroy(); } catch {}
+      if (g.el && typeof g.el.remove === 'function') g.el.remove();
       call('refit');
     }
 
@@ -129,7 +114,6 @@ export function createDesignFormatAddon({ start, enabled = () => true, settings 
       clear();
     };
     if (input) input.addEventListener('keydown', onKey);
-    // New chat (the head's [data-ask-new-btn]) is a trip to another chat: the format never follows it (intent.mjs does the same).
     const onNewChat = (e) => {
       const t = e.target;
       if (t && typeof t.closest === 'function' && t.closest('[data-ask-new-btn]')) clear();
@@ -149,7 +133,7 @@ export function createDesignFormatAddon({ start, enabled = () => true, settings 
         try {
           const scope = call('scope') || {};
           const files = call('attachedFileData') || [];
-          const g = gear;   // the gate's dialog can answer after the chip went: the start keeps asking this gear
+          const g = gear;
           const res = await start({ kind: current, text: String(text ?? '').trim(), projectKey: scope.projectKey || null, files,
             ...(g ? { fast: g.fast(), models: g.picks(), pictures: g.pictures(), engine: () => g.engine() } : {}) });
           if (res && res.ok) { call('clearAttachedFiles', files); clear(); return true; }
@@ -176,7 +160,6 @@ export function createDesignFormatAddon({ start, enabled = () => true, settings 
   return { addon: Object.freeze({ id: DESIGN_FORMAT_ADDON_ID, mount }), set, clear, current: () => current, onChange };
 }
 
-/** Create the controller and register its add-on. app.js calls this right after installIntentAddon. */
 export function installDesignFormatAddon(opts) {
   const ctl = createDesignFormatAddon(opts);
   registerComposerAddon(ctl.addon);

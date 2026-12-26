@@ -1,8 +1,3 @@
-// test/ask-turn-auto-start.test.mjs — chat flow C5's wiring in the turn (docs/chat.md "Work starts when you ask for
-// it"): a proposal of the person's own reply is stored `starting` and handed to the starter, not awaited; a reply that
-// read outside text (itself, through a helper or a helper's helper, or earlier in the chat) posts the card with its
-// reason; a woken turn, the setting `ask`, a channel and the chat's confirm post the card; a Stop leaves a plain card.
-// AskTurn over the REAL store (temp home), an injected runClaudeImpl and the real starter with fake doors.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -45,12 +40,10 @@ function seed(text = 'Please fix the login') {
   return { thread, user, asst };
 }
 
-/** The real starter (fake doors) and the turn's deps as the server builds them (turnStartDeps). */
 function rig(s, { origin = 'person', mode = 'auto', channel = false, door = null } = {}) {
   const runs = [];
   const marks = [];
   let turnRef = null;
-  // flipCard's two halves: the stored block, and the live reply while it streams.
   const patchCard = (threadId, cardId, patch) => {
     const block = updateCardBlock(threadId, cardId, patch);
     if (block && turnRef && turnRef.reducer) turnRef.reducer.updateBlock(cardId, patch);
@@ -72,7 +65,6 @@ function rig(s, { origin = 'person', mode = 'auto', channel = false, door = null
     outsideBefore: threadReadOutside(getThread(s.thread.id), listMessages(s.thread.id).filter((m) => m.seq < s.user.seq)),
     viewer: null, actor: 'local' });
   const autoStart = (a) => {
-    // What the stored block reads when the starter is handed the card: it must already be `starting`.
     started.push({ ...a, stored: findCard(a.threadId, a.cardId)?.block ?? null });
     return deps.autoStart(a);
   };
@@ -97,7 +89,6 @@ function makeTurn(s, r, runClaudeImpl, extra = {}) {
 const cards = (s) => getMessage(s.asst.id).blocks.filter((b) => b.kind === 'card');
 
 let runN = 0;
-/** A pipelines row in the temp home's DB (the turn's default lookup reads it); → its id. */
 function seedRun({ source = 'prompt', startedBy = null, rerunOf = null, branch = null } = {}) {
   runN += 1;
   const id = `${String(runN).padStart(8, '0')}-1111-4000-8000-000000000000`;
@@ -106,7 +97,6 @@ function seedRun({ source = 'prompt', startedBy = null, rerunOf = null, branch =
     .run(source, startedBy, rerunOf, branch == null ? null : JSON.stringify(branch), id);
   return id;
 }
-/** Each run reader, by the input that names its run; and a helper's get_run. */
 const RUN_READS = {
   get_run: (onEvent, id) => { use(onEvent, 'toolu_rr', 'mcp__worca__get_run', { id }); answer(onEvent, 'toolu_rr', '{"ok":true}'); },
   track_run: (onEvent, id) => { use(onEvent, 'toolu_rr', 'mcp__worca__track_run', { id }); answer(onEvent, 'toolu_rr', '{"ok":true}'); },
@@ -122,7 +112,6 @@ const RUN_READS = {
     answer(onEvent, 'toolu_sub_rr', '{"ok":true}', 'toolu_task');
   },
 };
-/** One reply that reads the run with `read` and then proposes; → { s, r }. */
 async function readThenPropose(read, id, extra = {}) {
   const s = seed('What did that run do? Then do the next thing.');
   const r = rig(s);
@@ -248,7 +237,6 @@ test('a run from outside, read in this reply, holds the card and marks the chat:
   for (const [name, read] of Object.entries(RUN_READS)) {
     assertHeld(await readThenPropose(read, seedRun({ source: 'plugin' })), name);
   }
-  // show_files naming the person's run first and a tracker run after it: every run it names is judged.
   const own = seedRun({ source: 'prompt' });
   const both = (onEvent, id) => {
     use(onEvent, 'toolu_rr', 'mcp__worca__show_files', { files: [{ path: 'a.md', runId: own }], runArtifacts: [{ runId: id, relPath: 'plan.md' }] });
@@ -263,7 +251,6 @@ test('a run the person started (prompt, markdown) read by every reader starts as
       assertStarted(await readThenPropose(read, seedRun({ source })), `${source} ${name}`);
     }
   }
-  // The readers that read no run's task text never look the run up (get_run_checkout's action tails are command output).
   for (const tool of ['list_run_artifacts', 'get_run_checkout', 'list_runs']) {
     const id = seedRun({ source: 'plugin' });
     const read = (onEvent) => { use(onEvent, 'toolu_rr', `mcp__worca__${tool}`, { id, runId: id }); answer(onEvent, 'toolu_rr', '{"ok":true}'); };
@@ -314,12 +301,10 @@ test('a tracker run read in an earlier reply holds the next reply\'s card', asyn
   await settle();
   assert.equal(r.runs.length, 0);
   assert.deepEqual(cards(s2)[0].held, { code: 'outside', why: OUTSIDE_WHY });
-  // A chat whose mark was never written: its stored run read counts.
   assert.equal(chatReadOutside({ readOutside: null }, listMessages(s1.thread.id)), true);
 });
 
 test('a page read in an earlier reply holds the card, through the chat\'s mark or its stored tool rows', async () => {
-  // The first reply fetches a page and proposes nothing: the chat is marked (the turn calls the store's mark).
   const s1 = seed('What does example.com say?');
   const turn1 = createAskTurn({
     threadId: s1.thread.id, assistantMessageId: s1.asst.id, userMessageId: s1.user.id,
@@ -330,7 +315,6 @@ test('a page read in an earlier reply holds the card, through the chat\'s mark o
   });
   await turn1.run();
   assert.ok(getThread(s1.thread.id).readOutside, 'the real mark is set by default');
-  // The next reply in that chat proposes: the server read the mark when the turn started.
   const user = appendMessage(s1.thread.id, { role: 'user', text: 'Now fix the login' });
   const asst = appendMessage(s1.thread.id, { role: 'assistant', text: '', status: 'streaming' });
   const s2 = { thread: s1.thread, user, asst };
@@ -340,7 +324,6 @@ test('a page read in an earlier reply holds the card, through the chat\'s mark o
   await settle();
   assert.equal(r.runs.length, 0);
   assert.deepEqual(cards(s2)[0].held, { code: 'outside', why: OUTSIDE_WHY });
-  // A chat stored before the mark existed: its stored tool rows count.
   assert.equal(threadReadOutside({ readOutside: null }, listMessages(s1.thread.id)), true);
 });
 
@@ -382,7 +365,7 @@ test('the door answers while the reply still streams: the reply\'s last write ke
   const r = rig(s);
   const turn = makeTurn(s, r, async ({ onEvent }) => {
     propose(onEvent);
-    for (let i = 0; i < 10; i += 1) await settle();   // the hook ran, the door answered and flipped the live reply too
+    for (let i = 0; i < 10; i += 1) await settle();
     push(onEvent, RESULT()); return { text: '', exitCode: 0 };
   });
   await turn.run();

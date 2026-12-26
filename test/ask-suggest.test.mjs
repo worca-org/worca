@@ -5,7 +5,6 @@ import {
   claimSuggestion, releaseSuggestion, cancelSuggestion, CODEX_SUGGESTION_MODEL,
 } from '../src/core/ask/suggest.mjs';
 
-// Never the developer's real binary: every call below goes through the `run` seam.
 const offline = { bin: '/nonexistent/claude-must-not-spawn', mock: false };
 
 test('sanitizeSuggestion: one short line; labels, quotes, trailing dots and refusals go', () => {
@@ -56,7 +55,7 @@ test('claim/cancel: a newer claim or a cancel aborts the older call; release onl
   const b = claimSuggestion('t1');
   assert.equal(a.signal.aborted, true);
   assert.equal(b.signal.aborted, false);
-  releaseSuggestion('t1', a);              // stale release: b keeps the slot
+  releaseSuggestion('t1', a);
   cancelSuggestion('t1');
   assert.equal(b.signal.aborted, true);
 });

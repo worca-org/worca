@@ -1,17 +1,8 @@
-// tools/kit/page.mjs — runs on the /kit page, which holds two same-origin iframes (one per theme), a tab bar and a name
-// filter. A tab shows one section (a component or a feature surface) in both frames; the group tabs pick which row of
-// tabs shows. The hash names the open tab (/kit/#kit-button), so a reload or a shared link opens it again. Typing in
-// the filter searches every tab: each section whose name holds every word shows, and the tabs step aside until the
-// filter is empty. Both frames are sized to their content, to the taller of the two, so a component sits on the same
-// row in both themes.
-
-/** True when every word of `query` is in `name` (case-insensitive); an empty query matches everything. */
 export function matchesFilter(name, query) {
   const hay = String(name).toLowerCase();
   return String(query).toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
 }
 
-/** Hides the sections of a pane document that do not match; returns how many show. */
 export function applyFilter(doc, query) {
   let shown = 0;
   for (const s of doc.querySelectorAll('[data-kit-name]')) {
@@ -22,7 +13,6 @@ export function applyFilter(doc, query) {
   return shown;
 }
 
-/** Shows the one section whose id is `id` and hides the rest, and the feature surfaces' divider; returns how many show. */
 export function showOnly(doc, id) {
   let shown = 0;
   for (const s of doc.querySelectorAll('[data-kit-name]')) { s.hidden = s.id !== id; if (!s.hidden) shown += 1; }
@@ -30,7 +20,6 @@ export function showOnly(doc, id) {
   return shown;
 }
 
-/** Sets every frame to the height of the tallest content, measured after a reset (an iframe never reports less than itself). */
 export function fitFrames(frames) {
   for (const f of frames) f.style.height = '0px';
   const heights = frames.map((f) => f.contentDocument?.documentElement?.scrollHeight ?? 0);
@@ -38,7 +27,6 @@ export function fitFrames(frames) {
   for (const f of frames) f.style.height = `${tallest}px`;
 }
 
-/** Wires the filter input, the tabs and the frames of a page document. `frames` and `win` are injectable for tests. */
 export function startPage(doc = document, frames = [...doc.querySelectorAll('iframe')], win = doc.defaultView) {
   const input = doc.querySelector('#kit-filter');
   const nav = doc.querySelector('.kit-tabs');

@@ -1,13 +1,8 @@
 name: Container image weekly rebuild
 
-# The image pins Claude Code and carries Debian packages; both go stale. Once a
-# week rebuild the CURRENT stable and rc releases from their tags (picking up
-# the newest base image and the CLAUDE_CODE_VERSION pin at that tag — the pin
-# itself is bumped by PR on dev and reaches an image at the next release), push
-# date-stamped tags and move the version tags. See plans/container-isolation-design.md §10.3.
 on:
   schedule:
-    - cron: "0 6 * * 1"   # Mondays 06:00 UTC
+    - cron: "0 6 * * 1"
   workflow_dispatch:
     inputs:
       ref:
@@ -40,7 +35,6 @@ jobs:
           fi
           stable="$(git tag -l 'worca-app-v*' | grep -v -- '-rc\.' | sort -V | tail -n1)"
           rc="$(git tag -l 'worca-app-v*-rc.*' | sort -V | tail -n1)"
-          # An rc older than the newest stable is superseded: skip it.
           if [ -n "$rc" ] && [ -n "$stable" ] && [ "$(printf '%s\n%s\n' "$rc" "$stable" | sort -V | tail -n1)" = "$stable" ]; then rc=""; fi
           echo "stable=$stable" >> "$GITHUB_OUTPUT"
           echo "rc=$rc" >> "$GITHUB_OUTPUT"

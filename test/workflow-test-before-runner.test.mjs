@@ -1,11 +1,7 @@
-// test/workflow-test-before-runner.test.mjs — workflow tests 3b, Task 10 (D75, D78): in a test, each project example's command
-// runs once on its start point before any try; its result reaches the judge; a stop aborts it; the plan estimates it; the
-// progress page sees it; Test a version knows when personal plugins are off.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { _resetForTests } from '../src/core/db.mjs';
 import * as store from '../src/core/workflow-tests/store.mjs';
 import { createTestRunner } from '../src/core/workflow-tests/runner.mjs';
@@ -171,7 +167,7 @@ test('Test a version knows when the person\'s plugins are off (D70, D78)', () =>
   assert.equal(connectorNotes({ engines: ['claude'], mode: 'pretend' }).personalOff, true);
   assert.equal(connectorNotes({ engines: ['claude'], mode: 'real' }).personalOff, false);
   assert.equal(connectorNotes({ engines: ['codex'], mode: 'pretend' }).personalOff, false);
-  assert.deepEqual(connectorNotes({ engines: ['claude', 'codex'], mode: 'pretend' }).engines, ['OpenAI Codex']);   // the catalog's name
+  assert.deepEqual(connectorNotes({ engines: ['claude', 'codex'], mode: 'pretend' }).engines, ['OpenAI Codex']);
 });
 
 test('the before phase gives back the copy it held (U-T1): nothing stays busy after the test', async () => {
@@ -186,8 +182,6 @@ test('the before phase gives back the copy it held (U-T1): nothing stays busy af
   assert.equal(_testing.copyBusy(pin.key), false, 'the before phase and the try each released their hold');
 });
 
-// Final review M1 (user, 2026-11-12): a before run Worca itself could not make (its clone failed, its own step threw) is a
-// Worca problem: the test stops before any try, nothing is judged and nothing is spent. The person's setup failing is not.
 test('a before run Worca could not make stops the test as a Worca problem before any try (M1)', async () => {
   for (const [what, beforeRun, detail] of [
     ['the clone failed', async () => ({ ran: false, reason: 'error', text: "fatal: Unable to create '/w/.git/index.lock': File exists." }),
@@ -218,9 +212,6 @@ test('the person\'s own setup failing in the before run stays theirs: the tries 
   assert.deepEqual([t.verdict.checks[0].met, t.verdict.checks[0].metWhy], [false, { why: 'no-before' }]);
 });
 
-// Follow-up (coordinator, 2026-11-12): only a "breaks nothing" check needs the before run to be judged. When every check
-// whose before run Worca could not make is a plain "passes" check, the tries go on, judged as today, and the side by side
-// shows the not-run block (board 40) for it.
 test('a before run Worca could not make for a "passes" check only: the tries go on, its block says why (M1 follow-up)', async () => {
   const { beforeNotRunText } = await import('../src/shared/workflow-tests/project-text.mjs');
   const ex = example([{ kind: 'command', cmd: 'npm test' }]);
@@ -250,8 +241,6 @@ test('an example with a "passes" and a "breaks nothing" check: a failed before r
   assert.deepEqual(h.started, [], 'no try started');
 });
 
-// Mock browser check, finding 3 (board 42): a start point whose before result is kept is skipped, before Worca prepares the
-// copy, and is not counted in "1 of N"; the progress page never says it is running. All kept: nothing shows as running.
 test('a kept before result is used at once: never shown as running, not counted in "n of N", its copy not prepared', async () => {
   const kept = { ran: true, ok: true, exitCode: 0, timedOut: false, tests: TESTS, at: '2026-10-28T09:00:00.000Z', cached: true, ms: 2000 };
   const ex1 = example();

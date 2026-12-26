@@ -1,6 +1,3 @@
-// test/settings-cascade-write.test.mjs — the project layer's write path (plans/cascading-settings-design.md §3.2, §5):
-// sparse values in project_config.extra.settings, Claude step models in project_config.steps, Away mode in
-// extra.nightMode, null back to inherit, a bad patch writing nothing.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';

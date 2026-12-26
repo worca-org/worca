@@ -1,4 +1,3 @@
-// test/models-harness-state.test.mjs — the short word for a harness that is not ready (ui/public/models/harness-state.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { notReadyWord } from '../ui/public/models/harness-state.mjs';

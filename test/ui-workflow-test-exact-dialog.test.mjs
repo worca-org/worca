@@ -1,4 +1,3 @@
-// test/ui-workflow-test-exact-dialog.test.mjs — P4-M1: the four exact kinds in the dialog, and Switch from a criterion.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -64,7 +63,7 @@ test('Switch: the dialog opens on the suggestion, says so, and the check keeps t
   assert.equal(doc.getElementById('wft-ck-text').value, '200');
   assert.match(doc.querySelector('.wft-sugg').textContent, /Worca suggests[\s\S]*can be checked exactly/);
   assert.match(doc.querySelector('.wft-sugg').textContent, /An exact check is free, fast, and gives the same answer every time\./);
-  doc.querySelector('.wft-sugg .btn-primary').click();   // "Switch to an exact check"
+  doc.querySelector('.wft-sugg .btn-primary').click();
   assert.deepEqual({ kind: saved.kind, text: saved.text, said: saved.said }, { kind: 'mentions', text: '200', said: "Mentions that today's export stops at 200 invoices" });
 });
 
@@ -74,7 +73,6 @@ test('user decision 1: opened from Switch, "Add check" is hidden; only the two s
   assert.equal(doc.getElementById('wft-ck-kind').value, 'quotes');
   assert.equal(doc.querySelector('.wft-dlg-ok').hidden, true, 'Add check is hidden');
   assert.deepEqual([...doc.querySelectorAll('.wft-sugg button')].map((b) => b.textContent), ['Switch to an exact check', 'Keep it as a criterion']);
-  // Without a suggestion the dialog is the plain one.
   const other = setup();
   openCheckDialog({ doc: other.doc, win: other.win, onSave: () => {} });
   assert.equal(other.doc.querySelector('.wft-dlg-ok').hidden, false);

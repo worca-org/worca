@@ -1,5 +1,3 @@
-// test/ui-activity-menu.test.mjs — the top bar's Activity button and its one panel (ui/public/activity-menu.mjs): the
-// badge, Needs you then Recent then See all activity, rows that are links, the seen marker, and the keyboard.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -9,7 +7,7 @@ import { createFlyout } from '../ui/public/side-flyout.mjs';
 import { sequenceStopHead } from '../src/shared/run-sequence-words.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 
-const NOW = Date.UTC(2026, 9, 8, 14, 15);            // Thu Oct 8 2026, 14:15 UTC
+const NOW = Date.UTC(2026, 9, 8, 14, 15);
 const iso = (min) => new Date(NOW - min * 60000).toISOString();
 const liveIt = (runId, extra = {}) => ({
   runId, pipelineId: '', title: runId, status: 'running', ask: null, pauseReason: '', unread: false, step: '',

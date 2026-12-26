@@ -1,6 +1,3 @@
-// test/extension-settings-view.test.mjs — Settings → General → "Browser extension" renderer
-// (ui/public/extension-settings-view.mjs): the paired list with a Revoke button each, the empty and
-// remote-mode states, and the pair-code / browser-label helpers.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

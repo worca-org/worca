@@ -1,8 +1,3 @@
-// test/cli-script.test.mjs
-// `worca script <verb>` (spec §6). Harness mirrors test/cli-plugin.test.mjs:
-// spawn the REAL CLI with WORCA_MOCK=1 and a throwaway NON-git cwd, so a
-// regression that routes `script …` into the bare-positional-prompt path
-// degrades to an offline mock run instead of cutting a worktree in THIS repo.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
@@ -12,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import { useTempHome } from './helpers/temp-home.mjs';
 import { userScriptsDir } from '../src/core/script-registry.mjs';
+import { benchStopper } from '../src/cli/shared.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -22,6 +18,7 @@ const HOME = useTempHome(after);
 const scratchCwd = tmpDir('worca-cc-cli-script-cwd-');
 after(() => rmSync(scratchCwd, { recursive: true, force: true, maxRetries: 3 }));
 
+// Why: Without mock and scratch cwd, a `script` call read as a prompt starts a real run in this repo.
 export function runCli(args, { cwd } = {}) {
   return new Promise((res) => {
     const child = spawn(process.execPath, [CLI, ...args], {
@@ -38,7 +35,6 @@ export function runCli(args, { cwd } = {}) {
 }
 const run = runCli;
 
-/** A user-layer script written straight to disk — no store import, no server. */
 export function writeUserScript(key, over = {}) {
   const dir = userScriptsDir();
   mkdirSync(dir, { recursive: true });
@@ -67,6 +63,7 @@ test('script list: one tab row per registry entry, built-ins included; --json is
   assert.match(r.stdout, /^fixtureOne\tfixtureOne\tuser\tnode\t0$/m);
   assert.match(r.stdout, /^shell\t.*\tbuiltin\tshell\t/m, 'the built-in layer is listed too');
   const list = JSON.parse((await run(['script', 'list', '--json'])).stdout);
+  assert.deepEqual(JSON.parse((await run(['script', 'list', '--json=x'])).stdout), list, 'a switch counts whatever stands after its =');
   assert.ok(list.some((m) => m.key === 'fixtureOne' && m.origin === 'user'));
 });
 
@@ -151,9 +148,6 @@ test('script rm: a user script goes, a built-in is refused (1), an unknown key i
 });
 
 test('script rm never recurses into a name READ OFF the sidecar: a hand-edited "." costs nothing else', async () => {
-  // deleteScript removes the names the sidecar ON DISK carries. The validator's
-  // basename rule admits ".", and the registry's containment check covers the HOST
-  // platform's entry only — so the hostile name sits in the OTHER platform's slot.
   assert.equal((await run(['script', 'new', 'bystander'])).code, 0);
   assert.equal((await run(['script', 'new', 'handEdited', '--runtime', 'shell'])).code, 0);
   const dir = userScriptsDir();
@@ -172,8 +166,6 @@ test('script rm never recurses into a name READ OFF the sidecar: a hand-edited "
 });
 
 test('script show --json survives a PIPE: a source past the 64 KiB pipe buffer arrives whole', async () => {
-  // stdout over a pipe is asynchronous on POSIX and the CLI ends in process.exit():
-  // unflushed, everything past the first 65536 bytes was cut and the JSON did not parse.
   const dir = writeUserScript('bigSource');
   const body = `export default async function () { return { summary: 'ok' }; }\n// ${'x'.repeat(150000)}\n`;
   writeFileSync(join(dir, 'bigSource.mjs'), body);
@@ -196,8 +188,6 @@ test('worca script with no verb prints help; an unknown verb exits 2; the top-le
   assert.match((await run(['help'])).stdout, /script <cmd> \[\.\.\.\]\s+Manage and test scripts/);
 });
 
-/** A node script that reports its cwd, its params, which ports were bound and
- *  the first line of the `plan` input it was given. */
 function writeProbeScript(key) {
   const dir = userScriptsDir();
   mkdirSync(dir, { recursive: true });
@@ -220,7 +210,6 @@ function writeProbeScript(key) {
   }, null, 2) + '\n');
 }
 
-/** A node script whose frame carries a MAJOR issue: the run is `blocking`. */
 function writeBlockingScript(key) {
   const dir = userScriptsDir();
   mkdirSync(dir, { recursive: true });
@@ -283,7 +272,6 @@ test('script test --cwd runs in that folder', async () => {
   const where = tmpDir('worca-cc-cli-script-where-');
   const r = await run(['script', 'test', 'probeCwd', '--cwd', where]);
   assert.equal(r.code, 0, `${r.stdout}\n${r.stderr}`);
-  // basename, not the full path: macOS resolves /var -> /private/var underneath.
   assert.ok(r.stdout.includes(basename(where)), r.stdout);
   rmSync(where, { recursive: true, force: true, maxRetries: 3 });
 });
@@ -332,7 +320,7 @@ test('script test --json survives a PIPE: a result past the 64 KiB pipe buffer p
   }, null, 2) + '\n');
   const r = await run(['script', 'test', 'bigOut', '--json']);
   assert.equal(r.code, 0, r.stderr);
-  const result = JSON.parse(r.stdout);                  // unflushed: cut at 65536 bytes, a SyntaxError here
+  const result = JSON.parse(r.stdout);
   assert.equal(result.outputs.out.bytes, 200001);
   assert.equal(result.outputs.out.text.length, 200001);
 });
@@ -353,10 +341,45 @@ test('script test: an EMPTY number is refused (Number("") is 0), and an @file ov
   assert.equal((await run(['script', 'test', 'probeFour', '--input', `plan=@${big}`])).code, 0, 'exactly the cap is fine');
 });
 
-// Arms of ONE flow: saved cases WITH an expectation, and Run all — there a
-// stopped run used to exit 1 ("a check failed") because the expectation was read first.
-// `quiet` names no verdict, so a stopped run SATISFIES it: it used to print
-// `expect: pass` and `1 passed` beside exit code 2.
+test('worca script test goes on to its own result when the reader of its log goes away', async () => {
+  const gone = join(scratchCwd, 'reader-gone');
+  writeFileSync(join(writeUserScript('chatty'), 'chatty.mjs'), [
+    "import { existsSync } from 'node:fs';",
+    'export default async function ({ params }) {',
+    "  console.log('first line');",
+    '  while (!existsSync(params.word)) await new Promise((r) => setTimeout(r, 5));',
+    "  console.log('a line that nobody reads');",
+    "  return { outputs: { out: { value: '# done\\n' } }, summary: 'done' };",
+    '}',
+    '',
+  ].join('\n'));
+  const child = spawn(process.execPath, [CLI, 'script', 'test', 'chatty', '--param', `word=${gone}`, '--json'], {
+    env: { ...process.env, WORCA_MOCK: '1', WORCA_HOME: HOME }, cwd: scratchCwd, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stdout = '';
+  child.stdout.on('data', (b) => (stdout += b));
+  child.stderr.once('data', () => { child.stderr.destroy(); writeFileSync(gone, ''); });
+  const code = await new Promise((res) => child.on('close', res));
+  assert.equal(code, 0);
+  assert.equal(JSON.parse(stdout).summary, 'done');
+});
+
+test('Ctrl+C, SIGTERM and a closed terminal each stop the script under test, also when they come before it has started', () => {
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+    for (const early of [false, true]) {
+      const stopper = benchStopper();
+      let stops = 0;
+      const start = () => stopper.onBench({ stop: () => { stops += 1; } });
+      try {
+        if (!early) start();
+        assert.equal(process.emit(signal), true, `${signal} is handled`);
+        if (early) start();
+        assert.equal(stops, 1, `${signal} ${early ? 'before the start' : 'while it runs'}`);
+      } finally { stopper.release(); }
+    }
+  }
+});
+
 for (const [label, args, line] of [
   ['a saved case with an expectation', ['--case', 'nap'], /^sleeper\tnode\tstopped/m],
   ['a saved case whose expectation a stopped run satisfies', ['--case', 'quiet'], /^sleeper\tnode\tstopped/m],
@@ -405,14 +428,12 @@ for (const [label, args, line] of [
       assert.equal(code, 2, `a stopped run verified nothing — never 1, even under an expectation\n${stdout}`);
       assert.match(stdout, line);
       assert.doesNotMatch(stdout, /expect: pass|^[1-9]\d* passed/m, 'a stopped run never reads as a pass');
-      // The script's own process is gone too (give the tree kill a moment).
       let alive = true;
       for (let i = 0; i < 50 && alive; i++) {
         try { process.kill(pid, 0); await new Promise((r) => setTimeout(r, 100)); } catch { alive = false; }
       }
       assert.equal(alive, false, `script process ${pid} outlived the CLI`);
     } finally {
-      // A RED run must not leave it behind — but a pid seen dead may be reused, so only a live one.
-      try { process.kill(pid, 0); process.kill(pid); } catch { /* already gone — the point of the test */ }
+      try { process.kill(pid, 0); process.kill(pid); } catch {}
     }
   });

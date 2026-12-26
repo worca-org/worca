@@ -1,8 +1,3 @@
-// test/ui-terminal-pane.test.mjs — the Terminal tool of the tool panel (#573, #1064): a tab starts or reattaches its
-// shell, checks out first, Enter restarts an ended shell, the pipes banner, the hosted message, and the panel's hooks
-// (mount, unmount, close, onSessions). No Commands list: commands are recorded for the audit log only. xterm is faked
-// (jsdom has no canvas). The panel's own rows are in test/ui-tool-panel.test.mjs; this tool inside the real panel is in
-// test/ui-tool-panel-terminal.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -26,7 +21,6 @@ function fakeXterm() {
   return { load: async () => ({ Terminal, FitAddon }), writes, made, type: (d) => onKeys(d) };
 }
 
-/** The tool on its own, with a minimal panel api: `show(tab)` mounts like the panel does; `ctx` gives the view. */
 function makeTool({ ctx, routes, url = 'http://localhost:4317/', env = {}, beforeCreate = null, confirm = null }) {
   const dom = new JSDOM('<!doctype html><body></body>', { url });
   if (beforeCreate) beforeCreate(dom.window);
@@ -81,7 +75,7 @@ const attachedRoutes = (extra = {}) => ({
 const posts = (calls, path) => calls.filter((c) => c.method === 'POST' && (!path || c.url.split('?')[0] === path));
 const LIVE_MEMBER = { projectKey: 'app-0000aaaa', projectName: 'app', state: 'worktree', cwd: '/runs/r1/repos/app',
   warning: 'This pipeline is still running and changing these files.' };
-// ── shared terminal: Ask's tabs everywhere, the pane never follows Ask on its own, a card shows its tab ──────
+
 const ASK = { ...SNAP, id: 't-a', scope: 'project', runId: null, member: null, projectKey: 'demo-0000bbbb', label: 'Ask · Fix tests · demo · main',
   createdBy: 'ask:ask_0000aaaa', createdAt: '2026-10-03T11:00:00.000Z', cwd: '/w/demo' };
 const PROJ_CTX = { view: 'project-detail', projectKey: 'app-0000aaaa' };
@@ -158,9 +152,6 @@ test('a project tab bound to the own-folder shell reattaches it, never the branc
   assert.deepEqual(sent.filter((m) => m.type === 'term-attach').map((m) => m.sessionId), ['t-p']);
 });
 
-// The start POST makes the checkout server-side. The pane must NOT ask POST /checkout for it: that route
-// refuses a member the run did not change (409 NOT_AFFECTED), which turned "give me a shell" into
-// "No changes in this project" and left such a member with no terminal at all.
 test('a finished run without a checkout: the shell start makes it, and /checkout is never asked', async () => {
   let checkedOut = false;
   const DONE = { ...SNAP, runLive: false, cwd: '/home/checkouts/r1/app' };
@@ -178,7 +169,6 @@ test('a finished run without a checkout: the shell start makes it, and /checkout
   assert.equal(p[0].body.member, 'app-0000aaaa');
   assert.ok(sent.some((m) => m.type === 'term-attach' && m.sessionId === 't-1'));
   assert.equal(doc.querySelector('.term-folder').textContent, DONE.cwd);
-  // That start made a checkout, so the picker's 'needs-checkout' is stale: the pane re-reads the context.
   const i = calls.findIndex((c) => c.method === 'POST');
   assert.ok(calls.slice(i + 1).some((c) => c.method === 'GET' && c.url.startsWith('/api/runs/r1/terminal')),
     'the context is read again after the start');
@@ -214,7 +204,7 @@ test('a workspace run: the member select, a shell started on the selected member
   await tick();
   assert.deepEqual(posts(calls).map((c) => c.body.member), ['api-0000bbbb'], 'a running shell keeps its folder: no second POST from this tab');
   assert.deepEqual(opened, [{ kind: 'terminal', scope: tab.scope, state: { member: 'web-0000cccc' } }]);
-  await show({ id: 'tab_w', kind: 'terminal', scope: opened[0].scope, state: opened[0].state });   // the panel shows the new tab
+  await show({ id: 'tab_w', kind: 'terminal', scope: opened[0].scope, state: opened[0].state });
   assert.deepEqual(posts(calls).map((c) => c.body.member), ['api-0000bbbb', 'web-0000cccc']);
   assert.ok(sent.some((m) => m.type === 'term-detach' && m.sessionId === 't-a'));
   assert.equal(sent.filter((m) => m.type === 'term-attach').at(-1).sessionId, 't-w');
@@ -350,6 +340,25 @@ test('a failed close keeps the tab attached and says why', async () => {
   assert.match(doc.querySelector('.term-error').textContent, /No running terminal/);
 });
 
+test('a close whose answer was cut off keeps the tab: its shell may still run', async () => {
+  const { tool, show, runTab, calls, sent } = makeTool({ ctx: RUN_CTX, routes: attachedRoutes({ 'DELETE /api/terminal/sessions/t-1': null }) });
+  const tab = await show(runTab({ sessionId: 't-1' }));
+  assert.equal(await tool.kind.close(tab), false);
+  assert.equal(deletes(calls).length, 1);
+  assert.ok(!sent.some((m) => m.type === 'term-detach'));
+});
+
+test('a tab\'s × on an idle terminal that ran a command asks too: its background jobs and its output would go', async () => {
+  const asked = [];
+  const idle = { ...SNAP, commands: 1, currentBlock: null };
+  const { tool, show, runTab, calls } = makeTool({ ctx: RUN_CTX, confirm: async (o) => { asked.push(o.message); return false; }, routes: attachedRoutes({
+    'GET /api/terminal': { ...INFO, sessions: [idle] },
+  }) });
+  assert.equal(await tool.kind.close(await show(runTab({ sessionId: 't-1' }))), false);
+  assert.deepEqual(asked, ['A command has run in r1 · app. Closing it ends the shell.']);
+  assert.deepEqual(deletes(calls), []);
+});
+
 test('pipes mode: Ctrl+C typed in the terminal calls the stop API', async () => {
   const pipes = { ...SNAP, mode: 'pipes' };
   const { show, runTab, calls, xt } = makeTool({ ctx: RUN_CTX, routes: attachedRoutes({
@@ -432,7 +441,7 @@ test('moving to another run lets go of the previous shell and starts that run\'s
   }) });
   await show(runTab({ sessionId: 't-1' }));
   tool.onFrame({ type: 'term-data', sessionId: 't-1', data: 'old output', seq: 1 });
-  hide();                                                   // the panel unmounts r1's tab when the view moves to r2
+  hide();
   env.ctx = { ...RUN_CTX, pipelineId: 'r2' };
   const shown = show(runTab());
   await tick();
@@ -466,7 +475,6 @@ test('an open select survives unrelated updates (finding 6)', async () => {
 test('xterm gets all 16 ANSI colours, each from its --term-ansi-* token (finding 7)', async () => {
   const { show, runTab, xt } = makeTool({ ctx: RUN_CTX, routes: attachedRoutes(), beforeCreate: (win) => {
     const real = win.getComputedStyle.bind(win);
-    // jsdom resolves no var(): answer with the token name each probe asks for.
     win.getComputedStyle = (el) => {
       const v = el.style?.getPropertyValue?.('color') || '';
       return v.startsWith('var(') ? { color: v.slice(4, -1) } : real(el);
@@ -608,11 +616,10 @@ test('a replay is drawn at the width the shell wrote it for, then fitted to the 
   const { tool, show, runTab, xt } = makeTool({ ctx: RUN_CTX, routes: attachedRoutes() });
   await show(runTab({ sessionId: 't-1' }));
   xt.made.log = [];
-  // zsh wrapped a long command at its PTY's 100 columns (` \r\e[K`): drawn at another width it erases the line start.
   tool.onFrame({ type: 'term-replay', sessionId: 't-1', data: 'AB', seq: 2, snapshot: { ...SNAP, cols: 100, rows: 30 } });
   assert.deepEqual(xt.made.log, ['resize:100x30', 'write:AB', 'fit']);
   xt.made.log = [];
-  tool.onFrame({ type: 'term-replay', sessionId: 't-1', data: 'CD', seq: 3 });             // no size known: as before
+  tool.onFrame({ type: 'term-replay', sessionId: 't-1', data: 'CD', seq: 3 });
   assert.deepEqual(xt.made.log, ['write:CD']);
 });
 
@@ -628,12 +635,23 @@ test('replay segments: each part is drawn at its own width, then the screen fits
 test('replay segments: live data that arrives while the replay is still being drawn waits for it', async () => {
   const { tool, show, runTab, xt } = makeTool({ ctx: RUN_CTX, routes: attachedRoutes() });
   await show(runTab({ sessionId: 't-1' }));
-  xt.made.held = [];                                         // xterm has not parsed the writes yet: callbacks wait
+  xt.made.held = [];
   tool.onFrame({ type: 'term-replay', sessionId: 't-1', data: 'AB', seq: 2, segments: [{ cols: 100, rows: 30, data: 'A' }, { cols: 140, rows: 40, data: 'B' }] });
   tool.onFrame({ type: 'term-data', sessionId: 't-1', data: 'C', seq: 3 });
   assert.equal(xt.writes.join(''), 'A', 'the second part waits for the first one\'s parse; the live chunk waits too');
   while (xt.made.held.length) xt.made.held.shift()();
   assert.equal(xt.writes.join(''), 'ABC');
+});
+
+test('replay segments: a second replay takes the screen; what is left of the first is not drawn into it', async () => {
+  const { tool, show, runTab, xt } = makeTool({ ctx: RUN_CTX, routes: attachedRoutes() });
+  await show(runTab({ sessionId: 't-1' }));
+  xt.made.held = [];
+  const replay = (seq, ...parts) => tool.onFrame({ type: 'term-replay', sessionId: 't-1', seq, segments: parts.map((data) => ({ cols: 80, rows: 24, data })) });
+  replay(2, 'old1', 'old2');
+  replay(4, 'new1', 'new2');
+  while (xt.made.held.length) xt.made.held.shift()();
+  assert.equal(xt.writes.join(' '), 'new1 new2');
 });
 
 test('a chat tab starts its shell through the chat route and binds it to the tab', async () => {
@@ -673,7 +691,6 @@ test('hiding a tab detaches its shell; it keeps running (no DELETE, no stop)', a
   assert.equal(calls.filter((c) => c.method === 'DELETE' || c.url.endsWith('/stop')).length, 0);
 });
 
-// ── guards the mutation sweep found unpinned ────────────────────────────────────────────────────────────────────────
 test('D14: a term-status frame before the first list never reaches onSessions (restored tabs are not pruned by it)', async () => {
   const { tool, synced } = makeTool({ ctx: RUN_CTX, routes: attachedRoutes() });
   tool.onFrame({ type: 'term-status', snapshot: { ...SNAP, id: 't-x' } });
@@ -700,7 +717,7 @@ test('a fresh list without the attached shell marks it closed: keys no longer go
   const routes = attachedRoutes();
   const { tool, show, runTab, sent, xt, synced } = makeTool({ ctx: RUN_CTX, routes });
   await show(runTab({ sessionId: 't-1' }));
-  routes['GET /api/terminal'] = { ...INFO, sessions: [] };     // its term-status frame was missed (a /ws drop)
+  routes['GET /api/terminal'] = { ...INFO, sessions: [] };
   await tool.refreshInfo();
   assert.equal(tool.sessions().find((s) => s.id === 't-1')?.status, 'closed');
   assert.deepEqual(synced.at(-1), ['t-1'], 'the panel hears it as not running, so only the tab on screen stays');
@@ -730,27 +747,25 @@ test('a run lookup that answers after its tab was hidden never lands on the next
   const { tool, show, hide, runTab, projectTab, doc, env } = makeTool({ ctx: RUN_CTX, routes: {
     'GET /api/terminal': INFO,
     'GET /api/runs/r1/terminal': () => gate.then(() => ({ enabled: true, live: true, workspace: false, sessions: [], members: [LIVE_MEMBER] })),
-    'POST /api/projects/app-0000aaaa/terminal': () => new Promise(() => {}),   // the project's shell is still starting
+    'POST /api/projects/app-0000aaaa/terminal': () => new Promise(() => {}),
   } });
   const r = show(runTab());
   await tick();
   hide();
   env.ctx = PROJ_CTX;
-  show(projectTab());                                       // its start never answers: the tab stays shell-less
+  show(projectTab());
   await tick();
   release();
   await r;
-  tool.onFrame({ type: 'term-status', snapshot: { ...SNAP, id: 't-z', runId: 'r9' } });   // any later redraw
+  tool.onFrame({ type: 'term-status', snapshot: { ...SNAP, id: 't-z', runId: 'r9' } });
   await tick();
   assert.equal(doc.querySelector('.term-folder'), null, 'r1\'s folder is not shown on the project tab');
   assert.doesNotMatch(doc.querySelector('.term-context').textContent, /still running/);
 });
 
-// ── theme and font (#1837): the terminal follows the page's theme and waits for its font before it measures a cell ──
 const THEME_KEYS = ['background', 'foreground', 'cursor', 'cursorAccent', 'selectionBackground', 'selectionInactiveBackground',
   'scrollbarSliderBackground', 'scrollbarSliderHoverBackground', 'scrollbarSliderActiveBackground'];
 const ANSI_NAMES = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'].flatMap((c) => [c, `bright${c[0].toUpperCase()}${c.slice(1)}`]);
-/** jsdom resolves no var(): each probe answers the token it asks for, plus the paint number so a repaint shows. */
 const tokenEcho = (paint) => (win) => {
   const real = win.getComputedStyle.bind(win);
   win.getComputedStyle = (el) => {
@@ -784,7 +799,7 @@ test('xterm opens with the design\'s options', async () => {
 test('a theme change repaints a terminal that is open, and one that is not drawn yet or was destroyed is left alone', async () => {
   const paint = { n: 1 };
   const { tool, show, runTab, doc, xt } = makeTool({ ctx: RUN_CTX, routes: attachedRoutes(), beforeCreate: tokenEcho(paint) });
-  doc.dispatchEvent(new doc.defaultView.CustomEvent('worca:theme', { detail: { mode: 'dark' } }));   // no terminal yet: nothing throws
+  doc.dispatchEvent(new doc.defaultView.CustomEvent('worca:theme', { detail: { mode: 'dark' } }));
   await show(runTab({ sessionId: 't-1' }));
   assert.equal(xt.made.options.theme.background, '--term-bg#1');
   paint.n = 2;
@@ -836,7 +851,7 @@ test('a font request that never settles does not keep the terminal closed', asyn
   const { show, runTab, xt } = makeTool({ ctx: RUN_CTX, routes: attachedRoutes(), beforeCreate: (win) => {
     win.document.fonts = fonts;
     const real = win.setTimeout.bind(win);
-    win.setTimeout = (fn, ms, ...a) => real(fn, ms === 2000 ? 0 : ms, ...a);   // the font wait, without waiting 2 s
+    win.setTimeout = (fn, ms, ...a) => real(fn, ms === 2000 ? 0 : ms, ...a);
   } });
   await show(runTab({ sessionId: 't-1' }));
   assert.ok(xt.made.openedIn, 'xterm opened after the wait ran out');
@@ -847,9 +862,9 @@ test('two callers waiting on the font build one terminal', async () => {
   const gate = new Promise((r) => { loaded = r; });
   const fonts = { load: () => { asked++; return gate; }, ready: new Promise(() => {}) };
   const { show, runTab, xt } = makeTool({ ctx: RUN_CTX, routes: attachedRoutes(), beforeCreate: (win) => { win.document.fonts = fonts; } });
-  const a = show(runTab({ sessionId: 't-1' }));         // attaches: waits for the font
+  const a = show(runTab({ sessionId: 't-1' }));
   await tick(12);
-  const b = show(runTab({ sessionId: 't-gone' }));      // a shell that is gone: the dim line also needs the terminal
+  const b = show(runTab({ sessionId: 't-gone' }));
   await tick(12);
   assert.equal(asked, 2, 'both callers are waiting on the font');
   loaded([]);

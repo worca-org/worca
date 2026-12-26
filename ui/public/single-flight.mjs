@@ -1,13 +1,6 @@
-// ui/public/single-flight.mjs — one request in flight, at most one waiting. A caller that awaits `call()` gets an answer
-// from a run that started after its call. Calls made in the same tick share one run (an idle call starts on a microtask).
-
-/**
- * @param {{ run: () => Promise<unknown>|unknown }} opts
- * @returns {{ call: () => Promise<void>, pending: () => boolean }}
- */
 export function createSingleFlight({ run }) {
-  let active = null;   // the run in flight, or one queued to start on a microtask: { started, promise }
-  let queued = null;   // the follow-up while `active` has started: { promise, resolve }
+  let active = null;
+  let queued = null;
 
   function begin() {
     const slot = { started: false, promise: null };

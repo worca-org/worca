@@ -1,12 +1,3 @@
-// test/orchestrator-guardrails.test.mjs
-// PER-RUN guardrails: the run-selected guardrail set IS
-// the run's policy — member project configs are NOT consulted. Flow:
-// guardrailsId -> _resolveGuardrails (guardrail-store read) -> claudeOpts ->
-// runClaude opts, on run() AND on resume() (Task 8 appends the resume tests).
-// Tested at the runOpts seam (pure) plus mock runs through the real dispatcher
-// with a _nodeCtx spy (the spyNodeCtxs pattern,
-// test/orchestrator-workspace.test.mjs:486-495). No claude spawn anywhere;
-// useTempHome isolates WORCA_HOME + the DB singleton.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -27,16 +18,11 @@ function gitDir() {
   return dir;
 }
 
-/** The set settings every enforcement test here selects. */
 const SET_SETTINGS = {
   honorProjectSettings: true, envScrub: true, envAllowlist: ['NPM_TOKEN'],
   protectedPaths: ['.env*'], deny: [],
 };
 
-/** Capture every dispatched execution's claudeOpts — the spyNodeCtxs seam
- *  (test/orchestrator-workspace.test.mjs:486-495), widened to the fields under
- *  test. The per-engine ctx builder is the engine's own (v1 _nodeCtx, graph
- *  _execCtx), so the body lives in test/helpers/engines.mjs. */
 function spyClaudeOpts(orch, engine) {
   const seen = [];
   engine.spyCtx(orch, seen);
@@ -72,9 +58,9 @@ test(`[${engine.id}] runOpts with no guardrails in claudeOpts leaves the options
 
 test(`[${engine.id}] the SELECTED set is the run policy: guardrailsId resolves into claudeOpts on every node + audits run.json`, async () => {
   const prevMode = process.env.WORCA_RUN_ROOT;
-  process.env.WORCA_RUN_ROOT = 'detached'; // needed for the run.json half; the claudeOpts threading is mode-independent
+  process.env.WORCA_RUN_ROOT = 'detached';
   try {
-    const dir = gitDir(); // NOTE: no per-project guardrails exist in this model — only the selection matters
+    const dir = gitDir();
     const set = await writeGuardrailSet({ name: 'Run Policy', settings: { ...SET_SETTINGS } });
     const orch = engine.create({
       projectDir: dir, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' },
@@ -85,8 +71,6 @@ test(`[${engine.id}] the SELECTED set is the run policy: guardrailsId resolves i
     assert.equal(res.status, 'done', JSON.stringify(res));
     assert.ok(seen.length >= 3, `several nodes ran: ${seen.map((s) => s.key).join(',')}`);
     for (const { key, claudeOpts: c } of seen) {
-      // protectedPaths expand to Read+Edit ONLY — the CLI never consults a
-      // Write(path) deny rule and warns about it on every spawn.
       assert.ok(c.permissionRules?.deny?.includes('Read(.env*)'), `${key}: Read leg present`);
       assert.ok(c.permissionRules?.deny?.includes('Edit(.env*)'), `${key}: Edit leg present`);
       assert.ok(!c.permissionRules?.deny?.includes('Write(.env*)'), `${key}: no Write leg`);
@@ -94,12 +78,8 @@ test(`[${engine.id}] the SELECTED set is the run policy: guardrailsId resolves i
       assert.deepEqual(c.envAllowlist, ['NPM_TOKEN'],
         `${key}: the SET's allowlist IS the run allowlist (it is the policy — nothing to relax against)`);
     }
-    // The honor map is UNIFORM from the run set (single member here -> [true]).
     assert.deepEqual([...orch.guardrailHonorByKey.values()], [true]);
-    // Audit: the resolved policy + the SELECTION rode run.json into the pipeline
-    // dir (copyRunManifestTo at teardown) — id, not a content snapshot.
     const manifest = JSON.parse(await readFile(join(orch.getState().pipelineDir, 'run.json'), 'utf8'));
-    // denyCount counts the spawn's rules: the set's 2 plus the secret-file floor (4 Read/Edit, 80 keychain, secrets-command, WORCA_HOST_PID and env -i denies).
     assert.deepEqual(manifest.guardrails,
       { envScrub: true, denyCount: 86, protectedCount: 1, guardrailsId: set.id });
   } finally {
@@ -189,8 +169,6 @@ test(`[${engine.id}] a LEGACY per-project guardrails blob in project_config is I
   const { getDb } = await import('../src/core/db.mjs');
   const { projectKey } = await import('../src/core/store.mjs');
   const dir = gitDir();
-  // Seed the old per-project blob directly (Secure level in the removed model).
-  // The per-run model never reads it — a Permissive run stays Permissive.
   getDb().prepare(`
     INSERT INTO project_config (project_key, steps, custom_models, active_workflow_id, extra)
     VALUES (?, '{}', '[]', NULL, ?)
@@ -211,8 +189,6 @@ test(`[${engine.id}] a LEGACY per-project guardrails blob in project_config is I
 
 test(`[${engine.id}] unknown guardrailsId at run time fails OPEN to Permissive with a loud warn (never an abort)`, async () => {
   const dir = gitDir();
-  // Programmatic callers can bypass the route's 400 — the orchestrator must
-  // warn + proceed unguarded, not crash the run (house fail-open family).
   const orch = engine.create({
     projectDir: dir, prompt: 'x', auto: true, claude: { mock: true }, branch: { source: 'main' },
     guardrailsId: 'gr_ghost',
@@ -237,8 +213,6 @@ test(`[${engine.id}] RESUME re-reads the selected set BY ID (latest definition),
     settings: { honorProjectSettings: true, envScrub: true, envAllowlist: ['NPM_TOKEN'], protectedPaths: [], deny: [] },
   });
 
-  // Pause -> fresh-instance -> resume() bootstrap (from test/orchestrator-resume.test.mjs);
-  // the runners seam doubles as the spy since runners receive the full _nodeCtx.
   let hangOnce = true;
   let orchRef = null;
   const mkRunners = (captured) => ({
@@ -274,7 +248,6 @@ test(`[${engine.id}] RESUME re-reads the selected set BY ID (latest definition),
   assert.equal(saved.row.guardrails_id, set.id, 'selection persisted in the pipelines column');
   assert.equal(JSON.parse(saved.row.resume_point).guardrailsId, set.id, 'and in the resume point');
 
-  // Edit the set while paused — resume must enforce the LATEST definition (re-resolve by id).
   await writeGuardrailSet({ id: set.id, name: 'Overlay', settings: { ...set.settings, deny: ['Bash(nc:*)'] } });
 
   const run2 = [];
@@ -324,8 +297,6 @@ test(`[${engine.id}] a set deleted while paused: RESUME warns and proceeds Permi
   assert.equal((await orch1.run()).status, 'paused');
   const saved = readPipelineForResume(orch1.state.id);
 
-  // Out-of-band row delete: deleteGuardrailSet would 409 on the resume-point pin,
-  // so this simulates DB surgery / a divergent-checkout store.
   tx(() => { prepare('DELETE FROM guardrail_sets WHERE id = ?').run(set.id); });
 
   const run2 = [];
@@ -376,7 +347,7 @@ test(`[${engine.id}] a LEGACY resume point with no guardrailsId resumes Permissi
   orchRef = orch1;
   assert.equal((await orch1.run()).status, 'paused');
   const saved = readPipelineForResume(orch1.state.id);
-  delete saved.resumePoint.guardrailsId;          // written before the per-run picker existed
+  delete saved.resumePoint.guardrailsId;
   const run2 = [];
   const orch2 = engine.create({
     projectDir: dir, auto: true, claude: { mock: true }, runners: mkRunners(run2), resume: saved,
@@ -408,8 +379,6 @@ test(`[${engine.id}] guardrailsId surfaces on every persistence read: column, Hi
   const detail = await readPipelineByKey(projectKey(dir), orch.state.id);
   assert.equal(detail.state.guardrailsId, set.id, 'detail state (rowToState) exposes it');
 
-  // A run with NO selection records the concrete default (Normal on a fresh
-  // install) — an honest record of what the run enforced, not NULL.
   const orch2 = engine.create({
     projectDir: dir, prompt: 'y', auto: true, claude: { mock: true }, branch: { source: 'main' },
   });

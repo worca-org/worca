@@ -1,48 +1,12 @@
-import { SUPPORTED_LANGUAGE_IDS } from './syntax-highlight.mjs';
+import { HLJS_SUB_LANGUAGES, SUPPORTED_LANGUAGE_IDS } from '../../src/shared/hljs-languages.mjs';
 
 const LANGUAGE_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const ALLOWED_LANGUAGES = new Set(SUPPORTED_LANGUAGE_IDS);
-const codeUnitCompare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-
-// Grammars the pinned highlight.js build delegates to through `subLanguage`
-// regions (JSX markup inside javascript/typescript, <script>/<style> bodies
-// inside xml, RUN arguments in dockerfile, …), closed transitively: xml's
-// <style> body needs css even when xml itself is only reached from javascript.
-// Core emits a region as PLAIN TEXT when its grammar is missing from the
-// instance, so every primary language registers its whole closure up front.
-// The set is fixed per primary language, which keeps the output a pure
-// function of (language, text) rather than of which files were opened first.
-// Every declared sub-language is a string (never an autodetect list), so the
-// extra grammars can only fill those regions, never change the primary parse.
-// test/hljs-loader.test.mjs derives this table from the installed package and
-// fails on drift after an upgrade.
-export const HLJS_SUB_LANGUAGES = Object.freeze({
-  dart: Object.freeze(['css', 'graphql', 'javascript', 'markdown', 'xml']),
-  dockerfile: Object.freeze(['bash']),
-  javascript: Object.freeze(['css', 'graphql', 'xml']),
-  markdown: Object.freeze(['css', 'graphql', 'javascript', 'xml']),
-  nix: Object.freeze(['css', 'graphql', 'javascript', 'markdown', 'xml']),
-  perl: Object.freeze(['css', 'graphql', 'javascript', 'mojolicious', 'xml']),
-  typescript: Object.freeze(['css', 'graphql', 'javascript', 'xml']),
-  xml: Object.freeze(['css', 'graphql', 'javascript']),
-  yaml: Object.freeze(['ruby']),
-});
 
 const subLanguagesOf = (lang) => (
   Object.hasOwn(HLJS_SUB_LANGUAGES, lang) ? HLJS_SUB_LANGUAGES[lang] : []
 );
 
-// Every grammar file the loader may request: the reviewed primaries plus their
-// sub-languages. ui/server.mjs serves exactly this set under /vendor/hljs.
-export const HLJS_GRAMMAR_IDS = Object.freeze(
-  [...new Set([...SUPPORTED_LANGUAGE_IDS, ...Object.values(HLJS_SUB_LANGUAGES).flat()])]
-    .sort(codeUnitCompare),
-);
-// Retry-on-next-call exists for a blip (a server restart mid-session), not for
-// a /vendor that fails forever: without a ceiling every selection costs one
-// doomed import per missing resource, one console error each, and a new
-// `?retry=N` entry in the module map. After this many failed loads of a
-// resource the loader answers null for the rest of the page's life.
 export const MAX_RESOURCE_FAILURES = 3;
 const coreUrl = (attempt) => `/vendor/hljs/core.min.js?retry=${attempt}`;
 const grammarUrl = (lang, attempt) =>
@@ -127,10 +91,6 @@ export function createHljsLoader(options = {}) {
     const subs = subLanguagesOf(lang);
     const pending = Promise.all([getCoreFactory(), getGrammar(lang), ...subs.map(getGrammar)])
       .then(([factory, grammar, ...subGrammars]) => {
-        // All-or-nothing: a binding is cached only when its whole closure
-        // loaded, so a transient grammar failure degrades to plain rows now
-        // and retries just that grammar on the next selection — it never
-        // yields a cached binding whose output depends on what happened to load.
         if (!factory || !grammar || subGrammars.some((sub) => !sub)) return null;
         const hljs = factory.newInstance();
         if (!validInstance(hljs)) throw new TypeError('invalid highlight.js instance');

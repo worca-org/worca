@@ -1,6 +1,3 @@
-// test/workflow-test-judgement-owner.test.mjs — fix round 3, item C (final review M7): a judgement row records the test that wrote it
-// (test_run_id). A cap or limit row says "this test reached its cost limit" / "the spending limit is reached" only on that test;
-// an older test that owns the reused try shows what any criterion not checked yet shows. Fakes only, no model call.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -25,7 +22,6 @@ after(async () => { _resetForTests(); delete process.env.WORCA_HOME; await Promi
 
 const WF = 'wf_owner';
 const TEXT = '## Success metric\n\nCut tickets by 60% within one quarter.';
-/** The runner on a fake run handler; the fake judge says the spending limit is reached for any criterion in `limited`. */
 function harness(limited = new Set()) {
   const entries = new Map();
   let n = 0;
@@ -68,7 +64,6 @@ function harness(limited = new Set()) {
 const example = (criteria) => store.createExample(WF, { name: 'Bulk invoice export', request: 'Write the brief.', tries: 1,
   basics: { noError: true, noHelp: false }, criteria, judge: { model: 'claude-haiku-4-5' } });
 const waitDone = async (id) => { for (let i = 0; i < 400 && store.readTestRun(id).status === 'running'; i += 1) await new Promise((r) => setTimeout(r, 10)); };
-/** label → the words a page shows for it on the run's tries, seen from `runId`. */
 const words = (runId) => Object.fromEntries(withCriteriaFor(WF, store.triesOfRun(runId), { runId }).flatMap((t) => t.verdict.criteria.map((c) => [c.label, c.value])));
 
 test("M7: a newer test's limit and cap rows on a reused try name the newer test; the older one shows them as not checked yet", async () => {
@@ -80,7 +75,6 @@ test("M7: a newer test's limit and cap rows on a reused try name the newer test;
   store.updateExample(WF, ex.id, { criteria: [...ex.criteria, { text: 'Explains the legal reasons' }] });
   const second = await runner.start({ workflowId: WF, kind: 'once', b: 'draft', exampleIds: [ex.id], tries: 1, reuseB: true });
   await waitDone(second.id);
-  // The newer test then ends at its own cost limit with one more criterion it never checked (leaveUnchecked's 'cap').
   store.updateExample(WF, ex.id, { criteria: [...store.readExample(WF, ex.id).criteria, { text: 'Gives a deadline' }] });
   h.judge.leaveUnchecked(store.readTestRun(second.id), { overCap: () => true });
 

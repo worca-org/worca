@@ -1,6 +1,3 @@
-// test/ui-artifact-viewer.test.mjs — the artifact popup's pieces over plain data (no app.js): the pure helpers
-// (artifacts/common.mjs), the preview renderers (artifacts/preview.mjs) and the modal (artifacts/viewer.mjs).
-// Untrusted text must reach the DOM as textContent or as rowsFromHtml-validated hljs spans only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -9,12 +6,13 @@ import {
   previewKindFor, parseDelimited, midTruncate, formatBytes, baseName, displayPath, CSV_MAX_ROWS,
 } from '../ui/public/artifacts/common.mjs';
 import { renderPreview } from '../ui/public/artifacts/preview.mjs';
+import { openArtifactViewer } from '../ui/public/artifacts/viewer.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { tokenMap } from '../tools/extension-css.mjs';
 
 const mountIn = () => new JSDOM('<!doctype html><body><div class="artifact-view" id="m"></div></body>',
   { url: 'http://localhost:4317/' }).window.document.getElementById('m');
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-/** A stand-in for hljs-loader: every non-empty line becomes one keyword span (escaped like hljs escapes). */
 function fakeLoader() {
   const asked = [];
   return {
@@ -34,7 +32,6 @@ test('previewKindFor: the existing chain\'s answer, widened with code, csv and n
     [null, 'shot.png', 'image'], [null, 'logo.svg', 'image'], [null, 'art.avif', 'image'], [null, 'out.pdf', 'pdf'],
     [null, 'deck/deck.html', 'html'], [null, 'model.c4', 'c4'], [null, 'n.mp3', 'audio'], [null, 'c.mp4', 'video'],
     [null, 'deck.pptx', 'office'], [null, 'notes.odt', 'office'], [null, 'k.key', 'none'], [null, 'f.woff2', 'none'], ['plan', 'PLAN', 'markdown'], [null, 'PLAN', 'text'],
-    // An extension naming a table, a language or a byte format beats the kind; a kind still decides for the rest.
     ['result', 'out/data.csv', 'csv'], ['result', 'tools/x.py', 'code'], ['review', 'dist/a.tar.gz', 'none'],
     ['plan', 'notes.txt', 'markdown'], ['result', 'RESULT', 'diff'],
     [null, 'clip.mov', 'none'], [null, 'a.flac', 'none'], [null, 'bundle.tar.gz', 'none'],
@@ -95,6 +92,15 @@ test('code is highlighted through the hljs loader inside the caps; past them, or
   assert.equal(lossy.querySelector('span'), null);
 });
 
+test('code stays plain text when the highlighter lets a tag or an attribute of the file through', async () => {
+  const src = 'x = 1';
+  for (const html of [`<img src="x" onerror="alert(1)">${src}`, `<span class="hljs-keyword" onclick="alert(1)">${src}</span>`]) {
+    const m = mountIn();
+    await renderPreview({ kind: null, relPath: 'src/app.py', text: src }, m, { hljsLoader: { forLanguage: async () => ({ highlight: () => html }) } });
+    assert.equal(m.querySelector('pre.apv-code').innerHTML, src, html);
+  }
+});
+
 test('json is pretty-printed and highlighted; csv is a table when small and text when not', async () => {
   const j = mountIn();
   const loader = fakeLoader();
@@ -130,7 +136,7 @@ test('everything else goes through the existing chain: markdown without its bund
 });
 
 test('a name is cut by code points: one that fits in 44 is never cut, and the head never ends inside a character', () => {
-  const fits = `${'a'.repeat(30)}${String.fromCodePoint(0x1F600).repeat(10)}.md`;     // 43 characters, 53 UTF-16 units
+  const fits = `${'a'.repeat(30)}${String.fromCodePoint(0x1F600).repeat(10)}.md`;
   assert.equal(midTruncate(fits), fits);
   const cut = midTruncate(`b${String.fromCodePoint(0x1F600).repeat(50)}.md`);
   assert.equal(cut.toWellFormed(), cut, 'no lone surrogate before the ellipsis');
@@ -142,11 +148,7 @@ test('previewKindFor: a bare file name a language knows (Makefile) is no extensi
   assert.equal(previewKindFor(null, 'Makefile'), 'code');
 });
 
-// ── the modal (artifacts/viewer.mjs) ─────────────────────────────────────────
-const { openArtifactViewer } = await import('../ui/public/artifacts/viewer.mjs');
-
 const URLS = { text: (rel) => `/t?rel=${encodeURIComponent(rel)}`, raw: (rel) => `/raw/${rel}`, download: (rel) => `/raw/${rel}?download=1` };
-/** A page with an opener button; `respond(url, method)` → {status, body} | null (null = 200 {}); may be async. */
 function page(respond = () => null) {
   const dom = new JSDOM('<!doctype html><body><button id="opener" data-focus-key="row:1">open</button></body>',
     { url: 'http://localhost:4317/' });
@@ -166,7 +168,6 @@ function page(respond = () => null) {
 const tick = async (win, n = 8) => { for (let i = 0; i < n; i += 1) await new Promise((r) => win.setTimeout(r, 0)); };
 const press = (win, el, key, extra = {}) => el.dispatchEvent(new win.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...extra }));
 const tap = (win, el, detail = 1) => el.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true, detail }));
-// A press and its release on the same node (a click on the backdrop has to start there too).
 const pressTap = (win, el, detail = 1) => { el.dispatchEvent(new win.MouseEvent('mousedown', { bubbles: true, cancelable: true, detail })); tap(win, el, detail); };
 
 test('the viewer opens as a modal: the file, its step · cycle · size, focus inside, the text preview', async () => {
@@ -194,7 +195,7 @@ test('the viewer opens as a modal: the file, its step · cycle · size, focus in
 test('Esc, the backdrop and Close dismiss it, unload the preview and hand focus back; the page never sees the Esc', async () => {
   const p = page();
   let seen = 0;
-  p.doc.addEventListener('keydown', () => { seen += 1; }, true);     // like the run pages' capture-phase handlers
+  p.doc.addEventListener('keydown', () => { seen += 1; }, true);
   const html = { kind: 'deck', relPath: 'deck/deck.html' };
   p.opener.focus();
   await p.open({ artifact: html }).ready;
@@ -261,6 +262,42 @@ test('a preview still loading never paints over the file shown after it', async 
   await tick(p.win);
   assert.equal(p.doc.querySelector('.apv .apv-title').textContent, 'fast.txt');
   assert.equal(p.doc.querySelector('.apv .apv-stage').textContent, 'FAST');
+});
+
+test('a preview still being drawn when the next file opens neither draws over it nor gives Copy its text', async () => {
+  const bodies = { 'plan.md': '# SLOW', 'next.txt': 'NEXT' };
+  const p = page((url) => { const rel = url.split('rel=')[1]; return { status: 200, body: { rel, text: bodies[rel] } }; });
+  const writes = [];
+  Object.defineProperty(p.win.navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { writes.push(t); } } });
+  const libs = { marked: (await import('marked')).marked, createDOMPurify: (await import('dompurify')).default };
+  let draw;
+  const drawing = new Promise((started) => { draw = { started }; });
+  const deps = { loadMarkdown: () => { draw.started(); return new Promise((r) => { draw.finish = () => r(libs); }); } };
+  const list = [{ kind: 'plan', relPath: 'plan.md', bytes: 6 }, { kind: 'x', relPath: 'next.txt', bytes: 4 }];
+  const v = p.open({ artifact: list[0], list, deps });
+  await drawing;
+  press(p.win, p.doc.activeElement, 'ArrowRight');
+  await tick(p.win);
+  draw.finish();
+  await v.ready;
+  assert.equal(p.doc.querySelector('.apv .apv-body').textContent, 'NEXT');
+  tap(p.win, p.doc.querySelector('.apv .apv-copy'));
+  await tick(p.win);
+  assert.deepEqual(writes, ['NEXT']);
+});
+
+test('an undo of the page\'s marks that throws stops neither the step to the next file nor Close', async () => {
+  const p = page((url) => ({ status: 200, body: { text: url.split('rel=')[1] } }));
+  const list = [{ kind: 'x', relPath: 'a.txt', bytes: 5 }, { kind: 'x', relPath: 'b.txt', bytes: 5 }];
+  let undone = 0;
+  const decorate = () => () => { undone += 1; throw new Error('the marks are gone'); };
+  await p.open({ artifact: list[0], list, decorate }).ready;
+  press(p.win, p.doc.activeElement, 'ArrowRight');
+  await tick(p.win);
+  assert.equal(p.doc.querySelector('.apv .apv-stage').textContent, 'b.txt');
+  press(p.win, p.doc.activeElement, 'Escape');
+  assert.equal(p.doc.querySelector('.apv'), null);
+  assert.equal(undone, 2);
 });
 
 test('Download probes the download URL, then saves through a detached <a download>; a failure is said in the viewer', async () => {
@@ -367,7 +404,7 @@ test('raw previews mount their element; a second viewer replaces the first; Tab 
 
   await p.open({ artifact: { kind: 'x', relPath: 'notes.txt' } }).ready;
   const card = p.doc.querySelector('.apv .apv-card');
-  const dl = card.querySelector('.apv-copy');           // a text preview: Copy is the first control
+  const dl = card.querySelector('.apv-copy');
   const close = card.querySelector('.apv-close');
   const stage = card.querySelector('.apv-body');
   assert.equal(stage.tabIndex, 0, 'the preview is a Tab stop: the keyboard scrolls it');
@@ -457,7 +494,7 @@ test('focus: the element now holding the opener\'s key, the FIRST opener under a
     } },
     { name: 'a viewer opened over another hands focus back to the first opener', run: async () => {
       const p = page();
-      p.opener.removeAttribute('data-focus-key');            // no key fallback: only the inherited opener restores it
+      p.opener.removeAttribute('data-focus-key');
       p.opener.focus();
       await p.open({ artifact: { kind: 'x', relPath: 'a.txt' } }).ready;
       const v2 = p.open({ artifact: { kind: 'x', relPath: 'b.txt' } });
@@ -512,10 +549,8 @@ test('a slow answer for the file left behind never changes the file shown now: a
 test('the --hd-syntax-* tokens are in the :root token block, so highlighted code is coloured wherever it sits', async () => {
   const { readFileSync } = await import('node:fs');
   const css = readStyleCss();
-  assert.match(css.slice(css.indexOf(':root{'), css.indexOf('/* ---------- base reset')), /--hd-syntax-comment:/);
+  assert.ok(tokenMap(css)['--hd-syntax-comment']);
 });
-
-// ── refine cycle 2: behaviours the popup claims that the rows above did not pin ──
 
 test('the info view\'s own Download saves the file; ←/→ to a previewable file drops the info layout and the last file\'s download note', async () => {
   const p = page((url) => {
@@ -559,7 +594,7 @@ test('Full screen toggles back to aria-pressed=false and its own title; leaving 
   p.win.HTMLElement.prototype.requestFullscreen = function () { fsEl = this; return Promise.resolve(); };
   tap(p.win, btn);
   assert.equal(fsEl, root.querySelector('.apv-card'));
-  fsEl = null;                                            // the browser's own Esc: no keydown reaches the page
+  fsEl = null;
   p.doc.dispatchEvent(new p.win.Event('fullscreenchange'));
   assert.equal(root.classList.contains('is-full'), false, 'the window fill follows the browser out');
   assert.equal(btn.getAttribute('aria-pressed'), 'false');
@@ -765,8 +800,6 @@ test('closing after the opener was repainted away with no focus key: its twin in
   ]);
 });
 
-// ── killer rows for v3's new lines (review cycle 3) ──────────────────────────
-/** A fetch whose HEAD answers `head(url)` → {ok, status, length} | Error, and whose GETs answer `get(url)` → {status, body}. */
 function headFetch(p, head, get = () => ({ status: 200, body: { text: 'ok' } })) {
   return async (url, opts = {}) => {
     const method = opts.method || 'GET';
@@ -951,7 +984,6 @@ test('closing after a repaint, more cases: a replacing viewer keeps the first op
   ]);
 });
 
-// ── defects found in review cycle 3 (failing before the fix) ─────────────────
 test('stepping onto an end of the list with the arrow BUTTON keeps the focus in the popup (a browser drops a disabled control\'s focus to <body>)', async () => {
   const p = page((url) => (url.startsWith('/t?') ? { status: 200, body: { text: 'x' } } : null));
   const list = [{ kind: 'x', relPath: 'a.txt', bytes: 1 }, { kind: 'x', relPath: 'b.txt', bytes: 1 }];
@@ -1034,7 +1066,6 @@ test('Tab reaches the controls a preview keeps in a shadow root (the c4 viewer\'
   assert.equal(shadow.activeElement, zoom, 'Shift+Tab from the first control: the diagram\'s last one');
 });
 
-// ── refine cycle 3 ──
 test('the info view\'s Download keeps its name when a narrow screen hides its text', async () => {
   const p = page();
   await p.open({ artifact: { kind: 'deck', relPath: 'deck/deck.pptx', bytes: 9 } }).ready;
@@ -1056,7 +1087,7 @@ test('closing after a repaint: a pane left with no control at all hands the focu
   sec.querySelector('.log-artifact').focus();
   const v = p.open({ artifact: { kind: 'x', relPath: 'a.md' } });
   await v.ready;
-  sec.querySelector('.log').replaceChildren();          // the log's filter now shows nothing
+  sec.querySelector('.log').replaceChildren();
   v.close();
   assert.equal(p.doc.activeElement, sec.querySelector('.log-search'));
 });
@@ -1122,7 +1153,6 @@ test('routeKeyOf: Chat is its view, whichever chat; a run page is its run', asyn
   assert.equal(at('#workflows/wf_1'), 'workflows', 'any other page is its view');
 });
 
-// ── refine cycle 4 ──
 test('closing after a Back hid the opener\'s screen: a focus that does not take is skipped — where the page put the focus, else the next control that takes it', async () => {
   await checkRows([
     { name: 'the page focused its new screen\'s title while the popup was open', run: async () => {
@@ -1132,10 +1162,10 @@ test('closing after a Back hid the opener\'s screen: a focus that does not take 
       row.focus();
       const v = p.open({ artifact: { kind: 'x', relPath: 'plan.md' } });
       await v.ready;
-      p.doc.querySelector('.details').hidden = true;              // Back to the glance: Details is hidden, the row with it
-      row.focus = () => {};                                         // and a browser will not focus it there
+      p.doc.querySelector('.details').hidden = true;
+      row.focus = () => {};
       const h1 = p.doc.querySelector('.title');
-      h1.focus();                                                   // the route change focuses the glance's title
+      h1.focus();
       assert.ok(p.doc.querySelector('.apv').contains(p.doc.activeElement), 'the popup keeps the focus while it is open');
       v.close();
       assert.equal(p.doc.activeElement, h1);
@@ -1149,7 +1179,7 @@ test('closing after a Back hid the opener\'s screen: a focus that does not take 
       await v.ready;
       p.doc.querySelector('.details').hidden = true;
       row.focus = () => {};
-      p.doc.querySelector('.back').focus = () => {};               // a back link the layout hides: refused too
+      p.doc.querySelector('.back').focus = () => {};
       v.close();
       assert.equal(p.doc.activeElement, p.doc.querySelector('.next'));
     } },
@@ -1159,10 +1189,10 @@ test('closing after a Back hid the opener\'s screen: a focus that does not take 
       p.doc.querySelector('.row').focus();
       const v = p.open({ artifact: { kind: 'x', relPath: 'plan.md' } });
       await v.ready;
-      p.doc.querySelector('.answer').focus();                       // a live frame focuses a new question's field
+      p.doc.querySelector('.answer').focus();
       const fresh = p.doc.createElement('button');
       fresh.dataset.focusKey = 'f:n:a|plan.md';
-      p.doc.querySelector('.row').replaceWith(fresh);              // and repaints the list the popup was opened from
+      p.doc.querySelector('.row').replaceWith(fresh);
       v.close();
       assert.equal(p.doc.activeElement, fresh, 'the reader\'s own row');
     } },

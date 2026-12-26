@@ -1,11 +1,8 @@
-// src/core/ask/run-events.mjs — a chat's reply to a run event (plan 06 C10, C11, C13; README S22). Pure: no I/O.
-//
-// What a woken chat is told is the turn's own text (runEventText), so the cached system prompt never changes. A woken
-// turn (`turnOrigin: 'run-event'`) may call only the tools of RUN_EVENT_TOOLS_ALLOWED: the tool's call() refuses every
-// other name, a name in neither list too (runEventToolDeps reaches it through createAskToolServer's deps), and the parent
-// refuses RUN_EVENT_PARENT_REFUSED's four on top (turn.mjs _onChatAction). Its limits are capped by capTurnLimits.
 import { PLAN_INDEX_FILE } from '../plan-index.mjs';
+import { redactAskText } from './redact.mjs';
+import { plainTags } from './card-event-text.mjs';
 import { endSentence, reviewReasonText } from '../../shared/reviewer-stop-words.mjs';
+import { CHANGED_NOTHING_CLAUSE } from '../../shared/run-sequence-words.mjs';
 
 export const RUN_EVENT_LIMITS = Object.freeze({ toolCalls: 12, budgetUsd: 0.5, perRunPerHour: 6, perChatPerHour: 20 });
 export const RUN_EVENT_SLOT_WAIT_MS = 600_000;
@@ -15,63 +12,59 @@ export const PLAN_WIDGET_SENTENCE = 'A widget can list the plans, each row openi
 export const RUN_EVENT_NOT_APPLIED = 'Not applied: a reply to a run event does not act. Ask again in this chat.';
 export const RUN_EVENT_PARENT_REFUSED = Object.freeze(['change_setting', 'pause_run', 'resume_run', 'send_direction']);
 
-// Each name was checked against its handler (plan 06 C11): it reads Worca's database, Worca's own files, a run's indexed
-// files or the chat's attachments and calls out to nothing; or it only posts a card; or it is a widget tool or show_files.
-export const RUN_EVENT_TOOLS_ALLOWED = Object.freeze([
-  // Runs and their files.
-  'get_run', 'get_run_diff', 'get_run_progress', 'get_run_logs', 'get_step_transcript', 'get_run_timeline', 'get_run_checkout', 'list_runs', 'list_run_artifacts', 'read_run_artifact',
-  'list_running_actions', 'list_people',
-  // The chat's own.
-  'read_attachment', 'list_diff_comments', 'list_worktrees', 'list_blocks', 'read_output', 'read_file', 'grep', 'glob',
-  // Worca's setup, read only.
-  'list_projects', 'list_workflows', 'get_workflow', 'get_agent', 'list_presets', 'list_scripts', 'get_script', 'list_models',
-  'get_providers', 'get_network_proxy', 'list_mcp_servers', 'get_project_actions', 'get_workspace_stacks', 'get_away_mode',
-  'list_settings', 'list_task_sources', 'list_memory', 'read_memory', 'list_schedules', 'get_schedule',
-  'list_schedule_activity', 'preview_schedule', 'get_design', 'get_canvas',
-  // The security family (security-tools.mjs).
-  'get_security_posture', 'get_execution_environments', 'get_project_environment', 'get_secrets_status',
-  // Cards.
-  'propose_run', 'propose_run_sequence', 'propose_workflow', 'propose_scope_switch', 'propose_stop_run',
-  'propose_pull_request', 'propose_changes', 'propose_metrics_change', 'propose_policy_change', 'propose_away_mode_change',
-  'propose_schedule_change', 'propose_model_change', 'propose_network_proxy_change', 'propose_corporate_proxy_on',
-  'propose_clone_project', 'propose_project_change', 'propose_workspace_change', 'propose_actions_change',
-  'propose_mcp_change', 'propose_web_access', 'propose_environment_spec_change', 'propose_environment_build',
-  // Files and widgets.
-  'show_files', 'set_widgets', 'get_widgets',
-]);
+const ALLOWED_THOUGH_NOBODY_ASKED = {
+  reads: [
+    'get_run', 'get_run_diff', 'get_run_progress', 'get_run_logs', 'get_step_transcript', 'get_run_timeline', 'get_run_checkout', 'list_runs', 'list_run_artifacts', 'read_run_artifact',
+    'list_running_actions', 'list_people',
+    'read_attachment', 'list_diff_comments', 'list_worktrees', 'list_blocks', 'read_output', 'read_file', 'grep', 'glob',
+    'list_projects', 'list_workflows', 'get_workflow', 'get_agent', 'list_presets', 'list_scripts', 'get_script', 'list_models',
+    'get_providers', 'get_network_proxy', 'list_mcp_servers', 'get_project_actions', 'get_workspace_stacks', 'get_away_mode',
+    'list_settings', 'list_task_sources', 'list_memory', 'read_memory', 'list_schedules', 'get_schedule',
+    'list_schedule_activity', 'preview_schedule', 'get_design', 'get_canvas',
+    'get_security_posture', 'get_execution_environments', 'get_project_environment', 'get_secrets_status',
+  ],
+  postsACardForThePerson: [
+    'propose_run', 'propose_run_sequence', 'propose_workflow', 'propose_scope_switch', 'propose_stop_run',
+    'propose_pull_request', 'propose_changes', 'propose_metrics_change', 'propose_policy_change', 'propose_away_mode_change',
+    'propose_schedule_change', 'propose_model_change', 'propose_network_proxy_change', 'propose_corporate_proxy_on',
+    'propose_clone_project', 'propose_project_change', 'propose_workspace_change', 'propose_actions_change',
+    'propose_mcp_change', 'propose_web_access', 'propose_environment_spec_change', 'propose_environment_build',
+  ],
+  showsInThisChat: ['show_files', 'set_widgets', 'get_widgets'],
+};
 
-// Every other tool of the chat; each answers RUN_EVENT_NOT_APPLIED in a woken turn.
-export const RUN_EVENT_TOOLS_REFUSED = Object.freeze([
-  // Acts or writes (track_run would write the run's link again; git can check out and fetch).
-  'change_setting', 'pause_run', 'resume_run', 'send_direction', 'pause_schedule', 'resume_schedule', 'skip_next_run',
-  'mark_schedule_activity_read', 'set_away_now', 'set_run_away_mode', 'push_team_metrics', 'remember', 'forget',
-  'save_script', 'add_diff_comment', 'reply_to_diff_comment', 'resolve_diff_comment', 'delete_diff_comment', 'track_run',
-  'git', 'open_worktree', 'remove_worktree',
-  // Runs something.
-  'run_command', 'wait_for', 'stop_command', 'test_script', 'test_provider', 'test_network_proxy',
-  // Starts or drafts work.
-  'start_design', 'start_design_build', 'change_design', 'design_questions', 'edit_canvas', 'build_workflow', 'draft_agent',
-  'draft_script', 'ask_question',
-  // Calls out or loads a page (list_branches fetches first; find_tasks and get_task contact the tracker; the team reads
-  // may fetch a team branch; discover_mcp_servers reads other programs' files).
-  'web_fetch', 'web_search', 'open_tab', 'screenshot_tab', 'read_tab', 'list_copilot_models', 'list_endpoint_models',
-  'list_branches', 'find_tasks', 'get_task', 'get_team_metrics', 'list_team_metrics_runs', 'get_team_policy',
-  'discover_mcp_servers',
-]);
+const REFUSED_AS_NOBODY_ASKED = {
+  changesSomething: [
+    'change_setting', 'pause_run', 'resume_run', 'send_direction', 'pause_schedule', 'resume_schedule', 'skip_next_run',
+    'mark_schedule_activity_read', 'set_away_now', 'set_run_away_mode', 'push_team_metrics', 'remember', 'forget',
+    'save_script', 'add_diff_comment', 'reply_to_diff_comment', 'resolve_diff_comment', 'delete_diff_comment', 'track_run',
+    'git', 'open_worktree', 'remove_worktree',
+  ],
+  runsSomething: ['run_command', 'wait_for', 'stop_command', 'test_script', 'test_provider', 'test_network_proxy'],
+  startsWorkOrAsks: [
+    'start_design', 'start_design_build', 'change_design', 'design_questions', 'edit_canvas', 'build_workflow', 'draft_agent',
+    'draft_script', 'ask_question',
+  ],
+  callsOut: [
+    'web_fetch', 'web_search', 'open_tab', 'screenshot_tab', 'read_tab', 'list_copilot_models', 'list_endpoint_models',
+    'list_branches', 'find_tasks', 'get_task', 'get_team_metrics', 'list_team_metrics_runs', 'get_team_policy',
+    'discover_mcp_servers',
+  ],
+};
+
+export const RUN_EVENT_TOOLS_ALLOWED = Object.freeze(Object.values(ALLOWED_THOUGH_NOBODY_ASKED).flat());
+export const RUN_EVENT_TOOLS_REFUSED = Object.freeze(Object.values(REFUSED_AS_NOBODY_ASKED).flat());
 
 const ALLOWED = new Set(RUN_EVENT_TOOLS_ALLOWED);
 
-/** True only for a name in RUN_EVENT_TOOLS_ALLOWED: a refused name, and a name in neither list, is false. */
 export function runEventToolAllowed(name) {
   return typeof name === 'string' && ALLOWED.has(name);
 }
 
-/** What createAskToolServer merges into its deps, so a woken turn's call() can check (tools.mjs imports nothing). */
 export function runEventToolDeps() {
   return { runEventToolAllowed, runEventNotApplied: RUN_EVENT_NOT_APPLIED };
 }
 
-/** A woken turn's limits: the chat's own, capped (C13). An engine with no price keeps its own budget. */
 export function capTurnLimits(base, cap, { priced }) {
   return {
     ...base,
@@ -90,9 +83,8 @@ const OPEN_NAMED_MAX = 12;
 const FILES_MAX = 12;
 const UNLISTED_KINDS = new Set(['result', 'prompt']);
 
-/** One line: whitespace runs become one space, and a value can never open a block of its own. */
 function flat(v) {
-  return String(v ?? '').replace(/\s+/g, ' ').trim().replace(/\[worca (context|event)\]/gi, (_, w) => `(worca ${w.toLowerCase()})`);
+  return plainTags(redactAskText(v).replace(/\s+/g, ' ').trim());
 }
 
 function clip(s, n) {
@@ -102,8 +94,6 @@ function clip(s, n) {
 const count = (v) => (Number.isInteger(v) && v >= 0 ? v : 0);
 const known = (v) => Number.isInteger(v) && v >= 0;
 
-/** Chat flow C17: what an ended run left, when known: its pull request (`facts.pr`: url and the stored upper-case state)
- *  and its change (`facts.change`: lines added and removed, files). A fact that could not be read adds no line. */
 function outcomeLines(facts) {
   const out = [];
   const pr = facts.pr && typeof facts.pr === 'object' ? facts.pr : null;
@@ -160,13 +150,11 @@ function endedLines(event, facts) {
   return out;
 }
 
-/** A growing sequence (chat flow C15): a growth stop (`grow`, its sentence in `text`) says that sentence and no count; a
- *  stop of its planning run (`planning`) names no position (`position` and `total` count build runs) and offers no Skip. */
 function sequenceStoppedLines(event) {
   const head = `[worca event] run sequence ${flat(event.sequenceId)} "${clip(flat(event.title), TITLE_MAX)}" stopped`;
   if (event.grow) return [`${head}: ${flat(event.text)}`, 'Its card offers the answers; only the person decides.'];
   const why = event.reason === 'stopped' && typeof event.reviewReason === 'string' ? clip(reviewReasonText(flat(event.reviewReason)), LINE_MAX) : '';
-  const how = why ? `it was stopped by the reviewer: ${endSentence(why)}` : event.reason === 'stopped' ? 'it was stopped.' : event.reason === 'not-started' ? 'it could not start.' : event.reason === 'no-changes' ? 'it finished without changing anything.' : 'it failed.';
+  const how = why ? `it was stopped by the reviewer: ${endSentence(why)}` : event.reason === 'stopped' ? 'it was stopped.' : event.reason === 'not-started' ? 'it could not start.' : event.reason === 'no-changes' ? `it ${CHANGED_NOTHING_CLAUSE}.` : 'it failed.';
   const member = `"${clip(flat(event.memberTitle), TITLE_MAX)}": ${how}`;
   if (event.planning) return [`${head} at its planning run, ${member}`, 'Its card offers Retry and Cancel the rest; only the person decides.'];
   const waiting = count(event.waiting);
@@ -182,7 +170,6 @@ function sequenceEndedLines(event) {
   return [`[worca event] run sequence ${flat(event.sequenceId)} "${clip(flat(event.title), TITLE_MAX)}" is done: ${count(event.done)} of ${count(event.total)} runs built.${skipped ? ` ${skipped} skipped.` : ''}`];
 }
 
-/** The woken turn's text: the event, line by line, then RUN_EVENT_RULE (C10). `facts` is read when the turn starts. */
 export function runEventText(event, facts = {}) {
   const f = facts && typeof facts === 'object' ? facts : {};
   const lines = event.kind === 'asked' ? askedLines(event)
@@ -192,7 +179,6 @@ export function runEventText(event, facts = {}) {
   return [...lines, RUN_EVENT_RULE].join('\n');
 }
 
-/** The quiet notice of the wake's user row (not drawn): one line naming the run or the sequence. */
 export function runEventNotice(event) {
   const title = clip(flat(event.title), TITLE_MAX);
   if (event.kind === 'asked') return `Run "${title}" asked a question`;
@@ -206,7 +192,6 @@ export function runEventNotice(event) {
   return `Run sequence "${title}" is done`;
 }
 
-/** The key that coalesces wakes: one per chat and run, one per chat and sequence. */
 export function wakeKey(threadId, event) {
   return event.kind === 'sequence-stopped' || event.kind === 'sequence-ended'
     ? `${threadId}|seq:${event.sequenceId}`

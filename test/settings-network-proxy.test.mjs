@@ -1,5 +1,3 @@
-// test/settings-network-proxy.test.mjs — Settings › Network proxy (settings.json networkProxy,
-// networkProxy.enabled and its migration from the old Labs flag): the setter that PUT /api/proxy/settings uses.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -64,7 +62,7 @@ test('fixedPort: settings validation and upstream-proxy fixedPortOf agree on eve
 });
 
 test('previewNetworkProxy: same validation and merge as setNetworkProxy, never writes', async () => {
-  await setNetworkProxy(null);   // earlier tests in this file leave noProxy / fixedPort behind
+  await setNetworkProxy(null);
   await setNetworkProxy({ upstream: 'proxy.acme.test:8080', auth: 'ntlm', timeouts: { connectMs: 5000 } });
   const before = networkProxySettings();
   const after = previewNetworkProxy({ upstream: 'proxy2.acme.test:3128', timeouts: { connectMs: null, idleMs: 60000 }, auth: null });

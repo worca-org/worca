@@ -37,7 +37,8 @@ The built-in **Default** workflow hands your task to five agents:
 3. **Refine Plan** checks the plan against the real code in one read-only pass (no replay, no test runs) and writes
    `-v2`, at most 1.3× the size of the input.
 4. **Implementation** follows the plan's contracts using TDD (red-green-refactor) and writes the code itself. It
-   doesn't deviate from the plan, and records any deviation it is forced into.
+   doesn't deviate from the plan, and records any deviation it is forced into. It adds no comments to your code
+   unless your task or your project's rules ask for them, and leaves the ones you have.
 5. **Review Implementation** reviews the git diff against the plan's contracts and invariants, and runs an
    adversarial pass (races, refusal paths, partial writes, trust boundaries) with severity floors. Blocking findings
    go back to the implementer, and the two loop until the review is clean.
@@ -96,9 +97,12 @@ shows Logs at Advanced). See [UI levels](ui-levels.md).
 A run in a Folder project works on a copy of the folder. Instead of **Diff** and **Actions** it has **Changes**, at
 every level, listing each file it added, updated or deleted. You land the work with **Apply to folder** or drop it
 with **Discard**. Files that changed in the folder since the run started are skipped, and the dialog lists them.
+**Archive** and **Delete** remove the copy too. If you didn't apply its changes, they ask first and say so. If the
+run ended after you were asked, they ask once more before its changes go.
 
 A run with **No project** works in its own folder. It opens on **Artifacts** at every level and has no **Diff**,
-**Changes** or **Actions**.
+**Changes** or **Actions**. If Worca stopped before it could save the run's files with the run, they are only in that
+folder: the daily clean-up leaves such a run alone, and **Archive** and **Delete** ask first.
 
 With [Workflow tests](workflow-tests.md) on (Labs), a run of one of your saved workflows uses the version marked in use, when there is
 one, and records which version it used. The tries of a test are not runs you see here: they never appear in
@@ -425,7 +429,9 @@ conflicts, the row that needs you offers **Fix conflicts** (Advanced), with **Fi
 
 To try Worca without spending anything, turn on **Mock mode** on New run (`--mock` on the CLI, or
 `WORCA_MOCK=1` for a whole server). The pipeline runs against a deterministic offline mock, with no `claude` and no
-tokens. It's meant for demos, development and CI.
+tokens. It's meant for demos, development and CI. `WORCA_MOCK` (or `ORCH_MOCK`) is off when it is empty, `0`,
+`false`, `no` or `off` (any case), and on for any other value; the server, the runs, the CLI and the metrics all
+read it this way.
 
 ![Runs in Simple mode: three runs waiting on clarify questions under Needs you, the rest grouped by project, and a finished run's summary open. Ready to ship, 21m 32s, $4.82, +36 −0 across 4 files](screenshots/running.png)
 

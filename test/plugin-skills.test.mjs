@@ -1,12 +1,7 @@
-// test/plugin-skills.test.mjs
-// Plugin layer in skill resolution (spec §9.2): the plugin OWNING the requesting
-// agent is searched FIRST; for everyone else plugin dirs come AFTER
-// bundle -> global -> project. injectSkills copies plugin-sourced skills
-// (helper scripts included) into worktrees exactly like bundle skills.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile, rm, access } from 'node:fs/promises';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import {
@@ -15,7 +10,7 @@ import {
 import { writePluginsLock, pluginCurrentDir } from '../src/core/plugins-lock.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-useTempHome(after); // only the pluginSkillDirs test reads the home; harmless for the rest
+useTempHome(after);
 
 const dirs = [];
 const tmp = async () => { const d = tmpDir('worca-cc-pskills-'); dirs.push(d); return d; };
@@ -33,7 +28,7 @@ async function seedSkill(root, layerRel, name, extraFiles = {}) {
 
 test('the owning plugin\'s skill wins over an identically named bundle skill for that plugin\'s agent', async () => {
   const repoRoot = await tmp(); const projectDir = await tmp(); const homeDir = await tmp();
-  const pdir = await tmp(); // stands in for <plugins>/pdf-source/current/skills
+  const pdir = await tmp();
   await seedSkill(repoRoot, 'skills', 'convert');
   await seedSkill(pdir, '', 'convert');
   const hit = resolveSkill('convert', {
@@ -54,7 +49,7 @@ test('for a non-plugin agent the bundle wins; plugin dirs are searched LAST', as
   await seedSkill(pdir, '', 'convert');
   const hit = resolveSkill('convert', {
     repoRoot, projectDir, homeDir,
-    pluginDirs: [{ plugin: 'pdf-source', dir: pdir }], // no origin => nobody owns
+    pluginDirs: [{ plugin: 'pdf-source', dir: pdir }],
   });
   assert.equal(hit.source, 'bundle');
   assert.equal(hit.searched.length, 4);
@@ -69,7 +64,7 @@ test('collectRequiredSkills attributes a plugin origin — and OMITS the field o
   const plan = { steps: [[{ key: 'pdfImporter' }, { key: 'planner' }]] };
   assert.deepEqual(collectRequiredSkills(registry, plan), [
     { skill: 'convert', requiredBy: ['pdfImporter'], origin: 'plugin:pdf-source' },
-    { skill: 'graphing', requiredBy: ['planner'] }, // no origin key at all: legacy shape preserved
+    { skill: 'graphing', requiredBy: ['planner'] },
   ]);
 });
 
@@ -104,11 +99,9 @@ test('injectSkills copies a plugin-sourced skill (helper script included) into e
 });
 
 test('pluginSkillDirs: enabled plugins with an existing current/skills dir, lexicographic', () => {
-  // current/ as a real dir is fine here — the reader only joins/probes through it
-  // (the symlink shape itself is pinned by test/plugin-agent-registry.test.mjs).
   for (const name of ['zulu', 'alpha']) mkdirSync(join(pluginCurrentDir(name), 'skills'), { recursive: true });
   mkdirSync(join(pluginCurrentDir('dis'), 'skills'), { recursive: true });
-  mkdirSync(pluginCurrentDir('bare'), { recursive: true }); // no skills/ inside
+  mkdirSync(pluginCurrentDir('bare'), { recursive: true });
   const entry = (enabled) => ({
     repo: 'r', subdir: '.', pinnedSha: 'a'.repeat(40), version: '0.1.0',
     enabled, installedAt: '2026-07-12T00:00:00.000Z',

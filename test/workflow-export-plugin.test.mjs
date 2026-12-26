@@ -1,10 +1,3 @@
-// test/workflow-export-plugin.test.mjs
-// Export to plugin (issue #421): a saved workflow + the USER agents it uses +
-// the non-bundle skills they require become a plugin folder that validates,
-// links and reimports on a recipient. Built-ins are never copied, a bundle
-// skill is skipped, another plugin's agent is refused, and a re-export is
-// deterministic (all-no-op with --keep-version, patch-bump on a change).
-// Tests share ONE temp home and run in file order (node:test is sequential).
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile, mkdir, writeFile } from 'node:fs/promises';
@@ -32,7 +25,6 @@ after(async () => { await Promise.all(dirs.map((d) => rm(d, { recursive: true, f
 const GLOBAL_SKILL_MD = '---\nname: shared-skill\ndescription: a global skill the shared agent needs\n---\n\nGlobal skill body.\n';
 const BUNDLE_SKILL_MD = '---\nname: bundled-skill\ndescription: ships with Worca\n---\n\nBundle body.\n';
 
-// global skills live at <HOME>/.claude/skills; the bundle is a fixture repoRoot.
 let prevHome, repoRoot, workflowId;
 before(async () => {
   prevHome = process.env.HOME;
@@ -48,8 +40,6 @@ before(async () => {
     runnerType: 'producer', order: 50, requiresSkills: ['shared-skill', 'bundled-skill'],
     markdown: '---\nname: sharedAgent\n---\n# Shared Agent\n\nUses shared-skill.\n',
   });
-  // Hand-built (not writeKeyGraph): the exporter runs the FULL validator over
-  // the stored row before sharing it, and V2 pins node ids to /^n_[a-z0-9]+$/.
   const tpl = await writeGraphWorkflow({
     name: 'Shared Flow', domain: 'coding',
     nodes: [
@@ -64,11 +54,11 @@ before(async () => {
       { id: 'w3', from: { node: 'n_shared', port: 'out' }, to: { node: 'n_end', port: 'result' } },
     ],
   });
-  workflowId = tpl.id;                                              // wf_shared-flow
+  workflowId = tpl.id;
 });
 after(() => { if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome; });
 
-let pluginDir;                                                      // <tmp>/my-shared-plugin
+let pluginDir;
 
 test('dry-run classifies every intended file and writes nothing', async () => {
   pluginDir = join(await tmp(), 'my-shared-plugin');
@@ -117,7 +107,6 @@ test('apply writes the folder: unstamped graph, byte-identical agent pair, globa
   assert.equal(manifest.worca.exports['shared-flow'].workflowId, workflowId);
   assert.equal(manifest.worca.exports['shared-flow'].name, 'Shared Flow');
 
-  // The recipient's gates: validatePluginDir (link) and readPluginWorkflows (import).
   const v = validatePluginDir(pluginDir, { strict: true });
   assert.equal(v.ok, true, v.problems.map((p) => p.message).join('\n'));
   const { ready, skipped } = readPluginWorkflows('my-shared-plugin', pluginDir, { quiet: true });
@@ -150,22 +139,31 @@ test('a changed workflow updates the JSON in place, bumps the patch version, and
   const manifest = JSON.parse(await readFile(join(pluginDir, 'worca-cc-plugin.json'), 'utf8'));
   assert.equal(manifest.version, '0.1.1');
   assert.equal(manifest.worca.exports['shared-flow'].name, 'Shared Flow v2');
-  // keepVersion: the next change lands without a bump.
   await writeGraphWorkflow({ ...(await readWorkflow(workflowId)), name: 'Shared Flow v3' });
   const kept = await exportWorkflowPlugin({ workflowId, targetDir: pluginDir, repoRoot, keepVersion: true });
   assert.equal(kept.version, '0.1.1');
   assert.ok(kept.updated.length >= 1);
 });
 
+test("a skill folder without a SKILL.md gets one, and the person's own files in it stay as they are", async () => {
+  const source = join(process.env.HOME, '.claude', 'skills', 'shared-skill', 'helper.md');
+  await writeFile(source, 'the helper of the skill', 'utf8');
+  const dir = join(await tmp(), 'half-filled-plugin');
+  const skillDir = join(dir, 'skills', 'shared-skill');
+  await mkdir(skillDir, { recursive: true });
+  await writeFile(join(skillDir, 'helper.md'), 'my own helper', 'utf8');
+  try { await exportWorkflowPlugin({ workflowId, targetDir: dir, repoRoot }); } finally { await rm(source); }
+  assert.equal(await readFile(join(skillDir, 'SKILL.md'), 'utf8'), GLOBAL_SKILL_MD);
+  assert.equal(await readFile(join(skillDir, 'helper.md'), 'utf8'), 'my own helper');
+});
+
 test('manifest identity: an existing name is adopted, an explicit mismatch is CONFLICT, a bad name is BAD_REQUEST', async () => {
-  // Same folder, no --name: the manifest's name wins over the basename (they agree here).
   const adopt = await exportWorkflowPlugin({ workflowId, targetDir: pluginDir, repoRoot, dryRun: true });
   assert.equal(adopt.name, 'my-shared-plugin');
   await assert.rejects(exportWorkflowPlugin({ workflowId, targetDir: pluginDir, pluginName: 'other-name', repoRoot }),
     (e) => e.code === 'CONFLICT' && /pass --name my-shared-plugin/.test(e.message));
   await assert.rejects(exportWorkflowPlugin({ workflowId, targetDir: join(await tmp(), 'Not_Kebab'), repoRoot }),
     (e) => e.code === 'BAD_REQUEST' && /kebab-case/.test(e.message));
-  // Folder basename differs from the manifest: still adopted when no --name is passed.
   const other = join(await tmp(), 'some-other-folder');
   await mkdir(other, { recursive: true });
   await writeFile(join(other, 'worca-cc-plugin.json'), JSON.stringify({ name: 'kept-name', version: '2.0.0', engines: { 'worca-cc-api': '>=3 <4' } }) + '\n');
@@ -176,9 +174,6 @@ test('manifest identity: an existing name is adopted, an explicit mismatch is CO
 });
 
 test('round trip: the recipient links the folder, the workflow row and the agent arrive as plugin-owned', async () => {
-  // A recipient does not have the user agent. The store's deleteAgent refuses
-  // (the saved workflow references it), so drop the pair from the user layer
-  // directly — exactly the state a recipient's home is in.
   const srcDir = userAgentsDir();
   await rm(join(srcDir, 'sharedAgent.md'), { force: true });
   await rm(join(srcDir, 'sharedAgent.meta.json'), { force: true });
@@ -195,7 +190,6 @@ test('round trip: the recipient links the folder, the workflow row and the agent
 });
 
 test('another plugin\'s agent is refused — bundling it would create two owners', async () => {
-  // The exporter's own workflow now references sharedAgent through the LINKED plugin.
   await assert.rejects(exportWorkflowPlugin({ workflowId, targetDir: join(await tmp(), 'second-plugin'), repoRoot }),
     (e) => e.code === 'UNSUPPORTED' && /"sharedAgent" \(owned by plugin "my-shared-plugin"\)/.test(e.message));
 });
@@ -212,7 +206,6 @@ const SHELL_PORTS = {
   inputs: [{ id: 'in', type: 'md', required: false }],
   outputs: [{ id: 'log', type: 'md', when: 'always', filename: 'shell-cycle{cycle}.md' }],
 };
-/** task -> <script key> -> end, the shape the P1a test used. */
 const scriptGraph = (name, key, config) => ({
   name, domain: 'coding',
   nodes: [
@@ -233,7 +226,6 @@ test('plugin export: a built-in script key only warns; a user script is BUNDLED 
   assert.ok(r.warnings.some((w) => /built-in script\(s\) not bundled \(present on every worca host\): shell/.test(w)), r.warnings.join('\n'));
   assert.deepEqual(r.scripts, [], 'a built-in ships nothing');
 
-  // A USER script: a per-platform shell pair plus one scratch and one project case.
   const { userScriptsDir } = await import('../src/core/script-registry.mjs');
   const sdir = userScriptsDir();
   await mkdir(sdir, { recursive: true });
@@ -264,9 +256,6 @@ test('plugin export: a built-in script key only warns; a user script is BUNDLED 
   applied.warnings.join('\n'));
   assert.equal(applied.validation.ok, true, JSON.stringify(applied.validation.problems));
 
-  // The author deletes every case and exports again: the shipped set FOLLOWS. The
-  // exporter never deletes a file, so the earlier one is overwritten with the empty
-  // set — proof the author removed must not keep running on the recipient's CI.
   await writeFile(join(sdir, 'mine.tests.json'), JSON.stringify({ version: 1, cases: [] }) + '\n');
   const again = await exportWorkflowPlugin({ workflowId: mineTpl.id, targetDir: target });
   const after = JSON.parse(await readFile(join(target, 'scripts', 'mine.tests.json'), 'utf8'));
@@ -291,7 +280,7 @@ test("another plugin's script is refused — bundling it would create two owners
   await linkPlugin('their-plugin', theirs);
 
   const tpl = await writeGraphWorkflow(scriptGraph('Plugin Theirs', 'theirs', {}));
-  const target = join(await tmp(), 'theirs-plugin');   // hoisted: `await` is illegal inside the sync arrow below
+  const target = join(await tmp(), 'theirs-plugin');
   await assert.rejects(
     () => exportWorkflowPlugin({ workflowId: tpl.id, targetDir: target, dryRun: true }),
     (e) => {

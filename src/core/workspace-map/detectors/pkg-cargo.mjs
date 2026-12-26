@@ -1,12 +1,3 @@
-// pkg-cargo: every Cargo.toml (a workspace root and each member crate).
-//   provides  cargo:<package.name>; alias = name when `aliasable`; role = package.description
-//   consumes  [dependencies], [dev-dependencies], [build-dependencies],
-//             [target.<cfg>.*dependencies] and [workspace.dependencies]; a renamed
-//             dependency (`pkg = { package = "real" }`) is keyed by the real name;
-//             `path = "../x"` sets target = the member owning that directory.
-// A virtual workspace root has no [package] and provides nothing; its member crates are
-// read from their own Cargo.toml files (every Cargo.toml is claimed). A test-path crate (a
-// fixture) sets no stack and no role.
 import { splitLines, fact, memberForPath, aliasable, onePerKey, cleanUnresolved, isSampleManifest } from './lib/text.mjs';
 import { loadToml, tomlSections, keyLine } from './lib/toml.mjs';
 import { isTestPath } from '../files.mjs';
@@ -43,13 +34,10 @@ function detect({ rel, text }, ctx) {
   for (const [section, deps, detail] of tables) {
     for (const [dep, spec] of Object.entries(deps && typeof deps === 'object' && !Array.isArray(deps) ? deps : {})) {
       const table = spec && typeof spec === 'object' ? spec : {};
-      // `{ workspace = true }`: the root's [workspace.dependencies] entry is the fact.
       if (table.workspace === true) continue;
       const real = typeof table.package === 'string' ? table.package : dep;
       const path = typeof table.path === 'string' ? table.path : undefined;
       const m = path ? memberForPath(ctx, rel, path) : null;
-      // A path into this member (a sibling crate) never leaves it: same-named crates elsewhere
-      // (`core`, `util`) would otherwise join by norm.
       if (m && m.key === ctx.member.key) continue;
       const line = keyLine(lines, sections, section, dep) || 1;
       facts.push(fact({ kind: 'pkg', dir: 'consumes', key: `cargo:${real}`, rel, lines, line, needle: dep,

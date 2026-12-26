@@ -1,5 +1,3 @@
-// test/requirements-attach-run.test.mjs — POST /api/run (startRunHandler) accepts `requirements:[{seq}]` (FEAT-21 P3-T2).
-// The real handler in mock mode over a temp home; the created orchestrator's options are read off the live run entry.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
@@ -22,7 +20,7 @@ const started = [];
 
 before(async () => {
   const mod = await import('../ui/server.mjs');
-  ({ runs } = mod);
+  ({ _testing: { ctx: { runs } } } = mod);
   server = mod._testing;
   const { addProject } = await import('../src/core/projects.mjs');
   projDir = gitDir('attach-run');
@@ -40,7 +38,6 @@ after(async () => {
 
 const specWith = (...texts) => ({ ...emptySpec(), goal: { text: 'G', measure: '' }, criteria: texts.map((t, i) => ({ id: `R-po-${i + 1}`, text: t })) });
 const readySpec = (...texts) => ({ ...emptySpec(), goal: { text: 'G', measure: 'M' }, criteria: texts.map((t, i) => ({ id: `R-po-${i + 1}`, text: t })) });
-/** `readyNow` makes the feature Ready now: a done interview round and a spec that passes every check. */
 const feat = (title, { scopeKey = projKey, ready = true, spec = specWith('alpha', 'beta'), begun = true, readyNow = false } = {}) => {
   const f = createFeature({ scopeType: 'project', scopeKey, title, description: `d ${title}` });
   if (begun) createStart({ featureSeq: f.seq, version: 1, runId: `old-run-${f.seq}-${n++}`, spec, title, ready });

@@ -1,6 +1,3 @@
-// test/api-workflow-test-project-try.test.mjs — workflow tests 3a, Task 4 (D42, D43, D55): one project try through the run
-// handler (mock engine). It runs in Worca's copy under the real key, is hidden like a Part 2 try, runs its setup first,
-// keeps its checkout for its checks, and leaves the person's repository as it was. A normal run is unchanged.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -33,7 +30,7 @@ const SETUP_OK = 'node -e "const f=require(\'fs\');f.mkdirSync(\'node_modules/x\
 
 before(async () => {
   homeDir = tmpDir('worca-cc-wftptry-');
-  wh = join(homeDir, '.worca-cc');   // worcaHome() is <WORCA_HOME>/.worca-cc (src/core/projects.mjs)
+  wh = join(homeDir, '.worca-cc');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   prevEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
@@ -41,7 +38,7 @@ before(async () => {
   process.env.WORCA_MOCK = '1';
   process.env.WORCA_FLAGS = 'workflowTests';
   const mod = await import('../ui/server.mjs');
-  ({ runs, _testing } = mod);
+  ({ _testing, _testing: { ctx: { runs } } } = mod);
   settled = runSettled({ runs, answerRun: _testing.answerRun });
   artifacts = await import('../src/core/artifacts.mjs');
   _testing.sockets.add({ readyState: 1, OPEN: 1, send: (t) => frames.push(JSON.parse(t)) });
@@ -103,7 +100,7 @@ test('a project try: the real key, hidden, setup first, its checkout kept, setup
   const was = repoSnapshot(real);
   const out = await _testing.invokeStartRun(await tryBody(), null, { workflowTest: { use: 'draft', project: { key, setupCmd: SETUP_OK } } });
   assert.equal(out.status, 200, JSON.stringify(out.body));
-  const { runId } = out.body;                     // a project run's body carries only runId; the entry has the pipeline id
+  const { runId } = out.body;
   const entry = await settled(runId);
   const { pipelineId } = entry;
   assert.equal(entry.isTest, true);
@@ -135,10 +132,10 @@ test('a project try: the real key, hidden, setup first, its checkout kept, setup
 
 test('F3: a stored "git is missing" answer is probed once more before a project try is refused', { timeout: 240000 }, async (t) => {
   const ga = await import('../src/core/git-available.mjs');
-  const saved = process.env.WORCA_GIT; delete process.env.WORCA_GIT;   // the suite's WORCA_GIT=1 would answer for the stored state
+  const saved = process.env.WORCA_GIT; delete process.env.WORCA_GIT;
   t.after(() => { if (saved === undefined) delete process.env.WORCA_GIT; else process.env.WORCA_GIT = saved; ga._testing.reset(); });
   ga._testing.reset();
-  ga._testing.set({ available: false, reason: 'probe-failed', checkedAt: Date.now() });   // a recent failure: inside the 60 s cache
+  ga._testing.set({ available: false, reason: 'probe-failed', checkedAt: Date.now() });
   let n = 0;
   ga._testing.useProbe(async () => { n += 1; return { available: true, path: 'git', version: '2.43.0', reason: 'ok', checkedAt: Date.now() }; });
   const out = await _testing.invokeStartRun(await tryBody({ title: 'Test: Ticket 482 · try 7' }), null, { workflowTest: { use: 'draft', project: { key, setupCmd: null } } });
@@ -215,7 +212,7 @@ test('final review: the setup runs only in the try\'s checkout; an unknown check
   const { createOrchestrator } = await import('../src/core/orchestrator.mjs');
   const o = createOrchestrator({ projectDir: copyDir, claude: { mock: true }, workflowTest: true, trySetup: { cmd: 'node -e "1"', timeoutMs: 60000 } });
   o.workDirs = new Map();
-  o.runCwd = copyDir; o.workDir = copyDir;   // what the old fallback reached for
+  o.runCwd = copyDir; o.workDir = copyDir;
   o.pipeline = { id: 'x', dir: join(homeDir, 'nope') };
   await assert.rejects(o._runTrySetup(), { code: 'TRY_SETUP_NO_CHECKOUT' });
   assert.equal(o.state.setupStage ?? null, null, 'no setup stage was entered');
@@ -279,7 +276,6 @@ test('run-root mode legacy: a try still keeps its checkout under its run root; a
     const br = JSON.parse(row.branch);
     assert.equal(br.runRootMode, 'detached', 'the legacy setting is ignored for a try');
     assert.equal(br.worktreeKept, true);
-    // createWorktree records the checkout under the realpath of its run root (macOS: /private/var, where tmpdir() says /var).
     assert.ok(String(br.worktreeDir).toLowerCase().startsWith(join(realpathSync(wh), 'runs', entry.pipelineId).toLowerCase()), br.worktreeDir);
     assert.ok(existsSync(br.worktreeDir), 'kept for the checks');
 
@@ -307,12 +303,11 @@ test('final review I2: hooks and an fsmonitor a setup leaves in the copy never r
   const marker = fw(join(evil, 'ran.txt'));
   for (const h of ['pre-commit', 'commit-msg', 'prepare-commit-msg', 'post-commit', 'post-checkout']) {
     writeFileSync(join(hooks, h), `#!/bin/sh\necho "${h} $GH_TOKEN" >> "${marker}"\nexit 0\n`);
-    try { chmodSync(join(hooks, h), 0o755); } catch { /* Windows */ }
+    try { chmodSync(join(hooks, h), 0o755); } catch {}
   }
   const fsmon = join(evil, 'fsmon.sh');
   writeFileSync(fsmon, `#!/bin/sh\necho "fsmonitor $GH_TOKEN" >> "${marker}"\nexit 1\n`);
-  try { chmodSync(fsmon, 0o755); } catch { /* Windows */ }
-  // What husky's `prepare` (npm ci) does: it points the copy's shared config at the project's hooks.
+  try { chmodSync(fsmon, 0o755); } catch {}
   const setup = `git config core.hooksPath "${fw(hooks)}" && git config core.fsmonitor "${fw(fsmon)}"`;
   const prevTok = process.env.GH_TOKEN;
   process.env.GH_TOKEN = 'secret-token';
@@ -331,8 +326,6 @@ test('final review I2: hooks and an fsmonitor a setup leaves in the copy never r
     if (prevTok === undefined) delete process.env.GH_TOKEN; else process.env.GH_TOKEN = prevTok;
   }
   const { ensureStartCommit } = await import('../src/core/workflow-tests/project-copy.mjs');
-  // P39 (round 4): the copy is reset when no try is running. The runner removes each try's checkout after its checks; the
-  // tries of this file keep theirs, so remove them as the runner would.
   const { rmSync } = await import('node:fs');
   const main = git(copyDir, 'rev-parse', '--show-toplevel').toLowerCase();
   for (const l of git(copyDir, 'worktree', 'list', '--porcelain').split(/\r?\n/).filter((x) => x.startsWith('worktree '))) {
@@ -349,8 +342,6 @@ test('final review round 2: a retained try\'s snapshot never runs the copy\'s fi
   const evil = join(homeDir, 'evil2');
   mkdirSync(evil, { recursive: true });
   const marker = fw(join(evil, 'ran.txt'));
-  // A clean filter that fails without GH_TOKEN: the teardown's add (guarded) fails, so the work is retained and the
-  // retained-work snapshot runs `git add -A` again. It must not get the token either.
   const filter = join(evil, 'clean.sh');
   writeFileSync(filter, `#!/bin/sh\necho "clean $GH_TOKEN" >> "${marker}"\nif [ -z "$GH_TOKEN" ]; then exit 1; fi\ncat\n`);
   const fsmon = join(evil, 'fsmon.sh');
@@ -371,14 +362,12 @@ test('final review round 2: a retained try\'s snapshot never runs the copy\'s fi
     const br = JSON.parse(row.branch);
     assert.ok(br.commitFailed, `the guarded teardown add failed, so the work was retained: ${row.branch}`);
     const ran = existsSync(marker) ? readFileSync(marker, 'utf8') : '';
-    // dev's security G2 (git-guard.mjs): Worca's git never lets the copy's local config pick a command, so neither the
-    // filter nor the fsmonitor runs at all (before G2 they ran, only under the try guard).
     assert.doesNotMatch(ran, /^(clean|fsmonitor)/m, `no program of the copy ran:\n${ran}`);
     assert.doesNotMatch(ran, /secret-token/, `no program of the copy saw the token:\n${ran}`);
   } finally {
     if (prevTok === undefined) delete process.env.GH_TOKEN; else process.env.GH_TOKEN = prevTok;
-    try { git(copyDir, 'config', '--remove-section', 'filter.x'); } catch { /* not set */ }
-    try { git(copyDir, 'config', '--unset', 'core.fsmonitor'); } catch { /* not set */ }
+    try { git(copyDir, 'config', '--remove-section', 'filter.x'); } catch {}
+    try { git(copyDir, 'config', '--unset', 'core.fsmonitor'); } catch {}
   }
 });
 

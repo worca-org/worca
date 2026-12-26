@@ -1,6 +1,3 @@
-// test/engine-cli-resolve-routing.test.mjs — every engine's preflight / ask-support check (and the chat
-// self-test's version probe) goes through the shared CLI resolver with ITS OWN spec, and a refusal for a
-// script shim shows the resolver's explanation instead of the engine's install tail.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { _testing } from '../src/core/engines/exec-cli.mjs';
@@ -16,7 +13,6 @@ import { opencodePreflight, opencodeAskSupport } from '../src/core/engines/openc
 
 afterEach(() => _testing.reset());
 
-/** Every check each engine has, with the install words its refusal carries when no shim was found. */
 const CHECKS = {
   codex: { checks: [codexPreflight, codexAskSupport], tail: 'install codex' },
   copilot: { checks: [copilotPreflight, copilotAskSupport], tail: 'npm i -g @github/copilot' },

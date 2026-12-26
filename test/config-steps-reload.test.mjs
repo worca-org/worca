@@ -1,13 +1,9 @@
-// test/config-steps-reload.test.mjs
-// agentSteps() recomputes from the layered registry per call, so a user agent
-// dropped into ~/.worca-cc/agents shows up WITHOUT a process restart, while the
-// boot-time AGENT_STEPS snapshot stays import-compatible.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { agentSteps, AGENT_STEPS, setStep, resolveStepModels } from '../src/core/config.mjs';
+import { agentSteps, setStep, resolveStepModels } from '../src/core/config.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -25,14 +21,12 @@ function writeUserAgent(key) {
   }));
 }
 
-test('agentSteps() sees a user agent added AFTER module load; AGENT_STEPS snapshot does not', async () => {
-  assert.ok(!AGENT_STEPS.some((s) => s.key === 'specWriter'), 'boot snapshot has no specWriter');
+test('agentSteps() sees a user agent added AFTER module load', async () => {
   writeUserAgent('specWriter');
   const live = agentSteps();
   const entry = live.find((s) => s.key === 'specWriter');
   assert.ok(entry, 'live steps include the user agent');
   assert.equal(entry.label, 'Spec Writer');
-  assert.ok(!AGENT_STEPS.some((s) => s.key === 'specWriter'), 'snapshot is unchanged (compat)');
 });
 
 test('setStep + resolveStepModels accept a runtime-added user agent key', async () => {

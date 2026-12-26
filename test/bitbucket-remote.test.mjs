@@ -1,4 +1,3 @@
-// test/bitbucket-remote.test.mjs — Bitbucket Cloud identity: hosts, PR URLs, and the forge helpers that use them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { isBitbucketHost, parseBitbucketPrUrl, parseBitbucketIssueUrl, bitbucketPrUrl } from '../src/shared/bitbucket-remote.mjs';
@@ -61,8 +60,6 @@ test('parseBitbucketIssueUrl: /issues/N with and without a slug tail; a pull-req
   ]) assert.equal(parseBitbucketIssueUrl(bad), null, String(bad));
 });
 
-// Moved from the old Shaper's shape-follow-ups.test.mjs (plan 08, 08-12a): the forges whose PR bodies are edited
-// over REST, not by `gh`.
 test('REST_PR_FORGES: Azure, Bitbucket and Bitbucket Server', () => {
   assert.ok(REST_PR_FORGES instanceof Set);
   assert.deepEqual([...REST_PR_FORGES].sort(), ['azure', 'bitbucket', 'bitbucket-server']);

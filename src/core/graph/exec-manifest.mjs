@@ -1,29 +1,23 @@
-// src/core/graph/exec-manifest.mjs
-//
-// What one agent spawn ran with, and what it touched outside its checkout — written to the run
-// directory so "why did this run differ" becomes a diff of two lines (E10), and a hidden data
-// channel between nodes (a file copied from another session's scratch tree, 6c9cf587) is on record
-// (E9). Best effort throughout: nothing here can fail an execution.
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
-import { appendFile, mkdir } from 'node:fs/promises';
+import { existsSync, readdirSync, statSync } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { appendRegularFile, readRegularTextSync } from '../regular-file.mjs';
 
-import { isWithin } from '../fs-scope.mjs';
+import { redactHead } from '../ask/redact.mjs';
+import { isWithin, ownSpellingsOf, spellingsOf } from '../fs-scope.mjs';
 import { worcaHome } from '../projects.mjs';
 
-/** One line per spawn attempt, in the pipeline directory. */
 export const EXEC_MANIFEST_FILE = 'executions.ndjson';
 const MAX_OUTSIDE = 200;
-const MAX_SEEN = 1000;          // paths watched per spawn (expected ones included), before the split
-const MAX_RECORD_PATHS = 50;    // notable paths a scope record carries onto run state (the manifest has them all)
+const MAX_SEEN = 1000;
+const MAX_RECORD_PATHS = 50;
 const MAX_MEMORY_FILES = 500;
 
 const sha = (text) => (text == null ? null : createHash('sha256').update(String(text)).digest('hex'));
-const fileSha = (p) => { try { return sha(readFileSync(p)); } catch { return null; } };
+const fileSha = (p) => { try { return sha(readRegularTextSync(p, { follow: true })); } catch { return null; } };
 
-/** Every file under `dir` (relative path → sha256), bounded. The memory rules copy a node loaded. */
 function treeHashes(dir) {
   const out = {};
   if (typeof dir !== 'string' || !dir) return out;
@@ -42,10 +36,6 @@ function treeHashes(dir) {
   return out;
 }
 
-/** The memory a node loaded: `{mode, set, files:[{path, sha256}]}`. The frozen set the run hands the
- *  node (`ctx.memoryManifest`, memory-sync frozenManifest: role notes included) wins; without one, the
- *  rules copy under the cwd is listed. `set` = sha256 over the sorted lines `${path} ${sha256}\n`, the
- *  same hash the step record and the run's memory ledger use, so one run never shows two set hashes. */
 function memoryRecord(ctx) {
   const mode = typeof ctx?.memoryMode === 'string' ? ctx.memoryMode : (ctx?.memoryRules ? 'frozen' : 'off');
   const m = ctx?.memoryManifest;
@@ -57,13 +47,9 @@ function memoryRecord(ctx) {
   return { mode, set: sha(files.map((f) => `${f.path} ${f.sha256}\n`).join('')), files };
 }
 
-// System locations a shell command names all the time (interpreters, devices): not a data channel.
 const SYSTEM_PREFIXES = ['/dev/', '/usr/', '/bin/', '/sbin/', '/opt/homebrew/', '/System/', '/proc/', '/Library/Developer/'];
-// An absolute POSIX path in a shell command, after a space, a quote, `=` or `(`.
 const ABS_IN_COMMAND = /(?:^|[\s'"=(:])(\/(?:[\w.@+~-]+\/)*[\w.@+~-]+)/g;
 
-// Whether `/<segment>` exists, cached per segment: a word in a command whose first segment is no
-// directory on this machine (`/files`, `/api/runs/x`: a route, a URL path, a grep pattern) is no file.
 const topExists = new Map();
 function topSegmentExists(p) {
   const top = p.split('/')[1] || '';
@@ -72,21 +58,15 @@ function topSegmentExists(p) {
   return topExists.get(top);
 }
 
-/** A Bash command that only lists folders (`ls -la <dir>`): one `ls`, no other command, redirect or expansion.
- *  A listing shows names only; anything else on a folder (grep -r, find, cp -r) reads what is inside it. */
-const PLAIN_LS = /^[ \t]*ls(?:[ \t]+[^\s;&|`$()<>\\]+)*[ \t]*$/;   // [ \t], not \s: a line break starts a new command
+const PLAIN_LS = /^[ \t]*ls(?:[ \t]+[^\s;&|`$()<>\\]+)*[ \t]*$/;
 
-/** Whether a word a shell command names is a fragment, not a plausible file: a match cut short by a shell
- *  token (`/tmp/o.` from `> /tmp/o.$$`), or no longer than its first segment plus one character (`/tmp/o`). */
 function isFragment(p) {
-  if (p.endsWith('/.') || p.endsWith('/..')) return false;   // `cp -a <dir>/. .`: a directory, not a fragment
+  if (p.endsWith('/.') || p.endsWith('/..')) return false;
   if (p.endsWith('.')) return true;
   const top = p.split('/')[1] || '';
   return p.length <= top.length + 3;
 }
 
-/** The paths a tool call names, by tool: file tools' path fields, and absolute paths in a Bash command
- *  (only those whose first segment exists on disk; `fragment` marks a word that is no plausible file). */
 function pathsOfCall(call) {
   const input = call?.input && typeof call.input === 'object' ? call.input : {};
   const out = [];
@@ -99,22 +79,16 @@ function pathsOfCall(call) {
   return out;
 }
 
-/** The files an execution owns wherever worca put them (a plan port lives in the project store):
- *  its bound inputs, allocated outputs, verdict and questions file. Exact paths only. */
-function ownedFiles(ctx) {
+function ownedFiles(ctx, asOurs) {
   const tokens = [...Object.values(ctx?.bindings || {}), ...Object.values(ctx?.outputs || {}), ctx?.verdict]
     .flatMap((t) => (Array.isArray(t) ? t : [t]));
   return new Set([...tokens.map((t) => t?.path), ctx?.questionsFile]
-    .filter((p) => typeof p === 'string' && p).map((p) => resolve(p)));
+    .filter((p) => typeof p === 'string' && p).map((p) => asOurs(resolve(p))));
 }
 
 const uniq = (list) => [...new Set(list.filter((p) => typeof p === 'string' && p).map((p) => resolve(p)))];
-const realOr = (p) => { try { return realpathSync(p); } catch { return p; } };
-/** `p`'s segments below `root`, or null when `p` is not inside it. */
 const segsUnder = (p, root) => (isWithin(p, root) && p !== root ? relative(root, p).split(sep) : null);
 
-/** This run's ids, as they show up in scratch file names: the pipeline id, the run root's folder name and
- *  the pipeline id's trailing hex id (`…-8c0801a5`). Short words are no id. */
 function runIds(ctx) {
   const pipelineDir = ctx?.runCtx?.pipelineDir || ctx?.pipelineDir;
   const names = [ctx?.pipelineId, pipelineDir && basename(pipelineDir), ctx?.runRoot && basename(ctx.runRoot)]
@@ -123,39 +97,33 @@ function runIds(ctx) {
   return [...new Set([...names, ...hex])].filter((id) => id.length >= 6);
 }
 
-/** worcaHome() (the folder WORCA_HOME or the home's .worca-cc names), never throwing: classification must not fail a spawn. */
 function safeWorcaHome() {
   try { return worcaHome(); } catch { return join(homedir(), '.worca-cc'); }
 }
 
-/** The places a classification needs, resolved once per watch. */
-function scopePlaces(ctx) {
+function homeAsGiven() {
+  const home = resolve(safeWorcaHome());
+  const all = spellingsOf(home);
+  return (p) => { const at = all.find((h) => isWithin(p, h)); return at ? join(home, relative(at, p)) : p; };
+}
+
+function scopePlaces(ctx, asOurs) {
   const pipelineDir = ctx?.runCtx?.pipelineDir || ctx?.pipelineDir;
-  const tmps = uniq(['/tmp', '/private/tmp', tmpdir(), realOr(tmpdir())]);
-  const claudeDirs = uniq([join(homedir(), '.claude'), process.env.CLAUDE_CONFIG_DIR]).map((d) => join(d, 'projects'));
-  const runRoot = typeof ctx?.runRoot === 'string' && ctx.runRoot ? resolve(ctx.runRoot) : null;
+  const tmps = uniq(['/tmp', '/private/tmp', ...spellingsOf(tmpdir())]);
+  const claudeDirs = uniq([join(homedir(), '.claude'), process.env.CLAUDE_CONFIG_DIR]).flatMap(spellingsOf).map((d) => join(d, 'projects'));
+  const runRoot = typeof ctx?.runRoot === 'string' && ctx.runRoot ? asOurs(resolve(ctx.runRoot)) : null;
   const runsDirs = uniq([runRoot && basename(dirname(runRoot)) === 'runs' ? dirname(runRoot) : null, join(safeWorcaHome(), 'runs')]);
-  // <store>/<project>/pipelines/<this run>: the project's store dir holds this run's plan ports.
-  const pipe = typeof pipelineDir === 'string' && pipelineDir ? resolve(pipelineDir) : null;
+  const pipe = typeof pipelineDir === 'string' && pipelineDir ? asOurs(resolve(pipelineDir)) : null;
   const storeDir = pipe && basename(dirname(pipe)) === 'pipelines' ? dirname(dirname(pipe)) : null;
   return { tmps, claudeDirs, runRoot, runsDirs, pipe, storeDir, ids: runIds(ctx) };
 }
 
-/**
- * What one outside path is: `{ why }` for an expected one (this run's own scratch, its own Claude session,
- * a folder holding its own files, its own project store, a word that is no file), `{ cross: true }` for another run's or another
- * session's files (the data channel E9 exists for, 6c9cf587), `{}` for any other notable path.
- * The cross checks run first, so no exemption can hide another run's or session's files.
- */
 function classify(p, { fragment, listing, sessionId, places, ancestors }) {
   const { tmps, claudeDirs, runRoot, runsDirs, pipe, storeDir, ids } = places;
-  // <tmp>/claude-<uid>/<cwd slug>/<session>/…: Claude Code's scratch, one folder per session.
   for (const t of tmps) {
     const segs = segsUnder(p, t);
     if (segs && /^claude-\d+$/.test(segs[0]) && segs.length >= 3) return sessionId && segs[2] === sessionId ? { why: 'own-scratch' } : { cross: true };
   }
-  // ~/.claude/projects/<cwd slug>/<session>[.jsonl]/…: the session's transcript and its tool-results spill files.
-  // <slug>/memory is Claude Code's per-project memory, no session: plain notable.
   for (const d of claudeDirs) {
     const segs = segsUnder(p, d);
     if (segs && segs.length >= 2 && segs[1] === 'memory') return {};
@@ -170,16 +138,11 @@ function classify(p, { fragment, listing, sessionId, places, ancestors }) {
     const segs = segsUnder(p, pipes);
     if (segs && !(pipe && join(pipes, segs[0]) === pipe)) return { cross: true };
   }
-  // A folder above an owned file: expected for a plain listing (names only). Any other tool on it (Grep, Glob,
-  // grep -r, find, cp -r) reads what is inside, so only folders inside the project's store dir that hold no
-  // runs or pipelines (its `plans`, `reviews`) stay expected then.
   if (ancestors.has(p)) {
     const holdsRuns = runsDirs.some((d) => isWithin(d, p)) || (pipes && isWithin(pipes, p));
     if (listing || (storeDir && p !== storeDir && isWithin(p, storeDir) && !holdsRuns)) return { why: 'ancestor' };
-    if (holdsRuns) return { cross: true };   // a recursive read over every run under it
+    if (holdsRuns) return { cross: true };
   }
-  // This project's own store (memory, meta …): expected. Never the pipelines folder and its parents, nor `plans` and `reviews`:
-  // another run's plan or review there is a data channel between runs (E9 pins both as notable).
   if (storeDir && p !== storeDir && isWithin(p, storeDir) && !(pipes && isWithin(pipes, p)) && !['plans', 'reviews'].some((d) => isWithin(p, join(storeDir, d)))) return { why: 'own-store' };
   if (fragment) return { why: 'fragment' };
   for (const t of tmps) {
@@ -189,26 +152,20 @@ function classify(p, { fragment, listing, sessionId, places, ancestors }) {
   return {};
 }
 
-/** Every folder above the given paths (a listing of one shows nothing but names of its own files). */
 function ancestorsOf(paths) {
   const out = new Set();
   for (const p of paths) for (let d = dirname(p); !out.has(d); d = dirname(d)) { out.add(d); if (dirname(d) === d) break; }
   return out;
 }
 
-/**
- * Collects, from a spawn's `tool` events, the absolute paths an agent read or wrote outside the
- * places it owns (its cwd, the run root, the pipeline dir, its memory mount, workspace members, and its
- * own port files — see ownedFiles). Relative paths resolve against the cwd and are therefore inside it.
- * `result({ sessionId })` splits them at the end of the spawn, once the session id is known:
- * `notable` (`{path, tool, cross?}`) and `expected` (`{path, tool, why}`; see classify).
- */
 export function createScopeWatch(ctx) {
   const cwd = ctx?.runRoot || ctx?.projectDir || process.cwd();
+  const asOurs = homeAsGiven();
   const roots = [ctx?.projectDir, ctx?.runRoot, ctx?.pipelineDir, ctx?.runCtx?.pipelineDir, ctx?.memoryMount,
     ...(Array.isArray(ctx?.repos) ? ctx.repos.map((r) => r?.dir || r?.path) : [])]
-    .filter((r) => typeof r === 'string' && r).map((r) => resolve(r));
-  const owned = ownedFiles(ctx);
+    .filter((r) => typeof r === 'string' && r)
+    .flatMap(ownSpellingsOf).map(asOurs);
+  const owned = ownedFiles(ctx, asOurs);
   const seen = new Map();
   return {
     observe(e) {
@@ -217,17 +174,17 @@ export function createScopeWatch(ctx) {
         for (const { raw, fragment, listing } of pathsOfCall(c)) {
           if (seen.size >= MAX_SEEN) return;
           if (!isAbsolute(raw)) continue;
-          const p = resolve(cwd, raw);
+          const p = asOurs(resolve(cwd, raw));
           if (SYSTEM_PREFIXES.some((s) => p.startsWith(s))) continue;
           if (owned.has(p) || roots.some((r) => isWithin(p, r))) continue;
           const had = seen.get(p);
-          if (had) had.listing = had.listing && listing;   // one non-listing use makes it a read
+          if (had) had.listing = had.listing && listing;
           else seen.set(p, { path: p, tool: String(c.name || '?'), fragment, listing });
         }
       }
     },
     result({ sessionId = null } = {}) {
-      const places = scopePlaces(ctx);
+      const places = scopePlaces(ctx, asOurs);
       const ancestors = ancestorsOf([...owned, ...roots]);
       const notable = [];
       const expected = [];
@@ -241,8 +198,6 @@ export function createScopeWatch(ctx) {
   };
 }
 
-/** The structured scope notice for run state (`state.scopeNotices`), or null when nothing notable was touched:
- *  `{nodeId, executionId, count, expectedCount, cross, notable}` (notable bounded; the manifest has every path). */
 export function scopeRecord(ctx, { notable = [], expected = [] } = {}) {
   if (!notable.length) return null;
   return {
@@ -252,18 +207,12 @@ export function scopeRecord(ctx, { notable = [], expected = [] } = {}) {
   };
 }
 
-/** The run log line for notable paths outside the checkout (a count and the manifest pointer), or null. */
 export function outsideWarning(ctx, paths) {
   if (!paths.length) return null;
   return `${ctx?.nodeId || ctx?.node?.id || '?'} read or wrote ${paths.length} path${paths.length === 1 ? '' : 's'} outside its checkout ` +
     `(see ${EXEC_MANIFEST_FILE})`;
 }
 
-/**
- * Append one manifest line for a spawn attempt: prompt hashes, CLI version, model and effort,
- * the settings in force, the memory files loaded, and the outside paths: `outside` the notable ones,
- * `outsideExpected` the expected ones (each with its `why`), so nothing is lost.
- */
 export async function writeExecManifest(ctx, { opts = {}, prompt, systemPrompt, sessionId = null, initModel = null,
   startedAt, outcome = 'ok', error = null, outside = [], outsideExpected = [] } = {}) {
   const dir = ctx?.runCtx?.pipelineDir || ctx?.pipelineDir;
@@ -280,17 +229,16 @@ export async function writeExecManifest(ctx, { opts = {}, prompt, systemPrompt, 
     settings: {
       user: fileSha(join(homedir(), '.claude', 'settings.json')),
       project: settingsFile(cwd, 'settings.json'), local: settingsFile(cwd, 'settings.local.json'),
-      // What worca itself passed: tools, permission rules, extra settings (hashed: secrets stay out).
       worca: sha(JSON.stringify({ tools: opts.tools ?? opts.allowedTools ?? null, permissionRules: opts.permissionRules ?? null,
         extraSettings: opts.extraSettings ?? null, disallowedTools: opts.disallowedTools ?? null, settingSources: opts.settingSources ?? null })),
     },
     memory: memoryRecord(ctx),
     outside, outsideExpected,
-    outcome, ...(error ? { error: String(error?.code || error?.message || error).slice(0, 300) } : {}),
+    outcome, ...(error ? { error: redactHead(error?.code || error?.message || error, 300) } : {}),
   };
   try {
     await mkdir(dir, { recursive: true });
-    await appendFile(join(dir, EXEC_MANIFEST_FILE), JSON.stringify(line) + '\n', 'utf8');
-  } catch { /* best effort */ }
+    await appendRegularFile(join(dir, EXEC_MANIFEST_FILE), JSON.stringify(line) + '\n');
+  } catch {}
 }
 

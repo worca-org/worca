@@ -1,5 +1,3 @@
-// test/api-chat-widgets.test.mjs — the widget routes and the `ask-widgets` signal (plan 01 C7, README S8): GET the
-// chat's column, POST a fold or a hide. No flag gates them: `WORCA_FLAGS` is emptied before the server is imported.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -117,10 +115,8 @@ test('fold and hide', async () => {
     assert.deepEqual(show.body, { rev: 5 });
     assert.deepEqual((await call('GET', `/api/ask/threads/${id}/widgets`)).body.widgets.map((w) => w.id), ['notes', 'plans']);
     assert.deepEqual(sock.widgetFrames().map((f) => f.rev), [2, 3, 4, 5]);
-    // A widget that is not there: nothing changes, no frame.
     assert.deepEqual((await call('POST', `/api/ask/threads/${id}/widgets/other`, { folded: true })).body, { rev: 5 });
     assert.equal(sock.widgetFrames().length, 4);
-    // Hide, then an accepted write by the chat: Undo is gone.
     await call('POST', `/api/ask/threads/${id}/widgets/plans`, { hidden: true });
     widgets.writeWidgetList(id, canon({ ...Q, title: 'Notes 2' }), { tierOf: tier3 });
     const rev = widgets.readWidgetDoc(id).rev;
@@ -199,7 +195,7 @@ test('run groups (chat flow C11): POST folds or opens a group; GET carries the f
     assert.equal(sock.widgetFrames().length, 1, 'no change, no frame');
     const open = await call('POST', `/api/ask/threads/${id}/widgets/groups/${KEY}`, { folded: false });
     assert.deepEqual(open.body, { rev: 2 });
-    await call('POST', `/api/ask/threads/${id}/widgets/groups/seq:seq_0123456789ab:2`, { folded: true });   // a sequence's run
+    await call('POST', `/api/ask/threads/${id}/widgets/groups/seq:seq_0123456789ab:2`, { folded: true });
     const got = (await call('GET', `/api/ask/threads/${id}/widgets`)).body;
     assert.deepEqual(got.groupFold, { [KEY]: 'open', 'seq:seq_0123456789ab:2': 'folded' });
     assert.deepEqual(sock.widgetFrames().map((f) => f.rev), [1, 2, 3]);

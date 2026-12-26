@@ -1,9 +1,5 @@
-// test/helpers/graph-run.mjs
-// Run a whole v2 graph offline: the real scheduler + the real executor, wired by the
-// same ctx shape P4's GraphOrchestrator._execute will build (minus the ledger, the DB
-// and the harness). Everything spawns through the offline mock (`claudeOpts.mock`).
 import { join } from 'node:path';
-import { createScheduler } from '../../src/core/graph/scheduler.mjs';
+import { createScheduler } from '../../src/core/graph/dataflow.mjs';
 import {
   runExecution, allocateOutputs, allocateVerdict, expandsOutputPort,
   readDecomposition, publishable,
@@ -12,15 +8,6 @@ import { scriptNodeCtx } from '../../src/shared/graph/script-meta.mjs';
 import { realRegistryIndex, realPortsFn } from './graph-ports.mjs';
 import { tmpDir } from './tmp.mjs';
 
-/**
- * @param {object} o
- * @param {object} o.template   a v2 template
- * @param {Function} o.portsFn  node -> ports
- * @param {Record<string,object>} o.registry  agent key -> normalized meta
- * @param {Record<string,object>} [o.scripts] script key -> normalized script meta
- * @param {(ask:object) => any} [o.answer]    answers clarify asks and gates
- * @returns {Promise<{result:string, state:object, events:object[], execSeq:string[], calls:object[]}>}
- */
 export async function runGraphOffline({
   template, portsFn, registry = {}, scripts = {}, projectDir, pipelineDir,
   answer = (a) => (a.kind === 'gate' ? 'continue' : { answers: [] }),
@@ -37,7 +24,7 @@ export async function runGraphOffline({
   const execute = async (args) => {
     const node = args.node;
     const meta = (node.kind === 'script' ? scripts[node.key] : registry[node.key]) || {};
-    const ports = portsFn(node) || {};          // for an agent this spreads the meta (ports.verdict rides along)
+    const ports = portsFn(node) || {};
     const runCtx = {
       pipelineDir, projectDir, baseName: 'feature', datePrefix: '01-01-26',
       workspaceKey: null, duplicateKey: (keyCount.get(node.key) || 0) > 1,
@@ -48,7 +35,6 @@ export async function runGraphOffline({
     const verdict = allocateVerdict({ node, ports, ordinal: args.ordinal, runCtx });
     calls.push({ nodeId: node.id, kind: node.kind, key: node.key ?? null, composite: args.composite ?? null, ordinal: args.ordinal });
 
-    // The three composite arms the adapter owns (the scheduler drives them).
     if (args.composite === 'expand') {
       const doc = await readDecomposition(args.bindings[args.expandsPort]?.path);
       return {
@@ -78,7 +64,6 @@ export async function runGraphOffline({
       extras: [], workspace: null, agentPrompts: {}, checkpointRef: 'abc1234',
       claudeOpts: { mock: true },
       ask: async (a) => answer(a),
-      // A script card's contract, the way _execCtx builds it (D12: cwd = projectDir).
       script: node.kind === 'script'
         ? (({ runtime, file, command, params, paramsPort, timeoutMs, mock }) => ({ meta, runtime, file, command, params, paramsPort, timeoutMs, mock }))(scriptNodeCtx(node, meta))
         : undefined,
@@ -102,8 +87,6 @@ export async function runGraphOffline({
   };
 }
 
-/** ONE agent execution's ctx, built as `runGraphOffline`'s execute builds it, for the real registry's `key` on a lone
- *  node `n_<key>` in its own scratch dirs, on the mock. `over` is spread last (session groups, Task 45's seam test). */
 export function agentCtx(key, over = {}) {
   const meta = realRegistryIndex()[key] || {};
   const node = { id: `n_${key}`, kind: 'agent', key, config: {} };

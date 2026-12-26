@@ -1,6 +1,3 @@
-// test/ui-engine-default-prefill.test.mjs — New pipeline prefills the engine a run here would use and says where that
-// came from (plans/cascading-settings-design.md §6, D7, §8 test 11); a Claude pick over a Codex default is sent.
-// Boot copied from test/ui-engine-picker.test.mjs.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -40,7 +37,7 @@ async function boot({ defaults }) {
     return Promise.resolve(ok({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }));
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window; globalThis.document = window.document;
   window.localStorage.clear();

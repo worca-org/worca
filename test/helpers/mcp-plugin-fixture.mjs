@@ -1,5 +1,3 @@
-// test/helpers/mcp-plugin-fixture.mjs — plugin dirs that ship MCP servers (spec §4.1)
-// for the plugin suites.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 
@@ -22,7 +20,6 @@ export const SENTRY = {
   description: 'Sentry issues and events',
 };
 
-/** Write a plugin tree: manifest (range null = no engines) + mcp/jira.mjs + extra files. */
 export function writeMcpPlugin(root, { name, range = '>=5 <6', mcpServers = { jira: JIRA }, files = {} }) {
   const all = {
     'worca-cc-plugin.json': JSON.stringify({

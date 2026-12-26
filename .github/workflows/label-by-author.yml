@@ -1,15 +1,9 @@
-# Labels issues and pull requests by who opened them: from:team (write access or more),
-# from:first-timer (first issue or PR here) or from:community. Bots get no label, and an
-# item that already has a from:* label is left alone.
-#
-# Run it by hand ("Run workflow") to backfill existing open (or all) issues and PRs.
-# Safe on pull_request_target: it checks out only this repository's base branch, for the
-# labelling script, and never checks out or runs code from the pull request.
 name: Label by author
 
 on:
   issues:
     types: [opened]
+  # Why: this event has a write token even for a fork's pull request: never check out or run its code.
   pull_request_target:
     types: [opened]
   workflow_dispatch:

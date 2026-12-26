@@ -1,8 +1,3 @@
-// test/ui-alerts.test.mjs — Alerts wired into app.js (ui/public/alerts.mjs): the hello backfill
-// sets the badge but never notifies (D7), a live question notifies while the tab is hidden and its
-// resolution closes it, a schedule problem notifies, a click focuses the window and opens the run,
-// unread problems from /api/counts join the badge, and the Settings card is wired and survives a
-// throwing localStorage.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -27,7 +22,6 @@ function fakeNotification(permission = 'granted') {
   return N;
 }
 
-// `route(url)` may answer a request first (a Response-like object); undefined falls through to the stubs below.
 async function boot({ alertsOn = true, unread = 0, storage = null, setup = null, url: pageUrl = 'http://localhost:4317/', route = null } = {}) {
   const dom = trackDom(new JSDOM(readIndexHtml(), { url: pageUrl }));
   const { window } = dom;
@@ -58,9 +52,9 @@ async function boot({ alertsOn = true, unread = 0, storage = null, setup = null,
   window.document.hasFocus = () => look.visible;
   let focused = 0;
   window.focus = () => { focused += 1; };
-  if (setup) setup(window);   // before app.js loads: what its module-load wiring captures (navigator)
+  if (setup) setup(window);
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* keep */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window; globalThis.document = window.document;
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
@@ -75,9 +69,9 @@ const HELLO = (runs) => ({ type: 'hello', runs });
 
 test('hello backfill sets the badge but does not notify; a live question notifies, its resolution closes it and clears the badge', async () => {
   const { window, N, look, tick, recv } = await boot();
-  look.visible = true;                                                        // the page someone opened
+  look.visible = true;
   recv(HELLO([{ runId: 'r1', title: 'Backfilled run', status: 'paused', pendingQuestion: { id: 'q1', kind: 'gate' } }]));
-  recv({ type: 'question', runId: 'r1', id: 'q1', kind: 'gate', seq: 1 });   // the subscribe replay
+  recv({ type: 'question', runId: 'r1', id: 'q1', kind: 'gate', seq: 1 });
   await tick();
   look.visible = false;
   assert.equal(N.shown.length, 0, 'D7: nothing that was already pending notifies');
@@ -87,7 +81,6 @@ test('hello backfill sets the badge but does not notify; a live question notifie
   recv({ type: 'question', runId: 'r2', id: 'q2', kind: 'questions', seq: 1, questions: [{ question: 'SECRET?' }] });
   await tick();
   assert.equal(N.shown.length, 1);
-  // §5a.5: the title names the run; the body is its list row's status line.
   assert.equal(N.shown[0].title, 'Worca: Live run');
   assert.equal(N.shown[0].body, 'Needs you · 1 question');
   assert.equal(N.shown[0].tag, 'worca:r2:q2');
@@ -109,13 +102,12 @@ test('a reconnect hello notifies a wait raised while the socket was down, once; 
   await tick();
   assert.equal(N.shown.length, 1, 'only the live question notified');
 
-  // The socket drops; r3 starts waiting meanwhile. The reconnect hello lists all three.
   recv(HELLO([
     { runId: 'r1', title: 'Old wait', status: 'paused', pendingQuestion: { id: 'q1', kind: 'gate' } },
     { runId: 'r2', title: 'Live run', status: 'paused', pendingQuestion: { id: 'q2', kind: 'gate' } },
     { runId: 'r3', title: 'Waited while down', status: 'paused', pendingQuestion: { id: 'q3', kind: 'recovery' } },
   ]));
-  recv({ type: 'question', runId: 'r3', id: 'q3', kind: 'recovery', seq: 1 });   // the subscribe replay
+  recv({ type: 'question', runId: 'r3', id: 'q3', kind: 'recovery', seq: 1 });
   await tick();
   assert.equal(N.shown.length, 2, 'exactly one new notification');
   assert.equal(N.shown[1].tag, 'worca:r3:q3');
@@ -199,7 +191,6 @@ test('a paused run on page load counts on the badge without notifying; a manual 
   await tick();
   look.visible = false;
   assert.equal(N.shown.length, 0);
-  // D25: the title says the sidebar's number (runsNeedsCount), which counts every paused run.
   assert.equal(window.document.title, '(2) Worca');
   recv({ type: 'run-created', runId: 'r3', title: 'Paused again', status: 'running' });
   recv({ type: 'done', runId: 'r3', status: 'paused', reason: null });
@@ -216,7 +207,7 @@ test('#1659: a pause whose run has ended elsewhere closes its notification, on a
   recv({ ...HELLO([paused]), bootId: 'b1' });
   await settle();
   assert.equal(N.shown.length, 1);
-  recv({ ...HELLO([{ ...paused, status: 'stopped', pauseReason: null }]), bootId: 'b1' });   // `worca stop`, socket down
+  recv({ ...HELLO([{ ...paused, status: 'stopped', pauseReason: null }]), bootId: 'b1' });
   await settle();
   assert.equal(N.shown[0].closed, true, 'the reconnect hello');
 
@@ -225,7 +216,7 @@ test('#1659: a pause whose run has ended elsewhere closes its notification, on a
   await settle();
   assert.equal(N.shown.length, 2);
   box.rows = [{ id: 'p2', projectKey: 'acme', title: 'Limited run', status: 'stopped', mtime: Date.now() - 60000 }];
-  recv({ ...HELLO([]), bootId: 'b2' });                                                       // a server restart, then History
+  recv({ ...HELLO([]), bootId: 'b2' });
   await settle();
   assert.equal(N.shown[1].closed, true, 'the History row');
   assert.equal(window.document.title, 'Worca');
@@ -274,7 +265,6 @@ test('click: focuses the window and opens the run detail; a schedule problem ope
 
 test('unread schedule problems mark the favicon and the app badge, not the title', async () => {
   const badges = [];
-  // jsdom draws no canvas, so the favicon's dot is observed through the app badge it travels with (applyBadge).
   const { window, tick, recv } = await boot({ unread: 2, setup: (w) => { w.navigator.setAppBadge = (n) => { badges.push(n); }; } });
   recv(HELLO([]));
   await tick(); await tick(); await tick();
@@ -302,7 +292,6 @@ test('the Settings card is wired at boot without asking for permission', async (
 });
 
 test('a localStorage that throws on the Alerts keys does not break the page', async () => {
-  // Only the Alerts keys throw: other app.js readers (Team policy's scope) are not ours to guard.
   const mem = new Map();
   const guard = (k) => { if (String(k).startsWith('worca-cc.alerts.')) throw new Error('SecurityError'); };
   const bad = {
@@ -319,13 +308,11 @@ test('a localStorage that throws on the Alerts keys does not break the page', as
   assert.ok($('#alerts-card'));
 });
 
-// §5a.5: the alert says what the Runs list says, and opens what the row opens.
 const NEEDS = RUN_STATE_ROWS.find((r) => r.state === 'needs-you').run;
 const stateFrame = (over = {}) => ({ type: 'state', runId: 'r1', id: 'p1', status: NEEDS.status, stepper: NEEDS.stepper, steps: NEEDS.steps,
   active: NEEDS.active, endReached: NEEDS.endReached, tokens: NEEDS.tokens, progressFacts: NEEDS.progressFacts, subAgents: [], totalCostUsd: 1, ...over });
 
 test("a Needs you alert's text equals the list row's status line, and its click opens what the row opens", async () => {
-  // M5: the old Shaper's feature groups are gone; a user group's member row is the group case now.
   const GROUP = { id: 'grp_1', kind: 'user', title: 'Run tags', projectKey: null, planning: null, cost: { usd: 0, byPipeline: {} }, members: [
     { position: 1, title: 'Store tags', pipelineId: 'p0', ticketId: null, status: 'done', pr: null, ticket: null, adhoc: false, after: null },
     { position: 2, title: 'Fix the login bug', pipelineId: 'p1', ticketId: null, status: 'running', pr: null, ticket: null, adhoc: false, after: 1 },

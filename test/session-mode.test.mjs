@@ -1,4 +1,3 @@
-// test/session-mode.test.mjs — the run-start decision, one row per rule, first match wins (D3: never refuse, never auto-shared).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chooseSessionMode, CLAUDE_AGENTS_FILE_MIN } from '../src/core/session-mode.mjs';
@@ -32,7 +31,6 @@ test('the decision table', async () => {
   ]);
 });
 
-// ── v2: every row's order against the next, the exact matches, and the shipped gate (compared, never pinned here) ──
 import { SESSION_SUBAGENTS_VERIFIED } from '../src/shared/engine-switch.mjs';
 
 test('v2 — rule order, exact matches and `requested`', async () => {
@@ -65,7 +63,6 @@ test('v2 — C13: Claude Code follows SESSION_SUBAGENTS_VERIFIED; a mock run pas
   assert.deepEqual(pick({ verified: { claude: true }, cliVersion: CLAUDE_AGENTS_FILE_MIN }), ['subagents', 'ok']);
 });
 
-// ── v4 ──
 test('v4 — null caps, a spec without members or mode; `requested` is echoed on every result', () => {
   assert.deepEqual(chooseSessionMode({ ...OK, caps: null }), { mode: 'subagents', requested: 'subagents', reason: 'ok' }, 'null caps mean capable');
   assert.deepEqual(chooseSessionMode({ ...OK, spec: { settings: { mode: 'subagents' } } }), { mode: 'separate', requested: 'subagents', reason: 'one step' });
@@ -73,7 +70,6 @@ test('v4 — null caps, a spec without members or mode; `requested` is echoed on
   assert.deepEqual(chooseSessionMode({ ...OK, spec: spec('shared') }), { mode: 'shared', requested: 'shared', reason: 'chosen in the session settings' });
 });
 
-// ── v5 ──
 test('v5 — a caller that passes no flagOn gets the flag-off row; row 4 is for a shared request only; versions compare as numbers', () => {
   const noFlag = { ...OK };
   delete noFlag.flagOn;

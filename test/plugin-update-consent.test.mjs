@@ -1,4 +1,3 @@
-// test/plugin-update-consent.test.mjs — an update applies only the commit the user reviewed (S3 G26, CONTRACT §1.4).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';

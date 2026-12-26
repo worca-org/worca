@@ -1,7 +1,3 @@
-// ui/public/smart-naming.mjs — Smart run naming on the New run form (flag smartRunNaming, docs/feature-flags.md).
-// Owns the idle / loading / suggested / edited / failed states of #title and #featureBranch. app.js passes everything
-// it touches, so the module runs under jsdom without app.js. A person's own text is never overwritten, and a
-// suggestion never blocks Start or Schedule.
 import { renderBranch } from '../../src/shared/naming/pattern.mjs';
 
 const DEBOUNCE_MS = 1000;
@@ -10,12 +6,9 @@ const TITLE_SUGGESTED_HINT = 'Suggested from the task. Type over it to keep your
 const EDITED_HINT = 'Your name is kept. Press Suggest again to replace it.';
 const LOADING_HINT = 'Suggesting with a small model. Start is never blocked by it.';
 const FALLBACK_HINT = 'Could not suggest; using today\'s name. Worca adds the run id.';
-// Called bare, never as methods of the defaults object: a browser throws "Illegal invocation" on a timer whose `this`
-// is not the window, and reset() runs after every Start even with the flag off.
+// Why: A browser throws "Illegal invocation" when a timer is called as a method of another object.
 const BARE_TIMERS = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (id) => clearTimeout(id) };
 
-// The pieces both exports draw, so the New run form and the group dialog cannot drift: the Suggest again / Clear icons,
-// the shimmer on the field's .sn-adorn and the violet Suggested chip.
 function fillButtons(doc, icon, pairs) {
   for (const [btn, name] of pairs) if (btn && !btn.firstChild) btn.append(icon(doc, name, 14));
 }
@@ -32,17 +25,8 @@ function paintChip(doc, slot, on) {
   slot.append(c);
 }
 
-/**
- * @param {object} deps
- * @param {Document} deps.doc
- * @param {object} deps.el  prompt, title, featureBranch, branchType, branchTypeWrap, titleRetry, titleClear, branchRetry, branchClear, sameAsSource?
- * @param {(key: string) => boolean} deps.flagOn
- * @param {(method: string, path: string, body?: object, signal?: AbortSignal) => Promise<object|null>} deps.api  parsed JSON, {aborted:true}, or null
- * @param {() => (string|undefined)} deps.getProjectDir
- * @param {(doc: Document, name: string, size?: number) => HTMLElement} deps.icon
- */
 export function createSmartNaming({ doc, el, flagOn, api, getProjectDir, icon, timers = BARE_TIMERS }) {
-  const st = { title: 'idle', branch: 'idle' };   // idle | loading | suggested | edited | failed
+  const st = { title: 'idle', branch: 'idle' };
   let last = null, lastPrompt = '', timer = null, ctl = null, cfg = null, cfgLoad = null, fallbackValue = null;
   const hintEl = (which) => doc.getElementById(which === 'title' ? 'titleHint' : 'featureBranchHint');
   const idleHint = { title: hintEl('title')?.textContent || '', branch: hintEl('branch')?.textContent || '' };
@@ -84,7 +68,6 @@ export function createSmartNaming({ doc, el, flagOn, api, getProjectDir, icon, t
       el.branchType.replaceChildren(...r.types.map((t) => Object.assign(doc.createElement('option'), { value: t, textContent: t, selected: t === r.type })));
       el.featureBranch.value = r.branch;
       setState('branch', 'suggested');
-      // The model's reason is the only model text reaching the DOM: textContent, never innerHTML.
       hint('branch', `Pattern ${r.pattern} · ${r.type}${r.reason ? ` because ${r.reason}` : ''}. Worca adds the run id. Pick another type to rename.`);
     }
     for (const w of ['title', 'branch']) if (st[w] === 'loading') setState(w, 'idle');
@@ -92,7 +75,6 @@ export function createSmartNaming({ doc, el, flagOn, api, getProjectDir, icon, t
 
   function fail(r) {
     for (const w of ['title', 'branch']) if (st[w] === 'loading') setState(w, 'failed');
-    // D10: today's name fills the field with no chip; Start sends featureBranchFallback while it is untouched.
     if (r?.branchHint && st.branch === 'failed' && !el.featureBranch.value.trim()) {
       el.featureBranch.value = r.branchHint;
       fallbackValue = r.branchHint;
@@ -153,7 +135,6 @@ export function createSmartNaming({ doc, el, flagOn, api, getProjectDir, icon, t
   });
 
   return {
-    /** Form reset or prefill. A reset drops the suggestions it made; `keep` (a prefill) treats filled fields as typed. */
     reset({ keep = false } = {}) {
       ctl?.abort();
       timers.clearTimeout(timer);
@@ -166,7 +147,6 @@ export function createSmartNaming({ doc, el, flagOn, api, getProjectDir, icon, t
       }
       last = null; fallbackValue = null; lastPrompt = '';
     },
-    /** The body fields for Start: the branch is marked suggested only while untouched. */
     bodyExtras() {
       if (!flagOn('smartRunNaming')) return {};
       if (st.branch === 'suggested') return { featureBranchSuggested: true };
@@ -182,12 +162,6 @@ export function createSmartNaming({ doc, el, flagOn, api, getProjectDir, icon, t
 const NAME_LOADING_HINT = 'Suggesting a name from the chat titles and first messages.';
 const NAME_SUGGESTED_HINT = 'Suggested from the chats. Type over it to keep your own.';
 
-/**
- * #948 s3: one name field in Smart run naming's states (idle | loading | suggested | edited), for the Chats column's
- * group dialog. `suggest(signal)` answers { source: 'model', name }, { aborted: true }, or anything else (a failure:
- * the field stays empty, no chip). Typing wins: once the person types or clears, nothing writes the field until
- * Suggest again. Build it only while smartRunNaming is on; off, the dialog keeps a plain field.
- */
 export function createSuggestedName({ doc, input, chipSlot, hint = null, retry = null, clear = null, suggest, icon }) {
   let state = 'idle';
   let ctl = null;
@@ -204,7 +178,7 @@ export function createSuggestedName({ doc, input, chipSlot, hint = null, retry =
     input.value = '';
     set('loading');
     const r = await suggest(mine.signal);
-    if (r?.aborted || mine !== ctl || state !== 'loading') return;   // typed, cleared or asked again meanwhile
+    if (r?.aborted || mine !== ctl || state !== 'loading') return;
     if (r && r.source === 'model' && r.name) { input.value = r.name; set('suggested'); } else set('idle');
   }
   const onInput = () => { ctl?.abort(); set('edited'); };
@@ -213,7 +187,6 @@ export function createSuggestedName({ doc, input, chipSlot, hint = null, retry =
   clear?.addEventListener('click', () => { ctl?.abort(); input.value = ''; set('edited'); input.focus(); });
   return {
     run,
-    /** A prefilled name (Rename) counts as typed. */
     keep: () => set('edited'),
     state: () => state,
     dispose() { ctl?.abort(); input.removeEventListener('input', onInput); },

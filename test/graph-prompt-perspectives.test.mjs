@@ -1,6 +1,3 @@
-// test/graph-prompt-perspectives.test.mjs
-// A node's own `config.promptHints` lands after the sidecar hints (spec D3). The Shaper's Perspectives and plan
-// checklist blocks left the prompt in 08-10.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';

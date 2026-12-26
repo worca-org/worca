@@ -1,6 +1,3 @@
-// test/helpers/ratchet.mjs — a list of known offenders that only shrinks: a found entry that is not listed fails
-// (new), a listed entry that is not found fails (stale). `messages.extra` / `messages.stale` replace the default
-// wording; each is a string or a function of the offending list.
 import assert from 'node:assert/strict';
 
 export function ratchet(found, listed, what, messages = {}) {

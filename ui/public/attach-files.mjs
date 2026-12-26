@@ -1,13 +1,3 @@
-// ui/public/attach-files.mjs
-// Chat attachments in the browser, shared by the Ask panel (ask-panel.mjs) and the Workflows chat dock
-// (workflows/chat-dock.mjs): the type tables and caps, the early checks with their messages, base64, and the drag and
-// paste helpers. Pure: no DOM, no state beyond a paste namer's own counter.
-// Mirrors src/shared/artifact-kinds.mjs (the allowlists) + src/core/ask/limits.mjs (the caps, #398): text kinds are
-// UTF-8 and binary kinds (images + PDF) alike capped at 100 MB, 8 files and 100 MB per message. The server re-validates
-// everything; these are just early clear messages (test/attach-files.test.mjs pins the mirror).
-// The Requirements page passes its own limits and messages (REQ_ATTACH, reqLimits); Ask's defaults are unchanged.
-// No file is refused for its type: an extension off these lists is a generic binary here (the server classifies it by
-// content), capped like a binary file.
 import { attachRefusal } from './ask-engine.mjs';
 
 export const ATTACH_TEXT_EXT = Object.freeze(['.md', '.markdown', '.txt', '.json', '.csv', '.log', '.html', '.htm', '.xml']);
@@ -19,7 +9,6 @@ export const ATTACH_MAX_TEXT_BYTES = 100 * 1024 * 1024;
 export const ATTACH_MAX_BINARY_BYTES = 100 * 1024 * 1024;
 export const ATTACH_MAX_MESSAGE_BYTES = 100 * 1024 * 1024;
 export const ATTACH_MAX_FILES = 8;
-/** Ask's caps and messages: the defaults of checkAttachment. */
 const ASK_CHECK = Object.freeze({
   maxFiles: ATTACH_MAX_FILES, maxTextBytes: ATTACH_MAX_TEXT_BYTES, maxBinaryBytes: ATTACH_MAX_BINARY_BYTES, maxTotalBytes: ATTACH_MAX_MESSAGE_BYTES,
   dedupeByName: true,
@@ -28,26 +17,18 @@ const ASK_CHECK = Object.freeze({
   totalTooBig: (cap) => `attachments over ${cap} bytes per message`,
 });
 
-/** The lower-cased extension WITH its dot, or '' when the name has no dot. */
 export function extOf(name) {
   const s = String(name || '');
   const dot = s.lastIndexOf('.');
   return dot >= 0 ? s.slice(dot).toLowerCase() : '';
 }
 
-/**
- * Whether a held file (a File, or a pending entry `{name, bytes, lastModified?}`) and a newly picked one are the same
- * file: the same name and, when the held one knows its modified time, the same size and modified time. A re-pick
- * replaces it; a different file of the same name is kept beside it.
- */
 export function sameFile(held, file) {
   if (!held || !file || (held.pickedName ?? held.name) !== file.name) return false;
   if (held.lastModified === undefined) return true;
   return (held.size ?? held.bytes) === file.size && held.lastModified === file.lastModified;
 }
 
-/** Whether a picked File can still be read: one byte is read, never the whole file. Never rejects. A file edited on disk
- *  after it was picked is rejected by the browser. */
 export async function canReadFile(file) {
   try {
     await file.slice(0, 1).arrayBuffer();
@@ -57,27 +38,19 @@ export async function canReadFile(file) {
   }
 }
 
-/**
- * Ask's early checks for one file `{name, size}`, in Ask's order and with its messages, against the files already
- * pending for the message (`{name, bytes}`). A pending copy of the same file (same name, size and time) is replaced (newest wins), so it counts
- * toward neither cap. `engine` is the engine the message will run on: a Codex chat refuses PDFs (D16).
- * `limits` lets another page use its own caps and messages (the Requirements page: reqLimits); left out, they are Ask's.
- * @returns {{ok: true, name: string, ext: string, mime: string|null, attKind: 'text'|'image'|'binary', others: object[]}
- *   | {ok: false, error: string}}
- */
 export function checkAttachment(file, { pending = [], engine = null, limits = ASK_CHECK } = {}) {
   const L = { ...ASK_CHECK, ...limits };
   const name = String((file && file.name) || '');
   const ext = extOf(name);
   const binMime = ATTACH_BINARY[ext];
   const isText = ATTACH_TEXT_EXT.includes(ext);
-  const empty = file.size === 0;   // an empty file is sent as text whatever its extension, so no engine refuses it as an image or PDF
+  const empty = file.size === 0;
   const refused = empty ? null : attachRefusal({ ext, engine });
   if (refused) return { ok: false, error: `${refused}: ${name}` };
   const cap = isText ? L.maxTextBytes : L.maxBinaryBytes;
   if (file.size > cap) return { ok: false, error: L.tooBig(name, cap) };
   const all = Array.isArray(pending) ? pending : [];
-  const others = L.dedupeByName ? all.filter((p) => !sameFile(p, file)) : all;   // Ask: a re-pick replaces its pending copy
+  const others = L.dedupeByName ? all.filter((p) => !sameFile(p, file)) : all;
   if (others.length >= L.maxFiles) return { ok: false, error: L.tooMany(L.maxFiles, name) };
   const pendingBytes = others.reduce((n, p) => n + p.bytes, 0);
   if (pendingBytes + file.size > L.maxTotalBytes) return { ok: false, error: L.totalTooBig(L.maxTotalBytes, name) };
@@ -85,11 +58,9 @@ export function checkAttachment(file, { pending = [], engine = null, limits = AS
   return { ok: true, name, ext, mime: empty ? null : binMime || null, attKind, others };
 }
 
-/** The Requirements page's files (plans/requirements-a8-design.md D7): any file, 10 files, 25 MB each, 100 MB per upload. */
 export const REQ_ATTACH = Object.freeze({ maxFiles: 10, maxBytes: 25 * 1024 * 1024, maxRequestBytes: 100 * 1024 * 1024 });
 const lastSegment = (name) => String(name || '').split(/[\\/]/).pop();
 
-/** checkAttachment's limits for a feature's files or a brief's documents; `create`: the New feature form (100 MB in all). */
 export function reqLimits({ owner = 'feature', create = false } = {}) {
   return {
     maxFiles: REQ_ATTACH.maxFiles, maxTextBytes: REQ_ATTACH.maxBytes, maxBinaryBytes: REQ_ATTACH.maxBytes,
@@ -100,18 +71,14 @@ export function reqLimits({ owner = 'feature', create = false } = {}) {
   };
 }
 
-/** Bytes (a Uint8Array view) → base64, 32 KB at a time (String.fromCharCode.apply caps its argument count). */
 export function bytesToBase64(bytes, btoa = globalThis.btoa) {
   let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
   return btoa(bin);
 }
 
-/** A drag that carries files (the desktop, a file manager). Text and element drags keep their defaults. */
 export const carriesFiles = (dt) => !!dt && Array.from(dt.types || []).includes('Files');
 
-/** The files a paste should attach, or null to let the paste go ahead natively. Excel/Word/browser copies carry the
- *  text plus a rendered image of it, and the text is what was meant. Screenshots (no text) and real files attach. */
 export function pastedFiles(cd) {
   if (!cd || !cd.files || !cd.files.length) return null;
   const text = typeof cd.getData === 'function' ? cd.getData('text/plain') : '';
@@ -119,12 +86,6 @@ export function pastedFiles(cd) {
   return [...cd.files];
 }
 
-/**
- * The browser names a clipboard image "image.png" (or nothing), so every paste would replace the last one through
- * the name dedupe. Such files get a unique "pasted-<timestamp>.<ext>"; real copied files keep their names. A nameless
- * file of an unlisted non-text type gets no extension (it is accepted and stored as a generic file).
- * `makeFile(parts, name, opts)` builds a File in the caller's window.
- */
 export function createPasteNamer(makeFile, now = () => Date.now()) {
   let last = 0;
   return (files) => [...files].map((f) => {

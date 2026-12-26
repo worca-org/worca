@@ -1,5 +1,3 @@
-// test/project-sync.test.mjs — the sync service over git-sync.mjs (#527): effective settings,
-// the SyncBlock shape, chip words, and the cheap-`due()` background refresh.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile, utimes } from 'node:fs/promises';
@@ -11,9 +9,14 @@ import { writeSyncPrefs } from '../src/core/config.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { fetchRemote, _testing as gitSyncTesting } from '../src/core/git-sync.mjs';
 import {
-  effectiveSyncSettings, projectSyncBlock, chipState, worstChipState,
+  effectiveSyncSettings, projectSyncBlock, workspaceSyncBlocks, sourcePushRemote, sourcePushStatus, chipState, worstChipState,
   startProjectSyncBackground, projectSyncEvents, noteProjectActive, QUIET_AFTER_MS, _testing,
 } from '../src/core/project-sync.mjs';
+import { checkoutRun } from '../src/core/checkout.mjs';
+import { _testing as gitInfoTesting } from '../src/core/git-info.mjs';
+import { addProject } from '../src/core/projects.mjs';
+import { createWorkspace } from '../src/core/workspaces.mjs';
+import { seedPipeline } from './helpers/db-seed.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const home = useTempHome(after, 'worca-cc-project-sync-');
@@ -40,7 +43,6 @@ const g = (cwd, ...args) => {
   return r.stdout.trim();
 };
 let n = 0;
-/** bare origin + clone A (the "project") + clone B (a teammate who pushes). */
 async function world() {
   const dir = join(root, `w${++n}`);
   g(root, 'init', '-q', '--bare', `${dir}-origin.git`);
@@ -63,6 +65,17 @@ async function waitFor(pred, ms = 3000) {
     await new Promise((r) => setTimeout(r, 10));
   }
 }
+test('a git that gives no answer about the remote: the state is unknown, never "no remote"', async () => {
+  const { a } = await world();
+  gitSyncTesting.setRunner((args, opts) => (args.includes('get-url')
+    ? Promise.resolve({ ok: false, stdout: '', stderr: '', code: -1, timedOut: true }) : gitSyncTesting.defaultRun(args, opts)));
+  const b = await projectSyncBlock({ dir: a, projectKey: projectKey(a) });
+  assert.deepEqual([b.base, b.remote, b.state], ['dev', 'origin', 'unknown']);
+  gitSyncTesting.reset();
+  g(a, 'remote', 'remove', 'origin');
+  assert.equal((await projectSyncBlock({ dir: a, projectKey: projectKey(a) })).remote, null);
+});
+
 const ageFetchHead = async (dir, ms) => {
   const t = (Date.now() - ms) / 1000;
   await utimes(join(dir, '.git', 'FETCH_HEAD'), t, t);
@@ -81,6 +94,32 @@ test('effectiveSyncSettings: project over instance over built-in; unregistered k
   } finally {
     await setSyncDefaults(null);
   }
+});
+
+test('sourcePushRemote: a recorded remote that git would read as an option gives way to the project\'s remote', async () => {
+  const key = projectKey(await mkdtemp(join(root, 'remote-')));
+  writeSyncPrefs(key, { remote: 'upstream' });
+  assert.equal(sourcePushRemote({ sync: { remote: 'fork' } }, key), 'fork');
+  assert.equal(sourcePushRemote({ sync: { remote: '--receive-pack=x' } }, key), 'upstream');
+});
+
+test('sourcePushStatus: two tips git cannot compare are commits that are only here, never "pushed"', async (t) => {
+  t.after(() => gitInfoTesting.reset());
+  const refs = `refs/heads/dev ${'a'.repeat(40)}\nrefs/remotes/origin/dev ${'b'.repeat(40)}\n`;
+  gitInfoTesting.setRunner(async (_cmd, args) => (args[0] === 'for-each-ref' ? { ok: true, stdout: refs, stderr: '', code: 0 }
+    : { ok: false, stdout: '', stderr: 'fatal: bad object', code: 128 }));
+  assert.deepEqual(await sourcePushStatus('/r', { source: 'dev' }, null), { remote: 'origin', state: 'ahead' });
+});
+
+test('workspaceSyncBlocks: a Folder member is never fetched or moved: it can lie inside a repository Worca does not know', async () => {
+  const dirs = [await mkdtemp(join(root, 'plain-a-')), await mkdtemp(join(root, 'plain-b-'))];
+  for (const [i, path] of dirs.entries()) await addProject({ name: `sync-plain-${i}`, path });
+  const ws = await createWorkspace({ name: 'sync plain', projectPaths: dirs });
+  const asked = [];
+  gitSyncTesting.setRunner(async (args) => { asked.push(args); return { ok: false, stdout: '', stderr: '', code: 128 }; });
+  const blocks = await workspaceSyncBlocks(ws.id, { mode: 'ff' });
+  assert.deepEqual(blocks.map(({ projectKey: _key, ...b }) => b), dirs.map(() => ({ base: null, remote: null, state: 'unknown', folder: true })));
+  assert.deepEqual(asked, []);
 });
 
 test('projectSyncBlock: no remote → remote:null', async () => {
@@ -110,6 +149,18 @@ test('projectSyncBlock: behind → state behind with incoming commits; mode ff �
   assert.equal(f.ff.ok, true);
   assert.equal(f.state, 'up-to-date');
   assert.equal(f.behind, 0);
+});
+
+test('projectSyncBlock mode ff moves a run\'s branch whose checkout was deleted by hand', async () => {
+  const { a, b } = await world();
+  g(a, 'push', '-q', 'origin', 'dev:feat');
+  g(b, 'fetch', '-q'); g(b, 'switch', '-q', 'feat'); await writeFile(join(b, 'late.txt'), 'late\n'); g(b, 'add', '-A'); g(b, 'commit', '-qm', 'late'); g(b, 'push', '-q', 'origin', 'feat');
+  g(a, 'branch', 'feat', 'dev');
+  const { id } = await seedPipeline(a, { status: 'done', branch: { source: 'dev', feature: 'feat', runRootMode: 'detached', worktreeRemoved: true, branchKept: true } });
+  const { members: [m] } = await checkoutRun({ id });
+  await rm(m.worktreeDir, { recursive: true, force: true });
+  const f = await projectSyncBlock({ dir: a, base: 'feat', mode: 'ff', maxAgeMs: 0 });
+  assert.deepEqual([f.ff.ok, f.state, g(a, 'rev-parse', 'feat')], [true, 'up-to-date', g(b, 'rev-parse', 'HEAD')], JSON.stringify(f.ff));
 });
 
 test('chipState / worstChipState: all six words; local is never "up to date"; remote-only has no chip', () => {
@@ -147,18 +198,17 @@ test('startProjectSyncBackground: changed fires once, again after a push once FE
   const events = [];
   const on = (e) => { if (e.projectKey === key) events.push(e); };
   projectSyncEvents.on('changed', on);
-  let skew = 0;   // the loop remembers when a project is next due: time has to pass for it too
+  let skew = 0;
   try {
     const stop = startProjectSyncBackground({ tickMs: 20, log: () => {}, now: () => Date.now() + skew,
       listProjectsFn: async () => [{ key, path: a, exists: true }] });
     stops.push(stop);
     await waitFor(() => events.length === 1);
-    // Fresh FETCH_HEAD: more ticks, no second event.
     await new Promise((r) => setTimeout(r, 120));
     assert.equal(events.length, 1);
     await push('g.txt', 'two');
     await ageFetchHead(a, 11 * 60_000);
-    gitSyncTesting.reset();   // this process's own-fetch memory must not count as fresh
+    gitSyncTesting.reset();
     skew = 11 * 60_000;
     await waitFor(() => events.length === 2);
     await stop();
@@ -174,7 +224,7 @@ test('startProjectSyncBackground: changed fires once, again after a push once FE
 
 test('startProjectSyncBackground: a project that is not due runs no status, fetch or rev-list', async () => {
   const { a } = await world();
-  assert.equal((await fetchRemote(a)).ok, true);   // FETCH_HEAD is fresh (younger than refreshMinutes)
+  assert.equal((await fetchRemote(a)).ok, true);
   const cmds = [];
   gitSyncTesting.setRunner((args, opts) => { cmds.push(args); return gitSyncTesting.defaultRun(args, opts); });
   const events = [];
@@ -185,10 +235,9 @@ test('startProjectSyncBackground: a project that is not due runs no status, fetc
       listProjectsFn: async () => [{ key: projectKey(a), path: a, exists: true }] });
     stops.push(stop);
     await waitFor(() => cmds.filter((c) => c[0] === 'remote').length >= 1);
-    await new Promise((r) => setTimeout(r, 150));   // several more ticks
+    await new Promise((r) => setTimeout(r, 150));
     await stop();
     assert.equal(events.length, 0);
-    // One due check, then nothing until FETCH_HEAD + refreshMinutes: no git at all on the later ticks.
     assert.equal(cmds.filter((c) => c[0] === 'remote').length, 1, 'remote get-url once (none on later ticks)');
     assert.equal(cmds.filter((c) => c[0] === 'rev-parse').length, 1, 'rev-parse --git-path once');
     for (const c of cmds) {
@@ -203,9 +252,8 @@ test('startProjectSyncBackground: a project that is not due runs no status, fetc
 test('startProjectSyncBackground: a failed fetch backs off until refreshMinutes', async () => {
   const { a } = await world();
   let fetches = 0;
-  const later = [];   // commands run after the failed fetch
+  const later = [];
   gitSyncTesting.setRunner(async (args, opts) => {
-    // The first tick's block ends with `git status`; landing it late (as on a busy machine) must not matter.
     if (fetches > 0 && args[0] === 'status') await new Promise((r) => setTimeout(r, 300));
     if (fetches > 0) later.push(args);
     if (args[0] === 'fetch') {
@@ -217,10 +265,8 @@ test('startProjectSyncBackground: a failed fetch backs off until refreshMinutes'
   const stop = startProjectSyncBackground({ tickMs: 20, log: () => {},
     listProjectsFn: async () => [{ key: projectKey(a), path: a, exists: true }] });
   stops.push(stop);
-  // The first tick's block ends with `git status` (a is checked out on dev); nothing after it runs git.
   await waitFor(() => later.some((c) => c[0] === 'status'));
   later.length = 0;
-  // Several more ticks inside refreshMinutes: no second fetch, and no block is built at all.
   await new Promise((r) => setTimeout(r, 200));
   await stop();
   assert.equal(fetches, 1);
@@ -245,7 +291,7 @@ test('startProjectSyncBackground: a failed background fetch makes the next statu
     stops.push(stop);
     await waitFor(() => events.length === 1);
     await stop();
-    const b = await projectSyncBlock({ dir: a, projectKey: key });   // mode status, as GET /api/sync/projects
+    const b = await projectSyncBlock({ dir: a, projectKey: key });
     assert.equal(b.stale, true);
     assert.equal(b.fetchError.kind, 'network');
     assert.equal(chipState(b), 'offline');
@@ -272,7 +318,7 @@ test('startProjectSyncBackground: a project nobody opened for a day is fetched h
   const { a } = await world();
   const key = projectKey(a);
   assert.equal((await fetchRemote(a)).ok, true);
-  await ageFetchHead(a, 11 * 60_000);   // past refreshMinutes (10), inside QUIET_REFRESH_MINUTES (60)
+  await ageFetchHead(a, 11 * 60_000);
   gitSyncTesting.forgetProcess();
   _testing.setBootAt(Date.now() - 2 * QUIET_AFTER_MS);
   _testing.openedAt.delete(key);
@@ -284,7 +330,7 @@ test('startProjectSyncBackground: a project nobody opened for a day is fetched h
   stops.push(stop);
   await new Promise((r) => setTimeout(r, 150));
   assert.equal(fetches, 0, 'quiet: an 11-minute-old fetch is fresh enough');
-  noteProjectActive(key);   // a person opened its chip or branches
+  noteProjectActive(key);
   await waitFor(() => fetches === 1);
   await stop();
 });

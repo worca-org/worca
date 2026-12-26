@@ -1,7 +1,3 @@
-// pkg-maven: pom.xml → provides maven:<groupId>:<artifactId>; consumes every
-// <dependency> (project, profiles, and BOM imports in dependencyManagement).
-// ${project.groupId} / ${project.version} / <properties> are substituted; an
-// unresolvable ${…} in a coordinate becomes an `unresolved` item, not a fact.
 import { scanXml } from './lib/xml.mjs';
 import { splitLines, fact, aliasable, onePerKey, cleanUnresolved, isSampleManifest } from './lib/text.mjs';
 import { isTestPath } from '../files.mjs';
@@ -36,7 +32,6 @@ function detect({ rel, text }, ctx) {
       if (aliasable(rel, a)) aliases.push({ value: a, source: 'maven' });
     }
   }
-  // Group dependency leaves by their enclosing <dependency> element.
   const byElement = new Map();
   for (const l of leaves) {
     const parent = l.path.slice(0, l.path.lastIndexOf('/'));
@@ -60,7 +55,7 @@ function detect({ rel, text }, ctx) {
     facts.push(fact({ kind: 'pkg', dir: 'consumes', key: `maven:${g}:${a}`, rel, lines, line, needle: `<artifactId>${d.artifactId}</artifactId>`, detail, confidence: 'exact' }));
   }
   const desc = at('project/description')?.text?.replace(/\s+/g, ' ').trim();
-  const test = isTestPath(rel); // a test fixture's pom says nothing about the member's stack or role
+  const test = isTestPath(rel);
   return {
     facts: onePerKey(facts), aliases, unresolved: cleanUnresolved(ctx?.state, rel, unresolved), stack: test ? [] : ['java'],
     role: desc && !test ? { text: desc.slice(0, LIMITS.ROLE_MAX), source: 'manifest' } : undefined,

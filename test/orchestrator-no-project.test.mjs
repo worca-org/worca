@@ -1,5 +1,3 @@
-// test/orchestrator-no-project.test.mjs — P3: a run without a project, harness level. The store lives INSIDE a git
-// repository (as the full suite's .worca-cc-test does), so any git call in work/ would reach it.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -7,17 +5,17 @@ import { execFileSync } from 'node:child_process';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { gitDir } from './helpers/git-dir.mjs';
+import { withUnopenable } from './helpers/fs-gate.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 import { _resetForTests } from '../src/core/db.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { newPipelineId, findPipelineRowById, listRunArtifacts, readStoreMeta } from '../src/core/artifacts.mjs';
 import { NO_PROJECT_KEY, noProjectWorkDir } from '../src/core/store.mjs';
 import { countProjects, worcaHome } from '../src/core/projects.mjs';
+import { unharvestedWorkFor } from '../src/core/runs/run-state.mjs';
 import { mountDirs } from '../src/core/memory-sync.mjs';
-import { withNoGit } from './helpers/git-off.mjs';     // P0 (S24): WORCA_GIT=0 + _testing.set({ available:false }), restored after
+import { withNoGit } from './helpers/git-off.mjs';
 
-// Every git child process, whoever starts it (harness _git, the git-info / git-sync runners, store.mjs
-// canonicalProjectRoot, run-context, worktree.mjs, preflight, mcpjson-approval …): child_process is wrapped once
-// and the live ESM bindings re-synced, so a module's `import { execFileSync }` reaches the wrapper too.
 const cp = createRequire(import.meta.url)('node:child_process');
 const gitSpawns = { armed: false, sites: [] };
 const SHELL = /^(.*[\\/])?(sh|bash|zsh|cmd(\.exe)?)$/i;
@@ -46,15 +44,15 @@ after(() => {
 });
 const hostGit = (...a) => execFileSync('git', ['-C', host, ...a]).toString().trim();
 
-async function runNoProject(workflowId, prompt, { beforeTeardown = null } = {}) {
+async function runNoProject(workflowId, prompt, { beforeTeardown = null, during = (teardown) => teardown() } = {}) {
   const pipelineId = newPipelineId();
   gitSpawns.sites = [];
-  gitSpawns.armed = true;                          // armed before construction: the constructor reads settings too
+  gitSpawns.armed = true;
   try {
     const orch = createOrchestrator({ workMode: 'none', pipelineId, projectKey: NO_PROJECT_KEY, projectDir: noProjectWorkDir(pipelineId), workflowId, prompt, claude: { mock: true }, auto: true });
     if (beforeTeardown) {
       const real = orch._teardownRunRoot.bind(orch);
-      orch._teardownRunRoot = async () => { await beforeTeardown(orch); return real(); };
+      orch._teardownRunRoot = async () => { await beforeTeardown(orch); return during(real); };
     }
     const res = await orch.run();
     return { orch, res, gitCalls: gitSpawns.sites.slice(), pipelineId };
@@ -73,7 +71,7 @@ test('never process.cwd(): a run without a project needs its id and works only i
   }
   const cwd = process.cwd();
   mkdirSync(noProjectWorkDir('ffff0000'), { recursive: true });
-  process.chdir(noProjectWorkDir('ffff0000'));   // a caller that names no projectDir runs in its cwd: never a run's work folder either
+  process.chdir(noProjectWorkDir('ffff0000'));
   try {
     assert.throws(() => createOrchestrator({ prompt: 'x', claude: { mock: true } }), { message: 'this folder belongs to a run without a project' });
   } finally {
@@ -86,13 +84,11 @@ test('never process.cwd(): a run without a project needs its id and works only i
   assert.deepEqual(o.getState().branch, { workMode: 'none', runRootMode: 'detached' }, 'recorded before setup, so a pre-setup pause resumes as none');
   assert.deepEqual([o.getState().projectKey, o.getState().projectName], [NO_PROJECT_KEY, 'No project']);
   assert.deepEqual(mountDirs({ members: o.members }).map((d) => d.rel), ['global'], 'memory: global only');
-  // a resume of a row paused before its first branch persist still knows it is a run without a project
   const r = createOrchestrator({ resume: { row: { id: 'abcd1234', project_key: NO_PROJECT_KEY, branch: null }, resumePoint: null, steps: [] }, claude: { mock: true } });
   assert.deepEqual([r.workMode, r.projectDir], ['none', noProjectWorkDir('abcd1234')]);
 });
 
 test('the default workflow with no project: done, 0 git spawns, work/ kept as artifacts, the host repo untouched', { timeout: 180000 }, async () => {
-  // git IS installed (tools/test.mjs exports WORCA_GIT=1, S1): the skips, not P0's short-circuit, keep it at 0
   const head = hostGit('rev-parse', 'HEAD');
   const projects = countProjects();
   const { orch, res, gitCalls, pipelineId } = await runNoProject('wf_default', 'Make a hello page');
@@ -101,12 +97,10 @@ test('the default workflow with no project: done, 0 git spawns, work/ kept as ar
   const row = findPipelineRowById(pipelineId);
   assert.equal(row.project_key, NO_PROJECT_KEY);
   assert.equal(row.target, 'project');
-  assert.deepEqual(JSON.parse(row.branch), { workMode: 'none', runRootMode: 'detached' });
+  assert.deepEqual(JSON.parse(row.branch), { workMode: 'none', runRootMode: 'detached', workSettled: true });
   assert.equal(orch.getState().workMode, 'none');
   assert.equal(orch.policyRun, null, 'no team policy for no project');
   assert.equal(readStoreMeta(NO_PROJECT_KEY).name, 'No project');
-  // Every run without a project shares one store: its plan and review names carry its own id, so another run with the
-  // same title on the same day never overwrites them (and archiving that run never deletes them).
   assert.ok(row.base_name.endsWith(`-${pipelineId}`), row.base_name);
   const docs = (await listRunArtifacts(pipelineId)).filter((a) => /^(plans|reviews)\//.test(a.relPath));
   assert.ok(docs.length && docs.every((a) => a.relPath.includes(`-${pipelineId}`)), docs.map((a) => a.relPath).join('\n'));
@@ -136,7 +130,6 @@ test('Presentation with no project: done, 0 git spawns, its deck in Artifacts', 
 });
 
 test('work/ that cannot be copied keeps the run root, records why, and indexes nothing', { timeout: 180000 }, async () => {
-  // a FILE where the harvest's destination folder goes: the move takes the copy path and the copy fails
   const { orch, res, pipelineId } = await runNoProject('wf_default', 'Make a hello page', { beforeTeardown: (o) => writeFileSync(join(o.pipeline.dir, 'work'), 'in the way') });
   assert.equal(res.status, 'done', res.error);
   const work = join(worcaHome(), 'runs', pipelineId, 'work');
@@ -146,6 +139,60 @@ test('work/ that cannot be copied keeps the run root, records why, and indexes n
   assert.deepEqual(retain.members.map(({ at, ...m }) => m), [{ projectKey: NO_PROJECT_KEY, copyDir: work, workMode: 'none', reason: 'work_copy_failed' }]);
   assert.equal((await listRunArtifacts(pipelineId)).some((a) => a.kind === 'work'), false);
   assert.match(readFileSync(join(orch.pipeline.dir, 'live-log.ndjson'), 'utf8'), /work\/ could not be copied \(.+\); the run root is kept at /);
+});
+
+test('work/ that is there and cannot be opened at the end of the run: the run root and its files are kept', { timeout: 180000 }, async () => {
+  const { orch, res, pipelineId } = await runNoProject('wf_default', 'Make a hello page', { beforeTeardown: (o) => {
+    const open = o._openCheckout.bind(o);
+    o._openCheckout = (dir) => withUnopenable((name) => name === 'work', () => open(dir));
+  } });
+  assert.equal(res.status, 'done', res.error);
+  const work = join(worcaHome(), 'runs', pipelineId, 'work');
+  assert.ok(existsSync(join(work, 'src', 'feature.mjs')));
+  assert.equal(JSON.parse(readFileSync(join(orch.pipeline.dir, 'run.json'), 'utf8')).retain.reason, 'work_copy_failed');
+  assert.ok(readFileSync(join(orch.pipeline.dir, 'live-log.ndjson'), 'utf8').includes(`${JSON.stringify(work).slice(1, -1)} cannot be opened (EMFILE)`));
+});
+
+test('files that stand in work/ after the end of the run: only those the run could not have moved are its work', { timeout: 180000 }, async () => {
+  const later = async (o) => {
+    const { res, pipelineId } = await runNoProject('wf_default', 'Leave a file behind', o);
+    assert.equal(res.status, 'done');
+    const work = noProjectWorkDir(pipelineId);
+    mkdirSync(work, { recursive: true });
+    writeFileSync(join(work, 'server.log'), 'x\n');
+    return unharvestedWorkFor(findPipelineRowById(pipelineId))?.members.map((m) => m.copyDir) ?? null;
+  };
+  assert.equal(await later({}), null, 'a program that an agent left running wrote them');
+  let work;
+  const back = await later({ beforeTeardown: (orch) => { work = orch.runCwd; renameSync(work, `${host}/moved-away`); } });
+  assert.deepEqual(back, [work], 'the folder was away when the run ended, and may be back');
+});
+
+function changedSkill(o) {
+  const source = tmpDir('np-skill-');
+  writeFileSync(join(source, 'SKILL.md'), 'v1');
+  const mount = join(worcaHome(), 'runs', o.pipeline.id, 'work', '.claude', 'skills', 'demo');
+  mkdirSync(mount, { recursive: true });
+  writeFileSync(join(mount, 'SKILL.md'), 'v2');
+  o.injectedPaths = { ...o.injectedPaths, [NO_PROJECT_KEY]: [...(o.injectedPaths?.[NO_PROJECT_KEY] ?? []), { path: '.claude/skills/demo', kind: 'skill', source }] };
+}
+
+test('a skill an agent changed in work/ is kept beside the run when the run ends, and never among its files', { timeout: 180000 }, async () => {
+  const { orch, res, pipelineId } = await runNoProject('wf_default', 'Make a hello page', { beforeTeardown: changedSkill });
+  assert.equal(res.status, 'done', res.error);
+  assert.equal(readFileSync(join(orch.pipeline.dir, 'stray', NO_PROJECT_KEY, '.claude', 'skills', 'demo', 'SKILL.md'), 'utf8'), 'v2');
+  assert.equal(existsSync(join(orch.pipeline.dir, 'work', '.claude', 'skills')), false);
+  assert.equal(existsSync(join(worcaHome(), 'runs', pipelineId)), false, 'the run root is gone');
+});
+
+test('a skill an agent changed in work/ that cannot be looked at when the run ends stays there, with the rest of work/', { timeout: 180000 }, async () => {
+  const { orch, res, pipelineId } = await runNoProject('wf_default', 'Make a hello page', {
+    beforeTeardown: changedSkill,
+    during: (teardown) => withUnopenable((name) => name === 'skills', teardown),
+  });
+  assert.equal(res.status, 'done', res.error);
+  assert.equal(readFileSync(join(worcaHome(), 'runs', pipelineId, 'work', '.claude', 'skills', 'demo', 'SKILL.md'), 'utf8'), 'v2');
+  assert.equal(JSON.parse(readFileSync(join(orch.pipeline.dir, 'run.json'), 'utf8')).retain.reason, 'work_copy_failed');
 });
 
 test('a work/ an agent swapped for a link before teardown: nothing is rescued or removed through it, the root is kept (P3-D19)', { timeout: 180000 }, async () => {

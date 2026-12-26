@@ -1,7 +1,3 @@
-// run-kind.mjs — Projects, any way: how a run worked (on a git worktree, on a copy of a plain folder, or with no
-// project) and the one kind chip every surface shows. The server records the mode once (`state.workMode`, mirrored
-// into `state.branch.workMode`), so a run without it is an older git run. No DOM work at import.
-
 import { NO_PROJECT_KEY, isNoProjectKey } from '../../src/shared/no-project.mjs';
 export { NO_PROJECT_KEY };
 
@@ -38,9 +34,6 @@ export function kindChip(doc, kind) {
   return s;
 }
 
-// P5: a workspace run's Folder members, in member order — a History row's `members[]` (workMode 'folder'), else a
-// state's `projects[]` (the saved detail, or a live run that kept its state frame's projects). [] for a single-project
-// run, a legacy workspace row and an all-Git workspace. Pure.
 export function folderMembersOf(x) {
   if (!x || typeof x !== 'object') return [];
   if (Array.isArray(x.members) && x.members.length) {

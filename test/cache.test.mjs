@@ -104,11 +104,9 @@ describe('getCachedOrEvaluate', () => {
       const r1 = await getCachedOrEvaluate({ dir, projectKey: key });
       assert.deepEqual(changed, [], 'first evaluation has no previous report to differ from');
 
-      // Unchanged fingerprint → cache hit → no event.
       await getCachedOrEvaluate({ dir, projectKey: key });
       assert.deepEqual(changed, []);
 
-      // Adding instruction files changes the failing set of at least one engine.
       writeFileSync(join(dir, 'AGENTS.md'), '# Agents\n');
       writeFileSync(join(dir, 'CLAUDE.md'), '# Claude\n');
       commitAll(dir);
@@ -117,7 +115,6 @@ describe('getCachedOrEvaluate', () => {
       assert.strictEqual(changed.length, differs ? 1 : 0);
       if (differs) assert.deepEqual(changed[0], { projectKey: key });
 
-      // A new commit that leaves levels and failing sets alone → no further event.
       const before = changed.length;
       writeFileSync(join(dir, 'other.txt'), 'x');
       commitAll(dir);

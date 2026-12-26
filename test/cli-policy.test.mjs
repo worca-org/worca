@@ -1,11 +1,8 @@
-// test/cli-policy.test.mjs
-// `worca policy` (team-policy design §12) as a child process against a real bare origin, plus
-// the run-entry team-cap refusal and its --past-team-cap / --reason escape.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { rmSync } from 'node:fs';
-import { resolve, dirname } from 'node:path';
+import { existsSync, rmSync } from 'node:fs';
+import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { makeOrigin, cloneAs, useGitSandbox, git } from './helpers/metrics-git.mjs';
@@ -13,11 +10,11 @@ import { seedPipeline } from './helpers/db-seed.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { addProject } from '../src/core/projects.mjs';
 import { projectKey } from '../src/core/store.mjs';
-import { writeTeamPolicyPrefs } from '../src/core/config.mjs';
+import { readTeamPolicyPrefs, writeTeamPolicyPrefs } from '../src/core/config.mjs';
 import { recordCostDelta } from '../src/core/cost-budget.mjs';
 import { readPolicyState } from '../src/core/policy/state.mjs';
 import { POLICY_BRANCH, POLICY_FILE } from '../src/core/policy/sync.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, tmpDir } from './helpers/tmp.mjs';
 
 const skip = process.platform === 'win32' ? 'sh / hooks not portable to win32' : false;
 const CLI = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'cli', 'worca-cc.mjs');
@@ -74,6 +71,18 @@ test('policy: help lists it, show without a policy exits 0, init --here creates 
   ]);
 });
 
+test('from the project\'s folder in another spelling than the registered one: the policy that a run from there gets', { skip: skip || RESPELLED.skip }, async (t) => {
+  const there = cloneAs(root, 'typed', bare, 'gateway');
+  const other = join(root, 'TYPED', 'gateway');
+  if (!existsSync(other)) return t.skip('letter case counts on this disk');
+  await addProject({ name: 'typed', path: there });
+  writeTeamPolicyPrefs(projectKey(there), { present: false, hasOrigin: true, slug: 'gateway', docKnown: false, delegateTo: null, checkedAt: new Date().toISOString() });
+  const p = await runCli(['policy', 'pull', '--project', other]);
+  assert.equal(p.code, 0, p.err);
+  assert.equal(readTeamPolicyPrefs(projectKey(other))?.present, true, 'a run is filed under the key of the path as typed, and reads it there');
+  assert.match((await runCli(['policy', 'show', '--project', other])).out, /team policy gateway/);
+});
+
 test('show renders the effective fold; setup lists the gaps and refuses to install without --install', { skip }, async () => {
   writeTeamPolicyPrefs(projectKey(dir), {
     present: true, hasOrigin: true, docKnown: true, slug: 'gateway', headSha: 'abc1234def', delegateTo: null, checkedAt: new Date().toISOString(),
@@ -102,7 +111,6 @@ test('the run entry refuses on a team total cap and lets --past-team-cap --reaso
   assert.equal(r1.code, 1); assert.match(r1.err, /team total cap reached/); assert.match(r1.err, /--past-team-cap/);
   const r2 = await runCli(['--project', dir, '--prompt', 'x', '--mock', '--past-team-cap'], { WORCA_MOCK: '1' });
   assert.equal(r2.code, 1); assert.match(r2.err, /requires a reason/);
-  // A paused run: resume refuses on the team pipeline cap, then records the override.
   writeTeamPolicyPrefs(projectKey(dir), { doc: { schema: 1, fields: { 'cost.pipelineLimitUsd': { kind: 'soft', value: 1 } }, workspaceRuns: {}, catalogs: { guardrailSets: [], models: [] } } });
   const { id: paused } = await seedPipeline(dir, { title: 'paused', status: 'paused', totalCostUsd: 3,
     resumePoint: { version: 2, kind: 'boundary', stepIndex: 0, stepCycle: [], loopState: {}, bus: null, stepModels: null, workflowId: 'wf_default', plan: null, nodes: [], gate: null, pipelineDir: dir, pausedAt: '2026-06-09T00:00:00Z' } });

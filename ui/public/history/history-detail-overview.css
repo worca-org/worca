@@ -1,4 +1,3 @@
-/* ---------- History detail: Overview tab ---------- */
 .hd-ov{display:flex;flex-direction:column;gap:18px;}
 .hd-ov-chip{padding:5px 12px;border-radius:var(--r-xs);font:600 var(--fs-caption) var(--sans);}
 .hd-ov-chip.clean,.hd-ov-chip.st-done{background:var(--green-bg);color:var(--green-ink);}
@@ -6,19 +5,13 @@
 .hd-ov-chip.st-stopped,.hd-ov-chip.st-error{background:var(--red-bg);color:var(--red-ink);}
 .hd-ov-grid,.pd-ov-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:18px;}
 .hd-ov-card,.pd-ov-card{padding:var(--pad-card);background:var(--panel);border:1px solid var(--line);border-radius:var(--r-card);}
-/* Agent memory (agent-memory-design.md §6): what this run wrote into worca's memory. */
 .hd-ov-mem{padding:16px 20px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-card);display:flex;flex-direction:column;gap:8px;}
 .hd-ov-mem .mono{font-family:var(--mono);}
 .hd-ov-label{font:600 var(--fs-caption) var(--sans);color:var(--ink-3);}
 .pd-ov-label{font:500 var(--fs-meta)/var(--lh-body) var(--sans);color:var(--ink-2);}
 .hd-ov-value,.pd-ov-value{margin-top:10px;font-size:22px;color:var(--ink);}
 .hd-ov-sub,.pd-ov-sub{margin-top:6px;font-size:var(--fs-meta);color:var(--ink-3);overflow-wrap:anywhere;}
-/* The stat cards' sub line is sans (no .mono); --ink-3 there is 2.8:1 on the card (AA needs 4.5). */
 .hd-ov-card .hd-ov-sub{color:var(--ink-2);}
-/* The Task tab: the run's prompt in full, a card like the other tabs' bodies. A prompt carries absolute paths and URLs:
-   overflow-wrap:anywhere wraps an unbroken token rather than the pane clipping it. Plain text (the markdown bundle not
-   loaded) keeps its line breaks. */
-/* The Task tab: the prompt, and the run's setup beside it on a wide pane (under it otherwise). */
 .run-task-tab{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;align-items:start;margin-top:20px;}
 @container rd (min-width:960px){.run-task-tab:has(> .run-task-side:not([hidden])){grid-template-columns:minmax(0,1fr) minmax(280px,340px);}}
 .run-task-side[hidden]{display:none;}
@@ -26,7 +19,7 @@
 .run-setup-h{margin:0;font:600 var(--fs-body) var(--sans);color:var(--ink);}
 .run-setup-sub{margin:4px 0 0;font:600 var(--fs-meta) var(--sans);color:var(--ink-2);}
 .run-setup-list{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:8px 16px;margin:0;font-size:var(--fs-meta);}
-.run-setup-row{display:contents;}   /* one row per <div> so a level hides it whole; the grid lays out its dt and dd */
+.run-setup-row{display:contents;}
 .run-setup-list dt{color:var(--ink-2);overflow-wrap:anywhere;}
 .run-setup-list dd{margin:0;font-weight:600;color:var(--ink);overflow-wrap:anywhere;}
 .run-task{display:flex;flex-direction:column;gap:16px;padding:var(--pad-card);background:var(--panel);border:1px solid var(--line);border-radius:var(--r-card);}

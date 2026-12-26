@@ -1,5 +1,3 @@
-// test/api-pinpoint-demo-scenario.test.mjs — under WORCA_DEMO_SCENARIO a matching quote streams the scripted Explain
-// (no "(mock · web surface)" prefix) and scripted alternatives; a miss keeps PINPOINT_MOCK.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';

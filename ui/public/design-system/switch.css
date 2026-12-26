@@ -1,7 +1,3 @@
-/* One switch (docs/design-system.md › Switch): a 32x18 pill track and a 14px round knob that is always visible.
-   Two drivers paint the same pixels: a real checkbox (input.sw-input + span.switch, ui/public/switch.mjs) and a
-   role="switch" element that carries .on / aria-checked. On is ink; disabled or locked is a muted track with a
-   visible knob, never an opacity fade, and the row says why (.switch-why). */
 .switch-row{display:flex;align-items:center;gap:8px;}
 .switch{width:32px;height:18px;border-radius:var(--r-pill);background:var(--switch-off);position:relative;
   cursor:pointer;flex:0 0 auto;border:0;padding:0;transition:background .18s;}
@@ -15,8 +11,6 @@
 :is(.switch.on.disabled,.switch.on:disabled,.switch.on[aria-disabled="true"],.sw-input:checked:disabled + .switch,.sw-item[aria-checked="true"][aria-disabled="true"] .switch){background:var(--switch-on-locked);box-shadow:none;}
 :is(.switch.on.disabled,.switch.on:disabled,.switch.on[aria-disabled="true"],.sw-input:checked:disabled + .switch,.sw-item[aria-checked="true"][aria-disabled="true"] .switch)::after{background:var(--panel);}
 .switch:focus-visible,.sw-input:focus-visible + .switch{outline:2px solid var(--ink);outline-offset:2px;}
-/* The checkbox is position:absolute; without a positioned wrapper its containing block is the viewport, so clicking
-   the switch focuses it and the browser scrolls it into view. Anchor it to its own row. */
 .sw-input{position:absolute;width:1px;height:1px;opacity:0;margin:0;pointer-events:none;}
 :where(label, div, span):has(> .sw-input){position:relative;}
 .switch-label,.switch-row > .txt{font:500 var(--fs-body)/var(--lh-body) var(--sans);color:var(--ink);}

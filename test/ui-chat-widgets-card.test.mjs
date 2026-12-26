@@ -1,8 +1,3 @@
-// test/ui-chat-widgets-card.test.mjs — one widget card on screen (plan 02 C5, 02-2a1; buttons, 02-4; the square card of
-// the redesign, 2026-12-09; the tighter card, 2026-12-11: the count in the head's sub-line, the segments under the head,
-// each row saying its mark, a file row's name giving way in its middle, the main button last). jsdom, `paintWidget` alone:
-// the view is built by hand in widgetView's shape (src/shared/chat-widgets/view.mjs), its count (`hero`) by the view's own
-// rule over the rows, as widgetView gives it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -13,7 +8,6 @@ const doc = new JSDOM('<!doctype html><body></body>').window.document;
 
 const fileRow = (text, mark = null, end = '') => ({ mark, text, end, child: false, opens: { file: { run: 'p_1', path: `${text}.md` } } });
 const line = (mark, text, end = '', opens = null) => ({ mark, text, end, child: false, opens });
-/** A Plans card's view. `hero` is what widgetView gives for the rows (rowsHero), unless the test names one. */
 const plans = (extra = {}) => {
   const rows = extra.rows || ['Roles and permissions', 'Audit trail', 'Search', 'Exports'].map((t) => fileRow(t, 'done'));
   return { id: 'plans', title: 'Plans', sub: '4 files', folded: false, hero: rowsHero(rows), rows, more: 0, moreOpens: null, buttons: [], ...extra };
@@ -60,7 +54,6 @@ test('card: the DOM of a Plans card', () => {
   assert.ok(ul.id && fold.getAttribute('aria-controls') === ul.id, 'the fold controls the rows');
   assert.ok(fold.id && fold.id !== ul.id);
   assert.equal(fold.querySelector('.chat-widget-name').textContent, 'Plans');
-  // The head says the count in its sub-line: the name, the count, then the chevron.
   assert.deepEqual([...fold.children].map((n) => n.className), ['chat-widget-name', 'chat-widget-sub', 'ic chat-widget-chev']);
   assert.equal(subOf(el).textContent, '4 of 4');
   const chev = fold.lastElementChild;
@@ -77,7 +70,6 @@ test('card: the DOM of a Plans card', () => {
   assert.ok(hide.querySelector('svg'), 'the × icon');
   assert.equal(hide.querySelector('.ic').style.width, '14px');
 
-  // One segment per row, under the head.
   const segs = segsOf(el);
   assert.equal(segs.tagName, 'DIV');
   assert.equal(segs.hidden, false);
@@ -113,8 +105,6 @@ test('card: the DOM of a Plans card', () => {
   assert.notEqual(other.querySelector('.chat-widget-rows').id, ul.id);
 });
 
-// ---- the count (the tighter card, 2026-12-11): `view.hero`, said in the head, its segments between the head and the rows ----
-
 test('card: the count is in the head; the segments under it', () => {
   const steps = (...marks) => ['Split', 'Plan', 'Build', 'Review', 'Ship'].map((t, i) => line(marks[i], t));
   const el = paintWidget(doc, null, plans({ title: 'Steps', sub: 'Step 3 of 5', rows: steps('done', 'done', 'work', 'wait', 'wait') }), calls().handlers);
@@ -128,28 +118,23 @@ test('card: the count is in the head; the segments under it', () => {
   assert.ok([...segs.children].every((x) => x.tagName === 'SPAN' && x.className === 'chat-widget-seg'));
   assert.deepEqual([...segs.children].map((x) => x.dataset.state), ['done', 'done', 'work', 'todo', 'todo']);
 
-  // A step ends and the next one works: the same nodes, moved on.
   const kept = [...segs.children];
   paintWidget(doc, el, plans({ title: 'Steps', sub: 'Step 4 of 5', rows: steps('done', 'done', 'done', 'work', 'wait') }), calls().handlers);
   assert.equal(subOf(el).textContent, '3 of 5');
   assert.ok(kept.every((x, i) => segs.children[i] === x), 'the same segments');
   assert.deepEqual([...segs.children].map((x) => x.dataset.state), ['done', 'done', 'done', 'work', 'todo']);
-  // A failed step has a segment of its own.
   paintWidget(doc, el, plans({ title: 'Steps', rows: steps('done', 'done', 'done', 'failed', 'wait') }), calls().handlers);
   assert.deepEqual([...segs.children].map((x) => x.dataset.state), ['done', 'done', 'done', 'failed', 'todo']);
-  // Rows go and come: a segment for each, the ones that stay kept.
   paintWidget(doc, el, plans({ title: 'Steps', rows: steps('done', 'work') }), calls().handlers);
   assert.deepEqual([subOf(el).textContent, segs.children.length], ['1 of 2', 2]);
   assert.ok(segs.children[0] === kept[0] && segs.children[1] === kept[1]);
 
-  // Folded: the segments go with the rows, the count stays in the head.
   paintWidget(doc, el, plans({ title: 'Steps', rows: steps('done', 'work'), folded: true }), calls().handlers);
   assert.equal(segs.hidden, true, 'folded: no segments');
   assert.equal(subOf(el).textContent, '1 of 2', 'folded: the count kept');
   paintWidget(doc, el, plans({ title: 'Steps', rows: steps('done', 'work') }), calls().handlers);
   assert.equal(segs.hidden, false);
 
-  // Past 24 rows the view gives no segments (`segs: null`): the count stands alone in the head.
   paintWidget(doc, el, plans({ title: 'Steps', hero: { kind: 'count', done: 3, total: 30, segs: null } }), calls().handlers);
   assert.equal(subOf(el).textContent, '3 of 30');
   assert.equal(segs.hidden, true, 'no line of segments');
@@ -172,7 +157,6 @@ test('card: a card of files says "6 files" in its head, with no segments', () =>
   paintWidget(doc, el, plans({ title: 'Files', sub: '', rows: files(1) }), calls().handlers);
   assert.equal(subOf(el).textContent, '1 file', 'one file is "1 file"');
 
-  // The rows get marks: the same card turns to a count, with its segments; and back.
   paintWidget(doc, el, plans({ title: 'Files', rows: [fileRow('a', 'done'), fileRow('b', 'work')] }), calls().handlers);
   assert.equal(el.dataset.hero, 'count');
   assert.equal(subOf(el).textContent, '1 of 2');
@@ -191,13 +175,11 @@ test('card: with no count the segments are hidden and the head says the view\'s 
   assert.ok(segs, 'the box is there');
   assert.equal(segs.hidden, true);
   assert.equal(subOf(el), null, 'no count and no sub-line: nothing to say');
-  // A view with no `hero` at all (a card drawn by hand) is a card with no count.
   const { hero: _none, ...bare } = plans();
   const old = paintWidget(doc, null, bare, calls().handlers);
   assert.equal(old.hasAttribute('data-hero'), false);
   assert.equal(segsOf(old).hidden, true);
   assert.equal(subOf(old).textContent, '4 files', '…and its sub-line stands in the head');
-  // Anything that is not a count reads as none.
   const notOne = paintWidget(doc, null, plans({ hero: '2 of 5' }), calls().handlers);
   assert.equal(notOne.hasAttribute('data-hero'), false);
   assert.equal(subOf(notOne).textContent, '4 files');
@@ -222,7 +204,6 @@ test('card: the sub-line says the count where there is one, else the view\'s own
   const NAME_CHEV = ['chat-widget-name', 'ic chat-widget-chev'];
   const NAME_SUB_CHEV = ['chat-widget-name', 'chat-widget-sub', 'ic chat-widget-chev'];
 
-  // No count: the view's sub-line, between the name and the chevron; none when it is "".
   const el = paintWidget(doc, null, plans({ sub: 'Step 2 of 3', rows: noFigure }), handlers);
   assert.equal(subOf(el).textContent, 'Step 2 of 3');
   assert.equal(subOf(el).tagName, 'SPAN');
@@ -234,7 +215,6 @@ test('card: the sub-line says the count where there is one, else the view\'s own
   assert.equal(subOf(el).textContent, 'Step 3 of 3', 'it comes back with its text');
   assert.deepEqual(head(el), NAME_SUB_CHEV, '…before the chevron again');
 
-  // A count, open or folded: the count's words first, not the view's sub-line.
   paintWidget(doc, el, plans({ sub: 'Step 3 of 5', rows: five }), handlers);
   assert.equal(subOf(el).textContent, '2 of 5');
   assert.deepEqual(head(el), NAME_SUB_CHEV);
@@ -289,7 +269,6 @@ test('card: marks are the shared dot', () => {
   assert.ok(a[4].classList.contains('is-red') && a[4].classList.contains('has-sym'));
   assert.ok(a[5].classList.contains('is-todo') && !a[5].classList.contains('has-sym'), 'chat flow C9: todo is the dashed ring');
   assert.deepEqual(a.map((d) => d.dataset.state), ['ready', 'working', 'needs-you', 'waiting', 'failed', 'todo'], 'Δ1: a mark carries its state');
-  // Followed by an end word: hidden, done included (Δ4a); ask and failed stay named.
   assert.deepEqual(a.map((d) => d.getAttribute('aria-hidden')), ['true', 'true', null, 'true', null, 'true']);
   assert.equal(a[2].getAttribute('role'), 'img');
   assert.equal(a[2].getAttribute('aria-label'), 'Needs you');
@@ -334,7 +313,6 @@ test('card: an unmarked row that opens a file or an attachment draws a file in t
   assert.ok(boxes()[5].querySelector(':scope > .status-dot.is-done-check'), 'a marked file keeps its mark');
   assert.equal(boxes()[5].querySelector('.chat-widget-file-ic'), null, '…and draws no file beside it');
 
-  // An equal repaint keeps the glyph; a mark takes its place; the mark gone, the file is back.
   const glyph = boxes()[0].firstElementChild;
   paintWidget(doc, el, plans({ sub: '', rows }), calls().handlers);
   assert.equal(boxes()[0].firstElementChild, glyph, 'the same node');
@@ -348,7 +326,6 @@ test('card: an unmarked row that opens a file or an attachment draws a file in t
   assert.equal(boxes()[0].children.length, 1);
   assert.equal(boxes()[0].firstElementChild.className, 'ic chat-widget-file-ic');
   assert.equal(boxes()[0].querySelector('.status-dot'), null, 'the dot went');
-  // A mark the card does not know, on a row that opens a file: the file.
   paintWidget(doc, el, plans({ sub: '', rows: [fileRow('Brief', 'odd'), ...rows.slice(1)] }), calls().handlers);
   assert.equal(rowsOf(el)[0].dataset.mark, 'file');
   assert.equal(boxes()[0].firstElementChild.className, 'ic chat-widget-file-ic');
@@ -401,7 +378,6 @@ test('card: child rows and +N more', () => {
 });
 
 test('card: the count counts the rows behind "+N more" too: it is the view\'s, never counted from the rows drawn', () => {
-  // Thirteen plans, eleven drawn: the view's figure says 12 of 13.
   const all = Array.from({ length: 13 }, (_, i) => fileRow(`Plan ${i + 1}`, i < 12 ? 'done' : 'work'));
   const el = paintWidget(doc, null, plans({ sub: '13 files', hero: rowsHero(all), rows: all.slice(0, 11), more: 2 }), calls().handlers);
   assert.equal(rowsOf(el).length, 12, 'eleven rows and "+2 more"');
@@ -468,7 +444,6 @@ test('card: repaint keeps the element', () => {
   assert.equal(subOf(el).textContent, '4 of 4');
   assert.equal(segsOf(el).children.length, 4);
 
-  // A mark that went, on a row that opens a file: the file's glyph stands in its place.
   const unloaded = plans();
   unloaded.rows = unloaded.rows.map((r, i) => (i === 0 ? { ...r, mark: null } : r));
   paintWidget(doc, el, unloaded, second.handlers);
@@ -478,7 +453,6 @@ test('card: repaint keeps the element', () => {
   assert.ok(box.firstElementChild.classList.contains('chat-widget-file-ic'));
   assert.equal(rowsOf(el)[0].dataset.mark, 'file');
 
-  // A "+N more" slot that becomes a plain row of the same tag is rebuilt as a row.
   const plain = (t) => ({ mark: 'wait', text: t, end: '', child: false, opens: null });
   paintWidget(doc, el, plans({ rows: [plain('a')], more: 3, moreOpens: null }), second.handlers);
   assert.equal(el.querySelector('.chat-widget-more').tagName, 'DIV');
@@ -487,7 +461,6 @@ test('card: repaint keeps the element', () => {
   assert.equal(rowsOf(el)[1].querySelector('.chat-widget-text').textContent, 'b');
   assert.ok(rowsOf(el)[1].querySelector('.chat-widget-mark > .status-dot.is-grey-ring'));
   assert.equal(rowsOf(el)[1].dataset.mark, 'wait');
-  // On a row that opens nothing, a mark that went leaves the box empty.
   paintWidget(doc, el, plans({ rows: [plain('a'), { ...plain('b'), mark: null }] }), second.handlers);
   assert.equal(rowsOf(el)[1].querySelector('.chat-widget-mark').childNodes.length, 0, 'a mark that went leaves the box empty');
   assert.equal(rowsOf(el)[1].dataset.mark, 'none');
@@ -504,7 +477,6 @@ test('card: text is text', () => {
   assert.equal(el.querySelector('.chat-widget-text').textContent, evil);
   assert.equal(el.querySelector('.chat-widget-end').textContent, evil);
   assert.equal(el.querySelector('.chat-widget-hide').getAttribute('aria-label'), `Hide ${evil}`);
-  // The count's numbers and its segments' states, a file row's two parts and a button's words are text too.
   const odd = paintWidget(doc, null, plans({ hero: { kind: 'count', done: evil, total: evil, segs: [evil, 'done'] },
     rows: [fileRow(`${evil}-and-a-tail.md`)], buttons: [{ id: evil, label: evil, state: 'ready' }] }), calls().handlers);
   assert.equal(odd.querySelector('img'), null);
@@ -528,12 +500,10 @@ test('card: a file row\'s name gives way in its middle', () => {
   assert.equal(text.getAttribute('title'), name);
   assert.equal(row.querySelector('.chat-widget-mark > .chat-widget-file-ic').style.width, '15px');
   assert.equal(row.getAttribute('aria-label'), `Open ${name}`);
-  // A short name is all head; an equal paint keeps both nodes.
   const [head, tail] = text.children;
   paintWidget(doc, el, plans({ sub: '', rows: [fileRow('a')] }), calls().handlers);
   assert.deepEqual([text.children[0], text.children[1]], [head, tail], 'the same two spans');
   assert.deepEqual([head.textContent, tail.textContent], ['a', '']);
-  // A marked row that opens a file is a plain row: no split.
   const marked = rowsOf(paintWidget(doc, null, plans({ sub: '', rows: [fileRow(name, 'done')] }), calls().handlers))[0];
   assert.equal(marked.querySelector('.chat-widget-text').children.length, 0);
   assert.equal(marked.querySelector('.chat-widget-text').textContent, name);
@@ -544,29 +514,23 @@ test('card: a row that stops opening a file keeps its element and gets its plain
   const el = paintWidget(doc, null, plans({ sub: '', rows: [fileRow(name)] }), calls().handlers);
   const [row] = rowsOf(el);
   const text = row.querySelector('.chat-widget-text');
-  // The same row element (a button: it opens the run), now a plain row: its text is the name again, one text node.
   paintWidget(doc, el, plans({ sub: '', rows: [line(null, name, '', { run: 'p_1' })] }), calls().handlers);
   assert.equal(rowsOf(el)[0], row, 'the same row');
   assert.equal(row.querySelector('.chat-widget-text'), text, 'the same text element');
   assert.equal(row.dataset.mark, 'none');
   assert.equal(text.children.length, 0, 'no parts');
   assert.equal(text.textContent, name);
-  // And back to a file: the parts again, in the same element.
   paintWidget(doc, el, plans({ sub: '', rows: [fileRow(name)] }), calls().handlers);
   assert.equal(rowsOf(el)[0], row);
   assert.equal(row.querySelector('.chat-widget-text'), text);
   assert.deepEqual([...text.children].map((n) => n.className), ['chat-widget-text-head', 'chat-widget-text-tail']);
   assert.equal(text.textContent, name);
-  // A mark comes on the file row: plain text again.
   paintWidget(doc, el, plans({ sub: '', rows: [fileRow(name, 'done')] }), calls().handlers);
   assert.equal(text.children.length, 0);
   assert.equal(text.textContent, name);
 });
 
-// ---- buttons (02-4, C12; Δ2: a button that cannot be pressed stays focusable, aria-disabled, never `disabled`) ----
-
 const btn = (id, label, state = 'ready', extra = {}) => ({ id, label, state, ...extra });
-/** The card's buttons as they stand in the row, left to right. */
 const buttonsOf = (el) => [...el.querySelectorAll(':scope > .chat-widget-btns > button')];
 const buttonOf = (el, id) => el.querySelector(`:scope > .chat-widget-btns > button[data-button="${id}"]`);
 const dotsOf = (b) => b.querySelector(':scope > .chat-widget-btn-dots');
@@ -620,7 +584,6 @@ test('card: buttons in their states', () => {
     assert.equal(second.dataset.state, 'ready');
     assert.equal(second.children.length, 1, '…its words alone');
   }
-  // A press in flight (the column's guard): aria-busy, aria-disabled, the label kept, the dots after it.
   paintWidget(doc, el, plans({ buttons: [btn('build-all', 'Build all in a row', 'ready', { busy: true })] }), handlers);
   assert.equal(buttonsOf(el).length, 1, 'a button that went is removed');
   [first] = buttonsOf(el);
@@ -632,7 +595,6 @@ test('card: buttons in their states', () => {
   assert.equal(first.getAttribute('aria-disabled'), 'true');
   assert.equal(first.disabled, false);
   assert.equal(first.lastElementChild, dotsOf(first), 'the dots after the button\'s own label');
-  // Ready again: both attributes go, and the dots.
   paintWidget(doc, el, view('ready', 'ready'), handlers);
   first = buttonOf(el, 'build-all');
   second = buttonOf(el, 'one');
@@ -641,7 +603,6 @@ test('card: buttons in their states', () => {
   assert.equal(dotsOf(first), null);
   second.click();
   assert.deepEqual(log, [['press', 'plans', btn('one', 'Build one')]], 'the press names its own button');
-  // No buttons: the box and data-btns go.
   paintWidget(doc, el, plans(), handlers);
   assert.equal(el.querySelector('.chat-widget-btns'), null);
   assert.equal(el.hasAttribute('data-btns'), false);
@@ -659,33 +620,26 @@ test('card: the main button stands last in the row, at the right; a click finds 
   buttonsOf(el)[1].click();
   buttonsOf(el)[0].click();
   assert.deepEqual(log, [['press', 'plans', all], ['press', 'plans', one]], 'each press is its own button\'s, whatever its place');
-  // A press on a part of the face is the button's.
   log.length = 0;
   buttonsOf(el)[1].querySelector('.chat-widget-btn-label').click();
   assert.deepEqual(log, [['press', 'plans', all]]);
-  // The view turns its buttons round: each element now draws the other button, and its click follows what it shows.
   log.length = 0;
   paintWidget(doc, el, plans({ buttons: [one, all] }), handlers);
   assert.deepEqual(buttonsOf(el).map((b) => [b.dataset.button, b.textContent, b.className]), [
     ['build-all', 'Build all in a row', 'btn btn-pill btn-soft'], ['one', 'Build one', 'btn btn-primary btn-pill btn-accent']]);
   buttonsOf(el)[0].click();
   assert.deepEqual(log, [['press', 'plans', all]]);
-  // A button the view does not hold (its id is not one of the view's) presses nothing.
   log.length = 0;
   buttonsOf(el)[0].setAttribute('data-button', 'gone');
   buttonsOf(el)[0].click();
   assert.deepEqual(log, []);
-  // One button alone is the main one.
   paintWidget(doc, el, plans({ buttons: [all] }), handlers);
   assert.deepEqual(buttonsOf(el).map((b) => [b.dataset.button, b.className]), [['build-all', 'btn btn-primary btn-pill btn-accent']]);
-  // A hole in the view's list is passed over.
   paintWidget(doc, el, plans({ buttons: [null, all, undefined, one] }), handlers);
   assert.deepEqual(buttonsOf(el).map((b) => b.dataset.button), ['one', 'build-all']);
 });
 
 test('card: the main button keeps its element, and the focus on it, when the second button goes and comes', () => {
-  // A repaint keeps the nodes so the focus stays (Δ2). The main button stands last, so the button that goes or comes is
-  // the one before it: the element the person is in must still be "Build all in a row" afterwards, never the other one.
   const all = btn('build-all', 'Build all in a row');
   const one = btn('one', 'Build one');
   const el = paintWidget(doc, null, plans({ buttons: [all, one] }), calls().handlers);
@@ -712,8 +666,6 @@ test('card: a held button still reports its click; the column decides (Δ2)', ()
   assert.deepEqual(log, [['press', 'plans', btn('build-all', 'Build all in a row', 'waiting')]]);
 });
 
-// ---- a button's face (`paintButtonFace`): the card's and the chip's one painter ----
-
 test('button face: the words in their own span; a clock while scheduled; three dots while it starts or its press is out', () => {
   const b = doc.createElement('button');
   b.type = 'button';
@@ -737,7 +689,6 @@ test('button face: the words in their own span; a clock while scheduled; three d
   assert.equal(b.firstElementChild, label, 'an equal repaint keeps the span');
   assert.equal(label.firstChild, words, '…and does not rewrite its text');
 
-  // Waiting: held by its card. The held words, grey; nothing beside them.
   paintButtonFace(doc, b, build('waiting'));
   assert.deepEqual(face(), ['chat-widget-btn-label']);
   assert.equal(b.firstElementChild, label, 'the same span in every state');
@@ -746,7 +697,6 @@ test('button face: the words in their own span; a clock while scheduled; three d
   assert.equal(b.getAttribute('aria-disabled'), 'true');
   assert.equal(b.hasAttribute('aria-busy'), false);
 
-  // Starting: "Starting" and three dots after it. The dots are drawn, so the words carry no "…".
   paintButtonFace(doc, b, build('starting'));
   assert.deepEqual(face(), ['chat-widget-btn-label', 'chat-widget-btn-dots']);
   assert.equal(label.textContent, 'Starting');
@@ -761,7 +711,6 @@ test('button face: the words in their own span; a clock while scheduled; three d
   paintButtonFace(doc, b, build('starting'));
   assert.equal(dotsOf(b), dots, 'an equal repaint keeps the dots');
 
-  // Scheduled: a clock before the words, no dots.
   paintButtonFace(doc, b, build('scheduled'));
   assert.deepEqual(face(), ['ic chat-widget-btn-ic', 'chat-widget-btn-label']);
   assert.equal(label.textContent, 'Scheduled');
@@ -774,7 +723,6 @@ test('button face: the words in their own span; a clock while scheduled; three d
   paintButtonFace(doc, b, build('scheduled'));
   assert.equal(clockOf(b), clock, 'an equal repaint keeps the clock');
 
-  // Its press is out (ready, busy): its own words, the dots after them, aria-busy.
   paintButtonFace(doc, b, build('ready', { busy: true }));
   assert.deepEqual(face(), ['chat-widget-btn-label', 'chat-widget-btn-dots'], 'the clock went, the dots came');
   assert.equal(label.textContent, 'Build all in a row');
@@ -782,12 +730,10 @@ test('button face: the words in their own span; a clock while scheduled; three d
   assert.equal(b.getAttribute('aria-busy'), 'true');
   assert.equal(b.getAttribute('aria-disabled'), 'true');
   assert.equal(dotsOf(b).children.length, 3);
-  // Starting with its press still out: one set of dots.
   paintButtonFace(doc, b, build('starting', { busy: true }));
   assert.deepEqual(face(), ['chat-widget-btn-label', 'chat-widget-btn-dots']);
   assert.equal(b.getAttribute('aria-busy'), 'true');
 
-  // Ready again: the words alone, pressable.
   paintButtonFace(doc, b, build('ready'));
   assert.deepEqual(face(), ['chat-widget-btn-label']);
   assert.equal(b.firstElementChild, label);
@@ -798,7 +744,6 @@ test('button face: the words in their own span; a clock while scheduled; three d
   assert.equal(b.disabled, false, 'never `disabled` in any state (Δ2)');
   assert.equal(b.className, 'btn btn-sm');
 
-  // Another button on the same element: its id and its words.
   paintButtonFace(doc, b, btn('one', 'Build one'));
   assert.equal(b.dataset.button, 'one');
   assert.equal(label.textContent, 'Build one');
@@ -817,8 +762,6 @@ test('button face: the one wording of the card and the chip; pressable only whil
   for (const state of ['waiting', 'starting', 'scheduled']) assert.equal(buttonPressable(btn('a', 'Build', state)), false, state);
   assert.equal(buttonPressable(null), false);
 });
-
-// ---- a row's piece (chat flow C20): painted by chat/widget-pieces.mjs, the box the row's first part ----
 
 const pieceRow = (piece, extra = {}) => ({ mark: null, text: 'Tasks', end: '', child: false, opens: null, piece, ...extra });
 
@@ -862,7 +805,6 @@ test('card: a picture row that opens a file shows the file in its mark box, unde
   assert.ok(row.querySelector(':scope > .chat-widget-mark > .chat-widget-file-ic'));
 });
 
-// Chat widgets fixes C12: the card's name and a row's text take two lines at most; the whole text is their title.
 test('card: the name and each row\'s text carry their whole text as a title, written only when it changes', () => {
   const long = 'Plan: tracker runs mark the chat as outside, and the follows line says so';
   const view = (title, texts) => plans({ title, rows: texts.map((t) => fileRow(t, 'done')) });
@@ -871,7 +813,6 @@ test('card: the name and each row\'s text carry their whole text as a title, wri
   assert.equal(name.getAttribute('title'), long);
   assert.deepEqual(rowsOf(el).map((r) => r.querySelector('.chat-widget-text').getAttribute('title')),
     ['Roles and permissions for every workspace member', 'Audit trail']);
-  // The marks' dots write their own title on every paint (status-dot.mjs): only the name's and the texts' count here.
   const named = (r) => r.attributeName === 'title' && /^chat-widget-(?:name|text)$/.test(r.target.className);
   const mo = new doc.defaultView.MutationObserver(() => {});
   mo.observe(el, { subtree: true, childList: true, attributes: true, characterData: true });
@@ -883,7 +824,6 @@ test('card: the name and each row\'s text carry their whole text as a title, wri
   assert.deepEqual(titled, [name, texts[1]], 'the name and the changed row alone');
   assert.equal(name.getAttribute('title'), 'Plans');
   assert.equal(texts[1].getAttribute('title'), 'Search');
-  // A row with no text has an empty title, not "undefined".
   paintWidget(doc, el, plans({ rows: [{ mark: 'wait', text: undefined, end: '', child: false, opens: null }] }), {});
   assert.equal(rowsOf(el)[0].querySelector('.chat-widget-text').getAttribute('title'), '');
 });

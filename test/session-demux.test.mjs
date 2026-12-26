@@ -1,4 +1,3 @@
-// test/session-demux.test.mjs — every host frame has one home; every deviation of the main agent is named.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createTurnDemux, watchdogVerdict, SUBAGENT_CAP_RE } from '../src/core/engines/session-demux.mjs';
@@ -44,7 +43,7 @@ test('watchdog rows before the step finished', () => {
   const zero = run([okTurn()[0], { type: 'assistant', message: { content: [{ type: 'text', text: 'already done' }] } }, okTurn()[5]]);
   assert.deepEqual(watchdogVerdict(zero.facts), { code: 'SESSION_HOST_NO_DISPATCH', detail: { agentCalls: 0 } });
   const two = okTurn(); two.splice(3, 0, { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'T2', name: 'Agent', input: { subagent_type: TYPE } }] } });
-  const t = run(two.slice(0, 4));                                  // the kill lands before the tool_result
+  const t = run(two.slice(0, 4));
   assert.deepEqual(t.seen.viol.map((v) => v.code), ['SESSION_HOST_MULTI_DISPATCH']);
   assert.equal(watchdogVerdict(t.facts).code, 'SESSION_HOST_MULTI_DISPATCH');
   const stray = okTurn(); stray.splice(1, 0, { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'B1', name: 'Bash', input: { command: 'rm -rf x' } }] } });
@@ -137,9 +136,9 @@ test('v2 — the report is the child\'s own text, not the CLI\'s hand-back frame
 test('v2 — the runner\'s session pre-event plus the raw init give one member session event and the init model; a mock line is host text', () => {
   const seen = { member: [], host: [], inits: [] };
   const d = createTurnDemux({ agentType: TYPE, onMember: (e) => seen.member.push(e), onHostText: (t) => seen.host.push(t), onInit: (i) => seen.inits.push(i) });
-  d.feed({ type: 'session', sessionId: 'H1' });                                   // claude.mjs:691-693, before the raw init
+  d.feed({ type: 'session', sessionId: 'H1' });
   d.feed(env(okTurn()[0]));
-  d.feed({ type: 'assistant', text: 'mock host line', raw: { mock: true, text: 'mock host line' } });   // mock.mjs emitLog
+  d.feed({ type: 'assistant', text: 'mock host line', raw: { mock: true, text: 'mock host line' } });
   assert.deepEqual(seen.member.filter((e) => e.type === 'session').map((e) => e.sessionId), ['H1']);
   assert.deepEqual(seen.inits.at(-1), { hostSessionId: 'H1', model: 'claude-haiku-4-5' });
   assert.equal(d.facts().hostInitModel, 'claude-haiku-4-5');
@@ -355,7 +354,7 @@ test('v5 — a host tool_result for another call, or one before the bind, is not
 
 test('v5 — a mock result is the turn\'s result (row 9 skips results); a blank hook stdout falls back to output (row 1)', () => {
   const d = createTurnDemux({ agentType: TYPE });
-  d.feed({ type: 'result', costUsd: 0, raw: { mock: true, type: 'result', total_cost_usd: 0 } });   // mock.mjs:599
+  d.feed({ type: 'result', costUsd: 0, raw: { mock: true, type: 'result', total_cost_usd: 0 } });
   assert.equal(d.facts().result?.cumulativeUsd, 0);
   const blank = { type: 'hook-event', raw: { type: 'system', subtype: 'hook_response', hook_event: 'PostToolUse', stdout: '  \n',
     output: JSON.stringify({ tool_use_id: 'T1', tool_response: { usage: { cost_usd: 0.3 } } }) } };

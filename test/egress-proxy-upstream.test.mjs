@@ -1,18 +1,18 @@
-// test/egress-proxy-upstream.test.mjs — the local proxy chained to a fake corporate proxy on real sockets.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
-import { createProxy } from '../src/core/egress-proxy.mjs';
+import { createProxy, KEEP_OPEN, sendBody } from '../src/core/egress-proxy.mjs';
 import { resolveUpstream, createUpstreamConnector, ProxyCredentials } from '../src/core/upstream-proxy.mjs';
+import { sandboxConnector } from '../src/core/exec-env/backends/docker-egress.mjs';
 import { startFakeUpstream } from './helpers/fake-upstream-proxy.mjs';
+import { sleep, waitFor } from './helpers/wait.mjs';
 
 const OPEN = { mode: 'open', allow: [], deny: [] };
-const CLIENT_AUTHZ = 'Basic Y2xpZW50OnNlY3JldA==';   // a client's own Proxy-Authorization: must never be forwarded
+const CLIENT_AUTHZ = 'Basic Y2xpZW50OnNlY3JldA==';
 const BASIC_TOKEN = Buffer.from('Domain\\User:Password').toString('base64');
 const SECRETS = ['Password', 'a4f49c406510bdcab6824ee7c30fd852', BASIC_TOKEN];
 
-/** Fails when any text a test collected (log lines, response bodies, notices) carries a secret. */
 function assertNoSecrets(texts) {
   const joined = texts.join('\n');
   for (const s of SECRETS) assert.ok(!joined.includes(s), `a secret leaked: ${joined}`);
@@ -25,7 +25,6 @@ function echoOrigin() {
   });
 }
 
-/** An http origin that records the headers of every request it gets. */
 function headerOrigin() {
   return new Promise((resolve) => {
     const seen = [];
@@ -34,16 +33,21 @@ function headerOrigin() {
   });
 }
 
-/** Poll until `cond()` holds (no fixed sleeps on a loaded runner); throws after `ms`. */
-async function untilTrue(cond, ms = 3000, step = 10) {
-  const t0 = Date.now();
-  while (!cond()) {
-    if (Date.now() - t0 > ms) throw new Error('timed out');
-    await new Promise((r) => setTimeout(r, step));
-  }
+function recordingServer() {
+  return new Promise((resolve) => {
+    const seen = [];
+    const s = http.createServer((req, res) => {
+      let body = '';
+      req.setEncoding('utf8');
+      req.on('data', (d) => { body += d; });
+      req.on('end', () => { seen.push({ method: req.method, url: req.url, headers: req.headers, body }); res.end('recorded'); });
+    });
+    s.listen(0, '127.0.0.1', () => resolve({ port: s.address().port, seen, close: () => { s.closeAllConnections(); s.close(); } }));
+  });
 }
 
-/** A port nothing listens on: bind port 0, read it, close the server. */
+const untilTrue = (cond, ms = 3000) => waitFor(cond, { timeout: ms });
+
 async function closedPort() {
   const s = net.createServer();
   await new Promise((r) => s.listen(0, '127.0.0.1', r));
@@ -52,18 +56,15 @@ async function closedPort() {
   return port;
 }
 
-async function chain(fake, { creds = 'Domain%5CUser:Password@', settings = {}, policy = OPEN, upstreamUrl } = {}) {
+async function chain(fake, { creds = 'Domain%5CUser:Password@', settings = {}, policy = OPEN, upstreamUrl, hooks = {} } = {}) {
   const logs = [];
   const upstream = resolveUpstream({ env: { HTTPS_PROXY: upstreamUrl || fake.url(creds) }, settings });
-  const connector = createUpstreamConnector(upstream, { log: (l) => logs.push(l) });
+  const connector = createUpstreamConnector(upstream, { log: (l) => logs.push(l), ...hooks });
   const proxy = createProxy({ policy, connector, log: (l) => logs.push(l) });
   await new Promise((r) => proxy.listen(0, '127.0.0.1', r));
-  return { connector, logs, port: proxy.address().port, close: () => { proxy.close(); connector.close(); } };
+  return { connector, proxy, logs, port: proxy.address().port, close: () => { proxy.close(); connector.close(); } };
 }
 
-/** CONNECT through the local proxy (with CLIENT_AUTHZ); resolves with everything read. A refusal
- *  ends when the proxy closes the socket (rawReply); a tunnel ends once `send` has come back as
- *  `echo:<send>`. `timeoutMs` bounds the whole exchange (raised for the Windows closed-port case). */
 function connectVia(port, target, { send = 'ping', timeoutMs = 3000 } = {}) {
   return new Promise((resolve) => {
     const s = net.connect(port, '127.0.0.1', () => s.write(`CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\nProxy-Authorization: ${CLIENT_AUTHZ}\r\n\r\n`));
@@ -76,26 +77,41 @@ function connectVia(port, target, { send = 'ping', timeoutMs = 3000 } = {}) {
       if (out.includes(`echo:${send}`)) { s.destroy(); resolve(out); }
     });
     s.on('close', () => resolve(out));
-    s.on('error', () => resolve(out));   // ECONNRESET on Windows, EPIPE on Linux: the text read so far decides
+    // Why: A refused socket can end in ECONNRESET (Windows) or EPIPE (Linux): rejecting here makes tests flake.
+    s.on('error', () => resolve(out));
     setTimeout(() => { s.destroy(); resolve(out); }, timeoutMs).unref();
   });
 }
 
-/** A plain absolute-form request through the local proxy; resolves { status, headers, body }. */
-function httpVia(port, url, { method = 'GET', body = '', headers = {} } = {}) {
+function httpVia(port, url, { method = 'GET', body = '', headers = {}, agent = false } = {}) {
   return new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port, method, path: url, agent: false,
-      headers: { host: new URL(url).host, 'proxy-authorization': CLIENT_AUTHZ, 'content-length': Buffer.byteLength(body), ...headers } }, (res) => {
+    const length = headers['transfer-encoding'] ? {} : { 'content-length': Buffer.byteLength(body) };
+    const req = http.request({ host: '127.0.0.1', port, method, path: url, agent,
+      headers: { host: new URL(url).host, 'proxy-authorization': CLIENT_AUTHZ, ...length, ...headers } }, (res) => {
       let text = '';
       res.setEncoding('utf8');
       res.on('data', (d) => { text += d; });
-      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: text }));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: text, reused: req.reusedSocket }));
     });
     req.on('error', reject);
     req.setTimeout(3000, () => req.destroy(new Error('httpVia timed out')));
     req.end(body);
   });
 }
+
+test('close() of the fake proxy also ends its side of an open tunnel to the origin', async () => {
+  const origin = await echoOrigin();
+  const fake = await startFakeUpstream({ scheme: 'none', originPort: origin.port });
+  const open = () => new Promise((resolve) => origin.server.getConnections((err, n) => resolve(n)));
+  const client = net.connect(fake.port, '127.0.0.1', () => client.write(`CONNECT 127.0.0.1:${origin.port} HTTP/1.1\r\n\r\n`));
+  client.on('error', () => {});
+  try {
+    await new Promise((resolve) => client.once('data', resolve));
+    assert.equal(await open(), 1);
+    await fake.close();
+    await untilTrue(async () => await open() === 0);
+  } finally { client.destroy(); origin.server.close(); }
+});
 
 test('NTLM CONNECT: Type 1 and Type 3 on ONE upstream socket, then bytes tunnel both ways', async () => {
   const o = await echoOrigin();
@@ -128,7 +144,6 @@ for (const headNoBody407 of [true, false]) {
       seen.push(r.body);
       assert.equal(r.status, 200, 'the paused upstream socket is resumed, so the response arrives');
       assert.equal(r.body, 'upstream relayed GET http://example.test/x');
-      // The pool logs the socket in on the HEAD probe (Type 3 on the second HEAD); the GET carries none.
       assert.deepEqual(fake.stats.heads.map((h) => [h.socket, h.line.split(' ')[0]]), [[1, 'HEAD'], [1, 'HEAD'], [1, 'GET']]);
       assert.equal(fake.stats.type3, 1);
       assert.ok(!fake.stats.authHeaders.includes(CLIENT_AUTHZ), 'plain HTTP drops the client Proxy-Authorization too');
@@ -212,6 +227,247 @@ test('the direct route behind a connector drops Proxy-Authorization and Proxy-Co
   } finally { assertNoSecrets([...c.logs, ...seen]); c.close(); await fake.close(); origin.server.close(); }
 });
 
+const PLAIN_ROUTES = {
+  'no connector': async (server) => ({ url: `http://127.0.0.1:${server.port}/one`, proxy: createProxy({ policy: OPEN }), close: () => {} }),
+  'direct behind a connector': async (server) => {
+    const c = createUpstreamConnector(resolveUpstream({ env: { HTTPS_PROXY: 'http://127.0.0.1:9' }, settings: {} }), { log: () => {} });
+    return { url: `http://127.0.0.1:${server.port}/one`, proxy: createProxy({ policy: OPEN, connector: c }), close: () => c.close() };
+  },
+  'through a corporate proxy': async (server) => {
+    const c = createUpstreamConnector(resolveUpstream({ env: { HTTPS_PROXY: `http://127.0.0.1:${server.port}` }, settings: {} }), { log: () => {} });
+    return { url: 'http://origin.example/one', proxy: createProxy({ policy: OPEN, connector: c }), close: () => c.close() };
+  },
+  'from a Docker sandbox': async (server) => {
+    const c = sandboxConnector({ mode: 'open', env: { HTTPS_PROXY: `http://127.0.0.1:${server.port}` }, lookup: async () => [{ address: '93.184.216.34', family: 4 }] });
+    return { url: 'http://origin.example/one', proxy: createProxy({ policy: OPEN, connector: c }), close: () => c.close() };
+  },
+};
+async function onRoute(route, fn, { server: starting = recordingServer() } = {}) {
+  const server = await starting;
+  const r = await (PLAIN_ROUTES[route] || route)(server);
+  await new Promise((done) => r.proxy.listen(0, '127.0.0.1', done));
+  try { await fn({ port: r.proxy.address().port, url: r.url, seen: server.seen, open: server.open }); } finally { r.proxy.closeAllConnections(); r.proxy.close(); r.close(); server.close(); }
+}
+
+const HIDDEN = 'GET http://not-allowed.example/two HTTP/1.1\r\nHost: not-allowed.example\r\n\r\n';
+for (const route of Object.keys(PLAIN_ROUTES)) {
+  test(`plain HTTP, ${route}: the headers of one hop, and those Connection names, stay behind; the others arrive`, () => onRoute(route, async ({ port, url, seen }) => {
+    const r = await httpVia(port, url, { method: 'POST', body: 'x=1', headers: { 'transfer-encoding': 'chunked', connection: 'close, X-Foo', 'x-foo': '1', 'keep-alive': 'timeout=5',
+      te: 'trailers', trailer: 'x-sum', upgrade: 'h2c', 'proxy-connection': 'keep-alive', 'x-bar': '2', accept: 'text/plain' } });
+    assert.equal(r.status, 200);
+    assert.equal(seen.length, 1);
+    const { headers, body } = seen[0];
+    for (const h of ['x-foo', 'keep-alive', 'te', 'trailer', 'upgrade', 'proxy-connection', 'proxy-authorization']) assert.equal(headers[h], undefined, `${h} stays behind`);
+    assert.doesNotMatch(headers.connection || '', /foo/i);
+    assert.deepEqual([headers['x-bar'], headers.accept, headers['transfer-encoding'], headers.host, body], ['2', 'text/plain', 'chunked', new URL(url).host, 'x=1']);
+  }));
+
+  test(`plain HTTP, ${route}: a request hidden in a body stays a body, whatever Connection names`, () => onRoute(route, async ({ port, url, seen }) => {
+    await httpVia(port, url, { body: HIDDEN, headers: { connection: 'content-length, host' } });
+    await httpVia(port, url, { body: HIDDEN, headers: { connection: 'Transfer-Encoding', 'transfer-encoding': 'chunked' } });
+    const one = route.startsWith('no') || route.startsWith('direct') ? '/one' : url;
+    assert.deepEqual(seen.map((q) => [q.method, q.url, q.headers.host, q.body]), Array(2).fill(['GET', one, new URL(url).host, HIDDEN]));
+  }));
+}
+
+for (const route of Object.keys(PLAIN_ROUTES)) {
+  test(`plain HTTP, ${route}: the client's own connection stays open or closes as the client asked`, () => onRoute(route, async ({ port, url, seen }) => {
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+    try {
+      assert.equal((await httpVia(port, url, { agent })).reused, false);
+      assert.equal((await httpVia(port, url, { agent })).reused, true, 'kept open for the next request');
+    } finally { agent.destroy(); }
+    const text = await new Promise((resolve, reject) => {
+      let out = '';
+      const s = net.connect(port, '127.0.0.1', () => s.write(`GET ${url} HTTP/1.1\r\nHost: ${new URL(url).host}\r\nConnection: close\r\n\r\n`));
+      const late = setTimeout(() => { s.destroy(); reject(new Error(`still open after the answer: ${out}`)); }, 1000);
+      s.on('data', (d) => { out += d; });
+      s.on('error', reject);
+      s.on('end', () => { clearTimeout(late); resolve(out); });
+    });
+    assert.match(text, /^HTTP\/1\.1 200[^]*recorded$/, 'the whole answer, then the end of the connection');
+    assert.equal(seen.length, 3);
+  }));
+}
+
+const UPLOAD = 1_000_000;
+const EARLY = {
+  accepts: (res) => res.writeHead(202).end('later'),
+  refuses: (res) => res.writeHead(503, { connection: 'close' }).end('busy'),
+};
+function earlyServer(answer) {
+  return new Promise((resolve) => {
+    const seen = [];
+    const s = http.createServer((req, res) => {
+      if (req.method !== 'POST') { res.end('next'); return; }
+      const got = { bytes: 0, whole: false };
+      seen.push(got);
+      req.on('data', (d) => { got.bytes += d.length; });
+      req.on('end', () => { got.whole = true; });
+      req.on('error', () => {});
+      answer(res);
+    });
+    s.keepAliveTimeout = 0;
+    const open = () => new Promise((done, fail) => { s.getConnections((e, n) => (e ? fail(e) : done(n))); });
+    s.listen(0, '127.0.0.1', () => resolve({ port: s.address().port, seen, open, close: () => { s.closeAllConnections(); s.close(); } }));
+  });
+}
+const PER_REQUEST = 'through a corporate proxy with a login per request';
+const UPLOAD_ROUTES = {
+  ...PLAIN_ROUTES,
+  [PER_REQUEST]: async (server) => {
+    const c = createUpstreamConnector(resolveUpstream({ env: { HTTPS_PROXY: `http://u:p@127.0.0.1:${server.port}` }, settings: { auth: 'basic' } }), { log: () => {} });
+    return { url: 'http://origin.example/one', proxy: createProxy({ policy: OPEN, connector: c }), close: () => c.close() };
+  },
+};
+const HALF = 'x'.repeat(UPLOAD / 2);
+const headFor = (url, method, length, extra = '') => `${method} ${url} HTTP/1.1\r\nhost: ${new URL(url).host}\r\ncontent-length: ${length}\r\n${extra}\r\n`;
+function rawClient(port) {
+  const socket = net.connect(port, '127.0.0.1');
+  const client = { got: '', send: (text) => socket.write(text), leave: () => socket.destroy() };
+  socket.setEncoding('utf8');
+  socket.on('data', (d) => { client.got += d; });
+  socket.on('error', () => {});
+  return client;
+}
+for (const [name, route] of Object.entries(UPLOAD_ROUTES)) {
+  for (const [what, expect] of [['', ''], [', sent the way curl sends a large one,', 'expect: 100-continue\r\n']]) {
+    test(`plain HTTP, ${name}: a server that accepts an upload${what} before it was read gets every byte of it`, () => onRoute(route, async ({ port, url, seen }) => {
+      const client = rawClient(port);
+      try {
+        client.send(headFor(url, 'POST', UPLOAD, expect) + HALF);
+        await untilTrue(() => client.got.includes('later'));
+        await sleep(50);
+        client.send(HALF + headFor(url, 'GET', 0));
+        await untilTrue(() => client.got.includes('next'));
+        assert.deepEqual(client.got.match(/HTTP\/1\.1 \d+/g), [...(expect ? ['HTTP/1.1 100'] : []), 'HTTP/1.1 202', 'HTTP/1.1 200']);
+        await untilTrue(() => seen[0].whole);
+        assert.equal(seen[0].bytes, UPLOAD);
+      } finally { client.leave(); }
+    }, { server: earlyServer(EARLY.accepts) }));
+  }
+
+  test(`plain HTTP, ${name}: a server that refuses an upload before it was read holds no later request of that connection`, () => onRoute(route, async ({ port, url }) => {
+    assert.equal((await httpVia(port, url)).status, 200);
+    const client = rawClient(port);
+    try {
+      client.send(headFor(url, 'POST', UPLOAD) + HALF);
+      await untilTrue(() => /busy|HTTP\/1\.1 502/.test(client.got));
+      await sleep(50);
+      client.send(HALF + headFor(url, 'GET', 0));
+      await untilTrue(() => client.got.includes('next'));
+      assert.match(client.got.match(/HTTP\/1\.1 \d+/g).join(), /^HTTP\/1\.1 50[32],HTTP\/1\.1 200$/);
+    } finally { client.leave(); }
+  }, { server: earlyServer(EARLY.refuses) }));
+
+  test(`plain HTTP, ${name}: a client that leaves an answered upload half sent leaves no connection to the server behind`, () => onRoute(route, async ({ port, url, open }) => {
+    const client = rawClient(port);
+    client.send(headFor(url, 'POST', UPLOAD) + HALF);
+    await untilTrue(() => client.got.includes('later'));
+    await sleep(50);
+    assert.equal(await open(), 1);
+    client.leave();
+    await untilTrue(async () => (await open()) === 0);
+  }, { server: earlyServer(EARLY.accepts) }));
+}
+
+async function answeredUpload(rest, fn) {
+  const server = await earlyServer(EARLY.accepts);
+  let up = null;
+  let req = null;
+  const front = http.createServer((r, res) => {
+    req = r;
+    up = http.request({ port: server.port, method: 'POST', headers: { ...KEEP_OPEN, 'content-length': UPLOAD }, timeout: 200 }, (answer) => answer.pipe(res));
+    up.on('error', () => {});
+    sendBody(req, up);
+  });
+  await new Promise((r) => front.listen(0, '127.0.0.1', r));
+  const client = rawClient(front.address().port);
+  try {
+    client.send(headFor('http://origin.example/one', 'POST', UPLOAD) + 'x'.repeat(UPLOAD - rest));
+    await untilTrue(() => client.got.includes('later') && server.seen[0].bytes === UPLOAD - rest);
+    assert.equal(up.destroyed, false, 'the rest of the upload may still come');
+    up.socket.cork();
+    client.send('x'.repeat(rest));
+    await fn({ client, server, up, req });
+  } finally { client.leave(); front.close(); server.close(); }
+}
+test('sendBody: an answered upload the server stops taking ends with the idle limit of its request', () => answeredUpload(UPLOAD / 2, ({ up }) => untilTrue(() => up.destroyed)));
+test('sendBody: a client that sent all of an answered upload may leave, the server still gets the rest', () => answeredUpload(1000, async ({ client, server, up, req }) => {
+  let end = null;
+  up.end = () => { end = () => http.ClientRequest.prototype.end.call(up); };
+  await untilTrue(() => end && req.complete);
+  client.leave();
+  await untilTrue(() => req.socket.destroyed);
+  end();
+  await untilTrue(() => server.seen[0].whole);
+}));
+
+test('plain HTTP from a Docker sandbox: a client that left while the address was looked up opens no connection', async () => {
+  const server = await earlyServer(EARLY.accepts);
+  let answer = null;
+  const c = sandboxConnector({ mode: 'open', env: { HTTPS_PROXY: `http://127.0.0.1:${server.port}` }, lookup: () => new Promise((r) => { answer = r; }) });
+  const proxy = createProxy({ policy: OPEN, connector: c });
+  await new Promise((r) => proxy.listen(0, '127.0.0.1', r));
+  try {
+    const client = rawClient(proxy.address().port);
+    client.send(`${headFor('http://origin.example/one', 'POST', 1000)}half`);
+    await untilTrue(() => answer);
+    client.leave();
+    await untilTrue(() => new Promise((r) => { proxy.getConnections((_e, n) => r(n === 0)); }));
+    answer([{ address: '93.184.216.34', family: 4 }]);
+    await sleep(100);
+    assert.equal(server.seen.length, 0);
+    assert.equal(await server.open(), 0);
+  } finally { proxy.close(); c.close(); server.close(); }
+});
+
+test('plain HTTP on a pooled login: uploads answered early arrive whole and leave nothing on the connection they share', async () => {
+  const fake = await startFakeUpstream({ scheme: 'ntlm', originPort: 9, early: true });
+  const c = await chain(fake);
+  const warnings = [];
+  const onWarning = (w) => warnings.push(`${w.name}: ${w.message}`);
+  process.on('warning', onWarning);
+  const client = rawClient(c.port);
+  const url = 'http://example.test/up';
+  const answers = () => client.got.split('upstream relayed POST').length - 1;
+  try {
+    const rounds = 12;
+    for (let i = 1; i <= rounds; i += 1) {
+      client.send(headFor(url, 'POST', UPLOAD) + HALF);
+      await untilTrue(() => answers() === i);
+      client.send(HALF);
+      await untilTrue(() => fake.stats.bodyBytes === i * UPLOAD);
+    }
+    await sleep(0);
+    assert.deepEqual(warnings, []);
+    assert.equal(fake.stats.sockets, 1, 'all on the pooled connection');
+    client.send(headFor(url, 'POST', UPLOAD) + HALF);
+    await untilTrue(() => answers() === rounds + 1);
+    client.leave();
+    await untilTrue(() => fake.stats.closed === 1);
+  } finally { process.off('warning', onWarning); client.leave(); assertNoSecrets(c.logs); c.close(); await fake.close(); }
+});
+
+test('plain HTTP, a login per request: the connection that carried the login ends with its request', () => onRoute(UPLOAD_ROUTES[PER_REQUEST], async ({ port, url, open }) => {
+  assert.equal((await httpVia(port, url)).body, 'next');
+  await untilTrue(async () => (await open()) === 0);
+}, { server: earlyServer(EARLY.accepts) }));
+
+test('plain HTTP on a pooled login: a request hidden in a body never becomes a second one on the logged-in connection', async () => {
+  const o = await echoOrigin();
+  const fake = await startFakeUpstream({ scheme: 'ntlm', originPort: o.port });
+  const c = await chain(fake);
+  try {
+    const r = await httpVia(c.port, 'http://example.test/one', { body: HIDDEN, headers: { connection: 'content-length' } });
+    assert.equal(r.status, 200);
+    assert.equal((await httpVia(c.port, 'http://example.test/next')).body, 'upstream relayed GET http://example.test/next', 'the next answer is the next request\'s own');
+    assert.deepEqual(fake.stats.heads.map((h) => h.line).filter((l) => l.startsWith('GET ')),
+      ['GET http://example.test/one HTTP/1.1', 'GET http://example.test/next HTTP/1.1']);
+    assert.equal(fake.stats.sockets, 1, 'both on the pooled connection');
+  } finally { assertNoSecrets(c.logs); c.close(); await fake.close(); o.server.close(); }
+});
+
 test('plain HTTP over Basic: relayed with 200, one head with the right Basic header', async () => {
   const o = await echoOrigin();
   const fake = await startFakeUpstream({ scheme: 'basic', originPort: o.port });
@@ -239,6 +495,42 @@ test('plain HTTP with a wrong password: 407 needs-login and the gate trips', asy
     assert.equal(r.headers['x-worca-proxy'], 'needs-login');
     assert.equal(c.connector.status().state, 'tripped');
   } finally { assertNoSecrets([...c.logs, ...seen]); c.close(); await fake.close(); o.server.close(); }
+});
+
+for (const hook of ['log', 'onTrip']) {
+  test(`plain HTTP with a wrong password: a failing ${hook} changes neither this answer nor the next`, async () => {
+    const fake = await startFakeUpstream({ scheme: 'basic', password: 'Different' });
+    const c = await chain(fake, { settings: { auth: 'basic' }, hooks: { [hook]: () => { throw new Error('disk full'); } } });
+    try {
+      for (const path of ['first', 'next']) assert.equal((await httpVia(c.port, `http://example.test/${path}`)).status, 407, path);
+    } finally { assertNoSecrets(c.logs); c.close(); await fake.close(); }
+  });
+}
+
+test('plain HTTP: three requests at once with a wrong password send it once', async () => {
+  const fake = await startFakeUpstream({ scheme: 'basic', password: 'Different' });
+  const c = await chain(fake, { settings: { auth: 'basic' } });
+  try {
+    const all = await Promise.all([1, 2, 3].map((i) => httpVia(c.port, `http://example.test/${i}`)));
+    assert.deepEqual(all.map((r) => r.status), [407, 407, 407]);
+    assert.equal(fake.stats.basic, 1);
+  } finally { assertNoSecrets(c.logs); c.close(); await fake.close(); }
+});
+
+test('plain HTTP: a client that leaves a half-sent upload during the login ends the connection, and the login counts as untried', async () => {
+  const fake = await startFakeUpstream({ scheme: 'digest', hold407: true });
+  const c = await chain(fake, { settings: { auth: 'digest' } });
+  try {
+    const client = rawClient(c.port);
+    client.send(`${headFor('http://example.test/up', 'POST', 1000)}half`);
+    await untilTrue(() => fake.stats.heads.length === 1);
+    client.leave();
+    await untilTrue(() => new Promise((r) => { c.proxy.getConnections((_e, n) => r(n === 0)); }));
+    fake.release();
+    await untilTrue(() => fake.stats.closed === 1);
+    assert.equal(c.connector.status().state, 'unverified');
+    assert.equal(fake.stats.heads.length, 1, 'the upload is not sent');
+  } finally { assertNoSecrets(c.logs); c.close(); await fake.close(); }
 });
 
 test('plain HTTP, upstream closes after the Type 3: 407 needs-login and the gate trips', async () => {
@@ -308,14 +600,12 @@ test('breaker: one rejected Type 3, then fast 407s and no more credentials upstr
     assert.equal(fake.stats.type3, 1);
     const sent = fake.stats.authHeaders.length;
 
-    // The gate itself (no network): 10 refusals in under 100 ms, no upstream socket.
     const t0 = performance.now();
     const gated = await Promise.allSettled(Array.from({ length: 10 }, () => c.connector.tunnel({ host: 'github.com', port: 443 })));
     const gateMs = performance.now() - t0;
     assert.ok(gateMs < 100, `ten gate refusals took ${gateMs} ms`);
     for (const g of gated) assert.ok(g.status === 'rejected' && g.reason.status === 407 && g.reason.needsLogin);
 
-    // Over real loopback sockets: each gets 407 needs-login (1000 ms bound tolerates a loaded runner).
     const t1 = performance.now();
     const rest = await Promise.all(Array.from({ length: 10 }, () => connectVia(c.port, 'github.com:443')));
     assert.ok(performance.now() - t1 < 1000, `ten socket refusals took ${performance.now() - t1} ms`);
@@ -364,7 +654,7 @@ test('unverified: five concurrent CONNECTs with a wrong password cost exactly on
 test('auto never falls back to Basic: a Basic-only upstream gets 0 Basic headers and the client a 502', async () => {
   const o = await echoOrigin();
   const fake = await startFakeUpstream({ scheme: 'basic', originPort: o.port });
-  const c = await chain(fake);   // auth defaults to auto
+  const c = await chain(fake);
   const seen = [];
   try {
     const out = await connectVia(c.port, 'github.com:443');
@@ -414,7 +704,6 @@ test('a 5xx that carries Proxy-Authenticate is ambiguous: 2 of them trip an unve
   } finally { assertNoSecrets([...c.logs, ...seen]); c.close(); await fake.close(); o.server.close(); }
 });
 
-/** Slack over authMs for a timed-out answer to reach the client on a loaded runner. */
 const AUTH_SLACK_MS = 400;
 
 test('timeouts: an upstream that never answers the Type 1 gives 504 within authMs + slack; no credentials spent', async () => {
@@ -459,7 +748,6 @@ test('timeouts: a closed upstream port gives 502 (Windows retries a refused loop
   } finally { assertNoSecrets(c.logs); c.close(); }
 });
 
-/** A plain request through the local proxy that the client abandons after `abortMs`. */
 function abortedHttpVia(port, url, abortMs) {
   return new Promise((resolve) => {
     const req = http.request({ host: '127.0.0.1', port, path: url, agent: false, headers: { host: new URL(url).host } });
@@ -470,8 +758,6 @@ function abortedHttpVia(port, url, abortMs) {
   });
 }
 
-const settle = (ms) => new Promise((r) => setTimeout(r, ms));
-
 for (const scheme of ['basic', 'ntlm']) {
   test(`plain HTTP (${scheme}): clients that abort before a slow 407 still trip the gate, one credential header in total`, async () => {
     const o = await echoOrigin();
@@ -479,13 +765,14 @@ for (const scheme of ['basic', 'ntlm']) {
     const c = await chain(fake, { settings: scheme === 'basic' ? { auth: 'basic' } : {} });
     try {
       for (let i = 0; i < 5; i += 1) await abortedHttpVia(c.port, `http://example.test/a${i}`, 150);
-      await settle(500);
-      const credentials = scheme === 'basic' ? fake.stats.basic : fake.stats.type3;
-      assert.equal(credentials, 1, 'the abandoned request was still judged, so nothing was sent again');
+      const credentials = () => (scheme === 'basic' ? fake.stats.basic : fake.stats.type3);
+      await untilTrue(() => c.connector.status().state === 'tripped').catch(() => {});
+      assert.equal(credentials(), 1, 'the abandoned request was still judged, so nothing was sent again');
       assert.equal(c.connector.status().state, 'tripped');
       const r = await httpVia(c.port, 'http://example.test/after');
       assert.equal(r.status, 407);
       assert.equal(r.headers['x-worca-proxy'], 'needs-login');
+      assert.equal(credentials(), 1, 'nor by a later request');
     } finally { assertNoSecrets(c.logs); c.close(); await fake.close(); o.server.close(); }
   });
 }
@@ -566,6 +853,17 @@ for (const algorithm of ['SHA-256', 'MD5']) {
     } finally { assertNoSecrets([...c.logs, ...seen]); c.close(); await fake.close(); o.server.close(); }
   });
 }
+
+test('Digest with a proxy that closes after its 407: CONNECT and plain GET log in on a new connection', async () => {
+  const o = await echoOrigin();
+  const fake = await startFakeUpstream({ scheme: 'digest', originPort: o.port, closeOn407: true });
+  const c = await chain(fake, { settings: { auth: 'digest' } });
+  try {
+    assert.match(await connectVia(c.port, 'github.com:443'), /^HTTP\/1\.1 200[^]*echo:ping/);
+    assert.equal((await httpVia(c.port, 'http://example.test/d')).body, 'upstream relayed GET http://example.test/d');
+    assert.deepEqual([fake.stats.digest, fake.stats.sockets], [2, 4]);
+  } finally { assertNoSecrets(c.logs); c.close(); await fake.close(); o.server.close(); }
+});
 
 test('Digest with a wrong password: one Digest header, then 407 needs-login without upstream contact', async () => {
   const o = await echoOrigin();
@@ -651,7 +949,6 @@ test('keep-alive pool: a socket idle past idleMs is closed and the next GET logs
   const c = await chain(fake, { settings: { timeouts: { idleMs: 500 } } });
   try {
     assert.equal((await httpVia(c.port, 'http://example.test/a')).status, 200);
-    // Poll, not a fixed sleep: eviction fires at idleMs (500 ms), a loaded runner may be late.
     await untilTrue(() => fake.stats.closed === 1, 5000);
     assert.equal(fake.stats.closed, 1, 'the idle pooled socket was evicted');
     assert.equal((await httpVia(c.port, 'http://example.test/b')).status, 200);
@@ -700,14 +997,37 @@ test('keep-alive pool: a login swap retires the pooled sockets (no request rides
   } finally { assertNoSecrets(c.logs); c.close(); await fake.close(); o.server.close(); }
 });
 
+test('keep-alive pool: a request whose login is swapped while the proxy checks it never goes out under the old one', async () => {
+  const fake = await startFakeUpstream({ scheme: 'ntlm', holdType3: true });
+  const c = await chain(fake);
+  try {
+    const pending = httpVia(c.port, 'http://example.test/1');
+    await untilTrue(() => fake.stats.type3 === 1);
+    c.connector.useLogin(new ProxyCredentials({ domain: 'Domain', user: 'User', password: 'Password' }, 'auto'), { id: 'L2' });
+    fake.release();
+    const r = await pending;
+    assert.equal(r.status, 502);
+    assert.match(r.body, /login changed while this request was on its way/);
+    assert.deepEqual(fake.stats.heads.filter((h) => h.line.startsWith('GET ')), []);
+  } finally { assertNoSecrets(c.logs); c.close(); await fake.close(); }
+});
+
+test('keep-alive pool: a connection on which the login answer brought stray bytes serves no second request', async () => {
+  const fake = await startFakeUpstream({ scheme: 'ntlm', headBody: true });
+  const c = await chain(fake);
+  try {
+    for (const path of ['1', '2']) assert.equal((await httpVia(c.port, `http://example.test/${path}`)).body, `upstream relayed GET http://example.test/${path}`);
+    assert.deepEqual(fake.stats.heads.filter((h) => h.line.startsWith('GET ')).map((h) => h.socket), [1, 2]);
+  } finally { assertNoSecrets(c.logs); c.close(); await fake.close(); }
+});
+
 test('keep-alive pool: a login swap while a pooled 407 is on its way sends no Type 3 for the old login', async () => {
   const o = await echoOrigin();
   const fake = await startFakeUpstream({ scheme: 'ntlm', originPort: o.port, forgetAuthAfter: 1, forgetDelayMs: 300 });
   const c = await chain(fake);
   try {
     assert.equal((await httpVia(c.port, 'http://example.test/1')).status, 200);
-    const pending = httpVia(c.port, 'http://example.test/2');   // forgotten: its 407 comes after 300 ms
-    // Poll until GET /2 reached the fake (its forgetting 407 is then 300 ms away), not a fixed sleep.
+    const pending = httpVia(c.port, 'http://example.test/2');
     await untilTrue(() => fake.stats.heads.filter((h) => h.line.startsWith('GET ')).length === 2, 3000);
     c.connector.useLogin(new ProxyCredentials({ domain: 'Domain', user: 'User', password: 'Password' }, 'auto'), { id: 'L2' });
     const r = await pending;

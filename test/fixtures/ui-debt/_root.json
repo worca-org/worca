@@ -12,9 +12,6 @@
   ".aip-tile:hover": ["border-color: var(--ink-3)"],
   ".aip-tile[aria-pressed=\"true\"]": ["border-color: var(--ink)", "box-shadow: 0 0 0 1px var(--ink)"]
  },
- "ui/public/app.js": {
-  "inline style": ["font-family: var(--mono)"]
- },
  "ui/public/stats-view.mjs": {
   "inline style": ["background: var(--blue)"]
  }

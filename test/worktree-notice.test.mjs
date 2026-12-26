@@ -1,10 +1,8 @@
-// test/worktree-notice.test.mjs — the summary card's worktree notice, pure: the model from a run's
-// retained-work / checkout facts, the kept work's commit commands (retainedCommands), the copy helpers.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   worktreeNoticeModel, retainedCommands, memberLabel, recoveryPatchKind, uncommittedPatchName,
-  applyConfirmMessage, applyOutcome, NOTICE_TITLES, worktreeRowState, checkoutRowValue, TRY_IT_ROW, hasOwnBranch,
+  applyConfirmMessage, applyOutcome, worktreeRowState, checkoutRowValue, TRY_IT_ROW, hasOwnBranch,
 } from '../ui/public/worktree-notice.mjs';
 
 const RETAINED = { reason: 'commit_failed', members: [{ projectKey: 'app-0cea65fb', worktreeDir: '/tmp/wt', branch: 'worca-cc/x',

@@ -1,6 +1,3 @@
-// test/config-actions.test.mjs
-// Project actions (issue #529) live in project_config.extra.actions, and the
-// setup-duration estimate in extra.actionsMeta. Neither may leak into run config.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';

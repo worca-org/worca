@@ -1,14 +1,3 @@
-// test/design-limits.test.mjs
-// P8 Task 6: one rule for every concurrency limit (`src/core/design/limits.mjs`). Build fast's crew is up to 12 locally
-// and in a person's own container, up to 6 on a hosted worca, up to 3 with fast off, and at most 24 agents run on the
-// server; `WORCA_DESIGN_MAX_BUILDERS` and `WORCA_DESIGN_MAX_AGENTS` change them. On a shared server one person runs one
-// build at a time (409 `person-busy`), and a new build or a Continue is refused at the global cap (409 `agents-full`)
-// while a running build's next agent waits its turn. `GET /api/design/limits` serves the numbers the labels read.
-//
-// The rig holds every spawn on a per-design gate until `finishOne(designId)` opens the oldest one, so a lead really
-// finishes, writes its plan, and its builders follow. A held spawn rejects when its signal aborts, and every test ends
-// `r.pauseAll(); await r.settled()`.
-
 import { test, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
@@ -39,10 +28,6 @@ const ROLE_RE = /^MOCK_ROLE: design-(\S+)/;
 const DESIGN_RE = /(d_[0-9a-f]{12})/;
 const pause = (ms) => new Promise((res) => setTimeout(res, ms));
 
-/**
- * A registry over the mock whose every spawn is recorded as `{designId, role, bill, owner}` (`spawns()`) and held until
- * `finishOne(designId)` opens that design's oldest held spawn. `claims` lists the folders `claim` was asked to give.
- */
 function rig({ caps, globalCap, personOf } = {}) {
   const spawns = [];
   const held = new Map();
@@ -62,7 +47,6 @@ function rig({ caps, globalCap, personOf } = {}) {
         await new Promise((resolve, reject) => {
           const queue = held.get(designId) ?? [];
           held.set(designId, queue);
-          // A ref'd bound: a promise settling only on an abort can drain the event loop on Node 22.
           const t = setTimeout(() => reject(new Error('hung')), 30000);
           const gate = { open: () => { clearTimeout(t); resolve(); } };
           o.signal?.addEventListener('abort', () => {
@@ -147,14 +131,12 @@ test('one per design; one per person on shared; a local person may run several',
   assert.ok((await r.start({ designId: d.id, brief: 'MOCK_SECTIONS=3', by: 'local' })).buildId, 'local is no one person');
   await end(r);
 
-  // The registry asks personOf: the server's answers null off a shared sign-in, so one name may run several there.
   const { r: open } = rig({ personOf: () => null });
   const e = newDesign({ createdBy: 'ada@x.com' });
   const f = newDesign({ createdBy: 'ada@x.com' });
   await open.start({ designId: e.id, brief: 'MOCK_SECTIONS=3', by: 'ada@x.com' });
   assert.ok((await open.start({ designId: f.id, brief: 'MOCK_SECTIONS=3', by: 'ada@x.com' })).buildId, 'personOf null: not a person');
   await end(open);
-  // Both the check and the build it holds go by personOf: two spellings of one person are one person.
   const { r: folded } = rig({ personOf: (by) => (by ? by.toLowerCase() : null) });
   await folded.start({ designId: newDesign({ createdBy: 'ada@x.com' }).id, brief: 'MOCK_SECTIONS=3', by: 'Ada@x.com' });
   await assert.rejects(folded.start({ designId: newDesign({ createdBy: 'ada@x.com' }).id, brief: 'MOCK_SECTIONS=3', by: 'aDA@x.com' }), refused(409, 'person-busy', PERSON_BUSY));
@@ -196,7 +178,6 @@ test('M7: a resumed build counts against its person: once Ada continues B, her s
 });
 
 test('at the global cap: a new build is refused; waiting agents go in the order they asked', async () => {
-  // No globalCap: the machine slots follow caps.global.
   const { r, spawns, finishOne, claims, peak } = rig({ caps: { fast: 12, calm: 3, global: 2 } });
   const a = newDesign();
   const b = newDesign();
@@ -281,7 +262,6 @@ test('GET /api/design/limits answers {fast: 12, calm: 3} locally, {fast: 6, calm
   }
 });
 
-// ── The label: the chat dock reads the limits once per instance (a new design's gear: test/ui-design-start-settings.test.mjs) ──
 const doms = [];
 const made = [];
 afterEach(() => {
@@ -291,7 +271,6 @@ afterEach(() => {
 const reply = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 const LIMITS_URL = '/api/design/limits';
 
-/** The chat dock on a design with fast off, `/api/design/limits` answering `answer` (null: 404). */
 async function mountChat(answer) {
   const dom = new JSDOM('<!doctype html><html><body></body></html>');
   doms.push(dom);
@@ -312,11 +291,14 @@ async function mountChat(answer) {
     if (method === 'PATCH') return reply(200, { ...design, ...JSON.parse(init.body) });
     return reply(404, { error: 'no route' });
   };
-  made.push(createDesignChat({ doc, host, design, fetch, renderMarkdown: (text, el) => { el.textContent = text; } }));
+  const chat = createDesignChat({ doc, host, design, fetch });
+  made.push(chat);
+  const gear = chat.composer.endNodes[0];
+  doc.body.appendChild(gear);
   for (let i = 0; i < 4; i += 1) await new Promise((res) => setTimeout(res, 0));
-  const cap = () => host.querySelector('.dsc-fast-cap').textContent;
+  const cap = () => gear.querySelector('.dsc-fast-cap').textContent;
   const toggle = async () => {
-    host.querySelector('.dsc-fast input').click();
+    gear.querySelector('.dsc-fast input').click();
     for (let i = 0; i < 4; i += 1) await new Promise((res) => setTimeout(res, 0));
   };
   return { urls, cap, toggle };

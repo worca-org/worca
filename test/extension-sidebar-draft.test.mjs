@@ -1,9 +1,11 @@
-// test/extension-sidebar-draft.test.mjs — draft append, auto-grow, attachment echo, error line (sidebar-view.mjs).
-import { test } from 'node:test';
+import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { appendDraftText, fitInput, echoAttachments, buildRow, buildComposer } from '../extension/src/sidebar/sidebar-view.mjs';
+import { buildRow, buildComposer } from '../extension/src/sidebar/sidebar-view.mjs';
+import { appendDraftText, sizeInput } from '../ui/public/ask/composer-parts.mjs';
+import { bootSidebar, stopSidebar, pairedRoutes } from './helpers/sidebar-harness.mjs';
 
+afterEach(stopSidebar);
 const { document } = new JSDOM('<!doctype html><body></body>').window;
 const plain = { render: () => ({ kind: 'plain' }) };
 const row = (o) => ({ id: 'm1', role: 'assistant', text: '', blocks: [], status: 'error', ...o });
@@ -15,21 +17,15 @@ test('appendDraftText appends on a new line and never replaces (Use this / Discu
   assert.equal(appendDraftText('keep', '   '), 'keep');
 });
 
-test('fitInput sizes to content, capped at 120px; the composer calls it on input', () => {
+test('sizeInput sizes to content, capped at 120px; the composer calls it on input', () => {
   const c = buildComposer(document, { placeholder: 'x', onInput() {}, onSend() {}, onStop() {} });
   Object.defineProperty(c.input, 'scrollHeight', { configurable: true, get: () => 64 });
   c.input.value = 'a\nb\nc';
   c.input.dispatchEvent(new document.defaultView.Event('input'));
   assert.equal(c.input.style.height, '64px');
   Object.defineProperty(c.input, 'scrollHeight', { configurable: true, get: () => 400 });
-  fitInput(c.input);
+  sizeInput(c.input);
   assert.equal(c.input.style.height, '120px');
-});
-
-test('echoAttachments maps the server kind to attKind (ask-panel.mjs:975)', () => {
-  assert.deepEqual(echoAttachments([{ id: 'a', name: 'page-context.md', bytes: 9, kind: 'text', mime: 'text/markdown' }]),
-    [{ id: 'a', name: 'page-context.md', bytes: 9, attKind: 'text', mime: 'text/markdown' }]);
-  assert.deepEqual(echoAttachments(undefined), []);
 });
 
 test('error line: suppressed by a classified notice; errorMessage otherwise; generic only without any notice', () => {
@@ -39,4 +35,19 @@ test('error line: suppressed by a classified notice; errorMessage otherwise; gen
   assert.deepEqual(lines(row({ blocks: [{ kind: 'notice', text: 'x' }] })), []);
   assert.deepEqual(lines(row({})), ['This turn ended with an error.']);
   assert.deepEqual(lines(row({ status: 'stopped', errorMessage: 'raw' })), []);
+});
+
+const boot = (more = {}) => bootSidebar({ storage: { 'worca.baseUrl': 'http://127.0.0.1:4888', 'worca.token': 'tok' }, route: pairedRoutes(), ...more });
+
+test('text typed right before the sidebar closes is stored at once, under its window', async () => {
+  const h = await boot();
+  h.type('the last words');
+  h.win.dispatchEvent(new h.win.Event('pagehide'));
+  assert.deepEqual(h.session, { 'worca.draft.1': 'the last words' });
+});
+
+test('a new sidebar brings back the text of its own window and keeps what a quote adds at that moment', async () => {
+  const onPost = (m, h) => { if (m.type === 'hello') void h.fromBackground({ type: 'quote', quote: { text: 'a line' }, text: 'Explain this' }); };
+  const h = await boot({ session: { 'worca.draft.1': 'half a question', 'worca.draft.2': 'another window' }, onPost });
+  assert.equal(h.$('textarea.ask-input').value, 'half a question\nExplain this');
 });

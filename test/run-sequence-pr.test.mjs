@@ -1,7 +1,3 @@
-// test/run-sequence-pr.test.mjs — the run sequence's one pull request (plan 04 C11, README S18), 04-4: its body
-// (sequencePrBody, pure), the store's URL (setSequencePrUrl), a member's PR fact (prAutoView), the one PR from the last
-// finished member (openSequencePr, its server paths injected), and the route module's `ended` handler and Cancel the
-// rest, which reach the PR finisher.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -12,7 +8,7 @@ import { sequencePrBody, sequencePrHead, keptForPr, lastReviewSummary, runSummar
 useTempHome(after, 'worca-run-sequence-pr-');
 useSandboxHome(after);
 
-let getDb, seqs, scheduler, prAuto, finish, routes, seqPr, mod, srv, base;
+let getDb, seqs, scheduler, prAuto, finish, seqPr, mod, srv, base;
 before(async () => {
   process.env.WORCA_MOCK = '1';
   ({ getDb } = await import('../src/core/db.mjs'));
@@ -20,10 +16,8 @@ before(async () => {
   scheduler = await import('../src/core/scheduler.mjs');
   prAuto = await import('../src/core/pr-auto.mjs');
   finish = await import('../src/core/pr-auto-finish.mjs');
-  // The route module first: the server reads its hooks while this module may still be loading (F5).
-  seqPr = await import('../ui/routes/runs/sequence-pr.mjs');
-  routes = await import('../ui/routes/runs/run-sequences.mjs');
-  mod = await import('../ui/server.mjs');   // imported => no port bind, no scheduler timer
+  seqPr = (await import('../ui/server/sequence-pr.mjs')).createSequencePr({});
+  mod = await import('../ui/server.mjs');
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -69,7 +63,6 @@ test('sequencePrBody of a growing sequence: its planning run has no section and 
   ].join('\n\n'));
 });
 
-/** A sequence of the four with member k's run `pid(k)` known (`known` positions). */
 function made({ known = [1, 2, 3, 4], pr = { open: 'draft', mode: 'one' } } = {}) {
   const id = seqs.newSequenceId();
   const out = seqs.createRunSequence({ id, title: 'Team accounts', projectKey: 'k', projectDir: DIR, sourceBranch: 'main', pr, actor: 'ana', now: T0,
@@ -104,7 +97,6 @@ test('prAutoView for a member: the sequence\'s value, From the run sequence, rea
   assert.equal(v.readOnly, true);
   assert.deepEqual(v.sequence, { id, title: 'Team accounts', position: 2, total: 4 });
   assert.equal(v.outcome.status, 'waiting');
-  // A run outside any sequence reads as before.
   seedPipelineRow({ id: 'c0000001', projectKey: 'k', status: 'done', startedAt: new Date(T0).toISOString() });
   getDb().prepare('UPDATE pipelines SET pr_auto = ? WHERE id = ?').run(JSON.stringify({ open: 'draft', source: { open: 'run' } }), 'c0000001');
   assert.deepEqual(prAuto.prAutoView('c0000001'), { open: 'draft', source: { open: 'run' }, readOnly: true });
@@ -131,7 +123,6 @@ test('prAutoView in a growing sequence counts build runs: the first build run is
   assert.deepEqual(prAuto.prAutoView(pid(1)).sequence, { id, title: 'Team accounts', position: 0, total: 2, plans: true });
 });
 
-/** openSequencePr's server paths, faked and recorded. */
 function fakes({ states, prs = {}, reviews = {}, result = null } = {}) {
   const w = { created: [], persisted: [], audits: [], watched: [], retryArgs: null };
   w.deps = {
@@ -156,7 +147,7 @@ test('openSequencePr: one PR from the last finished member whose branch is kept,
     members: FOUR.map((title, i) => ({ position: i + 1, title, state: i === 1 ? 'skipped' : 'done', run: `b${i + 1}` })) };
   const w = fakes({
     states: { b1: kept('b1'), b2: kept('b2'), b3: kept('b3'), b4: kept('b4', { branchKept: false }) },
-    prs: { b1: { url: 'https://github.com/o/r/pull/3', state: 'OPEN' } },   // Δ7: a member with a live PR keeps it
+    prs: { b1: { url: 'https://github.com/o/r/pull/3', state: 'OPEN' } },
     reviews: { b1: [{ kind: 'impl', cycle: 1, summary: 'first' }, { kind: 'impl', cycle: 2, summary: 'Roles done.' }, { kind: 'plan', cycle: 3, summary: 'no' }] },
   });
   const onDraftFallback = () => {};
@@ -195,11 +186,17 @@ test('openSequencePr: title, description and watch overrides', async () => {
   assert.deepEqual([d.created[0].title, d.watched.length], ['T', 1], 'empty strings fall back');
 });
 
+test('openSequencePr: a pull request that was open already keeps the Watch setting it has', async () => {
+  const view = { id: 'seq_0123456789ab', title: 'T', sourceBranch: 'main', members: [{ position: 1, title: 'a', state: 'done', run: 'b1' }] };
+  const w = fakes({ states: { b1: kept('b1') }, result: { ok: true, pr: { url: 'https://github.com/o/r/pull/9', number: 9, state: 'OPEN', existed: true } } });
+  const r = await seqPr.openSequencePr(view, { actor: 'ana' }, w.deps);
+  assert.deepEqual([r.ok, r.existed, w.watched], [true, true, []]);
+});
+
 test('openSequencePr of a growing sequence: the planning run is never the head and gets no record', async () => {
   const view = { id: 'seq_0123456789ab', title: 'Team accounts', sourceBranch: 'main', members: [
     { position: 1, title: 'Plan: Team accounts', state: 'done', run: 'p1', plans: true },
     { position: 2, title: 'Roles', state: 'done', run: 'b2' }, { position: 3, title: 'Invites', state: 'done', run: 'b3' }] };
-  // Only the planning run's branch is kept: there is nothing to ship.
   const none = fakes({ states: { p1: kept('p1'), b2: kept('b2', { branchKept: false }), b3: kept('b3', { branchKept: false }) } });
   assert.deepEqual(await seqPr.openSequencePr(view, { actor: 'ana' }, none.deps), { ok: false, error: 'the runs committed no work' });
   const w = fakes({ states: { p1: kept('p1'), b2: kept('b2'), b3: kept('b3') }, reviews: { p1: [{ kind: 'impl', cycle: 1, summary: 'plans' }] } });
@@ -233,7 +230,7 @@ test('the route module: the ended event and Cancel the rest reach the PR finishe
     assert.equal(r.status, 200);
     assert.deepEqual(calls, ['seq_0123456789ab', id]);
   } finally { finish.setPrAutoFinisher(was); }
-  assert.equal(typeof routes.noteSequenceStatesNow, 'function');
+  assert.equal(typeof mod._testing.ctx.runSequences.noteSequenceStatesNow, 'function');
 });
 
 test('lastReviewSummary: the highest impl cycle with a summary; plan reviews and empty summaries are skipped', () => {

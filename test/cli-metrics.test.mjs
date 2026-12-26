@@ -1,4 +1,3 @@
-// test/cli-metrics.test.mjs
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -9,16 +8,15 @@ import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { useGitSandbox, makeOrigin, cloneAs, branchFiles } from './helpers/metrics-git.mjs';
 import { addProject } from '../src/core/projects.mjs';
-import { enableTeamMetrics, writeOutbox } from '../src/core/metrics/sync.mjs';
+import { projectKey } from '../src/core/store.mjs';
+import { readTeamMetricsPrefs } from '../src/core/config.mjs';
+import { discoverProject, enableTeamMetrics, writeOutbox } from '../src/core/metrics/sync.mjs';
 import { makeRecord } from './fixtures/team-metrics/records.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLI = resolve(__dirname, '..', 'src', 'cli', 'worca-cc.mjs');
 
-// useGitSandbox pins HOME/USERPROFILE/GIT_CONFIG_GLOBAL and useTempHome pins WORCA_HOME,
-// both by mutating process.env — the spawned CLI child inherits process.env, so it sees
-// the same project store, outbox and git identity as this test process.
 useGitSandbox(before, after);
 useTempHome(after);
 
@@ -48,7 +46,6 @@ test('worca metrics help / push with nothing pending / unknown verb', async () =
 });
 
 test('worca metrics push flushes a real outbox against a bare origin', { skip: process.platform === 'win32' }, async () => {
-  // Same WORCA_HOME as the child process, so the CLI sees this outbox and this project row.
   const root = tmpDir('worca-cli-metrics-root-');
   const bare = makeOrigin(root, 'billing-api');
   const dir = cloneAs(root, 'machineA', bare, 'billing-api');
@@ -65,6 +62,21 @@ test('worca metrics push flushes a real outbox against a bare origin', { skip: p
   rmSync(root, { recursive: true, force: true });
 });
 
+test('worca metrics push finds out that a teammate turned team metrics on, also with nothing to push', { skip: process.platform === 'win32' }, async () => {
+  const root = tmpDir('worca-cli-metrics-mate-');
+  const bare = makeOrigin(root, 'ledger-api');
+  const dir = cloneAs(root, 'machineA', bare, 'ledger-api');
+  await addProject({ name: 'ledger-api', path: dir });
+  await discoverProject(dir, { now: Date.now() - 2 * 3_600_000 });
+  const enabledHere = () => readTeamMetricsPrefs(projectKey(dir)).enabled;
+  assert.equal(enabledHere(), false);
+  await enableTeamMetrics(cloneAs(root, 'machineB', bare, 'ledger-api'), { mode: 'here', attribution: 'git-user' });
+  const r = await runCli(['metrics', 'push']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(enabledHere(), true);
+  rmSync(root, { recursive: true, force: true });
+});
+
 test('worca metrics migrate-actors: help lists it; --name is repeatable; rewrites, then nothing to do; no names refused; names never printed', { skip: process.platform === 'win32' }, async () => {
   const help = await runCli(['metrics', 'help']);
   assert.match(help.stdout, /migrate-actors/);
@@ -75,7 +87,7 @@ test('worca metrics migrate-actors: help lists it; --name is repeatable; rewrite
   await enableTeamMetrics(dir, { mode: 'here', attribution: 'git-user' });
   await writeOutbox('migrate-api', makeRecord({ id: 'mig0000a', actor: 'ada@example.com' }));
   await writeOutbox('migrate-api', makeRecord({ id: 'mig0000b', actor: 'Bob Builder', startedAt: '2026-09-16T10:00:00Z' }));
-  assert.equal((await runCli(['metrics', 'push', '--project', dir])).code, 0);   // a dry run does not flush: the records must be on the branch
+  assert.equal((await runCli(['metrics', 'push', '--project', dir])).code, 0);
   const none = await runCli(['metrics', 'migrate-actors', '--project', dir]);
   assert.equal(none.code, 1);
   assert.match(none.stdout, /✗ migrate-api: no-names/);

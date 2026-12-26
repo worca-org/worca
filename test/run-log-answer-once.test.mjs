@@ -1,18 +1,12 @@
-// test/run-log-answer-once.test.mjs
-// A step's answer is logged once: the result event's text is skipped when it only repeats the turn's own messages
-// (Claude Code: the last message; Codex / Gemini / Goose / Copilot / Cursor: joined with '\n'; OpenCode: a blank line).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 
-// As the orchestrator sets them: a v2 row's step key is its execution id.
 const X1 = { executionId: 'x:n_impl:1', stepKey: 'x:n_impl:1' };
 const X2 = { executionId: 'x:n_rev:1', stepKey: 'x:n_rev:1' };
 const text = (t, extra = {}) => ({ type: 'text', text: t, parentId: null, from: 'assistant', blocks: [t], ...extra });
 const result = (t, extra = {}) => ({ type: 'result', text: t, isError: false, costUsd: 0, ...extra });
 
-/** The info rows the agent's own source logged, for [role, event, attr] tuples through ONE orchestrator. A tuple
- *  whose role is a function runs it on the orchestrator instead (a step ending with no result). */
 function answers(events) {
   const orch = createOrchestrator({ projectDir: '/tmp/proj', claude: { mock: true } });
   const logs = [];
@@ -61,10 +55,10 @@ test('a sub-agent\'s text is not the step\'s answer: the main result is still lo
 test('per step execution and per turn: another step, or a resumed turn, is judged on its own messages', () => {
   const rows = answers([
     ['implementer', text('980'), X1],
-    ['reviewer', result('980'), X2],            // another execution: its own result, logged
-    ['implementer', result('980'), X1],         // repeats X1's message: skipped
-    ['implementer', text('again'), X1],         // a resumed turn of X1
-    ['implementer', result('980'), X1],         // the earlier turn's text no longer counts: logged
+    ['reviewer', result('980'), X2],
+    ['implementer', result('980'), X1],
+    ['implementer', text('again'), X1],
+    ['implementer', result('980'), X1],
   ]);
   assert.deepEqual(rows, [['implementer', '980'], ['reviewer', '980'], ['implementer', 'again'], ['implementer', '980']]);
 });
@@ -85,7 +79,7 @@ test('a step that ends with no result (paused, stopped, failed, retried) leaves 
   const rows = answers([
     ['implementer', text('980'), X1],
     [(o) => { o._closeOpenTurns(X1.stepKey); left = o._answerTexts?.has(X1.executionId); }],
-    ['implementer', result('980'), X1],       // the next turn's result: nothing of the ended turn counts, so it is logged
+    ['implementer', result('980'), X1],
   ]);
   assert.equal(left, false);
   assert.deepEqual(rows, [['implementer', '980'], ['implementer', '980']]);

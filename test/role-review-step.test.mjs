@@ -1,6 +1,3 @@
-// test/role-review-step.test.mjs — the engine role-review step (src/shared/graph/role-review-step.mjs): the spec and
-// its one predicate, every refusal message, which roles run, and the moved round helpers on roles that are not
-// Shaper perspectives. Plus the needle: the orchestrator holds one expand and one finish, neither Shaper-specific.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -206,7 +203,6 @@ test('coverage spec with no roles materialises the 4 provider roles', () => {
   assert.equal(rr.checklist, 'coverage');
 });
 
-// Shaper requirements s3 (D1, D2): a finding naming an agreed requirement is a concern for the person, never blocking.
 const AGREED = { requirementIds: ['R-po-1', 'R-sec-2'] };
 const concernVerdict = { issues: [{ severity: 'major', title: 'Export needs a server', fix: 'Drop it', requirement: 'R-po-1' },
   { severity: 'major', title: 'Missing test', fix: 'Add it' }] };
@@ -275,14 +271,11 @@ test('secondOpinion: names a declared role (or a provider role); normalized only
   assert.match(roleReviewIssues({ roleReview: { ...picked, secondOpinion: 'nobody' } })[0], /^roleReview\.secondOpinion "nobody" names no role of this review \(roles: product, /);
 });
 
-// Small runs B3 (D5): a picked role the node does not declare still runs when the provider names it.
-// The requirements review's node config as the old wf_shape_req had it (its constant left in plan 08, 08-12a).
 test('runningRoles: a requirements review runs a picked Compliance; without it, or without pickedRole, as today', () => {
   const spec = roleReviewOf({ roleReview: { source: 'picked', target: 'requirements', checklist: 'requirements', sink: 'refiner' } });
   assert.deepEqual(runningRoles(spec, ['product', 'compliance']).map((r) => [r.key, r.label]), [['product', 'Product'], ['compliance', 'Compliance']]);
   assert.deepEqual(runningRoles(spec, ['product']).map((r) => r.key), ['product']);
   assert.equal(typeof ROLE_CHECKLISTS.requirements.pickedRole, 'function');
-  // A provider without pickedRole (the coverage checklist) and no provider at all: the declared roles only, as today.
   assert.equal(ROLE_CHECKLISTS.coverage.pickedRole, undefined);
   const declared = { roles: [{ key: 'product', label: 'Product' }], source: 'picked', target: 'requirements', sink: 'refiner' };
   assert.deepEqual(runningRoles(declared, ['product', 'compliance']).map((r) => r.key), ['product'], 'no provider: declared roles only');

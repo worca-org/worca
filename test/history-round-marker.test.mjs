@@ -1,6 +1,3 @@
-// test/history-round-marker.test.mjs — the History wire carries a round's marker (pr-fix-rounds-stacking plan Task 1):
-// rowToHistoryEntry's `roundOf` = { pipelineId, round, request, by?, kinds?, outcome? } from branch.roundOf, omitted for
-// round 1, a plain run and a malformed marker. The `lite` (archived) path keeps it too (D4).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';

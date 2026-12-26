@@ -1,7 +1,3 @@
-// test/ask-capture-runner.test.mjs — tools/ask-capture-fixtures.mjs records the RAW
-// stream-json frames of a turn (the fixtures are raw captures). runClaude emits the
-// normalized vocabulary, so the tool must spawn through the Claude adapter's raw
-// entry point; this pins that with a fake claude.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, chmodSync, rmSync } from 'node:fs';

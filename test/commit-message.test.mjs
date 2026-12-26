@@ -1,4 +1,3 @@
-// test/commit-message.test.mjs — the run commit message (#1143): builder, parsers, readers.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile, rm, symlink } from 'node:fs/promises';
@@ -6,6 +5,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
+import { getDb } from '../src/core/db.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { artifactPaths, recordArtifact, writeReview, newestPlanPath } from '../src/core/artifacts.mjs';
 import {
@@ -278,7 +278,7 @@ test('readCommitSummary: the cached overview, then the latest impl review, else 
 
   const b = await seededRun('review');
   await writeFile(join(b.dir, 'task.md'), 'PROMPT-CANARY');
-  await writeReview(b.id, 'plan', 3, { issues: [], summary: 'Plan review text.' });   // a later cycle of another kind
+  await writeReview(b.id, 'plan', 3, { issues: [], summary: 'Plan review text.' });
   await writeReview(b.id, 'impl', 1, { issues: [], summary: 'First pass.' });
   await writeReview(b.id, 'impl', 2, { issues: [], summary: 'Second pass: the fix is in place.' });
   assert.equal(await readCommitSummary({ pipelineId: b.id, pipelineDir: b.dir, storeRoot: b.root }), 'Second pass: the fix is in place.');
@@ -288,4 +288,11 @@ test('readCommitSummary: the cached overview, then the latest impl review, else 
   assert.equal(await readCommitSummary({ pipelineId: c.id, pipelineDir: c.dir, storeRoot: c.root }), '');
   assert.equal(await readCommitSummary({}), '');
   assert.equal(await readCommitSummary({ pipelineId: 'nope', pipelineDir: '/nonexistent', storeRoot: '/nonexistent' }), '');
+});
+
+test('readCommitSummary: a database that cannot be read leaves the summary out and stops no commit', async () => {
+  const { id, dir, root } = await seededRun('broken database');
+  getDb().exec('ALTER TABLE reviews RENAME TO reviews_away');
+  try { assert.equal(await readCommitSummary({ pipelineId: id, pipelineDir: dir, storeRoot: root }), ''); }
+  finally { getDb().exec('ALTER TABLE reviews_away RENAME TO reviews'); }
 });

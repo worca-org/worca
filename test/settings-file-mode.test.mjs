@@ -1,5 +1,3 @@
-// test/settings-file-mode.test.mjs — settings.json is owner-only (0600) on POSIX: written so, and tightened at
-// every CLI and server start, leftover temp copies included.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync, statSync, chmodSync, rmSync } from 'node:fs';
@@ -25,7 +23,6 @@ const settings = () => import('../src/core/settings.mjs');
 const seed = (mode, file = FILE) => { mkdirSync(DIR, { recursive: true }); writeFileSync(file, '{}\n'); chmodSync(file, mode); };
 const reset = () => rmSync(DIR, { recursive: true, force: true });
 
-/** Captures console.warn lines for the duration of `fn`. */
 function warnings(fn) {
   const lines = [];
   const orig = console.warn;
@@ -58,12 +55,31 @@ test('a 0644 file is tightened; 0600, missing and win32 change nothing', POSIX, 
   assert.equal(modeOf(FILE), 0o644);
 });
 
+test('a folder at the path is left as it is: with 0600 it could not be opened again', POSIX, async () => {
+  const { tightenSettingsFileMode } = await settings();
+  reset(); mkdirSync(FILE, { recursive: true }); chmodSync(FILE, 0o755);
+  assert.deepEqual(tightenSettingsFileMode(), { changed: false, reason: 'already' });
+  assert.equal(modeOf(FILE), 0o755);
+  rmSync(FILE, { recursive: true });
+});
+
 test('a leftover settings.json temp copy is tightened too', POSIX, async () => {
   const { tightenSettingsFileMode } = await settings();
   reset(); seed(0o600); seed(0o644, TMP); seed(0o644, join(DIR, 'settings.json.notes.tmp'));
   assert.deepEqual(tightenSettingsFileMode(), { changed: true });
   assert.equal(modeOf(TMP), 0o600);
   assert.equal(modeOf(join(DIR, 'settings.json.notes.tmp')), 0o644, 'only the 8-hex-digit temp form');
+});
+
+test('a temp copy that a save renames away meanwhile does not leave the other copies open to others', POSIX, async () => {
+  const { tightenSettingsFileMode } = await settings();
+  const copies = [TMP, join(DIR, 'settings.json.5e6f7a8b.tmp')];
+  reset(); seed(0o600);
+  for (const copy of copies) seed(0o644, copy);
+  let gone = null;
+  const stat = (p) => { if (copies.includes(p)) { gone ??= p; if (p === gone) rmSync(p); } return statSync(p); };
+  assert.deepEqual(tightenSettingsFileMode({ stat }), { changed: true });
+  assert.equal(modeOf(copies.find((p) => p !== gone)), 0o600);
 });
 
 test('a 0644 temp copy with no settings.json is tightened, and the answer is still missing', POSIX, async () => {
@@ -83,7 +99,6 @@ test('an fs error warns once, names the code and never throws', POSIX, async () 
     assert.deepEqual(result, { changed: false, reason: 'error', code });
     assert.deepEqual(lines, [`[worca] could not make settings.json owner-only (${code}); run chmod 600 on it or fix its owner`]);
   }
-  // A failure on the temp copy alone: still one warning, no throw.
   reset(); seed(0o600); seed(0o644, TMP);
   const chmod = (p, m) => { if (p.endsWith('.tmp')) throw Object.assign(new Error('EPERM'), { code: 'EPERM' }); chmodSync(p, m); };
   const { result, lines } = warnings(() => tightenSettingsFileMode({ chmod }));

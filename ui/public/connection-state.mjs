@@ -1,8 +1,5 @@
-// ui/public/connection-state.mjs — runs redesign §5a.2: one "server unreachable" state for the whole page. The socket's
-// close reports lost(), the next hello reports back(); "down" only after delayMs, so a routine reconnect never flashes.
 export const OFFLINE_TEXT = "Can't reach the Worca server. Your runs keep going there; this page catches up when it is back.";
 
-// The default timers resolve the global at call time, so a test's mocked clock drives an instance made at boot.
 export function createConnection({ delayMs = 3000, setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = (t) => clearTimeout(t),
   onChange = () => {} } = {}) {
   let down = false;
@@ -22,13 +19,12 @@ export function createConnection({ delayMs = 3000, setTimer = (fn, ms) => setTim
   };
 }
 
-/** Paint (idempotent) the one banner into `host`. Hidden while the session-expired alert is up. */
 export function paintConnectionBanner(host, down, { onRetry = null } = {}) {
   if (!host) return;
   const doc = host.ownerDocument;
   const show = !!down && !doc.querySelector('.session-expired');
   host.hidden = !show;
-  if (onRetry) host.__onRetry = onRetry;   // a later paint may hand a new handler
+  if (onRetry) host.__onRetry = onRetry;
   if (!show || host.__cb) return;
   host.classList.add('conn-banner');
   host.setAttribute('role', 'status');

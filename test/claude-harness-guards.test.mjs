@@ -1,6 +1,3 @@
-// test/claude-harness-guards.test.mjs — the Claude-harness fixes the live suite (test/live) found
-// after the multi-harness merge: another engine's model never reaches a Claude run or a Claude
-// chat's workflow card, and a gateway's 403 reads as an auth failure with its own text.
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';

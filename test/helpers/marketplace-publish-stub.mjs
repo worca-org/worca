@@ -1,6 +1,3 @@
-// test/helpers/marketplace-publish-stub.mjs
-// Preloaded with `node --import` by the CLI spawn tests: the marketplace publisher talks to local
-// bare repos (WORCA_TEST_MKT_REMOTES = JSON {hostedUrl: localPath}) and a scripted forge.
 import { _testing } from '../../src/core/marketplace-publish.mjs';
 import { stripHostCredentials } from '../../src/core/host-credentials.mjs';
 

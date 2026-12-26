@@ -1,10 +1,9 @@
-// test/railway-tools.test.mjs — tools/railway/worca-railway.mjs: targets, redaction, image refs,
-// argument parsing, and the secret rules (values never on a command line or in output; names-only
-// listings; --service always explicit; --yes for every change). Railway, ssh and HTTP are faked.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { inspect } from 'node:util';
 import {
   parseEnvFile, loadTarget, redact, imageRef, main,
 } from '../tools/railway/worca-railway.mjs';
@@ -43,14 +42,15 @@ test('imageRef: versions expand, full refs validate, :latest is refused', () => 
   for (const bad of ['', 'worca', 'ghcr.io/me/worca', 'ghcr.io/me/worca:tag;rm -rf /', '$(id)']) assert.throws(() => imageRef(t, bad), /not an image reference/, bad);
 });
 
-/** A fake world: railway (api + variable + ssh config), ssh, npm, docker; records every call. */
-function world({ vars = { GH_TOKEN: SECRET, WORCA_MOCK: '1', SEALED: null, RAILWAY_X: 'y' }, image = 'ghcr.io/worca-org/worca:1.4.0', stdin = '', fetchImpl } = {}) {
+function world({ vars = { GH_TOKEN: SECRET, WORCA_MOCK: '1', SEALED: null, RAILWAY_X: 'y' }, image = 'ghcr.io/worca-org/worca:1.4.0', stdin = '', fetchImpl, answer = () => null } = {}) {
   const calls = [];
   const out = [];
   let img = image;
   let n = 0;
   const exec = async (cmd, args, opts = {}) => {
     calls.push({ cmd, args, input: opts.input ?? null });
+    const own = answer(cmd, args);
+    if (own) return { stdout: '', stderr: '', ...own };
     if (cmd === 'railway' && args[0] === 'api') {
       const q = args[1];
       const v = JSON.parse(args[3]);
@@ -73,6 +73,18 @@ function world({ vars = { GH_TOKEN: SECRET, WORCA_MOCK: '1', SEALED: null, RAILW
 }
 
 const allArgs = (calls) => calls.map((c) => c.args.join(' ')).join('\n');
+
+test('help, --help and no command at all print every command, without a target', async () => {
+  const commands = ['targets', 'status', 'logs', 'verify', 'ssh', 'upgrade', 'rollback', 'deploy-branch', 'redeploy', 'set', 'unset', 'mock'];
+  for (const argv of [['help'], ['--help'], []]) {
+    const w = world();
+    assert.equal(await main(argv, w.ctx), 0);
+    assert.match(w.text(), /node tools\/railway\/worca-railway\.mjs <command> <target>/);
+    for (const cmd of commands) assert.match(w.text(), new RegExp(`^ +${cmd}(?: |$)`, 'm'), cmd);
+    assert.doesNotMatch(w.text(), /^import |^\/\//m);
+    assert.deepEqual(w.calls, []);
+  }
+});
 
 test('status: variable NAMES only (sealed marked), Railway\'s own hidden, logs redacted', async () => {
   const w = world();
@@ -103,6 +115,59 @@ test('set: the value goes on stdin only, never argv or output; --yes, a valid ke
   w = world();
   await main(['set', 't1', 'WORCA_GH_APP_KEY_B64', '--from-file', f, '--yes'], w.ctx);
   assert.equal(w.calls.find((c) => c.args[1] === 'set').input, SECRET);
+});
+
+const ODD_SECRET = 'plain words that redact does not know';
+
+test('set: a failed set gives the exit code only, as what railway wrote can repeat the value', async () => {
+  const w = world({ stdin: ODD_SECRET, answer: (_, args) => (args[1] === 'set' ? { code: 1, stdout: ODD_SECRET, stderr: `bad value: ${ODD_SECRET}` } : null) });
+  await assert.rejects(main(['set', 't1', 'DB_LOGIN', '--yes'], w.ctx), (e) => e.message === 'railway variable set DB_LOGIN failed (exit 1)' && !inspect(e).includes(ODD_SECRET));
+  assert.equal(w.text(), '');
+});
+
+test('a variable list that cannot be read gives an error without any part of it, as it holds the values', async () => {
+  const w = world({ answer: (_, args) => (args[1] === 'list' ? { code: 0, stdout: ODD_SECRET } : null) });
+  await assert.rejects(main(['status', 't1'], w.ctx), (e) => /returned no JSON/.test(e.message) && !inspect(e).includes(ODD_SECRET.slice(0, 5)));
+  assert.ok(!w.text().includes(ODD_SECRET.slice(0, 5)));
+});
+
+test('unset --skip-deploys removes the variable through the API and starts no deployment', async () => {
+  const w = world();
+  assert.equal(await main(['unset', 't1', 'OLD_KEY', '--skip-deploys', '--yes'], w.ctx), 0);
+  assert.equal(w.calls.length, 1);
+  const [api, query, , variables] = w.calls[0].args;
+  assert.equal(api, 'api');
+  assert.match(query, /variableDelete/);
+  assert.deepEqual(JSON.parse(variables), { i: { projectId: 'proj-1', environmentId: 'env-1', serviceId: 'svc-1', name: 'OLD_KEY' } });
+});
+
+const imagesSet = (calls) => calls.filter((c) => c.args[1]?.includes('serviceInstanceUpdate')).map((c) => JSON.parse(c.args[3])).map((v) => [v.s, v.i.source.image]);
+
+test('upgrade goes on when the image history cannot be written', async () => {
+  writeFileSync(join(DIR, 'no-history.env'), TARGET_TEXT);
+  mkdirSync(join(DIR, 'no-history.history'));
+  const w = world();
+  assert.equal(await main(['upgrade', 'no-history', '1.5.0', '--yes'], w.ctx), 0);
+  assert.deepEqual(imagesSet(w.calls), [['svc-1', 'ghcr.io/worca-org/worca:1.5.0']]);
+});
+
+test('upgrade moves the broker first, and leaves worca as it is when the broker does not come up', async () => {
+  writeFileSync(join(DIR, 'with-broker.env'), `${TARGET_TEXT}\nRAILWAY_BROKER_SERVICE=broker\nRAILWAY_BROKER_SERVICE_ID=svc-2`);
+  const image = 'ghcr.io/worca-org/worca:1.5.0';
+  const good = world();
+  assert.equal(await main(['upgrade', 'with-broker', '1.5.0', '--yes'], good.ctx), 0);
+  assert.deepEqual(imagesSet(good.calls), [['svc-2', image], ['svc-1', image]]);
+  const crashed = { data: { deployments: { edges: [{ node: { id: 'd1', status: 'CRASHED', createdAt: new Date(Date.now() + 1000).toISOString() } }] } } };
+  const bad = world({ answer: (_, args) => (args[1].includes('deployments(') && args[3].includes('svc-2') ? { code: 0, stdout: JSON.stringify(crashed) } : null) });
+  assert.equal(await main(['upgrade', 'with-broker', '1.5.0', '--yes'], bad.ctx), 1);
+  assert.deepEqual(imagesSet(bad.calls), [['svc-2', image]]);
+});
+
+test('ssh: each argument reaches the remote shell as one word, also with a space, a quote or a ; in it', { skip: process.platform === 'win32' && 'needs a POSIX shell' }, async () => {
+  const w = world();
+  assert.equal(await main(['ssh', 't1', '--', 'printf', '%s\\n', 'a b; echo second', "it's", '$HOME'], w.ctx), 0);
+  const remote = w.calls.find((c) => c.cmd === 'ssh').args.at(-1);
+  assert.equal(execFileSync('/bin/sh', ['-c', remote], { encoding: 'utf8' }), "a b; echo second\nit's\n$HOME\n");
 });
 
 test('verify: anonymous goes to sign-in; the service token headers are used and never printed', async () => {

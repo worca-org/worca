@@ -1,13 +1,3 @@
-// src/shared/flags/registry.mjs — the ONE list of feature flags (docs/feature-flags.md).
-// Browser-safe: no node builtins, no imports. Served at /src/shared, so the server, the UI, the
-// tests and the docs all read this same module (D1). Nothing is a flag unless it is listed here.
-//
-// Entry fields: key (camelCase), title, description (one line), stage (experimental | beta |
-// retiring), default (experimental: always false; beta: may be true; retiring: the value it is
-// forced to), owner (GitHub handle), since (version), added (YYYY-MM-DD), reviewBy (YYYY-MM-DD, at
-// most FLAG_REVIEW_DAYS after added — or after extendedOn, which needs an extendReason), docs
-// (optional docs/*.md), requires (optional: other flag keys that must be on).
-
 export const FLAG_STAGES = Object.freeze(['experimental', 'beta', 'retiring']);
 export const FLAG_KEY_RE = /^[a-z][a-zA-Z0-9]{2,40}$/;
 export const FLAG_REVIEW_DAYS = 90;
@@ -15,18 +5,6 @@ export const FLAG_REVIEW_DAYS = 90;
 const entry = (f) => Object.freeze({ ...f, requires: Object.freeze([...(f.requires || [])]) });
 
 export const FLAGS = Object.freeze([
-  // Proves the system end to end until a real feature uses it; the first real flag's PR removes it.
-  entry({
-    key: 'flagsDemo',
-    title: 'Flags demo',
-    description: 'Shows a note on this tab. It proves Labs switches work; the first real Labs feature replaces it.',
-    stage: 'experimental',
-    default: false,
-    owner: 'e-angelov',
-    since: '1.11.0',
-    added: '2026-10-11',
-    reviewBy: '2027-01-09',
-  }),
   entry({
     key: 'commandSummaries',
     title: 'Command summaries',
@@ -151,25 +129,23 @@ export const FLAGS = Object.freeze([
   }),
 ]);
 
+export const REMOVED_FLAGS = Object.freeze([
+  'chatRunReplies', 'chatWidgets', 'chatsColumn', 'flagsDemo', 'proposedPerspectives', 'rail', 'runPresets', 'runTags',
+  'shapeFirst', 'shapeRequirements', 'shaperSmallRuns',
+]);
+export const UPGRADED_FLAGS = Object.freeze(['corporateProxy', 'gitAutomations', 'keepAwake', 'secretVault']);
+export const wasFlag = (key) => REMOVED_FLAGS.includes(key) || UPGRADED_FLAGS.includes(key);
+
 const BY_KEY = new Map(FLAGS.map((f) => [f.key, f]));
-/** The registry entry for `key`, or null. */
 export function flagByKey(key) { return BY_KEY.get(key) || null; }
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-/** 'YYYY-MM-DD' → whole UTC days since the epoch; NaN for anything that is not a real date. */
 function dayNum(s) {
   if (typeof s !== 'string' || !DATE_RE.test(s)) return NaN;
   const t = Date.parse(`${s}T00:00:00Z`);
   return Number.isNaN(t) || new Date(t).toISOString().slice(0, 10) !== s ? NaN : t / 86400000;
 }
 
-/**
- * Every problem with a registry list, as human-readable lines ([] = healthy). Pure: `today`
- * (YYYY-MM-DD) is passed in, so the "past its review date" rule is testable; omit it to skip that rule.
- * @param {ReadonlyArray<object>} list
- * @param {{today?:string}} [o]
- * @returns {string[]}
- */
 export function registryProblems(list, { today } = {}) {
   const out = [];
   const byKey = new Map(list.map((f) => [f && f.key, f]));
@@ -202,7 +178,7 @@ export function registryProblems(list, { today } = {}) {
     }
     if (today && !Number.isNaN(review) && review < dayNum(today)) {
       p(`past its review date ${f.reviewBy}: graduate it (delete the flag and its uses), move it on a stage, `
-        + 'extend it (extendedOn + extendReason) or remove it');
+        + 'extend it (extendedOn + extendReason) or remove it. A key that goes is added to REMOVED_FLAGS or UPGRADED_FLAGS');
     }
     if (f.docs !== undefined && !(typeof f.docs === 'string' && /^docs\/[\w./-]+\.md$/.test(f.docs))) p('docs must be a docs/*.md path');
     for (const r of f.requires || []) {
@@ -211,7 +187,7 @@ export function registryProblems(list, { today } = {}) {
       else if (byKey.get(r).stage === 'retiring') p(`requires retiring flag ${JSON.stringify(r)}`);
     }
   }
-  const state = new Map();   // key -> 1 visiting | 2 done
+  const state = new Map();
   const visit = (k, path) => {
     if (state.get(k) === 2) return;
     if (state.get(k) === 1) { out.push(`requires cycle: ${[...path.slice(path.indexOf(k)), k].join(' → ')}`); return; }

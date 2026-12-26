@@ -1,4 +1,3 @@
-// test/session-host-guard.test.mjs — the host-only hook refuses the main agent's own tools, never a sub-agent's.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -24,7 +23,6 @@ test('the settings entry runs this file; the CLI half denies with the hook proto
   assert.equal(junk.stdout.trim(), '');
 });
 
-// ── v2 ──
 const run = (payload, args = [], env = {}) => spawnSync(process.execPath, [FILE, ...args],
   { input: typeof payload === 'string' ? payload : JSON.stringify(payload), env: { ...process.env, WORCA_SESSION_GUARD_FIELD: '', ...env }, encoding: 'utf8' });
 
@@ -52,6 +50,15 @@ test('v2 — the hook command: node, this file and the field as quoted arguments
   assert.equal(run({ tool_name: 'Write', agent_id: 'a1' }, ['agent_id']).stdout, '', 'a sub-agent\'s call: silent allow');
   assert.equal(run({ tool_name: 'Agent' }, ['agent_id']).stdout, '');
   assert.equal(run({ tool_name: 'Write' }).stdout, '', 'no field anywhere: allow');
+});
+
+test('the hook command names a Windows path with forward slashes, so no shell has to undo doubled backslashes', () => {
+  const real = process.execPath;
+  process.execPath = 'C:\\Program Files\\nodejs\\node.exe';
+  try {
+    const { command } = sessionHostGuardSettings({ field: 'agent_id' }).hooks.PreToolUse[0].hooks[0];
+    assert.ok(command.startsWith('"C:/Program Files/nodejs/node.exe" "'), command);
+  } finally { process.execPath = real; }
 });
 
 test('v3 — S3 records the context field comma-joined: any listed name present marks a sub-agent\'s call', () => {

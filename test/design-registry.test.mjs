@@ -1,9 +1,3 @@
-// test/design-registry.test.mjs
-// P2 Task 17: the `createDesignBuilds` registry. Running builds in memory, every open one in `live()`, the start
-// refusals and their order (M10), the global agent cap, Stop and Continue through rehydrated builds (L2.6), row-built
-// snapshots for a late joiner, and the owner lookup `broadcast` calls for every frame. One home per file: `live()`
-// reads every open row, and earlier rows leave paused builds open, so rows filter by design.
-
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -22,9 +16,7 @@ import { createAgent, createBuild, deleteDesign, getAgent, getBuild, getDesign, 
 useDesignEnv(after);
 const mk = (over = {}) => { const frames = []; const r = createDesignBuilds({ broadcast: (f) => frames.push(f), deps: { staggerMs: 0, retryDelayMs: 0 }, ...over }); return { r, frames }; };
 const status = (n) => (e) => e.status === n;
-// One home per file: live() reads every open row, and earlier tests leave paused builds open. Filter by design.
 const liveOf = (r, d, opts) => r.live(opts).filter((x) => x.designId === d.id);
-/** A pin as P5 sends it (M10); `pinsBlock` renders up to six and refuses a longer list, so `Array(7).fill(PIN)` is a 422. */
 const PIN = { id: 'p1', path: 'sections/hero/index.html', tag: 'h1', text: 'Hi', html: '<h1>Hi</h1>' };
 
 test('M10: start resolves {buildId, round, kind} at once, before the build ends', async () => {
@@ -165,9 +157,7 @@ test('a change round needs a plan and known sections; it returns kind change', a
   const got = await r.start({ designId: d.id, instruction: 'x', sections: ['hero'], needsLead: false, by: 'local' });
   assert.deepEqual([got.round, got.kind], [2, 'change']);
   await r.settled();
-  // more than six pins -> 422, before any round starts
   await assert.rejects(r.start({ designId: d.id, instruction: 'x', sections: ['hero'], pins: Array(7).fill(PIN), by: 'local' }), status(422));
-  // no sections and no needsLead -> a lead round
   const lead = await r.start({ designId: d.id, instruction: 'Warmer', brief: 'ignored', by: 'local' });
   assert.deepEqual([lead.round, lead.kind], [3, 'change']);
   await r.settled();
@@ -246,7 +236,6 @@ test('stopBuild stops a running build, closes a paused one, and is a no-op on a 
   assert.equal(frames.filter((f) => f.type === 'design-build' && f.buildId === a.buildId && f.status === 'stopped').length, 1, 'a finished build sends nothing');
 });
 test('stopBuild of a running build signals it and resolves at once', async () => {
-  // The lead's process ends only once `open` resolves, so "at once" is the build still in memory after the await.
   let open; const gate = new Promise((res) => { open = res; });
   const { r } = mk({ deps: { staggerMs: 0, runClaude: (o) => { const ctl = new AbortController(); o.signal.addEventListener('abort', () => { gate.then(() => ctl.abort()); }, { once: true }); return runClaude({ ...o, signal: ctl.signal, mock: true }); } } });
   const { buildId } = await r.start({ designId: newDesign().id, brief: 'MOCK_HANG_LEAD', by: 'local' });
@@ -345,32 +334,25 @@ test('snapshotFor from rows: planRev and canvas from a valid plan only, stats fr
   assert.equal(s.build.stats.elapsedMs, Date.parse(row.endedAt) - Date.parse(row.startedAt), 'elapsedMs from the row times');
   assert.ok(s.build.stats.elapsedMs > 0);
   r.continueBuild({ designId: d.id, buildId: first.buildId, by: 'local' }); await r.settled();
-  // A lead-less change round paused before its first spawn: its section carries a `todo` in the row, and no lead
-  // applied a round, so planRev stays 1.
   const ch = await r.start({ designId: d.id, instruction: 'Bolder', sections: ['hero'], needsLead: false, by: 'local' });
   r.pauseAll(); await r.settled();
   assert.ok(getBuild(ch.buildId).sections.some((x) => x.todo), 'the row holds a todo');
-  // An add with no build yet is marked `unbuiltAdd` in the row, and a grown scene's `regrow` (sound P2) sits there too:
-  // neither leaves the engine.
   updateBuild(ch.buildId, { sections: getBuild(ch.buildId).sections.map((x) => (x.id === 'hero' ? { ...x, regrow: { from: 4, to: 12.8, rework: true } } : { ...x, unbuiltAdd: true })) });
   const c = r.snapshotFor(ch.buildId);
   assert.deepEqual([c.build.kind, c.build.status, c.plan.planRev, c.plan.canvas], ['change', 'paused', 1, { w: 1440 }]);
   const internal = (x) => 'todo' in x || 'unbuiltAdd' in x || 'regrow' in x;
   assert.ok(!c.sections.some(internal) && !c.plan.sections.some(internal), 'todo, unbuiltAdd and regrow never leave the engine');
   await r.stopBuild(ch.buildId);
-  // A change round whose lead applied its round reads planRev 2 (a finished build takes the row path too).
   const f = newDesign();
   await r.start({ designId: f.id, brief: 'MOCK_SECTIONS=1', by: 'local' }); await r.settled();
   const lr = await r.start({ designId: f.id, instruction: 'Warmer', by: 'local' });
   await r.settled();
   assert.equal(getBuild(lr.buildId).status, 'done');
   assert.deepEqual([r.snapshotFor(lr.buildId).build.kind, r.snapshotFor(lr.buildId).plan.planRev], ['change', 2]);
-  // With no plan held (the lead never wrote one), canvas is null and planRev 0.
   const e = newDesign(); const hung = await r.start({ designId: e.id, brief: 'MOCK_HANG_LEAD', by: 'local' });
   r.pauseAll(); await r.settled();
   const n = r.snapshotFor(hung.buildId);
   assert.deepEqual([n.plan.planRev, n.plan.canvas, n.plan.sections, n.sections, n.agents.length], [0, null, [], [], 1]);
-  // A valid plan.json on disk while the row has no section records is not a held plan: a rehydrate drops it too.
   writeFileSync(join(designWorkDir(e.id), 'plan.json'), readFileSync(join(designWorkDir(f.id), 'plan.json')));
   const held = DesignBuild.rehydrate({ buildId: hung.buildId }).snapshot().plan;
   const disk = r.snapshotFor(hung.buildId).plan;
@@ -416,8 +398,6 @@ test('frameOwner names any design frame owner, design-restored included, and not
   assert.equal(r.frameOwner({ type: 'run-update', designId: d.id }), undefined, 'only design- frames');
   assert.equal(r.frameOwner({ type: 'design-delta', designId: 'd_000000000000' }), false, 'no such design: no viewer gets it (L8.21)');
   assert.equal(r.frameOwner({ type: 'design-delta', designId: newDesign({ createdBy: null }).id }), null, 'ownerless: everyone');
-  // a design created by 'b@x.io' whose build a@x.io started through the registry: frameOwner and live({viewer})
-  // follow 'b@x.io', never the build's by
   const e = newDesign({ createdBy: 'b@x.io' });
   const { buildId } = await r.start({ designId: e.id, brief: 'MOCK_HANG_LEAD', by: 'a@x.io' });
   assert.equal(r.frameOwner({ type: 'design-build', designId: e.id, buildId }), 'b@x.io');
@@ -432,7 +412,6 @@ test('frameOwner caches each owner and each missing design, clears past 5000, an
   assert.equal(r.frameOwner({ type: 'design-file', designId: d.id }), 'a@x.io');
   deleteDesign(d.id);
   assert.equal(r.frameOwner({ type: 'design-file', designId: d.id }), 'a@x.io', 'cached: broadcast reads no row per frame');
-  // Missing designs are cached too (false): these 5002 fill the cache past its cap.
   for (let i = 0; i <= 5001; i++) r.frameOwner({ type: 'design-delta', designId: `d_${String(i).padStart(12, '0')}` });
   assert.equal(r.frameOwner({ type: 'design-file', designId: d.id }), false, 'the cache was cleared past 5000 entries');
   assert.equal(r.frameOwner({ type: 'design-delta', get designId() { throw new Error('read'); } }), false);
@@ -441,7 +420,6 @@ test('frameOwner caches each owner and each missing design, clears past 5000, an
 });
 test('frameOwner: a lookup that throws answers false and is not cached (L8.21)', () => {
   const { r } = mk(); const d = newDesign({ createdBy: 'a@x.io' });
-  // getDesign joins design_cost_ledger: without it the read throws. No build is live here to insert into it.
   prepare('ALTER TABLE design_cost_ledger RENAME TO dcl_off').run();
   try {
     assert.equal(r.frameOwner({ type: 'design-file', designId: d.id }), false, 'unreadable: no viewer gets it');
@@ -550,7 +528,7 @@ test('P5: starting() holds from a hand-off\'s call until its queue settles; a de
   assert.equal(r.starting(d.id), true, 'held from the call, in the same tick');
   assert.equal(r.starting(gone.id), false, 'per design');
   await new Promise((res) => setImmediate(res));
-  deleteDesign(d.id);   // the store alone: the Delete route refuses while starting() is true
+  deleteDesign(d.id);
   release();
   assert.equal(await one, 'one');
   await assert.rejects(two, gone404, 'the queued hand-off re-reads the design once its turn comes');

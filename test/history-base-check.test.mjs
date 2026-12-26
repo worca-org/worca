@@ -1,5 +1,3 @@
-// Base conflicts (#620): the History list carries a short summary of each run's stored base check (no file
-// list; the detail view has it). A workspace row reports its worst member at the top and each member's own.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';

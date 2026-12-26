@@ -1,5 +1,3 @@
-// test/scratch-start.test.mjs
-// `npm start --scratch` starts the UI on a temp WORCA_HOME and a free port.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 

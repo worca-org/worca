@@ -1,12 +1,7 @@
 #!/usr/bin/env node
-// docker/e2b/build.mjs
-// Build worca's E2B sandbox template (docker/e2b/e2b.Dockerfile) through the E2B API.
-// Needs the optional `e2b` package and a reachable E2B API — never run by tests or CI.
-//
-//   E2B_API_KEY=… E2B_API_URL=http://localhost:3000 npm run e2b:build -- [--name worca-agent]
-//        [--cpu 2] [--memory-mb 4096] [--no-cache]
+// Usage: E2B_API_KEY=… [E2B_API_URL=…] npm run e2b:build -- [--name
+// worca-agent] [--cpu 2] [--memory-mb 4096] [--no-cache]
 import { pathToFileURL } from 'node:url';
-// One renderer for this script and the server's project builds (src/core/exec-env/backends/e2b-template.mjs).
 import { renderTemplateDockerfile, pinnedClaudeCodeVersion, cliVersionsLine } from '../../src/core/exec-env/backends/e2b-template.mjs';
 
 export { renderTemplateDockerfile };

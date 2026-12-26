@@ -1,17 +1,14 @@
-// test/api-actions-remote.test.mjs — the Actions gate in remote mode (issue #529, D4).
-// A separate file because REMOTE_MODE is fixed when ui/server.mjs is imported. Remote access
-// is on (WORCA_ALLOWED_HOSTS + Cloudflare Access with a local JWKS, as api-remote-access.test.mjs).
-// fetch() drops a caller-set Host header, so requests that must look remote go through
-// http.request with the public Host; an in-container request is a loopback peer + Host 127.0.0.1.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { writeFile, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { WebSocket } from 'ws';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { TEAM, AUD, CERTS_URL, makeAccessKey, signAccessJwt, certsFetch } from './helpers/access-jwt.mjs';
+import { withPortRangeNoOtherAppUses } from './helpers/own-port-range.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const PUBLIC = 'worca-01.example.com';
@@ -25,7 +22,6 @@ const NODE = `"${process.execPath}"`;
 const git = (cwd, args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
 let homeDir, repo, srv, port, key, id, SRV, RUN;
 
-/** A request through the public Host with a valid Access token (a signed-in person). */
 function remote(method, path, body) {
   const data = body === undefined ? null : JSON.stringify(body);
   return new Promise((res, rej) => {
@@ -42,7 +38,7 @@ function remote(method, path, body) {
     r.end();
   });
 }
-/** A remote request whose answer may be a page (the preview proxy): the body as text. `jwt: false`: no Access token. */
+const remotePost = (path, body) => remote('POST', path, body);
 function remoteRaw(method, path, { headers = {}, jwt = true } = {}) {
   return new Promise((res, rej) => {
     const r = http.request({ host: '127.0.0.1', port, path, method, headers: {
@@ -56,27 +52,11 @@ function remoteRaw(method, path, { headers = {}, jwt = true } = {}) {
     r.end();
   });
 }
-/** A remote WebSocket upgrade: resolves 'open' or rejects with the HTTP status the server answered. */
 function remoteWs(path, { jwt = true } = {}) {
   const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`, { headers: { host: PUBLIC, origin: 'null',
     ...(jwt ? { 'cf-access-jwt-assertion': signAccessJwt(accessKey) } : {}) } });
   return new Promise((res, rej) => { ws.once('open', () => { ws.terminate(); res('open'); }); ws.once('error', rej); });
 }
-/** A loopback page Worca did not start, in a range of its own: minting probes the port (another Worca is refused), so
- *  the preview tests never depend on what this machine runs on 4400–4499. */
-async function withQuietPort(fn) {
-  const { setActionsSettings } = await import('../src/core/settings.mjs');
-  const quiet = http.createServer((q, s) => { s.writeHead(200, { 'content-type': 'text/plain' }); s.end('quiet'); });
-  await new Promise((r) => quiet.listen(0, '127.0.0.1', r));
-  const p = quiet.address().port;
-  await setActionsSettings({ portLow: p, portHigh: p });
-  try { return await fn(p); } finally {
-    await setActionsSettings({ portLow: 4400, portHigh: 4499 });
-    quiet.closeAllConnections();
-    await new Promise((r) => quiet.close(r));
-  }
-}
-/** An in-container request: loopback peer and Host 127.0.0.1 (no identity needed). */
 async function local(method, path, body) {
   const r = await realFetch(`http://127.0.0.1:${port}${path}`, { method,
     headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -166,6 +146,16 @@ test('remote mode: open-in-editor is refused on a hosted deployment (403 ACTIONS
   assert.equal(r.body.code, 'ACTIONS_DISABLED');
 });
 
+test('remote mode: trying an editor or terminal command is refused while actions are off, and the command never runs', async () => {
+  const ran = join(homeDir, 'tried.txt');
+  const line = `${NODE} -e "require('fs').writeFileSync(process.argv[1], 'x')" "${ran}"`;
+  for (const send of [remote, local]) {
+    const r = await send('POST', '/api/actions/launchers/try', { kind: 'editor', line });
+    assert.deepEqual([r.status, r.body.code], [403, 'ACTIONS_DISABLED'], send.name);
+  }
+  assert.equal(existsSync(ran), false);
+});
+
 test('remote mode: the config can still be edited while actions are off (D4)', async () => {
   const r = await remote('PUT', `/api/projects/${key}/actions`, { setup: `${NODE} -e "console.log('installing')"`, actions: [RUN] });
   assert.equal(r.status, 200);
@@ -199,8 +189,8 @@ test('remote mode: the Browser tab\'s preview is refused while actions are off, 
   const mint = await remote('POST', '/api/preview/sessions', { port: 4400 });
   assert.equal(mint.status, 403);
   assert.equal(mint.body.code, 'ACTIONS_DISABLED');
-  await withQuietPort(async (p) => {
-    process.env.WORCA_ACTIONS_REMOTE = '1';   // a token minted while actions were on: the gate, not the token, refuses
+  await withPortRangeNoOtherAppUses(remotePost, async (p) => {
+    process.env.WORCA_ACTIONS_REMOTE = '1';
     const { base } = (await remote('POST', '/api/preview/sessions', { port: p })).body;
     delete process.env.WORCA_ACTIONS_REMOTE;
     const page = await remoteRaw('GET', base, { headers: { origin: 'null' } });
@@ -213,7 +203,7 @@ test('remote mode: the Browser tab\'s preview is refused while actions are off, 
 test('WORCA_ACTIONS_REMOTE=1: a signed-in person reaches the server\'s loopback through the proxy; no sign-in, no preview', async () => {
   process.env.WORCA_ACTIONS_REMOTE = '1';
   try {
-    const mint = await withQuietPort(async (p) => {
+    const mint = await withPortRangeNoOtherAppUses(remotePost, async (p) => {
       const m = await remote('POST', '/api/preview/sessions', { port: p });
       assert.equal(m.status, 201);
       const page = await remoteRaw('GET', m.body.base, { headers: { origin: 'null' } });
@@ -235,7 +225,7 @@ test('hosted: Preview ports is enforced to the Actions range — a stored "all" 
   await new Promise((r) => outside.listen(0, '127.0.0.1', r));
   const p = outside.address().port;
   try {
-    await setActionsSettings({ previewPorts: 'all' });            // planted directly, as an old file or another tool could
+    await setActionsSettings({ previewPorts: 'all' });
     const mint = await remote('POST', '/api/preview/sessions', { port: p });
     assert.equal(mint.status, 403, 'any loopback port on a hosted server is an SSRF into its own services');
     assert.equal(mint.body.code, 'PORT_NOT_ALLOWED');
@@ -271,12 +261,10 @@ test('WORCA_ACTIONS_REMOTE=1 + agent isolation: in-container callers are refused
     assert.equal(inSettings.status, 403);
     assert.equal(inSettings.body.code, 'AGENT_CALLER_BLOCKED');
     assert.equal((await remote('GET', '/api/settings')).body.actions.editor, '');
-    // the config was not replaced by the refused PUT
     assert.equal((await remote('GET', `/api/projects/${key}/actions`)).body.config.actions[0].id, 'run');
 
     const person = await remote('POST', startPath(), {});
     assert.equal(person.status, 200);
-    // G1: a possible agent gets no API at all, so it cannot stop a person's service either.
     const inStop = await local('POST', `/api/runs/${id}/actions/run/stop?projectKey=${key}`, {});
     assert.deepEqual([inStop.status, inStop.body.code], [403, 'AGENT_CALLER_BLOCKED']);
     assert.equal((await remote('POST', `/api/runs/${id}/actions/run/stop?projectKey=${key}`, {})).status, 200);

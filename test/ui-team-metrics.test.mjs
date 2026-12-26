@@ -1,10 +1,3 @@
-// test/ui-team-metrics.test.mjs
-// Team metrics page: the nav entry in both menus, the #team-metrics route and its
-// loader, the scope select + KPI row + sync chip, the decision-36 sequence guard,
-// and the Stats "Team-wide view ->" hint. boot() is a local copy of
-// test/ui-stats.test.mjs's harness (imports, htmlPath/appPath, the WebSocket stub),
-// with a `url` passthrough so the boot-direct row can open straight onto the
-// Team metrics view.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -14,7 +7,6 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -77,7 +69,7 @@ function tmHandler(routes, tmCalls = []) {
     if (u.includes('/api/team-metrics')) tmCalls.push(u);
     if (u.includes('/api/team-metrics/scopes')) return respond(routes.scopes);
     if (u.includes('/api/team-metrics?')) return routes.data ? respond(routes.data) : respond({ error: 'not enabled', code: 'NOT_ENABLED' }, 404);
-    return null; // fall through to boot()'s defaults
+    return null;
   };
 }
 
@@ -110,8 +102,6 @@ test('#team-metrics routes from the sidebar entry (directly below Stats) and ren
       assert.equal(doc.querySelector('section[data-view="team-metrics"]').classList.contains('hidden'), false);
     } },
     { name: 'booting straight to #team-metrics renders the page (module-scope state is declared before boot)', run: async () => {
-      // Guards the §9.4 placement note: declared after the boot block, showView() reads tmState in its
-      // temporal dead zone and the whole app fails to start.
       const { window, tick } = await boot({ url: 'http://localhost:4317/#team-metrics', fetchHandler: tmHandler({ scopes: SCOPES_ON, data: TM_DATA }) });
       await tick(); await tick();
       assert.equal(window.document.querySelectorAll('#tm-body .stat-tile').length, 6);
@@ -176,7 +166,6 @@ const WS_DATA = {
 };
 
 test('a slow scope response never repaints under a newer scope (decision 36)', async () => {
-  // The workspace scope answers slowly; the user switches back to the project scope meanwhile.
   const { window, tick } = await boot({
     fetchHandler: (u) => {
       if (u.includes('/api/team-metrics/scopes')) return respond(SCOPES_ON);
@@ -198,8 +187,6 @@ test('a slow scope response never repaints under a newer scope (decision 36)', a
   pick('project:billing-api-0123abcd');
   await new Promise((r) => setTimeout(r, 250)); await tick(); await tick();
   assert.equal(sel.value, 'project:billing-api-0123abcd');
-  // Without the sequence guard the delayed workspace response lands last and repaints the page:
-  // the workspace-only "Metrics home" hint appears under the project scope's name.
   assert.equal(doc.querySelector('.tm-home-hint'), null);
 });
 
@@ -238,8 +225,6 @@ test('loading: the skeleton paints before the data, the read is deferred, the ch
 });
 
 test('switching back to a scope paints its cached payload at once, dimmed, while the read is out; a new scope gets the skeleton', async () => {
-  // The payload reads are held until the test releases them, and every step waits on the page's
-  // own state: a fixed sleep raced the loader on a loaded CI runner.
   const held = [];
   const { window } = await boot({
     fetchHandler: (u) => {
@@ -363,8 +348,6 @@ test('Team metrics › Cost: Download CSV names the scope, range and key; chip c
   doc.querySelector('#tm-view [data-tm-view="cost"]').click();
   await ctx.tick();
   assert.equal(window.localStorage.getItem('worca.teamMetrics.view'), 'cost');
-  // Stub the download as the replaced .alloc-csv test did: Node's URL (app.js's bare URL/Blob are Node globals here),
-  // restored in finally so later tests in the process keep the real createObjectURL.
   let name = '';
   const orig = [URL.createObjectURL, URL.revokeObjectURL];
   URL.createObjectURL = () => 'blob:x';
@@ -376,7 +359,7 @@ test('Team metrics › Cost: Download CSV names the scope, range and key; chip c
     [URL.createObjectURL, URL.revokeObjectURL] = orig;
   }
   assert.equal(name, 'team-metrics-project-billing-api-0123abcd-this-month-cost-client.csv');
-  assert.match(doc.querySelector('#tm-body .cr-chart-card .card-head small').textContent, /^[A-Z][a-z]{2} 1 – [A-Z][a-z]{2} \d{2}$/);   // "Oct 1 – Oct 31"
+  assert.match(doc.querySelector('#tm-body .cr-chart-card .card-head small').textContent, /^[A-Z][a-z]{2} 1 – [A-Z][a-z]{2} \d{2}$/);
   doc.querySelector('#tm-body .cr-metric [data-metric="hours"]').click();
   assert.ok(window.localStorage.getItem('worca-cc.teamMetrics.cost.v1'));
   assert.equal(window.localStorage.getItem('worca-cc.stats.cost.v1'), null);

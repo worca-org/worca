@@ -1,6 +1,3 @@
-// test/workflow-test-draft-same.test.mjs — U-T7 (F13, D7): a draft whose useFingerprint equals a saved version's is not a
-// new version. testsOverview names the newest such version (draftSameAs) and drops the draft column; testPlan's draft
-// side carries the same check (sameAs).
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile } from 'node:fs/promises';

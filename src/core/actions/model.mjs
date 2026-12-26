@@ -1,6 +1,5 @@
-// Actions (issue #529): the stored shape of a project's setup + actions and a
-// workspace's stacks, validated in ONE place. Pure: no fs, no DB, no spawn.
 import { resolve, relative, isAbsolute, sep } from 'node:path';
+import { portProblem } from '../../shared/actions-ports.mjs';
 
 export const ACTION_KINDS = Object.freeze(['service', 'task']);
 export const READY_KINDS = Object.freeze(['port', 'output', 'immediate']);
@@ -11,8 +10,6 @@ export const DEFAULT_READY_TIMEOUT_MS = 60_000;
 
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
-// {name} or {alias.NAME}; anything else (shell {} / ${X} / unknown names) is left as-is.
-// (?<!\$): `${PORT}` is shell syntax, never a placeholder (D19). Declared before isSafeOpenUrl uses it.
 const PLACEHOLDER_RE = /(?<!\$)\{([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?)\}/g;
 const MAX_ACTIONS = 30;
 const MAX_CMD = 4000;
@@ -24,12 +21,9 @@ const fail = (msg, field) => { throw new ActionConfigError(msg, field); };
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
 
 export function validatePortValue(v) {
-  if (v === 'auto' || v === '' || v == null) return 'auto';
-  const s = String(v).trim();
-  if (!/^\d+$/.test(s)) fail('a port must be "auto" or a whole number');
-  const n = Number(s);
-  if (n < 1024 || n > 65535) fail('a port must be between 1024 and 65535');
-  return n;
+  const problem = portProblem(v);
+  if (problem) fail(problem);
+  return v === 'auto' || v === '' || v == null ? 'auto' : Number(String(v).trim());
 }
 
 function normCwd(raw, field) {
@@ -93,7 +87,6 @@ export function normalizeAction(a, i) {
   };
 }
 
-/** D24: http(s) only. Placeholders are replaced by a dummy port first, so `http://localhost:{PORT}` parses. */
 export function isSafeOpenUrl(raw) {
   if (typeof raw !== 'string' || !raw.trim()) return false;
   try {
@@ -147,7 +140,6 @@ export function resolveCwd(worktreeDir, cwd) {
   return out;
 }
 
-/** D17: order-independent — members are aliased sorted by projectKey, so every page agrees. */
 export function memberAliases(members) {
   const out = {};
   const taken = new Set();
@@ -161,7 +153,6 @@ export function memberAliases(members) {
   return out;
 }
 
-/** Validate stacks against the members' action ids: memberActions = { [projectKey]: [{id, kind}] }. */
 export function normalizeStacks(raw, { memberActions }) {
   const list = Array.isArray(raw?.stacks) ? raw.stacks : [];
   const ids = new Set();
@@ -177,7 +168,6 @@ export function normalizeStacks(raw, { memberActions }) {
       const act = acts.find((a) => a.id === st?.action);
       if (!act) fail(`"${st?.action}" is not an action of that project`, `${field}.steps[${j}].action`);
       if (kind === 'task' && act.kind !== 'task') fail('a task stack can only run task actions', `${field}.steps[${j}].action`);
-      // Step rows are always text (a port value like "http://…{api.PORT}" must not hit validatePortValue).
       const rows = Array.isArray(st?.env) ? st.env.map((r) => ({ ...r, type: 'text' })) : st?.env;
       const env = normEnv(rows, `${field}.steps[${j}]`);
       return { member: st.member, action: act.id, env };

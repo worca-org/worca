@@ -1,20 +1,5 @@
-// src/shared/graph/curves.mjs
-// The wire shape of the FLOW hosts (the Auto pop-up, Ask's cards — rows that
-// wrap) and of the composer's wiring-drag ghost; the canvas, the run monitor and
-// the saved-workflow thumbnails route through lanes.mjs. A wire is ONE smooth
-// cubic that leaves its output horizontally and enters its input horizontally
-// (the Blueprint "spline"); a backward wire between two cards of the SAME row, and
-// a self loop, is a SWOOP of two cubics that passes UNDER the cards, its lowest
-// point SWOOP_DROP below the lowest card it passes — that point anchors the
-// loop's "≤N" pill. Wires may cross cards: the cards are frosted glass above the
-// wire layer. Pure and DOM-free (test/shared-graph-purity.test.mjs).
-// Port of the 2026-10-09 mockup (composer-mockup.html canvas.js `route`).
-
-/** Points per cubic segment: the hit polyline and the fit bounds read them. */
 export const CURVE_SAMPLES = 16;
-/** px between the lowest card a swoop passes and the swoop's lowest point. */
 export const SWOOP_DROP = 38;
-/** A target this far (px) below the source card's bottom is on another row. */
 export const ROW_SLACK = 12;
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -36,8 +21,6 @@ function sample(segs) {
 
 const pathD = (segs) => `M ${pt(segs[0][0])} ${segs.map((s) => `C ${pt(s[1])} ${pt(s[2])} ${pt(s[3])}`).join(' ')}`;
 
-/** The pill point of a non-swoop wire: t = .5, walked ±.0225 per step (≤ 20 steps) until it is
- *  clear of every card (each grown 14px on x and 9px on y, scaled). */
 function pillPoint(seg, rects, s) {
   const onCard = (p) => rects.some((r) => p.x >= r.x - 14 * s && p.x <= r.x + r.w + 14 * s && p.y >= r.y - 9 * s && p.y <= bottom(r) + 9 * s);
   const at = (t) => cubicAt(seg[0], seg[1], seg[2], seg[3], t);
@@ -52,19 +35,6 @@ function pillPoint(seg, rects, s) {
   return first;
 }
 
-/**
- * @param {{x:number,y:number}} a  the OUTPUT anchor (where the wire starts)
- * @param {{x:number,y:number}} b  the INPUT anchor (where it ends)
- * @param {object} [o]
- * @param {{x,y,w,h}|null} [o.from]  the source card's box (no label row) — null for a ghost
- * @param {{x,y,w,h}|null} [o.to]    the target card's box
- * @param {Array<{x,y,w,h}>} [o.rects]  every card box: the swoop floor and the pill avoid them
- * @param {boolean} [o.self]  a wire from a card into the same card
- * @param {number} [o.scale]  the host's geometry scale (flow hosts: 0.65)
- * @param {number} [o.xMin]   a hard left edge (a flow host clips at its own x 0): a backward S flattens
- *   (its tangent length × .75, at most 16 times) until no sample lies left of it. Forward wires and swoops ignore it.
- * @returns {{d:string, pts:Array<{x,y}>, mid:{x,y}, swoop:boolean}}
- */
 export function wireCurve(a, b, { from = null, to = null, rects = [], self = false, scale = 1, xMin = -Infinity } = {}) {
   const s = Number(scale) > 0 ? Number(scale) : 1;
   const dx = b.x - a.x;
@@ -79,7 +49,6 @@ export function wireCurve(a, b, { from = null, to = null, rects = [], self = fal
     let c = clamp(90 * s + Math.abs(dx) * 0.35 + Math.abs(dy) * 0.3, 110 * s, 340 * s);
     let seg = [a, { x: a.x + c, y: a.y }, { x: b.x - c, y: b.y }, b];
     let pts = sample([seg]);
-    // A host with a hard left edge (flow rows wrap right → left): flatten the S until it stays inside.
     for (let k = 0; k < 16 && pts.some((p) => p.x < xMin); k += 1) {
       c *= 0.75;
       seg = [a, { x: a.x + c, y: a.y }, { x: b.x - c, y: b.y }, b];
@@ -106,9 +75,6 @@ export function wireCurve(a, b, { from = null, to = null, rects = [], self = fal
   return { d: pathD(segs), pts: sample(segs), mid: { x: r1(m.x), y: r1(m.y) }, swoop: true };
 }
 
-/** The dashed ghost of a wiring drag (no rects: forward = one cubic, backward = one big S).
- *  `mirror` (a drag that started on an INPUT): the cursor plays the output, so the curve
- *  still leaves the input to its left. */
 export function ghostCurve(anchor, end, { mirror = false, scale = 1 } = {}) {
   return (mirror ? wireCurve(end, anchor, { scale }) : wireCurve(anchor, end, { scale })).d;
 }

@@ -1,9 +1,3 @@
-// test/bridge-endpoint.test.mjs
-// Discovery for OpenAI-compatible endpoints (src/core/bridge/providers/endpoint.mjs): each server
-// is recognised on its own surface and normalised to one row shape, the window ONE request gets is
-// kept apart from the window the model supports, a model a pipeline cannot use is blocked, and a
-// pick becomes a catalog entry. The fetch stubs mirror real answers — the llama.cpp and Ollama ones
-// were taken from llama-server b10964 and Ollama on this machine.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -13,7 +7,6 @@ import {
 const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
 const notFound = () => new Response('not found', { status: 404 });
 
-/** A fetch that answers only the routes it is given; everything else 404s, and every call is logged. */
 function stub(routes, log = []) {
   return async (url, init = {}) => {
     const u = String(url);
@@ -131,15 +124,12 @@ test('the catalog entry: served window only, own base URL only when it differs, 
     upstream: { provider: 'openai', api: 'openai-chat', model: 'qwen3-coder:30b', baseUrl: 'http://127.0.0.1:11434/v1', capabilities: { toolCalls: true, vision: false, maxPromptTokens: 65536 } },
     cost: { free: true },
   });
-  // The trained window is never pinned: the CLI would compact against a window the server never had.
   const unknown = catalogEntryForEndpointModel({ ...m, servedContext: null }, { server: 'ollama', baseUrl: 'http://127.0.0.1:11434/v1' });
   assert.equal(unknown.upstream.capabilities.maxPromptTokens, undefined);
   assert.equal(unknown.upstream.capabilities.toolCalls, true);
-  // An entry on the provider's own base URL carries none of its own.
   const same = catalogEntryForEndpointModel(m, { server: 'openai-compatible', baseUrl: 'http://gw/v1/', providerBaseUrl: 'http://gw/v1' });
   assert.equal(same.upstream.baseUrl, undefined);
   assert.equal(same.id, 'local-qwen3-coder-30b');
-  // A reasoning model keeps every effort; vision rides as a capability.
   const think = catalogEntryForEndpointModel({ ...m, reasoning: true, vision: true }, { server: 'llama.cpp', baseUrl: 'http://x/v1' });
   assert.equal(think.efforts, undefined);
   assert.deepEqual(think.upstream.capabilities, { toolCalls: true, vision: true, reasoning: true, maxPromptTokens: 65536 });

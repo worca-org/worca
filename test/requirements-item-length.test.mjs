@@ -1,6 +1,3 @@
-// test/requirements-item-length.test.mjs — a spec item is never cut mid-sentence: a long goal, step, rule, criterion or
-// assumption is kept whole up to LIMITS.item, a longer one the model wrote ends at a word with "…", a longer one the
-// product owner typed is refused, and the model is told the limit.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -12,7 +9,6 @@ import { renderSpecMarkdown } from '../src/core/requirements/markdown.mjs';
 
 useTempHome(after);
 
-// Real prose of a given length: words, spaces and full stops, like a long main-flow step.
 const prose = (n) => {
   let s = '';
   for (let i = 0; s.length < n; i += 1) s += `Worca checks variable ${i} that Akamai marks as sensitive before it saves the rule. `;

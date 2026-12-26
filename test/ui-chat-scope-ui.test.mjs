@@ -1,4 +1,3 @@
-// test/ui-chat-scope-ui.test.mjs — Projects, any way P4b: the chat scope's icons, scope reading, and P1b's one kind chip.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

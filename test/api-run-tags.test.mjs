@@ -1,5 +1,3 @@
-// test/api-run-tags.test.mjs — run tags over HTTP (#718): POST /api/run validation and storage, the edit
-// route and its audit, the vocabulary and project-default routes, schedules, and the inheritance paths.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -23,7 +21,6 @@ async function untilSettled(runId, ms = 90000) {
   while (Date.now() - t0 < ms) {
     const e = runs.get(runId);
     if (e && settled.has(String(e.status || ''))) return e;
-    // A mock run parks at wf_default's HITL gates: answer them as auto mode would (api-schedules pattern).
     const pq = e && e.pendingQuestion;
     if (pq && !answered.has(`${runId}:${pq.id}`)) {
       answered.add(`${runId}:${pq.id}`);
@@ -42,12 +39,11 @@ before(async () => {
   homeDir = tmpDir('worca-cc-run-tags-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
-  // Settings (tag dimensions) live under HOME, not WORCA_HOME: sandbox it so no POST reaches the real ~/.worca-cc.
   prevEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
   process.env.HOME = homeDir; process.env.USERPROFILE = homeDir; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   process.env.WORCA_MOCK = '1';
-  const mod = await import('../ui/server.mjs');   // imported ⇒ no port bind, no scheduler timer
-  ({ runs, schedulerTick, _testing } = mod);
+  const mod = await import('../ui/server.mjs');
+  ({ _testing, _testing: { ctx: { runs, schedulerTick } } } = mod);
   ({ getDb } = await import('../src/core/db.mjs'));
   ({ projectKey } = await import('../src/core/store.mjs'));
   ({ readRunTags, readTagEvents, insertRunTags } = await import('../src/core/run-tags-store.mjs'));
@@ -74,7 +70,6 @@ test('POST /api/run stores normalised tags and the run detail returns them', asy
   assert.deepEqual(entry.tags, ['client:acme', 'team:core-ui']);
   const detail = await get(`/api/history/${projectKey(repo)}/${entry.pipelineId}`);
   assert.deepEqual(detail.state.tags, ['client:acme', 'team:core-ui']);
-  // The origin of a PR-watch fix run carries the run's tags (pr-watch.mjs copies them into the body).
   assert.deepEqual(_testing.prWatchOrigin({ pipelineId: entry.pipelineId })?.tags, ['client:acme', 'team:core-ui']);
 });
 
@@ -105,7 +100,6 @@ test('POST /api/run: a tag is key:value — free text and a bare key are 400 and
 
 test('grandfathered bare keys: the run page edit, project defaults and an after-chain keep a stored bare key', async () => {
   const key = projectKey(repo);
-  // Run page edit: a bare key already on the run comes back in the full list and passes; a new one is refused.
   const a = await startTagged({ tags: ['client:acme'] });
   insertRunTags(a.pipelineId, ['client:acme', 'urgent']);
   const put = (body) => call('PUT', `/api/runs/${a.pipelineId}/tags`, body);
@@ -115,16 +109,12 @@ test('grandfathered bare keys: the run page edit, project defaults and an after-
   const refused = await put({ tags: ['urgent', 'spike'] });
   assert.equal(refused.status, 400);
   assert.equal((await refused.json()).error, '"spike": a tag is key:value, for example client:acme');
-  // An after-chained run inherits its predecessor's bare key at fire.
   const r = await post('/api/run', { projectDir: repo, prompt: 'next', mock: true, after: { kind: 'pipeline', id: a.pipelineId } });
   assert.equal(r.status, 202);
   const made = await r.json();
-  // The predecessor's post-finish step nudges the scheduler (server.mjs, after the merge-back), so on a busy runner
-  // the chain can already be firing on its own when Run now arrives: that 409 is the chain working, not a refusal.
   const now = await post(`/api/schedules/${made.runId}/run-now`);
   if (now.status !== 200) assert.match(`${now.status} ${(await now.json()).error}`, /^409 this run is firing and cannot be started$/);
   assert.deepEqual(readRunTags((await untilSettled(made.runId)).pipelineId), ['client:globex', 'urgent']);
-  // Project defaults saved before the rule: re-saving and starting a run with them passes; a new bare key does not.
   writeProjectDefaultTags(key, ['urgent']);
   const saved = await call('PUT', `/api/projects/${key}/tags/defaults`, { tags: ['urgent', 'team:web'] });
   assert.equal(saved.status, 200);
@@ -137,10 +127,9 @@ test('grandfathered bare keys: the run page edit, project defaults and an after-
 });
 
 test('PUT /api/runs/:id/tags retags, writes one audit row with the actor, and changes no other run', async (t) => {
-  // resolveIdentity reads the env at request time; restore it so later tests keep the default identity.
   const prev = process.env.WORCA_IDENTITY_HEADER;
   process.env.WORCA_IDENTITY_HEADER = 'X-Forwarded-Email';
-  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';   // X1: the in-process server's callers are loopback
+  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';
   t.after(() => { if (prev === undefined) delete process.env.WORCA_IDENTITY_HEADER; else process.env.WORCA_IDENTITY_HEADER = prev; });
   const a = await startTagged({ tags: ['client:acme'] });
   const b = await startTagged({ prompt: 'y', tags: ['client:acme'] });
@@ -183,7 +172,6 @@ test('project default tags: PUT, GET and /api/run-defaults; changing them leaves
   assert.deepEqual(none.tags, []);
   assert.equal((await call('PUT', `/api/projects/${key}/tags/defaults`, { tags: ['client:'] })).status, 400);
   assert.equal((await call('PUT', `/api/projects/${key}/tags/defaults`, {})).status, 400);
-  // With enforcement off, the server never applies them: a body without tags still starts an untagged run.
   const plain = await startTagged({});
   assert.deepEqual(readRunTags(plain.pipelineId), []);
   await call('PUT', `/api/projects/${key}/tags/defaults`, { tags: [] });
@@ -206,8 +194,6 @@ test('an after-chained run without tags inherits its predecessor\'s; tags: [] op
     const r = await post('/api/run', { projectDir: repo, prompt: 'next', mock: true, after: { kind: 'pipeline', id: a.pipelineId }, ...extra });
     assert.equal(r.status, 202);
     const made = await r.json();
-    // The predecessor is done, so the next tick fires this run. Drive it here rather than through run-now: a tick the
-    // previous run's merge-back queued (afterRunSettled) may already have claimed it, and run-now then answers 409.
     await schedulerTick({ now: Date.now() + 2000 });
     return untilSettled(made.runId);
   };
@@ -239,11 +225,8 @@ test('GET /api/tag-dimensions: none by default, the Settings list after a POST, 
   } finally { await post('/api/settings', { tagDimensions: [] }); }
 });
 
-// ── Enforced tags (slice 4A): pre-fill, then refuse a missing mandatory tag or an off-list value ──
 const CCD = { key: 'cc', label: 'Cost centre', values: ['4410', '4420'], required: true };
 const enforce = (dims, on = true) => post('/api/settings', { tagDimensions: dims, enforceTags: on });
-// The default identity is a real person here, so a cc run in one test would pre-fill the next one
-// (last value used): clearing drops the stored cc tags too.
 const clear = async () => {
   await post('/api/settings', { tagDimensions: [], enforceTags: false });
   getDb().prepare("DELETE FROM run_tags WHERE key = 'cc'").run();
@@ -251,7 +234,7 @@ const clear = async () => {
 const withIdentity = (t) => {
   const prev = process.env.WORCA_IDENTITY_HEADER;
   process.env.WORCA_IDENTITY_HEADER = 'X-Forwarded-Email';
-  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';   // X1: the in-process server's callers are loopback
+  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';
   t.after(() => { if (prev === undefined) delete process.env.WORCA_IDENTITY_HEADER; else process.env.WORCA_IDENTITY_HEADER = prev; });
 };
 const postAs = (body, email) => fetch(`${base}/api/run`, { method: 'POST', headers: { ...JSONH, 'x-forwarded-email': email },
@@ -348,7 +331,6 @@ test('enforced: a ticket whose tag became mandatory WITH a default fires with it
 
 test('enforced: Run after with no tags of its own still inherits the parent tags (#718) and is checked against them', async (t) => {
   withIdentity(t);
-  // Parents run as someone else, so the default identity has no last cc value to pre-fill from.
   const startAs = async (tags) => untilSettled((await (await postAs({ tags }, 'parent@x.io')).json()).runId);
   const parent = await startAs(['cc:4410']);
   const untagged = await startAs([]);
@@ -367,7 +349,6 @@ test('enforced: Run after with no tags of its own still inherits the parent tags
     const now = await post(`/api/schedules/${made.runId}/run-now`);
     assert.equal(now.status, 200, JSON.stringify(await now.clone().json()));
     assert.deepEqual(readRunTags((await untilSettled(made.runId)).pipelineId), ['cc:4410']);
-    // A ticket parent: its stored request's tags count (getTicket(…, { withRequest: true })).
     const onTicket = await post('/api/run', { projectDir: repo, prompt: 'next', mock: true, after: { kind: 'ticket', id: ticketParentId } });
     assert.equal(onTicket.status, 202, JSON.stringify(await onTicket.clone().json()));
   } finally { await clear(); }

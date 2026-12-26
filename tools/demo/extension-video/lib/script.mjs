@@ -1,7 +1,3 @@
-// tools/demo/extension-video/lib/script.mjs — the scripted demo. Selectors follow e2e/extension/*.spec.mjs.
-// scenario.json answers the exact PROMPTS typed here. Pacing: no dead stretch over ~1.5 s except while a caption is
-// read; captions hide by themselves (captionHoldMs) while the actions go on. The camera (lib/camera.mjs) zooms in on
-// what is being read or clicked, and back out to the whole stage when the page and the sidebar both matter.
 import { pause } from './human.mjs';
 import { unionBox } from './camera.mjs';
 
@@ -17,25 +13,20 @@ export const STEPS = Object.freeze([
 ]);
 export const PROMPTS = Object.freeze({ ask: 'What would you fix first on this pricing page?', pinpoint: 'Fix the annual price', capture: 'fix this' });
 
-/** Zoom levels. The sidebar's body text is 13.5 px: 1.45× reads like ~19.5 px at 1080p. */
 export const ZOOM = Object.freeze({ sidebar: 1.45, chip: 1.7, controls: 1.7, meter: 2 });
-/** The beat after an answer has rendered, and after a caption appears, before the next action. */
 const AFTER_ANSWER_MS = 1100;
 const CAPTION_LEAD_MS = 700;
 
-/** How long a caption stays up: about reading time, 250 ms a word + 1 s, at least 2 s. */
 export function captionHoldMs({ title = '', sub = '' }) {
   const words = `${title} ${sub}`.trim().split(/\s+/).filter(Boolean).length;
   return Math.max(2000, words * 250 + 1000);
 }
 
-/** Show a step's caption (it hides itself after captionHoldMs) and let the step start under it. */
 export async function caption(stage, step) {
   await stage.caption(step, captionHoldMs(step));
   await pause(CAPTION_LEAD_MS);
 }
 
-/** Keep the camera on a growing box (a streaming answer) until `done()`: refit when it moved, then once at the end. */
 async function follow(camera, box, opts, done) {
   let last = null;
   const refit = async () => {
@@ -93,7 +84,7 @@ export async function stepAsk({ side, stage, human, camera }) {
 }
 
 export async function stepPinpoint({ page, side, stage, human, command, camera }) {
-  await camera.full();   // the page and the sidebar both matter while the text is selected
+  await camera.full();
   await caption(stage, STEPS[1]);
   const box = await page.locator('#team-billed').boundingBox();
   await human.drag(box.x + 2, box.y + box.height / 2, box.x + box.width - 2, box.y + box.height / 2);
@@ -109,9 +100,7 @@ export async function stepPinpoint({ page, side, stage, human, command, camera }
   await pop.waitFor();
   const stop = page.locator('[data-worca-pinpoint] .pp-stop');
   await follow(camera, () => pop.boundingBox(), { maxZoom: 1.6, pad: 40 }, async () => (await stop.count()) === 0);
-  await pause(AFTER_ANSWER_MS + 600);   // the explanation is longer than the other answers
-  // The Explain popover replaces the bar; its "Go deeper in chat →" sends the quote to the sidebar as a chip (and
-  // drafts a follow-up, which the scripted prompt replaces: scenario.json matches the typed first line).
+  await pause(AFTER_ANSWER_MS + 600);
   await human.click(page.locator('[data-worca-pinpoint] [data-deeper]'));
   await side.locator('.ask-chip-quote').waitFor();
   await side.locator('textarea.ask-input').fill('');
@@ -119,7 +108,7 @@ export async function stepPinpoint({ page, side, stage, human, command, camera }
 }
 
 export async function stepCapture({ page, side, stage, human, command, setCapture, camera }) {
-  await camera.full();   // the drag happens on the page; the chip lands in the sidebar
+  await camera.full();
   await caption(stage, STEPS[2]);
   await stage.keys(['⌥ Alt', '⇧ Shift', 'S']);
   await setCapture();
@@ -130,11 +119,11 @@ export async function stepCapture({ page, side, stage, human, command, setCaptur
   const pad = 24;
   const area = { x: b.x - pad, y: b.y - pad, width: b.width + 2 * pad, height: b.height + 2 * pad };
   await human.drag(area.x, area.y, area.x + area.width, area.y + area.height, { steps: 36 });
-  await camera.to(area, { maxZoom: 1.8, pad: 80 });   // the captured rectangle
+  await camera.to(area, { maxZoom: 1.8, pad: 80 });
   const thumb = side.locator('.ask-chip img.ask-chip-thumb');
   await thumb.waitFor({ timeout: 15_000 });
   await pause(1000);
-  await camera.to(await side.locator('.ask-chip:has(img.ask-chip-thumb)').boundingBox(), { zoom: ZOOM.chip });   // then the attachment chip
+  await camera.to(await side.locator('.ask-chip:has(img.ask-chip-thumb)').boundingBox(), { zoom: ZOOM.chip });
   await human.hover(thumb, 1100);
   await sendAndWait(side, human, camera, PROMPTS.capture);
 }
@@ -147,7 +136,6 @@ export async function stepComposer({ page, side, stage, human, host, camera }) {
   const ring = side.locator('.ask-ctx-ring');
   await camera.to(unionBox(await scopeBtn.boundingBox(), await modelBtn.boundingBox(), await cost.boundingBox()), { zoom: ZOOM.controls });
   if (!host.actionStarted) {
-    // D9: no running Action to auto-pin the scope, so pick the project by hand.
     await human.click(scopeBtn);
     await pause(500);
     await human.click(side.locator('.ask-pop-scope .ask-scope-item', { hasText: 'Acme Pulse' }));
@@ -164,8 +152,6 @@ export async function stepComposer({ page, side, stage, human, host, camera }) {
   for (const i of [0, Math.min(1, n - 1)]) await human.hover(items.nth(i), 600);
   await page.keyboard.press('Escape');
   await side.locator('.ask-pop-model').waitFor({ state: 'hidden', timeout: 3000 }).catch(() => {});
-  // The cost and context meter, zoomed in. Its context popover would be clipped at the sidebar's left edge, so the
-  // camera shows the meter itself instead of opening it.
   const meter = unionBox(await cost.boundingBox(), await ring.boundingBox());
   await camera.to(meter, { zoom: ZOOM.meter });
   await stage.spot(meter);

@@ -1,9 +1,8 @@
-// src/core/night/decider.mjs
-// Turn ONE open ask into the payload answer() expects + the decision record we store.
 import { decideQuestion, gateRule, workflowRule, recoveryRule, planRule } from './strategies.mjs';
 import { recoveryDelayMs } from '../recovery-backoff.mjs';
 import { RECOVERY_MAX_AUTO_ATTEMPTS } from '../failure-policy.mjs';
 import { nightNeverDecides } from './config.mjs';
+import { proseHead } from '../ask/redact.mjs';
 
 const agg = (decisions) => ({
   flagged: decisions.some((d) => d.flagged),
@@ -11,7 +10,6 @@ const agg = (decisions) => ({
   strategy: [...new Set(decisions.map((d) => d.strategy))].join('+'),
 });
 
-/** Top-level enum fields with no `default`: the ones the strategy decides. */
 function formEnumQuestions(answerSchema) {
   const props = answerSchema?.properties && typeof answerSchema.properties === 'object' ? answerSchema.properties : {};
   return Object.entries(props)
@@ -20,19 +18,11 @@ function formEnumQuestions(answerSchema) {
       ...(Array.isArray(s['x-confidence']) ? { confidence: s['x-confidence'] } : {}) }));
 }
 
-/** ONE analysis call per ask: the first question triggers it for all of them. */
 function memoAnalyze(analyze, questions) {
   let p = null;
   return async (one) => { p ||= analyze(questions); const byId = await p; return byId?.[one.id]; };
 }
 
-/**
- * @param {object} q the ask as _ask received it
- * @param {{config, analyze?, gateCyclesUsed?, budget?, sleep?}} env
- *   `analyze(questions)` resolves to {[questionId]: analysis}; a missing entry reads as
- *   "analysis unavailable".
- * @returns {Promise<{payload:object, record:object}|null>} null = this kind waits for the user
- */
 export async function decideAsk(q, env) {
   const { config } = env;
   if (nightNeverDecides(config, q)) return null;
@@ -52,7 +42,7 @@ export async function decideAsk(q, env) {
       const ds = [];
       for (const one of qs) { const d = await decideQuestion(one, config, { analyze }); values[one.id] = d.choice; ds.push(d); }
       return { payload: { form: q.form, version: q.version, values },
-        record: { ...(ds.length ? agg(ds) : { flagged: false, confidence: null, strategy: 'defaults' }), choice: JSON.stringify(values).slice(0, 500), questions: ds,
+        record: { ...(ds.length ? agg(ds) : { flagged: false, confidence: null, strategy: 'defaults' }), choice: proseHead(JSON.stringify(values), 500), questions: ds,
           rationale: ds.length ? ds.map((d) => `${d.id}: ${d.rationale}`).join('\n') : 'the form\'s default values' } };
     }
     case 'gate': {
@@ -66,8 +56,6 @@ export async function decideAsk(q, env) {
     }
     case 'recovery': {
       const cls = q.recovery?.cls || 'unknown';
-      // Retries already spent on THIS node execution (the orchestrator's 1-based failed attempt),
-      // the same budget --yes gets — never a run-wide count, so one flaky step cannot exhaust another's.
       const attempts = Math.max(0, (Number(q.recovery?.attempt) || 1) - 1);
       const r = recoveryRule({ attempts, max: RECOVERY_MAX_AUTO_ATTEMPTS });
       if (r.decision === 'retry' && env.sleep) await env.sleep(recoveryDelayMs({ cls, attempt: attempts + 1 }));

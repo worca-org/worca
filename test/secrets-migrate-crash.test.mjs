@@ -1,7 +1,3 @@
-// test/secrets-migrate-crash.test.mjs — a migration killed at each named crash point (WORCA_TEST_SECRETS_CRASH, a
-// SIGKILL under the runner marker) loses no secret: every one still reads as its literal or as a reference resolving to
-// it, a rerun completes with references only and exactly one live entry per secret, and a settle past the lockless
-// grace still resolves every reference.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -81,7 +77,6 @@ for (const point of CASES) {
     const held = new Set(Object.values(got).map((g) => g.raw));
     assert.ok(live.every((e) => held.has(e.ref)), 'every live entry is held by a file');
 
-    // A settle past the lockless grace (a later start) removes the crash's orphans and keeps every reference.
     Object.assign(process.env, { HOME: c.home, USERPROFILE: c.home, WORCA_HOME: c.env.WORCA_HOME, WORCA_TEST_ALLOW_HOME_FALLBACK: '1',
       WORCA_TEST_OS_STORE: c.state });
     const { settleDroppedRefs, LOCKLESS_GRACE_MS } = await import('../src/core/secrets/store-vault.mjs');

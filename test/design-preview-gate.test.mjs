@@ -1,7 +1,3 @@
-// test/design-preview-gate.test.mjs - P3 Task 11: the preview gate at /design-preview. It answers every request itself
-// (a 599 sentinel mounted after it proves nothing falls through), checks the Host (403), the flag (404), the path and
-// token (404), the design (404, which also drops the grant) and the method (405), then serves the generated doc or a
-// file under work/ with C-7's headers. Refusals stay bare.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -15,7 +11,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 const POSIX = { skip: process.platform === 'win32' ? 'symlinks' : false };
 
-// The real path of the temp root: macOS /var is a link to /private/var.
 const root = realpathSync(tmpDir('worca-gate-'));
 const servers = [];
 after(async () => {
@@ -24,7 +19,6 @@ after(async () => {
 });
 
 const work = join(root, 'd_a', 'work');
-// The NFC name the request `caf%C3%A9.png` decodes to, built in code so no editor can change its spelling.
 const CAFE = 'caf' + String.fromCharCode(0xe9) + '.png';
 const FIXTURE = {
   [join(work, 'plan.json')]: '{}',
@@ -50,8 +44,6 @@ for (const [file, text] of Object.entries(FIXTURE)) {
 
 const DESIGNS = { d_a: { workDir: work, kind: 'web' }, d_b: { workDir: join(root, 'd_b', 'work'), kind: 'web' } };
 const LOCAL_NAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
-// Parses the Host with `new URL` as hostGuard does, so `localhost/;script-src *` passes here and only the gate's
-// previewBase re-check can refuse it (L3.3).
 const hostNameOk = (host) => {
   try { return LOCAL_NAMES.has(new URL(`http://${host}`).hostname); } catch { return false; }
 };
@@ -80,7 +72,6 @@ async function boot({ now, renderDoc, enabled, inlineDefault } = {}) {
   servers.push(server);
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   const { port } = server.address();
-  // http.request sends the path as written (no `..` folding, unlike fetch) and, by default, `Host: 127.0.0.1:<port>`.
   const raw = (path, { method = 'GET', headers = {} } = {}) => new Promise((resolve, reject) => {
     const req = http.request({ host: '127.0.0.1', port, path, method, headers, agent: false }, (res) => {
       const chunks = [];
@@ -231,6 +222,18 @@ test('files carry the same headers, with Range', async () => {
   const empty = await raw(`/design-preview/${t}/run/assets/empty.png`);
   assert.equal(empty.status, 200); assert.equal(empty.headers['content-length'], '0');
   assert.equal((await raw(`/design-preview/${t}/run/assets/empty.png`, { headers: { range: 'bytes=0-3' } })).status, 416);
+});
+test('several ranges get the whole file, a HEAD no body, and a refused range keeps the policy but not the type', async () => {
+  const { t, raw } = await boot();
+  const at = `/design-preview/${t}/run/assets/p.woff2`;
+  const whole = 'wOF2-font-bytes';
+  const several = await raw(at, { headers: { range: 'bytes=0-1,5-6' } });
+  assert.deepEqual([several.status, several.headers['content-range'], several.text], [200, undefined, whole]);
+  const head = await raw(at, { method: 'HEAD', headers: { range: 'bytes=0-3' } });
+  assert.deepEqual([head.status, head.headers['content-range'], head.headers['content-length'], head.text], [206, `bytes 0-3/${whole.length}`, '4', '']);
+  const past = await raw(at, { headers: { range: 'bytes=999-' } });
+  assert.deepEqual([past.status, past.headers['content-range'], past.headers['content-type']], [416, `bytes */${whole.length}`, undefined]);
+  assert.ok(past.headers['content-security-policy'].startsWith('sandbox allow-scripts;'), 'the refusal is sandboxed too');
 });
 test('inline=1 passes through; nothing else does', async () => {
   const { t, raw, calls } = await boot();

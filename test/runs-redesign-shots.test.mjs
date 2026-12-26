@@ -1,5 +1,3 @@
-// test/runs-redesign-shots.test.mjs — spec §5 item 8: the runs redesign's changelog entry carries its 32 before/after
-// screenshots (tools/runs-redesign-shots.mjs), every one linked from docs/changelog/unreleased.md and committed.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';

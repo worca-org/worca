@@ -1,8 +1,3 @@
-// test/ui-new-schedule-first.test.mjs
-// Schedules › "New schedule" (#new/schedule) opens the New schedule dialog over New run: the task, the time and the
-// project in one place, posted at once. New run's own Schedule… / Change… open the same dialog in its `when` mode: the
-// pick waits on the New pipeline form, Start run reads as Schedule, the submit carries it, and "Start now instead" /
-// the menu's "Start run now" drop it (docs/scheduled-runs.md "UI").
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -11,7 +6,6 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { fieldErrorText } from './helpers/feedback.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -24,8 +18,8 @@ async function boot(hash = '#new/schedule', { scheduleDefaults = null } = {}) {
   window.Element.prototype.scrollIntoView = function () {};
   window.WebSocket = class { constructor() { this.readyState = 1; } send() {} close() {} addEventListener() {} };
   const runBodies = [];
-  const tickets = [];   // what the server has scheduled: the Schedules page lists it
-  const ctl = { settingsHold: null };   // a promise: GET /api/settings answers once it settles
+  const tickets = [];
+  const ctl = { settingsHold: null };
   window.fetch = (url, opts) => {
     const u = String(url);
     if (u.includes('/api/projects')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: PROJECTS }) });
@@ -45,14 +39,12 @@ async function boot(hash = '#new/schedule', { scheduleDefaults = null } = {}) {
     if (scheduleDefaults && u.endsWith('/api/settings')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [], schedule: scheduleDefaults }) });
     return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }) });
   };
-  // DOMParser too: the Schedules page's row icons parse SVG through it (schedules-view.mjs svgIcon).
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator', 'DOMParser']) {
     try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window; globalThis.document = window.document;
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
   await tick(5);
-  // #new/schedule opens the dialog once the project and workflow lists have answered.
   if (hash === '#new/schedule') for (let i = 0; i < 100 && !window.document.getElementById('schedule-dialog'); i++) await tick(2);
   return { window, runBodies, ctl };
 }
@@ -62,7 +54,6 @@ function type(window, node, value, ev = 'input') {
   node.value = value;
   node.dispatchEvent(new window.Event(ev, { bubbles: true }));
 }
-/** The open dialog's When on Once, tomorrow at 02:00, then its confirm button. */
 function pickTomorrow(window) {
   const modal = dialog(window);
   assert.ok(modal, 'the schedule dialog is open');
@@ -88,7 +79,6 @@ test('#new/schedule opens the New schedule dialog first; the hash becomes plain 
   assert.equal(modal.querySelector('#sx-ns-project').value, 'p:/a/svc-iam');
   assert.equal(doc.getElementById('schedule-modal'), null, 'never the sheet');
   assert.equal(runBodies.length, 0);
-  // The dialog module outlives this boot: close it here, or the next boot's open closes it under that boot's hash.
   modal.querySelector('.sx-ns-cancel').click();
   await tick(5);
 });
@@ -133,7 +123,6 @@ test('a plain #new never opens the dialog; the split menu\'s Schedule… opens i
   assert.equal(doc.getElementById('start-btn-clock').hasAttribute('hidden'), false);
   assert.equal(doc.getElementById('start-btn-play').hasAttribute('hidden'), true, 'the attribute, not the property — an <svg> has no .hidden');
   assert.equal(runBodies.length, 0, 'nothing posted yet — the task comes next');
-  // Schedule with no prompt: the form's own validation still gates the POST.
   const psel = doc.querySelector('#projectSelect');
   psel.value = '/a/svc-iam';
   psel.dispatchEvent(new window.Event('change', { bubbles: true }));
@@ -142,7 +131,6 @@ test('a plain #new never opens the dialog; the split menu\'s Schedule… opens i
   assert.equal(runBodies.length, 0);
   assert.match(fieldErrorText(doc.querySelector('#prompt')), /prompt/i);
   assert.equal(line.hidden, false, 'the pick survives a validation error');
-  // Change… opens the dialog on the pick waiting; Cancel keeps it.
   doc.getElementById('new-sched-change').click();
   await tick();
   assert.equal(dialog(window).querySelector('#sx-ns-date-time').value, '02:00', 'the waiting pick seeds it');
@@ -158,7 +146,6 @@ test('a plain #new never opens the dialog; the split menu\'s Schedule… opens i
   pickTomorrow(window);
   await tick();
   assert.equal(line.hidden, false);
-  // The menu's "Start run now" starts NOW even with a pick waiting.
   doc.querySelector('#prompt').value = 'upgrade deps';
   doc.getElementById('start-menu-now').click();
   await tick(20);
@@ -251,12 +238,10 @@ test('scheduling a run toasts what was scheduled and lands on the new ticket\'s 
   doc.querySelector('#prompt').value = 'upgrade deps';
   doc.querySelector('#run-form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
   await tick(30);
-  // The task, then the primary button: ONE click schedules, and the pick the dialog set rides the POST.
   assert.equal(runBodies.length, 1);
   assert.match(runBodies[0].scheduledFor, /T\d{2}:\d{2}:\d{2}\.\d{3}Z$/, 'the pick rode the POST');
   assert.equal(runBodies[0].ifMissed, 'run');
   assert.equal(doc.getElementById('new-sched').hidden, true, 'the form is a plain Start run form again');
-  // #555: Start reads a green "Scheduled" for BUTTON_DONE_MS; the label written meanwhile shows once idle.
   const btn = doc.getElementById('start-btn');
   assert.equal(btn.dataset.fbState, 'done');
   assert.equal(btn.textContent.trim(), 'Scheduled');

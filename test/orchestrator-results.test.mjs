@@ -1,11 +1,8 @@
-// test/orchestrator-results.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
 import { buildPerProject, rollupSummary } from '../src/core/results.mjs';
 
-// Unit-test the workspace rollup logic that _buildResults uses (the orchestrator
-// wiring itself is exercised by the existing run integration tests + manual run).
 test('workspace results: buildPerProject keys by projectKey; rollupSummary sums member counts', async () => {
   await checkRows([
     { name: 'rollupSummary sums member counts', run: () => {

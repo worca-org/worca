@@ -1,5 +1,3 @@
-// test/cli-exec-env.test.mjs — `worca exec-env` (src/cli/exec-env.mjs): the spec is stored in this process, a build
-// never runs here (it asks the running server over HTTP and follows its log), unregistered dirs are refused.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, writeFileSync } from 'node:fs';
@@ -10,7 +8,7 @@ import { cmdExecEnv } from '../src/cli/exec-env.mjs';
 import { addProject } from '../src/core/projects.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { readProjectExecEnv } from '../src/core/config.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 const scratch = tmpDir('worca-cli-execenv-'); after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -52,6 +50,14 @@ test('spec --set stores the normalized spec; show prints it, as text and as JSON
   assert.equal(JSON.parse(r.out[0]).tools[0].name, 'node');
   assert.deepEqual(JSON.parse(r.out[0]), readProjectExecEnv(KEY).spec);
 });
+test('a directory typed in another spelling than the registered one is not that project: its runs would not get the spec', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('worca-cli-execenv-typed-');
+  await addProject({ name: 'cli-execenv-typed', path: disk });
+  for (const { how, path } of typed) {
+    assert.deepEqual((await run(['spec', '--project', path, '--set', specFile])).errs, [`${path} is not a registered project (see: worca list)`], how);
+  }
+  assert.equal(readProjectExecEnv(projectKey(disk)).spec, null);
+});
 test('specs lists every project with a spec, with it (what `worca container build` reads inside the hardened box)', async () => {
   const r = await run(['specs', '--json']);
   assert.equal(r.code, 0);
@@ -90,6 +96,15 @@ test('status shows the running server\'s view (its E2B env decides the template)
     assert.equal(r.code, 0);
     assert.equal(JSON.parse(r.out.at(-1)).projectKey, KEY);
     assert.match(r.errs[0], /computed in this shell/);
+  }
+});
+test('a switch with a value is an unknown option, whatever the value: --clear=false keeps the spec', async () => {
+  const before = readProjectExecEnv(KEY).spec;
+  assert.ok(before, 'the rows above stored a spec');
+  for (const word of ['--clear=false', '--clear=no', '--clear=', '--clear=true', '--json=false', '--no-wait=0', '--bogus=1']) {
+    const r = await run(['spec', '--project', KEY, word]);
+    assert.deepEqual([r.code, r.out, r.errs], [2, [], [`unknown option ${word}`]], word);
+    assert.deepEqual(readProjectExecEnv(KEY).spec, before, word);
   }
 });
 test('spec --clear removes it; --set with --clear, a missing --project and an unknown option are refused', async () => {

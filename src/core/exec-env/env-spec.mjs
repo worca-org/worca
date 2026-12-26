@@ -1,23 +1,18 @@
-// src/core/exec-env/env-spec.mjs
-// A project's backend-neutral environment spec: the tools its container or sandbox needs, never repo code, files, env or
-// secrets. Stored in Worca's DB (config.mjs execEnvProject.spec); set through `worca exec-env spec --set`.
-// Later: the Toolchain setup workflow's approved lock (mise rows -> tools, apt: rows -> apt).
 import { createHash } from 'node:crypto';
 
 export const ENV_SPEC_VERSION = 1;
-const TOOL_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._/:@+-]{0,127}$/;   // mise names: node, npm:prettier, pipx:black, github:cli/cli
+const TOOL_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._/:@+-]{0,127}$/;
 const TOOL_VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
-const APT_RE = /^[a-z0-9][a-z0-9+.-]{1,63}$/;                      // the Toolchain workflow's own apt rule
+const APT_RE = /^[a-z0-9][a-z0-9+.-]{1,63}$/;
 const MAX_TOOLS = 100;
 const MAX_APT = 200;
-const SPEC_KEYS = new Set(['version', 'tools', 'apt', 'hash', 'updatedAt']);   // hash/updatedAt: a GET round-trip; recomputed
+const SPEC_KEYS = new Set(['version', 'tools', 'apt', 'hash', 'updatedAt']);
 
 export class EnvSpecError extends Error {
   constructor(message) { super(message); this.name = 'EnvSpecError'; this.code = 'EXEC_ENV_SPEC_INVALID'; }
 }
 const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 
-/** The canonical spec (sorted, deduplicated) with its hash; throws EnvSpecError naming the first problem. */
 export function normalizeEnvSpec(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new EnvSpecError('the environment spec must be a JSON object');
   for (const k of Object.keys(input)) if (!SPEC_KEYS.has(k)) throw new EnvSpecError(`unknown key "${k}": a spec holds only tools and apt packages`);
@@ -43,7 +38,6 @@ export function normalizeEnvSpec(input) {
   return { ...spec, hash: envSpecHash(spec) };
 }
 
-/** sha256 over the canonical content only (never updatedAt): the same tools hash the same everywhere. */
 export function envSpecHash({ version = ENV_SPEC_VERSION, tools = [], apt = [] }) {
   const canonical = JSON.stringify({ version, tools: tools.map((t) => [t.name, t.version]), apt });
   return `sha256:${createHash('sha256').update(canonical).digest('hex')}`;

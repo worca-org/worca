@@ -1,5 +1,3 @@
-// test/ui-export-use.test.mjs — D17: the Export dialog's Version field (canvas board 21), the pure helpers of
-// ui/public/workflows/export-use.mjs. The app wiring is covered in test/ui-workflows-app.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

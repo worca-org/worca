@@ -1,8 +1,3 @@
-// test/bridge-gemini-qwen-import.test.mjs
-// Gemini and Qwen models as OpenAI-compatible entries (docs/models.md › Gemini and Qwen models): the importer knows
-// both hosts (Google's own list carries the windows; Qwen's carries ids only), an endpoint's own key rides the
-// imported entries, and the OpenAI-compatible provider's key never goes to another host — an OpenRouter key on the
-// Providers card is not sent to Google or Alibaba.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, mkdir, writeFile } from 'node:fs/promises';
@@ -24,7 +19,6 @@ function stub(routes, log = []) {
   };
 }
 
-// The shape of GET https://generativelanguage.googleapis.com/v1beta/models (trimmed; ids illustrative).
 const GEMINI_NATIVE = { models: [
   { name: 'models/gemini-3-flash', displayName: 'Gemini 3 Flash', inputTokenLimit: 1048576, outputTokenLimit: 65536, thinking: true, supportedGenerationMethods: ['generateContent', 'countTokens'] },
   { name: 'models/gemini-embedding-001', displayName: 'Gemini Embedding', inputTokenLimit: 2048, outputTokenLimit: 1, supportedGenerationMethods: ['embedContent'] },
@@ -98,8 +92,6 @@ test('providerKeyFor: the provider\'s key only on its own origin', async () => {
     { name: 'another port: none', run: async () => assert.equal(providerKeyFor({ baseUrl: 'https://openrouter.ai:8443/api/v1' }, cfg), '') },
   ]);
 });
-
-// ── with settings: the bridge and the import ────────────────────────────────
 
 let home;
 const prevEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK, WORCA_HOME: process.env.WORCA_HOME, GEMINI_TEST_KEY: process.env.GEMINI_TEST_KEY };

@@ -1,15 +1,14 @@
-// folder-changes.mjs — Projects, any way: what a run on a copy of a plain folder changed, and landing it.
-// The counts and words, the Apply bar (`Discard` · `Apply to folder`), the Apply to folder dialog (board 10) and
-// Discard. DOM over an injected `doc`, network over an injected `fetch`; no work at import. Paths shown here are
-// the server's (`/`-separated in changes.json and apply-plan on every OS); every path goes in through textContent.
-
-import { kindChip } from './run-kind.mjs';
+import { folderMembersOf, isFolderRun, kindChip } from './run-kind.mjs';
 import { layoutDialog } from './dialog-layout.mjs';
+import { ENDED_SET, TERMINAL_SET } from '../../src/shared/run-status.mjs';
+import { button, h as el } from './dom.mjs';
+import { strokeSvg } from './icons.mjs';
+import { jsonResult, refusalText } from './http.mjs';
+import { openModal } from './modal-guard.mjs';
 
 export const CHANGE_SIGN = Object.freeze({ added: '+', modified: '~', deleted: '−' });
 export const CHANGE_WORD = Object.freeze({ added: 'Added', modified: 'Updated', deleted: 'Deleted' });
 
-const FINISHED = new Set(['done', 'stopped', 'error']);
 const NO_RETRY = new Set(['CHANGES_SETTLED', 'COPY_MISSING', 'NO_CHANGES']);
 
 export function filesWord(n) { return `${n} file${n === 1 ? '' : 's'}`; }
@@ -22,14 +21,24 @@ export function changesCounts(changes) {
 }
 
 export function folderDoneWords(state, total) {
-  // a run that changed nothing settles as discarded (P1b S7), yet nobody discarded anything
   const lead = total === 0 ? 'Finished' : state === 'applied' ? 'Applied' : state === 'discarded' ? 'Discarded' : 'Finished';
   const sub = total == null ? '' : total === 0 ? 'No files changed' : `${filesWord(total)} changed`;
   return { lead, sub };
 }
 
+export function hasUnappliedCopy(row, run = null) {
+  if (!run || (row && (row.unappliedCopy === true || TERMINAL_SET.has(row.status)))) return !!row && row.unappliedCopy === true;
+  const st = (run._rdData && run._rdData.data && run._rdData.data.state) || run;
+  const left = (br) => !!(br && br.copyDir) && !['applied', 'discarded'].includes(br.changes && br.changes.state);
+  const members = folderMembersOf(st);
+  return members.length ? members.some((m) => left(st.branches && st.branches[m.memberKey])) : isFolderRun(run) && left(st.branch);
+}
+
+export const UNAPPLIED_COPY_LOST = 'Changes that were not applied to your folder are deleted for good.';
+export const ONLY_COPY_LOST = 'The files this run made are only in its own folder. They are deleted for good.';
+
 export function applyBarModel({ status, changes } = {}) {
-  if (!FINISHED.has(status)) return null;
+  if (!ENDED_SET.has(status)) return null;
   const c = changesCounts(changes);
   if (!c || !(c.total > 0)) return null;
   const state = changes.state === 'applied' || changes.state === 'discarded' ? changes.state : 'pending';
@@ -37,27 +46,15 @@ export function applyBarModel({ status, changes } = {}) {
   return { state, label: `${filesWord(c.total)} · ${tail}`, actions: state === 'pending' };
 }
 
-const svgAttrs = 'width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';
 const GLYPHS = {
-  copy: `<svg ${svgAttrs}><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`,
-  folder: `<svg ${svgAttrs}><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>`,
-  warning: `<svg ${svgAttrs}><path d="M12 3l10 18H2z"/><path d="M12 10v4M12 17.5h.01"/></svg>`,
+  copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  folder: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
+  warning: '<path d="M12 3l10 18H2z"/><path d="M12 10v4M12 17.5h.01"/>',
 };
 function glyph(doc, name) {
-  const t = doc.createElement('template');
-  t.innerHTML = GLYPHS[name];
-  return t.content.firstElementChild;
-}
-function el(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
-function btn(doc, cls, text) {
-  const b = el(doc, 'button', cls, text);
-  b.type = 'button';
-  return b;
+  const s = strokeSvg(doc, [], { size: 16, stroke: 1.6 });
+  s.innerHTML = GLYPHS[name];
+  return s;
 }
 
 export function renderCountsNode(doc, counts) {
@@ -78,8 +75,8 @@ export function renderApplyBar(doc, model, { onApply, onDiscard } = {}) {
   bar.append(l);
   if (model.actions) {
     const r = el(doc, 'span', 'fc-bar-r');
-    const discard = btn(doc, 'btn fc-discard', 'Discard');
-    const apply = btn(doc, 'btn btn-primary fc-apply', 'Apply to folder');
+    const discard = button(doc, 'Discard', { cls: 'btn fc-discard' });
+    const apply = button(doc, 'Apply to folder', { variant: 'primary', cls: 'fc-apply' });
     discard.addEventListener('click', () => { if (typeof onDiscard === 'function') onDiscard(); });
     apply.addEventListener('click', () => { if (typeof onApply === 'function') onApply(); });
     r.append(discard, apply);
@@ -111,15 +108,9 @@ export function runChangesUrl(pipelineId, tail, { memberKey = '' } = {}) {
   return `/api/runs/${encodeURIComponent(pipelineId)}/${tail}${memberKey ? `?memberKey=${encodeURIComponent(memberKey)}` : ''}`;
 }
 
-async function readJson(res) {
-  try { return (await res.json()) || {}; } catch { return {}; }
-}
-const reasonOf = (body, status) => (body && body.error) || `The server answered ${status}.`;
-
 let seq = 0;
 
 export function openApplyDialog({ doc, fetch, pipelineId, memberKey = '', memberName = '', opener = null }) {
-  const win = doc.defaultView;
   const id = `fc-apply-title-${++seq}`;
   const modal = el(doc, 'div', 'viewer-modal confirm-modal fc-modal');
   modal.setAttribute('role', 'dialog');
@@ -143,17 +134,15 @@ export function openApplyDialog({ doc, fetch, pipelineId, memberKey = '', member
   err.setAttribute('role', 'alert');
   err.hidden = true;
   const foot = el(doc, 'div', 'fc-foot');
-  const cancel = btn(doc, 'btn fc-cancel', 'Cancel');
-  const go = btn(doc, 'btn btn-primary fc-go', 'Apply to folder');
+  const cancel = button(doc, 'Cancel', { cls: 'btn fc-cancel' });
+  const go = button(doc, 'Apply to folder', { variant: 'primary', cls: 'fc-go' });
   go.disabled = true;
   foot.append(cancel, go);
-  // P5: a workspace member's dialog names the member (name + Folder chip) above the target line.
   const member = memberName ? el(doc, 'div', 'fc-member-line') : null;
   if (member) member.append(el(doc, 'span', 'fc-member-name', String(memberName)), kindChip(doc, 'folder'));
   dlg.append(...[title, member, target, loading, plan, skipped, err, foot].filter(Boolean));
   layoutDialog(dlg, { head: [title, member, target], foot: [err, foot] });
   modal.append(dlg);
-  doc.body.append(modal);
 
   let busy = false;
   let closed = false;
@@ -167,31 +156,11 @@ export function openApplyDialog({ doc, fetch, pipelineId, memberKey = '', member
   const close = () => {
     if (closed) return;
     closed = true;
-    win.removeEventListener('keydown', onKey, true);
-    modal.remove();
-    if (opener && opener.isConnected && typeof opener.focus === 'function') opener.focus();
+    leave();
     resolve(result);
   };
-  const onKey = (e) => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      if (!busy) close();
-      return;
-    }
-    if (e.key === 'Tab') {
-      const btns = [...dlg.querySelectorAll('button')].filter((b) => !b.disabled);
-      if (!btns.length) { e.preventDefault(); return; }
-      const first = btns[0], last = btns[btns.length - 1];
-      if (e.shiftKey && doc.activeElement === first) { e.preventDefault(); last.focus(); }
-      else if (!e.shiftKey && doc.activeElement === last) { e.preventDefault(); first.focus(); }
-      else if (!dlg.contains(doc.activeElement)) { e.preventDefault(); first.focus(); }
-    }
-  };
-  win.addEventListener('keydown', onKey, true);
-  modal.addEventListener('click', (e) => { if (e.target === modal && !busy) close(); });
-  cancel.addEventListener('click', () => { if (!busy) close(); });
-  cancel.focus();
+  const { guard, done: leave } = openModal(doc, { kind: 'decision', modal, card: dlg, close, opener, first: cancel, busy: () => busy });
+  cancel.addEventListener('click', () => guard.cancel());
 
   const showResult = (body) => {
     result = body;
@@ -219,43 +188,27 @@ export function openApplyDialog({ doc, fetch, pipelineId, memberKey = '', member
     go.textContent = 'Applying…';
     go.disabled = true;
     cancel.disabled = true;
-    let ok = false, body = {}, status = 0, thrown = '';
-    try {
-      const res = await fetch(runChangesUrl(pipelineId, 'apply', { memberKey }), { method: 'POST' });
-      status = res.status;
-      ok = !!res.ok;
-      body = await readJson(res);
-    } catch (e) {
-      thrown = (e && e.message) || String(e);
-    }
+    const { ok, status, data: body } = await jsonResult('POST', runChangesUrl(pipelineId, 'apply', { memberKey }), null, { fetch });
     busy = false;
     if (closed) return;
-    if (ok && !thrown) {
+    if (ok) {
       const res = { applied: body.applied, skipped: Array.isArray(body.skipped) ? body.skipped : [] };
       if (res.skipped.some((s) => s && s.reason === 'failed')) { showResult(body); return; }
       result = body;
       close();
       return;
     }
-    showErr(thrown || reasonOf(body, status));
+    showErr(refusalText(status, body));
     go.textContent = `Apply ${filesWord(n)}`;
-    go.disabled = n === 0 || NO_RETRY.has(body && body.code);
+    go.disabled = n === 0 || NO_RETRY.has(body.code);
     cancel.disabled = false;
   });
 
   (async () => {
-    let ok = false, body = {}, status = 0, thrown = '';
-    try {
-      const res = await fetch(runChangesUrl(pipelineId, 'apply-plan', { memberKey }));
-      status = res.status;
-      ok = !!res.ok;
-      body = await readJson(res);
-    } catch (e) {
-      thrown = (e && e.message) || String(e);
-    }
+    const { ok, status, data: body } = await jsonResult('GET', runChangesUrl(pipelineId, 'apply-plan', { memberKey }), null, { fetch });
     if (closed) return;
     loading.remove();
-    if (!ok || thrown) { showErr(thrown || reasonOf(body, status)); return; }
+    if (!ok) { showErr(refusalText(status, body, 'GET')); return; }
     const list = (k) => (Array.isArray(body[k]) ? body[k] : []);
     const skips = list('skipped');
     targetPath.textContent = String(body.displayTarget || body.target || '');
@@ -290,12 +243,6 @@ export function openApplyDialog({ doc, fetch, pipelineId, memberKey = '', member
 }
 
 export async function discardChanges({ fetch, pipelineId, memberKey = '' }) {
-  try {
-    const res = await fetch(runChangesUrl(pipelineId, 'discard', { memberKey }), { method: 'POST' });
-    const body = await readJson(res);
-    if (!res.ok) return { error: reasonOf(body, res.status) };
-    return { ok: true };
-  } catch (e) {
-    return { error: (e && e.message) || String(e) };
-  }
+  const { ok, status, data } = await jsonResult('POST', runChangesUrl(pipelineId, 'discard', { memberKey }), null, { fetch });
+  return ok ? { ok: true } : { error: refusalText(status, data) };
 }

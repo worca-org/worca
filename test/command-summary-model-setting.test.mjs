@@ -1,7 +1,3 @@
-// test/command-summary-model-setting.test.mjs
-// The Models page's Claude tab › Command summaries (#911 slice 2): the { model, effort } pair behind the chat
-// command summary call (ask/command-summary.mjs). Harness copied from test/naming-model-setting.test.mjs: catalog-validated
-// before any write, cleared by null, reported with its effective pair (resolveNamingModel, as Run naming).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile } from 'node:fs/promises';
@@ -20,8 +16,8 @@ before(async () => {
   process.env.HOME = home; process.env.USERPROFILE = home;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   process.env.WORCA_MOCK = '1';
-  const mod = await import('../ui/server.mjs');       // imported ⇒ no port bind
-  ({ runs } = mod);
+  const mod = await import('../ui/server.mjs');
+  ({ _testing: { ctx: { runs } } } = mod);
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -31,7 +27,7 @@ after(async () => {
     new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
     new Promise((r) => { const t = setTimeout(r, 500); t.unref?.(); }),
   ]);
-  for (const r of runs?.values() || []) { try { r.orch?.stop?.(); } catch { /* best-effort */ } }
+  for (const r of runs?.values() || []) { try { r.orch?.stop?.(); } catch {} }
   for (const k of Object.keys(prev)) { if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k]; }
   await rm(home, { recursive: true, force: true });
 });
@@ -40,7 +36,6 @@ const post = (body) => fetch(`${base}/api/settings`, { method: 'POST', headers: 
 const settingsJson = async () => JSON.parse(await readFile(join(home, '.worca-cc', 'settings.json'), 'utf8'));
 const UNSET = { model: null, effort: null };
 
-/** What an unset (or stale) setting resolves to in this sandbox: the cheapest ready Claude model, or none. */
 async function unsetEffective(stale = null) {
   const { resolveNamingModel } = await import('../src/core/naming.mjs');
   const { listModels, modelCostConfig } = await import('../src/core/config.mjs');

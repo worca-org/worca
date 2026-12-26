@@ -1,9 +1,3 @@
-// test/model-job-resolver-lint.test.mjs — every job picks its model through ONE resolver (src/core/model-roles.mjs
-// resolveJobModel / modelForJob), and only src/core/settings-cascade.mjs reads a `models.*` setting. The lower-level
-// helpers keep an exact per-file count map, each entry with why it is not a job pick, so a new bypass cannot hide.
-//
-// COMMENTS ARE STRIPPED BEFORE MATCHING (as in test/model-pick-cleaner-single.test.mjs). Definitions are excluded by the
-// `(?<!function\s)` look-behind.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -28,7 +22,6 @@ function files() {
   return out;
 }
 
-/** Blank out line and block comments, preserving line count. */
 function stripComments(text) {
   return text
     .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
@@ -39,7 +32,6 @@ const SOURCES = new Map(files().map((f) => [f, stripComments(readFileSync(f, 'ut
 
 const RAW_READ = /resolveSetting\(\s*['"`]models\./g;
 const call = (name) => new RegExp(`(?<!function\\s)\\b${name}\\s*\\(`, 'g');
-/** file:line of every match of `re` outside `allowed` files. */
 function hits(re, allowed = new Set()) {
   const out = [];
   for (const [f, src] of SOURCES) {
@@ -48,7 +40,6 @@ function hits(re, allowed = new Set()) {
   }
   return out;
 }
-/** { file: count } of `re` over every file. */
 function counts(re) {
   const out = {};
   for (const [f, src] of SOURCES) {
@@ -82,24 +73,24 @@ test('the old role helpers are gone: withRole, roleModelFor, withScanRole, resol
 
 test('utilityModelFor: the cascade\'s own slot reader plus the role-less second-opinion reads', () => {
   assert.deepEqual(counts(call('utilityModelFor')), {
-    [CASCADE]: 1,                         // jobSlotPair: every job's slot read
-    'src/core/workflows.mjs': 1,          // the second opinion's slot: role-less, never a job pick (model-jobs.mjs secondOpinion)
+    [CASCADE]: 1,
+    'src/core/workflows.mjs': 1,
   });
 });
 
 test('resolveRolePick: the resolver and the run-defaults view only (the Shaper team\'s fill role left in 08-12a)', () => {
   assert.deepEqual(counts(call('resolveRolePick')), {
-    'src/core/model-roles.mjs': 3,            // resolveJobModel's role and Worca-default reads, stepRolePick
-    'ui/routes/new-run/run-defaults.mjs': 1,  // shows what each role resolves to; no job pick
+    'src/core/model-roles.mjs': 3,
+    'ui/routes/new-run/run-defaults.mjs': 1,
   });
 });
 
 test('roleDefaultFor: Worca\'s role defaults are read by the resolver and a few named step and display paths', () => {
   assert.deepEqual(counts(call('roleDefaultFor')), {
-    'src/core/model-roles.mjs': 2,            // resolveRolePick's floor, roleUnsetMessage's default label
-    'src/core/run-harness.mjs': 2,            // _nodeModelPair's frozen-cell default, the broker preflight's model list
-    'src/core/workflows.mjs': 1,              // roleFor's Auto arm (Auto skips the person's roles)
-    'src/core/memory-defrag-model.mjs': 1,    // defragDefaultModel: Settings › Memory's "(default)"
-    'src/core/setup/apply.mjs': 1,            // the setup guide's role tests: a job with no pick is tested on Worca's pick
+    'src/core/model-roles.mjs': 2,
+    'src/core/run-harness.mjs': 2,
+    'src/core/workflows.mjs': 1,
+    'src/core/memory-defrag-model.mjs': 1,
+    'src/core/setup/apply.mjs': 1,
   });
 });

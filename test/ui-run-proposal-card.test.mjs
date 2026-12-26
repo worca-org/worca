@@ -1,6 +1,3 @@
-// test/ui-run-proposal-card.test.mjs — plan 05 (05-2b, C9, C11, C14): the four-line run proposal card over the
-// fixture's stored blocks and a stub card ctx. The lines, More, the branch line and its "Pick a branch", the extra
-// line, the chips, Start (busy, a second press, a refusal), Decline and Advanced's prefill.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -20,7 +17,6 @@ const DEFAULTS = Object.freeze({ engine: 'claude', execEnv: 'local', prOpen: 'dr
   chatSourceBranch: { mode: 'current', source: 'default', needs: [] } });
 const settle = async (n = 6) => { for (let i = 0; i < n; i += 1) await new Promise((r) => setTimeout(r, 0)); };
 
-/** A stub card ctx: every call is recorded; each member's answer can be replaced. */
 function makeCtx(over = {}) {
   const dom = new JSDOM('<!doctype html><html><body><main id="m"></main></body></html>', { url: 'http://localhost/' });
   const doc = dom.window.document;
@@ -142,7 +138,6 @@ test('Start posts runBodyFromCard + extras + requirements and no guardrailsId; t
   assert.ok(start.hasAttribute('data-busy'));
   assert.equal(start.getAttribute('aria-disabled'), 'true');
   assert.deepEqual(c.rec.announced, ['Starting the run']);
-  // The others are inert while it starts: Decline and Advanced do nothing.
   click(c.q('.rpc-decline'));
   click(c.q('.rpc-adv'));
   await settle();
@@ -189,7 +184,8 @@ test('a network failure reads the house words (actionError), never a new sentenc
   const c = await paint(PROJECT_CARD, { startRun: () => ({ ok: false, error: 'network error', cause: new TypeError('Failed to fetch') }) });
   click(c.q('.rpc-start'));
   await settle();
-  assert.match(c.q('.rpc-extra').textContent, /^Could not start the run: Worca's server could not be reached\. /);
+  assert.match(c.q('.rpc-extra').textContent, /^The run may not have started: Worca's server could not be reached\. .*check the Runs page/);
+  assert.doesNotMatch(c.q('.rpc-extra').textContent, /Nothing was started/, 'only the answer may be lost');
 });
 
 test('Decline posts dismissed and announces; the focus is the dismissed line\'s (Undo), never the composer (C9g, 05-3)', async () => {
@@ -269,7 +265,6 @@ test('issue: the #517 chip and the task title, no More', async () => {
   assert.equal(plainId.q('.rpc-issue a'), null, 'no link to a non-http url');
 });
 
-// 05-4 (plan 05 C12, PC12): a plan stands in for the brief on line 2, the way an issue does.
 const RUN_PLAN = Object.freeze({ from: 'run', name: 'p1t1-plan.md', run: '3f9a1c2e', runTitle: 'Plan the Copy link button',
   path: 'p1t1-plan.md', files: [] });
 const FILE_PLAN = Object.freeze({ from: 'file', name: 'billing-page.md', path: 'plans/billing-page.md', files: [] });
@@ -327,7 +322,6 @@ test('a text plan: chip Plan, its first sentence, More shows the text', async ()
   assert.equal(text.textContent, TEXT_PLAN.first);
   assert.equal(more.textContent, 'More');
   assert.equal(more.getAttribute('aria-expanded'), 'false');
-  // A plan that is its first sentence has nothing more to show.
   const short = await paint(planCard({ ...TEXT_PLAN, first: 'Do it.', text: 'Do it.' }));
   assert.equal(short.q('.rpc-more'), null);
   assert.equal(short.q('.rpc-plan-text').textContent, 'Do it.');
@@ -354,7 +348,6 @@ test('05-6: Advanced shows on a plan card and hands the plan over, its brief as 
     assert.deepEqual(p.planShow, shows[plan.from], plan.from);
     assert.equal(p.prompt, 'Leave out the invoices.', 'the brief rides as the request beside the plan');
   }
-  // A plan card with no brief hands over no request.
   const bare = await paint(planCard(FILE_PLAN));
   click(bare.q('.rpc-adv'));
   await settle();
@@ -444,7 +437,6 @@ test('a branch needed: Pick a branch, the warning line, Start aria-disabled; a p
   assert.equal('syncBeforeStart' in c.rec.starts[0], false, 'a local pick leaves the sync to the project');
 });
 
-// #1854 (dev's fix on the card this one replaced): a choice of one is no choice.
 test('a branch needed in a project with one branch: it is picked and Start is on; two branches wait; Auto picks nothing', async () => {
   const ask = { ...DEFAULTS, chatSourceBranch: { mode: 'require', source: 'project', needs: [{ key: 'shareloom-app-0a1b2c3d', name: 'shareloom-app' }] } };
   const one = () => ({ status: 'ok', branches: ['main'], current: 'main' });
@@ -467,7 +459,6 @@ test('a branch needed in a project with one branch: it is picked and Start is on
   assert.equal(auto.rec.starts[0].sourceBranch, undefined, 'Auto follows the checked-out branch: no named pick');
 });
 
-// #1820: a failed defaults read holds nothing back; the server checks the source branch again at Start.
 test('the branch gate: Start waits while it loads; a failed defaults read asks for nothing, and Start still sends no branch', async () => {
   let answer;
   const c = await paint({ ...PROJECT_CARD, sourceBranch: null }, { runDefaults: () => new Promise((r) => { answer = r; }) });
@@ -531,7 +522,6 @@ test('a workspace needing member branches sends the person to Advanced', async (
   const ok = await paint(WORKSPACE_CARD, { runDefaults: () => needs });
   assert.equal(ok.q('.rpc-extra'), null, 'the card names a branch for all');
 
-  // #1820: a failed defaults read asks no member for a branch; the server checks again at Start.
   const failed = await paint({ ...WORKSPACE_CARD, sourceBranch: null }, { runDefaults: () => null });
   assert.equal(failed.q('.rpc-extra'), null, 'a failed read names no member');
   assert.equal(failed.q('.rpc-start').getAttribute('aria-disabled'), null);
@@ -575,7 +565,6 @@ test('Advanced opens New run with the C14 keys and the card link; a card with no
     askLink: { threadId: TID, cardId: 'card_00a0c001' },
   }]);
   assert.equal(c.rec.confirms.length, 0);
-  // 05-6: the model picks come along as a rerun hold with no run id, so the question that said they would not goes.
   const m = await paint(MODELS_CARD, { confirm: false });
   click(m.q('.rpc-adv'));
   await settle();
@@ -595,12 +584,10 @@ test('05-6 keys: the PR choice (a stored slices mode is dropped, M5), the schedu
   assert.deepEqual(p.requirements, [{ seq: 7 }, { seq: 9 }]);
   assert.equal('rerun' in p, false, 'no picks: no hold');
   assert.equal('presetId' in p, false);
-  // A workspace keeps the open choice too; No project has no PR at all.
   const ws = await prefillFromProposal(proposalBlock({ ...WORKSPACE_CARD, pr: { open: 'ready', slices: 'one' } }), ctx);
   assert.deepEqual(ws.pr, { open: 'ready' });
   const none = await prefillFromProposal(proposalBlock({ ...PROJECT_CARD, target: 'none', projectKey: null, projectDir: null, pr: { open: 'draft' } }), ctx);
   assert.equal('pr' in none, false);
-  // A card with neither: no keys.
   const plain = await prefillFromProposal(proposalBlock(PROJECT_CARD), makeCtx().ctx);
   for (const k of ['pr', 'schedule', 'requirements', 'rerun', 'presetId', 'plan']) assert.equal(k in plain, false, k);
 });
@@ -622,7 +609,7 @@ test('05-6 keys: the card link names the chat read before the first await; the r
   let release;
   ctx.runDefaults = () => new Promise((r) => { release = () => r(DEFAULTS); });
   const pending = prefillFromProposal(proposalBlock(PROJECT_CARD), ctx);
-  thread = 'ask_00000002';   // a chat switch while the defaults read is out
+  thread = 'ask_00000002';
   release();
   const p = await pending;
   assert.deepEqual(p.askLink, { threadId: TID, cardId: 'card_00a0c001' });
@@ -647,6 +634,12 @@ test('prefillFromProposal: a named guardrail set rides as named; a workspace; No
   assert.equal(picked.sourceBranch, 'dev');
 });
 
+test('Advanced takes the default guardrail set for a card that named none, also when that is stricter than the Normal it stores', async () => {
+  const { ctx } = makeCtx({ runDefaults: () => ({ ...DEFAULTS, guardrails: 'secure' }) });
+  const p = await prefillFromProposal(proposalBlock({ ...PROJECT_CARD, guardrailsId: 'normal' }), ctx);
+  assert.equal(p.guardrailsId, 'secure');
+});
+
 test('no Advanced on a tracker card', async () => {
   const c = await paint(ISSUE_CARD);
   assert.equal(c.q('.rpc-adv'), null);
@@ -659,8 +652,6 @@ test('no Shaper control anywhere: no button whose text names Shape or Shaper', a
     assert.deepEqual(c.qa('button').filter((b) => /shap/i.test(b.textContent)).map((b) => b.textContent), [], card.title);
   }
 });
-
-// ---- the branch block: two rows, and a source the person can change ----
 
 const REMOTE = { name: 'origin', branches: ['main', 'dev', 'release/2'] };
 const withRemote = () => ({ status: 'ok', branches: ['main', 'dev'], current: 'main', remote: REMOTE });
@@ -683,8 +674,6 @@ test('the branch block is two rows beside one drawing, one dot per row; another 
   assert.equal(graph.dataset.shape, 'fork');
   assert.ok(svg.querySelector('.rpc-graph-spine'), 'the line the source branch is');
   assert.ok(svg.querySelector('.rpc-graph-branch'), 'the line that leaves it');
-  // One dot per row, at the row's middle (10 and 34 of 44), and no other dot: the source's on the spine (3.5), the new
-  // branch's on its own line (10.5).
   assert.deepEqual(dots(svg), [['3.5', '10'], ['10.5', '34']]);
   assert.equal(c.qa('.rpc-branch-graph').length, 1, 'one drawing, not one per paint');
   for (const r of rows) assert.equal(r.querySelector(':scope > .ic'), null, 'the rows have no icon of their own');
@@ -765,7 +754,7 @@ test('a branch under Remote reads origin/<branch>, and Start sends it with syncB
   assert.equal(c.rec.starts[0].syncBeforeStart, true);
 });
 
-test('a pick takes the lines about the old source away: the source warning, and a held line that names it', async () => {
+test('a pick takes the lines about the old source away: the source warning, and a held line that names it, not one that names main-2', async () => {
   const warned = await paint({ ...PROJECT_CARD, sourceWarning: 'main is 3 commits behind origin' }, { branchesOf: withRemote });
   assert.equal(warned.q('.rpc-extra').textContent, 'Main is 3 commits behind origin');
   click(warned.q('.rpc-pick-branch'));
@@ -783,12 +772,28 @@ test('a pick takes the lines about the old source away: the source warning, and 
   await settle();
   assert.equal(held.q('.rpc-extra'), null, 'the line named the branch that was replaced');
 
-  const other = await paint(PROJECT_CARD, { branchesOf: withRemote }, { held: { code: 'confirm', why: 'This deletes the old export. Check first.' } });
-  click(other.q('.rpc-pick-branch'));
+  for (const stays of ['This deletes the old export. Check first.', 'This deletes the branch main-2. Check first.']) {
+    const other = await paint(PROJECT_CARD, { branchesOf: withRemote }, { held: { code: 'confirm', why: stays } });
+    click(other.q('.rpc-pick-branch'));
+    await settle();
+    click(leaf(other, 'local', 'dev'));
+    await settle();
+    assert.equal(other.q('.rpc-extra')?.textContent, stays, 'a line about something else, or about another branch, stays');
+  }
+});
+
+test('the branch picker opened again after a failed read lists the local branches', async () => {
+  let down = true;
+  const c = await paint(PROJECT_CARD, { branchesOf: () => (down ? { status: 'failed', branches: [] } : withRemote()) });
+  const pick = c.q('.rpc-pick-branch');
+  click(pick);
   await settle();
-  click(leaf(other, 'local', 'dev'));
+  assert.equal(Boolean(leaf(c, 'local', 'dev')), false);
+  click(pick);
+  down = false;
+  click(pick);
   await settle();
-  assert.equal(other.q('.rpc-extra').textContent, 'This deletes the old export. Check first.', 'a line about something else stays');
+  assert.equal(Boolean(leaf(c, 'local', 'dev')), true);
 });
 
 test('the pick is the host\'s (ctx.cardPicks): a card built again for the same block shows it and sends it', async () => {
@@ -846,7 +851,6 @@ test('dispose closes an open branch picker', async () => {
   assert.equal(c.doc.querySelector('.rpc-tree-pop'), null);
 });
 
-// Review cycle 1, issue 6 and minor 5: a late answer meets a card that moved on in another tab.
 test('a late refusal of an older press never idles a newer one (Declined and Undone in another tab meanwhile)', async () => {
   const answers = [];
   const c = await paint(PROJECT_CARD, { startRun: () => new Promise((r) => answers.push(r)) });
@@ -890,7 +894,6 @@ test('a refusal shown before the card was Declined and Undone is gone after', as
   assert.equal(c.q('.rpc-extra'), null);
 });
 
-// Chat flow plan C18 (p4-t2): the started card is the run's one line, the row of chat/run-line-row.mjs.
 function liveStore(snap) {
   const subs = new Set();
   let cur = snap;
@@ -976,8 +979,6 @@ test('the focus stays on the row\'s button when the line repaints', async () => 
   made.dispose();
 });
 
-// Chat flow C4 (p5-t2): a card Worca is starting by itself (`starting`) and one it held for the person (`held`). A cleared
-// key stays stored as null, so the card reads both keys for truth.
 const HELD = Object.freeze({ code: 'outside', why: 'This chat read a web page or another outside source, so it asks first.' });
 
 test('starting draws the line with the word Starting and no button; the door\'s flip adds View run to the same card', async () => {
@@ -1001,7 +1002,6 @@ test('starting draws the line with the word Starting and no button; the door\'s 
   assert.equal(made.el.querySelector('.rpc-full').hidden, true, 'no Start, Decline or Advanced');
   assert.equal(made.el.dataset.state, 'starting');
   assert.equal(made.el.querySelector('.rpc-extra'), null);
-  // The door answered: its flip clears `starting`, and the line becomes the run's row with View run.
   made.handle.blockChanged({ ...block, state: 'started', runId: 'run-1', starting: null, held: null });
   await settle();
   const row = made.el.querySelector('.rpc-line[data-line="started"]');
@@ -1044,12 +1044,10 @@ test('held.why is on the extra line: amber, with its icon, after a refusal and b
   click(c.q('.rpc-start'));
   await settle();
   assert.equal(c.q('.rpc-extra').textContent, 'total cost limit reached', 'a refusal comes first');
-  // Before the blockers: a branch to pick says it only after the held line.
   const ask = { ...DEFAULTS, chatSourceBranch: { mode: 'require', source: 'project', needs: [{ key: 'shareloom-app-0a1b2c3d', name: 'shareloom-app' }] } };
   const b = await paint({ ...PROJECT_CARD, sourceBranch: null }, { runDefaults: () => ask }, { held: { ...HELD } });
   assert.equal(b.q('.rpc-extra').textContent, HELD.why);
   assert.equal(b.q('.rpc-start').getAttribute('aria-disabled'), 'true', 'the blocker still holds Start');
-  // A cleared or empty held draws nothing of its own.
   assert.equal((await paint(PROJECT_CARD, {}, { held: null })).q('.rpc-extra'), null);
   assert.equal((await paint(PROJECT_CARD, {}, { held: { code: 'setting', why: '' } })).q('.rpc-extra'), null);
   assert.equal((await paint(WARNING_CARD, {}, { held: { code: 'warning', why: '' } })).q('.rpc-extra').textContent,
@@ -1069,7 +1067,6 @@ test('a click that starts a held card clears its line', async () => {
   answer({ ok: true, data: { runId: 'run-1' } });
   await settle();
   assert.equal(c.q('.rpc-extra'), null);
-  // The door's flip clears `held` too; a card handed back to proposed later shows no old reason.
   c.made.handle.blockChanged({ ...c.block, state: 'started', runId: 'run-1', starting: null, held: null });
   await settle();
   assert.ok(c.q('.rpc-line[data-line="started"] .rpc-line-act'));
@@ -1079,8 +1076,6 @@ test('a click that starts a held card clears its line', async () => {
   c.made.dispose();
 });
 
-// Chat flow C16 (p6-t2): a plans-first card is a run-sequence card whose one member is the planning run; its top-level
-// workflow is the build workflow's, and that is the name its meta line shows.
 test("plans first: the meta line reads 'worca · plans first, then Build a plan'", async () => {
   const t = makeCtx();
   const card = { type: 'run-sequence', title: 'Team invites', projectKey: 'worca-00000001', projectName: 'worca', projectDir: '/repos/worca',

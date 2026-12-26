@@ -1,4 +1,3 @@
-// test/store-canonical-root-cache.test.mjs — canonicalProjectRoot() memo (suite reduction Task 8e).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

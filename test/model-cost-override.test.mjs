@@ -1,9 +1,3 @@
-// test/model-cost-override.test.mjs
-// Opt-in per-model cost override (config.mjs): a user-pinned {free}/{perMtok}
-// entry in the GLOBAL catalog wins over whatever total_cost_usd the Claude CLI
-// fabricates for an on-prem/proxied model. Inspired by worca 0.x cost_alias.
-// Mirrors test/model-cost-flags.test.mjs sandboxing (sandboxed HOME + WORCA_HOME
-// + the catalog test-guard opt-in, plus a DB reset since observeModelCost writes).
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -57,7 +51,6 @@ test('modelCostConfig: reads the GLOBAL catalog override, null when none / unkno
 test('estimateCost: per-Mtok rates, missing rates/usage as 0, 1h/5m cache buckets, Ask usage spelling', async () => {
   await checkRows([
     { name: 'estimateCost: rates are USD per MILLION tokens; missing rates/usage count as 0', run: () => {
-      // 1M of each class at 1.0/mtok = 1.0 apiece.
       assert.equal(estimateCost(USAGE, { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 }), 4);
       assert.equal(estimateCost(USAGE, { output: 2 }), 2, 'only output priced');
       assert.equal(estimateCost({ input_tokens: 500_000 }, { input: 3 }), 1.5);
@@ -69,7 +62,6 @@ test('estimateCost: per-Mtok rates, missing rates/usage as 0, 1h/5m cache bucket
       const u = { cache_creation: { ephemeral_5m_input_tokens: 1_000_000, ephemeral_1h_input_tokens: 1_000_000 } };
       assert.equal(estimateCost(u, { cacheWrite: 1, cacheWrite1h: 2 }), 3, '5m@1 + 1h@2');
       assert.equal(estimateCost(u, { cacheWrite: 1 }), 2, '1h falls back to cacheWrite when cacheWrite1h absent');
-      // No bucket breakdown → flat cache_creation_input_tokens at cacheWrite.
       assert.equal(estimateCost({ cache_creation_input_tokens: 2_000_000 }, { cacheWrite: 1 }), 2);
     } },
     { name: 'estimateCost also reads Chat\'s normalized usage shape (same tokens, other spelling)', run: () => {
@@ -77,9 +69,7 @@ test('estimateCost: per-Mtok rates, missing rates/usage as 0, 1h/5m cache bucket
       const ask = { input: 1_000_000, output: 1_000_000, cacheRead: 1_000_000, cacheCreation: 1_000_000, ctx: 4_000_000 };
       assert.equal(estimateCost(ask, rates), estimateCost(USAGE, rates), 'both spellings price identically');
       assert.equal(estimateCost({ input: 500_000 }, { input: 3 }), 1.5);
-      // The raw spelling wins when (impossibly) both are present — it is the source shape.
       assert.equal(estimateCost({ input_tokens: 1_000_000, input: 9_000_000 }, { input: 1 }), 1);
-      // A raw ZERO is a real count, not a gap: it must not fall through to the camel key.
       assert.equal(estimateCost({ input_tokens: 0, input: 9_000_000 }, { input: 1 }), 0);
     } },
   ]);
@@ -101,7 +91,6 @@ test('resolveModelCost per override kind: none → CLI value (NaN passes), {free
     } },
     { name: 'resolveModelCost: {perMtok} → recomputed from tokens, ignoring the CLI value', run: async () => {
       await addGlobalModel({ id: 'priced', cost: { perMtok: { input: 1, output: 3 } } });
-      // 1M input @1 + 1M output @3 = 4, no matter what the CLI said.
       assert.equal(resolveModelCost('priced', 999, USAGE), 4);
     } },
   ]);
@@ -124,40 +113,31 @@ test('resolveModelCost: {perMtok} with NO usage is NaN — never a silent $0, ne
   assert.ok(Number.isNaN(resolveModelCost('priced', 0.4625, null)));
   assert.equal(resolveModelCost('priced', 0.4625, { input_tokens: 0, output_tokens: 0 }), 0,
     'but a usage object of genuine zeroes prices at $0');
-  // {free} needs no usage at all — it is $0 by decree.
   await addGlobalModel({ id: 'onprem', cost: { free: true } });
   assert.equal(resolveModelCost('onprem', 0.4625, undefined), 0);
 });
 
 test('resolveModelCost / observeModelCost accept a pre-resolved override (one catalog read per event)', async () => {
   await addGlobalModel({ id: 'onprem', env: { ANTHROPIC_BASE_URL: 'https://p' }, cost: { free: true } });
-  // An explicitly passed config is USED — including `null`, which means "checked,
-  // there is none" and must not trigger a second lookup that finds one.
   assert.equal(resolveModelCost('onprem', 0.4625, USAGE, { free: true }), 0);
   assert.equal(resolveModelCost('onprem', 0.4625, USAGE, null), 0.4625,
     'null = the caller already established there is no override');
   assert.equal(resolveModelCost('onprem', 0.4625, USAGE), 0, 'undefined = look it up');
-  // Same contract on the observer: a passed-in override suppresses the flag.
   assert.equal(observeModelCost('onprem', 0, USAGE, { free: true }), null);
   assert.equal(observeModelCost('onprem', 0, USAGE, null), 'flagged',
     'told there is no override, it flags the zero-cost-with-tokens run as before');
 });
 
 test('observeModelCost: a model with an override is never flagged and its stale flag is lifted', async () => {
-  // A routed model with NO override reports zero cost with tokens → flagged.
   await addGlobalModel({ id: 'onprem', env: { ANTHROPIC_BASE_URL: 'https://p' } });
   assert.equal(observeModelCost('onprem', 0, USAGE), 'flagged');
   assert.deepEqual([...costUnreliableModelIds()], ['onprem']);
 
-  // Add an override to that SAME model, then observe again: never flags, and the
-  // stale flag from before the override existed is lifted.
   await updateGlobalModel('onprem', { cost: { free: true } });
   assert.equal(observeModelCost('onprem', 0, USAGE), null, 'never flagged with an override');
   assert.equal(costUnreliableModelIds().size, 0, 'stale flag lifted');
   assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM model_cost_flags').get().n, 0);
 });
-
-// ── end-to-end through the orchestrator's result-event intake ───────────────────
 
 test('orchestrator records the override-resolved cost per kind: {free} $0, none = CLI figure, {perMtok} recomputed', async () => {
   await checkRows([
@@ -217,14 +197,13 @@ test('liveCostRates: built-ins price from the list table; [1m]/dated ids share t
   assert.equal(liveCostRates('onprem-llama'), null, 'unknown id: no estimate (today\'s behaviour)');
   assert.equal(liveCostRates(''), null);
   assert.equal(liveCostRates(undefined), null);
-  // every id the picker offers has a row — or the footer silently shows nothing for it
   for (const m of PREDEFINED_MODELS) assert.ok(liveCostRates(m.id), `${m.id} has list prices`);
   assert.equal(modelCostConfig('claude-opus-5-5'), null, 'the display table never leaks into the authoritative override');
   assert.equal(estimateCost({ input: 1_000_000, output: 1_000_000 }, liveCostRates('claude-opus-5-5')), 24, '$4 + $20');
 });
 
 test('liveCostRates: an operator override wins — {free} prices at $0, {perMtok} uses the pinned rates', async () => {
-  await addGlobalModel({ id: 'claude-opus-5-5', cost: { free: true } });   // a global entry may shadow a predefined id
+  await addGlobalModel({ id: 'claude-opus-5-5', cost: { free: true } });
   assert.deepEqual(liveCostRates('claude-opus-5-5'), { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 });
   await addGlobalModel({ id: 'onprem', cost: { perMtok: { input: 0.5, output: 1.5 } } });
   assert.deepEqual(liveCostRates('onprem'), { input: 0.5, output: 1.5 });

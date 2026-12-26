@@ -1,5 +1,3 @@
-// test/workflows-questions.test.mjs
-// resolveGraph: node.askQuestions precedence matrix (spec 2026-07-11 §4).
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -23,9 +21,6 @@ after(async () => {
 });
 async function tmp() { const d = tmpDir('worca-cc-qwf-'); dirs.push(d); return d; }
 
-// Hand-built registry: capable+off, locked-on, locked-off, unsupported. Every
-// entry is meta v2 (resolveGraph refuses an un-ported sidecar).
-// No agentFile => loadAgentFile returns {prompt:'', tools:[]}.
 const PORTS = {
   metaVersion: 2,
   inputs: [{ id: 'task', type: 'md' }],
@@ -35,7 +30,7 @@ const REG = {
   planner:  { key: 'planner',  runnerType: 'producer',  asksQuestions: true,  questionsLocked: false, questionsDefault: false, ...PORTS },
   clarify:  { key: 'clarify',  runnerType: 'clarifier', asksQuestions: true,  questionsLocked: true,  questionsDefault: true, ...PORTS },
   lockOff:  { key: 'lockOff',  runnerType: 'producer',  asksQuestions: true,  questionsLocked: true,  questionsDefault: false, ...PORTS },
-  plainOld: { key: 'plainOld', runnerType: 'producer', ...PORTS }, // pre-feature meta: no question fields
+  plainOld: { key: 'plainOld', runnerType: 'producer', ...PORTS },
 };
 const TPL = {
   id: 'wf_q', name: 'Q',
@@ -54,18 +49,18 @@ test('defaults: locked follows questionsDefault; unlocked defaults off; unsuppor
   const p = await tmp();
   const wf = await writeGraphWorkflow({ ...TPL });
   const byId = (await resolveGraph(p, wf.id, REG, await tmp())).nodes;
-  assert.equal(byId.n_clar.askQuestions, true);   // locked ON
-  assert.equal(byId.n_plan.askQuestions, false);  // capable, off by default
-  assert.equal(byId.n_lock.askQuestions, false);  // locked OFF
-  assert.equal(byId.n_old.askQuestions, false);   // no manifest fields
+  assert.equal(byId.n_clar.askQuestions, true);
+  assert.equal(byId.n_plan.askQuestions, false);
+  assert.equal(byId.n_lock.askQuestions, false);
+  assert.equal(byId.n_old.askQuestions, false);
 });
 
 test('node config wins for unlocked agents; is IGNORED for locked/unsupported', async () => {
   const p = await tmp();
   const wf = await writeGraphWorkflow({ ...TPL });
   await setNodeModel(p, wf.id, 'n_plan', { askQuestions: true });
-  await setNodeModel(p, wf.id, 'n_lock', { askQuestions: true });  // locked: must stay false
-  await setNodeModel(p, wf.id, 'n_old',  { askQuestions: true });  // unsupported: must stay false
+  await setNodeModel(p, wf.id, 'n_lock', { askQuestions: true });
+  await setNodeModel(p, wf.id, 'n_old',  { askQuestions: true });
   const byId = (await resolveGraph(p, wf.id, REG, await tmp())).nodes;
   assert.equal(byId.n_plan.askQuestions, true);
   assert.equal(byId.n_lock.askQuestions, false);
@@ -75,8 +70,6 @@ test('node config wins for unlocked agents; is IGNORED for locked/unsupported', 
 test('legacy per-role config applies on wf_default only, below node config', async () => {
   const p = await tmp();
   await setStep(p, 'planner', { askQuestions: true });
-  // The built-in default's own keys, all meta v2 (the legacy per-role layer is
-  // keyed by agent KEY and applies to wf_default only).
   const reg = Object.fromEntries(['clarify', 'planner', 'refiner', 'implementer', 'reviewer']
     .map((k) => [k, { key: k, runnerType: k === 'reviewer' ? 'verifier' : 'producer', asksQuestions: true, ...PORTS }]));
   const nodes = (await resolveGraph(p, GRAPH_DEFAULT_WORKFLOW.id, reg, await tmp())).nodes;

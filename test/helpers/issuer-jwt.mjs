@@ -1,7 +1,3 @@
-// test/helpers/issuer-jwt.mjs
-// A local stand-in for an identity issuer such as the hosted platform's control plane: a P-256
-// key pair, its JWKS, and a signer for X-Worca-Identity tokens with the platform's claims. No
-// network: `jwksFetch` is a fetchImpl for createIssuerVerifier.
 import { generateKeyPairSync, sign } from 'node:crypto';
 
 export const ISSUER = 'https://app.example.dev';
@@ -16,7 +12,6 @@ export function makeIssuerKey(kid = 'es-1') {
 
 const b64 = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
 
-/** Sign a token; `claims` override the valid defaults, `header` overrides alg/kid. */
 export function signIssuerJwt(key, claims = {}, header = {}) {
   const now = Math.floor(Date.now() / 1000);
   const h = b64({ alg: 'ES256', kid: key.kid, typ: 'JWT', ...header });
@@ -28,7 +23,6 @@ export function signIssuerJwt(key, claims = {}, header = {}) {
   return `${h}.${p}.${sig}`;
 }
 
-/** fetchImpl serving `keysRef.keys` (mutable, for rotation) and counting calls. */
 export function jwksFetch(keysRef, url = JWKS_URL) {
   const f = async (u) => {
     f.calls += 1;

@@ -1,11 +1,3 @@
-// test/wsmap-detectors-p3-e2e.test.mjs
-// The P3 detectors through P1's real stages with the DEFAULT registry: extract → buildCatalog →
-// joinMap, plus every brief and the description. Raw secrets in `.env`, compose and URLs never
-// leave the checkout (P1 redacts centrally; detectors hand over raw text), and the facts join into
-// cross-member edges — a localhost URL under `LEDGER_URL` names `ledger` through P1's envStems and,
-// being a guess, yields a `heuristic` edge; a gRPC client meets its server; an OpenAPI route meets
-// the URL a compose file calls. A value under a secret-named key never becomes a key, and a webhook
-// URL whose path is the credential gives no http fact.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeWorkspace } from './helpers/wsmap-fixtures.mjs';
@@ -19,8 +11,6 @@ const pom = (artifact, deps = []) => ['<project>', '  <groupId>com.acme</groupId
 const PROTO = 'syntax = "proto3";\npackage acme.billing.v1;\nservice Billing {\n  rpc GetInvoice(GetInvoiceRequest) returns (Invoice);\n}\n';
 const SLACK = 'https://hooks.slack.com/services/T0AAAAAAA/B0BBBBBBB/abcdefghijklmnopqrstuvwx';
 const TEAMS = 'https://acme.webhook.office.com/webhookb2/aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb@cccccccc-4444-5555-6666-dddddddddddd/IncomingWebhook/0123456789abcdef0123456789abcdef/eeeeeeee-7777-8888-9999-ffffffffffff';
-// A one-line appsettings.json whose Billing URL uses JSON's `\/` escape: that fact's needle is not on
-// the line, so the detector cites the line's head — which must never end inside the Db password.
 const LEAD = '{"Billing":"http:\\/\\/billing-api:8080","Pad":"';
 const APPSETTINGS = `${LEAD}${'x'.repeat(190 - LEAD.length - '","Db":"postgres://app:'.length)}","Db":"postgres://app:Zq9e2es3cretXy@db:5432/shop"}`;
 const ws = await makeWorkspace({
@@ -35,7 +25,6 @@ const ws = await makeWorkspace({
     'proto/billing.proto': PROTO, 'client.go': 'package web\nfunc c() { pb.NewBillingClient(conn) }\n', 'appsettings.json': APPSETTINGS,
     'docker-compose.yml': 'services:\n  web:\n    build: .\n    environment:\n      BILLING_URL: http://svc:pa55w0rd@billing-api:8080/invoices\n      DB: "Server=pg;Database=shop;User Id=sa;Password=s3cr3t;"\n',
   },
-  // A code-less deploy repo: it builds web from `./`, keeps the stack's .env and runs billing-api under an image named otherwise.
   deploy: {
     'compose.yaml': 'services:\n  web:\n    build:\n      context: ./\n      dockerfile: web/Dockerfile\n',
     '.env': 'LEDGER_URL=http://ledger:7000/v1\n',

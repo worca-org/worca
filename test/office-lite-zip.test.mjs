@@ -1,6 +1,3 @@
-// test/office-lite-zip.test.mjs — the simplified Office preview's capped reading (ui/public/artifacts/office-zip.mjs) and its
-// XML helpers (office-xml.mjs): every cap is checked from the central directory before anything inflates (I1), and every
-// entry is counted while it inflates, against its declared size and the remaining budget (I2).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -17,7 +14,6 @@ const { DOMParser } = new JSDOM('').window;
 const L = OFFICE_LITE_LIMITS;
 const code = (c) => (e) => e instanceof OfficeLiteError && e.code === c;
 
-/** A JSZip whose loadAsync calls are counted (I1: nothing inflates before scanZip passes). */
 function spyZip() {
   const spy = { loads: 0 };
   spy.JSZip = Object.assign(function SpyZip() { return new JSZip(); }, { loadAsync: (...a) => { spy.loads += 1; return JSZip.loadAsync(...a); } });
@@ -28,7 +24,6 @@ async function zipOf(files, opts = {}) {
   for (const [n, d] of Object.entries(files)) z.file(n, d, { createFolders: false });
   return z.generateAsync({ type: 'uint8array', compression: 'DEFLATE', ...opts });
 }
-/** Offset of the first central-directory header (for raw field patches). */
 function centralAt(bytes) {
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   for (let i = bytes.length - 22; i >= 0; i--) if (v.getUint32(i, true) === 0x06054b50) return { v, eocd: i, cd: v.getUint32(i + 16, true) };
@@ -69,7 +64,6 @@ test('T-Z3 entry count: the end record\'s count is checked before the walk, and 
   await assert.rejects(openCappedZip(spy.JSZip, await manyEntries(5001), L), code('TOO_MANY'));
   assert.equal(spy.loads, 0, 'JSZip never saw it');
   const four = await manyEntries(4);
-  // A record claiming 5,001 entries over a 4-entry directory: refused from the record, never walked off the end.
   assert.throws(() => scanZip(patchZip(four, { eocdCount: 5001 }), L), code('TOO_MANY'));
   assert.throws(() => scanZip(patchZip(four, { eocdCount: 2 }), { ...L, maxEntries: 3 }), code('TOO_MANY'));
   assert.equal(scanZip(four, { ...L, maxEntries: 4 }).entries.size, 4);
@@ -181,9 +175,6 @@ test('office-xml helpers: rels, part paths, ODF text, image sniffing', async () 
   assert.equal(sniffImageType(new Uint8Array(0)), null);
 });
 
-/** `real` with a decoy central directory in front: bytes before the archive put a 1-entry directory at the raw offset the
- *  end record names, and the end record's counts say 1, while JSZip (which shifts every offset by the prepended bytes)
- *  reads the real directory. */
 function decoyed(real) {
   const { v, eocd, cd } = centralAt(real);
   const cdSize = v.getUint32(eocd + 12, true);
@@ -212,7 +203,6 @@ test('T-Z10 scanZip and JSZip read the same directory: prepended bytes, a decoy 
   const spy = spyZip();
   await assert.rejects(openCappedZip(spy.JSZip, decoy, lim), code('UNREADABLE'));
   assert.equal(spy.loads, 0);
-  // JSZip alone, given the decoy, reads all 12 entries: what the check above keeps away from the caps.
   assert.equal(Object.keys((await JSZip.loadAsync(decoy)).files).length, 12);
   for (const at of [4, 6]) {
     const disk = new Uint8Array(real); const e = centralAt(disk); e.v.setUint16(e.eocd + at, 1, true);
@@ -220,9 +210,7 @@ test('T-Z10 scanZip and JSZip read the same directory: prepended bytes, a decoy 
     const ff = new Uint8Array(real); const f = centralAt(ff); f.v.setUint16(f.eocd + at, 0xffff, true);
     assert.throws(() => scanZip(ff, L), code('UNREADABLE'), `ZIP64 disk marker eocd+${at}`);
   }
-  // Two raw names JSZip resolves to one: JSZip keeps one file, the directory has two.
   await assert.rejects(openCappedZip(JSZip, await zipOf({ 'x.xml': 'a', 'a/../x.xml': 'b' }), L), code('UNREADABLE'));
-  // A Unicode Path extra field (0x7075): JSZip names the entry from it, the raw name is another one.
   const upath = await zipOf({ 'é.xml': 'a' }, { encodeFileName: () => new TextEncoder().encode('x.xml') });
   assert.deepEqual([...scanZip(upath, L).entries.keys()], ['x.xml']);
   assert.deepEqual(Object.keys((await JSZip.loadAsync(upath)).files), ['é.xml']);
@@ -240,8 +228,6 @@ test('T-Z11 the end record\'s ZIP64 count markers alone (eocd+8 / eocd+10 = 0xFF
 });
 
 test('T-Z12 a multi-MB liar stops inflating once refused: no more data after the refusal', async () => {
-  // Incompressible bytes, so the entry spans hundreds of compressed chunks (JSZip inflates one chunk synchronously;
-  // pause() stops the chunks after it).
   const name = 'xl/worksheets/sheet1.xml';
   const noise = new Uint8Array(4 * 1024 * 1024);
   for (let i = 0, x = 1; i < noise.length; i++) { x = (Math.imul(x, 1103515245) + 12345) >>> 0; noise[i] = x >>> 24; }
@@ -274,7 +260,7 @@ test('T-Z13 a deflated entry whose compressed bytes are garbage is UNREADABLE, a
   const name = 'a.xml';
   const bytes = await zipOf({ [name]: `<a>${'x'.repeat(5000)}</a>` });
   const lh = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const data = 30 + lh.getUint16(26, true) + lh.getUint16(28, true);   // the first local header, its name and extra field
+  const data = 30 + lh.getUint16(26, true) + lh.getUint16(28, true);
   for (let i = data + 2; i < data + 12; i++) bytes[i] = 0xff;
   const zip = await openCappedZip(JSZip, bytes, L);
   let settled = null;

@@ -1,4 +1,3 @@
-// test/ui-workflow-test-criteria-list.test.mjs — board 1's "Your criteria N" chip.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

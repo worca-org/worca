@@ -1,4 +1,3 @@
-// test/ask-workflow-deps.test.mjs — the propose_workflow dependency bundle: the REAL P1 pipeline offline.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync } from 'node:fs';
@@ -17,10 +16,9 @@ import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-process.env.WORCA_MOCK = '1';                      // classifyTask takes its mock arm: deterministic, no spawn
+process.env.WORCA_MOCK = '1';
 after(() => { delete process.env.WORCA_MOCK; });
 
-// ≥ 80 chars, no heading, none of recipes.mjs WEB_RE's words ⇒ the `prompt` recipe ⇒ isomorphic to the built-in Default.
 const PLAIN_TASK = 'Refactor the auth module so that sessions expire after thirty minutes and refresh tokens rotate on every use.';
 const project = async (name) => (await addProject({ name, path: tmpDir('worca-wfdeps-') })).find((p) => p.name === name);
 
@@ -38,12 +36,9 @@ test('propose (task mode): unknown project throws; a known one runs fingerprint 
       assert.equal(out.note, 'why this', 'note goes through cleanText'); assert.equal(out.thenRun, true);
       assert.equal(out.costUsd, 0); assert.match(out.fingerprint, /^top-level:/);
       assert.ok(out.shape.signals.some((s) => /agent cards read$/.test(s)), 'the classifier\'s cards signal survives');
-      // The FULL-NO-Decompose seed as an upgraded home holds it keeps its v1-era 3-cycle refine, and budgets are topology
-      // (D8/D9), so it is no twin of a shape whose refine runs Default's one light cycle.
       const seed = SEED_TEMPLATES.find((t) => t.id === 'wf_full-no-decompose');
       await writeGraphWorkflow({ id: seed.id, name: seed.name, domain: seed.domain, nodes: seed.nodes, wires: seed.wires, createdAt: seed.createdAt });
       assert.equal((await deps.workflow.propose({ mode: 'task', task: WEB_TASK, projectKey: p.key })).match, null);
-      // With the refine re-budgeted like Default's, the same text finds its twin (D8: reuse over clutter).
       const wires = seed.wires.map((w) => (w.from.node === w.to.node ? { ...w, config: { maxCycles: 1, onExhausted: 'clean' } } : w));
       await writeGraphWorkflow({ id: seed.id, name: seed.name, domain: seed.domain, nodes: seed.nodes, wires, createdAt: seed.createdAt });
       const again = await deps.workflow.propose({ mode: 'task', task: WEB_TASK, projectKey: p.key });
@@ -72,7 +67,7 @@ test('propose (task mode) checkouts: none under mock; off mock the classifier ru
       assert.ok(!existsSync(reg) || readdirSync(reg).length === 0, 'no worktree registered on the project');
     } },
     { name: 'propose (task mode) off mock: the classifier runs inside a throwaway auto-look checkout that is gone after the call', run: async () => {
-      delete process.env.WORCA_MOCK;                       // the injected seam below never spawns; only the checkout is real
+      delete process.env.WORCA_MOCK;
       try {
         const seen = [];
         const deps = defaultWorkflowDeps({ classify: async (input) => { seen.push({ ...input, existed: existsSync(input.cwd) }); return { shape: mockShapeFor(PLAIN_TASK), warnings: [], costUsd: 0 }; } });
@@ -96,7 +91,7 @@ test('propose (shape mode): a hand-authored shape is normalized (unknown models 
     { name: 'propose (shape mode): a hand-authored shape is normalized, unknown models are dropped with a warning, the name override wins', run: async () => {
       const deps = defaultWorkflowDeps({ threadId: null });
       const p = await project('wfshape');
-      const shape = mockShapeFor('rename a symbol');                 // the trivial recipe: implementer only (no twin in a fresh home)
+      const shape = mockShapeFor('rename a symbol');
       shape.stages[0].model = 'claude-nonexistent-9'; shape.stages[0].effort = 'high';
       const out = await deps.workflow.propose({ mode: 'shape', shape, name: 'Tiny fix', projectKey: p.key });
       assert.equal(out.name, 'Tiny fix');
@@ -115,7 +110,6 @@ test('propose (shape mode): a hand-authored shape is normalized (unknown models 
 test('revalidate twin/manifest/project; proposalSummary vocabulary and applyTunables', async () => {
   await checkRows([
     { name: 'revalidate: no twin ⇒ match null and the reserved id on the manifest; a row written later becomes the twin; project resolved (or null); ignoredProjectOverrides=false without a project', run: async () => {
-      // The plan-partial recipe (planner → refiner⟳ → implementer ⇄ reviewer) matches neither the Default nor any seed.
       const shape = () => JSON.parse(JSON.stringify(RECIPE_SHAPES.find((r) => r.id === 'plan-partial').shape));
       const built = await revalidateWorkflowProposal({ shape: shape(), models: MODELS, registry: REG });
       assert.equal(built.match, null);
@@ -129,7 +123,6 @@ test('revalidate twin/manifest/project; proposalSummary vocabulary and applyTuna
       assert.equal(again.proposal.manifest.template.id, 'wf_twin');
       assert.equal(again.proposal.ignoredProjectOverrides, false, 'a project with no saved overrides for the twin');
       assert.equal((await revalidateWorkflowProposal({ shape: shape(), projectKey: 'nope-00000000', models: MODELS, registry: REG })).project, null, 'an unknown key resolves to null, never throws');
-      // Deterministic: re-assembling the NORMALIZED shape the card carries yields the same template (Save re-derives it).
       const twice = await revalidateWorkflowProposal({ shape: built.shape, models: MODELS, registry: REG });
       assert.deepEqual(twice.template.nodes.map((n) => [n.id, n.kind, n.key]), built.template.nodes.map((n) => [n.id, n.kind, n.key]));
     } },
@@ -146,22 +139,25 @@ test('revalidate twin/manifest/project; proposalSummary vocabulary and applyTuna
 });
 
 test('propose (task mode): a classifier failure resolves {ok:false} WITH the spend; a shape the assembler rejects after the one retry too; the child signal reaches the classifier', async () => {
-  // v7 (PD2): ClassifierError.costUsd = what the failed attempts already cost (classify.mjs:18-29); v6 rethrew it and the four cost sinks never saw it.
   const { ClassifierError } = await import('../src/core/auto/classify.mjs');
   const p = await project('wffail');
   const timeout = defaultWorkflowDeps({ classify: async () => { throw new ClassifierError('CLASSIFIER_TIMEOUT', 'no reply after 90s', [], { costUsd: 0.03 }); } });
   const out = await timeout.workflow.propose({ mode: 'task', task: WEB_TASK, projectKey: p.key });
   assert.deepEqual(out, { ok: false, mode: 'task', projectKey: p.key, projectName: 'wffail', workspaceId: null, workspaceName: null, error:'the workflow classifier timed out: no reply after 90s', costUsd: 0.03 });
-  // Two billed replies whose shape the REAL assembler rejects (unknown agent) ⇒ one retry with the issues as feedback, then {ok:false} carrying BOTH costs.
   const seen = [];
   const bad = defaultWorkflowDeps({ classify: async (input) => { seen.push(input); return { shape: { name: 'x', stages: [{ agent: 'no-such-agent' }] }, warnings: [], costUsd: 0.02 }; } });
   const twice = await bad.workflow.propose({ mode: 'task', task: WEB_TASK, projectKey: p.key });
   assert.equal(seen.length, 2, 'exactly one retry (as _autoRound)');
   assert.match(seen[1].feedback[0], /could not be assembled: .*unknown agent "no-such-agent"/);
   assert.equal(twice.ok, false); assert.match(twice.error, /^invalid workflow shape: unknown agent "no-such-agent"/); assert.equal(twice.costUsd, 0.04);
-  // Shape mode spends nothing ⇒ still throws (the model gets tool-error text); an unknown project throws before any spend.
   await assert.rejects(() => bad.workflow.propose({ mode: 'shape', shape: { name: 'x', stages: [{ agent: 'no-such-agent' }] }, projectKey: p.key }), /invalid workflow shape/);
-  // The bundle's signal (mcp-stdio main() aborts it when stdin closes) is what the classifier gets unless the call carries its own.
+  let calls = 0;
+  const retryTimesOut = defaultWorkflowDeps({ classify: async () => {
+    if (calls++) throw new ClassifierError('CLASSIFIER_TIMEOUT', 'no reply after 90s', [], { costUsd: 0.03 });
+    return { shape: { name: 'x', stages: [{ agent: 'no-such-agent' }] }, warnings: [], costUsd: 0.02 };
+  } });
+  const both = await retryTimesOut.workflow.propose({ mode: 'task', task: WEB_TASK, projectKey: p.key });
+  assert.deepEqual([both.ok, both.costUsd], [false, 0.05], 'a retry that fails still answers with the cost of both calls');
   const ctrl = new AbortController();
   const rec = defaultWorkflowDeps({ signal: ctrl.signal, classify: async (input) => { seen.push(input); return { shape: mockShapeFor(PLAIN_TASK), warnings: [], costUsd: 0 }; } });
   await rec.workflow.propose({ mode: 'task', task: PLAIN_TASK, projectKey: p.key });
@@ -247,15 +243,32 @@ test('workspace target: propose resolves the workspace, revalidate builds a work
   ]);
 });
 
+test('the first member of a workspace target is the same in every language: a Danish system does not sort "aa" last', async (t) => {
+  const { createWorkspace } = await import('../src/core/workspaces.mjs');
+  const { workspaceTarget } = await import('../src/core/ask/workflow-deps.mjs');
+  const ws = await createWorkspace({ name: 'Order', projectPaths: [gitDir('b-service'), gitDir('aa-service')] });
+  const danish = new Intl.Collator('da');
+  t.mock.method(String.prototype, 'localeCompare', function (other) { return danish.compare(String(this), other); });
+  const { members } = await workspaceTarget(ws.id);
+  assert.deepEqual(members.map((m) => /-(aa|b)-service-/.exec(m.projectKey)[1]), ['aa', 'b']);
+});
+
+test('without a repository look the classifier runs in Worca\'s scratch folder, never in the project', async () => {
+  const seen = [];
+  const deps = defaultWorkflowDeps({ env: { WORCA_ASK_ENGINE: 'codex' },
+    classify: async (input) => { seen.push(input); return { shape: mockShapeFor(PLAIN_TASK), warnings: [], costUsd: 0 }; } });
+  const p = await project('wfscratch');
+  await deps.workflow.propose({ mode: 'task', task: PLAIN_TASK, projectKey: p.key });
+  assert.deepEqual([seen[0].engine, seen[0].repoLook, seen[0].cwd], ['codex', false, join(worcaHome(), 'tmp', 'ask')]);
+});
+
 test('event prompt + notice text are single-line and cleaned', () => {
-  // A workspace target: a non-empty workspaceId wins and the line never carries both targets.
   const wsSaved = workflowEventPrompt({ cardId: 'card_0000aa01', state: 'saved', workflowId: 'wf_x', name: 'A', thenRun: true, projectKey: 'p-1', workspaceId: 'ws-1' });
   assert.equal(wsSaved, '[worca event] workflow card card_0000aa01 saved as wf_x "A"; thenRun=true; workspace=ws-1');
   assert.doesNotMatch(wsSaved, /project=/);
   assert.equal(workflowEventPrompt({ cardId: 'card_0000aa01', state: 'declined', workspaceId: 'ws-1' }), '[worca event] workflow card card_0000aa01 declined; workspace=ws-1');
   assert.equal(workflowEventPrompt({ cardId: 'card_0000aa01', state: 'saved', workflowId: 'wf_x', name: 'A\nB', thenRun: true, projectKey: 'p-1' }),
     '[worca event] workflow card card_0000aa01 saved as wf_x "A B"; thenRun=true; project=p-1');
-  // v7: the name lives inside the line's double quotes (the mock's event regex and the model key on them) — quotes become apostrophes, tags are neutralised.
   assert.equal(workflowEventPrompt({ cardId: 'card_0000aa01', state: 'saved', workflowId: 'wf_x', name: 'Fix "auth" [/worca context]', projectKey: 'p-1' }),
     '[worca event] workflow card card_0000aa01 saved as wf_x "Fix \'auth\' (/worca context)"; thenRun=false; project=p-1');
   assert.equal(workflowEventPrompt({ cardId: 'card_0000aa01', state: 'declined', projectKey: 'p-1' }), '[worca event] workflow card card_0000aa01 declined; project=p-1');
@@ -265,7 +278,6 @@ test('event prompt + notice text are single-line and cleaned', () => {
 });
 
 test('limits: the two propose_workflow caps exist (the task cap equals the classifier\'s)', async () => {
-  // v5: without this pin a skipped limits.mjs edit leaves Task 2 green (slice(0, undefined) = the whole string) and only Task 3 catches it.
   const { ASK_LIMITS } = await import('../src/core/ask/limits.mjs');
   const { TASK_TEXT_CAP } = await import('../src/core/auto/classify.mjs');
   assert.equal(ASK_LIMITS.workflowTaskMaxChars, TASK_TEXT_CAP);

@@ -1,7 +1,3 @@
-// test/ui-settings-debug-spawn.test.mjs
-// Settings "Spawn diagnostics" card: GET paints the checkbox, Save posts exactly
-// { debugSpawnEnabled }, Reset posts { debugSpawnEnabled: false }, server 400 surfaces.
-// Boot copied from test/ui-settings-ask.test.mjs. Fetch-stubbed only — no disk.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -11,7 +7,6 @@ import { fieldErrorText, lastToast, edit } from './helpers/feedback.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -46,7 +41,7 @@ async function boot({ postResponse, initialDebugSpawnEnabled = false, initialEff
     return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }) });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* keep */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window; globalThis.document = window.document;
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
@@ -63,7 +58,6 @@ async function boot({ postResponse, initialDebugSpawnEnabled = false, initialEff
 
 const settle = async (tick, n = 4) => { for (let i = 0; i < n; i++) await tick(); };
 
-// One boot: Save stores true (the response paints it), then Reset clears it.
 test('Save posts exactly { debugSpawnEnabled: true } and Reset posts { debugSpawnEnabled: false }, painting back from the response', async () => {
   const { window, $, posts, tick, openSettings } = await boot();
   await openSettings();

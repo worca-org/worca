@@ -1,10 +1,7 @@
-/* tools/kit/kit.css — the /kit page and its two panes. Styles only .kit-* classes: the components in a cell look as the
-   app's own stylesheet draws them. The app sets html,body{height:100%;overflow:hidden}; a pane must scroll and grow. */
 html.kit-root,body.kit-pane,body.kit-page{height:auto;min-height:0;overflow:visible;margin:0;}
 body.kit-pane{padding:16px 24px 48px;}
 body.kit-page{background:var(--bg,#f6f6f4);color:var(--ink,#1c1c1a);font:13px/1.4 system-ui,sans-serif;}
 
-/* The page: a bar with the filter and the tabs, then the two frames side by side. */
 .kit-bar{position:sticky;top:0;z-index:2;display:flex;flex-direction:column;gap:8px;padding:8px 16px;background:var(--bg,#f6f6f4);border-bottom:1px solid var(--line,#d8d8d4);}
 .kit-bar-row{display:flex;align-items:center;gap:16px;}
 .kit-tabs{display:flex;flex-direction:column;gap:6px;}
@@ -23,7 +20,6 @@ body.kit-page{background:var(--bg,#f6f6f4);color:var(--ink,#1c1c1a);font:13px/1.
 .kit-frames{display:grid;grid-template-columns:1fr 1fr;gap:0;}
 .kit-frame{display:block;width:100%;height:600px;border:0;border-right:1px solid var(--line,#d8d8d4);}
 
-/* A pane: a section per component or specimen, a grid of labelled cells. */
 .kit-section{margin:0 0 32px;}
 .kit-section[hidden]{display:none;}
 .kit-head{margin:0 0 12px;}
@@ -32,7 +28,6 @@ body.kit-page{background:var(--bg,#f6f6f4);color:var(--ink,#1c1c1a);font:13px/1.
 .kit-meta{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin:0;font-size:11px;color:var(--muted,#6b6b66);}
 .kit-meta dt{font-weight:600;}
 .kit-meta dd{margin:0;overflow-wrap:anywhere;}
-/* Rows: the row's name at the left, its cells in one line that wraps only when the pane is too narrow. */
 .kit-rows{display:flex;flex-direction:column;}
 .kit-row{display:grid;grid-template-columns:88px minmax(0,1fr);gap:12px;align-items:start;padding:12px 0;border-top:1px solid var(--line,#d8d8d4);}
 .kit-row-name{padding-top:14px;font-size:11px;font-weight:600;color:var(--muted,#6b6b66);overflow-wrap:anywhere;}

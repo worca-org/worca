@@ -1,4 +1,3 @@
-// test/ui-project-git.test.mjs — Use git / Link remote: which action a project offers, and the dialog's words.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { gitActionFor, GIT_DIALOG, gitDoneMessage } from '../ui/public/project-git.mjs';

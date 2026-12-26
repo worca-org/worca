@@ -1,8 +1,6 @@
-// test/api-worktree-notice.test.mjs — the summary card's worktree notice routes, over a real repository:
-// Get the diff (read-only, a linked folder too) and Apply to branch.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFile, rm, realpath, chmod } from 'node:fs/promises';
+import { mkdir, writeFile, rm, realpath, chmod } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -41,7 +39,6 @@ after(async () => {
   await rm(homeDir, { recursive: true, force: true, maxRetries: 10 }).catch(() => {});
 });
 
-/** A finished run on `feature`, branch created from main. */
 async function doneRun(feature, extra = {}) {
   const { seedPipeline } = await import('./helpers/db-seed.mjs');
   git(repo, ['branch', feature]);
@@ -69,12 +66,35 @@ test('Get the diff: a checkout\'s uncommitted changes as a patch; the folder\'s 
   assert.equal((await fetch(`${base}/api/runs/${id}/checkout/diff?projectKey=${key}`)).status, 204, 'clean: nothing to download');
 });
 
+test('Get the diff with a folder that git may not open: nothing else uncommitted is no "nothing", and a patch says what it lacks', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
+  const { id, key } = await doneRun('worca-cc/diff-shut');
+  const co = await fetch(`${base}/api/runs/${id}/checkout?projectKey=${key}`, { method: 'POST', headers: JSONH, body: '{}' });
+  const dir = (await co.json()).members[0].worktreeDir;
+  const shut = join(dir, 'nötes');
+  await mkdir(shut);
+  await writeFile(join(shut, 'mine.txt'), 'mine\n');
+  await chmod(shut, 0);
+  const says = `could not open directory 'nötes/': Permission denied. Make it and its folder accessible or delete it in ${dir}, then try again.`;
+  const get = () => fetch(`${base}/api/runs/${id}/checkout/diff?projectKey=${key}`);
+  try {
+    const none = await get();
+    assert.deepEqual([none.status, await none.json()], [500, { error: says, code: 'DIFF_FAILED' }]);
+    await writeFile(join(dir, 'README.md'), '# hi\nmore\n');
+    const part = await get();
+    assert.deepEqual([part.status, decodeURIComponent(part.headers.get('x-diff-left-out'))], [200, says]);
+    assert.match(await part.text(), /^\+more$/m);
+  } finally { await chmod(shut, 0o755); }
+  const all = await get();
+  assert.equal(all.headers.get('x-diff-left-out'), null);
+  assert.match(await all.text(), /^\+mine$/m);
+});
+
 test('Get the diff works on a linked folder (the person\'s own clone) without staging anything', async () => {
   const { id, key } = await doneRun('worca-cc/linked1');
   const mine = tmpDir('worca-cc-wtn-mine-');
   created.push(mine);
   await rm(mine, { recursive: true });
-  git(repo, ['worktree', 'add', '-q', mine, 'worca-cc/linked1']);   // the branch lives in "their" folder
+  git(repo, ['worktree', 'add', '-q', mine, 'worca-cc/linked1']);
   const co = await fetch(`${base}/api/runs/${id}/checkout?projectKey=${key}`, { method: 'POST', headers: JSONH, body: JSON.stringify({ useExisting: true }) });
   assert.equal(co.status, 200);
   assert.equal((await co.json()).members[0].external, true);
@@ -97,7 +117,6 @@ test('Get the diff refuses a run that is not checked out (409) and a scope that 
   assert.equal((await fetch(`${base}/api/runs/${id}/checkout/diff?projectKey=other-0cea65fb`)).status, 404);
 });
 
-/** A retained run: worktree with staged work, the commitFailed stamp on its record. */
 async function retainedRun(feature) {
   const { createWorktree } = await import('../src/core/worktree.mjs');
   const { updateBranchRecords } = await import('../src/core/checkout.mjs');
@@ -161,10 +180,10 @@ test('Get the diff of a linked folder switched off the run\'s branch: only its u
   git(repo, ['worktree', 'add', '-q', mine, 'worca-cc/linked2']);
   await writeFile(join(mine, 'run.txt'), 'the run\'s work\n');
   git(mine, ['add', 'run.txt']);
-  git(mine, ['-c', 'commit.gpgsign=false', 'commit', '-qm', 'the run']);   // the branch now carries a commit main lacks
+  git(mine, ['-c', 'commit.gpgsign=false', 'commit', '-qm', 'the run']);
   const co = await fetch(`${base}/api/runs/${id}/checkout?projectKey=${key}`, { method: 'POST', headers: JSONH, body: JSON.stringify({ useExisting: true }) });
   assert.equal(co.status, 200);
-  git(mine, ['switch', '-q', '-c', 'elsewhere', 'main']);            // the person moves their folder on, still linked
+  git(mine, ['switch', '-q', '-c', 'elsewhere', 'main']);
   await writeFile(join(mine, 'loose.txt'), 'theirs\n');
   const res = await fetch(`${base}/api/runs/${id}/checkout/diff?projectKey=${key}`);
   assert.equal(res.status, 200);

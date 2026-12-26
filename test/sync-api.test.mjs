@@ -1,16 +1,13 @@
-// test/sync-api.test.mjs — the sync routes, the settings key and the run-start pre-check (#527,
-// plan §5.2-§5.4) against a real bare origin. HOME/USERPROFILE are sandboxed BEFORE the server
-// import so "sync on by default" is the built-in default, never the developer's settings.json.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 import { rm, writeFile, stat } from 'node:fs/promises';
-import { writeFileSync } from 'node:fs';
+import { renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { templateWorld } from './helpers/git-dir.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 const home = useTempHome(after, 'worca-cc-sync-api-');
 const saved = {};
@@ -22,7 +19,8 @@ before(async () => {
   root = tmpDir('sync-api-');
   process.env.GIT_CONFIG_GLOBAL = join(root, 'gitconfig'); process.env.GIT_CONFIG_NOSYSTEM = '1';
   await writeFile(process.env.GIT_CONFIG_GLOBAL, '[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = dev\n');
-  ({ app, runSyncOpts } = await import('../ui/server.mjs'));
+  ({ app } = await import('../ui/server.mjs'));
+  ({ runSyncOpts } = await import('../src/core/sync-before-run.mjs'));
   ({ addProject } = await import('../src/core/projects.mjs'));
   ({ createWorkspace } = await import('../src/core/workspaces.mjs'));
   ({ _testing: gitSync } = await import('../src/core/git-sync.mjs'));
@@ -36,7 +34,6 @@ after(async () => {
   if (srv) await new Promise((r) => srv.close(r));
   gitSync.reset();
   for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
-  // A stopped mock run may still be writing into a clone's .git: retry ENOTEMPTY.
   await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   await Promise.all(worlds.map((d) => rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })));
 });
@@ -48,7 +45,6 @@ const g = (cwd, ...args) => {
   return r.stdout.trim();
 };
 let n = 0;
-/** bare origin + clone A (the registered project) + clone B (a teammate who pushes), under one root. */
 function buildWorld(dir) {
   g(dir, 'init', '-q', '--bare', 'origin.git');
   g(dir, 'clone', '-q', join(dir, 'origin.git'), 'a');
@@ -65,7 +61,7 @@ async function world({ register = true } = {}) {
   const a = join(dir, 'a'), b = join(dir, 'b');
   const push = async (file, msg, branch = 'dev') => {
     g(b, 'fetch', '-q', 'origin');
-    g(b, 'checkout', '-q', '-B', branch, 'origin/dev');      // every branch starts from the latest dev
+    g(b, 'checkout', '-q', '-B', branch, 'origin/dev');
     await writeFile(join(b, file), `${msg}\n`); g(b, 'add', '-A'); g(b, 'commit', '-qm', msg);
     g(b, 'push', '-q', 'origin', branch);
   };
@@ -104,7 +100,6 @@ test('GET /api/sync reads status with no network; POST ff moves dev; an unregist
 
   const other = await world({ register: false });
   assert.equal((await J('POST', '/api/sync', { projectDir: other.a, mode: 'ff' })).status, 404);
-  // A base sync never touches: 200 'unknown' for THAT base (no failed request in the browser), no git with it.
   for (const bad of ['-x', 'plus+branch']) {
     const u = await fetch(`${base}/api/sync?projectDir=${encodeURIComponent(w.a)}&base=${encodeURIComponent(bad)}`);
     assert.equal(u.status, 200);
@@ -113,6 +108,17 @@ test('GET /api/sync reads status with no network; POST ff moves dev; an unregist
     assert.equal(typeof b.settings.beforeRun, 'boolean');
   }
   assert.equal((await J('POST', '/api/sync', { projectDir: w.a, base: 'plus+branch' })).status, 400, 'a write still refuses it');
+});
+
+test('POST /api/sync finds a registered project by its path in another spelling, and no project for the folder it is in', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('sync-api-typed-');
+  const w = await world({ register: false });
+  renameSync(w.a, join(disk, 'a'));
+  await addProject({ name: 'typed', path: join(disk, 'a') });
+  for (const { how, path } of typed) {
+    const statusOf = async (projectDir) => (await J('POST', '/api/sync', { projectDir, mode: 'fetch' })).status;
+    assert.deepEqual([await statusOf(join(path, 'a')), await statusOf(path)], [200, 404], how);
+  }
 });
 
 test('POST /api/sync never takes a remote or URL from the request', async () => {
@@ -220,7 +226,6 @@ test('POST /api/run on a diverged base → 409 asking once, no run created; fail
   assert.deepEqual(j.options, ['cancel']);
   assert.equal(j.forbidden, true);
 
-  // The form's switch turned off for this run: no pre-check at all.
   r = await J('POST', '/api/run', { projectDir: w.a, prompt: 'x', mock: true, syncBeforeStart: false, scheduledFor: inFuture(3600_000) });
   assert.notEqual(r.status, 409);
 
@@ -263,7 +268,7 @@ test('POST /api/run with a failing fetch → 409 sync-fetch-failed; a retry fetc
   j = await r.json();
   assert.equal(j.fetchKind, 'auth');
   assert.equal(fetches.length, 2, 'no negative cache at Start: a remote that came back is seen at once');
-  gitSync.reset();                                 // the remote is back: the next Start is not asked
+  gitSync.reset();
   r = await J('POST', '/api/run', { projectDir: w.a, prompt: 'x', mock: true });
   assert.notEqual(r.status, 409);
   j = await r.json();
@@ -272,7 +277,7 @@ test('POST /api/run with a failing fetch → 409 sync-fetch-failed; a retry fetc
 
 test('POST /api/run: a push that diverges the base inside the 45 s cache is still caught at Start', async () => {
   const w = await world();
-  g(w.a, 'fetch', '-q', 'origin');                 // a fresh FETCH_HEAD: well inside the TTL
+  g(w.a, 'fetch', '-q', 'origin');
   await w.push('t.txt', 'teammate');
   await w.localCommit('l.txt', 'mine');
   const r = await J('POST', '/api/run', { projectDir: w.a, prompt: 'x', mock: true });
@@ -305,7 +310,6 @@ test('POST /api/run: a remote-only sourceBranch is accepted (schedule → 202); 
 test('runSyncOpts resolves each member (D2, D14)', async () => {
   const k1 = projectKey(join(root, 'opts-1')); const k2 = projectKey(join(root, 'opts-2'));
   const m = (k) => ({ projectKey: k, projectDir: '/x' });
-  // default setting 'ask': a scheduled run cannot ask → origin, from the setting
   let o = runSyncOpts([m(k1)], { allowed: true, before: null, policy: null, scheduled: true, onDiverged: null });
   assert.deepEqual([o.members[k1].onDiverged, o.members[k1].policySource], ['origin', 'setting']);
   o = runSyncOpts([m(k1)], { allowed: true, before: null, policy: null, scheduled: true, onDiverged: 'fail' });
@@ -328,7 +332,7 @@ test('an async sync route that throws answers 500 JSON and the server stays up',
   const prev = process.env.WORCA_HOME;
   const { _resetForTests } = await import('../src/core/db.mjs');
   const bad = join(root, 'not-a-dir');
-  await writeFile(bad, 'x');                       // WORCA_HOME is a FILE: the DB cannot open
+  await writeFile(bad, 'x');
   process.env.WORCA_HOME = bad; _resetForTests();
   try {
     const r = await fetch(`${base}/api/sync/projects`);

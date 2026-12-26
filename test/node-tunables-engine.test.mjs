@@ -1,9 +1,6 @@
-// test/node-tunables-engine.test.mjs — New pipeline's engine heal (cascading-settings-design.md §6,
-// D10): a stored pick of the other engine is skipped at run time, so the row shows what the run
-// uses instead and remembers the pick, which a save of another tunable re-sends.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildNodeConfigRows, pruneNodeSelection, buildGraphNodeRows, buildRoleRows } from '../ui/public/node-tunables.mjs';
+import { buildNodeConfigRows, pruneNodeSelection, buildGraphNodeRows } from '../ui/public/node-tunables.mjs';
 
 const MODELS = [
   { id: 'claude-opus-4-8', label: 'Opus 4.8', efforts: ['medium', 'high', 'max'] },
@@ -40,7 +37,6 @@ test('a pick of the run engine is untouched; Claude heals a Codex pick the same 
 });
 
 const PINNED = { nodes: { n0: { model: 'gpt-5.5', effort: 'low', engine: 'codex' } } };
-// The registry has no v2 ports: classifyLoops still orders the graph (test/node-tunables.test.mjs:7-9).
 const TPL = { id: 'wf_p', name: 'P', version: 2, nodes: [{ id: 'n_task', kind: 'task', x: 0, y: 0, config: {} },
   { id: 'n0', kind: 'agent', key: 'planner', x: 300, y: 0, config: { model: 'gpt-5.5', effort: 'low', engine: 'codex' } }],
   wires: [{ id: 'w1', from: { node: 'n_task', port: 'task' }, to: { node: 'n0', port: 'task' } }] };
@@ -81,19 +77,4 @@ test('pruneNodeSelection: a pinned row re-sends its harness; a soft model over a
   const [stale] = buildNodeConfigRows(WF, REG, { nodes: { n0: { model: 'claude-haiku-4-5', effort: 'medium', engine: 'codex' } } }, { models: MODELS, engine: 'claude' });
   assert.deepEqual(pruneNodeSelection(stale, { fanOut: false }), { model: 'claude-haiku-4-5', effort: 'medium', engine: 'codex', fanOut: false, askQuestions: undefined, subagentModel: '' },
     'a pin whose model left its harness rides along untouched (the server keeps it unchecked)');
-});
-// The old wf_shape_req's two role reviews, as data (its constant left in plan 08, 08-12a).
-const REQ_REVIEWS = { nodes: [
-  { id: 'n_reqroles', kind: 'agent', key: 'planReviewer', config: { roleReview: { source: 'picked', target: 'requirements', checklist: 'requirements', sink: 'refiner' } } },
-  { id: 'n_review', kind: 'agent', key: 'reviewer', config: { roleReview: { source: 'declared', target: 'diff', checklist: 'coverage', sink: 'implementer' } } },
-], wires: [] };
-test('buildRoleRows: a role pick carries its harness, the pick of the layer that names the model', async () => {
-  const nodeRows = REQ_REVIEWS.nodes.map((n) => ({ nodeId: n.id, label: n.id }));
-  const [first, second] = buildRoleRows(REQ_REVIEWS, nodeRows, { nodes: {} });
-  const rc = { nodes: { [first.nodeId]: { roles: { [first.roleKey]: { model: 'gpt-5.5', effort: 'low', engine: 'codex' } } } } };
-  const rows = buildRoleRows(REQ_REVIEWS, nodeRows, rc);
-  const one = rows.find((r) => r.nodeId === first.nodeId && r.roleKey === first.roleKey);
-  const two = rows.find((r) => r.nodeId === second.nodeId && r.roleKey === second.roleKey);
-  assert.deepEqual([one.engine, one.def], ['codex', { model: 'gpt-5.5', effort: 'low', engine: 'codex' }]);
-  assert.equal('engine' in two, false);
 });

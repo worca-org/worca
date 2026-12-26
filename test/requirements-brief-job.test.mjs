@@ -1,5 +1,3 @@
-// test/requirements-brief-job.test.mjs — the product brief job with a fake runner and fake looks, and its staleness
-// check on temp repositories; never a real model call (A7 design D3, D5, D8, D9, D13–D16, §5).
 import { test, after, beforeEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -11,7 +9,7 @@ import { getBrief, setBriefSections, beginBrief, setContext, insertAttachment, m
 import { REQUIREMENTS_READ_DENY_RULES } from '../src/core/ask/deny-rules.mjs';
 import { recordRequirementsCostDelta } from '../src/core/cost-budget.mjs';
 import { REPO_LOOK_TOOLS } from '../src/core/auto/classify.mjs';
-import { commitOf, defaultBranchRef } from '../src/core/worktree.mjs';
+import { commitOf } from '../src/core/worktree.mjs';
 import { BRIEF_SYSTEM_PROMPT, mockBrief } from '../src/core/requirements/brief.mjs';
 import {
   makeBrief, briefSettled, isBriefBusy, recoverBriefs, briefStaleness, briefEstimate, briefTarget,
@@ -23,10 +21,9 @@ useTempHome(after);
 beforeEach(() => { delete process.env.WORCA_MOCK; delete process.env.ORCH_MOCK; });
 
 const scratch = [];
-after(() => { for (const d of scratch) { try { rmSync(d, { recursive: true, force: true, maxRetries: 3 }); } catch { /* best effort */ } } });
+after(() => { for (const d of scratch) { try { rmSync(d, { recursive: true, force: true, maxRetries: 3 }); } catch {} } });
 const tmp = (prefix) => { const d = realpathSync(tmpDir(prefix)); scratch.push(d); return d; };
 
-/** A temp repository on `branch` with one commit (README.md). */
 function repo(branch = 'main', { empty = false } = {}) {
   const dir = tmp('req-brief-repo-');
   const g = (...a) => { const r = spawnSync('git', a, { cwd: dir, encoding: 'utf8' }); if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
@@ -38,7 +35,6 @@ function repo(branch = 'main', { empty = false } = {}) {
     return g('rev-parse', 'HEAD');
   };
   if (!empty) commit('README.md', 'init');
-  /** The clone's origin/HEAD names `b` (what `git clone` sets up), so `b` is the default branch whatever is checked out. */
   const originHead = (b = branch) => { g('update-ref', `refs/remotes/origin/${b}`, `refs/heads/${b}`); g('symbolic-ref', 'refs/remotes/origin/HEAD', `refs/remotes/origin/${b}`); };
   return { dir, g, commit, originHead, sha: (ref = 'HEAD') => g('rev-parse', ref) };
 }
@@ -49,7 +45,6 @@ const key = () => `shop-${String(++seq).padStart(8, '0')}`;
 const project = (k, dir, name = 'Shop') => ({ key: k, name, path: dir, exists: true });
 const deferred = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
 
-/** Replies in order: an object (sent as JSON), a string, an Error, `{ costFirst, error }` (spends, then throws), or a function of the call's options. */
 function fakeRunner(replies) {
   const calls = [];
   const runClaudeImpl = async (opts) => {
@@ -68,7 +63,6 @@ function fakeRunner(replies) {
   return { calls, runClaudeImpl };
 }
 
-/** Fake checkouts: they record what they were asked for and every close(); the "checkout" is one temp folder. */
 function looks() {
   const lk = { opened: [], ws: [], closed: 0, lookDir: tmp('auto-look-') };
   const close = async () => { lk.closed += 1; };
@@ -91,13 +85,12 @@ function deps({ runner = fakeRunner([]), lk = looks(), projects = [], ws = null,
     listProjects: async () => projects, workspaceTarget: async () => ws, readWorkspace: async () => wsRow,
     openLook: lk.openLook, openWorkspaceLook: lk.openWorkspaceLook,
     budget: () => ({ blocked: false, totalLimitUsd: null }), onChange: () => {},
-    interviewSlot: () => ({}),   // nothing stored: the interview's default pair (A1.1 D2)
-    userSignIn: () => false,     // the hermetic branch; never the real user settings
+    interviewSlot: () => ({}),
+    userSignIn: () => false,
     ...extra,
   };
 }
 
-/** A good reply that names files the way the Read tool does: absolute paths inside the temp checkout. */
 const goodReply = (lookDir, over = {}) => ({
   product: 'An online shop for home goods.',
   users: [{ name: 'Shopper', can: 'browses and orders.' }],
@@ -108,24 +101,19 @@ const goodReply = (lookDir, over = {}) => ({
 });
 const ledger = (id) => prepare('SELECT feature_seq, brief_id, amount_usd, model FROM req_cost_ledger WHERE brief_id = ? ORDER BY id').all(id).map((r) => ({ ...r }));
 
-// ---------------------------------------------------------------- estimate (first: no brief spend booked yet)
-
 test('briefEstimate: the median of the last 10 brief looks in cents (null without any); the model labelled from the catalog', async () => {
   const d = { listModels: async () => MODELS, interviewSlot: () => ({}) };
   assert.deepEqual(await briefEstimate(d), { costUsd: null, model: { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' } });
-  // the interview's model (A1.1 D2): a stored one the catalog lists labels the estimate
   assert.deepEqual((await briefEstimate({ listModels: async () => MODELS, interviewSlot: () => ({ model: 'claude-sonnet-5', effort: 'high' }) })).model,
     { id: 'claude-sonnet-5', label: 'Sonnet 5' });
   for (const usd of [0.5, 1.004, 2]) recordRequirementsCostDelta({ briefId: 9999, amountUsd: usd, model: 'm' });
-  recordRequirementsCostDelta({ featureSeq: 1, amountUsd: 50, model: 'm' });   // a feature's spend is not a brief look
+  recordRequirementsCostDelta({ featureSeq: 1, amountUsd: 50, model: 'm' });
   assert.equal((await briefEstimate(d)).costUsd, 1);
   recordRequirementsCostDelta({ briefId: 9999, amountUsd: 3, model: 'm' });
-  assert.equal((await briefEstimate(d)).costUsd, 1.5);                          // (1.004 + 2) / 2, in cents
+  assert.equal((await briefEstimate(d)).costUsd, 1.5);
   assert.deepEqual((await briefEstimate({ listModels: async () => [{ id: 'claude-opus-5-5' }], interviewSlot: () => ({}) })).model, { id: 'claude-sonnet-5-5', label: 'claude-sonnet-5-5' });
   assert.equal((await briefEstimate({ listModels: async () => [{ id: 'claude-sonnet-5' }], interviewSlot: () => ({}) })).model.id, 'claude-sonnet-5-5', 'no Opus built-in: Worca\'s Everyday default');
 });
-
-// ---------------------------------------------------------------- refusals
 
 test('constants', () => {
   assert.equal(MAX_BRIEF_JOBS, 2);
@@ -154,11 +142,10 @@ test('refusals write nothing and call nothing: switch off, no repository, no def
   const NO_REPO = 'There is no repository to look at.';
   const k2 = key();
   await refused('project', k2, deps({ runner, lk, projects: [project(k2, tmp('req-brief-plain-'))] }), 'CONFLICT', NO_REPO);
-  await refused('project', key(), deps({ runner, lk, projects: [] }), 'CONFLICT', NO_REPO);                       // not registered
+  await refused('project', key(), deps({ runner, lk, projects: [] }), 'CONFLICT', NO_REPO);
   const k3 = key();
   await refused('project', k3, deps({ runner, lk, projects: [{ ...project(k3, r.dir), exists: false }] }), 'CONFLICT', NO_REPO);
   await refused('workspace', 'ws-none', deps({ runner, lk, ws: null }), 'CONFLICT', NO_REPO);
-  // no default branch: a detached HEAD with no branch left and no origin/HEAD; an empty repository
   const det = repo();
   det.g('checkout', '-q', '--detach'); det.g('branch', '-D', 'main');
   const k4 = key();
@@ -194,8 +181,6 @@ test('busy: one brief per scope at a time, and at most MAX_BRIEF_JOBS briefs at 
   assert.equal(getBrief('project', a).status, 'ready');
 });
 
-// ---------------------------------------------------------------- the look
-
 test('a look reads the default branch, not the checked-out one: the call, sections, relative files, model, cost, one ledger row', async () => {
   const r = repo();
   const mainSha = r.sha();
@@ -219,7 +204,6 @@ test('a look reads the default branch, not the checked-out one: the call, sectio
   assert.equal(call.spawnKind, 'aux');
   assert.ok(call.signal instanceof AbortSignal, 'the call has a signal');
   assert.equal(call.systemPrompt, BRIEF_SYSTEM_PROMPT);
-  // A1.1's call path (design §9): replace mode and the hermetic flags (runClaude puts the host-guard preamble first)
   assert.equal(call.systemPromptMode, 'replace');
   assert.deepEqual(call.settingSources, ['project']);
   assert.equal(call.noSessionPersistence, true, 'A8 D15: the look reads the documents\' summaries, so no session transcript');
@@ -271,7 +255,6 @@ test("the interview's model and effort from Settings run the brief look; user si
   assert.deepEqual(call.tools, [...REPO_LOOK_TOOLS]);
   assert.equal(call.maxTurns, 40);
   assert.equal(getBrief('project', k).model, 'claude-sonnet-5');
-  // a model picked with no effort runs at the interview job's medium
   await (await makeBrief('project', k, {}, { ...d, interviewSlot: () => ({ model: 'claude-sonnet-5' }), userSignIn: () => true })).job;
   const again = runner.calls[1];
   assert.equal(again.effort, 'medium', 'the interview job\'s own effort');
@@ -286,7 +269,7 @@ test('one deadline over checkout and call: the call gets the time left, and its 
   const open = lk.openLook;
   mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
   try {
-    lk.openLook = async (...a) => { mock.timers.tick(100_000); return open(...a); };   // the checkout takes 100 s
+    lk.openLook = async (...a) => { mock.timers.tick(100_000); return open(...a); };
     const called = deferred();
     const runner = fakeRunner([(opts) => { called.resolve(); return new Promise((_, rej) => opts.signal.addEventListener('abort', () => rej(new Error('killed')))); }]);
     const k = key();
@@ -315,7 +298,7 @@ test('a checkout that outlives the deadline: TIMEOUT with the checkout message, 
       lk.openLook = async (dir, base, o) => {
         opened.resolve();
         await new Promise((res) => o.signal.addEventListener('abort', res));
-        return returnsLook ? { cwd: lk.lookDir, commit: null, close: async () => { lk.closed += 1; } } : null;   // openRepoLook returns null on an abort
+        return returnsLook ? { cwd: lk.lookDir, commit: null, close: async () => { lk.closed += 1; } } : null;
       };
       const runner = fakeRunner([]);
       const k = key();
@@ -448,8 +431,6 @@ test('the cost of a look is booked on the brief and in the ledger together: a le
   assert.ok(errors.mock.calls.some((c) => /could not book a brief look/.test(String(c.arguments[0]))), 'the failure is logged');
 });
 
-// ---------------------------------------------------------------- workspace
-
 function workspace(n, { plain = [] } = {}) {
   const members = Array.from({ length: n }, (_, i) => {
     const k = `m${String(i).padStart(2, '0')}`;
@@ -462,8 +443,8 @@ test('briefTarget: a workspace in key order, the first 8 repositories, the names
   const members = workspace(11, { plain: ['m03'] });
   const ws = { id: 'ws-t', name: 'Shop WS', description: 'How it fits.', members: [...members].reverse() };
   const scannedAt = '2026-10-01T10:00:00.000Z';
-  // a generous probe budget: eleven real git probes on a loaded machine must not land in `slow` (that case has its own test)
-  const t = await briefTarget('workspace', 'ws-t', deps({ ws, wsRow: { descriptionOrigin: 'generated', mapSummary: { scannedAt } } }), { probeMs: 600_000 });
+  const NO_PROBE_IS_SLOW_MS = 600_000;
+  const t = await briefTarget('workspace', 'ws-t', deps({ ws, wsRow: { descriptionOrigin: 'generated', mapSummary: { scannedAt } } }), { probeMs: NO_PROBE_IS_SLOW_MS });
   assert.deepEqual(t.slow, []);
   assert.equal(t.name, 'Shop WS');
   assert.equal(t.description, 'How it fits.');
@@ -484,7 +465,7 @@ test('a workspace look: 8 members on their default branches, the description cut
   const ws = { id: 'ws-look', name: 'Shop WS', description: `${'d'.repeat(9000)}`, members };
   const scannedAt = '2026-10-01T10:00:00.000Z';
   const lk = looks();
-  lk.failKeys = ['m07'];                                  // one member's checkout fails
+  lk.failKeys = ['m07'];
   const runner = fakeRunner([{
     product: 'A shop in two parts.',
     areas: [{ name: 'Orders', text: 't', status: 'exists', files: ['repos/m00/src/a.mjs', join(lk.lookDir, 'repos', 'm01', 'b.mjs'), 'repos/m09/c.mjs'] }],
@@ -509,11 +490,9 @@ test('a workspace look: 8 members on their default branches, the description cut
   assert.equal(lk.closed, 1);
 });
 
-// ---------------------------------------------------------------- recovery, mock
-
 test('recoverBriefs: a brief left making by a restart gets INTERRUPTED; a running one is left alone', async () => {
   const k = key();
-  beginBrief('project', k);                               // what a restart leaves behind
+  beginBrief('project', k);
   const r = repo();
   const lk = looks();
   const gate = deferred();
@@ -569,8 +548,6 @@ test('the mock switch is a dep: mockEnabled() true runs the canned brief without
   assert.equal(runner.calls.length, 1, 'the real path: one (fake) call');
   assert.equal(getBrief('project', k2).sections.product, 'An online shop for home goods.');
 });
-
-// ---------------------------------------------------------------- staleness
 
 let sid = 1000;
 const ORDERS = { name: 'Orders', text: 't', status: 'partly', files: ['src/orders.mjs'], added: null, belongsTo: null };
@@ -662,7 +639,6 @@ test('staleness of a workspace: a removed member is skipped, a missing one is un
   assert.equal(none.reason, 'missing');
   assert.deepEqual(none.unknown, ['Beta']);
 
-  // every member the brief was made from has left the workspace: its own reason, not a missing folder
   const gone = await briefStaleness({ ...brief, id: ++sid },
     { listProjects: async () => [], workspaceTarget: async () => ({ id: 'ws-stale', name: 'WS', description: '', members: [members[2]] }) });
   assert.equal(gone.known, false);
@@ -720,8 +696,6 @@ test('staleness: a check slower than 10 s is "slow" and not memoised; a result i
   } finally { mock.timers.reset(); }
 });
 
-// ---------------------------------------------------------------- review fixes
-
 test('a failure before the job first waits (a checkout that throws at once) leaves the scope free: not busy, a second press runs', async () => {
   const r = repo();
   const lk = looks();
@@ -729,7 +703,7 @@ test('a failure before the job first waits (a checkout that throws at once) leav
   const k = key();
   let first = true;
   const open = lk.openLook;
-  const openLook = (...a) => { if (first) { first = false; throw new Error('the disk is full'); } return open(...a); };   // not async: throws synchronously
+  const openLook = (...a) => { if (first) { first = false; throw new Error('the disk is full'); } return open(...a); };
   const d = deps({ runner, lk, projects: [project(k, r.dir)], openLook });
   const { job } = await makeBrief('project', k, {}, d);
   await job;
@@ -744,7 +718,7 @@ test('a failure before the job first waits (a checkout that throws at once) leav
 test('two presses at the same moment: one starts, the other is BUSY, one job and one call', async () => {
   const r = repo();
   const lk = looks();
-  const gate = deferred();   // the first look is still running while the second press is checked
+  const gate = deferred();
   const runner = fakeRunner([() => gate.promise.then(() => goodReply(lk.lookDir)), goodReply(lk.lookDir)]);
   const k = key();
   const d = deps({ runner, lk, projects: [project(k, r.dir)] });
@@ -760,6 +734,19 @@ test('two presses at the same moment: one starts, the other is BUSY, one job and
   assert.equal(lk.opened.length, 1);
 });
 
+test('presses at the same moment for different projects start no more briefs than MAX_BRIEF_JOBS', async () => {
+  const dir = tmp('req-brief-same-moment-');
+  mkdirSync(join(dir, '.git'));
+  const lk = looks();
+  const keys = Array.from({ length: MAX_BRIEF_JOBS + 1 }, key);
+  const runner = fakeRunner(keys.map(() => goodReply(lk.lookDir)));
+  const d = deps({ runner, lk, projects: keys.map((k) => project(k, dir)), defaultBranchRef: async () => ({ branch: 'main', ref: 'refs/heads/main' }) });
+  const res = await Promise.allSettled(keys.map((k) => makeBrief('project', k, {}, d)));
+  await Promise.all(res.map((x) => x.value?.job));
+  assert.deepEqual(res.map((x) => x.reason?.code ?? 'started').sort(), ['BUSY', 'started', 'started']);
+  assert.equal(runner.calls.length, MAX_BRIEF_JOBS);
+});
+
 test('a default branch too slow to read is not "no repository": its own refusal, the slow names on the target', async () => {
   const r = repo();
   const k = key();
@@ -767,7 +754,6 @@ test('a default branch too slow to read is not "no repository": its own refusal,
   const flush = async () => { for (let i = 0; i < 5; i += 1) await new Promise(setImmediate); };
   mock.timers.enable({ apis: ['setTimeout'] });
   try {
-    // the press has its own, longer probe budget (BRIEF_PRESS_PROBE_MS), not the page's 10 s
     const p = makeBrief('project', k, {}, deps({ projects: [project(k, r.dir)], defaultBranchRef: hang }));
     let e = null;
     const settled = p.then(() => null, (x) => { e = x; return x; });
@@ -781,7 +767,6 @@ test('a default branch too slow to read is not "no repository": its own refusal,
     assert.equal(getBrief('project', k), null);
 
     const members = [{ projectKey: 'a', projectName: 'Alpha', projectDir: r.dir }, { projectKey: 'b', projectName: 'Beta', projectDir: repo().dir }];
-    // a workspace with one member too slow at the press: refused, naming it, rather than a brief made from the rest
     const slowFirst = async (dir) => (dir === r.dir ? hang() : { branch: 'main', ref: 'refs/heads/main' });
     const runner = fakeRunner([]);
     const wk = 'ws-press-slow';
@@ -796,7 +781,6 @@ test('a default branch too slow to read is not "no repository": its own refusal,
     assert.equal(runner.calls.length, 0, 'nothing spent');
     assert.equal(isBriefBusy('workspace', wk), false);
 
-    // b answers at once (the mocked clock would also run out a real git call still under way)
     const slowA = async (dir) => (dir === r.dir ? hang() : { branch: 'main', ref: 'refs/heads/main' });
     const tp = briefTarget('workspace', 'ws-slow', deps({ ws: { id: 'ws-slow', name: 'WS', description: '', members }, defaultBranchRef: slowA }));
     for (let i = 0; i < 5; i += 1) await new Promise(setImmediate);
@@ -806,6 +790,16 @@ test('a default branch too slow to read is not "no repository": its own refusal,
     assert.deepEqual(t.slow, ['Alpha']);
     assert.deepEqual(t.leftOut, []);
   } finally { mock.timers.reset(); }
+});
+
+test('git gets more time than the wait for its answer, so a slow check never reads as a missing branch', async () => {
+  const dir = tmp('req-brief-slow-');
+  mkdirSync(join(dir, '.git'));
+  const k = key();
+  let gitMs = 0;
+  const defaultBranchRef = async (_dir, { timeout }) => { gitMs = timeout; return { branch: 'main', ref: 'refs/heads/main' }; };
+  await briefTarget('project', k, deps({ projects: [project(k, dir)], defaultBranchRef }));
+  assert.ok(gitMs > STALENESS_TIMEOUT_MS, `${gitMs} ms`);
 });
 
 test('the switch turned off while the target is read refuses the press, writing nothing', async () => {
@@ -848,8 +842,6 @@ test('a checkout that leaves under 1 s for the call fails with the checkout mess
   } finally { mock.timers.reset(); }
 });
 
-// Task 6 review: the memo keeps the git part only; the areas are matched on every call, so an owner's edit of the
-// areas (D6: no longer checked) or an added / renamed area shows at once, not after the 30 s memo.
 test('staleness: the memo keeps the commits, not the areas; edits and added areas show at once', async () => {
   const r = repo();
   const sha = r.commit('src/orders.mjs');

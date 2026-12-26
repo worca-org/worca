@@ -1,38 +1,24 @@
-// src/core/actions/launcher.mjs — the Editor and Terminal command lines of Settings › Runs › Actions
-// (docs/actions.md "Built-ins"). What a person types runs through the system shell, like a project
-// action: /bin/sh -c on macOS and Linux, cmd.exe /d /s /c on Windows. Arguments, ~, $VAR / %VAR%,
-// quotes and && all work. Worca adds three conveniences on top:
-//   • {folder} (or {worktree}) marks where the checkout path goes, quoted for the shell; without it the
-//     path is added at the end, so a bare command (`xed`) keeps working;
-//   • {file} (quoted) and {line} (digits) place a file to open at a line; without a file they become the
-//     folder and 1. A line with {file} gets no folder appended;
-//   • a path to a macOS app (`/Applications/Xcode.app`, `Xcode.app`) becomes `open -a <app> <folder>`;
-//   • an unquoted path with spaces at the start (`C:\Program Files\…\Code.exe --new-window`) is quoted.
-// The person who saves the line decides what it runs: this is a local or trusted setup, and the save is
-// refused for an isolated agent (ui/server.mjs D4). Pure apart from the injected fs/spawn helpers.
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, isAbsolute } from 'node:path';
+import { redactLastLines } from '../ask/redact.mjs';
 
 const FOLDER_RE = /(["']?)\{(?:folder|worktree)\}\1/g;
 const PLACEHOLDER_RE = /(["']?)\{(folder|worktree|file|line|branch|project|runId)\}\1/g;
 const WIN_PROGRAM_RE = /\.(exe|cmd|bat|com)$/i;
 const WIN_BUILTINS = new Set(['start', 'cd', 'pushd', 'call', 'cmd', 'echo']);
 
-/** Quote one value for the shell that runs the line. */
 export function shellQuote(value, platform = process.platform) {
   const s = String(value ?? '');
   return platform === 'win32' ? `"${s.replace(/"/g, '""')}"` : `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
-/** `~` (POSIX) and %VAR% (Windows) expanded, only to look a path up on disk. */
 function expandForLookup(p, { platform, env }) {
   if (platform === 'win32') return p.replace(/%([^%]+)%/g, (m, n) => env[n] ?? env[n.toUpperCase()] ?? m);
   if (p === '~' || p.startsWith('~/')) return join(env.HOME || homedir(), p.slice(1));
   return p;
 }
 
-/** A macOS app named or pathed in the line, as an absolute .app path, or null. */
 function macApp(text, { env, exists }) {
   const t = text.replace(/\/$/, '');
   if (!/\.app$/i.test(t)) return null;
@@ -45,34 +31,25 @@ function macApp(text, { env, exists }) {
   return null;
 }
 
-/**
- * Quote a path with spaces at the start of the line, found on disk as the longest existing prefix
- * (a Windows program must end in .exe/.cmd/.bat/.com). A line that starts with a quote is left alone.
- */
 export function quoteLeadingPath(line, { platform = process.platform, env = process.env, exists = existsSync } = {}) {
   if (/^["']/.test(line) || !/\s/.test(line)) return line;
-  if (!/^(~|[\\/]|[A-Za-z]:|%)/.test(line) && !/^[^\s]*[\\/]/.test(line)) return line;   // only a path can hold a space
+  if (!/^(~|[\\/]|[A-Za-z]:|%)/.test(line) && !/^[^\s]*[\\/]/.test(line)) return line;
   const parts = line.split(/(\s+)/);
   let acc = '';
   let best = -1;
   for (let i = 0; i < parts.length; i += 1) {
     acc += parts[i];
-    if (i % 2 || i === 0) continue;                 // only prefixes that end on a word and span a space
+    if (i % 2 || i === 0) continue;
     const p = expandForLookup(acc, { platform, env });
     if ((platform !== 'win32' || WIN_PROGRAM_RE.test(acc)) && exists(p)) best = i;
   }
   if (best < 0) return line;
   const head = parts.slice(0, best + 1).join('');
   const tail = parts.slice(best + 1).join('');
-  // A quoted ~ would not expand, so a POSIX ~ path is written out in full.
   const quoted = platform === 'win32' ? `"${head}"` : shellQuote(expandForLookup(head, { platform, env }), platform);
   return `${quoted}${tail}`;
 }
 
-/**
- * Build the command for one launch.
- * @returns {{ line: string, file: string, args: string[], opts: object }}
- */
 export function buildLauncherCommand(rawLine, { folder, vars = {}, platform = process.platform, env = process.env, exists = existsSync, file = null, line: lineNo = null } = {}) {
   let line = String(rawLine ?? '').trim();
   if (!line) throw Object.assign(new Error('the command is empty'), { code: 'EMPTY' });
@@ -82,7 +59,6 @@ export function buildLauncherCommand(rawLine, { folder, vars = {}, platform = pr
   }
   line = quoteLeadingPath(line, { platform, env, exists });
   let hasFolder = false;
-  // One pass, so a value just placed (a file name from the diff holding `{branch}`) is never scanned again.
   line = line.replace(PLACEHOLDER_RE, (m, q, name) => {
     if (name === 'folder' || name === 'worktree') { hasFolder = true; return shellQuote(folder, platform); }
     if (name === 'file') { hasFolder = true; return shellQuote(file ?? folder, platform); }
@@ -97,7 +73,6 @@ export function buildLauncherCommand(rawLine, { folder, vars = {}, platform = pr
   return { line, file: '/bin/sh', args: ['-c', line], opts: base };
 }
 
-/** A short name for the button and the "Left blank" note: "Xcode", "Code", "xed". */
 export function launcherLabel(rawLine) {
   const s = String(rawLine ?? '').trim();
   if (!s) return null;
@@ -112,17 +87,12 @@ export function launcherLabel(rawLine) {
   return basename(tok.replace(/\\/g, '/')) || tok;
 }
 
-/** The program a line starts with, or null when it cannot be told (a shell builtin, `open -a`). */
 function firstProgram(line, { platform, env, exists }) {
   const l = quoteLeadingPath(line.trim(), { platform, env, exists });
   const m = l.match(/^(?:"([^"]+)"|'([^']+)'|(\S+))/);
   return m ? (m[1] || m[2] || m[3]) : null;
 }
 
-/**
- * A warning when the line's program cannot be found, or null. Never a refusal: the line is the
- * person's to keep (it may need an environment Worca does not see).
- */
 export function launcherWarning(rawLine, { platform = process.platform, env = process.env, exists = existsSync, findOnPath } = {}) {
   const line = String(rawLine ?? '').trim();
   if (!line) return null;
@@ -133,8 +103,6 @@ export function launcherWarning(rawLine, { platform = process.platform, env = pr
   const found = looksPath ? exists(expandForLookup(prog, { platform, env })) : !!findOnPath?.(prog);
   return found ? null : `${prog} was not found on this machine. It is saved anyway; use Try to check it.`;
 }
-
-// ── What is installed (the "Choose…" list) ───────────────────────────────────
 
 const MAC_EDITORS = [
   ['Visual Studio Code.app', 'Contents/Resources/app/bin/code'], ['Cursor.app', 'Contents/Resources/app/bin/cursor'],
@@ -165,10 +133,6 @@ const LINUX_TERMINALS = [
   ['alacritty', 'Alacritty', '--working-directory {folder}'], ['wezterm', 'WezTerm', 'start --cwd {folder}'], ['tilix', 'Tilix', '-w {folder}'],
 ];
 
-/**
- * Editors and terminals found on this machine, each with a command line that works as typed.
- * @returns {{ editor: Array<{label, line}>, terminal: Array<{label, line}> }}
- */
 export function installedLaunchers({ platform = process.platform, env = process.env, exists = existsSync, findOnPath } = {}) {
   const editor = []; const terminal = [];
   const seen = new Set();
@@ -213,12 +177,6 @@ export function installedLaunchers({ platform = process.platform, env = process.
 const WIN_TERMINAL_EXES = { 'wt.exe': () => 'wt -d {folder}', 'pwsh.exe': (p) => `start "" /D {folder} "${p}" -NoExit`,
   'powershell.exe': (p) => `start "" /D {folder} "${p}" -NoExit`, 'cmd.exe': () => 'start "" /D {folder} cmd', 'git-bash.exe': (p) => `"${p}" --cd={folder}` };
 
-/**
- * The command line for an app picked with Browse… (folder-dialog.mjs pickAppNative). A known app gets its
- * own command (Xcode -> xed, VS Code -> its code tool, kitty -> --directory); anything else opens the
- * folder the general way for its OS. The person can still edit the line, and Try checks it.
- * @returns {{ label: string, line: string }}
- */
 export function lineForPickedApp(rawPath, { kind = 'editor', platform = process.platform, exists = existsSync } = {}) {
   const p = String(rawPath ?? '').trim().replace(/[\\/]+$/, '');
   if (!p) throw Object.assign(new Error('no app was picked'), { code: 'EMPTY' });
@@ -243,7 +201,6 @@ export function lineForPickedApp(rawPath, { kind = 'editor', platform = process.
   return { label, line: `${shellQuote(p, platform)} ${term ? term[2] : '{folder}'}` };
 }
 
-/** The hover examples for this OS (Settings › Runs › Actions): forms that work, not product promises. */
 export function launcherExamples(platform = process.platform) {
   if (platform === 'win32') {
     return {
@@ -264,12 +221,6 @@ export function launcherExamples(platform = process.platform) {
   };
 }
 
-/**
- * Start the command and watch it for a moment: a launcher that fails at once (not found, bad
- * arguments) is reported with its own error text; one still running after `watchMs` is left alone.
- * `cmd.okExitCodes` lists the exit codes that mean it opened (default [0]): Explorer exits 1 even on success.
- * @returns {Promise<{ ok: true } | { ok: false, code: number|null, error: string }>}
- */
 export function launchAndWatch(cmd, { spawn, watchMs = 2000 } = {}) {
   const okCodes = cmd.okExitCodes || [0];
   return new Promise((resolve) => {
@@ -286,7 +237,6 @@ export function launchAndWatch(cmd, { spawn, watchMs = 2000 } = {}) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      // Keep draining stderr without holding the server's event loop (a closed pipe could kill the app).
       child.stderr?.removeAllListeners('data');
       child.stderr?.resume?.();
       child.stderr?.unref?.();
@@ -294,11 +244,11 @@ export function launchAndWatch(cmd, { spawn, watchMs = 2000 } = {}) {
       resolve(r);
     };
     child.stderr?.on('data', (d) => { if (err.length < 4000) err += String(d); });
-    const timer = setTimeout(() => done({ ok: true }), watchMs);   // kept referenced: a few seconds at most
+    const timer = setTimeout(() => done({ ok: true }), watchMs);
     child.once('error', (e) => done({ ok: false, code: null, error: e?.message || String(e) }));
     child.once('exit', (code) => {
       if (okCodes.includes(code)) return done({ ok: true });
-      const tail = err.trim().split(/\r?\n/).filter(Boolean).slice(-3).join(' ');
+      const tail = redactLastLines(err.trim().split(/\r?\n/).filter(Boolean), 3).join(' ');
       done({ ok: false, code, error: tail || `the command exited with code ${code}` });
     });
   });

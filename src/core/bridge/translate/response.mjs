@@ -1,15 +1,6 @@
-// src/core/bridge/translate/response.mjs
-// Non-streaming chat/completions response -> Anthropic message object, and the
-// local count_tokens estimate (model-bridge-design.md §5.4 buffered path, §5.9).
-
 import { mapStopReason, mapUsage, newMessageId, newToolUseId, parsesAsJson, truncatedToolNote } from './stream.mjs';
 import { CHAT_REASONING_SIGNATURE, chatReasoningText } from './common.mjs';
 
-/**
- * @param {object} completion  the upstream JSON body
- * @param {{model:string, onExtraContent?:(id:string, extra:object)=>void}} opts  catalog id the CLI expects back;
- *   onExtraContent gets each tool call's `extra_content` (a Gemini thought signature) under the id the CLI sees
- */
 export function toMessagesResponse(completion, { model, onExtraContent = null } = {}) {
   const choice = completion && Array.isArray(completion.choices) ? completion.choices[0] : null;
   const msg = (choice && choice.message) || {};
@@ -23,7 +14,6 @@ export function toMessagesResponse(completion, { model, onExtraContent = null } 
   for (const tc of calls) {
     if (!tc || typeof tc !== 'object') continue;
     const fn = tc.function || {};
-    // Cut off by `length` mid-arguments: not runnable — say so instead (see stream.mjs).
     if (finish === 'length' && !parsesAsJson(fn.arguments)) {
       content.push({ type: 'text', text: truncatedToolNote(String(fn.name || 'tool')) });
       continue;
@@ -54,13 +44,6 @@ export function toMessagesResponse(completion, { model, onExtraContent = null } 
 const IMAGE_TOKENS = 1200;
 const TOOL_OVERHEAD = 20;
 
-/**
- * Local input-token estimate for /v1/messages/count_tokens: ~4 chars per
- * token over system + messages + serialized tools, plus per-image and
- * per-tool constants. ±15 % is enough for the CLI's context heuristics.
- * @param {object} body
- * @returns {number}
- */
 export function estimateInputTokens(body) {
   if (!body || typeof body !== 'object') return 0;
   let chars = 0;

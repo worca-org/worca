@@ -1,7 +1,3 @@
-// ui/public/exec-env-settings-card.mjs — Settings › Runs › Execution environment (#e2b-settings-card): the copy, the
-// docs links and the limit rows follow the backend the select shows. Rows carry data-exec-backend; only the selected
-// backend's are shown, and readExecEnvCard sends every backend's fields, so switching the select loses nothing.
-// Pure DOM in, pure DOM out: app.js owns the fetches and the status chip.
 import { docsLink } from './docs-links.mjs';
 
 export const EXEC_ENV_CARD_COPY = Object.freeze({
@@ -10,13 +6,11 @@ export const EXEC_ENV_CARD_COPY = Object.freeze({
   e2b: 'E2B: each run executes in its own sandbox on your self-hosted E2B server. Commits, pushes and PRs stay here.',
 });
 const OTHER_COPY = (label) => `${label}: each run's agents and scripts execute in their own sandbox. Commits, pushes and PRs stay here.`;
-/** The backend's own guide, beside Choose a setup and the security overview. */
 export const EXEC_ENV_DOCS = Object.freeze({ docker: ['local-sandbox', 'Local sandbox guide'], e2b: ['e2b', 'E2B guide'] });
 
 const num = (card, id) => { const v = String(card.querySelector(`#${id}`)?.value ?? '').trim(); return v === '' ? null : Number(v); };
 const text = (card, id) => { const v = String(card.querySelector(`#${id}`)?.value ?? '').trim(); return v === '' ? null : v; };
 
-/** Show the rows, the copy and the links of backend `name` ('local' shows only the select). */
 export function paintExecEnvCardBackend(card, name, { label = null } = {}) {
   if (!card) return;
   const doc = card.ownerDocument;
@@ -34,7 +28,6 @@ export function paintExecEnvCardBackend(card, name, { label = null } = {}) {
   card.dataset.execBackend = pick;
 }
 
-/** Write the stored values (GET /api/settings) into the limit rows. The select is painted by app.js. */
 export function paintExecEnvCardValues(card, data = {}) {
   if (!card) return;
   const set = (id, v) => { const n = card.querySelector(`#${id}`); if (n) n.value = v ?? ''; };
@@ -49,7 +42,6 @@ export function paintExecEnvCardValues(card, data = {}) {
   set('docker-runtime', ds.runtime);
 }
 
-/** The POST /api/settings body: null clears a field (no team layer here). */
 export function readExecEnvCard(card) {
   const sel = card?.querySelector('#e2b-exec-env')?.value;
   const sandbox = { memory: text(card, 'docker-memory'), cpus: num(card, 'docker-cpus'), pids: num(card, 'docker-pids'), runtime: text(card, 'docker-runtime') };

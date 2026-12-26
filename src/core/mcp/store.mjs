@@ -1,14 +1,3 @@
-// src/core/mcp/store.mjs
-// The MCP registry's files (registry design §4.2–§4.5), the only module that touches them:
-//   <WORCA_HOME>/mcp/servers.json  manual + consented policy definitions, persisted base names
-//   <WORCA_HOME>/mcp/sets.json     user sets, retired set ids, Team state, project assignments
-//   <WORCA_HOME>/mcp/secrets.json  secrets per set and server
-//   <WORCA_HOME>/mcp/tests.json    the last Test per membership
-// All four are 0600 and written atomically. Reads take no lock and never write. Every
-// read-modify-write runs under mcp/.lock inside one in-process queue; the lock is not re-entrant,
-// so no store operation calls another (they share helpers over the snapshot read inside the lock).
-// Every map holding user keys is null-prototype; lookups use Object.hasOwn.
-
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -24,68 +13,52 @@ import { isVaultRef, ownerField } from '../secrets/refs.mjs';
 
 export class McpStoreError extends Error {
   constructor(status, message, code) {
-    super(message); this.name = 'McpStoreError'; this.status = status;
+    super(message); this.name = 'McpStoreError'; this.status = status; this.expose = true;
     if (code !== undefined) this.code = code;
   }
 }
-// A vault refusal (SettingsVaultError) as the store's error: a pasted reference is 400, an unusable vault 503.
 const vaultRefusal = (err) => (err?.name === 'SettingsVaultError'
   ? new McpStoreError(err.code === 'VAULT_REF_REFUSED' ? 400 : 503, err.message, err.code) : err);
-const fail = (status, message) => { throw new McpStoreError(status, message); };
+const fail = (status, message, code) => { throw new McpStoreError(status, message, code); };
+const NEEDS_NEWER = 'MCP registry files need a newer Worca';
 
 export function mcpDir() { return join(worcaHome(), 'mcp'); }
-/** A stored tool's name: a Test result holds names (older) or records (workflow tests D35); '' for anything else. */
 export const toolNameOf = (t) => (typeof t === 'string' ? t : t && typeof t.name === 'string' ? t.name : '');
 
-const FILES = ['servers', 'sets', 'secrets', 'tests']; // read in this order: sets before secrets (§4.5 pending)
+const FILES = ['servers', 'sets', 'secrets', 'tests'];
 const map = () => Object.create(null);
 const isMap = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const orMap = (v) => (isMap(v) ? v : map());
 const isTeamId = (id) => id.startsWith('team-');
 const nullProto = (k, v) => (isMap(v) ? Object.assign(Object.create(null), v) : v);
 const isRef = (v) => isMap(v) && typeof v.field === 'string';
-// Drops every entry of a map that is not an object (a hand edit); true when one was dropped.
 const dropNonMaps = (obj) => {
   let hit = false;
   for (const [k, v] of Object.entries(obj)) if (!isMap(v)) { delete obj[k]; hit = true; }
   return hit;
 };
-// A secret record or Test result whose leaves have the wrong type reads as absent: readers template them
-// (`String(value.$env)`, `Date.parse(updatedAt)`, `String(tool)`), and the reviver's maps throw when coerced.
 const text = (v) => v === undefined || typeof v === 'string';
 const secretOk = (r) => ((typeof r.value === 'string' && r.value !== '') || (isMap(r.value) && typeof r.value.$env === 'string')) && text(r.updatedAt);
-// A stored tool is its name (a Test written before workflow tests Part 2) or { name, description?, inputSchema?, annotations? }.
 const toolOk = (x) => typeof x === 'string' || (isMap(x) && typeof x.name === 'string');
 const testOk = (t) => (t.tools === undefined || (Array.isArray(t.tools) && t.tools.every(toolOk)))
   && (t.toolDefs === undefined || (Array.isArray(t.toolDefs) && t.toolDefs.every((x) => isMap(x) && typeof x.name === 'string')))
   && text(t.at) && text(t.fingerprint) && (t.error === null || text(t.error));
 
-// A missing file reads as empty. A lock-free read never throws: a file that cannot be read or does not
-// parse to an object reads as empty. Inside the lock (strict), any read error but ENOENT (EACCES, EMFILE,
-// EBUSY…) throws, and so does a damaged servers.json, sets.json or secrets.json: a write built from that
-// empty snapshot would replace the file — the orphan sweep would drop every secret, one secret PUT would keep
-// only its own secret, retired ids (§4.2) and bases (§4.4) would be handed out again. A damaged tests.json (the
-// last Test results) is replaced by the next write. A leading BOM (some Windows editors write one) is not damage.
 const damaged = (name) => fail(409, `MCP registry file mcp/${name}.json is damaged; fix it or remove it`);
 function readJson(name, strict) {
   let text;
   try { text = readFileSync(join(mcpDir(), `${name}.json`), 'utf8'); } catch (e) {
-    if (strict && e.code !== 'ENOENT') throw e;
+    if (strict && e.code !== 'ENOENT') fail(409, `MCP registry file mcp/${name}.json cannot be read (${e.code || 'error'})`, e.code);
     return map();
   }
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   let v = null;
-  try { v = JSON.parse(text, nullProto); } catch { /* damaged: below */ }
+  try { v = JSON.parse(text, nullProto); } catch {}
   if (isMap(v)) return v;
   if (strict && name !== 'tests') damaged(name);
   return map();
 }
 
-// Skills in sets (skills registry §3.2), additive to schema 1: `sets[id].skills` — a skill id at most once and a skill name at
-// most once per set — and `teams[home].skills`, Team state per required skill. A hand-edited entry that is not an object, a
-// `skill` that is not text, a repeated id or a repeated name reads as absent; every kept entry stays as written (keys a newer
-// Worca adds included). No skills ⇒ no `skills` key, in the snapshot as in the file: readers take `set.skills ?? []` and
-// `team.skills ?? {}`, and a registry without skills reads and writes exactly as before.
 const skillNameOf = (id) => parseSkillId(id)?.name ?? null;
 function readSetSkills(set) {
   if (set.skills === undefined) return;
@@ -107,9 +80,6 @@ function readTeamSkills(t) {
   if (!isMap(t.skills) || !Object.keys(t.skills).length) delete t.skills;
 }
 
-// A (set, server) pair whose secrets and test are kept: a user set's member, or a Team set member with
-// persisted Team state (Team state is removed only by the §11.2 actions, never by this sweep; its secrets
-// are written only after it, so a Forget or uninstall interrupted between the two files leaves an orphan).
 function live(s, setId, serverId) {
   if (isTeamId(setId)) return Object.values(s.teams).some((t) => t.id === setId && Object.hasOwn(t.members, serverId));
   return Object.hasOwn(s.sets, setId) && s.sets[setId].members.some((m) => m.server === serverId);
@@ -117,11 +87,8 @@ function live(s, setId, serverId) {
 
 function load(strict = false) {
   const f = Object.fromEntries(FILES.map((n) => [n, readJson(n, strict)]));
-  // `schema` compares only as a number or text: a hand-edited object has no primitive value (the reviver's maps).
   const newer = FILES.some((n) => ['number', 'string'].includes(typeof f[n].schema) && Number(f[n].schema) > 1);
   const [servers, sets, secrets, tests] = FILES.map((n) => (newer ? map() : f[n]));
-  // Inside the lock a top-level key of the wrong type is damage too: read as empty, the next write would drop
-  // everything under it (every set or Team state, and the sweep their secrets; every retired id or base).
   if (strict && !newer) {
     for (const [n, k] of [['servers', 'bases'], ['servers', 'manual'], ['servers', 'policy'], ['sets', 'sets'], ['sets', 'teams'],
       ['sets', 'projects'], ['sets', 'retired'], ['secrets', 'sets']]) {
@@ -136,14 +103,13 @@ function load(strict = false) {
     teams: orMap(sets.teams), projects: orMap(sets.projects),
     secrets: orMap(secrets.sets), tests: orMap(tests.tests),
   };
-  // Hand edits below the top level read as absent, so no reader and no locked write trips on them.
   for (const [id, base] of Object.entries(s.bases)) if (typeof base !== 'string') delete s.bases[id];
   dropNonMaps(s.manual);
   for (const [key, p] of Object.entries(s.policy)) if (!isMap(p) || !isMap(p.def)) delete s.policy[key];
   dropNonMaps(s.sets);
   for (const [id, set] of Object.entries(s.sets)) {
     if (typeof set.name !== 'string') set.name = id === 'general' ? 'General' : id;
-    const seen = new Set(); // §4.2: a server at most once per set — a hand-edited repeat reads as absent
+    const seen = new Set();
     set.members = Array.isArray(set.members) ? set.members.filter((m) => isMap(m) && typeof m.server === 'string' && !seen.has(m.server) && seen.add(m.server)) : [];
     for (const m of set.members) m.values = orMap(m.values);
     readSetSkills(set);
@@ -156,8 +122,6 @@ function load(strict = false) {
     for (const st of Object.values(t.members)) { st.values = orMap(st.values); st.seeded = orMap(st.seeded); }
     readTeamSkills(t);
   }
-  // A slug, Team id or Team name that is not text (a hand edit; copy names template the slug) is computed again
-  // as at creation (§4.2, §4.4), over the slugs that are text. General has no slug.
   const slugs = [...Object.values(s.sets), ...Object.values(s.teams)].map((x) => x.slug).filter((x) => typeof x === 'string' && x);
   for (const [id, set] of Object.entries(s.sets)) {
     if (id === 'general') { if (typeof set.slug !== 'string') delete set.slug; }
@@ -175,7 +139,6 @@ function load(strict = false) {
     p.sets = Array.isArray(p.sets) ? p.sets.filter((id) => typeof id === 'string') : [];
     if (typeof p.includeGeneral !== 'boolean') delete p.includeGeneral;
   }
-  // Junk in secrets.json or tests.json is swept like an orphan: the next locked write replaces the file.
   const orphans = { secrets: dropNonMaps(s.secrets), tests: dropNonMaps(s.tests) };
   for (const [setId, bySet] of Object.entries(s.secrets)) {
     if (dropNonMaps(bySet)) orphans.secrets = true;
@@ -193,23 +156,20 @@ function load(strict = false) {
   return { s, orphans };
 }
 
-/** The whole registry, orphans left out. No lock; never writes. */
 export async function readMcpStore() { return load().s; }
 
 function fileOf(name, s) {
   if (name === 'servers') return { manual: s.manual, policy: s.policy, bases: s.bases };
   if (name === 'sets') {
     const sets = { ...s.sets };
-    if (!sets.general.members.length && !sets.general.skills?.length) delete sets.general; // implicit until it holds a member or a skill
+    if (!sets.general.members.length && !sets.general.skills?.length) delete sets.general;
     return { sets, retired: s.retired, teams: s.teams, projects: s.projects };
   }
   return name === 'secrets' ? { sets: s.secrets } : { tests: s.tests };
 }
 
-/** The vault owner field of an MCP secret: `SERVERID/FIELDKEY` (hashed when longer than the owner limit). */
 export const mcpSecretField = (serverId, key) => ownerField([serverId, key]);
 
-/** Every vault reference a raw secrets.json object holds, with its owner field. Tolerant of hand edits. */
 function secretRefs(raw) {
   const out = [];
   for (const bySet of Object.values(orMap(raw?.sets))) {
@@ -220,9 +180,6 @@ function secretRefs(raw) {
   return out;
 }
 
-// While the vault is in use (on, or a vault file a migration left): the lock-order check (a store lock never waits
-// while this operation holds the vault lock), the store-vault module and `sealing` (the vault is on: with it off, new values
-// stay in the config file and only releases run). Otherwise null, and nothing but flag.mjs is loaded.
 async function vaultGate() {
   const { secretVaultEnabled, vaultInUse } = await import('../secrets/flag.mjs');
   if (!vaultInUse()) return null;
@@ -234,27 +191,18 @@ async function vaultGate() {
 let queue = Promise.resolve();
 const holding = new AsyncLocalStorage();
 
-/**
- * Run `fn(tx)` under the registry lock. `tx.snapshot` is read inside the lock (orphans already swept
- * from disk); `await tx.write(name, obj = <that file from tx.snapshot>)` writes one file, 0600,
- * atomically, at once. Never nest: a store operation inside `fn` rejects. While the vault is in use,
- * `tx.vault` is the store-vault module (null otherwise) and `tx.sealing` whether new values are sealed (the vault on), and after `fn` returns the vault entries its
- * writes dropped from secrets.json are released inside the lock (store lock first, vault lock second);
- * every seal into and release from the vault's `mcp` entries runs under this lock.
- */
 export function withMcpLock(fn, lockOpts) {
   if (holding.getStore()?.active) return Promise.reject(new Error('withMcpLock: MCP store operations never nest'));
   const gate = vaultGate();
   const prior = queue;
   const run = gate.then((g) => prior.then(() => withLock(join(mcpDir(), '.lock'), () => {
-    // `hold` ends with fn: work fn left scheduled may call the store later, and a kept tx may not write.
     const hold = { active: true };
     return holding.run(hold, async () => {
       const vault = g?.vault ?? null;
       try {
         const before = vault ? secretRefs(readJson('secrets', true)) : null;
         const { s, orphans } = load(true);
-        if (s.newer) fail(409, 'MCP registry files need a newer Worca');
+        if (s.newer) fail(409, NEEDS_NEWER);
         const tx = {
           snapshot: s,
           vault,
@@ -283,8 +231,6 @@ export function withMcpLock(fn, lockOpts) {
   return run.catch((e) => { throw e?.code === 'LOCK_TIMEOUT' ? new McpStoreError(503, 'MCP registry is busy') : e; });
 }
 
-// The file-stored secret records of a registry snapshot: every non-empty string value that is not a vault reference
-// (`{ $env }` and references stay as they are).
 function literalRecords(s) {
   const out = [];
   for (const [setId, bySet] of Object.entries(s.secrets)) {
@@ -297,19 +243,10 @@ function literalRecords(s) {
   return out;
 }
 
-/** How many file-stored secrets secrets.json holds (orphans left out). No lock; never writes. */
 export function mcpSecretLiteralCount() {
   return literalRecords(load().s).length;
 }
 
-/**
- * The one-time move of secrets.json's file-stored secrets into the vault (secrets/migrate.mjs), inside the registry
- * lock: list them as `[{ field, value }]`, `await move(items)` (the caller puts them into the vault and reads them
- * back; it returns one reference, or null to keep the literal, per item), set each reference in place (`updatedAt`
- * kept, so Test fingerprints stay valid), `beforeWrite()`, then write secrets.json once, before the lock ends. `names`
- * lists the moved secrets as `{ set, server, key }` (the set's name) for the secrets notice.
- * @returns {Promise<{ moved: number, left: number, names: object[] }>}
- */
 export function migrateMcpSecretLiterals(move, { beforeWrite = () => {} } = {}) {
   return withMcpLock(async (tx) => {
     const found = literalRecords(tx.snapshot);
@@ -331,9 +268,9 @@ export function migrateMcpSecretLiterals(move, { beforeWrite = () => {} } = {}) 
   });
 }
 
-/** Every vault reference secrets.json holds (orphans left out), with its owner field. No lock; never writes. */
-export function mcpSecretRefs() {
-  const { s } = load();
+export function mcpSecretRefs({ strict = false } = {}) {
+  const { s } = load(strict);
+  if (strict && s.newer) fail(409, NEEDS_NEWER);
   const out = [];
   for (const [setId, bySet] of Object.entries(s.secrets)) {
     for (const [serverId, entry] of Object.entries(bySet)) {
@@ -345,16 +282,8 @@ export function mcpSecretRefs() {
   return out;
 }
 
-// A set's display name for the secrets notice (its id when it has none).
 const setNameOf = (s, setId) => String(s.sets?.[setId]?.name || setId);
 
-/**
- * Export's restore (secrets/export.mjs), inside the registry lock: list the records holding a vault reference as
- * `[{ field, ref }]`, `await restore(items)` (one literal, or null to keep the reference, per item), put each literal
- * in place (`updatedAt` kept), `beforeWrite()`, then write secrets.json once (0600), before the lock ends. The
- * references it drops are released inside the lock, as for every MCP write.
- * @returns {Promise<{ restored: number, left: number }>}
- */
 export function restoreMcpSecretRefs(restore, { beforeWrite = () => {} } = {}) {
   return withMcpLock(async (tx) => {
     const found = [];
@@ -381,9 +310,6 @@ export function restoreMcpSecretRefs(restore, { beforeWrite = () => {} } = {}) {
 }
 
 const allSlugs = (s) => [...Object.values(s.sets), ...Object.values(s.teams)].map((x) => x.slug).filter(Boolean);
-// Ids a new set may not take (§4.2): every set's, and every id a project assignment still names — a set removed
-// by hand (or read as junk) was never retired, and a new set under its id would inherit that assignment — and the
-// words /api/sets/<word> uses for the rest of the Sets API (skills registry §7).
 const takenIds = (s) => [...Object.keys(s.sets), ...Object.values(s.projects).flatMap((p) => p.sets), ...SETS_API_NOUNS];
 
 function checkSetName(s, name, selfId) {
@@ -406,7 +332,6 @@ export async function createSet(name) {
   });
 }
 
-// A user set other than General: the only kind that is renamed or deleted.
 function userSet(s, id, verb) {
   if (id === 'general' || isTeamId(id)) fail(400, `${id === 'general' ? 'General' : 'a Team set'} cannot be ${verb}`);
   if (!Object.hasOwn(s.sets, id)) fail(404, `no MCP set "${id}"`);
@@ -421,7 +346,6 @@ export async function renameSet(id, name) {
   });
 }
 
-/** §4.2 + §4.5: sets.json first (the set, its project entries, the retired id), then secrets, then tests. */
 export async function deleteSet(id) {
   return withMcpLock(async (tx) => {
     const s = tx.snapshot;
@@ -437,11 +361,6 @@ export async function deleteSet(id) {
   });
 }
 
-/**
- * §4.2: a new user set with the source's members, values and secrets (secrets written first, §4.5), and its skills
- * (skills registry §3.2). A Team source needs `team = { home, members, skills? }` — the Team set's derived member ids
- * (§11.2) and skill ids; each gets its local state's switch (and values), or off with none.
- */
 export async function duplicateSet(id, name, { team } = {}) {
   return withMcpLock(async (tx) => {
     const s = tx.snapshot;
@@ -451,9 +370,8 @@ export async function duplicateSet(id, name, { team } = {}) {
       if (typeof team?.home !== 'string' || !Array.isArray(team.members)) fail(400, 'duplicating a Team set needs its home and members');
       const rec = Object.hasOwn(s.teams, team.home) ? s.teams[team.home] : null;
       if ((rec?.id ?? teamRecord(team.home).id) !== id) fail(404, `no Team set "${id}" for ${team.home}`);
-      members = [...new Set(team.members)].map((server) => { // a server at most once per set (§4.2)
+      members = [...new Set(team.members)].map((server) => {
         const st = rec && Object.hasOwn(rec.members, server) ? rec.members[server] : null;
-        // An interrupted Team write stays skipped in the copy too (§4.5 pending).
         return { server, enabled: st?.enabled === true, values: structuredClone(st?.values ?? {}), ...(st?.pending === true ? { pending: true } : {}) };
       });
       skills = [...new Set(Array.isArray(team.skills) ? team.skills : [])].map((skill) => {
@@ -480,8 +398,6 @@ export async function duplicateSet(id, name, { team } = {}) {
   });
 }
 
-// A duplicated set's vaulted secrets get fresh entries (one vault transaction), so deleting either set never removes
-// the other's. A reference that does not resolve is left out of the copy (it reads as unset in the source too).
 async function copyVaulted(tx, secrets) {
   const refs = [];
   for (const [server, entry] of Object.entries(secrets)) {
@@ -499,7 +415,6 @@ async function copyVaulted(tx, secrets) {
   });
 }
 
-/** §4.2 `projects`: keyed by project key; only user sets are assigned (General rides includeGeneral). */
 export async function setProjectAssignment(projectKey, { sets, includeGeneral } = {}) {
   return withMcpLock(async (tx) => {
     const s = tx.snapshot;
@@ -507,7 +422,7 @@ export async function setProjectAssignment(projectKey, { sets, includeGeneral } 
     if (!Array.isArray(sets) || typeof includeGeneral !== 'boolean') fail(400, 'expected { sets: [set ids], includeGeneral: true|false }');
     const ids = [...new Set(sets)];
     for (const id of ids) {
-      if (typeof id !== 'string') fail(400, 'sets must hold set ids'); // never template JSON: an own toString throws
+      if (typeof id !== 'string') fail(400, 'sets must hold set ids');
       if (id === 'general' || !Object.hasOwn(s.sets, id)) fail(400, `"${id}" is not a set that can be assigned`);
     }
     s.projects[projectKey] = { sets: ids, includeGeneral };
@@ -515,8 +430,6 @@ export async function setProjectAssignment(projectKey, { sets, includeGeneral } 
   });
 }
 
-// §4.4: a locked write that places a server id persists its base when it has none (servers.json first: a base
-// written alone is harmless), so a member never runs under a provisional name another write can take.
 async function persistBases(tx, ids) {
   const added = assignBaseNames(tx.snapshot.bases, ids);
   if (Object.keys(added).length) { Object.assign(tx.snapshot.bases, added); await tx.write('servers'); }
@@ -538,14 +451,6 @@ function setSecretsEntry(s, setId, serverId, entry) {
   }
 }
 
-/**
- * Add or update a membership (§4.2, §4.3). `def` (the server's McpDef, from the catalog) routes each key:
- * `values` take non-secret fields (undefined keeps, null clears, each passes screenNonSecretValue);
- * `secrets` take secret fields (undefined and the `{ set: true }` echo keep, null clears, text, or
- * `{ $env: 'MCP_…' }` stored verbatim; a secret the url uses must be URL-safe). Team set ids need
- * `team = { home }`: the member's state lives in `teams[home]`, whose record the first write persists;
- * callers enforce the Team locks. When both files change, the member is marked `pending` first (§4.5).
- */
 export async function putMember(setId, serverId, { enabled, values, secrets } = {}, { team, def } = {}) {
   return withMcpLock(async (tx) => {
     const s = tx.snapshot;
@@ -590,7 +495,6 @@ export async function putMember(setId, serverId, { enabled, values, secrets } = 
         if (!MCP_ENV_VAR_RE.test(v.$env)) fail(400, `secrets.${k}: $env must name a variable matching ^MCP_[A-Z0-9_]{1,60}$`);
         nextSecrets[k] = { value: { $env: v.$env }, updatedAt: now };
       } else if (typeof v === 'string' && v) {
-        // spawn() refuses an env value holding NUL: every spawn resolving this set would fail, echoing the value.
         if (v.includes(String.fromCharCode(0))) fail(400, `secrets.${k}: may not contain a NUL character`);
         if (inUrl.has(k) && !URL_SAFE_SECRET_RE.test(v)) fail(400, `secrets.${k}: the URL uses it, so only letters, digits and . _ ~ - are allowed`);
         nextSecrets[k] = { value: v, updatedAt: now };
@@ -598,7 +502,6 @@ export async function putMember(setId, serverId, { enabled, values, secrets } = 
       } else fail(400, `secrets.${k}: expected text, { "$env": "MCP_…" } or null`);
     }
     if (tx.vault && tx.sealing && typed.length) {
-      // Sealed inside the lock (store lock first, vault lock second); a sealed value is stored as its reference.
       try {
         const sealed = await tx.vault.sealStoreSecrets('mcp', typed.map((k) => ({
           field: mcpSecretField(serverId, k), value: nextSecrets[k].value, current: Object.hasOwn(prev, k) ? prev[k].value : undefined,
@@ -623,7 +526,6 @@ export async function putMember(setId, serverId, { enabled, values, secrets } = 
   });
 }
 
-/** Remove a user set's (or General's) member with its secrets and test: sets, then secrets, then tests. */
 export async function deleteMember(setId, serverId) {
   return withMcpLock(async (tx) => {
     const s = tx.snapshot;
@@ -640,8 +542,6 @@ export async function deleteMember(setId, serverId) {
   });
 }
 
-/** Store one Test result (§4.5): Test connects outside the lock; this re-reads and writes only its entry.
- *  @returns {Promise<boolean>} false when the membership is gone (nothing written) */
 export async function recordTest(setId, serverId, { at, ok, tools, toolDefs, error, fingerprint }) {
   return withMcpLock(async (tx) => {
     const s = tx.snapshot;
@@ -652,11 +552,6 @@ export async function recordTest(setId, serverId, { at, ok, tools, toolDefs, err
   });
 }
 
-/**
- * §4.5: first 16 hex of sha256 over the definition's hash, the plugin code (pinned sha7 | 'linked' |
- * null), the effective non-secret values and each secret's updatedAt (`secrets` = `{ key: updatedAt }`).
- * A linked plugin never matches: its results are always stale.
- */
 export function testFingerprint({ def, code = null, values = {}, secrets = {} }) {
   if (code === 'linked') return randomBytes(8).toString('hex');
   return sha256Hex(canonicalJson({ def: sha256Hex(canonicalJson(def)), code, values, secrets })).slice(0, 16);
@@ -675,7 +570,6 @@ function checkFreeName(s, name, catalogNames) {
   }
 }
 
-/** §4.1 manual definitions. `catalogNames` = the declared name of every catalog id (the caller's catalog). */
 export async function addManualServer(name, rawDef, { catalogNames = [] } = {}) {
   const def = checkManual(name, rawDef);
   return withMcpLock(async (tx) => {
@@ -688,8 +582,6 @@ export async function addManualServer(name, rawDef, { catalogNames = [] } = {}) 
   });
 }
 
-/** Several manual definitions at once (`list` = [{name, def}]): every definition and name is checked first, then the
- *  whole list is written in ONE locked servers write, so a refusal anywhere writes none of it. Returns the defs. */
 export async function addManualServers(list, { catalogNames = [] } = {}) {
   if (!Array.isArray(list) || !list.length) fail(400, 'nothing to add');
   const defs = list.map((x) => checkManual(x.name, x.def));
@@ -706,8 +598,6 @@ export async function addManualServers(list, { catalogNames = [] } = {}) {
   });
 }
 
-// §4.6 field migration over the snapshot: a stored value (non-secret) or secret survives only while its
-// key exists in `def` with the same secret flag — in user sets and in Team state (values, seeded).
 function migrate(s, serverId, def) {
   const secret = map();
   for (const f of def.fields) secret[f.key] = f.secret;
@@ -737,13 +627,11 @@ async function writeMigration(tx, dirty) {
   if (dirty.secrets) await tx.write('secrets');
 }
 
-/** Manual Edit definition (§4.6): the name is the id and never changes; every membership migrates. */
 export async function editManualServer(name, rawDef, { expect } = {}) {
   const def = checkManual(name, rawDef);
   return withMcpLock(async (tx) => {
     const s = tx.snapshot;
     if (!Object.hasOwn(s.manual, name)) fail(404, `no manual MCP server "${name}"`);
-    // A chat card pins the definition it was made from (docs/mcp-servers.md "Chat"); compared here, under the lock.
     if (expect !== undefined && defDigest(s.manual[name]) !== expect) fail(409, `${name} changed since this card was made; ask the chat again`);
     await writeMigration(tx, migrate(s, `manual:${name}`, def));
     s.manual[name] = def;
@@ -752,18 +640,14 @@ export async function editManualServer(name, rawDef, { expect } = {}) {
   });
 }
 
-/** §4.6 field migration for a plugin update or a Team Update. Only `newDef` decides; `oldDef` is not needed. */
 export async function migrateServerFields(serverId, oldDef, newDef) {
   return withMcpLock(async (tx) => writeMigration(tx, migrate(tx.snapshot, serverId, newDef)));
 }
 
-/** Manual Remove, Remove of a retired policy server, plugin uninstall (§4.6): every membership (Team state
- *  included), their secrets and tests, then the manual or policy definition. The base stays reserved. */
 export async function removeServerEverywhere(serverId, { expect } = {}) {
   return withMcpLock(async (tx) => {
     const s = tx.snapshot;
     if (expect !== undefined) {
-      // A chat card removes only the Manual definition it showed (docs/mcp-servers.md "Chat").
       const name = serverId.slice(serverId.indexOf(':') + 1);
       if (!serverId.startsWith('manual:') || !Object.hasOwn(s.manual, name)) fail(404, `no manual MCP server "${name}"`);
       if (defDigest(s.manual[name]) !== expect) fail(409, `${name} changed since this card was made; ask the chat again`);
@@ -787,11 +671,6 @@ export async function removeServerEverywhere(serverId, { expect } = {}) {
   });
 }
 
-/**
- * §4.4: persist base names for `ids` lacking one (plugin install/link/update hooks, policy Install,
- * reconcile) and the Team records of `homes` lacking one (reconcile; teamRecordsFor).
- * @returns {Promise<Record<string,string>>} the new bases
- */
 export async function assignBases(ids, { homes = [] } = {}) {
   return withMcpLock(async (tx) => {
     const s = tx.snapshot;
@@ -804,8 +683,6 @@ export async function assignBases(ids, { homes = [] } = {}) {
   });
 }
 
-/** Team consent writes (§11.2): `patch` ⊂ { enabled, values, seeded, consent }, each replacing its key.
- *  The caller has validated the values; the first write for a home persists its record. */
 export async function setTeamState(homeSlug, serverId, patch) {
   return withMcpLock(async (tx) => {
     await persistBases(tx, [serverId]);
@@ -816,7 +693,6 @@ export async function setTeamState(homeSlug, serverId, patch) {
   });
 }
 
-/** Store a consented policy definition (§4.1 Policy) under `<homeSlug>/<name>`, and its base name. */
 export async function putPolicyServer(key, { def, hash }) {
   return withMcpLock(async (tx) => {
     const s = tx.snapshot;
@@ -826,9 +702,6 @@ export async function putPolicyServer(key, { def, hash }) {
   });
 }
 
-/** Forget (§11.2): a home's Team state, its Team set's secrets and tests — for `serverIds` (server and skill ids, skills
- *  registry §5; a list of skill ids alone writes only sets.json, as a skill holds no secret and no test), or all.
- *  Forgetting a whole home also drops its record, so a greyed Team set leaves the list. */
 export async function forgetTeamState(homeSlug, serverIds) {
   if (serverIds !== undefined && !Array.isArray(serverIds)) fail(400, 'serverIds must be an array of server ids');
   return withMcpLock(async (tx) => {
@@ -843,7 +716,6 @@ export async function forgetTeamState(homeSlug, serverIds) {
       if (t.skills && !Object.keys(t.skills).length) delete t.skills;
     }
     await tx.write('sets');
-    // A skill holds no secret and no test (skills registry §3.2): a list of skill ids alone writes only sets.json.
     if (serverIds !== undefined && serverIds.length && serverIds.every((id) => typeof id === 'string' && id.startsWith('skill:'))) return;
     if (Object.hasOwn(s.secrets, t.id)) for (const id of Object.keys(s.secrets[t.id])) if (hit(id)) setSecretsEntry(s, t.id, id, {});
     await tx.write('secrets');
@@ -852,17 +724,8 @@ export async function forgetTeamState(homeSlug, serverIds) {
   });
 }
 
-// ── Skills in sets (skills registry §3.2, §5) ────────────────────────────────
-
 const isPluginSkillId = (id) => typeof id === 'string' && SKILL_ID_RE.test(id) && id.startsWith('skill:plugin:');
 
-/**
- * Add a skill to a set or switch it (skills registry §3.2, §7). `entry` = the skill's catalog entry (the caller looked it
- * up). A user set (or General) holds a skill id at most once and a skill name at most once — the name is the id's last
- * part, so the check runs on the snapshot inside the lock. A Team set's skills derive from team policy: `team = { home }`,
- * the state lives in `teams[home].skills` (the first write persists the record), plugin skills only (F8); callers enforce
- * the Team locks (update only; a never-consented skill turns on only from the team checklist).
- */
 export async function putSkillMember(setId, skillId, { enabled } = {}, { team, entry } = {}) {
   return withMcpLock(async (tx) => {
     const s = tx.snapshot;
@@ -900,7 +763,6 @@ export async function putSkillMember(setId, skillId, { enabled } = {}, { team, e
   });
 }
 
-/** Remove a skill from a user set or General (a Team set's skills come from team policy). The last one leaves no key. */
 export async function deleteSkillMember(setId, skillId) {
   return withMcpLock(async (tx) => {
     const s = tx.snapshot;
@@ -915,9 +777,6 @@ export async function deleteSkillMember(setId, skillId) {
   });
 }
 
-/** A skill leaves the registry (library Remove, plugin uninstall or update, skills registry §3.2, §5): every set's
- *  membership and every home's Team state, in one sets.json write — the caller removes the library entry and folder only
- *  after, under the skills lock (the two locks are never held together). */
 export async function removeSkillEverywhere(skillId) {
   return withMcpLock(async (tx) => {
     const s = tx.snapshot;
@@ -939,8 +798,6 @@ export async function removeSkillEverywhere(skillId) {
   });
 }
 
-/** Team skill consent writes (skills registry §5, F8): `patch` ⊂ { enabled, consent }, each replacing its key (consent is
- *  the consented hash, or null). Plugin skills only; the first write for a home persists its record. */
 export async function setTeamSkillState(homeSlug, skillId, patch) {
   if (typeof homeSlug !== 'string') fail(400, 'a Team set write needs its home');
   if (!isPluginSkillId(skillId)) fail(400, 'Team set skills are plugin skills');

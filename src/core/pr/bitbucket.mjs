@@ -1,24 +1,17 @@
-// src/core/pr/bitbucket.mjs
-// Bitbucket Cloud pull requests over REST 2.0 (fetch; no CLI). The PR half of Ship-it and Watch PR for a base remote
-// on bitbucket.org — git-info.mjs dispatches here by forge, beside pr/azure.mjs, and every answer keeps that module's
-// shapes and export names. Auth from bitbucket-credentials.mjs; the header only ever goes to api.bitbucket.org.
-//
-/** @typedef {import('./azure.mjs').PrCreateResult} PrCreateResult */
 import { bitbucketAuthHeader, readBitbucketCredentials } from '../bitbucket-credentials.mjs';
 import { bitbucketPrUrl, parseBitbucketPrUrl } from '../../shared/bitbucket-remote.mjs';
 import { sameRepo } from '../forge.mjs';
-import { limitBlocked, noteLimited, isRateLimitText, RateLimitedError, _testing as limitsTesting } from '../host-rate-limit.mjs';
+import { isRateLimitText, _testing as limitsTesting } from '../host-rate-limit.mjs';
+import { redactLastLines } from '../ask/redact.mjs';
+import { createRestClient, fail, lookupFailure, optional, REST_TIMEOUT_MS, watchFailure } from './rest.mjs';
 
 export const API_ORIGIN = 'https://api.bitbucket.org';
-export const BITBUCKET_TIMEOUT_MS = 20_000;
+export const BITBUCKET_TIMEOUT_MS = REST_TIMEOUT_MS;
 const STATE = { OPEN: 'OPEN', MERGED: 'MERGED', DECLINED: 'CLOSED', SUPERSEDED: 'CLOSED' };
-// Without a state filter the listing answers OPEN pull requests only.
 const ALL_STATES = 'state=OPEN&state=MERGED&state=DECLINED&state=SUPERSEDED';
 const MAX_REDIRECTS = 3;
 const SHA_RE = /^[0-9a-f]{7,64}$/i;
 const enc = encodeURIComponent;
-// Memos that keep a watched PR's poll small (Bitbucket allows about 1,000 API requests an hour per token): the merge
-// verdict of a source/destination commit pair (it never changes) and, for 10 minutes, a repository's visibility.
 const mergeMemo = new Map();
 const privacy = new Map();
 const MEMO_MAX = 500;
@@ -27,7 +20,6 @@ const remember = (map, key, value) => { if (map.size >= MEMO_MAX) map.clear(); m
 
 let _fetch = (...a) => globalThis.fetch(...a);
 export const _testing = {
-  // A scripted fetch sees today's calls: no limit window, unless a test names a dir (host-rate-limit useDir).
   setFetch(fn) {
     _fetch = typeof fn === 'function' ? fn : (...a) => globalThis.fetch(...a); mergeMemo.clear(); privacy.clear();
     if (typeof fn === 'function') limitsTesting.suspendUnlessDir();
@@ -37,77 +29,44 @@ export const _testing = {
 
 const repoApi = (r) => `${API_ORIGIN}/2.0/repositories/${enc(r.owner)}/${enc(r.repo)}`;
 const prApi = (p) => `${repoApi(p)}/pullrequests/${p.number}`;
-const fail = (kind, message, extra = {}) => Object.assign(new Error(message), { kind, ...extra });
-/** A BBQL string literal. */
 const lit = (s) => `"${String(s).replace(/[\\"]/g, (c) => `\\${c}`)}"`;
 const fullName = (r) => `${r.owner}/${r.repo}`.toLowerCase();
-/** A PR whose source branch lives in the base repository (a fork's same-named branch is not ours). */
 const ownSource = (pr, r) => String(pr?.source?.repository?.full_name || '').toLowerCase() === fullName(r);
 
-/** The limit window of an API URL. */
-const limitKey = (url) => ({ host: new URL(url).host, resource: 'api' });
+const saidBy = (json) => (typeof json?.error?.message === 'string' ? json.error.message : '');
 
-/**
- * One REST call to api.bitbucket.org. Throws Error{kind:'auth'|'network'|'timeout'|'failed'|'rate-limited', status?, body?}.
- * A GET makes no request while the host's limit window is open (`gate: false` for a read inside a write); a 429, or a
- * 403 saying rate limit, records the window (Retry-After honoured) and throws RateLimitedError.
- * Redirects are followed by hand (at most 3): a hop on api.bitbucket.org keeps the auth header; a hop to another host
- * (a step log on storage) is followed only with `foreignRedirect` and never carries it. `text: true` reads the body as
- * text into `text`.
- */
-export async function bbFetch(role, url, { method = 'GET', body, env = process.env, text = false,
-  auth = bitbucketAuthHeader(role, env), timeoutMs = BITBUCKET_TIMEOUT_MS, foreignRedirect = false, gate = true } = {}) {
-  if (!auth) throw fail('auth', 'no Bitbucket credential: set WORCA_BB_TOKEN where worca runs');
-  if (!String(url).startsWith(`${API_ORIGIN}/`)) throw fail('failed', 'not a Bitbucket API URL');
-  if (gate && method === 'GET') {
-    const blocked = limitBlocked(limitKey(url));
-    if (blocked) throw new RateLimitedError({ ...limitKey(url), retryAt: blocked.until });
-  }
-  const signal = AbortSignal.timeout(timeoutMs);
-  const accept = text ? '*/*' : 'application/json';
-  let res;
+async function send(url, init, { foreignRedirect = false }) {
   let at = String(url);
-  try {
-    for (let hop = 0; ; hop++) {
-      const own = new URL(at).origin === API_ORIGIN;
-      res = await _fetch(at, {
-        method, redirect: 'manual', signal,
-        headers: own ? { accept, ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...auth } : { accept },
-        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-      });
-      const loc = res.status >= 300 && res.status < 400 && method === 'GET' ? res.headers?.get?.('location') : null;
-      if (!loc) break;
-      if (hop >= MAX_REDIRECTS) throw fail('failed', 'Bitbucket redirected too many times');
-      const next = new URL(loc, at);
-      if (next.protocol !== 'https:') throw fail('failed', 'Bitbucket redirected off https');
-      if (next.origin !== API_ORIGIN && !foreignRedirect) throw fail('failed', `Bitbucket redirected to ${next.host}`);
-      try { await res.body?.cancel?.(); } catch { /* the redirect's own body is never read */ }
-      at = next.href;
-    }
-  } catch (e) {
-    if (e?.kind) throw e;
-    throw fail(e?.name === 'TimeoutError' ? 'timeout' : 'network', `Bitbucket unreachable: ${e?.message || e}`);
+  for (let hop = 0; ; hop++) {
+    const own = new URL(at).origin === API_ORIGIN;
+    const res = await _fetch(at, { ...init, redirect: 'manual', headers: own ? init.headers : { accept: init.headers.accept } });
+    const loc = res.status >= 300 && res.status < 400 && init.method === 'GET' ? res.headers?.get?.('location') : null;
+    if (!loc) return { res, at };
+    if (hop >= MAX_REDIRECTS) throw fail('failed', 'Bitbucket redirected too many times');
+    const next = new URL(loc, at);
+    if (next.protocol !== 'https:') throw fail('failed', 'Bitbucket redirected off https');
+    if (next.origin !== API_ORIGIN && !foreignRedirect) throw fail('failed', `Bitbucket redirected to ${next.host}`);
+    try { await res.body?.cancel?.(); } catch {}
+    at = next.href;
   }
-  if (res.status === 401) throw fail('auth', 'Bitbucket refused the token (expired, revoked, or missing a scope)', { status: 401 });
-  const limited = (message) => {
-    const key = limitKey(at);
-    const reset = Number(res.headers?.get?.('x-ratelimit-reset') || NaN);
-    const { until } = noteLimited(key, { retryAfter: res.headers?.get?.('retry-after'), resetAt: reset * 1000 });
-    return new RateLimitedError({ ...key, retryAt: until, message });
-  };
-  if (text && res.ok) return { status: res.status, text: String(await res.text()) };
-  let json = null;
-  if (res.status !== 204) { try { json = await res.json(); } catch { json = null; } }
-  if (!res.ok) {
-    const msg = typeof json?.error?.message === 'string' ? json.error.message : '';
-    const message = `Bitbucket ${res.status}${msg ? `: ${msg}` : ''}`;
-    if (res.status === 429 || (res.status === 403 && isRateLimitText(msg))) throw limited(message);
-    throw fail(res.status === 403 ? 'auth' : 'failed', message, { status: res.status, body: json });
-  }
-  return { status: res.status, json };
 }
 
-/** Every page of a paged listing (`values` + `next`), at most `maxPages`. `complete` is false when pages ran out. */
+const client = createRestClient({
+  label: 'Bitbucket',
+  noCredential: 'no Bitbucket credential: set WORCA_BB_TOKEN where worca runs',
+  check: (url) => { if (!String(url).startsWith(`${API_ORIGIN}/`)) throw fail('failed', 'not a Bitbucket API URL'); },
+  headers: ({ auth, text, body }) => ({ accept: text ? '*/*' : 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...auth }),
+  send,
+  refusal: (status) => (status === 401 ? 'Bitbucket refused the token (expired, revoked, or missing a scope)' : null),
+  isLimit: (status, json) => status === 429 || (status === 403 && isRateLimitText(saidBy(json))),
+  resetHeader: 'x-ratelimit-reset',
+  errorText: (status, json) => `Bitbucket ${status}${saidBy(json) ? `: ${saidBy(json)}` : ''}`,
+});
+
+export async function bbFetch(role, url, { env = process.env, auth = bitbucketAuthHeader(role, env), ...options } = {}) {
+  return client.request(url, { ...options, auth });
+}
+
 async function listAll(role, url, { env, maxPages = 10 } = {}) {
   const values = [];
   let next = url;
@@ -127,13 +86,6 @@ const toPr = (coords, pr) => ({
   mergeable: 'UNKNOWN',
 });
 
-/**
- * MERGEABLE | CONFLICTING | UNKNOWN for an OPEN PR (D4): the PR's file conflicts (`pullrequests/<id>/conflicts`, which
- * redirects to `file-conflicts/<src>%0D<dst>`) list each file the merge would conflict on, at the PR's current source
- * and destination commits. (The `diffstat?merge=true` preview merge this used to read answers 410 since Bitbucket's
- * CHANGE-3407.) A verdict is memoised per commit pair. Throws only a 429 (the watcher backs off on it); any other
- * failure, or a commit that is not a sha, is UNKNOWN.
- */
 async function mergeableOf(p, number, src, dst, env) {
   if (!Number.isSafeInteger(number) || number <= 0) return 'UNKNOWN';
   if (!SHA_RE.test(String(src || '')) || !SHA_RE.test(String(dst || ''))) return 'UNKNOWN';
@@ -154,7 +106,6 @@ export function forkRefusal(baseRepo) {
   return `Bitbucket pull requests between repositories (forks) are not supported yet; push to ${baseRepo?.name || 'the base remote'}.`;
 }
 
-/** { ok } | { ok:false, reason } — no network. */
 export async function available({ env = process.env } = {}) {
   return readBitbucketCredentials(env).mode !== 'none'
     ? { ok: true }
@@ -163,20 +114,17 @@ export async function available({ env = process.env } = {}) {
 
 async function openPr(baseRepo, head, base, env) {
   const filter = `source.branch.name=${lit(head)} AND destination.branch.name=${lit(base)}`;
-  // Part of a create (a write): never held.
   const { json } = await bbFetch('read', `${repoApi(baseRepo)}/pullrequests?state=OPEN&pagelen=50&q=${enc(filter)}`, { env, gate: false });
   const pr = (Array.isArray(json?.values) ? json.values : []).find((x) => ownSource(x, baseRepo));
   return pr ? toPr(baseRepo, pr) : null;
 }
 
-/** @returns {Promise<PrCreateResult>} */
 export async function createPr({ base, head, title, body = '', baseRepo, pushRepo = null, draft = false, env = process.env }) {
   if (baseRepo?.host !== 'bitbucket.org' || !baseRepo.owner || !baseRepo.repo) {
     return { ok: false, kind: 'failed', error: 'the base remote is not a Bitbucket repository' };
   }
   if (pushRepo && !sameRepo(pushRepo, baseRepo)) return { ok: false, kind: 'unsupported', error: forkRefusal(baseRepo) };
   try {
-    // An open PR for this branch pair is reused as-is (Bitbucket answers a duplicate create with an error).
     const found = await openPr(baseRepo, head, base, env);
     if (found) return { ok: true, url: found.url, number: found.number, existed: true };
     const payload = {
@@ -196,15 +144,6 @@ export async function createPr({ base, head, title, body = '', baseRepo, pushRep
   }
 }
 
-/** A failed lookup: null (a failure reads as "no PR"), or with `strict` the classified error. A 404 is always null. */
-function lookupFailure(e, strict) {
-  if (!strict || e?.status === 404) return null;
-  throw e?.kind ? e : fail('failed', e?.message || String(e));
-}
-
-/** { state: OPEN|MERGED|CLOSED, url, number, isDraft, mergeable } | null — never throws, unless `strict` (then only a
- *  404 is null and every other failure throws its bbFetch error). `withMergeable` reads the file conflicts of an OPEN
- *  PR (one more call); otherwise mergeable is UNKNOWN. */
 export async function viewPr({ prUrl, withMergeable = false, env = process.env, strict = false }) {
   const p = parseBitbucketPrUrl(prUrl);
   if (!p) return null;
@@ -217,8 +156,6 @@ export async function viewPr({ prUrl, withMergeable = false, env = process.env, 
   } catch (e) { return lookupFailure(e, strict); }
 }
 
-/** { state: OPEN|MERGED, url, number, isDraft, mergeable } | null — OPEN first, then MERGED, like the GitHub lookup;
- *  `includeClosed` adds the newest declined or superseded PR (CLOSED). Never throws, unless `strict` (see viewPr). */
 export async function findPrForBranch({ head, baseRepo, includeClosed = false, withMergeable = false, env = process.env, strict = false }) {
   if (!head || !baseRepo?.owner || !baseRepo?.repo) return null;
   try {
@@ -235,11 +172,6 @@ export async function findPrForBranch({ head, baseRepo, includeClosed = false, w
   } catch (e) { return lookupFailure(e, strict); }
 }
 
-/**
- * The PRs (every state) whose source branch is one of `branches`, as raw API objects (team metrics). BBQL ORs at most
- * 10 branches per query. Throws bbFetch errors (metrics status). `complete` is false when a query's pages ran out.
- * @returns {Promise<{ prs: object[], complete: boolean }>}
- */
 export async function listPullRequestsForBranches(coords, branches, { maxPages = 5, env = process.env } = {}) {
   const list = [...new Set(branches)].filter((b) => typeof b === 'string' && b);
   const prs = [];
@@ -255,7 +187,6 @@ export async function listPullRequestsForBranches(coords, branches, { maxPages =
 
 const iso = (v) => (typeof v === 'string' && Number.isFinite(Date.parse(v)) ? v : null);
 
-/** When a MERGED PR merged (D8): closed_on, else its merge commit's date, else updated_on. Never throws. */
 export async function mergedAt(coords, pr, { env = process.env } = {}) {
   if (iso(pr?.closed_on)) return pr.closed_on;
   const sha = pr?.merge_commit?.hash;
@@ -263,39 +194,11 @@ export async function mergedAt(coords, pr, { env = process.env } = {}) {
     try {
       const { json } = await bbFetch('read', `${repoApi(coords)}/commit/${enc(sha)}`, { env });
       if (iso(json?.date)) return json.date;
-    } catch { /* fall back */ }
+    } catch {}
   }
   return iso(pr?.updated_on);
 }
 
-/** D24: mark a draft PR ready for review. The PUT carries the title (an update must) and the description and reviewers
- *  as read, so the update cannot clear them. */
-export async function markReady({ prUrl, env = process.env } = {}) {
-  const p = parseBitbucketPrUrl(prUrl);
-  if (!p) return { ok: false, error: 'invalid Bitbucket pull request URL' };
-  try {
-    const { json } = await bbFetch('read', prApi(p), { env, gate: false });   // part of a write: never held
-    if (json?.draft !== true) return { ok: true };
-    const reviewers = (Array.isArray(json.reviewers) ? json.reviewers : []).filter((r) => r?.uuid).map((r) => ({ uuid: r.uuid }));
-    await bbFetch('write', prApi(p), { method: 'PUT', env,
-      body: { title: json.title, description: typeof json.description === 'string' ? json.description : '', reviewers, draft: false } });
-    return { ok: true };
-  } catch (e) { return watchFailure(e); }
-}
-
-/** D24: close a PR (declined), after a PR-level comment saying why. */
-export async function closePr({ prUrl, comment = '', env = process.env } = {}) {
-  const p = parseBitbucketPrUrl(prUrl);
-  if (!p) return { ok: false, error: 'invalid Bitbucket pull request URL' };
-  if (comment) { const c = await prComment({ prUrl, body: comment, env }); if (!c.ok) return c; }
-  try { await bbFetch('write', `${prApi(p)}/decline`, { method: 'POST', env }); return { ok: true }; }
-  catch (e) { return watchFailure(e); }
-}
-
-// Bitbucket's Markdown escapes HTML, so pr-watch's `<!-- worca:pr-watch -->` marker would show as text in every reply.
-// Outgoing bodies carry a link-reference marker instead, which Bitbucket renders as nothing, and get a blank line
-// before a list (Bitbucket needs one, GitHub does not); incoming bodies map it back, so countsAsRequest still knows
-// worca's own replies. HTML_WATCH_MARKER is pr-watch's WATCH_MARKER (not imported: pr-watch -> git-info -> here).
 export const HTML_WATCH_MARKER = '<!-- worca:pr-watch -->';
 export const BB_WATCH_MARKER = '[//]: # (worca:pr-watch)';
 export const toBitbucketMarkdown = (body) => String(body || '')
@@ -303,7 +206,6 @@ export const toBitbucketMarkdown = (body) => String(body || '')
   .replace(/([^\n])\n(- )/, '$1\n\n$2');
 const fromBitbucketMarkdown = (raw) => String(raw || '').replace(BB_WATCH_MARKER, HTML_WATCH_MARKER);
 
-/** A PR-level comment. */
 export async function prComment({ prUrl, body, env = process.env } = {}) {
   const p = parseBitbucketPrUrl(prUrl);
   if (!p) return { ok: false, class: 'failed', error: 'invalid Bitbucket pull request URL' };
@@ -313,33 +215,17 @@ export async function prComment({ prUrl, body, env = process.env } = {}) {
   } catch (e) { return watchFailure(e); }
 }
 
-const watchFailure = (e) => ({ ok: false, class: e?.status === 429 ? 'rate-limit' : e?.kind === 'auth' ? 'auth' : 'failed',
-  error: e?.message || String(e) });
-
-// ── Watch PR (#619 parity) ──────────────────────────────────────────────────
-// The Bitbucket half of the PR watch adapter. Each answer is the snapshot shape pr-watch.mjs's collectTriggers reads
-// (the GitHub field names), so the watcher stays forge-blind. Failures are { ok:false, class:'rate-limit'|'auth'|
-// 'failed', error }, like the gh and Azure adapters'.
-
 const STATUS_STATE = { SUCCESSFUL: 'SUCCESS', FAILED: 'FAILURE', INPROGRESS: 'PENDING', STOPPED: 'ERROR' };
-// A Bitbucket Pipelines status links its result page, in either form Bitbucket has used:
-// https://bitbucket.org/<ws>/<repo>/pipelines/results/<n> or https://bitbucket.org/<ws>/<repo>/addon/pipelines/home#!/results/<n>.
 const PIPELINE_URL_RE = /^https:\/\/bitbucket\.org\/([^/?#]+)\/([^/?#]+)\/(?:addon\/pipelines\/home#!\/|pipelines\/)results\/(\d+)(?:[/?#]|$)/i;
-// Pipelines names its status after the build ("Pipeline #41 for feat/x"): a new name on every run and on the base
-// branch. Every Pipelines status therefore gets this one stable name, and only the newest build of a commit counts.
 export const PIPELINES_CHECK = 'Bitbucket Pipelines';
 const PIPELINE_NAME_RE = /^Pipeline #\d+\b/;
 const LOG_LINES = 200;
-/** A best-effort read: the snapshot still answers without it; a 429 is never swallowed. */
-const optional = (promise, fallback) => promise.catch((e) => { if (e?.status === 429) throw e; return fallback; });
-/** The build number of a Pipelines status of repository `p` (its result link), else null. */
 function pipelineNo(p, s) {
   const m = PIPELINE_URL_RE.exec(String(s?.url || ''));
   return m && `${m[1]}/${m[2]}`.toLowerCase() === fullName(p) ? Number(m[3]) : null;
 }
 const statusName = (p, s) => (pipelineNo(p, s) != null || PIPELINE_NAME_RE.test(String(s?.name || ''))
   ? PIPELINES_CHECK : String(s?.name || s?.key || ''));
-/** One status per name: for Pipelines the newest build (a re-run is a new build on the same commit), else the newest update. */
 function latestByName(p, statuses) {
   const rank = (s) => [pipelineNo(p, s) ?? -1, Date.parse(s?.updated_on || '') || 0];
   const newer = (a, b) => { const [x, y] = [rank(a), rank(b)]; return x[0] !== y[0] ? x[0] > y[0] : x[1] > y[1]; };
@@ -348,7 +234,6 @@ function latestByName(p, statuses) {
   return [...out.values()];
 }
 
-/** A branch's full tip sha (the PR object carries an abbreviated one). */
 async function branchTip(p, branch, env) {
   const { json } = await bbFetch('read', `${repoApi(p)}/refs/branches?q=${enc(`name=${lit(branch)}`)}`, { env });
   const hit = (Array.isArray(json?.values) ? json.values : []).find((b) => b?.name === branch);
@@ -360,8 +245,6 @@ async function statusesAt(p, sha, env) {
   return latestByName(p, values.filter((s) => s && typeof s.key === 'string'));
 }
 
-/** Commit statuses as checks (D5): a Pipelines status with a result link is a `check` whose step log is readable;
- *  others are `status`es. */
 function contextsOf(p, statuses, headSha) {
   return statuses.map((s) => {
     const state = STATUS_STATE[s.state] || 'PENDING';
@@ -377,7 +260,6 @@ function contextsOf(p, statuses, headSha) {
 const failedContext = (c) => (c.type === 'check' ? c.conclusion === 'FAILURE' : c.state === 'FAILURE' || c.state === 'ERROR');
 const NO_BASE = Object.freeze({ failing: [], passing: [], pending: [], settled: true });
 
-/** The base branch head's statuses, by the same names; `settled` once none still runs. Best effort. */
 async function baseResults(p, baseSha, env) {
   const sets = { failing: new Set(), passing: new Set(), pending: new Set() };
   if (baseSha) {
@@ -389,13 +271,11 @@ async function baseResults(p, baseSha, env) {
   return { failing: [...sets.failing], passing: [...sets.passing], pending: [...sets.pending], settled: sets.pending.size === 0 };
 }
 
-/** How many base commits the PR head lacks (one page, so at most 100; 0 when unknown). */
 async function behindBy(p, baseSha, headSha, env) {
   const { json } = await bbFetch('read', `${repoApi(p)}/commits?include=${enc(baseSha)}&exclude=${enc(headSha)}&pagelen=100`, { env });
   return Array.isArray(json?.values) ? json.values.length : 0;
 }
 
-/** Whether the repository is private, memoised for 10 minutes (one read per repository, not one per poll). */
 async function repoIsPrivate(p, env) {
   const hit = privacy.get(fullName(p));
   if (hit && Date.now() - hit.at < PRIVACY_TTL_MS) return hit.priv;
@@ -403,11 +283,8 @@ async function repoIsPrivate(p, env) {
   return remember(privacy, fullName(p), { priv: json?.is_private === true, at: Date.now() }).priv;
 }
 
-// A comment whose author has no uuid gets this login, so it never equals a PR author's missing (null) login.
 const NO_USER = '(unknown user)';
 
-/** Comments grouped into threads by their root (Bitbucket has no thread objects). Draft (pending) comments are not
- *  posted yet; a deleted comment is skipped but keeps its thread. A thread is resolved when its root is. */
 function threadsOf(comments, trustOf) {
   const live = comments.filter((c) => c && Number.isSafeInteger(c.id) && c.pending !== true).sort((a, b) => a.id - b.id);
   const byId = new Map(live.map((c) => [c.id, c]));
@@ -427,7 +304,6 @@ function threadsOf(comments, trustOf) {
   return [...threads.values()];
 }
 
-/** The PR and everything the watch and the checks line read about it. `threads: false` skips comments and trust. */
 async function readPr(p, env, { threads: withThreads = true } = {}) {
   const { json: pr } = await bbFetch('read', prApi(p), { env });
   const state = STATE[pr?.state]; const branch = pr?.source?.branch?.name; const base = pr?.destination?.branch?.name;
@@ -443,19 +319,12 @@ async function readPr(p, env, { threads: withThreads = true } = {}) {
     mergeableOf(p, p.number, headSha, baseSha, env),
   ]);
   const contexts = contextsOf(p, statuses, headSha);
-  // The base head's results and how far behind the PR is only sort a finished failure (collectTriggers, the checks
-  // line's "also failing on main"): without one, both reads are skipped to keep the poll small.
   const [baseRes, behind] = contexts.some(failedContext)
     ? await Promise.all([baseResults(p, baseSha, env), baseSha ? optional(behindBy(p, baseSha, headSha, env), 0) : 0])
     : [NO_BASE, 0];
   return { pr, facts: { ...facts, headSha, baseSha }, comments, priv, mergeable, baseRes, behind, contexts };
 }
 
-/**
- * { ok, pr } for a watched Bitbucket PR, in the gh snapshot's shape. Trust (D3): in a private repository every
- * commenter is a MEMBER; in a public one only the PR author and its listed reviewers are, so a stranger's comment never
- * starts a fix run. A participant's "changes requested" is a review keyed by user and state (D6).
- */
 export async function prWatchSnapshot({ prUrl, env = process.env } = {}) {
   const p = parseBitbucketPrUrl(prUrl);
   if (!p) return { ok: false, class: 'failed', error: 'invalid Bitbucket pull request URL' };
@@ -464,7 +333,6 @@ export async function prWatchSnapshot({ prUrl, env = process.env } = {}) {
     if (!r) return { ok: false, class: 'failed', error: 'malformed Bitbucket pull request (or a pull request from a fork)' };
     if (r.closed) return { ok: true, pr: { ...r.facts, contexts: [], threads: [], reviews: [] } };
     const reviewers = new Set((Array.isArray(r.pr.reviewers) ? r.pr.reviewers : []).map((x) => x?.uuid).filter(Boolean));
-    // An app user (a bot or integration: Snyk, Sonar, …) is never trusted, private repository or not.
     const trustOf = (user) => (user?.type !== 'app_user'
       && (r.priv || (user?.uuid && (user.uuid === r.facts.author.login || reviewers.has(user.uuid)))) ? 'MEMBER' : 'NONE');
     const reviews = (Array.isArray(r.pr.participants) ? r.pr.participants : [])
@@ -478,11 +346,6 @@ export async function prWatchSnapshot({ prUrl, env = process.env } = {}) {
   } catch (e) { return watchFailure(e); }
 }
 
-/**
- * The PR card's raw facts for git-info's prChecks, in GitHub's terms: a participant's "changes requested" →
- * CHANGES_REQUESTED. Bitbucket's merge checks (required approvals, passing builds) are not readable without admin, so
- * mergeState is unknown and the row never says "Ready to merge" or "Review required". null on any failure.
- */
 export async function prCheckFacts({ prUrl, env = process.env } = {}) {
   const p = parseBitbucketPrUrl(prUrl);
   if (!p) return null;
@@ -498,7 +361,6 @@ export async function prCheckFacts({ prUrl, env = process.env } = {}) {
   } catch { return null; }
 }
 
-/** A pipeline by its build number: the direct read first, else the newest pipelines listed. */
 async function pipelineByNumber(p, n, env) {
   try {
     const { json } = await bbFetch('read', `${repoApi(p)}/pipelines/${n}`, { env });
@@ -508,10 +370,6 @@ async function pipelineByNumber(p, n, env) {
   return values.find((x) => x?.build_number === n && typeof x.uuid === 'string') || null;
 }
 
-/**
- * The failed steps of one pipeline (`databaseId` = its build number): each step's name and the last lines of its log.
- * Raw text: the caller redacts and caps it. A log may redirect to storage: followed without the credential (D9).
- */
 export async function failedBuildLog({ prUrl, databaseId, env = process.env } = {}) {
   const p = parseBitbucketPrUrl(prUrl);
   if (!p || !Number.isSafeInteger(databaseId) || databaseId <= 0) return { ok: false, class: 'failed', error: 'invalid build log request' };
@@ -522,13 +380,12 @@ export async function failedBuildLog({ prUrl, databaseId, env = process.env } = 
     const parts = [];
     for (const s of steps.filter((x) => ['FAILED', 'ERROR'].includes(x?.state?.result?.name) && typeof x.uuid === 'string')) {
       const { text } = await bbFetch('read', `${repoApi(p)}/pipelines/${enc(pipe.uuid)}/steps/${enc(s.uuid)}/log`, { env, text: true, foreignRedirect: true });
-      parts.push([`## ${s.name || 'Step'}`, text.split(/\r?\n/).slice(-LOG_LINES).join('\n')].filter(Boolean).join('\n'));
+      parts.push([`## ${s.name || 'Step'}`, redactLastLines(text.split(/\r?\n/), LOG_LINES).join('\n')].filter(Boolean).join('\n'));
     }
     return { ok: true, text: parts.join('\n\n') };
   } catch (e) { return watchFailure(e); }
 }
 
-/** Reply on a review thread (`threadId` = its root comment id); it stays open for the reviewer. */
 export async function replyToThread({ prUrl, threadId, body, env = process.env } = {}) {
   const p = parseBitbucketPrUrl(prUrl);
   const id = Number(threadId);

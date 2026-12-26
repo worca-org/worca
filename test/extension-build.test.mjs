@@ -1,8 +1,7 @@
-// test/extension-build.test.mjs — production builds succeed and carry no E2E hooks; the test build keeps them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { buildOne, defaultBaseUrlFromEnv, parseArgs, releaseBuildRefusal } from '../tools/build-extension.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -11,7 +10,7 @@ test('production builds (chrome, edge, firefox) contain no test hooks', async ()
   const dist = tmpDir('wx-build-');
   try {
     for (const b of ['chrome', 'edge', 'firefox']) {
-      const { out } = await buildOne(b, { dist });   // buildOne itself throws on a leaked hook
+      const { out } = await buildOne(b, { dist });
       for (const f of ['background.js', 'content.js', 'sidebar.js']) {
         const js = readFileSync(join(out, f), 'utf8');
         assert.doesNotMatch(js, /__worcaTest|__worcaSidebarTest|__WORCA_EXT_TEST__|__WORCA_EXT_DEMO__|worca-demo-build/, `${b}/${f}`);
@@ -30,9 +29,6 @@ test('the --test build keeps the hooks (so the check above is not vacuous)', asy
   } finally { rmSync(dist, { recursive: true, force: true }); }
 });
 
-// Chrome refuses a content script holding a Unicode noncharacter (U+FFFF, U+FDD0–U+FDEF, …) with "It isn't UTF-8
-// encoded", so injection fails silently and Pinpoint and the capture never mount. esbuild copies a raw one from a
-// regex source as is: a source must spell it as an escape (\uffff), never the character itself.
 const NONCHAR = /[\uFDD0-\uFDEF\uFFFE\uFFFF]/;
 test('every bundle loads in Chrome: no Unicode noncharacters (the content script would not inject)', async () => {
   const dist = tmpDir('wx-build-');
@@ -46,8 +42,6 @@ test('every bundle loads in Chrome: no Unicode noncharacters (the content script
   } finally { rmSync(dist, { recursive: true, force: true }); }
 });
 
-// Build-time default Worca address (docs/browser-extension.md "Testing against another Worca"): WORCA_EXT_PORT or
-// WORCA_EXT_BASE_URL (wins), loopback http only, bundled through esbuild define; --zip refuses while either is set.
 test('defaultBaseUrlFromEnv: unset → null; a port → 127.0.0.1; a URL wins and is normalised; invalid values throw', () => {
   assert.equal(defaultBaseUrlFromEnv({}), null);
   assert.equal(defaultBaseUrlFromEnv({ WORCA_EXT_PORT: '', WORCA_EXT_BASE_URL: '' }), null);
@@ -90,6 +84,13 @@ test('the CLI: an invalid address fails the build with a clear message; --zip re
   }
 });
 
+test('the CLI also runs when it is called through a linked folder', () => {
+  const link = join(tmpDir('wx-build-'), 'tools');
+  symlinkSync(resolve('tools'), link, 'junction');
+  const r = spawnSync(process.execPath, [join(link, 'build-extension.mjs'), '--help'], { encoding: 'utf8' });
+  assert.match(r.stdout, /^usage: build-extension\.mjs/, r.stderr);
+});
+
 test('--pack is a production build of all three browsers, refused with a test address or a partial/test build', () => {
   const o = parseArgs(['--pack']);
   assert.equal(o.pack, true);
@@ -100,7 +101,7 @@ test('--pack is a production build of all three browsers, refused with a test ad
   assert.match(releaseBuildRefusal(parseArgs(['--pack', '--test']), {}), /--pack .*--test/);
   assert.match(releaseBuildRefusal(parseArgs(['--pack', '--browser', 'chrome']), {}), /--pack .*--browser/);
   assert.equal(releaseBuildRefusal(parseArgs(['--pack', '--browser', 'all']), {}), null);
-  // --zip keeps its own refusal text (the existing CLI test greps for --zip)
+
   assert.match(releaseBuildRefusal(parseArgs(['--zip']), { WORCA_EXT_PORT: '4999' }), /--zip refuses/);
   assert.equal(releaseBuildRefusal(parseArgs([]), { WORCA_EXT_PORT: '4999' }), null, 'a plain build may use a test address');
 });
@@ -124,8 +125,6 @@ test('demo build: keeps the E2E hooks and the demo manifest; production carries 
     const { out } = await buildOne('chrome', { demo: true, dist, env: { WORCA_EXT_PORT: '4999' } });
     assert.match(out, /chrome-demo$/);
     assert.match(readFileSync(join(out, 'background.js'), 'utf8'), /__worcaTest/);
-    // The demo-only literal the production leak check greps for (buildOne) must really be in a demo build, or that
-    // check is vacuous: __WORCA_EXT_DEMO__ itself is always substituted by esbuild, so grepping for it proves nothing.
     assert.match(readFileSync(join(out, 'background.js'), 'utf8'), /worca-demo-build/);
     assert.match(readFileSync(join(out, 'sidebar.js'), 'utf8'), /http:\/\/127\.0\.0\.1:4999/);
     const man = JSON.parse(readFileSync(join(out, 'manifest.json'), 'utf8'));

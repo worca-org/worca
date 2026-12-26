@@ -1,6 +1,3 @@
-// test/requirements-real-helper-tool.test.mjs — the real-helper tool without spending (plans/requirements-a3-design.md §8 "Real calls"):
-// it refuses mock mode, its dry run sends nothing and makes no folder, routing is refused before any call and before the sandbox,
-// and every call gets the budget that is left (the tool stops at the cap).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, rmSync } from 'node:fs';
@@ -14,11 +11,11 @@ import { tmpDir } from './helpers/tmp.mjs';
 useTempHome(after, 'worca-a3-realhelper-test-');
 const sandboxNames = () => readdirSync(tmpdir()).filter((n) => n.startsWith('worca-a3-real-'));
 const existing = new Set(sandboxNames());
-const noClaude = tmpDir('worca-a3-rh-none-');   // a home without Claude Code settings
+const noClaude = tmpDir('worca-a3-rh-none-');
 after(() => {
   _resetForTests();
   rmSync(noClaude, { recursive: true, force: true });
-  for (const n of sandboxNames()) if (!existing.has(n)) { try { rmSync(join(tmpdir(), n), { recursive: true, force: true }); } catch { /* best effort */ } }
+  for (const n of sandboxNames()) if (!existing.has(n)) { try { rmSync(join(tmpdir(), n), { recursive: true, force: true }); } catch {} }
 });
 const none = () => { throw new Error('no call'); };
 const quiet = { home: noClaude, managedPaths: [join(noClaude, 'managed-settings.json')], modelEnvOf: () => ({}) };

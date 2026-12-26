@@ -1,6 +1,3 @@
-// test/recovery-backoff.test.mjs — the ONE backoff rule for recoverable errors:
-// the node retry loop (run-harness _backoff) and worca's own helper calls (the
-// Auto classifier, title generation) share it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -33,7 +30,6 @@ test('recoveryDelayMs: exponential, never below a retry-after hint, capped per w
   assert.equal(recoveryDelayMs({ cls: 'network', attempt: 1, err: new Error('retry-after: 9'), env }), 9_000);
   assert.equal(recoveryDelayMs({ cls: 'rate_limit', attempt: 1, err: new Error('retry-after: 9999'), env }), MAX_RECOVERY_WAIT_MS);
   assert.equal(recoveryDelayMs({ cls: 'rate_limit', attempt: 30, env }), MAX_RECOVERY_WAIT_MS);
-  // The test override (0) means "never wait", hint or not.
   assert.equal(recoveryDelayMs({ cls: 'rate_limit', attempt: 2, err: new Error('retry-after: 9'), env: { WORCA_RECOVERY_BACKOFF_MS: '0' } }), 0);
 });
 
@@ -44,7 +40,7 @@ test('sleepAbortable resolves early on abort', async () => {
   ac.abort();
   await p;
   assert.ok(Date.now() - t0 < 1000);
-  await sleepAbortable(0);   // zero never schedules
+  await sleepAbortable(0);
 });
 
 test('withRecoveryRetry retries a rate_limit then succeeds, reporting each wait', async () => {

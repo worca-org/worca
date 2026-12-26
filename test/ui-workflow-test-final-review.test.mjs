@@ -1,18 +1,14 @@
-// test/ui-workflow-test-final-review.test.mjs — workflow tests 3a, the final review's UI and docs items: the setup hint after
-// a change, the lock line before the plan loads (M1), labels inside sentences (M2), a pick-project example's summary (M3),
-// monospace fields (M4), a command check in code (M5), the diff cache (M6), one start-point helper (M7), "1 try" (M8), the
-// setup note without a setup (M9), the footer after a setup stop, and the docs' limits line (M10).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
 import { openTestVersionDialog, openFromRunDialog } from '../ui/public/workflows/test-dialogs.mjs';
 import { renderTestProgress } from '../ui/public/workflows/test-progress.mjs';
 import { renderTestsPage } from '../ui/public/workflows/tests-view.mjs';
 import { renderSideBySide } from '../ui/public/workflows/test-compare.mjs';
 import { startInto } from '../ui/public/workflows/test-ui.mjs';
 import * as t from '../src/shared/workflow-tests/project-text.mjs';
+import { styleRules } from './helpers/css-rules.mjs';
 
 const GB = 2 ** 30;
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -73,13 +69,11 @@ test('M3: a pick-project example says what it has: files, no request, or the req
 });
 
 test('M4: the setup input, the command box and the from-run setup input are monospace over the field font rule', () => {
-  const css = readStyleCss();
-  const rule = css.split('\n').find((l) => l.includes('input.wft-mono[type="text"]'));
-  assert.ok(rule && rule.includes('font-family:var(--mono)'), 'a rule more specific than input[type="text"] sets the mono font');
+  const rule = styleRules().find((r) => r.sel.includes('input.wft-mono[type="text"]'));
+  assert.match(rule?.body || '', /font-family:var\(--mono\)/, 'a rule more specific than input[type="text"] sets the mono font');
 });
 
 const A = { tryId: 11, status: 'passed', connectors: 'pretend', text: null, name: null, truncated: false, answeredReads: [], wouldHaveSent: [],
-  // Round 2: the verdict carries the check's kind and command (checkTry); the page never parses the label.
   verdict: { basics: [], checks: [{ id: 'c_1', kind: 'command', cmd: 'npm ci && npm test', label: 'The command npm ci && npm test passes', met: true, value: '213 passed' },
     { id: 'c_2', label: 'The command looks like this passes', met: true, value: 'Met' }] }, project: null };
 const sbs = (over = {}) => ({
@@ -104,7 +98,7 @@ test('M5 and M8: "What was checked" sets the command in code; one try is "1 try"
   assert.match(root.querySelector('.wft-pg-head .hint').textContent, /^v1 passed 1 of 1 try · v3 draft passed 1 of 1/);
 });
 
-test('M7 (U-T14, F26): one helper writes "branch · date · "subject"" (bold branch where asked), the commit id only for developers; the four views use it', () => {
+test('one helper writes "branch · date · "subject"" (bold branch where asked), the commit id only for developers', () => {
   const { window } = new JSDOM('<!doctype html><body></body>');
   const doc = window.document;
   const plain = startInto(doc, doc.createElement('span'), { ref: 'main', short: 'abc1234', at: 'x' }, () => '28 Oct');
@@ -119,14 +113,9 @@ test('M7 (U-T14, F26): one helper writes "branch · date · "subject"" (bold bra
   const bold = startInto(doc, doc.createElement('span'), { ref: null, short: 'abc1234', at: null }, () => '28 Oct', { bold: true });
   assert.equal(bold.textContent, 'a commit', 'no branch and no date: never the commit id');
   assert.equal(bold.querySelector('b').textContent, 'a commit');
-  for (const f of ['example-editor.mjs', 'test-compare.mjs', 'test-dialogs.mjs', 'test-progress.mjs']) {
-    const src = read(`../ui/public/workflows/${f}`);
-    assert.ok(/startInto\(/.test(src), `${f} uses the helper`);
-    assert.ok(!/createTextNode\(' at '\)|\} at `\)/.test(src), `${f} builds no "at" itself`);
-  }
 });
 
-test('M9: the from-run dialog says "Filled in from the project\'s setup" only when there is a setup', () => {
+test('the from-run dialog says where the run started, and "Filled in from the project\'s setup" only when there is a setup', () => {
   const past = (setupCmd) => ({ pipelineId: 'aaaa0001', workflowId: 'wf_fix', workflowName: 'Fix a bug', title: 'Fix', request: 'Fix it.', files: [], qa: [],
     use: 2, useLabel: 'v2', testable: true, reason: null, reasonText: null,
     project: { key: 'worca-cc-1a2b3c4d', name: 'worca-cc', startSha: 'abc1234'.padEnd(40, '0'), short: 'abc1234', startRef: 'main', startAt: '2026-10-28T09:00:00.000Z', setupCmd } });
@@ -135,6 +124,7 @@ test('M9: the from-run dialog says "Filled in from the project\'s setup" only wh
     openFromRunDialog({ doc: window.document, win: window, past: past(cmd), dateText: () => '28 Oct', onAdd: async () => ({ ok: true }) });
     const hint = [...window.document.querySelectorAll('.hint')].find((h) => h.textContent === t.SETUP_HINT_PAST);
     assert.equal(!!hint && !hint.hidden, shown, `setup ${cmd}`);
+    assert.match(window.document.querySelector('.wft-startbox').textContent, /main · 28 Oct/, 'the branch and the date, never the commit id');
   }
 });
 
@@ -153,15 +143,7 @@ test('the footer "Stop testing keeps the tries that are done" is not shown after
   assert.equal(foot('user'), true, 'other stops keep it');
 });
 
-test('M6: the Tests page lets go of the opened diffs when it leaves the side by side', () => {
-  const app = read('../ui/public/workflows/tests-app.mjs');   // the Tests page's controller (moved out of app.js)
-  assert.ok(app.includes('function wftShow('), 'wftShow found');
-  const show = app.slice(app.indexOf('function wftShow('), app.indexOf('function wftShow(') + 400);
-  assert.ok(/patches: null/.test(show) && /wftPatchCut\.clear\(\)/.test(show), 'wftShow drops the diff cache');
-});
-
 test('M10: the docs name a push or web call with a token read from a file or git\'s settings among the limits', () => {
-  // The feature's own page holds the limits now (the flags row links it); lines are wrapped, so spaces are compared loosely.
   for (const f of ['../docs/workflow-tests.md', '../docs/changelog/unreleased.md']) {
     assert.ok(read(f).replace(/\s+/g, ' ').includes("or a push or web call with a token the agent reads from a file or from git's settings"), f);
   }

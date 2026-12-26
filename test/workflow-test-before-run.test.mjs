@@ -1,6 +1,3 @@
-// test/workflow-test-before-run.test.mjs — workflow tests 3b, Task 9 (D74, D75): the command on the start commit, in its own clone
-// of Worca's copy; kept per start point, setup and command; made again when the copy is; and a try's own command run reads every
-// line of its output.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -10,10 +7,10 @@ import { _resetForTests } from '../src/core/db.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { repoSnapshot } from './helpers/repo-snapshot.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 let home, real, key, pin, copyDir, mod, pc, shell, result;
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
-// A tiny suite in the project: TAP, "rounds" passes while state.txt says pass.
 const CHECK_JS = "const ok=require('fs').readFileSync('state.txt','utf8').trim()==='pass';"
   + "console.log(['TAP version 13','ok 1 - adds',(ok?'ok':'not ok')+' 2 - rounds','1..2','# pass '+(ok?2:1),'# fail '+(ok?0:1)].join('\\n'));"
   + 'process.exitCode=ok?0:1;\n';
@@ -28,7 +25,7 @@ before(async () => {
   key = (await import('../src/core/store.mjs')).projectKey(real);
   pc = await import('../src/core/workflow-tests/project-copy.mjs');
   pin = await pc.pinStart({ key, name: 'tickets', projectDir: real });
-  copyDir = join(home, '.worca-cc', 'workflow-tests', 'repos', key);   // worcaHome() is <WORCA_HOME>/.worca-cc
+  copyDir = join(home, '.worca-cc', 'workflow-tests', 'repos', key);
   mod = await import('../src/core/workflow-tests/before-run.mjs');
   shell = await import('../src/core/workflow-tests/shell-step.mjs');
   result = await import('../src/core/workflow-tests/result.mjs');
@@ -166,9 +163,7 @@ test('checkTry: "breaks nothing that passed before" is met on the before run\'s 
   assert.deepEqual([broke.met, broke.metWhy], [false, { why: 'broke', n: 1 }]);
 });
 
-// Task 9 fix round 1 (review I1): callers of the same before run share it, but not each other's stop or progress.
 const until = async (ok, ms = 20_000) => { const end = Date.now() + ms; while (!ok()) { if (Date.now() > end) throw new Error('timed out waiting'); await new Promise((r) => setTimeout(r, 10)); } };
-// A wait that cannot hang the file: what has not settled in 10 s reads 'still waiting'.
 const within = (p, ms = 10_000) => Promise.race([p, new Promise((r) => { setTimeout(() => r('still waiting'), ms).unref(); })]);
 const gatedRun = () => {
   const g = { signal: null, calls: 0 };
@@ -220,6 +215,27 @@ test('shared: when every caller stops, the run stops; a caller that comes after 
   assert.equal(await mod.readBefore(s), null, 'a stopped run is not kept');
   const again = await mod.beforeRun(s);
   assert.deepEqual([again.ran, again.ok, again.cached], [true, true, false]);
+});
+
+test('shared: a caller that comes right after the last one stopped gets a run of its own, not the stopped one', async () => {
+  const g = gatedRun();
+  const ac = new AbortController();
+  const s = spec({ timeoutMin: 6 });
+  const stopped = mod.beforeRun(s, { signal: ac.signal, run: g.run });
+  await until(() => g.signal);
+  ac.abort();
+  const next = mod.beforeRun(s);
+  g.release();
+  const [a, b] = await Promise.all([within(stopped), within(next)]);
+  assert.deepEqual([a.reason, b.ran, b.ok, b.cached], ['stopped', true, true, false]);
+  await until(() => runFolders().length === 0);
+});
+
+test('the setup command gets the tokens of private packages, the checked command gets none', async () => {
+  const seen = [];
+  const run = async (o) => { seen.push([o.command, o.env.NPM_TOKEN, o.env.GH_TOKEN]); return { ok: true, exitCode: 0, timedOut: false, ms: 1, tail: '' }; };
+  await withEnv({ NPM_TOKEN: 'npm', GH_TOKEN: 'gh' }, () => mod.beforeRun(spec({ setupCmd: 'npm ci', timeoutMin: 7 }), { run }));
+  assert.deepEqual(seen, [['npm ci', 'npm', undefined], ['node check.js', undefined, undefined]]);
 });
 
 test('never rejects: a before folder that cannot be made is an error result', async () => {

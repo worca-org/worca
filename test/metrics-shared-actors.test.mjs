@@ -1,5 +1,3 @@
-// test/metrics-shared-actors.test.mjs — naming a signed-in person by a one-way key (src/core/metrics/shared-actors.mjs):
-// the labels, the migration rule and its git run (one commit, idempotent, concurrent-safe, refusals change nothing), the docs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -15,6 +13,7 @@ import { sharedPersonKey } from '../src/core/metrics/record.mjs';
 import {
   isGateName, sharedActorNames, labelSharedActors, migrationNames, migrateRecordActor, migrateSharedActors,
 } from '../src/core/metrics/shared-actors.mjs';
+import { METRICS_HELP } from '../src/cli/metrics.mjs';
 import { makeRecord } from './fixtures/team-metrics/records.mjs';
 
 useGitSandbox(before, after);
@@ -65,7 +64,6 @@ test('migrateRecordActor: pure; only a known, key-less, non-shared actor changes
   for (const r of [{ actor: 'bob@x.com' }, { actor: 'ada@x.com', actorKey: 'aaaaaaaaaaaaaaaa' }, { actor: keyOf('ada@x.com') }, { actor: '  ' }, { actor: null }, {}]) assert.equal(migrateRecordActor(r, known), null);
 });
 
-// ---- the git run ----
 let root, bare, dir, slug;
 const SIGNED = 'ada@example.com';
 const gitName = 'plain git user';
@@ -124,7 +122,6 @@ test('rewrites known sign-in actors in one commit, leaves other records byte-ide
     assert.ok(!git(bare, 'show', `worca-metrics:${f}`).toLowerCase().includes('ada@example.com'));
   }
   for (const [f, text] of untouched) assert.equal(git(bare, 'show', `worca-metrics:${f}`), text, 'byte-identical');
-  // Idempotent: a second run stages nothing.
   const t = tip();
   const again = await migrateSharedActors(dir, { names: [SIGNED] });
   assert.deepEqual([again.ok, again.pushed, again.changed], [true, false, 0]);
@@ -160,12 +157,10 @@ test('an outbox file that lands after the flush refuses flush-failed and commits
   await flushSlug(slug);
 });
 
-test('the flush runs outside the slug lock (a pending record is flushed, not a LOCK_TIMEOUT)', { skip }, async () => {
+test('the flush runs outside the slug lock (a pending record is flushed, the command does not wait for itself)', { skip, timeout: 20_000 }, async () => {
   await writeOutbox(slug, makeRecord({ id: 'pen00001', startedAt: at(8), actor: SIGNED }));
-  const t0 = Date.now();
   const r = await migrateSharedActors(dir, { names: [SIGNED] });
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.ok(Date.now() - t0 < 20_000);
   const f = recordFiles().find((x) => x.includes('pen00001'));
   assert.equal(show(f).actor, keyOf(SIGNED), 'the flushed old-format record was rewritten too');
 });
@@ -177,6 +172,5 @@ test('the docs describe both ways of naming a person, and the CLI help matches t
   const privacy = team.slice(team.indexOf('## Privacy'), team.indexOf('## v1 limits'));
   assert.ok(/git user name/.test(privacy) && /HASH@shared/.test(privacy), 'both shapes');
   assert.ok(team.includes('worca metrics migrate-actors [--project <path>] [--name <value>]... [--dry-run]'));
-  const cli = readFileSync(new URL('../src/cli/worca-cc.mjs', import.meta.url), 'utf8');
-  assert.ok(cli.includes('worca metrics migrate-actors [--project <path>] [--name <value>]... [--dry-run]'));
+  assert.ok(METRICS_HELP.includes('worca metrics migrate-actors [--project <path>] [--name <value>]... [--dry-run]'));
 });

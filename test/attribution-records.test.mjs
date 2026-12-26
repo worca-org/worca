@@ -1,5 +1,3 @@
-// test/attribution-records.test.mjs — the metrics actor prefers the person who started the run;
-// a team cap override records who chose to continue (identity.mjs), never 'local'.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';

@@ -1,5 +1,3 @@
-// A setup command saved after a checkout ran with none runs before that checkout's next start (D10a, `setupLate`),
-// but never under a live action of the same project and never by itself in a linked folder (docs/actions.md).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile, rm, realpath } from 'node:fs/promises';
@@ -23,7 +21,6 @@ async function waitFor(pred, timeoutMs = 20000) {
   const t0 = Date.now();
   for (;;) { const v = await pred(); if (v) return v; if (Date.now() - t0 > timeoutMs) throw new Error('waitFor timed out'); await new Promise((r) => setTimeout(r, 25)); }
 }
-/** The lint task (`node -e 0`) ran to its end: a setup queued ahead of it would have run by now. */
 const lintDone = (instanceId) => waitFor(async () => {
   assert.ok(instanceId, 'the start answered with its instance');
   return !(await getJson('/api/actions/running')).some((x) => x.instanceId === instanceId);
@@ -71,7 +68,6 @@ test('a setup command added while a service runs in the checkout never runs unde
   await waitFor(async () => (await getJson(`/api/runs/${id}/actions?${q}`)).members[0].checkout?.setup?.status === 'none');
   const s = await (await post(`/api/runs/${id}/actions/run/start?${q}`, {})).json();
   await waitFor(async () => (await getJson('/api/actions/running')).some((x) => x.instanceId === s.instanceId && x.status === 'ready'));
-  // The person adds a setup command (Use this does the same) while the service runs.
   const marker = join(homeDir, 'setup-ran');
   assert.equal((await put(`/api/projects/${key}/actions`, { setup: `${NODE} -e "require('fs').writeFileSync(${JSON.stringify(marker).replace(/"/g, "'")}, 'x')"`, actions: [RUN, TASK] })).status, 200);
   const lint = await post(`/api/runs/${id}/actions/lint/start?${q}`, {});
@@ -82,9 +78,23 @@ test('a setup command added while a service runs in the checkout never runs unde
   await post(`/api/runs/${id}/actions/run/stop?${q}`, {});
 });
 
+test('a setup command that cannot start ends as failed, it is not shown as running for good', async () => {
+  const q = `projectKey=${key}`;
+  const run = await seed('worca-cc/no-folder');
+  assert.equal((await put(`/api/projects/${key}/actions`, { setup: '', actions: [RUN, TASK] })).status, 200);
+  assert.equal((await post(`/api/runs/${run.id}/checkout?${q}`, {})).status, 200);
+  const checkout = async () => { const [m] = (await getJson(`/api/runs/${run.id}/actions?${q}`)).members; return m.setupQueued ? null : m.checkout; };
+  const { worktreeDir } = await waitFor(checkout);
+  await rm(worktreeDir, { recursive: true });
+  await writeFile(worktreeDir, 'a file has the place of the folder');
+  assert.equal((await put(`/api/projects/${key}/actions`, { setup: `${NODE} -e 0`, actions: [RUN, TASK] })).status, 200);
+  assert.equal((await post(`/api/runs/${run.id}/setup?${q}`, {})).status, 202);
+  assert.equal((await waitFor(checkout)).setup.status, 'failed');
+});
+
 test('a linked folder (the person\'s own clone) never runs a setup command by itself, even one added since', async () => {
   const q = `projectKey=${key}`;
-  assert.equal((await put(`/api/projects/${key}/actions`, { actions: [RUN, TASK] })).status, 200);   // no setup
+  assert.equal((await put(`/api/projects/${key}/actions`, { actions: [RUN, TASK] })).status, 200);
   git(repo, ['switch', '-q', '-c', 'worca-cc/held']);
   try {
     const { seedPipeline } = await import('./helpers/db-seed.mjs');
@@ -92,7 +102,6 @@ test('a linked folder (the person\'s own clone) never runs a setup command by it
     const s = await seedPipeline(repo, { status: 'done', branch: { source: 'main', feature: 'worca-cc/held', runRootMode: 'detached', worktreeRemoved: true, branchKept: true } });
     getDb().prepare(`UPDATE pipelines SET branch = json_set(branch, '$.worktreeDir', ?) WHERE id = ?`).run(join(worcaHome(), 'runs', s.id, 'repos', s.key), s.id);
     assert.equal((await post(`/api/runs/${s.id}/checkout?${q}`, { useExisting: true })).status, 200);
-    // "Run setup" on the card while the project has none: recorded as none.
     assert.equal((await post(`/api/runs/${s.id}/setup?${q}`, {})).status, 202);
     await waitFor(async () => (await getJson(`/api/runs/${s.id}/actions?${q}`)).members[0].checkout?.setup?.status === 'none');
     const marker = join(repo, 'setup-ran-in-own-clone');

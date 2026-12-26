@@ -1,10 +1,9 @@
-// Pinpoint (#669) in jsdom: the toolbar on a selection, its shortcuts, Explain's streamed popover, Disagree, the
-// artifact tray (pending changes → one run direction), the diff's selection extract, and the chat's quote chip.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { createPinpoint } from '../ui/public/pinpoint.mjs';
 import { decorateArtifact, diffExtract } from '../ui/public/pinpoint-surfaces.mjs';
+import { openArtifactViewer } from '../ui/public/artifacts/viewer.mjs';
 import { makePanel } from './helpers/ask-panel-harness.mjs';
 
 const RECT = { left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600, x: 0, y: 0 };
@@ -13,7 +12,6 @@ const LINE = { left: 100, right: 220, width: 120, top: 300, bottom: 320, height:
 function rig(html) {
   const dom = new JSDOM(`<!doctype html><html><body>${html}</body></html>`, { url: 'http://localhost:4317/', pretendToBeVisual: true });
   const { window } = dom;
-  // jsdom lays nothing out: every box is the viewport, every range one line in its middle.
   window.Element.prototype.getBoundingClientRect = () => RECT;
   window.Range.prototype.getClientRects = () => [LINE];
   window.Range.prototype.getBoundingClientRect = () => LINE;
@@ -31,7 +29,6 @@ function select(win, node, start, end, endNode = node) {
   win.document.dispatchEvent(new win.Event('pointerup', { bubbles: true }));
 }
 const key = (win, k, o = {}) => win.dispatchEvent(new win.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...o }));
-/** A fetch answering /api/pinpoint with NDJSON lines. */
 function ndjsonFetch(lines, calls = []) {
   return async (url, opts) => {
     calls.push({ url, body: JSON.parse(opts.body) });
@@ -53,12 +50,31 @@ function chatRig(fetchFn) {
   return { window, doc, pp, sent, drafted, text: doc.querySelector('.ans').firstChild };
 }
 
+function artifactRig({ storage, live = () => true, sendBack = async () => null }) {
+  const { window, doc } = rig('<div class="apv"><div class="apv-body"><div class="apv-stage"><div class="artifact-markdown"><p>Retry a failed upload up to 5 times.</p><p>Show a red badge.</p></div></div></div></div>');
+  const pp = createPinpoint({ doc, win: window, fetch: async () => new Response('') });
+  const undo = decorateArtifact({
+    pinpoint: pp, doc, win: window, stage: doc.querySelector('.apv-stage'), body: doc.querySelector('.apv-body'), root: doc.querySelector('.apv'),
+    file: 'plan.md', key: 'k', storage, live, plan: true, sendBack, draft: () => {},
+  });
+  const addNote = (text) => {
+    key(window, 'n');
+    const pop = doc.querySelector('.pp-cmp');
+    const send = pop.querySelector('.pp-send');
+    pop.querySelector('textarea').value = text;
+    pop.querySelector('textarea').dispatchEvent(new window.Event('input'));
+    send.click();
+    return send.textContent;
+  };
+  return { window, doc, pp, undo, addNote };
+}
+
 test('a selection in a surface shows the toolbar; one outside does not', async () => {
   const { window, doc, text, pp } = chatRig();
   select(window, doc.querySelector('#out').firstChild, 0, 7);
   await wait(150);
   assert.equal(doc.querySelector('.pp-bar'), null);
-  select(window, text, 15, 25);   // "fails open"
+  select(window, text, 15, 25);
   await wait(150);
   const bar = doc.querySelector('.pp-bar');
   assert.ok(bar);
@@ -126,30 +142,19 @@ test('Disagree in the chat: a reason chip plus text sends at once', async () => 
 });
 
 test('the artifact tray collects Disagree / Note and sends them back as one direction', async () => {
-  const { window, doc } = rig('<div class="apv"><div class="apv-body"><div class="apv-stage"><div class="artifact-markdown"><p>Retry a failed upload up to 5 times.</p><p>Show a red badge.</p></div></div></div></div>');
   const storage = new Map();
   const store = { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k) };
-  const pp = createPinpoint({ doc, win: window, fetch: async () => new Response('') });
   const posted = [];
   let live = true;
-  const undo = decorateArtifact({
-    pinpoint: pp, doc, win: window, stage: doc.querySelector('.apv-stage'), body: doc.querySelector('.apv-body'), root: doc.querySelector('.apv'),
-    file: 'plan.md', key: 'k', storage: store, live: () => live, plan: true,
-    sendBack: async (t) => { posted.push(t); return null; }, draft: () => {},
-  });
+  const { window, doc, undo, addNote } = artifactRig({ storage: store, live: () => live, sendBack: async (t) => { posted.push(t); return null; } });
   const tray = doc.querySelector('.pp-tray');
   assert.match(tray.textContent, /No pending changes/);
   const p1 = doc.querySelector('.artifact-markdown p').firstChild;
-  select(window, p1, 26, 35);   // "5 times"? -> "up to 5 t" region
+  select(window, p1, 26, 35);
   await wait(150);
   assert.deepEqual([...doc.querySelectorAll('.pp-bar .pp-b')].map((b) => b.dataset.k), ['copy', 'explain', 'alts', 'disagree', 'note', 'send']);
   assert.ok(doc.querySelector('.apv > .pp-bar'), 'mounted inside the viewer overlay (its focus trap)');
-  key(window, 'n');
-  const pop = doc.querySelector('.pp-cmp');
-  assert.match(pop.querySelector('.pp-send').textContent, /Add note/);
-  pop.querySelector('textarea').value = 'cap the delay instead';
-  pop.querySelector('textarea').dispatchEvent(new window.Event('input'));
-  pop.querySelector('[data-send]').click();
+  assert.match(addNote('cap the delay instead'), /Add note/);
   assert.equal(doc.querySelectorAll('.pp-tray .pp-row').length, 1);
   assert.match(doc.querySelector('.pp-tray-h').textContent, /1 pending change/);
   assert.ok(storage.get('k'), 'kept for the next open');
@@ -161,11 +166,50 @@ test('the artifact tray collects Disagree / Note and sends them back as one dire
   assert.equal(doc.querySelectorAll('.pp-tray .pp-row').length, 0);
   assert.match(doc.querySelector('.pp-tray-note').textContent, /1 change sent to the run/);
   assert.equal(storage.has('k'), false);
-  // A finished run: the tray goes away when empty; Disagree sends to the chat instead of collecting.
   live = false;
   undo();
   assert.equal(doc.querySelector('.pp-tray'), null);
   assert.equal(doc.querySelector('.pp-marks'), null);
+});
+
+test('a note still shows in the artifact tray when the browser has no room to keep it', () => {
+  const full = { getItem: () => null, setItem: () => { throw new Error('QuotaExceededError'); }, removeItem: () => {} };
+  const { window, doc, pp, addNote } = artifactRig({ storage: full });
+  pp.setAuto(false);
+  select(window, doc.querySelector('.artifact-markdown p').firstChild, 26, 35);
+  pp.openAtSelection();
+  addNote('cap the delay instead');
+  assert.match(doc.querySelector('.pp-tray .pp-row').textContent, /cap the delay instead/);
+});
+
+test('a press on a toolbar button leaves the text selected', () => {
+  const { window, doc, text, pp } = chatRig();
+  pp.setAuto(false);
+  select(window, text, 15, 25);
+  pp.openAtSelection();
+  const press = new window.Event('pointerdown', { bubbles: true, cancelable: true });
+  doc.querySelector('.pp-bar [data-k="explain"]').dispatchEvent(press);
+  assert.equal(press.defaultPrevented, true);
+});
+
+test('Escape over an open artifact viewer closes the popover, then the toolbar, and only then the viewer', async () => {
+  const { window, doc } = rig('');
+  const pp = createPinpoint({ doc, win: window, fetch: async () => new Response('') });
+  pp.setAuto(false);
+  const url = () => '/file';
+  await openArtifactViewer({
+    doc, win: window, artifact: { relPath: 'notes.txt' }, urls: { text: url, raw: url, download: url },
+    fetch: async () => ({ ok: true, status: 200, json: async () => ({ text: 'Retry a failed upload.' }) }),
+    decorate: ({ stage, root }) => pp.addSurface(root, { kind: 'artifact', unit: () => stage, layer: () => root }),
+  }).ready;
+  select(window, doc.querySelector('.artifact-text').firstChild, 0, 14);
+  pp.openAtSelection();
+  key(window, 'n');
+  const escape = () => {
+    doc.querySelector('.pp-pop textarea, .pp-bar button, .apv-card').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    return ['.pp-pop', '.pp-bar', '.apv'].filter((sel) => doc.querySelector(sel));
+  };
+  assert.deepEqual([escape(), escape(), escape()], [['.pp-bar', '.apv'], ['.apv'], []]);
 });
 
 test('diffExtract quotes only source text, anchored on the first numbered row', () => {

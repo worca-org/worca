@@ -1,7 +1,3 @@
-// The shipped Promo video workflow (wf_promo_video) run offline in mock mode to its End card — the
-// presentation-golden-run pattern. Two runs: an unattended `--yes` run (every gate auto-answers from the
-// form defaults, the engine blocks producer asks) and an attended run in which the test answers every
-// form it is shown with that form's AUTO answer, so the script-approval gate is raised and passes gate 3.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { access, readFile } from 'node:fs/promises';
@@ -16,26 +12,18 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
-/** The defaults the setup form's auto answer must produce (spec "Unattended"). */
 const SETUP_DEFAULTS = {
   tone: 'Playful', length: '60 s', pace: 'Lively', mascots: true, mascotSource: 'Design one for me',
   mascotAmount: 40, audio: 'Silent video',
 };
-/** The audio fields are hidden on a silent video, and the auto answer drops a hidden field (D10):
- *  absent, or their default — readSetup fills them in either way. */
 const HIDDEN_WHEN_SILENT = { voiceGender: 'Either', music: true };
 
-/** A mock run consults no lookup: every promo agent runs on the mock engine and every promo script
- *  declares a mock. A lookup reached here would mean the preflight misread the run as live. */
 const NO_LOOKUPS = {
   findChrome: () => { throw new Error('the mock run consulted findChrome'); },
   findFfmpeg: () => { throw new Error('the mock run consulted findFfmpeg'); },
   toolHints: () => { throw new Error('the mock run consulted toolHints'); },
 };
 
-/** The run must stay FULLY mock: no Chrome and no ffmpeg is ever spawned (a headless Chrome under a
- *  temp HOME also pops a macOS keychain dialog). WORCA_CHROME / WORCA_FFMPEG win every kit lookup, so
- *  pointing both at a trap that only records it was executed catches any spawn the run would make. */
 const trapDir = tmpDir('promo-golden-trap-');
 const trapHit = join(trapDir, 'spawned');
 const trap = join(trapDir, 'trap.sh');
@@ -65,7 +53,8 @@ function promoRun(tag, { auto }) {
   const frames = [];
   orch.on('question', (q) => {
     frames.push(q);
-    if (auto) return;                       // --yes: the engine answers
+    if (auto) return;
+
     setImmediate(() => {
       if (q.kind === 'form') {
         const def = formDefs[q.form];
@@ -92,21 +81,15 @@ async function assertGoldenShape(orch, frames) {
   assert.equal(st.endReached, true);
   const dir = orch.pipeline.dir;
   const ordinals = ordinalsOf(st);
-  // Every card ran; the gates and the steps before the fix loop ran exactly once.
   for (const id of ['n_setup', 'n_voices', 'n_voice', 'n_explore', 'n_write', 'n_narrate', 'n_capture', 'n_mascot']) {
     assert.equal(ordinals[id], 1, `${id} runs once (${JSON.stringify(ordinals)})`);
   }
-  // The fix loop: the mock verifier blocks once (cycle 1), the or card routes its findings into
-  // n_scenes.fixes, the scenes are rebuilt and re-reviewed clean (cycle 2) — and only then does the
-  // render run, ONCE, gated on the clean review.
   assert.equal(ordinals.n_review, 2, JSON.stringify(ordinals));
   assert.equal(ordinals.n_scenes, 2, 'the blocking review re-ran the scenes through n_or');
   assert.equal(ordinals.n_or, 1);
   assert.equal(ordinals.n_render, 1, 'the render runs once, after a clean review');
   assert.equal(ordinals.n_end, 1);
 
-  // The setup form was raised and answered with the unattended defaults; the answers port file
-  // is the wrapper the self-skipping steps read.
   const setup = frames.filter((q) => q.kind === 'form' && q.form === 'promo-setup');
   assert.equal(setup.length, 1, frames.map((q) => q.form || q.kind).join(', '));
   const answers = JSON.parse(await readFile(join(dir, 'promo-setup.json'), 'utf8'));
@@ -116,8 +99,6 @@ async function assertGoldenShape(orch, frames) {
     assert.ok(answers.values[k] === undefined || answers.values[k] === v, `setup.${k}: ${JSON.stringify(answers.values[k])}`);
   }
   assert.ok(!answers.values.apiKey || /^\[env:/.test(answers.values.apiKey), 'no typed key ever reaches the port file');
-  // The voice picker (the mock raises it with sample voices; a real silent run writes no question):
-  // when it is shown, its answer is the first voice, which is what --yes picks.
   const voice = frames.filter((q) => q.kind === 'form' && q.form === 'promo-voice');
   assert.ok(voice.length <= 1);
   if (voice.length) {
@@ -125,11 +106,9 @@ async function assertGoldenShape(orch, frames) {
     assert.equal(picked.form, 'promo-voice');
     assert.equal(picked.values.voiceId, voice[0].data.voices[0].id);
   }
-  // No form outside the three the workflow declares.
   for (const q of frames.filter((x) => x.kind === 'form')) {
     assert.ok(['promo-setup', 'promo-voice', 'approve-script'].includes(q.form), q.form);
   }
-  // The kit is STAGED for the cards that need it.
   await access(join(dir, 'promo-kit', 'CONTRACT.md'));
   assertNothingSpawned();
   return { st, dir, ordinals };
@@ -141,8 +120,7 @@ test('wf_promo_video runs offline end to end under --yes: the setup form auto-an
   assert.equal(res.status, 'done', res.error);
   const { st } = await assertGoldenShape(orch, frames);
   assert.deepEqual(st.warnings, []);
-  // --yes blocks a PRODUCER's questions (the engine's rule for every agent), so the script is
-  // approved as written: the approval form is never shown on an unattended run.
+
   assert.equal(frames.some((q) => q.form === 'approve-script'), false);
 });
 

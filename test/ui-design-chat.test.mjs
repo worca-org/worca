@@ -1,12 +1,9 @@
-// test/ui-design-chat.test.mjs — the Design chat's dock (ui/public/design/chat.mjs, createDesignChat) in jsdom over a
-// fake fetch: the thread with the real ask-card grammar, mid-build questions, the round receipt row and its one action,
-// pins, Build fast, and P4's Plan list in the thread.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
-import { createDesignChat, stepsSentence } from '../ui/public/design/chat.mjs';
-import { cssRules } from './helpers/css-rules.mjs';
+import { createDesignChat } from '../ui/public/design/chat.mjs';
+import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
+import { styleRules } from './helpers/css-rules.mjs';
 import { createPictureLog } from '../ui/public/design/pictures.mjs';
 
 const doms = [];
@@ -21,40 +18,29 @@ const settle = async (n = 4) => { for (let i = 0; i < n; i += 1) await new Promi
 const DID = 'd_00000000a001';
 const Q = { id: 'tone', text: 'Which tone?', options: [{ value: 'plain', label: 'Plain' }, { value: 'bold', label: 'Bold', recommended: true }] };
 let rowSeq = 0;
-/** A finished assistant row holding these blocks. */
 const assistantWith = (...blocks) => {
   rowSeq += 1;
   return { id: `msg_a${String(rowSeq).padStart(7, '0')}`, role: 'assistant', text: '', blocks, status: 'done' };
 };
 
-/**
- * The dock on a design row of `{id: DID, threadId: 'ask_00000001', kind: 'web', fast: false, status: 'done', version: 2,
- * ...o.design}`, its thread serving `o.messages`. Records `setPicks`, `unpins`, `confirms` (answering yes) and `restored`;
- * `posts` holds `{url, body}` per POST and `{url, method, body}` per other write, `gets` each GET's url. `o.restoreStatus`/`o.restoreError`
- * refuse the restore, `o.patchError` every PATCH of the design (409 with those words), `o.patchStatus` with that status
- * and a null body, `o.patchThrow` by rejecting; `o.images` is the 200 body of
- * GET /api/images (absent: 404), and `imagesGets()` counts those GETs; `o.confirm(opts)` answers the confirm instead of yes;
- * `o.withPlanList` passes a planList of `{ el: <div class="dz-plan-wrap"> }`. `send(text, {refuse})` types and presses
- * Send; `refuse` answers that message 409 with those words, and `o.refuse` every message from the start. `o.initial` is
- * the dock's `initial` (the design start's first message); `o.destroyNow` destroys the dock before its thread loads.
- * `o.renderMarkdown` draws a reply (default: its text); `md.calls` counts the draws. `o.pictures` is the dock's picture
- * log (absent: none). `o.sound` answers GET /api/design/:id/sound: a 200 body, or a function of `reply` that answers
- * (or throws, or holds) itself (absent: 404); `setSound(v)` changes it and `soundGets()` counts those GETs. `o.soundAsk`
- * is `{status, body}` for POST /api/design/:id/sound/ask (absent: 201 `{cardId}`), or `'throw'`.
- */
 async function rigDock(o = {}) {
   const { doc, win } = rig();
-  const host = doc.createElement('div');
-  host.className = 'dz-chat-slot';
+  const div = (cls, ...kids) => { const n = doc.createElement('div'); n.className = cls; n.append(...kids); return n; };
+  const slot = div('dz-chat-slot');
+  const transcript = div('ask-transcript', slot);
+  const composer = div('ask-composer');
+  const host = div('chat-page', transcript, composer);
   doc.body.appendChild(host);
   const design = { id: DID, threadId: 'ask_00000001', kind: 'web', fast: false, status: 'done', version: 2, ...o.design };
+  const messages = (o.messages || []).slice();
   const posts = [];
   const gets = [];
   const setPicks = [];
   const unpins = [];
   const confirms = [];
   const restored = [];
-  let refuse = o.refuse ?? null;
+  const busy = [];
+  const givenBack = [];
   let sound = o.sound;
   let sent = 0;
   const reply = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
@@ -72,10 +58,10 @@ async function rigDock(o = {}) {
       return o.soundAsk ? reply(o.soundAsk.status, o.soundAsk.body) : reply(201, { cardId: 'card_00000c09' });
     }
     if (method === 'GET' && url === `/api/ask/threads/${design.threadId}`) {
-      return reply(200, { thread: { id: design.threadId, mode: 'design', title: 'Landing page', designId: DID }, messages: o.messages || [], attachments: [], runLinks: [], inFlight: null });
+      return reply(200, { thread: { id: design.threadId, mode: 'design', title: 'Landing page', designId: DID }, messages, attachments: [], runLinks: [], inFlight: null });
     }
     if (method === 'POST' && /\/messages$/.test(url)) {
-      if (refuse) return reply(409, { error: refuse });
+      if (o.refuse) return reply(409, { error: o.refuse });
       sent += 1;
       return reply(202, { userMessageId: `msg_u${String(sent).padStart(7, '0')}`, assistantMessageId: `msg_b${String(sent).padStart(7, '0')}` });
     }
@@ -92,32 +78,45 @@ async function rigDock(o = {}) {
     }
     return reply(404, { error: 'no route' });
   };
-  const md = { calls: 0 };
-  const planList = o.withPlanList ? { el: Object.assign(doc.createElement('div'), { className: 'dz-plan-wrap' }) } : null;
-  const dock = createDesignChat({
-    doc, host, design, fetch, sendWs: () => {},
-    renderMarkdown: (text, el) => { md.calls += 1; if (o.renderMarkdown) o.renderMarkdown(text, el); else el.textContent = text; },
+  const cardHosts = new Map();
+  let dock = null;
+  let paints = 0;
+  function drawCards() {
+    if (!dock) return;
+    for (const b of messages.flatMap((m) => m.blocks).filter((x) => x.kind === 'card')) {
+      if (!cardHosts.has(b.id)) { const el = div('dsc-card-host'); slot.before(el); cardHosts.set(b.id, el); }
+      dock.paintCard(cardHosts.get(b.id), b);
+    }
+  }
+  const planList = o.withPlanList ? { el: div('dz-plan-wrap') } : null;
+  dock = createDesignChat({
+    doc, host: slot, design, fetch, sendWs: () => {},
     confirm: async (opts) => { confirms.push(opts); return o.confirm ? o.confirm(opts) : true; },
     setPick: (on) => { setPicks.push(on); },
     onRestored: (r) => { restored.push(r); },
     planList,
     unpin: (id, path) => { unpins.push([id, path]); },
     initial: o.initial,
+    onBusy: (on) => { busy.push(on); },
     pictures: o.pictures ?? null,
+    onCards: () => { paints += 1; drawCards(); },
+    restore: (text) => { givenBack.push(text); },
   });
   docks.push(dock);
+  composer.append(dock.composer.lead, ...dock.composer.nodes, ...dock.composer.endNodes);
+  drawCards();
   if (o.destroyNow) dock.destroy();
+  if (o.pinNow) dock.addPin(o.pinNow);
   await settle();
-  async function send(text, { refuse: why = null } = {}) {
-    refuse = why;
-    const input = host.querySelector('.dsc-input');
-    input.value = text;
-    input.dispatchEvent(new win.Event('input', { bubbles: true }));
-    host.querySelector('.dsc-send').click();
+  async function pushMessage(row) {
+    const at = messages.findIndex((m) => m.id === row.id);
+    if (at >= 0) messages[at] = row; else messages.push(row);
+    dock.pushAskFrame({ type: 'ask-message', threadId: design.threadId, message: row });
+    drawCards();
     await settle();
-    refuse = null;
   }
-  return { dock, host, doc, win, posts, gets, setPicks, unpins, confirms, restored, md, send, tick: () => settle(),
+  return { dock, host, slot, doc, win, posts, gets, setPicks, unpins, confirms, restored, busy, givenBack, pushMessage, tick: () => settle(),
+    cardHost: (id) => cardHosts.get(id), paints: () => paints,
     imagesGets: () => gets.filter((u) => u === '/api/images').length,
     setSound: (v) => { sound = v; }, soundGets: () => gets.filter((u) => u === `/api/design/${DID}/sound`).length };
 }
@@ -189,7 +188,7 @@ test('a refused restore shows inside its row', async () => {
   assert.equal(host.querySelector('.dsc-round .dsc-round-err').textContent, 'That version is no longer kept');
 });
 test('pins: a click becomes a chip, a hostile text stays text, six at most, cleared from dock and stage only once sent', async () => {
-  const { dock, host, posts, tick, setPicks, send, unpins } = await rigDock({});
+  const { dock, host, tick, setPicks, unpins } = await rigDock({});
   host.querySelector('.dsc-point').click();
   assert.deepEqual(setPicks, [true]);
   dock.addPin({ id: 'hero', path: 'main > h1', tag: 'h1', text: '<img src=x onerror=alert(1)>', html: '<h1>', rect: [1, 2, 3, 4] });
@@ -202,37 +201,45 @@ test('pins: a click becomes a chip, a hostile text stays text, six at most, clea
   assert.equal(host.querySelectorAll('.dsc-pin').length, 6);
   assert.equal(host.querySelector('.dsc-note').textContent, 'At most 6 pins');
   assert.deepEqual(unpins, [['s5', 'p']], 'the refused seventh leaves the stage too');
-  await send('Bolder', { refuse: 'Not sent' });
-  assert.equal(host.querySelectorAll('.dsc-pin').length, 6, 'a refused send keeps them');
+  const { design } = dock.composer.payload();
+  assert.deepEqual([design.designId, design.pins.length, 'rect' in design.pins[0]], [DID, 6, false]);
+  assert.equal(host.querySelectorAll('.dsc-pin').length, 6, 'a message still on its way, or refused, keeps them');
   assert.equal(unpins.length, 1);
-  await send('Bolder');
+  dock.composer.sent();
   assert.equal(host.querySelectorAll('.dsc-pin').length, 0);
-  assert.equal(unpins.length, 7, 'a sent pin\'s box leaves the stage: P4 keeps pins until unpin (stage-model.mjs:852-854)');
-  assert.equal(posts.at(-1).body.design.pins.length, 6);
-  assert.equal(host.querySelectorAll('.dsc-thread .dsc-sent-pin').length, 6, 'the sent row keeps its chips');
-  assert.equal('rect' in posts.at(-1).body.design.pins[0], false);
+  assert.equal(unpins.length, 7, 'a sent pin\'s box leaves the stage: the stage keeps pins until unpin');
 });
-test('Build fast is remembered on the design; message cost shows, unknown stays blank', async () => {
-  const { host, posts, tick } = await rigDock({ messages: [{ id: 'm1', role: 'assistant', text: 'ok', blocks: [], status: 'done', costUsd: 0.03 }, { id: 'm2', role: 'assistant', text: 'ok', blocks: [], status: 'done', costUsd: null }] });
+test('a pin placed while a message is on its way stays for the next one', async () => {
+  const { dock, host, unpins } = await rigDock({});
+  const pin = (id) => ({ id, path: 'p', tag: 'div', text: 't', html: 'h' });
+  dock.addPin(pin('hero'));
+  dock.composer.payload();
+  dock.addPin(pin('price'));
+  dock.composer.sent();
+  assert.deepEqual([...host.querySelectorAll('.dsc-pin')].map((n) => n.textContent), ['price · div']);
+  assert.deepEqual(unpins, [['hero', 'p']]);
+});
+test('Build fast is remembered on the design', async () => {
+  const { host, posts, tick } = await rigDock({});
   const fast = host.querySelector('.dsc-fast input');
-  assert.equal(host.querySelector('.dsc-fast-cap').textContent, 'up to 3', 'shown off too, as board BuildCalm (M6)');
+  assert.equal(host.querySelector('.dsc-fast-cap').textContent, 'up to 3', 'shown off too');
   assert.equal(fast.checked, false);
   fast.click();
   await tick();
   assert.deepEqual(posts.at(-1), { url: `/api/design/${DID}`, method: 'PATCH', body: { fast: true } });
   assert.equal(host.querySelector('.dsc-fast-cap').textContent, 'up to 12');
-  const costs = [...host.querySelectorAll('.dsc-cost')].map((n) => n.textContent);
-  assert.deepEqual(costs, ['$0.03']);
 });
-test('the Plan list sits in the thread after the first user row, and a repaint keeps the same element', async () => {
-  const { dock, host, tick } = await rigDock({ withPlanList: true, messages: [{ id: 'm0', role: 'user', text: 'A page', blocks: [], status: 'done' }, { id: 'm1', role: 'assistant', text: 'ok', blocks: [], status: 'done' }] });
+test('the Plan list comes first in the dock, a build question after it, and a repaint keeps the same element', async () => {
+  const { dock, host, tick, paints } = await rigDock({ withPlanList: true });
   const el = host.querySelector('.dsc-thread > .dz-plan-wrap');
   assert.ok(el);
-  assert.ok(el.previousElementSibling.textContent.includes('A page'));
-  dock.repaint(); await tick();
-  assert.equal(host.querySelector('.dsc-thread > .dz-plan-wrap'), el);
+  const before = paints();
+  dock.pushDesignFrame({ type: 'design-question', designId: DID, buildId: 'b_1', agentId: 'a_1', askId: 'as_1', job: 'Hero', heading: 'H1', questions: [Q] });
+  await tick();
+  assert.ok(paints() > before, 'repainted');
+  const kids = [...host.querySelector('.dsc-thread').children];
+  assert.deepEqual([kids.length, kids[0] === el, kids[1].matches('section.chat-rc-q')], [2, true, true]);
 });
-// rigDock passes unpin: (id, path) => unpins.push([id, path]), and with withPlanList a planList of { el: <div class="dz-plan-wrap"> }.
 test('removing a pin chip also takes its box off the stage', async () => {
   const { dock, host, tick, unpins } = await rigDock({});
   dock.addPin({ id: 'hero', path: 'main > h1', tag: 'h1', text: 't', html: '<h1>' }); await tick();
@@ -250,12 +257,11 @@ test('a new round clears unsent chips and Point, as the stage does', async () =>
   assert.deepEqual([host.querySelector('.dsc-pin'), host.querySelector('.dsc-point').getAttribute('aria-pressed')], [null, 'false']);
 });
 test('css: no accent left edge on the dock', () => {
-  for (const r of cssRules(readFileSync(new URL('../ui/public/design/design.css', import.meta.url), 'utf8')).filter((x) => /\.dsc-/.test(x.sel))) {
-    assert.doesNotMatch(r.body, /border-left/, r.sel);
-  }
+  const rules = styleRules().filter((x) => /\.dsc-/.test(x.sel));
+  assert.ok(rules.length, 'the dock has rules');
+  for (const r of rules) assert.doesNotMatch(r.body, /border-left/, r.sel);
 });
 
-// The guards the rows above leave open: each row below goes red when its guard is removed.
 const ROUND_2 = { kind: 'card', id: 'card_2', state: 'done', card: { type: 'design-round', round: 2, baseVersion: 1, agents: 1, elapsedMs: 1, costUsd: 0, costKnown: true, summary: 's' } };
 test('Back to before this: Stay posts nothing, two presses ask once, and a build that starts meanwhile wins', async () => {
   let answer = false;
@@ -284,47 +290,25 @@ test('Back to before this: Stay posts nothing, two presses ask once, and a build
 test('a pin landing twice stays one chip, with P4\'s label; a landed pin turns Point off', async () => {
   const { dock, host, tick, unpins } = await rigDock({});
   const p = { id: 'hero', path: 'main > h1', tag: 'h1', text: 't', html: '<h1>', label: 'Hero · h1' };
-  host.querySelector('.dsc-point').click();
+  const point = host.querySelector('.dsc-point');
+  const pressed = () => [point.getAttribute('aria-pressed'), point.classList.contains('is-picked')];
+  point.click();
+  assert.deepEqual(pressed(), ['true', true], 'the library\'s pressed look');
   dock.addPin(p);
-  assert.equal(host.querySelector('.dsc-point').getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(pressed(), ['false', false]);
   dock.addPin({ ...p });
   await tick();
   assert.equal(host.querySelectorAll('.dsc-pin').length, 1);
   assert.equal(host.querySelector('.dsc-pin').textContent, 'Hero · h1');
   assert.deepEqual(unpins, []);
 });
-test('the thread skips synthetic user rows and dividers; a zero cost shows none; with no user row the Plan list is first', async () => {
-  const { host } = await rigDock({ withPlanList: true, messages: [
-    { id: 'm0', role: 'user', text: 'event turn', blocks: [{ kind: 'notice', synthetic: true, text: 'answered' }], status: null },
-    { id: 'm1', role: 'system', text: '', blocks: [{ kind: 'divider', text: 'Switched engine' }], status: 'done' },
-    { id: 'm2', role: 'assistant', text: 'free', blocks: [], status: 'done', costUsd: 0 },
-  ] });
-  assert.deepEqual([...host.querySelector('.dsc-thread').children].map((n) => n.className), ['dz-plan-wrap', 'ask-msg dsc-reply']);
-  assert.equal(host.querySelector('.dsc-cost'), null);
-  assert.equal(host.querySelector('.dsc-input').placeholder, 'Ask for a change');
-});
-// p7t1 live proof: the restore route's notice row (ui/server.mjs postAskSystemNotice) holds its words twice, as text
-// and as a notice block; the dock drew both. A system row is its blocks, its text only when it has none (ask-panel).
-test('a notice worca posts after Back to before this reads once; a system row with only text reads as a notice', async () => {
-  const { host } = await rigDock({ messages: [
-    { id: 'm1', role: 'system', text: 'Back to before round 2', blocks: [{ kind: 'notice', text: 'Back to before round 2' }], status: 'done' },
-    { id: 'm2', role: 'system', text: 'Back to an earlier version', blocks: [], status: 'done' },
-  ] });
-  assert.deepEqual([...host.querySelectorAll('.dsc-thread > .dsc-reply')].map((r) => [...r.children].map((n) => [n.className, n.textContent])), [
-    [['dsc-notice dz-reply dz-reply-meta', 'Back to before round 2']],
-    [['dsc-notice dz-reply dz-reply-meta', 'Back to an earlier version']],
-  ]);
-});
-test('a refused Build fast flips back and says why; a refused send says why and keeps the text', async () => {
-  const { host, tick, send } = await rigDock({ patchError: 'design not found' });
+test('a refused Build fast flips back and says why', async () => {
+  const { host, tick } = await rigDock({ patchError: 'design not found' });
   const fast = host.querySelector('.dsc-fast input');
   fast.click();
   await tick();
   assert.deepEqual([fast.checked, host.querySelector('.dsc-fast-cap').textContent], [false, 'up to 3']);
   assert.equal(host.querySelector('.dsc-note').textContent, 'design not found');
-  await send('Hi', { refuse: 'a reply is already running' });
-  assert.equal(host.querySelector('.dsc-note').textContent, 'a reply is already running');
-  assert.equal(host.querySelector('.dsc-input').value, 'Hi');
 });
 test('an answered build question stays answered when its agent moves on; another agent\'s closes as a receipt', async () => {
   const { dock, host, tick } = await rigDock({});
@@ -356,35 +340,18 @@ test('a build question answered with no key yet stays open and says so (P8 crede
   const err = now.querySelector('.chat-rc-q-err');
   assert.deepEqual([err.hidden, err.textContent], [false, 'You have not added your key yet.']);
 });
-test('a running reply shows Stop in place of Send, Stop reaches the stop route, and the reply\'s cost shows once done', async () => {
-  const { dock, host, posts, tick } = await rigDock({});
-  const shown = () => [host.querySelector('.dsc-stop').hidden, host.querySelector('.dsc-send').hidden, host.querySelector('.dsc-act').hidden];
+test('the chat\'s own turn is the chat\'s to show: the dock\'s line stays away, the stage hears it, and its end is said once', async () => {
+  const { dock, host, busy, tick } = await rigDock({});
   dock.pushAskFrame({ type: 'ask-start', threadId: 'ask_00000001', messageId: 'msg_b0000009', userMessageId: 'msg_u0000009', seq: 1 });
   await tick();
-  assert.deepEqual(shown(), [false, true, false]);
-  host.querySelector('.dsc-stop').click();
+  assert.equal(host.querySelector('.dsc-act').hidden, true);
+  assert.deepEqual(busy, [false, true], 'the empty stage can say the chat is at work');
+  dock.pushAskFrame({ type: 'ask-done', threadId: 'ask_00000001', messageId: 'msg_b0000009', seq: 2, text: 'ok', blocks: [], status: 'done', costUsd: 0.5 });
   await tick();
-  assert.equal(posts.at(-1).url, '/api/ask/threads/ask_00000001/stop');
-  dock.pushAskFrame({ type: 'ask-done', threadId: 'ask_00000001', messageId: 'msg_b0000009', seq: 2, text: 'stopped', blocks: [], status: 'stopped', costUsd: 0.5 });
-  await tick();
-  assert.deepEqual(shown(), [true, false, true]);
-  assert.equal(host.querySelector('.dsc-cost').textContent, '$0.50');
+  assert.deepEqual(busy, [false, true, false]);
+  assert.equal(host.querySelector('.dsc-sr').textContent, 'Reply finished.');
 });
-test('a picked file rides the next message and clears once it is in; a refused send keeps it', async () => {
-  const { host, win, posts, send, tick } = await rigDock({});
-  const picker = host.querySelector('.dsc-file-input');
-  Object.defineProperty(picker, 'files', { value: [new win.File(['# hi'], 'notes.md', { type: 'text/markdown' })], configurable: true });
-  picker.dispatchEvent(new win.Event('change'));
-  await tick();
-  await tick();
-  assert.equal(host.querySelector('.dsc-files .ask-chip-name').textContent, 'notes.md');
-  await send('Use this', { refuse: 'Not sent' });
-  assert.equal(host.querySelectorAll('.dsc-files .ask-chip').length, 1);
-  await send('Use this');
-  assert.deepEqual(posts.at(-1).body.attachments.map((a) => a.name), ['notes.md']);
-  assert.equal(host.querySelector('.dsc-files').hidden, true);
-});
-test('in the real app: a design with no thread GETs nothing for it, odd answers never throw, and the empty chat asks what to build', async () => {
+test('in the real app: a design with no thread GETs nothing for it, and odd answers never throw', async () => {
   const { doc, win } = rig();
   const errors = [];
   win.addEventListener('error', (e) => { errors.push(e.message); });
@@ -392,95 +359,40 @@ test('in the real app: a design with no thread GETs nothing for it, odd answers 
   doc.body.appendChild(host);
   const urls = [];
   const fetch = async (url) => { urls.push(url); return { ok: true, status: 200, json: async () => ({ config: { projects: [] } }) }; };
-  const dock = createDesignChat({ doc, host, design: { id: DID, threadId: null, kind: 'web', status: 'done' }, fetch, sendWs: () => {} });
+  const dock = createDesignChat({ doc, host, design: { id: DID, threadId: null, kind: 'web', status: 'done' }, fetch, sendWs: () => {}, initial: { text: 'Hi' } });
   docks.push(dock);
   await settle();
-  assert.equal(host.querySelector('.dsc-input').placeholder, 'Describe what to build…');
   dock.onHello();
   dock.pushAskFrame({ type: 'ask-history-cleared' });
   dock.pushDesignFrame({ type: 'design-build', designId: DID, buildId: 7, status: null });
   dock.addPin(null);
-  dock.repaint();
-  host.querySelector('.dsc-input').value = 'Hi';
-  host.querySelector('.dsc-send').click();
   await settle();
   assert.equal(urls.some((u) => /\/api\/ask\/threads\/null/.test(u)), false);
   assert.equal(host.querySelector('.dsc-note').hidden, false, 'the refusal shows in the dock');
-  assert.equal(host.querySelector('.dz-pics').hidden, true);
+  assert.equal(dock.composer.endNodes[0].querySelector('.dz-pics').hidden, true);
   assert.deepEqual(errors, []);
 });
-test('thread cards survive frames that change nothing they show; a design-delta repaints nothing; hello reloads the thread', async () => {
-  const { dock, host, tick, gets } = await rigDock({ messages: [{ id: 'm0', role: 'user', text: 'A page', blocks: [], status: 'done' }, assistantWith(
+test('cards survive frames that change nothing they show; a design-delta repaints nothing; hello reloads the thread', async () => {
+  const { dock, host, tick, gets, paints } = await rigDock({ messages: [assistantWith(
     { kind: 'card', id: 'card_1', state: 'asking', card: { type: 'design-questions', heading: 'H', questions: [Q] } }, ROUND_2)] });
   const q = host.querySelector('section.chat-rc-q');
   const round = host.querySelector('.dsc-round');
   q.querySelector('.qopt[data-value="plain"]').click();
+  let before = paints();
   dock.pushAskFrame({ type: 'ask-title', threadId: 'ask_00000001', title: 'x' });
   await tick();
+  assert.ok(paints() > before, 'repainted');
   assert.equal(host.querySelector('section.chat-rc-q'), q, 'the same card');
   assert.equal(host.querySelector('.dsc-round'), round, 'the same receipt row');
   assert.ok(q.querySelector('.qopt.sel'));
-  const user = host.querySelector('.dsc-user');
+  before = paints();
   dock.pushDesignFrame({ type: 'design-delta', designId: DID, buildId: 'b_1', agentId: 'a_1', sectionId: 'hero', text: 'x' });
   await tick();
-  assert.equal(host.querySelector('.dsc-user'), user, 'no repaint');
-  const before = gets.filter((u) => u === '/api/ask/threads/ask_00000001').length;
+  assert.equal(paints(), before, 'no repaint');
+  const loads = gets.filter((u) => u === '/api/ask/threads/ask_00000001').length;
   dock.onHello();
   await tick();
-  assert.equal(gets.filter((u) => u === '/api/ask/threads/ask_00000001').length, before + 1);
-});
-test('css: the input restates its focus over the global textarea rules', () => {
-  const rules = cssRules(readFileSync(new URL('../ui/public/design/design.css', import.meta.url), 'utf8'));
-  const focus = rules.find((r) => r.sel === '.dz-input:focus,.dz-input:focus-visible');
-  assert.ok(focus && /outline:none;/.test(focus.body) && /background:transparent;/.test(focus.body), 'views.css textarea:focus (0,1,1) beats .dz-input');
-});
-
-// p7t1 board pass (plan Task 15 Step 6): the mockup's chat column (boards BuildCalm, Done, Change, Question) shows no
-// tool line for the design tools; their receipt row, question card or notice stands for them.
-test('the design tools leave no tool line: their receipt row or card stands for them; a failed one and other tools keep theirs', async () => {
-  const { host } = await rigDock({ messages: [{ ...assistantWith(
-    { kind: 'tool', id: 't1', name: 'mcp__worca__start_design_build', input: { brief: 'b' }, status: 'done' },
-    { kind: 'card', id: 'card_1', state: 'running', card: { type: 'design-round', round: 1, baseVersion: 0, agents: 0, summary: 's' } },
-    { kind: 'tool', id: 't2', name: 'mcp__worca__change_design', input: {}, status: 'running' },
-    { kind: 'tool', id: 't3', name: 'mcp__worca__design_questions', input: {}, status: 'done' },
-    { kind: 'tool', id: 't4', name: 'mcp__worca__get_design', input: {}, status: 'done' },
-    { kind: 'tool', id: 't5', name: 'mcp__worca__change_design', input: {}, status: 'error', error: 'a build is running' },
-  ), text: 'Changing the hero only.' }] });
-  // The calls that remain fold into ONE row that says what they did in a sentence; nothing else of them shows.
-  assert.deepEqual([...host.querySelector('.dsc-reply').children].map((n) => n.className), [
-    'dsc-round dz-reply dz-reply-meta', 'dsc-steps dz-reply-meta', 'dsc-text dz-reply']);
-  assert.equal(host.querySelector('.dsc-steps-text').textContent, 'Looked at the design and one more thing · 1 failed');
-  assert.equal(host.querySelectorAll('.dsc-tool').length, 0, 'closed: no tool line');
-});
-test('a Simple dock gets the steps sentence alone, with nothing to open (tool rows are Advanced, as Ask\'s)', async () => {
-  const { host, doc, dock, tick } = await rigDock({ messages: [{ ...assistantWith(
-    { kind: 'tool', id: 't1', name: 'mcp__worca__get_design', input: {}, status: 'done' }), text: 'x' }] });
-  doc.documentElement.dataset.level = 'simple';
-  dock.repaint();
-  await tick();
-  assert.equal(host.querySelector('.dsc-steps-head').tagName, 'DIV');
-  assert.equal(host.querySelector('.dsc-steps-chev'), null);
-});
-test('the folded steps row opens from Advanced on, shows each call, and stays open across a repaint', async () => {
-  const { host, doc, dock, tick } = await rigDock({ messages: [{ ...assistantWith(
-    { kind: 'tool', id: 't1', name: 'mcp__worca__get_design', input: {}, status: 'done' },
-    { kind: 'tool', id: 't2', name: 'mcp__worca__read_attachment', input: { id: 'att_1' }, status: 'done' },
-    { kind: 'tool', id: 't3', name: 'mcp__worca__read_attachment', input: { id: 'att_2' }, status: 'done' },
-    { kind: 'tool', id: 't4', name: 'Read', input: {}, status: 'done' },
-  ), text: 'A landing page.' }] });
-  doc.documentElement.dataset.level = 'advanced';
-  dock.repaint();
-  await tick();
-  const head = host.querySelector('button.dsc-steps-head');
-  assert.equal(head.querySelector('.dsc-steps-text').textContent, 'Looked at the design, 2 attachments and a file');
-  assert.equal(head.getAttribute('aria-expanded'), 'false');
-  head.click();
-  await tick();
-  assert.equal(host.querySelector('.dsc-steps-head').getAttribute('aria-expanded'), 'true');
-  assert.deepEqual([...host.querySelectorAll('.dsc-steps-body .dsc-tool')].map((n) => n.textContent), ['get design', 'read attachment', 'read attachment', 'Read']);
-  dock.pushAskFrame({ type: 'ask-title', threadId: 'ask_00000001', title: 'x' });
-  await tick();
-  assert.equal(host.querySelectorAll('.dsc-steps-body .dsc-tool').length, 4, 'still open');
+  assert.equal(gets.filter((u) => u === '/api/ask/threads/ask_00000001').length, loads + 1);
 });
 test('a running build is told in sentences: milestones in the thread, what happens now on the composer line', async () => {
   const { host, dock, tick } = await rigDock({ design: { status: 'planning', currentBuild: 'b_1' }, messages: [] });
@@ -505,113 +417,28 @@ test('a running build is told in sentences: milestones in the thread, what happe
   assert.equal(host.querySelector('.dsc-build'), null, 'the receipt row speaks for a finished round');
   assert.equal(host.querySelector('.dsc-act').hidden, true);
 });
-// p7t1 live check: every design frame repainted the thread and pulled it to its end (a reader could not scroll up
-// during a build), and a growing composer (a pin chip, a longer draft) hid the thread's last rows (board Done).
-function geometry(host, h = 1000, c = 400) {
-  const sc = host.querySelector('.dsc-scroll');
-  const g = { h, c };
-  Object.defineProperty(sc, 'scrollHeight', { configurable: true, get: () => g.h });
-  Object.defineProperty(sc, 'clientHeight', { configurable: true, get: () => g.c });
-  const scrollTo = (top, win) => { sc.scrollTop = top; sc.dispatchEvent(new win.Event('scroll')); };
-  return { sc, g, scrollTo };
-}
-test('a reader scrolled up stays put while build frames arrive; sending brings the thread to its end', async () => {
-  const { dock, host, win, tick, send } = await rigDock({ messages: [{ id: 'm0', role: 'user', text: 'A page', blocks: [], status: 'done' }] });
-  const { sc, scrollTo } = geometry(host);
-  scrollTo(0, win);
-  dock.pushDesignFrame({ type: 'design-agent', designId: DID, buildId: 'b_1', agentId: 'a_1', status: 'writing' });
-  dock.pushDesignFrame({ type: 'design-build', designId: DID, buildId: 'b_1', status: 'building' });
-  await tick();
-  assert.equal(sc.scrollTop, 0, 'a frame never pulls a reader down');
-  await send('Make it bolder');
-  assert.equal(sc.scrollTop, 1000, 'the person\'s own message is in view');
-});
-test('a thread read at its end stays there when the composer grows; a reader scrolled up is not moved', async () => {
-  const { dock, host, win, tick } = await rigDock({ messages: [{ id: 'm0', role: 'user', text: 'A page', blocks: [], status: 'done' }] });
-  const { sc, g, scrollTo } = geometry(host);
-  scrollTo(600, win);
-  g.c = 360;                                                   // a chip takes 40px of the column
-  dock.addPin({ id: 'hero', path: 'main > h1', tag: 'h1', text: 't', html: '<h1>', label: 'Hero · h1' });
-  await tick();
-  assert.equal(sc.scrollTop, 1000, 'the chip does not hide the last rows');
-  scrollTo(640, win);
-  g.c = 330;                                                   // a second line of draft
-  const input = host.querySelector('.dsc-input');
-  input.value = 'Make Fleet the first card\nand show annual prices.';
-  input.dispatchEvent(new win.Event('input', { bubbles: true }));
-  assert.equal(sc.scrollTop, 1000, 'a longer draft does not hide them either');
-  scrollTo(100, win);
-  g.c = 300;
-  input.value = 'Make Fleet the first card\nand show annual prices,\nand keep the rest.';
-  input.dispatchEvent(new win.Event('input', { bubbles: true }));
-  assert.equal(sc.scrollTop, 100, 'a reader scrolled up stays where they are');
-});
-test('a thread read at its end follows streamed text, a finished reply, a note and a removed file', async () => {
-  const { dock, host, win, tick } = await rigDock({ patchError: 'design not found', messages: [{ id: 'm0', role: 'user', text: 'A page', blocks: [], status: 'done' }] });
-  const sc = host.querySelector('.dsc-scroll');
-  const thread = host.querySelector('.dsc-thread');
-  let c = 400;
-  // The thread grows with its text, so a repaint that adds words moves the end.
-  Object.defineProperty(sc, 'scrollHeight', { configurable: true, get: () => 1000 + thread.textContent.length });
-  Object.defineProperty(sc, 'clientHeight', { configurable: true, get: () => c });
-  const atEnd = () => { sc.scrollTop = sc.scrollHeight - c; sc.dispatchEvent(new win.Event('scroll')); };
-  dock.pushAskFrame({ type: 'ask-start', threadId: 'ask_00000001', messageId: 'msg_b0000009', userMessageId: 'msg_u0000009', seq: 1 });
-  await tick();
-  atEnd();
-  dock.pushAskFrame({ type: 'ask-delta', threadId: 'ask_00000001', messageId: 'msg_b0000009', seq: 2, text: 'Changing the hero heading only.' });
-  await tick();
-  assert.equal(sc.scrollTop, sc.scrollHeight, 'streamed text');
-  atEnd();
-  dock.pushAskFrame({ type: 'ask-done', threadId: 'ask_00000001', messageId: 'msg_b0000009', seq: 3, text: 'Changing the hero heading only, and its subline.', blocks: [], status: 'done', costUsd: 0.02 });
-  await tick();
-  assert.equal(sc.scrollTop, sc.scrollHeight, 'a finished reply');
-  atEnd();
-  c = 380;                                                     // the refusal note takes a line above the box
-  host.querySelector('.dsc-fast input').click();
-  await tick();
-  assert.equal(host.querySelector('.dsc-note').textContent, 'design not found');
-  assert.equal(sc.scrollTop, sc.scrollHeight, 'a note');
-  const picker = host.querySelector('.dsc-file-input');
-  Object.defineProperty(picker, 'files', { value: [new win.File(['# hi'], 'notes.md', { type: 'text/markdown' })], configurable: true });
-  picker.dispatchEvent(new win.Event('change'));
-  await tick();
-  await tick();
-  atEnd();
-  c = 420;                                                     // the file row goes away
-  host.querySelector('.dsc-files .ask-chip-x').click();
-  assert.equal(sc.scrollTop, sc.scrollHeight, 'a removed file');
-});
-test('css: the mockup chat column\'s head gap, flush reply paragraphs, and the ask card\'s block padding and question size', () => {
-  const rules = cssRules(readFileSync(new URL('../ui/public/design/design.css', import.meta.url), 'utf8'));
+test('css: the mockup chat column\'s head gap, and the ask card\'s block padding and question size', () => {
+  const rules = styleRules();
   const body = (sel) => rules.find((r) => r.sel === sel)?.body ?? '';
   assert.match(body('.dz-chat .chat-head'), /gap:6px;/, 'canvas-src-design.css:17');
-  assert.match(body('.dsc-text>:first-child'), /margin-top:0;/, '.ask-md p (ask-worca-live.css) adds 6px above the reply');
-  assert.match(body('.dsc-text>:last-child'), /margin-bottom:0;/, '.ask-md p adds 6px below the reply');
   assert.match(body('.dz-chat .chat-rc-q .qblock'), /padding:14px;/, 'canvas-src-design.css:132');
   assert.match(body('.dz-chat .chat-rc-q .qtext'), /font-size:var\(--fs-body\);/, 'canvas-src-design.css:133');
 });
 
-/** A markdown stand-in that draws `[label](href)` as a link. */
-const linkMd = (text, el) => {
-  const m = /\[([^\]]+)\]\(([^)]+)\)/.exec(text);
-  if (!m) { el.textContent = text; return; }
-  const a = el.ownerDocument.createElement('a');
-  a.setAttribute('href', m[2]);
-  a.textContent = m[1];
-  el.replaceChildren(text.slice(0, m.index), a, text.slice(m.index + m[0].length));
-};
-const LINKED = [{ id: 'msg_u0000001', role: 'user', text: 'A page', blocks: [], status: 'done' },
-  { id: 'msg_a0000901', role: 'assistant', text: 'Read [the brief](https://example.com/b) first.', blocks: [], status: 'done', costUsd: 0.02 }];
-/** M5's frames on a building design change nothing the dock shows: the thread, the reply's markdown and the focus in it
- *  stay as they are. `extra` adds to the dock's options. */
-async function m5Untouched(extra = {}) {
-  const { dock, host, doc, win, md, tick } = await rigDock({ renderMarkdown: linkMd, design: { status: 'building', currentBuild: 'b_1' }, messages: LINKED, ...extra });
-  const reply = host.querySelector('.dsc-reply');
-  const link = reply.querySelector('a');
-  link.focus();
-  const calls = md.calls;
+async function askedBy9({ dock, host, tick }) {
+  dock.pushDesignFrame({ type: 'design-question', designId: DID, buildId: 'b_1', agentId: 'a_9', askId: 'as_9', job: 'Hero', heading: 'Hero needs a decision', questions: [Q] });
+  await tick();
+  return host.querySelector('section.chat-rc-q');
+}
+async function untouched(extra = {}) {
+  const r = await rigDock({ design: { status: 'building', currentBuild: 'b_1' }, ...extra });
+  const { dock, host, doc, win, tick, paints } = r;
+  const card = await askedBy9(r);
+  const pick = card.querySelector('.qopt[data-value="plain"]');
+  pick.focus();
+  const before = paints();
   let touched = 0;
-  const mo = new win.MutationObserver((rs) => { touched += rs.length; });   // counted here: a callback takes the records
+  const mo = new win.MutationObserver((rs) => { touched += rs.length; });
   mo.observe(host.querySelector('.dsc-thread'), { childList: true, subtree: true });
   const f = { designId: DID, buildId: 'b_1' };
   dock.pushDesignFrame({ ...f, type: 'design-file', path: 'index.html', sectionId: 'hero', part: 'html', rev: 2, sha256: 'x', bytes: 4, text: '<h1>' });
@@ -622,33 +449,26 @@ async function m5Untouched(extra = {}) {
   touched += mo.takeRecords().length;
   mo.disconnect();
   assert.equal(touched, 0, 'the thread was not touched');
-  assert.equal(host.querySelector('.dsc-reply'), reply);
-  assert.equal(doc.activeElement, link, 'the focus stays on the link');
-  assert.equal(md.calls, calls, 'no markdown redone');
+  assert.equal(paints(), before, 'nothing repainted');
+  assert.equal(host.querySelector('section.chat-rc-q'), card);
+  assert.equal(doc.activeElement, pick, 'the focus stays on the option');
 }
-test('M5: build frames that change nothing the dock shows leave the thread, a reply\'s markdown and the focus in it alone', () => m5Untouched());
-test('M5 with a picture log: an empty log adds no repaint to the same frames', () => m5Untouched({ pictures: createPictureLog({ designId: DID }) }));
-test('M5: a repaint keeps an unchanged reply (node, markdown, selection, focus); a changed reply and loaded markdown draw it again', async () => {
-  const { dock, host, doc, md, tick } = await rigDock({ renderMarkdown: linkMd, messages: LINKED });
-  const reply = host.querySelector('.dsc-reply');
-  const link = reply.querySelector('a');
-  link.focus();
-  doc.getSelection().selectAllChildren(link);
-  const calls = md.calls;
-  dock.pushAskFrame({ type: 'ask-title', threadId: 'ask_00000001', title: 'x' });   // a frame that repaints the thread
-  await tick();
-  assert.equal(host.querySelector('.dsc-reply'), reply);
-  assert.equal(md.calls, calls);
-  assert.equal(doc.activeElement, link);
-  assert.equal(String(doc.getSelection()), 'the brief', 'a repaint keeps a reader\'s selection');
-  dock.pushAskFrame({ type: 'ask-message', threadId: 'ask_00000001', message: { ...LINKED[1], costUsd: 0.05 } });
-  await tick();
-  assert.notEqual(host.querySelector('.dsc-reply'), reply, 'a changed reply is drawn again');
-  assert.equal(host.querySelector('.dsc-cost').textContent, '$0.05');
-  const now = md.calls;
-  dock.repaint();                                   // app.js: marked finished loading
-  await tick();
-  assert.equal(md.calls, now + 1, 'loaded markdown draws every reply again');
+test('build frames that change nothing the dock shows leave the thread, its question and the focus in it alone', () => untouched());
+test('with a picture log: an empty log adds no repaint to the same frames', () => untouched({ pictures: createPictureLog({ designId: DID }) }));
+test('a repaint keeps what is already in the thread: the node, a selection and the focus in it', async () => {
+  const r = await rigDock({ withPlanList: true });
+  const card = await askedBy9(r);
+  const pick = card.querySelector('.qopt[data-value="plain"]');
+  pick.focus();
+  r.doc.getSelection().selectAllChildren(card.querySelector('.chat-rc-q-head'));
+  const before = r.paints();
+  r.dock.pushDesignFrame({ type: 'design-question', designId: DID, buildId: 'b_1', agentId: 'a_2', askId: 'as_2', job: 'Pricing', heading: 'H2', questions: [Q] });
+  await r.tick();
+  assert.ok(r.paints() > before, 'repainted');
+  assert.deepEqual([...r.host.querySelectorAll('section.chat-rc-q .chat-rc-q-head')].map((n) => n.textContent), ['Hero needs a decision', 'H2']);
+  assert.equal(r.host.querySelector('section.chat-rc-q'), card);
+  assert.equal(r.doc.activeElement, pick);
+  assert.equal(String(r.doc.getSelection()), 'Hero needs a decision', 'a repaint keeps a reader\'s selection');
 });
 test('M5: a frame that changes what the dock shows still repaints: a build that ends brings Back, and so does a snapshot (minor 1)', async () => {
   const r = await rigDock({ design: { status: 'building', currentBuild: 'b_1' }, messages: [assistantWith(ROUND_2)] });
@@ -661,81 +481,78 @@ test('M5: a frame that changes what the dock shows still repaints: a build that 
   await s.tick();
   assert.ok(s.host.querySelector('.dsc-back'), 'the snapshot\'s build.status counts');
 });
-test('M5: a reused reply keeps its clarifying card cached: a pick survives a later change to the reply', async () => {
-  const card = { kind: 'card', id: 'card_1', state: 'asking', card: { type: 'design-questions', heading: 'H', questions: [Q] } };
+test('a pick in a question card survives a change to the message around it; an answer or a close draws the card again', async () => {
+  const card = { kind: 'card', id: 'card_1', state: 'asking', card: { type: 'design-questions', heading: 'H', summary: 'H', questions: [Q] } };
   const row = { id: 'msg_a0000902', role: 'assistant', text: 'Pick one', blocks: [card], status: 'done' };
-  const { dock, host, tick } = await rigDock({ messages: [row] });
+  const { host, pushMessage } = await rigDock({ messages: [row] });
   const q = host.querySelector('section.chat-rc-q');
   q.querySelector('.qopt[data-value="plain"]').click();
-  dock.pushAskFrame({ type: 'ask-title', threadId: 'ask_00000001', title: 'x' });     // the reply is reused
-  await tick();
-  dock.pushAskFrame({ type: 'ask-message', threadId: 'ask_00000001', message: { ...row, costUsd: 0.05 } });   // then drawn again
-  await tick();
+  await pushMessage({ ...row, costUsd: 0.05 });
   assert.equal(host.querySelector('section.chat-rc-q'), q, 'the same card element');
   assert.ok(q.querySelector('.qopt.sel'));
-});
-// A finished reply changes through `ask-message` only (what flipCard broadcasts): ask-model drops a job frame such as
-// `ask-card` for a done row. Each push changes ONE field of the cached reply's signature (assistantRow), so a field
-// left out of it keeps the old element and that step's assertion fails.
-test('M5: a finished reply is drawn again when its card is answered or closed, or its text, status, stop reason or error changes', async () => {
-  const card = { kind: 'card', id: 'card_1', state: 'asking', card: { type: 'design-questions', heading: 'H', summary: 'H', questions: [Q] } };
-  let row = { id: 'msg_a0000904', role: 'assistant', text: 'Pick one', blocks: [card], status: 'done', reason: null };
-  const { dock, host, tick } = await rigDock({ messages: [row] });
-  const push = async (patch) => {
-    row = { ...row, ...patch };
-    dock.pushAskFrame({ type: 'ask-message', threadId: 'ask_00000001', message: row });
-    await tick();
-  };
-  const err = () => host.querySelector('.dsc-reply .dsc-err')?.textContent ?? null;
-  assert.ok(host.querySelector('section.chat-rc-q [data-qpanel-submit]'), 'asking: live buttons');
-  await push({ blocks: [{ ...card, state: 'answered', card: { ...card.card, answers: [{ id: 'tone', value: 'bold' }] } }] });
+  await pushMessage({ ...row, blocks: [{ ...card, state: 'answered', card: { ...card.card, answers: [{ id: 'tone', value: 'bold' }] } }] });
   assert.ok(host.querySelector('.chat-q.is-answered .qopt.sel[data-value="bold"]'), 'answered: its pick shows');
   assert.equal(host.querySelector('[data-qpanel-submit]'), null, 'and no live buttons are left');
-  await push({ blocks: [{ ...card, state: 'closed' }] });
+  await pushMessage({ ...row, blocks: [{ ...card, state: 'closed' }] });
   assert.equal(host.querySelector('.chat-q.is-closed .chat-rc-receipt')?.textContent, 'Not answered');
-  await push({ text: 'Going with the bold tone.' });
-  assert.equal(host.querySelector('.dsc-reply .dsc-text').textContent, 'Going with the bold tone.');
-  assert.equal(err(), null);
-  await push({ status: 'error' });
-  assert.equal(err(), 'The reply failed.');
-  await push({ reason: 'max_budget' });                       // before errorMessage: the error line prefers it
-  assert.equal(err(), 'max_budget');
-  await push({ errorMessage: 'The engine stopped answering' });
-  assert.equal(err(), 'The engine stopped answering');
 });
-test('M5: a streaming reply shows its text as it comes; a snapshot of another build changes nothing', async () => {
+test('a snapshot of another build changes nothing', async () => {
   const { dock, host, tick } = await rigDock({ design: { status: 'building', currentBuild: 'b_1' }, messages: [assistantWith(ROUND_2)] });
-  dock.pushAskFrame({ type: 'ask-start', threadId: 'ask_00000001', messageId: 'msg_b0000009', userMessageId: 'msg_u0000009', seq: 1 });
-  dock.pushAskFrame({ type: 'ask-delta', threadId: 'ask_00000001', messageId: 'msg_b0000009', seq: 2, text: 'Changing the hero' });
-  await tick();
-  assert.equal(host.querySelector('.dsc-text').textContent, 'Changing the hero');
-  dock.pushAskFrame({ type: 'ask-delta', threadId: 'ask_00000001', messageId: 'msg_b0000009', seq: 3, text: ' only.' });
-  await tick();
-  assert.equal(host.querySelector('.dsc-text').textContent, 'Changing the hero only.');
   dock.pushDesignFrame({ type: 'design-snapshot', designId: DID, buildId: 'b_0', seq: 0, build: { status: 'done' }, questions: [] });
   await tick();
   assert.equal(host.querySelector('.dsc-back'), null, 'an older build\'s snapshot says nothing of this round');
 });
-test('initial: the first message and its files go through the dock once; a refusal leaves it in the input', async () => {
+test('initial: the first message and its files go up once, and nothing comes back; a dock destroyed before its thread loads sends nothing', async () => {
   const file = { name: 'logo.png', bytes: 3, dataBase64: 'UE5H', attKind: 'image', mime: 'image/png' };
-  const { host, posts, tick } = await rigDock({ initial: { text: 'A page', files: [file] } }); await tick();
-  const sent = posts.filter((p) => /\/messages$/.test(p.url));
-  assert.equal(sent.length, 1); assert.equal(sent[0].body.attachments[0].name, 'logo.png');
-  const refused = await rigDock({ initial: { text: 'A page', files: [] }, refuse: 'You have not added your key yet.' }); await refused.tick();
-  assert.equal(refused.host.querySelector('.dsc-input').value, 'A page');
-  assert.equal(refused.host.querySelector('.dsc-note').textContent, 'You have not added your key yet.');
-  assert.ok(host);
-});
-test('initial: the sent message leaves the input and its chips; a dock destroyed before its thread loads sends nothing', async () => {
-  const file = { name: 'logo.png', bytes: 3, dataBase64: 'UE5H', attKind: 'image', mime: 'image/png' };
-  const { host, posts, tick } = await rigDock({ initial: { text: 'A page', files: [file] } }); await tick();
+  const { host, posts, givenBack, tick } = await rigDock({ initial: { text: 'A page', files: [file, { name: 'no-bytes.png' }] } }); await tick();
   assert.deepEqual(posts.filter((p) => /\/messages$/.test(p.url)).map((p) => [p.body.text, p.body.attachments]), [['A page', [{ name: 'logo.png', dataBase64: 'UE5H' }]]]);
-  assert.deepEqual([host.querySelector('.dsc-input').value, host.querySelectorAll('.dsc-files .ask-chip').length], ['', 0]);
+  assert.deepEqual([givenBack, host.querySelector('.dsc-note').hidden], [[], true]);
   const gone = await rigDock({ initial: { text: 'A page', files: [] }, destroyNow: true }); await gone.tick();
-  assert.deepEqual(gone.posts, []);
+  assert.deepEqual([gone.posts, gone.givenBack], [[], []]);
+});
+test('a pin on the first message goes up with it and is cleared from dock and stage once it is in; a refusal keeps it', async () => {
+  const pinNow = { id: 'hero', path: 'main > h1', tag: 'h1', text: 'Hi', html: '<h1>' };
+  const sent = await rigDock({ initial: { text: 'A page', files: [] }, pinNow }); await sent.tick();
+  assert.deepEqual(sent.posts.filter((p) => /\/messages$/.test(p.url)).map((p) => p.body.design.pins.map((x) => x.id)), [['hero']]);
+  assert.deepEqual([sent.host.querySelectorAll('.dsc-pin').length, sent.unpins], [0, [['hero', 'main > h1']]]);
+  const refused = await rigDock({ initial: { text: 'A page', files: [] }, pinNow, refuse: 'Not now.' }); await refused.tick();
+  assert.deepEqual([refused.host.querySelectorAll('.dsc-pin').length, refused.unpins], [1, []]);
 });
 
-// 2026-11-10: design_questions' `fields` shape. The card is the ask-forms renderer inside the ask-card grammar.
+test('a refused first message gives its words back to the chat\'s composer, and the note says why', async () => {
+  const { host, givenBack, tick } = await rigDock({ initial: { text: 'A page', files: [] }, refuse: 'You have not added your key yet.' }); await tick();
+  assert.deepEqual(givenBack, ['A page']);
+  assert.equal(host.querySelector('.dsc-note').textContent, 'You have not added your key yet.');
+});
+test('the focus never falls to the page: the last pin\'s ×, a closed question and a viewer whose tile is gone hand it to the thread', async () => {
+  const pictures = createPictureLog({ designId: DID });
+  const r = await rigDock({ design: { status: 'building', currentBuild: 'b_1' }, pictures });
+  const { dock, host, doc, win, tick } = r;
+  const thread = host.querySelector('.dsc-thread');
+  const x = () => host.querySelector('.dsc-pin-x');
+  dock.addPin({ id: 'hero', path: 'p', tag: 'h1', text: 't', html: 'h' });
+  dock.addPin({ id: 'price', path: 'p', tag: 'h2', text: 't', html: 'h' });
+  x().focus(); x().click();
+  assert.equal(doc.activeElement, x(), 'the × now in its place');
+  x().click();
+  assert.equal(doc.activeElement, thread, 'the last pin went');
+  const card = await askedBy9(r);
+  card.querySelector('.qopt').focus();
+  dock.pushDesignFrame({ type: 'design-agent', designId: DID, buildId: 'b_1', agentId: 'a_9', status: 'writing' }); await tick();
+  assert.equal(card.isConnected, false);
+  assert.equal(doc.activeElement, thread, 'the question closed under the focus');
+  const f = { designId: DID, buildId: 'b_1', round: 1 };
+  dock.pushDesignFrame({ ...f, type: 'design-build', status: 'building', kind: 'first', waiting: 0 });
+  const made = { ...f, type: 'design-picture', id: 1, name: 'hero-studio', shape: 'wide', state: 'made', prompt: 'p', file: 'assets/made/hero-studio.png', w: 384, h: 256, model: 'm', costUsd: 0.04, ms: 5 };
+  pictures.push(made); dock.pushDesignFrame(made); await tick();
+  const tile = host.querySelector('.dsc-build button.dsc-pic');
+  tile.focus(); tile.click();
+  dock.pushDesignFrame({ ...f, type: 'design-build', status: 'done', kind: 'first', waiting: 0 }); await tick();
+  assert.equal(tile.isConnected, false);
+  doc.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.deepEqual([doc.querySelector('.dz-pic-modal'), doc.activeElement === thread], [null, true]);
+});
+
 const FORM = {
   answerSchema: { type: 'object', required: ['name', 'tone'], properties: {
     name: { type: 'string', maxLength: 2000 }, tone: { type: 'string', enum: ['calm', 'bold'] }, dark: { type: 'boolean', default: false } } },
@@ -789,15 +606,13 @@ test('Pictures in the dock: asked for when the dock is made and at each open, re
   assert.equal(imagesGets(), 2);
   const sw = host.querySelector('.dz-pics-on input[role=switch]');
   assert.equal(sw.checked, true);
-  sw.click(); sw.click();                                // the second press finds the switch held: no second PATCH
+  sw.click(); sw.click();
   assert.equal(sw.disabled, true, 'held while the PATCH is out');
   await tick();
   assert.deepEqual(posts.filter((p) => p.method === 'PATCH'), [{ url: `/api/design/${DID}`, method: 'PATCH', body: { pictures: false } }]);
   assert.deepEqual([sw.checked, sw.disabled, host.querySelector('.dsc-note').hidden], [false, false, true], 'a saved change stays and frees the switch');
-  // A refusal flips back, says why and frees the switch: the route's own words (routes.mjs ≈96), the status when the
-  // body has none, and a request that never got an answer.
   for (const [o, words] of [[{ patchError: 'design not found' }, 'design not found'], [{ patchStatus: 502 }, 'The Pictures switch was not saved (HTTP 502).'],
-    [{ patchThrow: true }, 'The Pictures switch was not saved.']]) {
+    [{ patchThrow: true }, `The Pictures switch may not have been saved. ${UNREACHABLE_DETAIL}`]]) {
     const r = await rigDock({ design: { pictures: false }, images, ...o });
     const sw2 = r.host.querySelector('.dz-pics-on input[role=switch]');
     sw2.click();
@@ -807,11 +622,9 @@ test('Pictures in the dock: asked for when the dock is made and at each open, re
   }
 });
 
-// The gear's Sound row (SPEC U6): after the Pictures row with its own divider, for a video where sound is available.
 const ON_CALM = { on: true, voice: { id: 'mock-voice-1', name: 'Ana' }, music: { kind: 'calm' } };
 const VIDEO = { kind: 'video' };
 const soundBody = (sound) => ({ available: true, sound, tracks: null });
-/** The row as a person sees it: [its divider shown, the row shown, label, summary, button]. */
 function soundSeen(host) {
   const row = host.querySelector('.dz-sound-row');
   return [!row.previousElementSibling.hidden, !row.hidden, row.querySelector('.switch-label').textContent,
@@ -849,19 +662,19 @@ test('the Sound row keeps its last good answer through a failed request, paints 
   const toggle = async () => { gear.click(); await r.tick(); };
   for (const fail of [(reply) => reply(500, { error: 'boom' }), () => { throw new TypeError('Failed to fetch'); }, (reply) => reply(200, { config: { projects: [] } })]) {
     r.setSound(fail);
-    await toggle(); await toggle();                      // open (asks), close
+    await toggle(); await toggle();
     assert.deepEqual(soundSeen(r.host), [true, true, 'Sound', 'Ana · Calm', 'Change']);
   }
   let release = null;
   r.setSound((reply) => new Promise((res) => { release = () => res(reply(200, soundBody(null))); }));
-  await toggle();                                        // open: the ask is held
+  await toggle();
   r.setSound(soundBody({ ...ON_CALM, voice: { id: 'mock-voice-2', name: 'Ben' } }));
-  await toggle(); await toggle();                        // close, open: a newer ask, answered
+  await toggle(); await toggle();
   assert.equal(r.host.querySelector('.dz-sound-sum').textContent, 'Ben · Calm');
   release(); await r.tick();
   assert.equal(r.host.querySelector('.dz-sound-sum').textContent, 'Ben · Calm', 'the older answer, landing last, is dropped');
   r.setSound({ available: false, sound: null, tracks: null });
-  await toggle(); await toggle();                        // close, open
+  await toggle(); await toggle();
   assert.deepEqual(soundSeen(r.host).slice(0, 2), [false, false]);
 });
 test('Change posts once, held while out: a 201 closes the popover, a 409 closes it with the route\'s words in the note, anything else names the status', async () => {
@@ -871,7 +684,7 @@ test('Change posts once, held while out: a 201 closes the popover, a 409 closes 
   assert.equal(pop.hidden, false);
   const btn = r.host.querySelector('.dz-sound-change');
   btn.click();
-  btn.dispatchEvent(new r.win.Event('click'));           // a second press while the first is out: a plain Event reaches a disabled button
+  btn.dispatchEvent(new r.win.Event('click'));
   assert.equal(btn.disabled, true, 'held while the POST is out');
   await r.tick();
   assert.deepEqual(r.posts.filter((p) => /\/sound\/ask$/.test(p.url)), [{ url: `/api/design/${DID}/sound/ask`, body: {} }]);
@@ -881,7 +694,7 @@ test('Change posts once, held while out: a 201 closes the popover, a 409 closes 
     [{ status: 409, body: { error: 'A sound card is already open in the chat.' } }, 'A sound card is already open in the chat.', true],
     [{ status: 409, body: {} }, 'Sound was not opened (HTTP 409).', true],
     [{ status: 500, body: { error: 'boom' } }, 'Sound was not opened (HTTP 500).', false],
-    ['throw', 'Sound was not opened (HTTP 0).', false],
+    ['throw', `Sound may not have been opened. ${UNREACHABLE_DETAIL}`, false],
   ]) {
     const x = await rigDock({ design: VIDEO, sound: soundBody(null), soundAsk });
     x.host.querySelector('.dz-set-btn').click(); await x.tick();
@@ -896,7 +709,7 @@ test('while a round runs its pictures land at the end of the thread: a quiet til
   const pictures = createPictureLog({ designId: DID });
   const { host, dock, tick } = await rigDock({ design: { status: 'planning', currentBuild: 'b_1' }, messages: [], pictures });
   const f = { designId: DID, buildId: 'b_1' };
-  const feed = (fr) => { pictures.push(fr); dock.pushDesignFrame(fr); };   // the view's order (pushFrame)
+  const feed = (fr) => { pictures.push(fr); dock.pushDesignFrame(fr); };
   dock.pushDesignFrame({ ...f, type: 'design-build', status: 'planning', round: 1, kind: 'first', waiting: 0 });
   const making = { ...f, type: 'design-picture', round: 1, name: 'hero-studio', shape: 'wide', state: 'making', prompt: 'p' };
   feed(making); await tick();
@@ -948,108 +761,64 @@ test('a live tile opens the viewer, one at a time; Escape gives the focus to the
   assert.deepEqual([doc.querySelector('.dz-pic-modal'), focused, unsubs], [null, 0, 1]);
 });
 
-test('the step line counts pictures as the last item of its one list, with one "and"', () => {
-  const t = (name) => ({ kind: 'tool', name, status: 'done' });
-  assert.equal(stepsSentence([t('Read'), t('Grep')], { made: 3 }), 'Looked at 2 files and made 3 pictures');
-  assert.equal(stepsSentence([t('mcp__worca__list_projects'), t('Read'), t('Read'), t('Glob')], { made: 1 }), 'Looked at your projects, 3 files and made 1 picture');
-  assert.equal(stepsSentence(['mcp__worca__get_design', 'mcp__worca__list_projects', 'mcp__worca__read_attachment', 'Read', 'WebSearch'].map(t), { made: 2 }),
-    'Looked at the design, your projects, an attachment, a file, 1 more and made 2 pictures', 'past four the rest fold, the pictures stay');
-  assert.equal(stepsSentence([t('Read'), t('Read')], { made: 2, failed: 1 }), 'Looked at 2 files and made 2 pictures · 1 picture failed');
-  assert.equal(stepsSentence([t('Read'), t('Read')]), 'Looked at 2 files', 'no picture: today\'s line');
-});
 const ROUND = { kind: 'card', id: 'card_1', state: 'done', card: { type: 'design-round', round: 1, kind: 'first', baseVersion: 0, agents: 4, elapsedMs: 220000, costUsd: 1.37, costKnown: true } };
 const rowOf = (name, shape, id, o = {}) => ({ id, buildId: 'b_1', round: 1, name, shape, state: 'made', prompt: `${name} scene`, file: `assets/made/${name}.png`,
   w: 384, h: 256, model: 'gpt-image-2.6-flare', costUsd: 0.04, ms: 5, reason: null, createdAt: `2026-11-11T10:00:0${id}.000Z`, ...o });
 const loaded = (...rows) => { const p = createPictureLog({ designId: DID }); p.load(rows); return p; };
-const THREE = [rowOf('hero-studio', 'wide', 1), rowOf('team-mood', 'square', 2),
-  rowOf('odd-one', 'square', 3, { state: 'failed', file: null, w: null, h: null, costUsd: null, reason: 'the image service refused this description: mock' })];
+const FAILED = rowOf('odd-one', 'square', 3, { state: 'failed', file: null, w: null, h: null, costUsd: null, reason: 'the image service refused this description: mock' });
+const tilesUnder = (cardHost) => {
+  const box = cardHost.querySelector('.dsc-round-box');
+  return box ? [...box.querySelectorAll('.dsc-pics .dsc-pic')].map((n) => n.textContent) : null;
+};
 
-test('after the round: the step line counts its pictures, the strip sits under it, opened it lists each ask', async () => {
-  const { host, doc, dock, tick } = await rigDock({ pictures: loaded(...THREE), messages: [{ ...assistantWith(
-    { kind: 'tool', id: 't1', name: 'mcp__worca__get_design', input: {}, status: 'done' }, ROUND), text: 'Built.' }] });
-  assert.deepEqual([...host.querySelector('.dsc-reply').children].map((n) => n.className),
-    ['dsc-steps dz-reply-meta', 'dsc-pics', 'dsc-round dz-reply dz-reply-meta', 'dsc-text dz-reply']);
-  assert.equal(host.querySelector('.dsc-steps-text').textContent, 'Looked at the design and made 2 pictures · 1 picture failed');
-  assert.deepEqual([...host.querySelectorAll('.dsc-pics .dsc-pic')].map((n) => n.textContent), ['hero-studio', 'team-mood']);
-  doc.documentElement.dataset.level = 'advanced'; dock.repaint(); await tick();
-  host.querySelector('button.dsc-steps-head').click(); await tick();
-  assert.deepEqual([...host.querySelectorAll('.dsc-steps-body > *')].map((n) => n.textContent),
-    ['get design', 'Made hero-studio · wide · $0.04', 'Made team-mood · square · $0.04', 'odd-one: the image service refused this description: mock']);
-  assert.ok(host.querySelector('.dsc-steps-body .dsc-pic-line.is-error'));
+test('after the round: its made pictures sit under its receipt row, a failed ask has no tile; a round with none is the row alone', async () => {
+  const { cardHost } = await rigDock({ pictures: loaded(rowOf('hero-studio', 'wide', 1), rowOf('team-mood', 'square', 2), FAILED), messages: [assistantWith(ROUND, ROUND_2)] });
+  assert.deepEqual([...cardHost('card_1').querySelector('.dsc-round-box').children].map((n) => n.className), ['dsc-round dz-reply dz-reply-meta', 'dsc-pics']);
+  assert.deepEqual(tilesUnder(cardHost('card_1')), ['hero-studio', 'team-mood']);
+  assert.deepEqual([tilesUnder(cardHost('card_2')), cardHost('card_2').firstElementChild.className], [null, 'dsc-round dz-reply dz-reply-meta']);
 });
-test('a round with pictures and no other step gets the line by itself', async () => {
-  const { host } = await rigDock({ pictures: loaded(rowOf('hero-studio', 'wide', 1)), messages: [{ ...assistantWith(
-    { kind: 'tool', id: 't1', name: 'mcp__worca__start_design_build', input: { brief: 'b' }, status: 'done' }, ROUND), text: 'x' }] });
-  assert.deepEqual([...host.querySelector('.dsc-reply').children].map((n) => n.className).slice(0, 3), ['dsc-steps dz-reply-meta', 'dsc-pics', 'dsc-round dz-reply dz-reply-meta']);
-  assert.equal(host.querySelector('.dsc-steps-text').textContent, 'Made 1 picture');
-});
-test('a live round keeps its pictures in the feed; when it ends they move under its step line', async () => {
-  const pictures = loaded(rowOf('hero-studio', 'wide', 1));
-  const { host, dock, tick } = await rigDock({ design: { status: 'building', currentBuild: 'b_1' }, pictures, messages: [{ ...assistantWith({ ...ROUND, state: 'running' }), text: 'x' }] });
+test('a live round keeps its pictures in the feed; when it ends they move under its receipt row', async () => {
+  const { host, dock, tick, cardHost } = await rigDock({ design: { status: 'building', currentBuild: 'b_1' }, pictures: loaded(rowOf('hero-studio', 'wide', 1)), messages: [assistantWith({ ...ROUND, state: 'running' })] });
   const f = { designId: DID, buildId: 'b_1', type: 'design-build', round: 1, kind: 'first', waiting: 0 };
   dock.pushDesignFrame({ ...f, status: 'building' }); await tick();
-  assert.deepEqual([host.querySelectorAll('.dsc-reply .dsc-pic').length, host.querySelectorAll('.dsc-build .dsc-pic').length], [0, 1]);
+  assert.deepEqual([tilesUnder(cardHost('card_1')), host.querySelectorAll('.dsc-build .dsc-pic').length], [null, 1]);
   dock.pushDesignFrame({ ...f, status: 'done' }); await tick();
-  assert.deepEqual([host.querySelectorAll('.dsc-reply .dsc-pic').length, host.querySelector('.dsc-build')], [1, null]);
+  assert.deepEqual([tilesUnder(cardHost('card_1')), host.querySelector('.dsc-build')], [['hero-studio'], null]);
 });
-test('a tile opens the viewer; Escape gives the focus back to the tile, also when a repaint replaced it', async () => {
-  const { host, doc, win, dock, tick } = await rigDock({ pictures: loaded(rowOf('hero-studio', 'wide', 1)), messages: [{ ...assistantWith(ROUND), text: 'x' }] });
-  const old = host.querySelector('button.dsc-pic');
-  old.click();
+test('a tile under a receipt row opens the viewer; Escape gives the focus back to the tile, which a repaint kept', async () => {
+  const { host, doc, win, dock, tick } = await rigDock({ pictures: loaded(rowOf('hero-studio', 'wide', 1)), messages: [assistantWith(ROUND)] });
+  const tile = host.querySelector('button.dsc-pic');
+  tile.click();
   assert.equal(doc.querySelector('.dz-pic-modal h2').textContent, 'hero-studio');
-  dock.repaint(); await tick();
+  dock.pushAskFrame({ type: 'ask-title', threadId: 'ask_00000001', title: 'x' }); await tick();
   doc.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-  assert.deepEqual([doc.querySelector('.dz-pic-modal'), doc.activeElement.dataset.pic, doc.activeElement === old], [null, '1|hero-studio', false]);
+  assert.deepEqual([doc.querySelector('.dz-pic-modal'), doc.activeElement === tile], [null, true]);
 });
-test('a row that lands after the round draws its reply again; opened, an unknown cost and a missing reason read plainly', async () => {
+test('a picture row that lands after the round draws its receipt again with the tile', async () => {
   const pictures = loaded();
-  const { host, doc, dock, tick } = await rigDock({ pictures, messages: [{ ...assistantWith(ROUND), text: 'x' }] });
-  assert.equal(host.querySelector('.dsc-reply .dsc-steps'), null, 'no picture yet: no step line');
-  pictures.load([rowOf('hero-studio', 'wide', 1, { costUsd: null }), rowOf('odd-one', 'tall', 2, { state: 'failed', file: null, w: null, h: null, costUsd: null })]);
+  const { cardHost, tick } = await rigDock({ pictures, messages: [assistantWith(ROUND)] });
+  assert.equal(tilesUnder(cardHost('card_1')), null, 'no picture yet: the row alone');
+  pictures.load([rowOf('hero-studio', 'wide', 1, { costUsd: null }), FAILED]);
   await tick();
-  assert.deepEqual([host.querySelector('.dsc-steps-text').textContent, host.querySelectorAll('.dsc-reply .dsc-pic').length], ['Made 1 picture · 1 picture failed', 1]);
-  doc.documentElement.dataset.level = 'advanced'; dock.repaint(); await tick();
-  host.querySelector('button.dsc-steps-head').click(); await tick();
-  assert.deepEqual([...host.querySelectorAll('.dsc-steps-body > *')].map((n) => n.textContent), ['Made hero-studio · wide', 'odd-one failed.']);
+  assert.deepEqual(tilesUnder(cardHost('card_1')), ['hero-studio']);
 });
-test('while round 2 runs, round 1\'s reply keeps its tiles and its step line', async () => {
+test('while round 2 runs, round 1 keeps its tiles', async () => {
   const pictures = loaded(rowOf('hero-studio', 'wide', 1));
-  const { host, dock, tick } = await rigDock({ design: { status: 'building', currentBuild: 'b_2' }, pictures,
-    messages: [{ ...assistantWith(ROUND), text: 'x' }, { ...assistantWith({ ...ROUND_2, state: 'running' }), text: 'y' }] });
+  const { host, dock, tick, cardHost } = await rigDock({ design: { status: 'building', currentBuild: 'b_2' }, pictures,
+    messages: [assistantWith(ROUND), assistantWith({ ...ROUND_2, state: 'running' })] });
   const f = { designId: DID, buildId: 'b_2' };
   dock.pushDesignFrame({ ...f, type: 'design-build', status: 'building', round: 2, kind: 'change', waiting: 0 });
   const making = { ...f, type: 'design-picture', round: 2, name: 'team-mood', shape: 'square', state: 'making', prompt: 'p' };
   pictures.push(making); dock.pushDesignFrame(making); await tick();
   assert.ok(host.querySelector('.dsc-build .dsc-pic.is-making'), 'round 2 is live: its quiet tile is in the feed');
-  const first = host.querySelectorAll('.dsc-reply')[0];
-  assert.deepEqual([first.querySelectorAll('.dsc-pic').length, first.querySelector('.dsc-steps-text')?.textContent], [1, 'Made 1 picture']);
-});
-test('a reply whose only tool is quiet and whose round\'s asks all failed still gets the line by itself', async () => {
-  const { host } = await rigDock({ pictures: loaded(THREE[2]), messages: [{ ...assistantWith(
-    { kind: 'tool', id: 't1', name: 'mcp__worca__start_design_build', input: { brief: 'b' }, status: 'done' }, ROUND), text: 'x' }] });
-  assert.deepEqual([...host.querySelector('.dsc-reply').children].map((n) => n.className).slice(0, 2), ['dsc-steps dz-reply-meta', 'dsc-round dz-reply dz-reply-meta']);
-  assert.equal(host.querySelector('.dsc-steps-text')?.textContent, '1 picture failed');
-  assert.equal(host.querySelector('.dsc-reply .dsc-pics'), null, 'a failed ask has no tile');
-});
-test('a live round whose only asks failed: the pause alone moves them under its reply', async () => {
-  const pictures = loaded();
-  const { host, dock, tick } = await rigDock({ design: { status: 'building', currentBuild: 'b_1' }, pictures, messages: [{ ...assistantWith({ ...ROUND, state: 'running' }), text: 'x' }] });
-  const f = { designId: DID, buildId: 'b_1', type: 'design-build', round: 1, kind: 'first', waiting: 0 };
-  dock.pushDesignFrame({ ...f, status: 'building' }); await tick();
-  pictures.load([THREE[2]]); await tick();   // the round's rows, read again: no frame, no line, no tile
-  assert.deepEqual([host.querySelector('.dsc-reply .dsc-steps'), host.querySelector('.dsc-build')], [null, null], 'a live round\'s asks are not in its reply yet');
-  dock.pushDesignFrame({ ...f, status: 'paused' }); await tick();
-  assert.equal(host.querySelector('.dsc-reply .dsc-steps-text')?.textContent, '1 picture failed');
+  assert.deepEqual([tilesUnder(cardHost('card_1')), tilesUnder(cardHost('card_2'))], [['hero-studio'], null]);
 });
 
-// The sound cards (sound-card.mjs) in the dock: drawn through `cached` by their state and step only, so a frame that
-// changes `keyNeeded` keeps the pick and the typed key; replaced or taken down with the dock, a card stops its sample.
 const SOUND_ASK = { kind: 'card', id: 'card_00000c01', state: 'asking', card: { type: 'design-sound', step: 'ask', designId: DID,
   heading: 'Sound for this video', summary: 'Sound for this video', keyNeeded: false, pending: { kind: 'design-start', brief: 'A film' } } };
 const SOUND_PICK = { kind: 'card', id: 'card_00000c02', state: 'asking', card: { type: 'design-sound', step: 'pick', designId: DID,
   heading: 'Voice and music', summary: 'Voice and music', pending: null,
   voices: [{ id: 'mock-voice-1', name: 'Ana', about: 'Warm' }, { id: 'mock-voice-2', name: 'Ben', about: 'Low' }] } };
-/** jsdom plays nothing: each play and pause gives the element its own `paused`; `played` lists the elements started. */
 function playable(win) {
   const played = [];
   const own = (el, paused) => Object.defineProperty(el, 'paused', { value: paused, writable: true, configurable: true });
@@ -1059,8 +828,8 @@ function playable(win) {
 }
 const soundTile = (el, label) => [...el.querySelectorAll('.qopt')].find((t) => t.querySelector('.chat-q-opt-label').textContent === label);
 
-test('a design-sound card renders in the thread and answers through the card route', async () => {
-  const { host, posts, tick } = await rigDock({ design: { kind: 'video' }, messages: [assistantWith(SOUND_ASK)] });
+test('a design-sound card renders in its host and answers through the card route', async () => {
+  const { host, posts, tick } = await rigDock({ design: VIDEO, messages: [assistantWith(SOUND_ASK)] });
   const el = host.querySelector('section.chat-rc-q.chat-q');
   assert.equal(el.querySelector(':scope > h3.chat-rc-q-head').textContent, 'Sound for this video');
   soundTile(el, 'No').click();
@@ -1068,12 +837,12 @@ test('a design-sound card renders in the thread and answers through the card rou
   await tick();
   assert.deepEqual(posts.at(-1), { url: '/api/ask/threads/ask_00000001/cards/card_00000c01', body: { answers: { sound: 'no' } } });
 });
-test('a sound card survives an ask-message that changes only keyNeeded; a new state replaces it and disposes the old one', async () => {
+test('a sound card survives a message that changes only keyNeeded; a new state replaces it and disposes the old one', async () => {
   const row = assistantWith(SOUND_ASK);
-  const { dock, host, tick } = await rigDock({ design: { kind: 'video' }, messages: [row] });
+  const { host, pushMessage } = await rigDock({ design: VIDEO, messages: [row] });
   const el = host.querySelector('section.chat-rc-q');
   soundTile(el, 'Yes').click();
-  const push = async (block) => { dock.pushAskFrame({ type: 'ask-message', threadId: 'ask_00000001', message: { ...row, blocks: [block] } }); await tick(); };
+  const push = (block) => pushMessage({ ...row, blocks: [block] });
   await push({ ...SOUND_ASK, card: { ...SOUND_ASK.card, keyNeeded: true } });
   assert.equal(host.querySelector('section.chat-rc-q'), el, 'the same card element');
   assert.ok(soundTile(el, 'Yes').classList.contains('sel'), 'the pick stays');
@@ -1086,29 +855,28 @@ test('a sound card survives an ask-message that changes only keyNeeded; a new st
   assert.ok(now.classList.contains('is-answered'));
   assert.equal(disposed, 1, 'the replaced card was disposed');
 });
-test('a playing sample stops when its card is answered, and when the dock is destroyed', async () => {
+test('a playing sample stops when its card is answered, when the chat drops the card, and when the dock is destroyed', async () => {
   const row = assistantWith(SOUND_PICK);
-  const { dock, host, win, tick } = await rigDock({ design: { kind: 'video' }, messages: [row] });
+  const { host, win, pushMessage } = await rigDock({ design: VIDEO, messages: [row] });
   const played = playable(win);
   host.querySelector('.dsc-sound-play').click();
   const audio = played.at(-1);
   assert.deepEqual([audio.getAttribute('src'), audio.paused], ['/api/sound/voices/mock-voice-1/sample', false]);
-  dock.pushAskFrame({ type: 'ask-message', threadId: 'ask_00000001', message: { ...row,
-    blocks: [{ ...SOUND_PICK, state: 'answered', card: { ...SOUND_PICK.card, answers: { voiceId: 'mock-voice-1', voiceName: 'Ana', music: { kind: 'calm' } } } }] } });
-  await tick();
+  await pushMessage({ ...row, blocks: [{ ...SOUND_PICK, state: 'answered', card: { ...SOUND_PICK.card, answers: { voiceId: 'mock-voice-1', voiceName: 'Ana', music: { kind: 'calm' } } } }] });
   assert.equal(audio.paused, true, 'the answered block replaced the card');
   assert.equal(host.querySelector('.dsc-sound-said').textContent, 'Ana · Calm');
 
-  const next = await rigDock({ design: { kind: 'video' }, messages: [assistantWith(SOUND_PICK)] });
-  const playedNext = playable(next.win);
-  next.host.querySelectorAll('.dsc-sound-play')[1].click();
-  const sample = playedNext.at(-1);
-  assert.equal(sample.paused, false);
-  next.dock.destroy();
-  assert.equal(sample.paused, true, 'no sample outlives the dock');
+  for (const [stop, why] of [[(d) => d.dropCard(SOUND_PICK.id), 'no sample outlives its card'], [(d) => d.destroy(), 'no sample outlives the dock']]) {
+    const next = await rigDock({ design: VIDEO, messages: [assistantWith(SOUND_PICK)] });
+    const playedNext = playable(next.win);
+    next.host.querySelectorAll('.dsc-sound-play')[1].click();
+    const sample = playedNext.at(-1);
+    assert.equal(sample.paused, false);
+    stop(next.dock);
+    assert.equal(sample.paused, true, why);
+  }
 });
 
-// Several designs per chat: the mounted dock draws only its own design's cards.
 test('paintCard declines a round card of another design (returns false, draws nothing) and draws its own', async () => {
   const { dock, doc } = await rigDock();
   const round = (designId) => ({ kind: 'card', id: `card_${designId.slice(-4)}`, state: 'done',
@@ -1118,8 +886,17 @@ test('paintCard declines a round card of another design (returns false, draws no
   assert.equal(other.children.length, 0, 'nothing drawn');
   const own = doc.createElement('div');
   assert.notEqual(dock.paintCard(own, round(DID)), false);
-  assert.equal(own.children.length, 1, 'its own round is drawn');
+  assert.deepEqual([...own.children].map((n) => n.className.split(' ')[0]), ['dsc-round', 'dsc-root'], 'its own round is drawn, with the plan and the build under it');
   const legacy = doc.createElement('div');
   assert.notEqual(dock.paintCard(legacy, { kind: 'card', id: 'card_0000a0a0', state: 'asking', card: { type: 'design-questions', heading: 'Pick', questions: [], summary: 'Pick' } }), false);
   assert.equal(legacy.children.length, 1, 'a card naming no design is drawn as before');
+});
+test('the plan and the build sit under the newest round\'s card; once the chat drops that card, under the one before, then in the dock\'s slot', async () => {
+  const { dock, host, slot, cardHost, tick } = await rigDock({ messages: [assistantWith(ROUND), assistantWith(ROUND_2)] });
+  const at = () => host.querySelector('.dsc-root').parentNode;
+  assert.equal(at(), cardHost('card_2'));
+  dock.dropCard('card_2'); await tick();
+  assert.equal(at(), cardHost('card_1'));
+  dock.dropCard('card_1'); await tick();
+  assert.equal(at(), slot);
 });

@@ -29,10 +29,6 @@ test('runOpts appends the block after the questions block', () => {
   assert.match(o.prompt, /"consumedBy":"x:n_build:2"/);
 });
 
-// The agent's cwd is the project worktree, not the run folder, so "append a line
-// to directions.ndjson in the pipeline directory" without the path most likely
-// creates the file in the user's repo. _reconcileDirections then finds no
-// consumption record and every honored direction is reported as never applied.
 test('the block names the ABSOLUTE directions.ndjson path, not "the pipeline directory"', () => {
   const block = directionsPromptBlock({
     executionId: 'x:n_build:2',

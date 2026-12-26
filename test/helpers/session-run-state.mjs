@@ -1,5 +1,3 @@
-// test/helpers/session-run-state.mjs — a run state with one session (Task 56's fixture as a builder): Plan → Implementation
-// → Review, the last two in session s_aaaaaaaa, Review running, the session at turn 5.
 export const SID = 's_aaaaaaaa';
 
 const node = (id, label, session) => ({ id, kind: 'agent', key: label.toLowerCase(), x: 0, y: 0, label, color: '', config: session ? { session: SID } : {},

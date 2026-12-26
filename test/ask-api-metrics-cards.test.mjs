@@ -1,9 +1,3 @@
-// test/ask-api-metrics-cards.test.mjs
-// The metrics card end to end over WORCA_MOCK (docs/team-metrics.md "Chat"): the mock's
-// propose_metrics_change → the parent re-validates and mints the card → POST
-// /api/ask/threads/:id/cards/:cardId with `applied` (the change happens HERE — the "Include my
-// runs" switch, no git) or `declined`, each flipping the card, storing the synthetic notice row
-// and starting the event turn whose mock reply confirms; 400/409 for the wrong verb or state.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -52,15 +46,13 @@ before(async () => {
   await addProject({ name: 'demo', path: projectDir });
   projectKey = (await listProjects()).find((p) => p.path === projectDir).key;
   ({ readTeamMetricsPrefs: readPrefs, writeTeamMetricsPrefs: writePrefs } = await import('../src/core/config.mjs'));
-  // "Enabled" as the record side sees it (a fetched config, recording locally) — no git, no origin:
-  // the mock proposes a `record` change, whose apply only writes this machine's switch.
   writePrefs(projectKey, { enabled: true, configKnown: true, config: { schema: 1, attribution: 'git-user' }, slug: 'acme/demo', record: true });
 });
 
 after(async () => {
-  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
-  for (const r of mod.runs.values()) { try { r.orch?.stop?.(); } catch { /* reap */ } }
-  mod.runs.clear();
+  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch {} }
+  for (const r of mod._testing.ctx.runs.values()) { try { r.orch?.stop?.(); } catch {} }
+  mod._testing.ctx.runs.clear();
   if (srv) {
     await Promise.race([
       new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
@@ -84,7 +76,7 @@ const snapshot = async (id) => (await fetch(`${base}/api/ask/threads/${id}`)).js
 function openWs(query = '') {
   const ws = new WebSocket(`${wsBase}${query}`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
   const msgs = [];
-  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
   const opened = new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
   return { ws, msgs, opened };
 }
@@ -102,7 +94,6 @@ function waitFor(pred, timeoutMs = WAIT_FOR_MS) {
 }
 const frames = (msgs, threadId, type) => msgs.filter((m) => m.threadId === threadId && m.type === type);
 
-/** One mock turn whose text trips the metrics arm; resolves once the card is PROPOSED and the turn is done. */
 async function proposeMetrics(text = 'stop recording my metrics on this project') {
   const t = await newThread();
   const w = openWs(`?threadId=${t.id}`);
@@ -114,7 +105,6 @@ async function proposeMetrics(text = 'stop recording my metrics on this project'
   w.ws.close();
   return { thread: t, card: proposed.block, msgs: w.msgs };
 }
-/** The event turn's assistant reply: the LAST assistant message of the thread once it is done. */
 async function eventReply(threadId, beforeCount) {
   return waitFor(async () => {
     const s = await snapshot(threadId);
@@ -170,10 +160,9 @@ test('metrics card apply flips the switch (applied + notice + event turn); decli
       assert.match(notice.text, /^\[worca event\] metrics card card_[0-9a-f]{8} applied; "Turn 'Include my runs' off for demo"; 'Include my runs' is now off$/);
       assert.ok(frames(w.msgs, thread.id, 'ask-message').length >= 1, 'other tabs get the flipped message');
       w.ws.close();
-      // A second verb on a non-proposed card is refused, as is a wrong verb anywhere.
       assert.equal((await post(`/api/ask/threads/${thread.id}/cards/${card.id}`, { state: 'applied' })).status, 409);
       assert.equal((await post(`/api/ask/threads/${thread.id}/cards/${card.id}`, { state: 'saved' })).status, 400);
-      writePrefs(projectKey, { record: true });   // back to the fixture's state for the next test
+      writePrefs(projectKey, { record: true });
     } },
     { name: 'decline: the card flips to declined, nothing changes, the event turn confirms', run: async () => {
       const { card, thread } = await proposeMetrics();
@@ -198,7 +187,6 @@ test('a failing apply fails the card with the error, still runs the event turn, 
   await checkRows([
     { name: 'a failing apply turns the card failed with the error and still runs the event turn', run: async () => {
       const { card, thread } = await proposeMetrics();
-      // The project vanishes before the click: applyMetricsChange cannot resolve its path (removeProject takes the NAME).
       const { removeProject, addProject } = await import('../src/core/projects.mjs');
       await removeProject('demo');
       try {
@@ -229,4 +217,32 @@ test('a failing apply fails the card with the error, still runs the event turn, 
       assert.equal(stored.card.type, 'metrics');
     } },
   ]);
+});
+
+test('a refused push fails the card with the reason, also when the remote printed a lot before it, and no login it echoes', async () => {
+  const { appendMessage } = await import('../src/core/ask/store.mjs');
+  const { _testing: teamGit } = await import('../src/core/team-branch.mjs');
+  const refused = `remote: every push needs a review: https://bot:q0pw@git.example.test/rules\n${'remote: checking the branch rules\n'.repeat(100)}To github.com:acme/demo.git\n ! [remote rejected] x -> worca-metrics (pre-receive hook declined)\n`;
+  spawnSync('git', ['remote', 'add', 'origin', 'git@github.com:acme/demo.git'], { cwd: projectDir });
+  teamGit.setGit(async (cwd, args, opts) => {
+    if (args[0] === 'ls-remote') return { ok: true, code: 0, stdout: '', stderr: '' };
+    return args[0] === 'push' ? { ok: false, code: 1, stdout: '', stderr: refused } : teamGit.defaultGit(cwd, args, opts);
+  });
+  try {
+    const t = await newThread();
+    const id = 'card_00ab0001';
+    appendMessage(t.id, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id, state: 'proposed',
+      card: { type: 'metrics', kind: 'enable', projectKey, projectName: 'demo', mode: 'here' } }] });
+    const { block } = await (await post(`/api/ask/threads/${t.id}/cards/${id}`, { state: 'applied' })).json();
+    assert.equal(block.state, 'failed', JSON.stringify(block));
+    const { result } = block.card;
+    assert.equal(result.code, 'PUSH_REJECTED');
+    assert.match(result.stderr, /\(pre-receive hook declined\)\s*$/);
+    assert.equal(result.error, 'remote: every push needs a review: https://***@git.example.test/rules');
+    assert.doesNotMatch(JSON.stringify(block), /q0pw/);
+    await waitForAsync(async () => eventReply(t.id, 0).catch(() => null));
+  } finally {
+    teamGit.reset();
+    spawnSync('git', ['remote', 'remove', 'origin'], { cwd: projectDir });
+  }
 });

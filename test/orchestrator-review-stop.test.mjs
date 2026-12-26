@@ -1,6 +1,3 @@
-// test/orchestrator-review-stop.test.mjs — what a reviewer stop does and does not change:
-// it beats blocking issues, a clean verdict still ends done, routing without the field is as before,
-// Away mode does not continue it, and a malformed field is ignored with a warning.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -8,18 +5,12 @@ import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { readPipelineStateById } from '../src/core/artifacts.mjs';
 import { readNightDecisions } from '../src/core/night/store.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
+import { okClarifier, outsOf } from './helpers/orchestrator-runners.mjs';
 
 useTempHome(after);
 
-function outsOf(ctx) {
-  const o = {};
-  for (const p of ctx.ports.outputs || []) o[p.id] = { path: ctx.outputs?.[p.id]?.path ?? null, type: p.type };
-  return o;
-}
-const okClarifier = async (ctx) => ({ outputs: outsOf(ctx), verdict: null, summary: '' });
 const crit = (n) => Array.from({ length: n }, (_, i) => ({ severity: 'critical', title: `bad ${i}` }));
 
-/** A run whose verifier answers with `verdicts` in order (the last repeats); counts producer runs. */
 async function runWith(verdicts, extra = {}) {
   const seen = { producer: 0, verifier: 0, questions: [] };
   const orch = createOrchestrator({

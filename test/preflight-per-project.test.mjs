@@ -1,7 +1,3 @@
-// test/preflight-per-project.test.mjs
-// Unit tests for detectToolsPerProject: a trivial Promise.all over detectTools,
-// keyed by projectDir. No tooling is installed in CI, so every entry degrades to
-// the no-tool shape — what matters is the Map shape, the keying, and order safety.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -37,8 +33,6 @@ test('detectToolsPerProject: a Map keyed by projectDir whose entries equal detec
       }
     } },
     { name: 'detectToolsPerProject: each entry equals detectTools for that same dir', run: async () => {
-      // Host-agnostic: whatever detectTools reports for a dir (tool present or not),
-      // the per-project map must report exactly the same — it is a thin Promise.all.
       const a = await makeTmpDir();
       const direct = await detectTools(a);
       const map = await detectToolsPerProject([a]);

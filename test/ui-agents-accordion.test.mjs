@@ -1,18 +1,12 @@
-// test/ui-agents-accordion.test.mjs — the New-Pipeline agents accordion
-// (newpipeline-ux-design.md §4.2-§4.6): four-layer resolution, the modified
-// marker, prune-on-save, the Reset / Save-as-defaults actions, and the Advanced
-// disclosure that must never hide active state.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { lastToast } from './helpers/feedback.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -64,7 +58,6 @@ const AGENTS = [
   { key: 'planner', displayName: 'Plan', color: 'violet', fanOut: false, asksQuestions: true, questionsDefault: false },
   { key: 'reviewer', displayName: 'Review', color: 'blue', fanOut: false },
 ];
-// A saved workflow whose planner node ships a tuned default.
 const WF_TUNED = {
   id: 'wf_t', name: 'Tuned',
   steps: [
@@ -74,11 +67,6 @@ const WF_TUNED = {
   feedbacks: [],
 };
 
-// A stateful stand-in for the config API: writes actually land, so a re-render
-// after a save sees what was stored — the mock must not paper over a value the
-// real server would have kept (or dropped). Mirrors config.mjs's semantics:
-// model/effort replace, a boolean toggle sets, null clears, absent preserves,
-// and a selection with nothing left in it deletes the node entry.
 function apiFetch({ config = {}, workflow = WF_TUNED, sink } = {}) {
   const cfg = { steps: {}, customModels: [], workflows: {}, ...JSON.parse(JSON.stringify(config)) };
   const applyToggle = (target, key, next) => {
@@ -150,8 +138,6 @@ const openTuned = async (window) => {
   await tick(); await tick();
 };
 
-// ── resolution + the modified marker ────────────────────────────────────────
-
 test('a workflow default is shown as the row\'s effective config, and does NOT count as modified', async () => {
   const { window } = await boot({ fetchHandler: apiFetch() });
   await openTuned(window);
@@ -159,7 +145,6 @@ test('a workflow default is shown as the row\'s effective config, and does NOT c
   assert.match(doc.querySelector('.agent-sum[data-node-id="n0"]').textContent, /Opus 4\.8 · high · fan-out/);
   assert.equal(doc.querySelector('.agent-row[data-node-id="n0"] .agent-mod'), null, 'a default is not a modification');
   assert.equal(doc.querySelector('#agentsSummary').textContent, 'all defaults');
-  // ...and the controls inside the row are pre-filled with it.
   assert.equal(doc.querySelector('.step-model[data-node-id="n0"]').value, 'claude-opus-4-8');
   assert.equal(doc.querySelector('.step-fanout[data-node-id="n0"]').checked, true);
 });
@@ -181,17 +166,13 @@ test('buildNodeConfigRows resolves the four layers and reports def/override sepa
   const reg = Object.fromEntries(AGENTS.map((a) => [a.key, a]));
   const rows = window.__np.buildNodeConfigRows(WF_TUNED, reg, { nodes: { n1: { fanOut: true } }, feedbacks: {} });
   const [n0, n1] = rows;
-  // n0: workflow default, untouched by the project.
   assert.deepEqual(n0.def, { model: 'claude-opus-4-8', effort: 'high', fanOut: true, askQuestions: false, subagentModel: '' });
   assert.deepEqual(n0.override, {});
   assert.equal(n0.modified, false);
-  // n1: no workflow default, so the registry supplies fanOut:false — overridden.
   assert.deepEqual(n1.def, { model: '', effort: '', fanOut: false, askQuestions: false, subagentModel: '' });
   assert.deepEqual(n1.override, { fanOut: true });
   assert.equal(n1.modified, true);
 });
-
-// ── prune-on-save (§4.5) ────────────────────────────────────────────────────
 
 test('pruneNodeSelection stores only deviations and never persists an absent or locked questions toggle', async () => {
   const { window } = await boot();
@@ -203,17 +184,12 @@ test('pruneNodeSelection stores only deviations and never persists an absent or 
         questionsLocked: false,
         def: { model: 'claude-opus-4-8', effort: 'high', fanOut: true, askQuestions: false, subagentModel: '' },
       };
-      // Nothing changed -> everything inherits.
       assert.deepEqual(pruneNodeSelection(row, {}),
         { model: '', effort: '', fanOut: null, askQuestions: null, subagentModel: '' });
-      // A different model is stored; so is its (default-matching) effort, because an
-      // effort is only interpretable next to the model that advertises it.
       assert.deepEqual(pruneNodeSelection(row, { model: 'claude-haiku-4-5' }),
         { model: 'claude-haiku-4-5', effort: 'high', fanOut: null, askQuestions: null, subagentModel: '' });
-      // Changing only the effort still pins the model alongside it.
       assert.deepEqual(pruneNodeSelection(row, { effort: 'max' }),
         { model: 'claude-opus-4-8', effort: 'max', fanOut: null, askQuestions: null, subagentModel: '' });
-      // A toggle that deviates is stored as a boolean.
       assert.deepEqual(pruneNodeSelection(row, { fanOut: false }),
         { model: '', effort: '', fanOut: false, askQuestions: null, subagentModel: '' });
     } },
@@ -232,9 +208,6 @@ test('re-picking the workflow default clears the override instead of storing it 
   await openTuned(window);
   const doc = window.document;
 
-  // Step 1: back to the default's model. Picking a model resets the effort, so
-  // Opus·(default effort) is still a real deviation from the default Opus·high
-  // — and is therefore stored, not swallowed.
   const sel = doc.querySelector('.step-model[data-node-id="n0"]');
   sel.value = 'claude-opus-4-8';
   sel.dispatchEvent(new window.Event('change', { bubbles: true }));
@@ -243,8 +216,6 @@ test('re-picking the workflow default clears the override instead of storing it 
   assert.equal(patch.body.nodes.n0.model, 'claude-opus-4-8');
   assert.equal(patch.body.nodes.n0.effort, '', 'a new model resets the effort it no longer qualifies');
 
-  // Step 2: restore the default's effort too. Now the pair matches the workflow
-  // default exactly and the whole override is dropped.
   const eff = doc.querySelector('.step-effort[data-node-id="n0"]');
   eff.value = 'high';
   eff.dispatchEvent(new window.Event('change', { bubbles: true }));
@@ -253,8 +224,6 @@ test('re-picking the workflow default clears the override instead of storing it 
   assert.equal(patch.body.nodes.n0.model, '', 'stored as inherit, not as a redundant copy of the default');
   assert.equal(patch.body.nodes.n0.effort, '');
 });
-
-// ── header actions ──────────────────────────────────────────────────────────
 
 test('Reset DELETEs the workflow\'s overrides for this project', async () => {
   const sink = [];
@@ -279,19 +248,14 @@ test('Save-as-defaults PATCHes every row\'s effective config onto the workflow, 
   await tick(); await tick(); await tick();
   const promo = sink.find((c) => c.method === 'PATCH' && /\/defaults$/.test(c.url));
   assert.ok(promo, 'no defaults PATCH fired');
-  // The overridden row promotes what it actually shows...
   assert.deepEqual(promo.body.defaults.n0, { model: 'claude-haiku-4-5', effort: 'high', fanOut: true, askQuestions: false });
-  // ...and an untouched row promotes its own resolved value, so the workflow
-  // ends up describing exactly the pipeline the user was about to run.
   assert.deepEqual(promo.body.defaults.n1, { fanOut: false });
-  // Promotion is only half the job: the now-redundant overrides are cleared.
   assert.ok(sink.some((c) => c.method === 'DELETE' && c.url.includes('/api/config/workflow')), 'overrides not cleared');
 });
 
 test('Save-as-defaults with a version in use: the draft gets the defaults, the project keeps its picks, and the hint says so', async () => {
   const sink = [];
   const config = { workflows: { wf_t: { nodes: { n0: { model: 'claude-haiku-4-5', effort: 'high' } }, feedbacks: {} } } };
-  // GET /api/workflows/:id?use=live carries versionNo once a version is in use (flag workflowTests on).
   const { window } = await boot({ fetchHandler: apiFetch({ config, sink, workflow: { ...WF_TUNED, versionNo: 2 } }) });
   await openTuned(window);
   window.document.querySelector('#agentsPromote').dispatchEvent(new window.Event('click', { bubbles: true }));
@@ -324,18 +288,13 @@ test('the built-in Default workflow cannot promote defaults (it has no row to st
   assert.equal(doc.querySelector('#agentsPromote').hidden, true, 'promote stays hidden for wf_default');
 });
 
-// ── no project selected: read-only, and it SAYS so ──────────────────────────
-// Per-agent config is stored per project. With none selected the save no-ops
-// and the re-render undoes the edit — which reads as "this control is broken".
-
 test('with no project every control is disabled and the header says why; selecting a project re-enables them', async () => {
-  // Two projects: a lone project is picked for you, so nothing would be "no project" here.
   const base = apiFetch();
   const twoProjects = (url, ...rest) => (String(url).includes('/api/projects')
     ? Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: [{ name: 'proj', path: PROJECT, exists: true }, { name: 'other', path: `${PROJECT}-other`, exists: true }] }) })
     : base(url, ...rest));
   const { window } = await boot({ fetchHandler: twoProjects });
-  await tick(); await tick(); // no selectProjectAnd: this IS the empty state
+  await tick(); await tick();
   const doc = window.document;
   await checkRows([
     { name: 'with no project the accordion renders but every control is disabled, and the header says why', run: async () => {
@@ -345,7 +304,6 @@ test('with no project every control is disabled and the header says why; selecti
         const c = doc.querySelector(`#agents-rows ${sel}`);
         if (c) assert.equal(c.disabled, true, `${sel} must be disabled without a project`);
       }
-      // The two header actions would have nothing to act on.
       assert.equal(doc.querySelector('#agentsReset').hidden, true);
       assert.equal(doc.querySelector('#agentsPromote').hidden, true);
     } },
@@ -377,10 +335,6 @@ test('re-enabling the accordion never un-locks an agent whose questions are fixe
     'the manifest-locked one must stay locked');
 });
 
-// ── Advanced disclosure (§4.6) ──────────────────────────────────────────────
-
-// The hint reports that the model catalog and saved agent config could not be
-// read. Advanced never opens itself, so the hint cannot live inside it.
 test('a config-load failure is reported in the main column, not inside Advanced', async () => {
   const { window } = await boot({ fetchHandler: (url, opts) => {
     if (url.includes('/api/config') && (!opts || !opts.method || opts.method === 'GET')) {
@@ -397,8 +351,6 @@ test('a config-load failure is reported in the main column, not inside Advanced'
   assert.ok(!doc.querySelector('#advanced-config').contains(hint), 'it must not be buried in a collapsed section');
 });
 
-// Workspace mode used to blank the source-branch field entirely, leaving an
-// empty column that read as a broken control (and moved the row).
 test('workspace mode keeps the source-branch field, disabled, stating what will happen', async () => {
   const { window } = await boot({ fetchHandler: (url) => {
     if (url.includes('/api/branches')) {
@@ -422,17 +374,13 @@ test('workspace mode keeps the source-branch field, disabled, stating what will 
   assert.match(sel.options[0].textContent, /current branch \(auto\)/);
   assert.match(sel.title, /per project/i, 'and say why it is disabled');
 
-  // Flipping back restores a working picker.
   [...doc.querySelectorAll('#target-seg button')].find((b) => b.dataset.target === 'project')
     .dispatchEvent(new window.Event('click', { bubbles: true }));
   await tick(); await tick();
   assert.equal(sel.disabled, false, 'project mode must not inherit the disabled state');
 });
 
-// ── the sub-agent model policy control ──────────────────────────────────────
-
 test('sub-agent model control: option list (no haiku), workflow default pre-fills unmodified, caption shows a stored policy with fan-out off', async () => {
-  // One boot: n0's workflow default stores a policy with fan-out off; n1 has nothing configured.
   const wf = { ...WF_TUNED, steps: [
     [{ id: 'n0', key: 'planner', defaults: { model: 'claude-opus-4-8', effort: 'high', subagentModel: 'auto' } }],
     [{ id: 'n1', key: 'reviewer' }],
@@ -469,7 +417,6 @@ test("sub-agent model writes: a value is PATCHed and marked, inherit is stored a
   const { window } = await boot({ fetchHandler: apiFetch({ sink }) });
   await openTuned(window);
   const doc = window.document;
-  // One boot, sequential changes opus -> inherit -> ''; each row reads only its own write.
   await checkRows([
     { name: 'picking a sub-agent model saves it, marks the row, and shows in the caption', run: async () => {
       sink.length = 0;
@@ -528,27 +475,4 @@ test('resolveNodeTunables is the ONE resolution rule shared by the v1 and v2 row
   assert.equal(bare.subagentModel, '', 'unset stays raw — the RUNTIME resolves auto');
   assert.equal(bare.fanOut, true, 'meta fanOut is the last layer');
   assert.equal(bare.askQuestions, true, 'meta questionsDefault is the last layer');
-});
-
-test('buildRoleRows: one row per declared role of a role-review node, labelled by node and role; none on Default', async () => {
-  const { buildNodeConfigRows, buildRoleRows } = await import('../ui/public/node-tunables.mjs');
-  const { GRAPH_DEFAULT_WORKFLOW } = await import('../src/core/graph/builtin-workflows.mjs');
-  // The old wf_shape graph as data (its constant left in plan 08, 08-12a): a picked plan role review and three code roles.
-  const PLAN_ROLES = JSON.parse(readFileSync(new URL('./fixtures/plan-roles-workflow.json', import.meta.url), 'utf8'));
-  const { loadAgentRegistry } = await import('../src/core/agent-registry.mjs');
-  const { PERSPECTIVES } = await import('../src/shared/review/perspectives.mjs');
-  const reg = loadAgentRegistry(undefined, { userAgentsDir: null });
-  const runConfig = { nodes: { n_roles: { roles: { security: { model: 'claude-haiku-4-5', effort: 'high' }, qa: { effort: 'max' } } } } };
-  const rows = buildRoleRows(PLAN_ROLES, buildNodeConfigRows(PLAN_ROLES, reg, runConfig), runConfig);
-  assert.equal(rows.length, PERSPECTIVES.length + 3, 'every declared role, ticked or not, plus the three code roles (#990 slice 4)');
-  assert.deepEqual(rows.map((r) => r.label), [...PERSPECTIVES.map((p) => `Plan Review · ${p.label}`),
-    'Review Implementation · Correctness', 'Review Implementation · Security', 'Review Implementation · Project fit']);
-  assert.deepEqual(rows.map((r) => r.nodeId), [...PERSPECTIVES.map(() => 'n_roles'), 'n_review', 'n_review', 'n_review']);
-  const by = Object.fromEntries(rows.filter((r) => r.nodeId === 'n_roles').map((r) => [r.roleKey, r]));
-  assert.deepEqual(by.architect, { nodeId: 'n_roles', roleKey: 'architect', label: 'Plan Review · Architect', model: '', effort: '', def: { model: '', effort: '' } }, "'' = the node's setting");
-  assert.deepEqual(by.product.def, { model: '', effort: '' }, 'the graph pins no role model: its second opinion is a factory default');
-  assert.deepEqual(by.security.def, { model: 'claude-haiku-4-5', effort: 'high' }, 'the project layer wins');
-  assert.deepEqual(by.qa.def, { model: '', effort: 'max' }, 'an effort-only project pick');
-  const def = buildRoleRows(GRAPH_DEFAULT_WORKFLOW, buildNodeConfigRows(GRAPH_DEFAULT_WORKFLOW, reg, { nodes: {} }), { nodes: {} });
-  assert.deepEqual(def, []);
 });

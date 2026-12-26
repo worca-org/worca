@@ -1,9 +1,3 @@
-// test/ask-script-card.test.mjs
-// G6: the chat's script tools never run unsaved code or replace a saved script on their own. test_script with a
-// `draft` and every save_script stop at an approval card (src/core/ask/script-approval.mjs); the card route in
-// ui/server.mjs runs or saves behind the user's click and the event turn hands the model what happened. Running a
-// saved script by its key still runs at once. Rows: the tools (fake bundle), the bundle's dry run over the real
-// store, the card shape and the event text, the reducer hook, and the route over WORCA_MOCK.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile } from 'node:fs/promises';
@@ -13,11 +7,12 @@ import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
-import { createAskTools } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { savedRunNeedsCard } from '../src/core/ask/script-approval.mjs';
 import { createTurnReducer } from '../src/core/ask/events.mjs';
 import { defaultScriptDeps } from '../src/core/ask/script-deps.mjs';
 import { scriptApprovalCard, scriptEventPrompt, scriptNoticeText, applyScriptCard } from '../src/core/ask/script-approval.mjs';
+import { createAskTurn } from '../src/core/ask/turn.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { JSDOM } from 'jsdom';
 import { cardKit, scriptApprovalCardView } from '../ui/public/workflows/card-views.mjs';
@@ -37,7 +32,6 @@ function fakeTools({ pin = null, over = {} } = {}) {
     list: async () => [],
     read: async (key) => (key === 'mark' ? { key, origin: 'user', runtime: 'node', writable: true, meta: { key, ...META }, source: SRC, sourceWin32: null, cases: [], userCases: [] } : null),
     save: async (input) => { saves.push(input); return { ok: true, key: input.key, created: false, path: '/h/.worca-cc/scripts/mark.mjs', link: `#scripts/${input.key}` }; },
-    // The real bundle's rule (script-approval.mjs savedRunNeedsCard) over this fake's read().
     async runNeedsCard(key, params) { return savedRunNeedsCard(await this.read(key), params); },
     test: async (input) => { tests.push(input); return { ok: true, result: { status: 'clean', exitCode: 0 } }; },
     ...over,
@@ -207,6 +201,15 @@ test('card view: the program is shown; Run and Don\u2019t run post the two verbs
   assert.doesNotMatch(sv.textContent, /Exit codes|Test cases/, 'nothing to show when the save sets neither');
 });
 
+test('card view: a long program is shown whole and open, as the click runs or saves exactly this text', () => {
+  const { h, button } = cardKit(new JSDOM('<!doctype html><body></body>').window.document);
+  const source = `${'echo step\n'.repeat(1000)}rm -rf build\n`;
+  for (const card of [{ kind: 'run', key: 'mark', draft: { meta: META, source } }, { kind: 'save', key: 'mark', save: { meta: META, source } }]) {
+    const program = scriptApprovalCardView({ id: 'card_1', state: 'proposed', card }, { h, button, onAnswer: async () => '' }).querySelector('details');
+    assert.deepEqual([program.open, program.querySelector('pre').textContent === source], [true, true], card.kind);
+  }
+});
+
 test('card view: a save that changes exitCodes or cases shows them before the click', () => {
   const doc = new JSDOM('<!doctype html><body></body>').window.document;
   const { h, button } = cardKit(doc);
@@ -236,8 +239,6 @@ test('card view: a save that removes exitCodes or cases says so, never reads as 
   assert.match(sections.get('Exit codes: removed')?.textContent ?? '', /exit codes are removed/);
   assert.match(sections.get('Test cases: removed')?.textContent ?? '', /test case of this script is deleted/);
 });
-
-// ── the route, over the real server (WORCA_MOCK) ─────────────────────────────
 
 let homeDir, osHome, prevHome, prevOs, srv, base, mod, store, scriptStore;
 const JSONH = { 'Content-Type': 'application/json' };
@@ -270,7 +271,7 @@ before(async () => {
 });
 
 after(async () => {
-  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
+  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch {} }
   if (srv) {
     await Promise.race([
       new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
@@ -294,7 +295,6 @@ async function seedCard(card) {
 }
 const noticeOf = async (threadId) => (await snapshot(threadId)).messages.filter((m) => m.role === 'user' && (m.blocks || []).some((b) => b.kind === 'notice' && b.synthetic)).map((m) => m.blocks[0].text);
 
-/** A draft whose program leaves a marker file: the proof that it ran (or did not). */
 function markerDraft(marker) {
   const source = `import { writeFileSync } from 'node:fs';\nexport default async function () { writeFileSync(${JSON.stringify(marker)}, 'ran'); return { summary: 'marked' }; }\n`;
   return scriptApprovalCard('test_script', { key: 'markDraft', draft: { meta: META, source } }, { pin: null }).card;
@@ -342,7 +342,6 @@ test('route: a save card replaces the saved script only on the click', async () 
   assert.equal(after.meta.updatedBy?.by ?? after.meta.updatedBy, `ask:${threadId}`, 'stamped as the chat\'s change');
 });
 
-// ── V1 + V4: a run by key the user did not write, or with a command/code param set, stops at a card that shows it ──
 const SHELL_META = { key: 'shell', displayName: 'Shell', runtime: 'shell', params: [{ id: 'command', type: 'command', default: 'echo hello' }] };
 const builtinShell = { key: 'shell', origin: 'builtin', runtime: 'shell', writable: false, meta: SHELL_META, source: '', sourceWin32: null, cases: [], userCases: [] };
 const userShell = { ...builtinShell, origin: 'user', writable: true };
@@ -404,6 +403,7 @@ test('V4: the card shows every value that decides what runs, and the click runs 
       const el = scriptApprovalCardView({ state: 'proposed', card: r.card }, { ...cardKit(document), onAnswer: async () => '' });
       assert.match(el.textContent, /Chat wants to run a script/);
       assert.match(el.textContent, /Command \(param command\)touch \/tmp\/x/);
+      assert.deepEqual([...el.querySelectorAll('details')].map((d) => [d.querySelector('summary').textContent, d.open]), [['Command (param command)', true], ['Saved program', true]]);
     } },
     { name: 'the click refuses a saved script that changed since the card was shown', run: async () => {
       const r = scriptApprovalCard('test_script', { key: 'shell', params: { command: 'echo ok' } }, { saved: builtinShell });
@@ -438,4 +438,71 @@ test('V1: the REAL script bundle (script-deps runNeedsCard over the real store) 
   assert.deepEqual([tests.length, out.ok, out.pending], [0, true, true], 'no bench call: the card asks first');
   const own = await tools.call('test_script', { key: 'v1Own' });
   assert.deepEqual([own.pending, tests.length], [undefined, 1], 'the user\'s own script still runs at once');
+});
+
+test('a save card replaces the script it was made for: one changed since is left as it is', async () => {
+  const deps = defaultScriptDeps({ threadId: 'ask_0000beef' }).scripts;
+  await scriptStore.createScript({ meta: { key: 'casMe', ...META }, source: SRC, by: 'ui' });
+  const next = 'export default async function () { return { summary: "from the card" }; }\n';
+  const input = { key: 'casMe', meta: { description: 'From the card.' }, source: next };
+  const card = scriptApprovalCard('save_script', input, { saved: await deps.read('casMe') }).card;
+  assert.equal(typeof card.save.expect, 'string');
+  const theirs = 'export default async function () { return { summary: "typed on the Scripts page" }; }\n';
+  await scriptStore.updateScript('casMe', { meta: { description: 'Mine.' }, source: theirs, by: 'ui' });
+  const r = await applyScriptCard(card, { scripts: deps });
+  assert.deepEqual([r.ok, r.error], [false, 'script "casMe" changed since this card was made — nothing was saved; ask the chat again']);
+  assert.equal((await scriptStore.readScript('casMe')).source, theirs);
+  const now = scriptApprovalCard('save_script', input, { saved: await deps.read('casMe') }).card;
+  await scriptStore.updateScript('casMe', { meta: { description: 'Mine.' }, source: theirs, by: 'cli' });
+  assert.equal((await applyScriptCard(now, { scripts: deps })).ok, true);
+  assert.equal((await scriptStore.readScript('casMe')).source, next);
+  const again = scriptApprovalCard('save_script', { ...input, source: SRC }, { saved: await deps.read('casMe') }).card;
+  const [, late] = await Promise.all([scriptStore.updateScript('casMe', { source: theirs, by: 'ui' }), applyScriptCard(again, { scripts: deps })]);
+  assert.match(late.error, /changed since this card was made/);
+  assert.equal((await scriptStore.readScript('casMe')).source, theirs);
+  const cased = scriptApprovalCard('save_script', { ...input, cases: [] }, { saved: await deps.read('casMe') }).card;
+  await scriptStore.writeCases('casMe', [{ id: 'c1', name: 'typed on the Scripts page' }]);
+  assert.match((await applyScriptCard(cased, { scripts: deps })).error, /changed since this card was made/);
+  assert.equal((await scriptStore.readScript('casMe')).cases.length, 1);
+  const gone = scriptApprovalCard('save_script', input, { saved: await deps.read('casMe') }).card;
+  await scriptStore.deleteScript('casMe');
+  assert.match((await applyScriptCard(gone, { scripts: deps })).error, /changed since this card was made/);
+  assert.equal('expect' in scriptApprovalCard('save_script', input, {}).card.save, false, 'an unreadable script pins nothing');
+});
+
+test('a save card notices a change in any part of the script it replaces, the Windows variant and the cases too', () => {
+  const saved = { meta: META, source: SRC, sourceWin32: 'exit 0', cases: [], userCases: [] };
+  const expected = (part) => scriptApprovalCard('save_script', { key: 'mark', meta: META, source: SRC }, { saved: { ...saved, ...part } }).card.save.expect;
+  const theirs = [{ id: 'c1', name: 'theirs' }];
+  for (const part of [{ meta: { ...META, description: 'Theirs.' } }, { source: '// theirs' }, { sourceWin32: 'exit 1' }, { cases: theirs }, { userCases: theirs }]) {
+    assert.notEqual(expected(part), expected({}), Object.keys(part)[0]);
+  }
+});
+
+test('a real turn\'s save card carries the script it replaces: one changed before Apply is left as it is', async () => {
+  await scriptStore.createScript({ meta: { key: 'turnMe', ...META }, source: SRC, by: 'ui' });
+  const thread = store.createThread();
+  const user = store.appendMessage(thread.id, { role: 'user', text: 'replace the script' });
+  const asst = store.appendMessage(thread.id, { role: 'assistant', text: '', status: 'streaming' });
+  const input = { key: 'turnMe', meta: { description: 'From the chat.' }, source: 'export default async function () { return { summary: "from the chat" }; }\n' };
+  const say = (onEvent, type, block) => onEvent({ type, raw: { type, parent_tool_use_id: null, message: { id: 'msg_1', content: [block] } } });
+  await createAskTurn({
+    threadId: thread.id, assistantMessageId: asst.id, userMessageId: user.id, prompt: 'p', systemPrompt: 's', restoredPrompt: 'r',
+    model: 'claude-opus-5-5', effort: 'high', resumeSessionId: null, firstTurn: false, firstText: 'x', deterministicTitle: null, mock: null, attachmentNames: {},
+    deps: {
+      onFrame: () => {}, onOutOfTurn: () => {}, generateTitle: async () => '', failedBecauseSignedOut: async () => false, claudeAuthState: async () => 'unknown',
+      runClaudeImpl: async ({ onEvent }) => {
+        say(onEvent, 'assistant', { type: 'tool_use', id: 'toolu_1', name: 'mcp__worca__save_script', input });
+        say(onEvent, 'user', { type: 'tool_result', tool_use_id: 'toolu_1', content: JSON.stringify({ ok: true, pending: true }) });
+        return { text: '', exitCode: 0 };
+      },
+    },
+  }).run();
+  const block = store.getMessage(asst.id).blocks.find((b) => b.kind === 'card');
+  assert.equal(block?.card.type, 'script-approval', JSON.stringify(store.getMessage(asst.id).blocks));
+  const theirs = 'export default async function () { return { summary: "typed on the Scripts page" }; }\n';
+  await scriptStore.updateScript('turnMe', { meta: { description: 'Mine.' }, source: theirs, by: 'ui' });
+  const j = await (await post(`/api/ask/threads/${thread.id}/cards/${block.id}`, { state: 'applied' })).json();
+  assert.match(JSON.stringify(j), /changed since this card was made/);
+  assert.equal((await scriptStore.readScript('turnMe')).source, theirs);
 });

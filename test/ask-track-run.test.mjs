@@ -1,4 +1,3 @@
-// test/ask-track-run.test.mjs — askTrackRun (plan D5/D6/D22): link a run to a thread once per pipeline, follow a live one once.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -10,23 +9,22 @@ import { seedPipeline } from './helpers/db-seed.mjs';
 import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { createThread, listRunLinks, listMessages, linkRun } from '../src/core/ask/store.mjs';
-import { tmpDir } from './helpers/tmp.mjs';   // lazy getDb(): safe after useTempHome()
+import { tmpDir } from './helpers/tmp.mjs';
 
-useTempHome(after);                       // WORCA_HOME is a temp dir from here on; db.mjs opens lazily
+useTempHome(after);
 let mod, srv;
 const tmpDirs = [];
 before(async () => {
-  mod = await import('../ui/server.mjs');   // DYNAMIC: evaluated after useTempHome() ran (ask-api-cards.test.mjs:44)
+  mod = await import('../ui/server.mjs');
   srv = mod.server;
 });
 after(async () => {
-  mod.runs.clear();
+  mod._testing.ctx.runs.clear();
   if (srv) await Promise.race([new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }), new Promise((r) => { const t = setTimeout(r, 500); t.unref?.(); })]);
   closeDbForTests();
   for (const d of tmpDirs) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => {});
 });
 async function makeProjectDir() { const d = tmpDir('worca-cc-ask-track-'); tmpDirs.push(d); return d; }
-/** A runs-Map entry the way ui-runs-live-id.test.mjs:31-43 builds one (a bare EventEmitter is a valid orch). */
 function makeEntry(overrides = {}) {
   return { id: 'uuid-AAAA', orch: new EventEmitter(), projectDir: '/tmp/x', title: 't', status: 'starting', startedAt: new Date().toISOString(), events: [], pendingQuestion: null, ...overrides };
 }
@@ -55,7 +53,7 @@ test('askTrackRun: a finished run, or a settled runs-Map entry, links once and i
       const { id } = await seedPipeline(dir, { title: 'Settled', status: 'done', steps: [] });
       const t = createThread();
       const entry = makeEntry({ id: 'uuid-SETTLED', pipelineId: id, status: 'done', projectDir: dir, title: 'Settled' });
-      mod.runs.set(entry.id, entry);
+      mod._testing.ctx.runs.set(entry.id, entry);
       try {
         const r = mod._testing.askTrackRun(t.id, { id }, null);
         assert.equal(r.ok, true);
@@ -65,7 +63,7 @@ test('askTrackRun: a finished run, or a settled runs-Map entry, links once and i
         assert.equal(entry.orch.listenerCount('done'), 0);
       } finally {
         for (const f of mod._testing.askFollowers.get(t.id) || []) f.detach();
-        mod.runs.delete(entry.id);
+        mod._testing.ctx.runs.delete(entry.id);
       }
     } },
   ]);
@@ -77,10 +75,10 @@ test('askTrackRun live links: under its UUID with one follower, taking over a pi
       const dir = await makeProjectDir();
       const { id } = await seedPipeline(dir, { title: 'Live', status: 'running', steps: [] });
       const t = createThread();
-      mod._testing.askTrackRun(t.id, { id }, null);                         // tracked while nobody had it live
+      mod._testing.askTrackRun(t.id, { id }, null);
       const orch = new EventEmitter(); orch.state = {}; orch.getState = () => ({ ...orch.state });
       const entry = makeEntry({ id: 'uuid-LIVE', orch, pipelineId: id, status: 'running', projectDir: dir, title: 'Live' });
-      mod.runs.set(entry.id, entry);
+      mod._testing.ctx.runs.set(entry.id, entry);
       try {
         const r = mod._testing.askTrackRun(t.id, { id: 'uuid-LIVE' }, null);
         assert.equal(r.ok, true);
@@ -92,20 +90,19 @@ test('askTrackRun live links: under its UUID with one follower, taking over a pi
         assert.equal(mod._testing.askFollowers.get(t.id).size, 1);
         mod._testing.askTrackRun(t.id, { id }, null);
         assert.equal(mod._testing.askFollowers.get(t.id).size, 1, 'a second track never double-follows (D6)');
-        // a null-cardId follower never flips a card: an error only posts the notice + the status frame, then detaches
         orch.emit('error', { message: 'boom' });
         assert.ok(listMessages(t.id).some((m) => /^Run failed: boom/.test(m.text)));
         assert.equal(mod._testing.askFollowers.get(t.id), undefined, 'detached on error');
         assert.equal(listRunLinks(t.id)[0].status, 'error');
-      } finally { mod.runs.delete(entry.id); }
+      } finally { mod._testing.ctx.runs.delete(entry.id); }
     } },
     { name: 'askTrackRun: an orphan proposal link (uuid row, pipeline id never filled) is adopted, never duplicated, never a throw', run: async () => {
       const dir = await makeProjectDir();
       const { id } = await seedPipeline(dir, { title: 'Orphan', status: 'running', steps: [] });
       const t = createThread();
-      linkRun(t.id, { runId: 'uuid-ORPHAN', cardId: 'card_00000009', status: 'running', origin: 'card' });   // what POST /api/run inserts before the first state
+      linkRun(t.id, { runId: 'uuid-ORPHAN', cardId: 'card_00000009', status: 'running', origin: 'card' });
       const entry = makeEntry({ id: 'uuid-ORPHAN', pipelineId: id, status: 'running', projectDir: dir, title: 'Orphan' });
-      mod.runs.set(entry.id, entry);
+      mod._testing.ctx.runs.set(entry.id, entry);
       try {
         const r = mod._testing.askTrackRun(t.id, { id }, null);
         assert.equal(r.ok, true);
@@ -116,10 +113,24 @@ test('askTrackRun live links: under its UUID with one follower, taking over a pi
         assert.equal(links[0].origin, 'card', 'and its origin: track_run never re-makes the row');
       } finally {
         for (const f of mod._testing.askFollowers.get(t.id) || []) f.detach();
-        mod.runs.delete(entry.id);
+        mod._testing.ctx.runs.delete(entry.id);
       }
     } },
   ]);
+});
+
+test('a run that a chat links twice, once by its live id and once by its pipeline id, can still be tracked', async () => {
+  const dir = await makeProjectDir();
+  const { id } = await seedPipeline(dir, { title: 'Twice', status: 'done', steps: [] });
+  const t = createThread();
+  linkRun(t.id, { runId: 'uuid-TWICE', cardId: 'card_00000010', status: 'running', origin: 'card' });
+  linkRun(t.id, { runId: id, pipelineId: id, status: 'running' });
+  mod._testing.ctx.runs.set('uuid-TWICE', makeEntry({ id: 'uuid-TWICE', pipelineId: id, status: 'done', projectDir: dir }));
+  try {
+    const r = mod._testing.askTrackRun(t.id, { id }, null);
+    assert.deepEqual([r.error, r.card?.runId], [undefined, 'uuid-TWICE']);
+    assert.equal(listRunLinks(t.id).find((l) => l.runId === 'uuid-TWICE').status, 'done');
+  } finally { mod._testing.ctx.runs.delete('uuid-TWICE'); }
 });
 
 test('askTrackRun: unknown id → {ok:false}; a live entry without a pipeline id yet is reported; the pinned scope is tried first', async () => {
@@ -127,8 +138,8 @@ test('askTrackRun: unknown id → {ok:false}; a live entry without a pipeline id
   assert.deepEqual(mod._testing.askTrackRun(t.id, { id: 'zzzzzzzz' }, null), { ok: false, error: 'run not found' });
   assert.deepEqual(mod._testing.askTrackRun(t.id, {}, null), { ok: false, error: 'id is required' });
   const entry = makeEntry({ id: 'uuid-YOUNG', pipelineId: null, status: 'starting' });
-  mod.runs.set(entry.id, entry);
-  try { assert.equal(mod._testing.askTrackRun(t.id, { id: 'uuid-YOUNG' }, null).ok, false); } finally { mod.runs.delete(entry.id); }
+  mod._testing.ctx.runs.set(entry.id, entry);
+  try { assert.equal(mod._testing.askTrackRun(t.id, { id: 'uuid-YOUNG' }, null).ok, false); } finally { mod._testing.ctx.runs.delete(entry.id); }
   const dir = await makeProjectDir();
   const { id } = await seedPipeline(dir, { title: 'Scoped', status: 'done', steps: [] });
   assert.equal(mod._testing.askTrackRun(t.id, { id }, { projectKey: projectKey(dir) }).ok, true, 'pinned project scope resolves');
@@ -140,7 +151,7 @@ test('askTrackRun: an uppercase or dir-name id finds the LIVE entry, not just th
   const { id } = await seedPipeline(dir, { title: 'Canon', status: 'running', steps: [] });
   const t = createThread();
   const entry = makeEntry({ id: 'uuid-CANON', pipelineId: id, status: 'running', projectDir: dir, title: 'Canon' });
-  mod.runs.set(entry.id, entry);
+  mod._testing.ctx.runs.set(entry.id, entry);
   try {
     const r = mod._testing.askTrackRun(t.id, { id: id.toUpperCase() }, null);
     assert.equal(r.ok, true);
@@ -150,7 +161,7 @@ test('askTrackRun: an uppercase or dir-name id finds the LIVE entry, not just th
     assert.equal(mod._testing.askFollowers.get(t.id).size, 1, 'and the live run is followed');
   } finally {
     for (const f of mod._testing.askFollowers.get(t.id) || []) f.detach();
-    mod.runs.delete(entry.id);
+    mod._testing.ctx.runs.delete(entry.id);
   }
 });
 

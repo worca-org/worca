@@ -151,9 +151,6 @@
         "comments": "history",
         "counts": "history",
         "diff": "history",
-        "artifact": "history",
-        "ask-files": "history",
-        "artifact-raw": "history",
         "sync": "sync",
         "projects": "sync",
         "all": "sync",
@@ -402,6 +399,14 @@
         ],
         "feature": "design-system",
         "name": "scan-loader"
+      },
+      {
+        "section": "^Dialog anatomy",
+        "selectors": [
+          ":is(.code-editor,"
+        ],
+        "feature": "design-system",
+        "name": "syntax"
       },
       {
         "section": "^Dialog anatomy",
@@ -1091,7 +1096,6 @@
         "^Running detail",
         "^Run page: Sessions tab",
         "^\"Stop this run\\?\" confirm modal",
-        "^reduced motion for the Running redesign",
         "^Report this run modal"
       ],
       "html": [

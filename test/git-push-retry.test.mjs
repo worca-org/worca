@@ -1,8 +1,3 @@
-// test/git-push-retry.test.mjs
-// Ship's push (git-info.mjs pushBranch) when the remote cannot read the pack git sent
-// (worca-01, 2026-09-27: "remote: error: inflate: data stream error (invalid block type) …
-// pack has bad object at offset 7126 … remote unpack failed: index-pack failed"): one more
-// push, after any running `git gc` in the repository finished, as a self-contained pack.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile, rm } from 'node:fs/promises';
@@ -80,18 +75,15 @@ test('an unreadable pack is pushed once more with --no-thin; twice unreadable re
 test('the retry waits while a git gc runs in the repository, and not past the limit', async () => {
   const dir = tmpDir('worca-push-');
   try {
-    // A live gc: this test process's own pid in gc.pid.
     await writeFile(join(dir, 'gc.pid'), `${process.pid} localhost\n`);
     const calls = [];
     _testing.setRunner(runner([{ ok: false, stdout: '', stderr: WORCA01 }, { ok: true, stdout: '', stderr: '' }], calls, dir));
-    // A clock the sleeps advance: a loaded machine's late timers cannot shorten the wait.
     let slept = 0;
     const gcWait = { maxMs: 50, stepMs: 10, now: () => slept, sleep: async (ms) => { slept += ms; } };
     const r = await pushBranch(dir, 'feat', 'origin', { gcWait });
     assert.equal(r.ok, true);
     assert.equal(slept, 50, 'waited for the gc, and gave up at the limit');
     assert.deepEqual(calls.filter((c) => c.startsWith('push')), ['push -u origin feat', 'push --no-thin -u origin feat']);
-    // A stale gc.pid (no such process) is not waited on.
     await writeFile(join(dir, 'gc.pid'), '999999999 localhost\n');
     slept = 0;
     _testing.setRunner(runner([{ ok: false, stdout: '', stderr: WORCA01 }, { ok: true, stdout: '', stderr: '' }], [], dir));
@@ -112,7 +104,7 @@ test('App mode + an Azure remote: push runs with the Azure env, no GitHub mint',
     });
     r = await pushBranch('/tmp', 'feat', 'origin');
   });
-  assert.equal(r.ok, true, r.stderr);                 // a mint would have failed on the bogus key
+  assert.equal(r.ok, true, r.stderr);
   assert.equal(pushes[0].WORCA_ADO_GIT_TOKEN, 'pat');
   assert.equal(pushes[0].GH_TOKEN, undefined);
 });

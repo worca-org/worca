@@ -1,12 +1,3 @@
-// test/wsmap-vendored.test.mjs — D12 (M8): vendored copies are never extracted. The file layer skips
-// `bower_components/` and `jspm_packages/` at any depth (like `node_modules/`, `vendor/`) and the
-// third-party folders `third_party/`, `third-party/`, `thirdparty/`, `3rdparty/`, `3rd_party/`,
-// `3rd-party/` and `external/` at the member root only — `src/**/external/` or `com/**/vendors/` is a
-// service's own code; a vendored `.proto` there stays listed (a client keys its gRPC calls with its peer's
-// contract), and so do the gRPC code generated from one and the member's own Pants / Bazel / Buck dependency
-// lists. Manifest detectors never claim a sample app's manifest: under a sample folder (docs/, examples/,
-// samples/, quickstarts/, tutorials/) at the member root, or in a folder of its own below one; a package that IS
-// such a folder below the root (Turborepo's apps/docs) is real. Code and API specs there are still read.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -54,38 +45,31 @@ test('vendored copies at the member root are not extracted — (a) a third_party
       'src/a.ts': "export const v = (id) => fetch('http://market:8080/vendors/' + id);\n",
     },
   });
-  // (a)
   assert.deepEqual(extract.members.tools.provides.map((f) => f.norm), ['pkg:npm:tools']);
   assert.ok(!edges.some((e) => e.startsWith('web -> tools')), edges.join('\n'));
-  // (b)
   assert.deepEqual(extract.members.sdk.provides.map((f) => f.norm), ['pkg:npm:@acme/sdk']);
   assert.deepEqual(catalog.entries.filter((e) => e.norm === 'pkg:npm:@acme/billing').map((e) => e.member), ['billing']);
   assert.ok(edges.includes('web -> billing pkg:npm:@acme/billing exact'), edges.join('\n'));
-  // nested external/ and vendors/ packages are code of their own
   assert.ok(edges.includes('orders -> billing http:GET /invoices/{} exact'), edges.join('\n'));
   assert.ok(extract.members.market.provides.some((f) => f.norm === 'http:GET /vendors/{}'));
   assert.ok(edges.includes('web -> market http:GET /vendors/{} exact'), edges.join('\n'));
 });
 
-// Folder names differ in more than case: on a case-insensitive file system (macOS, Windows) `thirdparty/` and
-// `ThirdParty/` would be one folder. Root `external/` (lower case) is test 1's (b).
 const LISTED = {
   'package.json': '{}\n',
   'third_party/a/x.js': 'x\n', 'third-party/b/x.js': 'x\n', 'ThirdParty/c/x.js': 'x\n',
   '3rdparty/d/x.js': 'x\n', '3rd_party/e/x.js': 'x\n', '3rd-party/f/x.js': 'x\n', 'External/g/x.js': 'x\n',
   'bower_components/h/x.js': 'x\n', 'web/jspm_packages/i/x.js': 'x\n', 'deep/a/b/bower_components/j/x.js': 'x\n',
   'src/third_party/m.js': 'x\n', 'src/external/n.js': 'x\n', 'pkg/external/o.go': 'x\n', 'com/shop/vendors/p.java': 'x\n', 'external.md': 'x\n',
-  'third_party/acme/billing.proto': 'x\n', // a vendored contract stays: api-proto keys a client's calls with it
-  'third_party/acme/billing_grpc.pb.go': 'x\n', 'External/acme/billing_pb2_grpc.py': 'x\n', // …and the gRPC code generated from it
-  'third_party/acme/billing_pb2.py': 'x\n', // messages only: no service, skipped
-  // …every generated shape api-proto reads a service from: connect-go, grpc-java / grpc-kotlin / grpc-dotnet, grpc-js, grpclib, grpc-web (JS and TS)
+  'third_party/acme/billing.proto': 'x\n',
+  'third_party/acme/billing_grpc.pb.go': 'x\n', 'External/acme/billing_pb2_grpc.py': 'x\n',
+  'third_party/acme/billing_pb2.py': 'x\n',
   'third_party/acme/billingv1connect/billing.connect.go': 'x\n', '3rd_party/acme/BillingGrpc.java': 'x\n', 'third-party/acme/billing_grpc_pb.js': 'x\n',
-  // …and the member's own Python dependencies (Pants, Bazel)
   '3rdparty/python/requirements.txt': 'x\n', 'third_party/requirements_lock.txt': 'x\n', '3rdparty/python/dev-requirements.in': 'x\n',
-  '3rdparty/python/requirements/base.txt': 'x\n', '3rdparty/python/requirements/dev.in': 'x\n', '3rdparty/python/pyproject.toml': 'x\n', // Pants: a requirements/ folder, poetry_requirements
-  'third_party/cargo/Cargo.toml': 'x\n', 'third-party/Cargo.toml': 'x\n', 'third_party/rust/Cargo.toml': 'x\n', // cargo-raze, reindeer, crate_universe: the member's own crate list
-  'third_party/serde/Cargo.toml': 'x\n', '3rdparty/python/attrs/pyproject.toml': 'x\n', // a vendored crate / library: skipped
-  'third_party/acme/BillingGrpcKt.kt': 'x\n', 'External/acme/BillingGrpc.cs': 'x\n', // grpc-kotlin, grpc-dotnet
+  '3rdparty/python/requirements/base.txt': 'x\n', '3rdparty/python/requirements/dev.in': 'x\n', '3rdparty/python/pyproject.toml': 'x\n',
+  'third_party/cargo/Cargo.toml': 'x\n', 'third-party/Cargo.toml': 'x\n', 'third_party/rust/Cargo.toml': 'x\n',
+  'third_party/serde/Cargo.toml': 'x\n', '3rdparty/python/attrs/pyproject.toml': 'x\n',
+  'third_party/acme/BillingGrpcKt.kt': 'x\n', 'External/acme/BillingGrpc.cs': 'x\n',
   'ThirdParty/acme/billing_grpc.py': 'x\n', '3rdparty/acme/billing_grpc_web_pb.js': 'x\n', '3rd-party/acme/BillingServiceClientPb.ts': 'x\n',
 };
 const KEPT = [
@@ -122,7 +106,6 @@ test('manifest detectors never claim a manifest under a sample folder; code and 
       for (const dir of ['docs', 'doc', 'examples', 'example/demo-app', 'samples/web', 'sdk/quickstarts/app', 'tutorials/step-1', 'packages/sdk/examples/demo', 'Samples/Web']) {
         assert.equal(d.claims(`${dir}/${f}`), false, `${id} ${dir}/${f}`);
       }
-      // a package that IS a docs folder below the root (Turborepo's apps/docs, a monorepo's services/docs) is real
       if (!f.includes('/')) for (const dir of ['apps/docs', 'services/docs', 'libs/docs/data-access']) assert.equal(d.claims(`${dir}/${f}`), true, `${id} ${dir}/${f}`);
     }
   }
@@ -130,7 +113,6 @@ test('manifest detectors never claim a manifest under a sample folder; code and 
   assert.ok(claimers('src/main/java/com/example/demo/DemoController.java').includes('http-routes'), 'code in a com/example package');
   assert.ok(claimers('docs/swagger.yaml').includes('api-openapi'), 'a spec under docs/ (swaggo)');
 
-  // A sample copy named like a real package never gives the package a second owner.
   const { catalog, edges } = await scan({
     billing: { 'package.json': J({ name: '@acme/billing' }) },
     sdk: { 'package.json': J({ name: '@acme/sdk' }), 'examples/billing-mock/package.json': J({ name: '@acme/billing', private: true }) },
@@ -141,7 +123,6 @@ test('manifest detectors never claim a manifest under a sample folder; code and 
 });
 
 test('a Gradle build\'s included sample subproject (`:examples:billing`, a projectDir under samples/) never gives a package a second owner', async () => {
-  // pkg-gradle derives a subproject's package from the ROOT settings file's `include`, so the claims rule never sees it
   const { extract, catalog, edges } = await scan({
     billing: { 'pom.xml': '<project><groupId>com.acme</groupId><artifactId>billing</artifactId></project>\n' },
     sdk: {

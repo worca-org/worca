@@ -1,6 +1,3 @@
-// test/marketplace-publish.test.mjs
-// Export → Worca plugin → Marketplace (#717): the PURE helpers of src/core/marketplace-publish.mjs —
-// target classification, placement, index edit, PR text and the credential scan. No git, no network.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -36,7 +33,6 @@ test('publishTargetOf: github.com and Azure DevOps only; clone URL rebuilt witho
     { name: 'azure', run: () => {
       const t = publishTargetOf({ id: 'm4', url: 'https://dev.azure.com/org/My%20Proj/_git/market' });
       assert.equal(t.forge, 'azure');
-      // parseAzurePath percent-DECODES names (src/shared/azure-remote.mjs build) → re-encoded once here
       assert.equal(t.cloneUrl, 'https://dev.azure.com/org/My%20Proj/_git/market');
     } },
     { name: 'local path / file:// / GHE → null', run: () => {
@@ -81,7 +77,7 @@ test('publishRefusal: WORCA_CLONE_ALLOW scopes the targets on a hosted Worca (D1
 
 test('names, branch and folder', () => {
   assert.equal(derivePluginName('Shared Flow!'), 'shared-flow');
-  assert.equal(derivePluginName('2fa'), '');            // must start with a letter (PLUGIN_NAME_RE)
+  assert.equal(derivePluginName('2fa'), '');
   assert.equal(derivePluginName(''), '');
   assert.equal(pluginBranchName('shared-flow'), 'worca/plugin/shared-flow');
   assert.equal(pluginSubdir('x', true), 'plugins/x');
@@ -104,7 +100,6 @@ test('placePlugin: new, update, and every conflict', async () => {
       assert.equal(placementSubdir({ name: 'x', subdir: 'plugins/x', discovered: [{ name: 'y', subdir: 'extras/y' }] }), 'plugins/x');
       assert.deepEqual(placePlugin({ name: 'x', subdir: 'plugins/x', paths: ['extras/x/worca-cc-plugin.json'], index: idx,
         discovered: [{ name: 'x', subdir: 'extras/x' }], folderManifestName: 'x' }), { subdir: 'extras/x', update: true });
-      // idempotent: the caller resolves the folder first, then re-reads the placement against it
       assert.deepEqual(placePlugin({ name: 'x', subdir: 'extras/x', paths: ['extras/x/worca-cc-plugin.json'], index: idx,
         discovered: [{ name: 'x', subdir: 'extras/x' }], folderManifestName: 'x' }), { subdir: 'extras/x', update: true });
     } },
@@ -137,7 +132,7 @@ test('placePlugin: new, update, and every conflict', async () => {
 test('parseLsTree + assertNoSymlinkOnPath: a committed symlink the export would write through → MARKETPLACE_INVALID', async () => {
   const tree = ['100644 blob aaa\tREADME.md', '120000 blob bbb\tplugins', '120000 blob ccc\tdocs/link', '100644 blob ddd\tnaïve file.md'].join('\0') + '\0';
   assert.deepEqual(parseLsTree(tree), {
-    paths: ['README.md', 'plugins', 'docs/link', 'naïve file.md'],      // -z: unquoted
+    paths: ['README.md', 'plugins', 'docs/link', 'naïve file.md'],
     symlinks: ['plugins', 'docs/link'],
   });
   assert.deepEqual(parseLsTree(''), { paths: [], symlinks: [] });
@@ -159,7 +154,7 @@ test('addToIndex: appends once, other keys/entries/indent untouched', () => {
   const r = addToIndex(text, 'plugins/x');
   assert.equal(r.changed, true);
   assert.deepEqual(JSON.parse(r.text), { name: 'Acme', description: 'd', plugins: ['plugins/a', 'plugins/x'], extra: 1 });
-  assert.match(r.text, /^\{\n {4}"name"/);           // 4-space indent kept
+  assert.match(r.text, /^\{\n {4}"name"/);
   assert.ok(r.text.endsWith('}\n'));
   assert.deepEqual(addToIndex(r.text, 'plugins/x'), { text: r.text, changed: false });
   assert.equal(addToIndex('{"name":"A","plugins":["plugins/x/"]}', 'plugins/x').changed, false);
@@ -171,9 +166,9 @@ test('findCredentialLeaks: token shapes, URL userinfo and live credential values
     { rel: 'plugins/x/agents/a.md', text: '# Agent\nuse GH ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123 here\n' },
     { rel: 'plugins/x/scripts/s.sh', text: 'git clone https://bot:pw@github.com/a/b\n' },
     { rel: 'plugins/x/skills/k/notes.txt', text: `token=${live}\n` },
-    { rel: 'plugins/x/workflows/w.json', text: '{"see":"https://github.com/acme/market"}\n' },   // a plain URL is fine
+    { rel: 'plugins/x/workflows/w.json', text: '{"see":"https://github.com/acme/market"}\n' },
     { rel: 'plugins/x/skills/k/key.pem', text: '-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaA==\n-----END OPENSSH PRIVATE KEY-----\n' },
-  ], [live, 'short']);                                                                    // < 8 chars is ignored
+  ], [live, 'short']);
   assert.deepEqual(hits, [
     { rel: 'plugins/x/agents/a.md', kind: 'a token-shaped string' },
     { rel: 'plugins/x/scripts/s.sh', kind: 'a URL with a user name and password' },
@@ -198,10 +193,8 @@ test('publish leak scan: a Bitbucket Server token in the env is a live credentia
 test('buildPrTitle / buildPrBody: version, grouped files, left-out built-ins, validation; repo-relative only', () => {
   assert.equal(buildPrTitle({ name: 'x', update: false, oldVersion: null, newVersion: '0.1.0' }), 'Add plugin x v0.1.0');
   assert.equal(buildPrTitle({ name: 'x', update: true, oldVersion: '0.1.0', newVersion: '0.1.1' }), 'Update plugin x 0.1.0 → 0.1.1');
-  // a hand-authored plugin without a version (the pinned SHA is its version) is still an UPDATE
   assert.equal(buildPrTitle({ name: 'x', update: true, oldVersion: null, newVersion: null }), 'Update plugin x');
   assert.equal(buildPrTitle({ name: 'x', update: true, oldVersion: '0.2.0', newVersion: '0.2.0' }), 'Update plugin x (list it in the marketplace index)');
-  // D18: one wording for body, CLI and done screen — never "null"
   assert.equal(describeVersion({ update: false, oldVersion: null, newVersion: '0.1.0' }), 'new, 0.1.0');
   assert.equal(describeVersion({ update: false, oldVersion: null, newVersion: null }), 'new, unversioned');
   assert.equal(describeVersion({ update: true, oldVersion: '0.1.0', newVersion: '0.1.1' }), '0.1.0 → 0.1.1');

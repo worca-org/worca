@@ -1,5 +1,3 @@
-// The Chat composer's drafts (ui/public/chat/composer-drafts.mjs): one record per chat and one for New chat. Text and
-// attached features persist in storage; files and the quote stay in memory.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createComposerDrafts, DRAFTS_KEY, NEW_CHAT, MAX_DRAFTS } from '../ui/public/chat/composer-drafts.mjs';
@@ -114,7 +112,7 @@ test('past the cap the oldest goes first, never the key just written', () => {
   assert.equal(Object.keys(stored(storage)).length, 50);
   assert.deepEqual(d.get('ask_0'), EMPTY, 'the oldest is gone, its files too');
   assert.equal(d.get('ask_1').text, 't1');
-  t = 0;                                            // a clock that jumped back: the new write is the "oldest"
+  t = 0;
   d.put('ask_back', draft('back'));
   assert.equal(d.get('ask_back').text, 'back');
   assert.equal(Object.keys(stored(storage)).length, 50);
@@ -163,6 +161,19 @@ test('a throwing storage never throws: drafts are held in memory', () => {
     d.dropMany(null);
     assert.deepEqual([d.get(B).text, d.get('ask_c').text, d.get(NEW_CHAT).text], ['', '', 'n']);
   }
+});
+
+test('a storage that cannot be read for a moment is not written over: the other chats keep their drafts', () => {
+  const storage = fakeStorage();
+  createComposerDrafts({ storage }).put(A, draft('a'));
+  const read = storage.getItem;
+  storage.getItem = () => { throw new Error('denied'); };
+  const d = createComposerDrafts({ storage });
+  d.put(B, draft('b'));
+  storage.getItem = read;
+  assert.deepEqual([d.get(A).text, d.get(B).text], ['a', 'b']);
+  d.put('ask_c', draft('c'));
+  assert.deepEqual(Object.keys(stored(storage)).sort(), [A, B, 'ask_c']);
 });
 
 test('a full storage (reads work, writes throw): the open tab sees its latest drafts, and they are written once there is room', () => {

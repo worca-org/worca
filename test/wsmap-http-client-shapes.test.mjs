@@ -1,11 +1,3 @@
-// test/wsmap-http-client-shapes.test.mjs — M6: five code shapes that keyed a client call to the wrong member or route at
-// `exact`, plus the detector half of the sixth. A parameter never inherits a same-named binding (a client object built
-// on such a name has an unknown base: its calls are dynamic urls; a member keeps a value of its own); an absolute URL with a
-// templated host takes no receiver or file base; PHP `.` and Ruby `#{…}` keep the whole path; a base serves its own client
-// only (every definition counts, a WebClient base never serves RestTemplate, a .NET BaseAddress is its receiver's);
-// Micronaut's relative @Client("/x") is a path prefix and a declared path with no literal segment is no route. Each row
-// asserts the correct member and route, or no edge. (The catalog half of shape 6: wsmap-literal-less-http-joins.)
-// The 1 MiB ReDoS row of the parameter and .NET BaseAddress scans runs in the slow tier: wsmap-http-client-shapes-slow.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import detector from '../src/core/workspace-map/detectors/http-clients.mjs';
@@ -14,7 +6,6 @@ import { extractWorkspace } from '../src/core/workspace-map/extract.mjs';
 import { buildCatalog } from '../src/core/workspace-map/catalog.mjs';
 import { joinMap } from '../src/core/workspace-map/join.mjs';
 
-/** The detector over in-memory files of ONE member, the way extract runs it: claims → detect → finish. */
 function run(files) {
   const member = { key: 'm', name: 'm', dir: '/none', projectDir: '/none' };
   const ctx = { member, members: [member], files: Object.keys(files), state: {} };
@@ -30,7 +21,6 @@ function run(files) {
 }
 const rows = (out, file) => out.facts.filter((f) => f.file === file).map((f) => `${f.key} -> ${f.target ?? '-'}`);
 
-/** extract → catalog → join over a fresh workspace (static facts only) → sorted 'from -> to norm (confidence)'. */
 async function edges(spec) {
   const w = await makeWorkspace(spec);
   try {
@@ -76,8 +66,6 @@ test('M6 shape 2: an absolute URL with a templated host takes no receiver base �
     users: { 'pyproject.toml': '[project]\nname = "users"\n', 'app/main.py': "from fastapi import FastAPI\napp = FastAPI()\n@app.get('/users/{uid}')\nasync def user(uid: int): ...\n" },
     caller: { 'pyproject.toml': '[project]\nname = "caller"\n', 'app/sync.py': "import httpx\n\nasync def sync(users_host, uid):\n    async with httpx.AsyncClient(base_url='http://billing:8080') as client:\n        await client.get('/invoices')\n        return await client.get(f'http://{users_host}/users/{uid}')\n" },
   }), ['caller -> billing http:GET /invoices (exact)', 'caller -> users http:GET /users/{} (exact)']);
-  // the rejected `absolute: true` fix: baseOf reads `absolute` as an origin, so this base would lose ACCOUNTS_HOST and the
-  // call (served by two members) its member
   assert.deepEqual(await edges({
     accounts: express('accounts', '/api/v1/users/me'),
     legacy: express('legacy', '/api/v1/users/me'),
@@ -152,7 +140,6 @@ test('M6 shape 5: every base definition counts — an unresolvable sibling (WebC
     'src/main/java/UsersApi.java': 'public interface UsersApi {\n  @GET("users/{id}") Call<User> get(@Path("id") long id);\n}\n',
   });
   assert.deepEqual(rows(tested, 'src/main/java/UsersApi.java'), ['GET /users/{id} -> users:8080'], 'a MockWebServer or localhost builder in a test serves no interface');
-  // …nor one in another Gradle test source set (`src/integrationTest/`, Android's `src/sharedTest/`), which isTestPath does not name
   for (const set of ['integrationTest', 'sharedTest']) {
     const it = run({
       'src/main/java/Net.java': 'class Net {\n  Retrofit users = new Retrofit.Builder().baseUrl("http://users:8080/").build();\n}\n',
@@ -163,7 +150,6 @@ test('M6 shape 5: every base definition counts — an unresolvable sibling (WebC
   }
 });
 
-// a multi-line initializer on an auto-property, and a `using` local — the same in a CRLF (Windows) checkout
 const ORDERS_CS = 'public class Orders {\n  public HttpClient Client { get; } = new HttpClient\n  {\n    Timeout = TimeSpan.FromSeconds(5),\n    BaseAddress = new Uri("http://orders:8080/"),\n  };\n  public Task<Order> One(int id) => Client.GetFromJsonAsync<Order>($"api/orders/{id}");\n  public async Task<string> Ping() { using var client = new HttpClient() { BaseAddress = new Uri("http://ping:9000/") }; return await client.GetStringAsync("health/live"); }\n}\n';
 
 test('M6 shape 5: a .NET BaseAddress belongs to the HttpClient it is set on; one set on an injected parameter is the class\'s own client', () => {
@@ -182,7 +168,6 @@ test('M6 shape 5: a .NET BaseAddress belongs to the HttpClient it is set on; one
   assert.deepEqual(rows(out, 'Nested.cs'), ['GET /api/items/{id} -> catalog-api:8080'], 'a handler constructed inside the client\'s parentheses');
   assert.deepEqual([rows(out, 'Orders.cs'), rows(out, 'OrdersCrlf.cs')], [['GET /api/orders/{id} -> orders:8080', 'GET /health/live -> ping:9000'], ['GET /api/orders/{id} -> orders:8080', 'GET /health/live -> ping:9000']], 'an auto-property initializer and a using local, LF and CRLF');
   assert.deepEqual(rows(out, 'Mix.cs'), ['GET /api/shipments/{id} -> shipping:5000', 'GET /api/entries/{id} -> Ledger:Url']);
-  // two receivers, each with its own BaseAddress: a file-wide base would serve neither
   const two = run({ 'Two.cs': 'public class Two {\n  private readonly HttpClient _ordersHttp = new();\n  private readonly HttpClient _usersHttp = new();\n  public Two() {\n    _ordersHttp.BaseAddress = new Uri("http://orders:8080/");\n    _usersHttp.BaseAddress = new Uri("http://users:8080/");\n  }\n  public Task<string> O(int id) => _ordersHttp.GetStringAsync($"api/orders/{id}");\n  public Task<string> U(int id) => _usersHttp.GetStringAsync($"api/users/{id}");\n}\n' });
   assert.deepEqual(rows(two, 'Two.cs'), ['GET /api/orders/{id} -> orders:8080', 'GET /api/users/{id} -> users:8080'], 'each receiver its own BaseAddress');
 });
@@ -210,9 +195,6 @@ test('M6 shape 6: a declared client path with no literal segment is no route unl
   assert.deepEqual(rows(out, 'src/main/java/ItemsApi.java'), [], 'a Retrofit path with no literal segment and no base: no route');
 });
 
-// Program.cs registers named clients through lambdas, then minimal-API endpoints call `CreateClient(…)` locals of the
-// same name: the lambda parameter's BaseAddress is no base of a receiver outside its lambda (the nearest one above a
-// call is some other registration).
 const program = (p) => [
   'var builder = WebApplication.CreateBuilder(args);',
   `builder.Services.AddHttpClient("basket", ${p} => ${p}.BaseAddress = new Uri("http://basket-api/"));`,
@@ -231,7 +213,6 @@ const program = (p) => [
 test('M6 shape 5: a BaseAddress set on a lambda parameter (`AddHttpClient("x", client => …)`) is no base of a same-named receiver outside the lambda', () => {
   const one = 'builder.Services.AddHttpClient("catalog", client => client.BaseAddress = new Uri("http://catalog-api/"));\napp.MapGet("/items", async (IHttpClientFactory f) => { var client = f.CreateClient("catalog"); return await client.GetStringAsync("api/items"); });\n';
   const named = 'builder.Services.AddHttpClient("catalog", c => c.BaseAddress = new Uri("http://catalog-api/"));\napp.MapGet("/items", async (IHttpClientFactory f) => { var client = f.CreateClient("catalog"); return await client.GetStringAsync("/api/items"); });\n';
-  // the only registration is `basket`, the endpoint creates `catalog`: a variable named like the lambda parameter
   const other = 'builder.Services.AddHttpClient("basket", client => client.BaseAddress = new Uri("http://basket-api/"));\napp.MapGet("/items", async (IHttpClientFactory f) => { var client = f.CreateClient("catalog"); return await client.GetStringAsync("api/catalog/items"); });\n';
   const out = run({ 'Program.cs': program('client'), 'Gateway/Program.cs': program('http'), 'One/Program.cs': one, 'Other/Program.cs': other, 'Named/Program.cs': named });
   assert.deepEqual(rows(out, 'Program.cs'), [], 'two registrations: a generic `client` takes neither base (no fact), never the nearest lambda above');
@@ -239,7 +220,6 @@ test('M6 shape 5: a BaseAddress set on a lambda parameter (`AddHttpClient("x", c
   assert.deepEqual(rows(out, 'Other/Program.cs'), [], 'a lambda base never serves a receiver by its variable name: `basket` for a `catalog` call is a false exact edge');
   assert.deepEqual(rows(out, 'One/Program.cs'), [], 'not even when the names agree: a generic `client` takes no file base, as at 15486564');
   assert.deepEqual(rows(out, 'Named/Program.cs'), ['GET /api/items -> catalog-api'], 'a lambda parameter named otherwise (`c`): the file\'s one registration is its base');
-  // a receiver op 3.27 sees no declaration of — a field of a base class — never takes a lambda base by its variable name
   const inherited = run({ 'Derived/Program.cs': 'builder.Services.AddHttpClient("basket", client => client.BaseAddress = new Uri("http://basket-api/"));\npublic class CatalogProxy : ProxyBase {\n  public CatalogProxy(IHttpClientFactory f) { client = f.CreateClient("catalog"); }\n  public Task<string> Items() => client.GetStringAsync("api/catalog/items");\n}\n' });
   assert.deepEqual(rows(inherited, 'Derived/Program.cs'), [], 'the basket registration never serves the catalog client by its variable name');
 });
@@ -300,11 +280,7 @@ test('M6 shape 5: a .NET local never lends its BaseAddress to a same-named local
   assert.deepEqual(rows(out, 'http/Sync.cs'), ['GET /api/invoices -> billing:8080', 'GET /api/users -> -', 'GET /api/orders/{id} -> -']);
 });
 
-// the MS docs console sample ("Call a Web API from a .NET client") with the client renamed: a static field declared with no
-// base, its BaseAddress set in RunAsync — below the methods that call it
 const docs = (n) => `class Program\n{\n    static HttpClient ${n} = new HttpClient();\n    static async Task<Uri> CreateProductAsync(Product product)\n    {\n        HttpResponseMessage response = await ${n}.PostAsJsonAsync("api/products", product);\n        return response.Headers.Location;\n    }\n    static void Main() => RunAsync().GetAwaiter().GetResult();\n    static async Task RunAsync()\n    {\n        ${n}.BaseAddress = new Uri("http://orders:8080/");\n        var url = await CreateProductAsync(new Product());\n    }\n}\n`;
-// two typed clients in one file share the conventional field name; only one sets a BaseAddress on it (a third BaseAddress
-// in the file made 15486564's file base ambiguous: the users call joined users by norm)
 const billingCls = 'public class BillingClient\n{\n    private readonly HttpClient _httpClient;\n    public BillingClient(HttpClient httpClient) { _httpClient = httpClient; _httpClient.BaseAddress = new Uri("http://billing:8080/"); }\n    public Task<Invoice?> Get(int id) => _httpClient.GetFromJsonAsync<Invoice>($"api/invoices/{id}");\n}\n';
 const usersCls = 'public class UsersClient\n{\n    private readonly HttpClient _httpClient;\n    private static readonly HttpClient _legacyHttp = new HttpClient { BaseAddress = new Uri("http://legacy:8080/") };\n    public UsersClient(HttpClient httpClient) { _httpClient = httpClient; }\n    public Task<User?> Get(int id) => _httpClient.GetFromJsonAsync<User>($"api/users/{id}");\n}\n';
 
@@ -315,7 +291,6 @@ test('M6 shape 5: a .NET field is the client its own assignment configures, wher
     'Local.cs': 'public class Svc\n{\n    public async Task<string> Users(IHttpClientFactory f)\n    {\n        var http = f.CreateClient("users");\n        return await http.GetStringAsync("api/users");\n    }\n    public void Init() { http.BaseAddress = new Uri("http://billing:8080/"); }\n    private HttpClient http;\n}\n',
     'Init.cs': 'public class Svc\n{\n    private static HttpClient _http = new HttpClient();\n    public Task<string> Users() => _http.GetStringAsync("api/users");\n    public async Task<string> Invoices()\n    {\n        using var _http = new HttpClient { BaseAddress = new Uri("http://billing:8080/") };\n        return await _http.GetStringAsync("api/invoices");\n    }\n}\n',
     'c/Clients.cs': billingCls + usersCls, 'd/Clients.cs': usersCls + billingCls,
-    // a BaseAddress read from an options object is no base, as at 15486564: the call joins by its norm, never as a heuristic target
     'Opts.cs': 'public class Opts\n{\n    private readonly HttpClient _httpClient;\n    public Opts(HttpClient h, IOptions<Api> options) { _httpClient = h; _httpClient.BaseAddress = new Uri(options.Value.BaseUrl); }\n    public Task<string> Users() => _httpClient.GetStringAsync("api/users");\n}\n',
   });
   assert.deepEqual([rows(out, 'a/Program.cs'), rows(out, 'b/Program.cs')], [['POST /api/products -> orders:8080'], ['POST /api/products -> orders:8080']], 'the field takes the BaseAddress set below its callers (a generic `client` through its receiver base)');
@@ -324,15 +299,11 @@ test('M6 shape 5: a .NET field is the client its own assignment configures, wher
   assert.deepEqual(rows(out, 'Init.cs'), ['GET /api/users -> -', 'GET /api/invoices -> billing:8080'], "another method's local initializer is another client");
   assert.deepEqual(rows(out, 'Opts.cs'), ['GET /api/users -> -'], 'an options-object BaseAddress names no target');
   assert.deepEqual([rows(out, 'c/Clients.cs'), rows(out, 'd/Clients.cs')], [['GET /api/invoices/{id} -> billing:8080', 'GET /api/users/{id} -> -'], ['GET /api/users/{id} -> -', 'GET /api/invoices/{id} -> billing:8080']], "billing's BaseAddress never serves UsersClient's _httpClient, below or above it");
-  // the MS docs sample ("Make HTTP requests with the HttpClient class"): the file's one client, handed to static helpers
-  // (a helper's parameter of the same name too); a second client source in the file serves nobody
   const shared = (p, extra = '') => `using HttpClient sharedClient = new()\n{\n    BaseAddress = new Uri("http://orders:8080"),\n};\nawait GetAsync(sharedClient);\n${extra}static async Task GetAsync(HttpClient ${p})\n{\n    using HttpResponseMessage response = await ${p}.GetAsync("/api/orders/3");\n}\n`;
   const one = run({ 'a/Program.cs': shared('httpClient'), 'b/Program.cs': shared('sharedClient'), 'c/Program.cs': shared('httpClient', 'var users = factory.CreateClient("users");\n'), 'd/Program.cs': shared('httpClient', 'app.MapGet("/x", (HttpClient http) => http.GetStringAsync("/x"));\n') });
   assert.deepEqual(['a', 'b', 'c', 'd'].map((d) => rows(one, `${d}/Program.cs`).filter((r) => r.includes('orders'))), [['GET /api/orders/3 -> orders:8080'], ['GET /api/orders/3 -> orders:8080'], ['GET /api/orders/3 -> -'], ['GET /api/orders/3 -> -']], "a file's one HttpClient serves the static helpers it is handed to; a second source serves nobody");
   const two = run({
-    // a field declared with no initializer and created in the constructor is ONE client (its declaration is no second source)
     'Probe.cs': 'public class HealthProbe\n{\n    private readonly HttpClient _httpClient;\n    public HealthProbe(IHttpClientFactory factory)\n    {\n        _httpClient = factory.CreateClient();\n        _httpClient.BaseAddress = new Uri("http://orders:8080/");\n    }\n    public Task<bool> CheckAsync() => PingAsync(_httpClient);\n    private static async Task<bool> PingAsync(HttpClient http) => (await http.GetAsync("health/ready")).IsSuccessStatusCode;\n}\n',
-    // one client given two different BaseAddresses (a staging switch): neither is its base
     'Staging.cs': 'using HttpClient sharedClient = new();\nif (args.Length > 0) sharedClient.BaseAddress = new Uri("http://orders-staging:8080");\nelse sharedClient.BaseAddress = new Uri("http://orders:8080");\nawait GetAsync(sharedClient);\nstatic async Task GetAsync(HttpClient httpClient)\n{\n    using HttpResponseMessage response = await httpClient.GetAsync("/api/orders/3");\n}\n',
   });
   assert.deepEqual([rows(two, 'Probe.cs'), rows(two, 'Staging.cs')], [['GET /health/ready -> orders:8080'], ['GET /api/orders/3 -> -']], 'a field created in its constructor is one source; two BaseAddresses on one client lend neither');
@@ -362,8 +333,6 @@ test('M6 shape 5: typed clients sharing an inherited `Http` member: another subc
   assert.deepEqual(rows(out, 'Clients.cs'), ['GET /api/billing/{id} -> -', 'GET /api/orders/{id} -> -', 'GET /api/users/{id} -> -'], 'no declaration in the file: the name has no one base, so no call takes the nearest one above (users is never orders)');
 });
 
-// a client object whose base is a name a parameter elsewhere in the file shadows: the object's base is unknown, so its
-// relative calls are dynamic urls — never the bare path, which another member serving the unprefixed route would take
 const shadowedBases = {
   'a factory taking the same name': ['src/api.ts', "import axios from 'axios';\n\nconst baseURL = 'http://billing:8080/api';\n\nexport const api = axios.create({\n  baseURL: baseURL,\n  headers: { 'Content-Type': 'application/json' },\n});\n\nexport const createServerApi = (baseURL: string, token: string) =>\n  axios.create({ baseURL, headers: { Authorization: `Bearer ${token}` } });\n\nexport const getInvoice = (id: string) => api.get(`/invoices/${id}`);\n"],
   'a setter': ['src/api.js', "import axios from 'axios';\nconst baseUrl = 'http://billing:8080/api';\nexport const api = axios.create({ baseURL: baseUrl });\nexport function setBaseUrl(baseUrl) { api.defaults.baseURL = baseUrl; }\nexport const getInvoice = (id) => api.get(`/invoices/${id}`);\n"],
@@ -380,7 +349,6 @@ test('M6 shape 1: a client object whose base names a parameter-shadowed binding 
     assert.deepEqual(rows(out, file).filter((r) => r.includes('/invoices')), [], `${label}: no bare /invoices key`);
     assert.ok(out.unresolved.some((u) => u.file === file && u.reason === 'dynamic url' && u.raw.includes('invoices')), `${label}: ${JSON.stringify(out.unresolved)}`);
   }
-  // …a path with no leading slash too: nothing but the client's base would key it
   const bare = run({ 'src/b.js': "import axios from 'axios';\nconst baseUrl = 'http://billing:8080/api';\nexport const api = axios.create({ baseURL: baseUrl });\nexport function setBaseUrl(baseUrl) { api.defaults.baseURL = baseUrl; }\nexport const all = () => api.get('invoices');\n" });
   assert.deepEqual(rows(bare, 'src/b.js'), []);
   assert.ok(bare.unresolved.some((u) => u.reason === 'dynamic url' && u.raw.includes('invoices')), JSON.stringify(bare.unresolved));
@@ -397,9 +365,6 @@ test('M6 shape 1 end to end: a client object on a parameter-shadowed base never 
   }
 });
 
-// a member's own value (a class field, a class attribute, a constructor default) is its client's default base: an optional
-// constructor parameter or a setter that may replace it never erases it (as at 15486564); a module-level Python binding
-// still never serves `self.base_url = base_url`
 const ownFields = {
   'a TS class field and an optional constructor parameter': ['src/billing.ts', "export class BillingClient {\n  baseUrl = 'http://billing:8080/api';\n  constructor(baseUrl?: string) {\n    if (baseUrl) this.baseUrl = baseUrl;\n  }\n  invoice(id: string) {\n    return fetch(`${this.baseUrl}/invoices/${id}`);\n  }\n}\n", 'GET /api/invoices/${id} -> billing:8080'],
   'an Angular service field and an arrow setter': ['src/app/billing.service.ts', "@Injectable({ providedIn: 'root' })\nexport class BillingService {\n  private baseUrl = 'http://billing:8080/api';\n  constructor(private http: HttpClient) {}\n  getInvoice(id: string) {\n    return this.http.get<Invoice>(`${this.baseUrl}/invoices/${id}`);\n  }\n  setBaseUrl = (baseUrl: string) => {\n    this.baseUrl = baseUrl;\n  };\n}\n", 'GET /api/invoices/${id} -> billing:8080'],

@@ -1,10 +1,3 @@
-// test/artifacts-duration.test.mjs
-// Phase 3.6 — listPipelines reads totalActiveMs from the pipelines row; a 0 row
-// total falls back to the per-step SUM/COUNT(active_ms). Fixtures seed DB rows via
-// the production writers (seedPipeline -> createPipeline + writeState). Cases:
-// explicit total -> verbatim; 0 total + step activeMs -> SUM; no steps (no timing
-// anywhere) -> null (blank chip rather than a misleading 0s). The three seeds share
-// ONE home, each in its own project; look each up by the RETURNED id.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp } from 'node:fs/promises';
@@ -49,7 +42,6 @@ test('listPipelines totalActiveMs: row total verbatim, step-sum fallback, null w
     } },
     { name: 'totalActiveMs is null for a pre-timer run with no timing data', run: async () => {
       const proj = await freshProj();
-      // No steps at all -> COUNT(active_ms)=0 -> null display.
       const { id } = await seedPipeline(proj, {
         title: 'z', status: 'done', startedAt: '2026-06-01T00:00:00Z', steps: [],
       });
@@ -59,7 +51,6 @@ test('listPipelines totalActiveMs: row total verbatim, step-sum fallback, null w
   ]);
 });
 
-// ── The run clock columns: elapsed_ms (folded) + elapsed_since (anchor, NULL = parked or no figure) ──
 const rawClock = (id) => getDb().prepare('SELECT elapsed_ms, elapsed_since FROM pipelines WHERE id = ?').get(id);
 
 test('writeState round-trips elapsedMs and elapsedSince', async () => {
@@ -69,7 +60,6 @@ test('writeState round-trips elapsedMs and elapsedSince', async () => {
     totalActiveMs: 9000, elapsedMs: 4200.4, elapsedSince: 1_780_000_000_000,
   });
   assert.deepEqual({ ...rawClock(id) }, { elapsed_ms: 4200, elapsed_since: 1_780_000_000_000 });
-  // The run ends: the figure moves and a null anchor clears the stored one.
   await writeState(dir, { projectKey: key, id, status: 'done', totalActiveMs: 9000, elapsedMs: 6000, elapsedSince: null });
   assert.deepEqual({ ...rawClock(id) }, { elapsed_ms: 6000, elapsed_since: null });
   assert.equal(readPipelineStateById(id).elapsedMs, 6000);
@@ -82,14 +72,13 @@ test('a writer without the elapsed figure keeps the stored one', async () => {
   const { id, dir, key } = await seedPipeline(proj, {
     title: 'kept', status: 'running', startedAt: '2026-06-01T00:00:00.000Z', elapsedMs: 5000, elapsedSince: 1_780_000_000_000,
   });
-  await writeState(dir, { projectKey: key, id, status: 'running', totalActiveMs: 100 });   // a partial writer
+  await writeState(dir, { projectKey: key, id, status: 'running', totalActiveMs: 100 });
   assert.deepEqual({ ...rawClock(id) }, { elapsed_ms: 5000, elapsed_since: 1_780_000_000_000 });
 });
 
 test('rowElapsedMs: parked row; a dead row is credited up to its heartbeat; an old row is null', () => {
   assert.equal(rowElapsedMs({ elapsed_ms: 5000, elapsed_since: null }), 5000, 'parked row');
   const since = Date.parse('2026-06-01T00:00:00.000Z');
-  // A row whose process died mid-work: credited up to the last heartbeat, never the reader's clock.
   assert.equal(rowElapsedMs({ elapsed_ms: 5000, elapsed_since: since, heartbeat_at: '2026-06-01T00:00:30.000Z', updated_at: '2026-06-01T00:09:00.000Z' }), 35_000);
   assert.equal(rowElapsedMs({ elapsed_ms: 5000, elapsed_since: since, heartbeat_at: null, updated_at: '2026-06-01T00:00:10.000Z' }), 15_000,
     'no heartbeat: the last write');

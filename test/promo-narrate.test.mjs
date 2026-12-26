@@ -1,13 +1,6 @@
-// test/promo-narrate.test.mjs
-// The `promoNarrate` card (promo video workflow, lane B2): the narration script becomes the
-// film's timeline — spoken by ElevenLabs (per-line TTS with timestamps, a music bed per
-// section, the kit's SFX) or, for a silent video, timed from the pace. Every failure of the
-// narrated path falls back to the silent timeline with the reason in the report; the key never
-// reaches a file or a log line. Offline: ElevenLabs, ffmpeg and the kit tools are injected.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 import promoNarrate, { layoutTimeline, musicSections, LAYOUT } from '../scripts/promo-narrate.mjs';
@@ -41,7 +34,6 @@ const SFX_SPECS = {
 };
 const NARRATED = { audio: 'Narrated (ElevenLabs)', voiceGender: 'Female', apiKey: '[secret]', music: true, pace: 'Lively', tone: 'Playful' };
 
-/** A pipeline dir with the script written where promoWriter puts it, plus the script port file. */
 function fixture({ setup = null, voiceId = 'VoiceFemaleNarr01', script = SCRIPT } = {}) {
   const p = tmp('worca-promo-narrate-');
   mkdirSync(join(p, 'promo'), { recursive: true });
@@ -63,7 +55,6 @@ function fixture({ setup = null, voiceId = 'VoiceFemaleNarr01', script = SCRIPT 
   return { p, inputs, outputs };
 }
 
-/** The kit tools, recorded. */
 function stubKit() {
   const calls = { init: [], build: [] };
   return {
@@ -75,7 +66,6 @@ function stubKit() {
   };
 }
 
-/** ffmpeg, recorded: a `-f null` probe answers a volumedetect line, anything else writes its last argument. */
 function stubFfmpeg() {
   const calls = [];
   return {
@@ -85,7 +75,6 @@ function stubFfmpeg() {
       calls.push(args);
       if (args.includes('null')) return { status: 0, stderr: '[Parsed_volumedetect_0] max_volume: -6.0 dB\n' };
       const out = args[args.length - 1];
-      // '-' is stdout (finishSfx's decode check): hand back 0.5 s of 8 kHz s16 PCM, never a file named '-'
       if (out === '-') return { status: 0, stderr: '', stdout: Buffer.alloc(8000) };
       writeFileSync(out, Buffer.from('ffmpeg-out'));
       return { status: 0, stderr: '' };
@@ -94,7 +83,6 @@ function stubFfmpeg() {
 }
 
 const CHAR = 0.06;
-/** A TTS with-timestamps response for `text`: one char every 60 ms after a 0.1 s lead. */
 function ttsResponse(text) {
   const chars = [...text];
   const frames = Math.ceil((0.1 + chars.length * CHAR + 0.25) / fakeMp3Seconds(1));
@@ -125,7 +113,6 @@ function elevenRoute({ ttsStatus = 200, failLine = null } = {}) {
 const read = (p) => JSON.parse(readFileSync(p, 'utf8'));
 const sceneOf = (tl, id) => tl.scenes.find((s) => s.id === id);
 
-/** The layout invariants every timeline keeps, narrated or not. */
 function assertLayout(tl, script = SCRIPT) {
   const ids = script.lines.map((l) => l.id);
   assert.deepEqual(Object.keys(tl.vo), ids, 'every line, in script order');
@@ -153,8 +140,6 @@ function assertLayout(tl, script = SCRIPT) {
   assert.equal(tl.fps, 60);
   assert.equal(tl.version, 1);
 }
-
-// ── silent ─────────────────────────────────────────────────────────────────────
 
 test('silent setup: a timeline from estimated word timing, the film initialised and data.js built, no network', async () => {
   const { p, inputs, outputs } = fixture({ setup: { audio: 'Silent video', pace: 'Lively' } });
@@ -211,8 +196,6 @@ test('narrated without a key, or without a voice: the silent timeline, and the r
   assert.match(readFileSync(noVoice.outputs.report.path, 'utf8'), /no voice/);
 });
 
-// ── narrated ───────────────────────────────────────────────────────────────────
-
 test('narrated: per-line TTS with timestamps and continuity, words from the alignment, music per section, the kit SFX', async () => {
   const { p, inputs, outputs } = fixture({ setup: NARRATED });
   const f = stubFetch(elevenRoute());
@@ -241,7 +224,6 @@ test('narrated: per-line TTS with timestamps and continuity, words from the alig
   assert.equal(bodies[3].next_text, undefined);
   assert.equal(bodies[0].model_id, 'eleven_multilingual_v2');
 
-  // words come from the alignment, relative to the line's start
   const v01 = tl.vo.v01;
   assert.deepEqual(v01.words[0], { w: 'Here', key: 'here', t0: 0.1, t1: 0.34 });
   assert.equal(v01.speechStart, 0.1);
@@ -253,7 +235,6 @@ test('narrated: per-line TTS with timestamps and continuity, words from the alig
   assert.equal(voJson.speechStart, 0.1);
   assert.deepEqual(voJson.words, v01.words);
 
-  // music: one segment per section (chapters start sections), stitched by ffmpeg into music.mp3
   const music = f.calls.filter((c) => c.url.includes('/v1/music'));
   assert.deepEqual(musicSections(tl.scenes, tl.duration).map((s) => s.at), [0, sceneOf(tl, 'title').start, sceneOf(tl, 'demo').start]);
   assert.equal(music.length, 3);
@@ -268,7 +249,6 @@ test('narrated: per-line TTS with timestamps and continuity, words from the alig
   assert.ok(stitch, 'the segments are stitched in one ffmpeg pass');
   assert.match(stitch.join(' '), /afade=t=out/);
 
-  // SFX: every kit name, one file per variant, the kit's prompt
   const sfx = f.calls.filter((c) => c.url.includes('/v1/sound-generation'));
   assert.equal(sfx.length, 3);
   for (const n of ['pop.mp3', 'whoosh.mp3', 'whoosh-2.mp3']) assert.ok(existsSync(join(p, 'promo', 'audio', 'sfx', n)), n);
@@ -284,7 +264,6 @@ test('narrated: per-line TTS with timestamps and continuity, words from the alig
   assert.match(r.summary, /narrated/);
   assertNoKey(p, r.summary, JSON.stringify(r), ...logs);
 
-  // a second run reuses every clip: no TTS, no music, no SFX call
   const f2 = stubFetch(elevenRoute());
   await promoNarrate(apiFor(p, { inputs, outputs }), {
     fetchImpl: f2.impl, env: { ELEVENLABS_API_KEY: KEY }, kit: stubKit().kit, ffmpeg: ff.ffmpeg, runFfmpeg: ff.runFfmpeg, sfxNames: ['pop', 'whoosh'], sfxSpecs: SFX_SPECS,
@@ -361,7 +340,6 @@ test('a library voice the account does not hold yet is added once, then spoken',
   assert.equal(tl.voiceId, 'AddedVoice000000001');
   assert.equal(f.calls.filter((c) => c.url.includes('/v1/voices/add/')).length, 1);
   assert.match(readFileSync(outputs.report.path, 'utf8'), /added/i);
-  // a second attempt reuses the added voice and its clips: no second add, no TTS
   const again = f.calls.length;
   await promoNarrate(apiFor(p, { inputs, outputs }), { fetchImpl: f.impl, env: { ELEVENLABS_API_KEY: KEY }, kit: stubKit().kit, ffmpeg: null, sfxNames: [] });
   assert.equal(f.calls.length, again);
@@ -375,8 +353,6 @@ test('a kit tool that cannot run is a warning in the report, not a crashed run',
   assert.equal(read(outputs.timeline.path).narrated, false);
   assert.match(readFileSync(outputs.report.path, 'utf8'), /gsap is not installed/);
 });
-
-// ── the layout (pure) ──────────────────────────────────────────────────────────
 
 test('layoutTimeline: scenes in order, minSec and the final hold, a line naming no scene joins the scene before it', () => {
   const lines = { a: { dur: 2, speechStart: 0.1, speechEnd: 1.9, words: [] }, b: { dur: 1, speechStart: 0, speechEnd: 1, words: [] }, c: { dur: 1.5, speechStart: 0, speechEnd: 1.5, words: [] } };
@@ -394,7 +370,6 @@ test('layoutTimeline: scenes in order, minSec and the final hold, a line naming 
   const s3 = tl.scenes[2];
   assert.ok(s3.end - s3.start >= LAYOUT.emptySceneSec - 1e-9, 'a scene with no line still gets screen time');
   assert.ok(tl.duration - (tl.vo.c.start + 1.5) >= LAYOUT.finalHold);
-  // no scenes at all: one scene holds every line
   const one = layoutTimeline({ script: { lines: [{ id: 'a', scene: 'x', text: 'A' }] }, lines: { a: lines.a } });
   assert.deepEqual(one.scenes.map((s) => s.id), ['x']);
 });
@@ -408,7 +383,6 @@ test('finishSfx keeps a quiet, very short clip audible: never trims it to nothin
   const dir = tmpDir('promo-sfx-');
   try {
     const raw = join(dir, 'raw.mp3'), out = join(dir, 'pop-high.mp3');
-    // a 0.12 s blip at -52 dBFS inside 0.4 s of near-silence: the old trim (-45 dB start, -55 dB end) removed all of it
     spawnSync(FINISH_FF, ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=1200:duration=0.12:sample_rate=44100', '-af', 'volume=-52dB,apad=pad_dur=0.28', '-c:a', 'libmp3lame', '-b:a', '128k', raw]);
     const run = (args, o = {}) => spawnSync(FINISH_FF, args, o.binary ? { maxBuffer: 1 << 26 } : { encoding: 'utf8' });
     finishSfx({ raw, file: out, keep: 0.16, ffmpeg: FINISH_FF, runFfmpeg: run });

@@ -1,19 +1,11 @@
-// ui/public/design/pictures.mjs — the log of the pictures a Design round asked for (SPEC §5, plan Part C): the
-// `design-picture` frames and the rows of `GET /api/design/:id/pictures`, read alike. One ask is one entry: a
-// finished ask (made or failed) is keyed by its row's id, so a row and its frame count once in either order; a
-// picture in the making is keyed by build and name, and only its finished frame ends it (also one with no row id,
-// which is then counted nowhere). A picture's address is built from a made ask's integer id alone: never its name or
-// its file, and the route serves that row's kept copy, so an earlier round's tile keeps its own picture. Nothing runs
-// at import time. The log is pure; the strip of tiles and the viewer (built like the engine gate's dialog, guarded as
-// a viewer) touch only the document they are handed, and every string reaches the page as text.
-
 import { IMAGE_SHAPES, pictureSeconds } from '../../../src/shared/image-services.mjs';
 import { DESIGN_PICTURE_NAME_RE } from '../../../src/shared/design-names.mjs';
+import { fmtUsd } from '../../../src/shared/format.mjs';
 import { icon } from '../icons.mjs';
 import { layoutDialog } from '../dialog-layout.mjs';
 import { guardModal } from '../modal-guard.mjs';
+import { h as el } from '../dom.mjs';
 
-/** The shapes a picture can take (the shared list itself, not a copy). */
 export const PICTURE_SHAPES = IMAGE_SHAPES;
 
 const STATES = new Set(['making', 'made', 'failed']);
@@ -24,14 +16,6 @@ const posInt = (v) => (Number.isSafeInteger(v) && v > 0 ? v : null);
 const nonNeg = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
 const text = (v) => (typeof v === 'string' && v !== '' ? v : null);
 
-/**
- * One picture, read whole or not at all: a frame or a GET row. A finished ask (made or failed) needs its row's id;
- * a picture in the making has none (`id` is null). `file` is kept for what it says, never for an address.
- * @param {unknown} v
- * @returns {{id: number|null, buildId: string, round: number, name: string, shape: string, state: string,
- *   prompt: string, file: string|null, w: number|null, h: number|null, model: string|null, costUsd: number|null,
- *   ms: number|null, reason: string|null} | null}
- */
 export function readPicture(v) {
   if (!v || typeof v !== 'object') return null;
   if (typeof v.buildId !== 'string' || v.buildId === '') return null;
@@ -59,15 +43,8 @@ export function readPicture(v) {
   };
 }
 
-/**
- * The log of one design's pictures. `push`, `gap` and `load` each answer whether what the log shows changed, and a
- * change calls every subscriber once.
- * @param {{designId: string}} opts
- */
 export function createPictureLog({ designId }) {
-  /** @type {Map<number, NonNullable<ReturnType<typeof readPicture>>>} a finished ask by its row id */
   const done = new Map();
-  /** @type {Map<string, NonNullable<ReturnType<typeof readPicture>>>} a picture in the making by `buildId|name`, in arrival order */
   const making = new Map();
   const subs = new Set();
 
@@ -75,7 +52,6 @@ export function createPictureLog({ designId }) {
   const makingOf = (r) => [...making.values()].filter((p) => p.round === r);
   const sig = (r) => JSON.stringify([ofRound(r).map((p) => [p.id, p.state]), makingOf(r).map((p) => [p.name, p.shape])]);
 
-  /** Runs `change` and answers whether the rounds it may touch now show something else; a change is heard once. */
   function settle(rounds, change) {
     const touched = [...new Set(rounds)];
     const before = touched.map(sig);
@@ -115,7 +91,6 @@ export function createPictureLog({ designId }) {
     return settle(read.map((p) => p.round), () => { for (const p of read) done.set(p.id, p); });
   }
 
-  /** Round `r`'s strip, one tile per name: its picture in the making while the round runs, else its last made one. */
   function shown(r, { live } = {}) {
     const fin = ofRound(r);
     const liveByName = new Map(live ? makingOf(r).map((p) => [p.name, p]) : []);
@@ -150,52 +125,28 @@ export function createPictureLog({ designId }) {
   return { push, gap, load, ofRound, shown, tally, sig, subscribe };
 }
 
-/**
- * A made picture's address: its row's kept copy, by the integer id alone (the bytes never change, so no query).
- * Reads only `state` and `id`; a picture in the making or a failed ask has none.
- * @param {string} designId
- * @param {{state?: string, id?: unknown} | null | undefined} p
- */
 export function pictureSrc(designId, p) {
   if (p?.state !== 'made' || !isId(p.id)) return null;
   return `/api/design/${encodeURIComponent(designId)}/pictures/${p.id}`;
 }
 
-/** The facts under a picture: model, size, seconds and dollars, each only when known. */
 export function factsLine(p) {
   const parts = [];
   if (p.model) parts.push(p.model);
   if (p.w != null && p.h != null) parts.push(`${p.w}×${p.h}`);
   if (p.ms != null) parts.push(`${pictureSeconds(p.ms)} s`);
-  if (p.costUsd != null) parts.push(`$${p.costUsd.toFixed(2)}`);
+  if (p.costUsd != null) parts.push(fmtUsd(p.costUsd, { round: 'fixed' }));
   return parts.join(SEP);
 }
 
-/** SPEC §7: `made N picture(s)`. */
 export function madeWords(n) {
   return n === 1 ? `made ${n} picture` : `made ${n} pictures`;
 }
 
-/** SPEC §7: `N picture(s) failed`. */
 export function failedWords(n) {
   return n === 1 ? `${n} picture failed` : `${n} pictures failed`;
 }
 
-const el = (doc, tag, cls, txt) => {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (txt != null) n.textContent = txt;
-  return n;
-};
-
-/**
- * A round's pictures as small tiles. A made picture is a real button holding its kept copy and its name (a click
- * calls `onOpen(pic, button)`); one in the making is a quiet tile of its shape with no picture; a failed ask has no
- * tile. A copy that does not load marks its tile `is-missing`.
- * @param {{doc: Document, designId: string, pictures: Array<ReturnType<typeof readPicture>>,
- *   onOpen?: (pic: NonNullable<ReturnType<typeof readPicture>>, tile: HTMLButtonElement) => void}} opts
- * @returns {HTMLElement}
- */
 export function createPictureStrip({ doc, designId, pictures, onOpen }) {
   const strip = el(doc, 'div', 'dsc-pics');
   strip.setAttribute('role', 'group');
@@ -232,17 +183,8 @@ export function createPictureStrip({ doc, designId, pictures, onOpen }) {
   return strip;
 }
 
-let seq = 0;   // ids for the viewer titles on one page
+let seq = 0;
 
-/**
- * Open the viewer of one made picture on `doc.body`: its name, the picture, `What it shows` with the description,
- * and one facts line (hidden when nothing is known). Close, Escape and a backdrop click close it; Close has the
- * focus. `close()` runs once and hands the focus back to `opener` while it is still on the page, else to
- * `refocus()` (the tile was painted again); `close({restore: false})` skips that hand-back.
- * @param {{doc: Document, designId: string, picture: NonNullable<ReturnType<typeof readPicture>>,
- *   opener?: HTMLElement|null, refocus?: (() => void)|null}} opts
- * @returns {{close: (opts?: {restore?: boolean}) => void}}
- */
 export function openPictureViewer({ doc, designId, picture, opener = null, refocus = null }) {
   const p = picture;
   const card = el(doc, 'div', 'card dz-pic-card');

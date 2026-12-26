@@ -1,4 +1,3 @@
-// test/ui-newpipeline-questions.test.mjs — New Pipeline per-step Questions toggle.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -6,13 +5,11 @@ import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 const PROJECT = '/tmp/proj';
 
-// Boot app.js in jsdom with a controllable fetch. Mirrors test/ui-cost.test.mjs.
 async function boot({ fetchHandler } = {}) {
   const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4319/' }));
   const { window } = dom;
@@ -46,7 +43,6 @@ const selectProjectAnd = (window) => {
   s.value = PROJECT; s.dispatchEvent(new window.Event('change', { bubbles: true }));
 };
 
-// (after the copied boot() + selectProjectAnd() helpers)
 const STEPS = [
   { key: 'clarify', label: 'Clarify', fanOut: true, asksQuestions: true, questionsLocked: true, questionsDefault: true },
   { key: 'planner', label: 'Plan', fanOut: true, asksQuestions: true, questionsLocked: false, questionsDefault: false },
@@ -66,9 +62,6 @@ const OPUS = [{ id: 'claude-opus-4-8', label: 'Opus 4.8', efforts: ['high', 'max
 
 test('default rows: clarify locked-checked; planner editable-unchecked; refiner hidden', async () => {
   const { window } = await boot({ fetchHandler: configFetch() });
-  // A project must be selected for capability to be observable: without one the
-  // whole accordion is read-only, so every box reads disabled regardless of its
-  // agent's manifest.
   selectProjectAnd(window);
   await new Promise((r) => setTimeout(r, 0));
   await new Promise((r) => setTimeout(r, 0));
@@ -80,8 +73,6 @@ test('default rows: clarify locked-checked; planner editable-unchecked; refiner 
   const planner = doc.querySelector('.step-questions[data-role="planner"]');
   assert.equal(planner.checked, false);
   assert.equal(planner.disabled, false);
-  // A row whose agent has no questions capability renders NO checkbox at all —
-  // stronger than the old hidden wrapper, and impossible to reveal by accident.
   assert.equal(doc.querySelector('.step-questions[data-role="refiner"]'), null, 'no capability => no toggle');
 });
 
@@ -94,11 +85,9 @@ test('toggling a default row posts askQuestions with the row model preserved', a
         config: { steps: { planner: { model: 'claude-opus-4-8', askQuestions: true } }, customModels: [] },
       }) });
     }
-    // The saved model must be in the models list so the row's select can show
-    // it — the toggle echoes the LIVE select (WYSIWYG), not state.config.
     return configFetch({ steps: { planner: { model: 'claude-opus-4-8' } } }, OPUS)(url, opts);
   } });
-  selectProjectAnd(window); // saveStep needs a selected project
+  selectProjectAnd(window);
   await new Promise((r) => setTimeout(r, 0));
   const cb = window.document.querySelector('.step-questions[data-role="planner"]');
   cb.checked = true;
@@ -108,10 +97,6 @@ test('toggling a default row posts askQuestions with the row model preserved', a
   assert.equal(posts[0].step, 'planner');
   assert.equal(posts[0].askQuestions, true);
   assert.equal(posts[0].model, 'claude-opus-4-8', 'row model preserved');
-  // The accordion always sends the row's full resolved state; a value matching
-  // the default is sent as an explicit "inherit" (null) rather than omitted, so
-  // the stored config stays sparse (newpipeline-ux-design.md §4.5). planner's
-  // sidecar default is fanOut:true and the row is untouched -> null.
   assert.equal(posts[0].fanOut, null, 'fan-out still matches its default -> stored as inherit');
 });
 
@@ -132,10 +117,6 @@ test('buildNodeConfigRows: hidden / locked / editable matrix', async () => {
   assert.equal(rows[2].askQuestions, null, 'no capability => no checkbox');
 });
 
-// Regression: a failing GET /api/config must NOT dead-end the whole form (the
-// live bug: a 500 left the static markup — Default-only dropdown, empty selects,
-// unconfigured Questions toggles). The workflow dropdown must still populate
-// from /api/workflows, and the capability-unknown questions toggles must hide.
 test('GET /api/config failure still populates the workflow dropdown and hides questions toggles', async () => {
   const { window } = await boot({ fetchHandler: (url, opts) => {
     if (url.includes('/api/config') && (!opts || !opts.method || opts.method === 'GET')) {
@@ -162,14 +143,11 @@ test('GET /api/config failure still populates the workflow dropdown and hides qu
   assert.match(hint.textContent, /no such column: ask_questions/, 'hint carries the server error');
 });
 
-// Toggling questions must echo the LIVE selects, not state.config — state lags
-// one in-flight save, so echoing it can revert a model picked moments earlier.
 test('toggling questions sends the model currently shown in the select, not stale state', async () => {
   const posts = [];
   const { window } = await boot({ fetchHandler: (url, opts) => {
     if (url.includes('/api/config') && opts && opts.method === 'POST') {
       posts.push(JSON.parse(opts.body));
-      // Respond with a STALE config (the pre-change model) so state.config lags.
       return Promise.resolve({ ok: true, status: 200, json: async () => ({
         config: { steps: { planner: { model: 'claude-opus-4-8' } }, customModels: [] },
       }) });
@@ -179,11 +157,9 @@ test('toggling questions sends the model currently shown in the select, not stal
   selectProjectAnd(window);
   await new Promise((r) => setTimeout(r, 0));
   const doc = window.document;
-  // User picks a new model (select now shows it; state.config still has the old one)...
   const modelSel = doc.querySelector('.step-model[data-role="planner"]');
   modelSel.appendChild(new window.Option('New Model', 'my-new-model'));
   modelSel.value = 'my-new-model';
-  // ...then immediately toggles Questions.
   const cb = doc.querySelector('.step-questions[data-role="planner"]');
   cb.checked = true;
   cb.dispatchEvent(new window.Event('change', { bubbles: true }));

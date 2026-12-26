@@ -1,4 +1,3 @@
-// test/skill-capture.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
@@ -6,16 +5,13 @@ import { _testing } from '../src/core/run-harness.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 const { mergeSkills, SKILLS_MAX } = _testing;
-// n distinct MCP-tool labels' worth of tool_use blocks (one server, n tools).
 const nTools = (n, from = 0) => Array.from({ length: n }, (_, i) =>
   ({ type: 'tool_use', id: `t${from + i}`, name: `mcp__srv__tool_${from + i}`, input: {} }));
 const nLabels = (n, from = 0) => Array.from({ length: n }, (_, i) => `mcp:srv:tool_${from + i}`);
 
 const ATTR = { nodeId: 'n1', stepIndex: 2, cycle: 1, stepKey: '2:n1' };
 
-// One assistant turn (MAIN stream: no parent_tool_use_id) with the given tool_use blocks.
 const mainTurn = (blocks) => ({ type: 'assistant', raw: { type: 'assistant', message: { content: blocks } } });
-// One assistant turn on a SUB-agent stream (parent_tool_use_id = the spawn id).
 const subTurn = (parentId, blocks) => ({
   type: 'assistant',
   raw: { type: 'assistant', parent_tool_use_id: parentId, message: { content: blocks } },
@@ -43,7 +39,6 @@ test('main-agent Skill tool_use attaches a "skill:<name>" to its step + emits st
 test('MCP tool_use labels: mcp:<server>:<tool>, one pill per tool, legacy two-part, __ inside a tool token, doubled plugin prefix', async () => {
   await checkRows([
     { name: 'MCP tool_use becomes "mcp:<server>:<tool>" (plugin_ stripped, dup words collapsed)', run: () => {
-      // §7.1: the MCP branch keeps the TOOL token -> three-part `mcp:<server>:<tool>`.
       const orch = orchWithStep();
       orch._onAgentEvent('planner', mainTurn([
         { type: 'tool_use', id: 't2', name: 'mcp__plugin_playwright_playwright__browser_navigate', input: { url: 'x' } },
@@ -53,7 +48,6 @@ test('MCP tool_use labels: mcp:<server>:<tool>, one pill per tool, legacy two-pa
         ['mcp:playwright:browser_navigate', 'mcp:firebase:firebase_deploy']);
     } },
     { name: '§7.1 granularity: two tools on the SAME server yield two distinct labels', run: () => {
-      // The whole point of the granularity change: one server, two tools, TWO pills.
       const orch = orchWithStep();
       orch._onAgentEvent('planner', mainTurn([
         { type: 'tool_use', id: 'a', name: 'mcp__plugin_playwright_playwright__browser_navigate', input: {} },
@@ -63,17 +57,14 @@ test('MCP tool_use labels: mcp:<server>:<tool>, one pill per tool, legacy two-pa
         ['mcp:playwright:browser_navigate', 'mcp:playwright:browser_click']);
     } },
     { name: 'an mcp__<server> name with no tool token keeps the legacy two-part label', run: () => {
-      // §7.1: "legacy shape when no tool token" — the two-part label is still reachable.
       const orch = orchWithStep();
       orch._onAgentEvent('planner', mainTurn([
         { type: 'tool_use', id: 'p', name: 'mcp__echo', input: {} },
-        { type: 'tool_use', id: 'q', name: 'mcp__echo__', input: {} },   // empty tool token
+        { type: 'tool_use', id: 'q', name: 'mcp__echo__', input: {} },
       ]), ATTR);
       assert.deepEqual(orch.state.steps[0].skills, ['mcp:echo']);
     } },
     { name: 'a tool token containing __ survives whole (never truncated at the first pair)', run: () => {
-      // §5.5's `__`-normalization keeps the grammar unambiguous, but a tool token may
-      // itself contain `__`; it must survive WHOLE (split/slice(2)/join('__')).
       const orch = orchWithStep();
       orch._onAgentEvent('planner', mainTurn([
         { type: 'tool_use', id: 'z', name: 'mcp__srv__deep__nested__tool', input: {} },
@@ -97,14 +88,14 @@ test('core/spawn tools are NOT skills (Read/Bash/Grep/Glob/Task/Agent/WebFetch e
     { type: 'tool_use', id: 'b', name: 'Bash', input: { command: 'ls' } },
     { type: 'tool_use', id: 'c', name: 'Task', input: { description: 'd' } },
   ]), ATTR);
-  assert.equal(orch.state.steps[0].skills, undefined); // nothing recorded, no emit
+  assert.equal(orch.state.steps[0].skills, undefined);
 });
 
 test('sub-agent skills attach to the spawned record by parent_tool_use_id; deltas carry skills', () => {
   const orch = orchWithStep();
   const subDeltas = [];
   orch.on('subagent', (d) => subDeltas.push(d));
-  orch._onAgentEvent('planner', spawn('sub_1'), ATTR);                                  // spawn
+  orch._onAgentEvent('planner', spawn('sub_1'), ATTR);
   orch._onAgentEvent('planner', subTurn('sub_1', [
     { type: 'tool_use', id: 's', name: 'Skill', input: { skill: 'brainstorming' } },
     { type: 'tool_use', id: 'm', name: 'mcp__plugin_playwright_playwright__browser_click', input: {} },
@@ -115,8 +106,6 @@ test('sub-agent skills attach to the spawned record by parent_tool_use_id; delta
   assert.equal(last.transition, 'update');
   assert.deepEqual(last.skills, ['skill:brainstorming', 'mcp:playwright:browser_click']);
 });
-
-// ── §7.1 the raised cap and its overflow sentinel ────────────────────────────
 
 test('skill cap + overflow sentinel: at-cap, 64+overflow:N, summed/folded sentinel, not-growth, kept last', async () => {
   await checkRows([
@@ -145,8 +134,8 @@ test('skill cap + overflow sentinel: at-cap, 64+overflow:N, summed/folded sentin
     } },
     { name: '§7.1 (c) two successive over-cap merges yield ONE sentinel with the larger count, kept last', run: () => {
       const orch = orchWithStep();
-      orch._onAgentEvent('planner', mainTurn(nTools(70)), ATTR);            // 64 kept, 6 dropped
-      orch._onAgentEvent('planner', mainTurn(nTools(5, 100)), ATTR);        // 5 more, all dropped
+      orch._onAgentEvent('planner', mainTurn(nTools(70)), ATTR);
+      orch._onAgentEvent('planner', mainTurn(nTools(5, 100)), ATTR);
       const skills = orch.state.steps[0].skills;
       assert.equal(skills.filter((t) => t.startsWith('overflow:')).length, 1, 'exactly one sentinel');
       assert.equal(skills.at(-1), 'overflow:11', 'the count is summed (6 + 5) and larger than before');
@@ -154,46 +143,36 @@ test('skill cap + overflow sentinel: at-cap, 64+overflow:N, summed/folded sentin
       assert.deepEqual(skills.slice(0, 64), nLabels(64), 'no real label landed AFTER the sentinel');
     } },
     { name: '§7.1 the sentinel is a monotonic SUM — re-presented rejects raise it again', run: () => {
-      // §7.1 step 3 is `overflow = prevOverflow + dropped`, where `dropped` counts the
-      // labels rejected by the cap THIS merge. The sentinel is therefore a monotonic
-      // SUM, not a distinct-ever-omitted count: re-presenting an already-rejected label
-      // in a later turn raises it again (the count-only sentinel cannot remember which
-      // labels it stood for). Pinned here so the behavior is a decision, not a surprise.
       const orch = orchWithStep();
       const deltas = [];
       orch.on('stepskills', (d) => deltas.push(d));
       orch._onAgentEvent('planner', mainTurn(nTools(70)), ATTR);
-      orch._onAgentEvent('planner', mainTurn(nTools(70)), ATTR);   // the very same 70 labels
+      orch._onAgentEvent('planner', mainTurn(nTools(70)), ATTR);
       assert.equal(orch.state.steps[0].skills.at(-1), 'overflow:12', '6 + the same 6 again');
       assert.equal(deltas.length, 2, 'a risen overflow count IS growth -> it persists + emits');
       assert.equal(orch.state.steps[0].skills.length, 65, 'still exactly one sentinel, still 64 real');
     } },
     { name: '§7.1 a fully-known over-cap turn is not growth (no re-emit, no count change)', run: () => {
-      // A turn that re-presents only labels ALREADY held is not growth at all.
       const orch = orchWithStep();
       let emits = 0;
       orch.on('stepskills', () => { emits += 1; });
       orch._onAgentEvent('planner', mainTurn(nTools(70)), ATTR);
-      orch._onAgentEvent('planner', mainTurn(nTools(10)), ATTR);   // all 10 are among the kept 64
+      orch._onAgentEvent('planner', mainTurn(nTools(10)), ATTR);
       assert.equal(emits, 1, 'nothing new and nothing newly rejected -> mergeSkills returns null');
       assert.equal(orch.state.steps[0].skills.at(-1), 'overflow:6');
     } },
     { name: '§7.1 a non-overflowing merge onto a sentinel-carrying array preserves the sentinel LAST', run: () => {
       const orch = orchWithStep();
-      // A resumed/persisted array: a few real labels plus a sentinel from an earlier over-cap merge.
       orch.state.steps[0].skills = ['skill:graphify', 'overflow:3'];
       orch._onAgentEvent('planner', mainTurn([{ type: 'tool_use', id: 'n', name: 'Skill', input: { skill: 'brainstorming' } }]), ATTR);
       assert.deepEqual(orch.state.steps[0].skills, ['skill:graphify', 'skill:brainstorming', 'overflow:3'],
         'the new label lands among the real labels; the sentinel stays last with its count intact');
     } },
     { name: "§7.1 mergeSkills: a sentinel in `incoming` folds its count instead of duplicating it", run: () => {
-      // The snapshot-rebuild shape: BOTH sides are persisted arrays carrying sentinels.
       const merged = mergeSkills(['skill:a', 'overflow:4'], ['skill:b', 'overflow:9']);
       assert.deepEqual(merged, ['skill:a', 'skill:b', 'overflow:9'],
         'one sentinel, the larger n (a monotonic floor), never treated as a label');
-      // A smaller incoming sentinel with nothing new is not growth -> null (no persist/emit).
       assert.equal(mergeSkills(['skill:a', 'overflow:9'], ['skill:a', 'overflow:4']), null);
-      // A LARGER incoming sentinel alone IS growth (the count rose).
       assert.deepEqual(mergeSkills(['skill:a', 'overflow:4'], ['overflow:9']), ['skill:a', 'overflow:9']);
     } },
   ]);

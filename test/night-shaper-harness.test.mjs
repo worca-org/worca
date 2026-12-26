@@ -1,6 +1,3 @@
-// test/night-shaper-harness.test.mjs — Away mode and plan asks, at the _ask seam: which asks are armed, and how an
-// approval lands. Real settings and a fake clock, as test/night-harness.test.mjs; no agent runs. Since 08-11 no run
-// is a Shaper run: every case runs the one rule a run has (planRule, the classic rule).
 import { test, after, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -46,7 +43,6 @@ const Q = [{ id: 'a', question: 'A?', options: ['x', 'y'], confidence: [90, 10],
 const cleanPlan = (id = 'plan-n_refine-1') => ({ id, kind: 'plan', plan: { file: 'plan.md', round: 1, check: PASS } });
 
 let n = 0;
-/** An orchestrator at the _ask seam, away right now unless the test sets otherwise. */
 async function away(opts = {}, { toggle = 'on', night = { enabled: true, graceMinutes: 1, strategy: 'weights', window: null } } = {}) {
   await setNightMode(night);
   if (toggle) await setNightModeToggle(toggle);

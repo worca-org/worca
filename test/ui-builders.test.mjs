@@ -1,11 +1,8 @@
-// test/ui-builders.test.mjs — the library's builders (ui/public/button.mjs, badge.mjs, field.mjs): each exports the frozen
-// vocabulary it accepts and it equals the registry's (tools/kit/registry.mjs; the builders ship in ui/public and cannot
-// import it), an unknown value throws a RangeError that names the allowed ones, text goes in as textContent, and `hook`
-// takes layout classes only. jsdom, because the builders make DOM.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { COMPONENTS } from '../tools/kit/registry.mjs';
+import { button } from '../ui/public/dom.mjs';
 import { makeButton, BUTTON_OPTIONS, BUTTON_CLASSES } from '../ui/public/button.mjs';
 import { makeBadge, BADGE_OPTIONS, BADGE_CLASSES } from '../ui/public/badge.mjs';
 import { makeField, FIELD_OPTIONS, FIELD_CLASSES } from '../ui/public/field.mjs';
@@ -16,7 +13,6 @@ const names = (list) => list.map((e) => e.name);
 const classesOf = (c) => [...c.base, ...c.parts, ...['variants', 'sizes', 'shapes', 'tones', 'states'].flatMap((g) => c[g].map((e) => e.class).filter(Boolean))].sort();
 const HOSTILE = '<img src=x onerror=alert(1)>';
 
-// ---- vocabulary equals the registry (D2) -------------------------------------------------------------------------
 test('the vocabularies are frozen and equal the registry', () => {
   const button = component('button'); const badge = component('badge'); const field = component('field');
   assert.ok(Object.isFrozen(BUTTON_OPTIONS) && Object.isFrozen(BADGE_OPTIONS) && Object.isFrozen(FIELD_OPTIONS));
@@ -38,7 +34,6 @@ test('the registry names the three builders', () => {
   assert.deepEqual(component('field').builder, { file: 'field.mjs', export: 'makeField' });
 });
 
-// ---- button ------------------------------------------------------------------------------------------------------
 test('makeButton: the default is the secondary 32px button with its label in its own span', () => {
   const b = makeButton(doc, { label: 'Save' });
   assert.equal(b.tagName, 'BUTTON');
@@ -47,6 +42,18 @@ test('makeButton: the default is the secondary 32px button with its label in its
   assert.equal(b.children.length, 1);
   assert.equal(b.firstElementChild.tagName, 'SPAN');
   assert.equal(b.firstElementChild.textContent, 'Save');
+});
+
+test('one button: makeButton and dom.mjs button() give the same element for the same choice', () => {
+  const shorts = { size: { sm: 'small', lg: 'large' }, variant: { primary: 'primary', quiet: 'quiet', danger: 'danger' } };
+  for (const [short, size] of Object.entries(shorts.size)) for (const [v, variant] of Object.entries(shorts.variant)) {
+    const kit = button(doc, null, { size: short, variant: v, cls: 'row-act', label: 'Copy', data: { act: 'copy' } });
+    const lib = makeButton(doc, { icon: 'copy', size, variant, hook: 'row-act', ariaLabel: 'Copy', data: { act: 'copy' } });
+    for (const c of kit.classList) if (c !== 'row-act') assert.ok(BUTTON_CLASSES.has(c), `.${c} is a class of the library's button`);
+    assert.deepEqual([...lib.classList].filter((c) => c !== 'btn-icon').sort(), [...kit.classList].sort());
+    lib.replaceChildren(); lib.className = kit.className;
+    assert.equal(lib.outerHTML, kit.outerHTML);
+  }
 });
 
 test('makeButton: every variant, size, shape and tone maps to its class', () => {
@@ -143,7 +150,6 @@ test('makeButton: hook takes layout classes and refuses a library class', () => 
   }
 });
 
-// ---- badge -------------------------------------------------------------------------------------------------------
 test('makeBadge: a span.badge with a tone, strong ink, a title and a hook', () => {
   const b = makeBadge(doc, { label: 'Done', tone: 'green', strong: true, title: 'All good', hook: 'row-state' });
   assert.equal(b.tagName, 'SPAN');
@@ -170,7 +176,6 @@ test('makeBadge: textContent only; hook refuses a library class', () => {
   }
 });
 
-// ---- field -------------------------------------------------------------------------------------------------------
 test('makeField: text, number and textarea', () => {
   const t = makeField(doc, { kind: 'text', label: 'Name', value: 'abc', hint: 'Shown in lists' });
   assert.equal(t.row.tagName, 'DIV');

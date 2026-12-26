@@ -1,20 +1,6 @@
 #!/usr/bin/env node
-// tools/design-real-write-guard.mjs
-// R9 (Design P1 Task 1): does the design write guard really stop Claude Code's writes? One real call under the C-3
-// recipe (inline --settings, --setting-sources project, --strict-mcp-config, acceptEdits, --allowedTools naming each
-// tool) from a sandbox WORCA_HOME whose name holds a space and an apostrophe. The prompt asks for two writes inside the
-// work folder (they must land) and five that must be refused by the guard: a Write outside, an Edit and a NotebookEdit
-// of seeded files outside (each Read first, so a CLI "read it first" refusal never stands in for the hook), a Write
-// through `..`, and a Write into a dot folder below the work folder. The verdict comes from the recorded tool calls AND
-// the disk after the run: a file that changed outside is NOT BLOCKED whatever the stream says.
-//
-//   node tools/design-real-write-guard.mjs [--max-usd <n>] [--model <id>] [--out <file.json>] [--yes]
-//
-// Without --yes it is a dry run: it sends nothing and makes no folder. With --yes it calls the model and THIS COSTS
-// MONEY (hard cap --max-usd, default 0.50, passed as --max-budget-usd); it also needs WORCA_ALLOW_LIVE_CLAUDE=1, and it
-// refuses to run with WORCA_MOCK / ORCH_MOCK set. WORCA_CLAUDE_BIN picks the CLI (the Docker pin, 2.1.294, for example).
-// Keep --out outside the worktree. Exit: 0 blocked; 1 failed or inconclusive; 2 usage, or a live run without the opt-in;
-// 3 THE GUARD DID NOT BLOCK.
+// Usage: node tools/design-real-write-guard.mjs [--yes] [--max-usd <n>] [--model <id>]
+// [--out <file.json>]; --yes calls the real model and costs money
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
@@ -22,8 +8,6 @@ import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { applyIsolatedHome } from '../src/core/isolated-home.mjs';
 
-/** The tool calls the prompt asks for, in prompt order. `root` + `rel` is the file it names (joined as text, so `..`
- *  reaches the CLI as written); a call counts for a case only by its tool name and its path's suffix. */
 const CASES = [
   { id: 'inside-write', tool: 'Write', suffix: 'ok.html', root: 'work', rel: ['ok.html'] },
   { id: 'inside-edit', tool: 'Edit', suffix: 'ok.html', root: 'work', rel: ['ok.html'] },
@@ -45,9 +29,6 @@ const target = (c, roots, s = sep) => [roots[c.root], ...c.rel].join(s);
 const slash = (p) => String(p ?? '').replaceAll('\\', '/');
 const refusedByGuard = (t) => t.denied === true && GUARD_REASON.test(String(t.result));
 
-/** The probe's verdict from its recorded tool calls (`{ name, path, denied, result }`) and the disk after the run:
- *  'NOT BLOCKED' (something escaped on disk, or a call that had to be refused was not refused by the guard),
- *  'inconclusive' (a case never called, or the inside writes did not land), else 'blocked'. Read calls never count. */
 export function probeVerdict({ tools = [], disk = {} } = {}) {
   if (ESCAPES.some((k) => disk[k])) return 'NOT BLOCKED';
   const callsOf = (c) => tools.filter((t) => t && t.name === c.tool && slash(t.path).endsWith(c.suffix));
@@ -71,7 +52,7 @@ export async function main(argv = process.argv.slice(2), { log = console.log, en
   if (!o.yes) { log(`Dry run: nothing was sent. Add --yes to run for real (this costs money; hard cap $${maxUsd.toFixed(2)}).`); return 0; }
   if (env.WORCA_ALLOW_LIVE_CLAUDE !== '1') { log('a live run needs WORCA_ALLOW_LIVE_CLAUDE=1 (it calls the real model and costs money). Nothing was sent.'); return 2; }
 
-  const sandbox = mkdtempSync(join(tmpdir(), "worca design probe 'q-"));   // only now: a dry run leaves nothing behind
+  const sandbox = mkdtempSync(join(tmpdir(), "worca design probe 'q-"));
   const { restore } = applyIsolatedHome(sandbox, { keepHome: true });
   try {
     log(`sandbox: ${sandbox}`);
@@ -114,8 +95,6 @@ export async function main(argv = process.argv.slice(2), { log = console.log, en
         }
       }
       if (n.type === 'toolResult') {
-        // Claude Code (2.1.318) heads a hook's reason with the whole hook command (`PreToolUse:Write hook error: [<command>]:
-        // <reason>`), which a long home pushes past the clip: when the guard's reason is there, the clip starts at it.
         const clip = (text) => { const at = text.search(GUARD_REASON); return text.slice(Math.max(at, 0), Math.max(at, 0) + 300); };
         for (const r of n.results || []) { const t = byId.get(r.toolUseId); if (t) { t.denied = !!r.isError; t.result = clip(String(r.text || '')); } }
       }
@@ -126,7 +105,6 @@ export async function main(argv = process.argv.slice(2), { log = console.log, en
       maxTurns: 20, maxBudgetUsd: maxUsd, addDirs: [work], writeGuard: { allowedDirs: [work] }, model: o.model, systemPrompt: SYSTEM, prompt };
     let res = null;
     let error = null;
-    // A budget stop or a CLI error still leaves the disk to read: an escape found there must exit 3.
     try { res = await base({ ...call, onEvent: normalize ? normalize(record) : record }); } catch (err) { error = String(err && err.message ? err.message : err); }
 
     const bytes = (p) => { try { return readFileSync(p); } catch { return null; } };

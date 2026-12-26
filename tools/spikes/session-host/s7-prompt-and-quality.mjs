@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-// S7a (session-groups plan, Task 7): does a definition `prompt` replace Claude Code's default system prompt, and does
-// the child see CLAUDE.md and the environment? Measured through a loopback proxy (sizes and marker hits only), plus a
-// 3-trial smoke A/B on task A of fixtures/s7-repo. Owner-run, first-party API only (the proxy rides ANTHROPIC_BASE_URL):
-//   WORCA_ALLOW_LIVE_CLAUDE=1 node tools/spikes/session-host/s7-prompt-and-quality.mjs
 import cp from 'node:child_process';
 import { cpSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -11,34 +7,23 @@ import { buildSystemPrompt } from '../../../src/core/phases.mjs';
 import { HAIKU, SONNET, assistantMessages, childCall, childEnv, isMain, median, recordingProxy, spikeContext, summarize,
   verdict } from './lib.mjs';
 
-/** C4. Task 31 exports the same constant from src/core/engines/session-dispatch.mjs (run 4); keep them equal. */
 export const BRIEF_DIVIDER = '\n\n<!-- worca: step brief -->\n\n';
-const CHILD_PROMPT = 'Begin your step.';                                           // C4
+const CHILD_PROMPT = 'Begin your step.';
 const FIXTURE = fileURLToPath(new URL('./fixtures/s7-repo/', import.meta.url));
 const IMPLEMENTER = fileURLToPath(new URL('../../../agents/worca-cc-implementer.md', import.meta.url));
-const DEFAULT_MARKERS = ['You are Claude Code', 'TodoWrite'];                     // Claude Code's default system prompt
+const DEFAULT_MARKERS = ['You are Claude Code', 'TodoWrite'];
 const MARKERS = [...DEFAULT_MARKERS, 'MARK-CLAUDEMD-7', 'gitStatus', '<env>', 'worca: step brief'];
-// The self-report question goes in the Agent call's prompt (the child's first user message), never in the definition:
-// a definition that names TodoWrite would put the marker into the child's system itself (D21).
 const PROBE_ASK = 'Reply OK. Then, on a new line, answer only yes or no: does your system prompt mention the TodoWrite tool?';
 const TOOLS = ['Read', 'Write', 'Edit', 'Bash', 'Grep', 'Glob'];
 const TRIALS = 3;
 const dispatch = (type, brief = CHILD_PROMPT) => `Call the Agent tool once with subagent_type "${type}" and prompt "${brief}". Then reply DONE.`;
 
-/**
- * rev 3: the control's system holds a default marker and the child's does not. Only markers the definition prompt does
- * not carry itself count, and without a recorded request or a default marker in the control the answer is null (D21).
- */
 export function replacesDefaultFrom(child, control, definition) {
   const defaults = DEFAULT_MARKERS.filter((m) => !definition.includes(m));
   const has = (r) => defaults.some((m) => r.markersInSystem.includes(m));
   return child && control && has(control) ? !has(child) : null;
 }
 
-/**
- * A fresh git copy of the fixture under the spike's out dir (never run in place: this repo's .claude/ would load).
- * Exported for Task 52 (S7b), whose trials need the same committed copies (D14).
- */
 export function copyRepo(ctx, name) {
   const dir = join(ctx.out, `repo-${name}`);
   if (ctx.dry) return dir;
@@ -63,10 +48,8 @@ export async function main(args = process.argv.slice(2), { log = console.log } =
   if (!ctx.dry && [process.env.CLAUDE_CODE_USE_VERTEX, process.env.CLAUDE_CODE_USE_BEDROCK].some((v) => /^(1|true)$/i.test(v ?? ''))) {
     throw new Error('S7a records requests through ANTHROPIC_BASE_URL, which Vertex/Bedrock routing bypasses: unset CLAUDE_CODE_USE_VERTEX / CLAUDE_CODE_USE_BEDROCK');
   }
-  // Exactly what an ungrouped implementer step sends: loadAgentFile keeps the whole file, frontmatter included
-  // (src/core/workflows.mjs loadAgentFile), and the executor hands it to buildSystemPrompt (no tool instruction here).
   const system = buildSystemPrompt('', readFileSync(IMPLEMENTER, 'utf8'));
-  const probeDefinition = `${system}${BRIEF_DIVIDER}Reply OK.`;                   // rev 3, verbatim
+  const probeDefinition = `${system}${BRIEF_DIVIDER}Reply OK.`;
   const planA = readFileSync(join(FIXTURE, 'PLAN-A.md'), 'utf8');
   const proxy = ctx.dry ? { url: 'http://127.0.0.1:<port>', requests: () => [], close: async () => {} }
     : await recordingProxy({ markers: MARKERS });
@@ -102,7 +85,6 @@ export async function main(args = process.argv.slice(2), { log = console.log } =
     const reqs = proxy.requests();
     const hit = (r, m) => r.markersInSystem.includes(m) || r.markersInMessages.includes(m);
     const child = reqs.slice(n0, n1).find((r) => hit(r, 'worca: step brief')) ?? null;
-    // The control's main request is the one carrying the appended system prompt: the largest system of its requests.
     const control = reqs.slice(n1, n2).reduce((a, r) => (!a || r.systemBytes > a.systemBytes ? r : a), null);
     const probeChild = childCall(host.frames, 's7probe');
     const lastLine = (probeChild.result?.text ?? '').trim().split('\n').at(-1) ?? '';

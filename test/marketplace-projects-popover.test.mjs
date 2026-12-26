@@ -1,4 +1,3 @@
-// test/marketplace-projects-popover.test.mjs — "Projects you work on" (plans/ticket-updates-design.md board 3, §10 C/D, §11).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -37,7 +36,6 @@ test('board 3: a dialog with the search, the multi-select listbox "Jira projects
   const dlg = m.$('.mk-tu-projpop');
   assert.deepEqual([dlg.getAttribute('role'), dlg.getAttribute('aria-label')], ['dialog', 'Projects you work on']);
   assert.equal(m.doc.activeElement, m.q(), 'the focus is in the search box');
-  // S12: the search box carries the combobox the active row hangs on, as group-picker.mjs's search
   assert.deepEqual(['role', 'aria-expanded', 'aria-autocomplete', 'aria-controls'].map((a) => m.q().getAttribute(a)),
     ['combobox', 'true', 'list', m.$('.mk-tu-plist').id]);
   assert.equal(m.anchor.getAttribute('aria-expanded'), 'true', 'Add projects… says its popover is open');
@@ -141,7 +139,6 @@ test('Tab out of the popover and Add projects… closes it and leaves the focus 
 
 test('the popover is placed again once the rows arrive, so it stays right-aligned under Add projects…', async () => {
   const prep = (window) => {
-    // the width follows the content: narrow while only the loading line is there, wide once the rows are in
     Object.defineProperty(window.HTMLElement.prototype, 'offsetWidth', {
       configurable: true, get() { return this.classList.contains('mk-tu-projpop') ? (this.querySelector('.mk-tu-prow') ? 300 : 100) : 0; } });
     window.HTMLElement.prototype.getBoundingClientRect = () => ({ left: 400, right: 500, top: 10, bottom: 40, width: 100, height: 30 });

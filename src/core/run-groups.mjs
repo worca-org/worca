@@ -1,56 +1,37 @@
-// src/core/run-groups.mjs — groups for the Runs list (runs redesign §2, §3.3): user-created groups with their ad-hoc
-// members (run_group_members, schema v65) and run sequences (plan 04 C10). Plain Run-after chains are not here: they come
-// from scheduler.mjs runChains. Synchronous; tx() from db.mjs (never nested).
 import { randomUUID } from 'node:crypto';
 import { getDb, tx } from './db.mjs';
-import { getTicket, runningSinceOf } from './scheduler.mjs';
+import { runningSinceOf } from './scheduler.mjs';
 import { sequenceGroupFacts, sequenceOfPipeline } from './run-sequences.mjs';
 import { spendOfPipelines } from './stats.mjs';
 import { keptForPr } from './run-sequence-pr.mjs';
 
 export class RunGroupError extends Error {
-  constructor(code, message, status = 409) { super(message); this.code = code; this.status = status; }
+  constructor(code, message, status = 409) { super(message); this.code = code; this.status = status; this.expose = true; }
 }
 const iso = (ms = Date.now()) => new Date(ms).toISOString();
 const qs = (list) => list.map(() => '?').join(', ');
-// D3: the stored CI verdict (pr_verdict, written by artifacts.mjs persistPrState) rides on the member's PR, as
-// readPrState spreads it, so a member whose History row has no PR yet still says "Checks failing". No Watch PR read:
-// this route stays one DB pass.
 const prOf = (r) => {
   if (!r || (!r.pr_url && r.pr_number == null)) return null;
   let v = null;
   try { v = r.pr_verdict ? JSON.parse(r.pr_verdict) : null; } catch { v = null; }
-  // `base` (pr_base): the branch the PR merges into, once read (pr-base.mjs); the group model's `landed` compares it.
   return { url: r.pr_url || null, number: r.pr_number ?? null, state: r.pr_state || null, ...(v && typeof v === 'object' ? v : {}),
     ...(r.pr_base ? { base: r.pr_base } : {}) };
 };
-// An after-ticket's run_at is a far-future sentinel (scheduler.mjs AFTER_RUN_AT): never a start time. `held` is set
-// only while the ticket waits on a stopped sequence (below).
 const ticketOf = (t) => (t ? { id: t.id, status: t.status, runAt: t.after ? null : (t.runAt || null), after: !!t.after, held: false } : null);
 
 function pipelineRows(ids) {
   if (!ids.length) return new Map();
-  // Deleted rows are read too: purgePipeline keeps the row and its status, so a deleted member still counts as the run
-  // it was, not fall through runModel to 'stopped' and become the group's current member.
   const rows = getDb().prepare(`SELECT id, title, status, pr_url, pr_number, pr_state, pr_verdict, pr_base, project_key, elapsed_ms, elapsed_since, branch, pr_auto FROM pipelines
     WHERE id IN (${qs(ids)})`).all(...ids);
   return new Map(rows.map((r) => [r.id, r]));
 }
 
-/** A run sequence as a group (C10): { id, kind: 'sequence', title, projectKey, planning: null, state, stop, grow, sourceBranch, pr: { open, mode, url }, createdAt, members }. A
- *  member is today's shape: `status` and `pr` from its run's row, `ticket` only while it has no run, `after` = the number a person
- *  reads for the run before it while it waits (null for member 1, and for a growing sequence's first build run, which starts
- *  from the source branch; a growing sequence's build runs count from 1, so it is the position less 2), and `ticket.held` while it waits on a stopped sequence. A growing sequence (chat flow C15) carries its `grow`
- *  (null for a plain one) and its planning run `plans: true`, as the SequenceView does. A working member carries `runningSince`
- *  (its run clock, scheduler.mjs runningSinceOf; absent otherwise); a skipped one (its `skipped_at`, Skip or "Start the next anyway")
- *  carries `skipped: true`, so a reader never takes its canceled ticket for a member still to come. */
 const parsed = (text) => { try { return text ? JSON.parse(text) : null; } catch { return null; } };
 const SETTLED = new Set(['done', 'skipped', 'canceled']);
 
-/** Will the sequence still open its own pull request? (D4) `rows` are the members' pipelines rows. */
 function opensItself(view, members, rows, { prOpening, prSettling, finishing }) {
   const { open, mode, url } = view.pr;
-  if (open === 'none' || url || view.stop) return false;   // a stopped sequence opens nothing until it is answered
+  if (open === 'none' || url || view.stop) return false;
   if (mode === 'one') return !view.canceledAt && (!view.endedAt || !!prOpening(view.id));
   const real = members.filter((m) => !m.plans);
   if (real.some((m) => !SETTLED.has(m.state))) return true;
@@ -58,13 +39,10 @@ function opensItself(view, members, rows, { prOpening, prSettling, finishing }) 
     if (m.state !== 'done' || !m.run) return false;
     const p = rows.get(m.run);
     if (p && (p.pr_url || p.pr_number != null) && p.pr_state !== 'CLOSED') return false;
-    // Only while the finisher is working on the run (its settle or its teardown); after a restart nothing is, so the group
-    // falls back to Ready to ship with Create PR.
     return !!(prSettling(m.run) || finishing(m.run));
   });
 }
 
-/** Why a one-PR sequence that tried to open its PR has none: the stored final failed/skipped reason, or ''. */
 function notOpenedOf(view, members, rows, itself) {
   const { open, mode, url } = view.pr;
   if (mode !== 'one' || open === 'none' || url || view.canceledAt || !view.endedAt || itself) return '';
@@ -86,7 +64,6 @@ function sequenceGroup({ view, members }, { prOpening = () => false, prSettling 
   const notOpened = notOpenedOf(view, members, rows, itself);
   return { id: view.id, kind: 'sequence', title: view.title, projectKey: view.projectKey, planning: null, state: view.state, stop: view.stop,
     grow: view.grow,
-    // The group page's facts footer: where the sequence starts from, its pull request policy and when it was made.
     sourceBranch: view.sourceBranch || null, pr: { open: view.pr.open, mode: view.pr.mode, ...(view.pr.number != null ? { number: view.pr.number } : {}), url: view.pr.url || null,
       opensItself: itself, ...(notOpened ? { notOpened } : {}) },
     createdAt: view.createdAt || null,
@@ -102,10 +79,6 @@ function sequenceGroup({ view, members }, { prOpening = () => false, prSettling 
     }) };
 }
 
-
-/** Every group the Runs list folds rows into: { id, kind:'user'|'sequence', title, projectKey, planning, members:[{position,
- *  title, pipelineId, ticketId, status, pr, ticket, adhoc, after}], cost }. A group with no listable member is left out.
- *  `live` is the server's runs overlay (liveAskOf), `finishing` its finishing probe; the sequence half reads both. */
 export function listRunGroups({ live = () => null, finishing = () => false, prOpening = () => false, prSettling = () => false } = {}) {
   const db = getDb();
   const users = db.prepare('SELECT id, title, project_key, name_source FROM run_groups ORDER BY created_at').all();
@@ -119,7 +92,6 @@ export function listRunGroups({ live = () => null, finishing = () => false, prOp
   };
   const out = users.map((u) => ({ id: u.id, kind: 'user', title: u.title, nameSource: u.name_source || 'user', projectKey: u.project_key || null, planning: null,
     members: adhoc.filter((a) => a.group_id === u.id && rows.has(a.pipeline_id)).map((a, i) => member(i + 1, a.pipeline_id)) }));
-  // Run sequences (plan 04 C10): one group per sequence, its members in run order; earlier attempts count in its cost.
   const attempts = new Map();
   for (const sq of sequenceGroupFacts({ live, isLive: finishing })) {
     attempts.set(sq.view.id, sq.members.flatMap((m) => m.attempts));
@@ -128,14 +100,12 @@ export function listRunGroups({ live = () => null, finishing = () => false, prOp
   return out.filter((g) => g.members.length).map((g) => ({ ...g, cost: groupCost(g, attempts.get(g.id) || []) }));
 }
 
-/** Watch PR fix runs started for any of these runs' PRs. */
 function fixRunIds(ids) {
   if (!ids.length) return [];
   return getDb().prepare(`SELECT r.pipeline_id AS id FROM pr_watch_runs r JOIN pr_watches w ON w.pr_url = r.pr_url
     WHERE r.pipeline_id IS NOT NULL AND w.pipeline_id IN (${qs(ids)})`).all(...ids).map((r) => r.id);
 }
 
-/** §2.4: the group's cost with Statistics' per-row rule: { usd, byPipeline }. */
 function groupCost(g, earlier = []) {
   const base = [...earlier, ...g.members.map((m) => m.pipelineId).filter(Boolean)];
   return spendOfPipelines([...base, ...fixRunIds([...new Set(base)])]);
@@ -153,11 +123,8 @@ const SKIP = {
   already: ['IN_GROUP', 'the run is already in this group', 409],
   sequence: ['IN_GROUP', 'the run is part of a run sequence', 409],
 };
-/** A skip as the refusal a single-run write answers (the old addToGroup / createRunGroup errors). */
 export const skipError = (s) => { const [code, msg, status] = SKIP[(s && s.reason) || 'not-found']; return new RunGroupError(code, msg, status); };
 
-/** Which runs can join `groupId` (null: a new group): { ok, skipped: [{ pipelineId, reason }] }. A run in another
- *  user group is ok (it moves); a run of a run sequence never joins a group. */
 function sortRuns(db, ids, groupId) {
   const ok = [];
   const skipped = [];
@@ -170,7 +137,6 @@ function sortRuns(db, ids, groupId) {
   return { ok, skipped };
 }
 
-/** What Undo puts back: each run's membership row (group_id null = ungrouped) and the user groups they were in. */
 function snapshotRuns(db, ids) {
   const members = ids.map((pid) => ({ ...(db.prepare('SELECT pipeline_id, group_id, position, added_by, added_at FROM run_group_members WHERE pipeline_id = ?').get(pid)
     || { pipeline_id: pid, group_id: null }) }));
@@ -182,8 +148,6 @@ const dropIfEmpty = (db, gid) => {
   if (!db.prepare('SELECT 1 FROM run_group_members WHERE group_id = ?').get(gid)) db.prepare('DELETE FROM run_groups WHERE id = ?').run(gid);
 };
 
-/** Inside a tx: the runs join `groupId` as its last members, leaving their old group (deleted when that empties it).
- *  This position only orders the ad-hoc members. */
 function placeRuns(db, groupId, ids, by, now) {
   const left = new Set();
   let pos = db.prepare('SELECT COALESCE(MAX(position), 0) AS n FROM run_group_members WHERE group_id = ?').get(groupId).n;
@@ -201,12 +165,9 @@ function placeRuns(db, groupId, ids, by, now) {
 const groupTitle = (db, id) => db.prepare('SELECT title FROM run_groups WHERE id = ?').get(id)?.title
   || db.prepare('SELECT title FROM run_sequences WHERE id = ?').get(id)?.title || '';
 
-/** §3.3 + Add to group: the runs join the group (moving out of another user group); sequence runs and missing runs are
- *  skipped. { groupId, group: { id, title }, added, skipped, snap }. */
 export function addRunsToGroup({ groupId, pipelineIds, by = null, now = Date.now() }) {
   const gid = String(groupId);
   if (!groupExists(gid)) throw new RunGroupError('NOT_FOUND', 'group not found', 404);
-  // Δ8: a run sequence is a stored list of run requests; no other run joins it.
   if (isSequence(gid)) throw new RunGroupError('SEQUENCE', 'a run sequence takes no other runs', 409);
   const db = getDb();
   const { ok, skipped } = sortRuns(db, pipelineIds, gid);
@@ -215,14 +176,12 @@ export function addRunsToGroup({ groupId, pipelineIds, by = null, now = Date.now
   return { groupId: gid, group: { id: gid, title: groupTitle(db, gid) }, added: ok, skipped, snap };
 }
 
-/** The single-run form the tests and older callers use: throws the skip as before (IN_GROUP, NOT_FOUND). */
 export function addToGroup({ groupId, pipelineId, by = null, now = Date.now() }) {
   const r = addRunsToGroup({ groupId, pipelineIds: [pipelineId], by, now });
   if (!r.added.length) throw skipError(r.skipped[0]);
   return { groupId: r.groupId, pipelineId: String(pipelineId) };
 }
 
-/** New group: created together with its runs (never empty). `pipelineId` is the one-run form. */
 export function createRunGroup({ title, nameSource = 'user', pipelineId, pipelineIds, by = null, now = Date.now() }) {
   const t = String(title || '').trim();
   if (!t || t.length > 120) throw new RunGroupError('BAD_TITLE', 'a group needs a name (1-120 characters)', 400);
@@ -241,8 +200,6 @@ export function createRunGroup({ title, nameSource = 'user', pipelineId, pipelin
   return { id, title: t, nameSource, added: ok, skipped, snap: { ...snap, created: id } };
 }
 
-/** Undo of an add or a create: every run back in its old group (a group the move deleted comes back with its id,
- *  name and source); a group the add created, or one the undo empties, is deleted. A run deleted since is skipped. */
 export function restoreRunGroups(snap) {
   const db = getDb();
   tx(() => {
@@ -264,7 +221,6 @@ export function restoreRunGroups(snap) {
   });
 }
 
-/** The suggest-name prompt's input: each run's title and prompt, or null when one is missing or deleted. */
 export function runNameInputs(ids) {
   if (!ids.length) return null;
   const rows = getDb().prepare(`SELECT id, title, prompt FROM pipelines WHERE deleted_at IS NULL AND id IN (${qs(ids)})`).all(...ids);
@@ -273,7 +229,6 @@ export function runNameInputs(ids) {
   return ids.map((id) => ({ title: by.get(id).title || '', firstMessage: by.get(id).prompt || '' }));
 }
 
-/** ⋯ → Remove from group (ad-hoc members only). A user group left empty is deleted. */
 export function removeFromGroup({ pipelineId }) {
   const db = getDb();
   const m = db.prepare('SELECT group_id FROM run_group_members WHERE pipeline_id = ?').get(String(pipelineId));
@@ -289,7 +244,6 @@ export function removeFromGroup({ pipelineId }) {
   return { groupId: m.group_id };
 }
 
-/** The members a bulk action on a user group or run sequence expands to (src/core/run-bulk.mjs). */
 export function groupMembers(groupId) {
   const g = listRunGroups().find((x) => x.id === String(groupId));
   return g ? g.members : [];

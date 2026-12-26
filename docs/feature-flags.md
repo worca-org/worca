@@ -23,7 +23,6 @@ remote flags.
 
 | Key | Stage | What it gates |
 |---|---|---|
-| `flagsDemo` | experimental, default off | A note in Settings › Labs that proves the system end to end. |
 | `runLabels` | experimental, default off | Free tags, tags with no key (`hotfix`, `needs demo`): chips after the title on the Runs list (2, then +N), on the run page's tag line; the Runs list Tags filter (any of the chosen free tags), also from the top search ("Runs tagged hotfix", or type `label:hotfix`); the selection bar's Tag action. Free tags never reach Statistics, Team metrics, CSV or policy. Off, `/api/labels`, `PUT /api/runs/:id/labels` and `POST /api/runs/bulk/labels` answer 404. |
 | `smartRunNaming` | experimental, default off | Smart run naming: one cheap model call reads the task and suggests the run title and a branch name (`feat/…`, `fix/…`) on the New run form, with a Suggested chip, a type select and Suggest again / clear buttons. Off, nothing changes: no model call, no chip, same `worca-cc/words-id` branches, and `/api/naming/*` answers 404. See [Smart run naming](#smart-run-naming). |
 | `commandSummaries` | beta, default on | Command summaries: Settings › Chat › Summarise commands (on by default) turns each chat command into one line saying what it does (the summary the chat gives `run_command`, else the command), with the runs status dot; a click opens the exact command, the folder and the output. A lone command is that one line, in the muted words of a group head, with no card around it. Consecutive commands sit in one card under a 'Ran N commands · M failed · time' line; while a command runs the line leads with that command's summary and offers Stop. Rows and groups stay folded, running or failed, until the person opens them, and that choice is kept. An opened command shows the whole command (colour, copy), its folder, Show in terminal and up to ~20 lines of output. Off (the flag or the switch), chat shows full command cards. Command cards take the 760px text column either way. When the chat gives no summary, the Command summaries helper job (Models › Jobs › Helper jobs) writes one from the command alone, secrets redacted and never its output, and caches repeats; with no ready Claude model the row keeps the command. Turning Summarise commands off also stops the job. Run page › Logs and the step log drawer show a Claude Code Bash call's own description, with a Summaries / Raw switch (remembered per browser). Codex lines stay raw, and the search matches the command and the description. Copy and the CLI always use the commands. Off, the switch is hidden and lines read as before. |
@@ -164,12 +163,15 @@ For each flag, the first of these that applies wins:
 Then `requires` is applied: a flag is on only when everything it requires is on.
 
 Unknown keys in `WORCA_FLAGS` or `settings.json` are ignored, with one warning per key. A
-non-boolean stored value is ignored. A key removed from the registry drops out of `settings.json`
-on the next write.
+non-boolean stored value is ignored. A key in `settings.json` that was a flag once (`REMOVED_FLAGS`
+and `UPGRADED_FLAGS` in the registry) is ignored without a warning, and the next write of
+`settings.json` drops a removed one. A misspelt key leaves with the next change of a flag, or when it
+is reset by name.
 
 The API: `GET /api/flags` lists every flag that is not retiring. `PATCH /api/flags` takes
 `{ key: true | false | null }` (`null` = back to the default), applies `requires`, and answers
-400 for an unknown key or a bad value, and 409 `{ code: 'locked' }` for a `WORCA_FLAGS` key.
+400 for an unknown key or a bad value, and 409 `{ code: 'locked' }` for a `WORCA_FLAGS` key. `null`
+also clears an unknown key that is stored, and one that was a flag once (`worca flags reset <key>` too).
 
 ## Lifecycle
 
@@ -182,6 +184,12 @@ Every flag ends. When `reviewBy` passes, `test/flags-registry.test.mjs` fails un
 - **extends** it: sets `extendedOn: 'YYYY-MM-DD'` and a non-empty `extendReason`. The 90-day window
   then runs from `extendedOn`;
 - **removes** it, feature and all.
+
+A key that leaves the registry goes into `REMOVED_FLAGS` there, so an install that still stores it sees
+no warning. When a step at start still reads the stored value (to turn it into a setting, say), it goes
+into `UPGRADED_FLAGS` instead. A change of another flag leaves such a key in `settings.json`, so the step
+still finds it. It goes when the step moves the value into a setting, or when it is reset by name.
+(`gitAutomations` is only read, once for each database, so it stays until it is reset.)
 
 What CI checks:
 

@@ -1,5 +1,3 @@
-// test/api-house-brief.test.mjs — GET/PUT/POST /api/projects/:key/house-brief (slice 2): the brief with its word count
-// and sources, pins persisted, an empty brief for a project with no sources.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -31,7 +29,6 @@ before(async () => {
   const { addProject } = await import('../src/core/projects.mjs');
   const store = await import('../src/core/store.mjs');
   projectStorePath = store.projectStorePath;
-  // git ls-files runs with --others, so the untracked CLAUDE.md and plans/ spec are listed without a commit.
   projectDir = gitDir('hbrief');
   writeFileSync(join(projectDir, 'CLAUDE.md'), '# Rules\n\nKeep corners at 4px.\n');
   mkdirSync(join(projectDir, 'plans'));
@@ -86,6 +83,18 @@ test('PUT rejects a bad pin list with 400 and keeps the stored pins', async () =
   assert.equal(r.status, 400);
   assert.match(r.body.error, /240 characters/);
   assert.deepEqual((await call('GET', `/api/projects/${key}/house-brief`)).body.pinned, ['Never add a second check row.']);
+});
+
+test('PUT over a pins file that cannot be read: 409 with the reason, and the file is left alone', async () => {
+  const file = join(projectStorePath(key), 'house-brief-pins.json');
+  const good = readFileSync(file, 'utf8');
+  writeFileSync(file, good.slice(0, -4));
+  const r = await call('PUT', `/api/projects/${key}/house-brief/pinned`, { pinned: ['Another rule.'] });
+  assert.equal(r.status, 409);
+  assert.equal(r.body.code, 'JSON_UNREADABLE');
+  assert.match(r.body.error, /house-brief-pins\.json is not valid JSON/);
+  assert.equal(readFileSync(file, 'utf8'), good.slice(0, -4));
+  writeFileSync(file, good);
 });
 
 test('POST refresh rebuilds now', async () => {

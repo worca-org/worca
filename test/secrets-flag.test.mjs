@@ -1,5 +1,3 @@
-// test/secrets-flag.test.mjs — the secret vault's one gate (secrets/flag.mjs): on, file present and in use over the
-// setting, the vault file and a container; and the setting changes no written byte, mode, file name or deny rule.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, readdirSync, statSync, rmSync, writeFileSync } from 'node:fs';

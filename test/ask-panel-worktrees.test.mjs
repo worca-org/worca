@@ -1,7 +1,3 @@
-// test/ask-panel-worktrees.test.mjs
-// P4/T9: the chat's worktrees — the Worktrees section of the context popover:
-// count from the snapshot, rows, manual delete round trip. Harness + frame
-// driving as in the other ask-panel-*.test.mjs files.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -32,8 +28,6 @@ function snapshotHandler(state) {
   };
 }
 
-// The harness injects `confirm` as a dep (default: resolve true) and `storage`
-// for the stored-thread pointer — key 'worca-cc.ask.thread' (ask-panel.mjs:96).
 function seededStorage() {
   const map = new Map([['worca-cc.ask.thread', TID]]);
   return {
@@ -43,10 +37,9 @@ function seededStorage() {
   };
 }
 
-// The ring opens the context popover; the Worktrees section is there only while the chat has one.
 async function openPop(ctx) {
   ctx.doc.querySelector('[data-ask-ctx-btn]').click();
-  await ctx.tick(); await ctx.tick(); await ctx.tick(); ctx.flush();   // the on-open heal's dirty.worktrees flush
+  await ctx.tick(); await ctx.tick(); await ctx.tick(); ctx.flush();
   return ctx.doc.querySelector('.ask-pop-ctx');
 }
 const section = (ctx) => ctx.doc.querySelector('.ask-pop-ctx .ask-ctx-worktrees');
@@ -62,7 +55,7 @@ test('the context popover lists the chat\'s worktrees; trash + confirm deletes a
         storage: seededStorage(),
         confirm: async (opts) => { confirms.push(opts); return true; },
       });
-      ctx.panel.open();                       // ensureFirstOpen → switchThread(TID) → snapshot
+      ctx.panel.open();
       await ctx.tick(); await ctx.tick(); await ctx.tick();
       ctx.flush();
       await openPop(ctx);
@@ -82,8 +75,6 @@ test('the context popover lists the chat\'s worktrees; trash + confirm deletes a
       assert.equal(section(ctx), null, 'no worktrees left: no section');
     } },
     { name: 'cancel at the confirm dialog issues NO delete and keeps the worktree listed', run: async () => {
-      // The harness confirm defaults to true, so the destructive path is otherwise
-      // untested. A confirm→false must NOT fetch DELETE and must keep the worktree.
       const state = { deleted: false };
       const ctx = makePanel({ fetchHandler: snapshotHandler(state), storage: seededStorage(), confirm: async () => false });
       ctx.panel.open();
@@ -101,13 +92,6 @@ test('the context popover lists the chat\'s worktrees; trash + confirm deletes a
 test('worktree count refreshes on ask-done and an ask-worktrees frame moves an open section with no snapshot GET (other threads ignored)', async () => {
   await checkRows([
     { name: 'turn end refetches worktrees (count refresh on ask-done)', run: async () => {
-      // Without the afterFrame hook, a turn that created a worktree leaves a stale
-      // count. Drive a CLEAN, stamped ask-start → ask-done turn (NO seq gap) and assert
-      // a SECOND snapshot GET. The clean seq is load-bearing: `pushServerFrame` early-
-      // returns unless `frame.threadId === st.threadId` and only runs `afterFrame` after
-      // a successful `st.model.apply(frame)`, and a seq GAP would trigger resync()→
-      // loadThread()→a snapshot GET that satisfies the assertion WITHOUT refreshWorktrees
-      // (a vacuous green).
       const state = { deleted: false, snapshots: 0 };
       const inner = snapshotHandler(state);
       const handler = (url, opts) => {

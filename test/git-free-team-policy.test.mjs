@@ -1,18 +1,18 @@
-// test/git-free-team-policy.test.mjs — Team policy on a GitHub team repository without git (P6 Task 10).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { join, dirname } from 'node:path';
+import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { addProject, getProjectByPath } from '../src/core/projects.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { writeTeamPolicyPrefs } from '../src/core/config.mjs';
 import { discoverPolicy, enableTeamPolicy, publishPolicy, listPolicyScopes, projectPolicyStatus, resolveProjectPolicy, worktreePath, PROTECTION_HINT } from '../src/core/policy/sync.mjs';
 import { normalizePolicyDoc, emptyPolicyDoc, serializePolicyDoc } from '../src/core/policy/registry.mjs';
-import { DISCOVERY_RETRY_MS, _testing as syncTesting } from '../src/core/metrics/sync.mjs';
+import { DISCOVERY_RETRY_MS, _testing as teamGit } from '../src/core/team-branch.mjs';
 import { _testing as ghTesting } from '../src/core/git-free/github.mjs';
 import { fakeGithub } from './helpers/fake-github.mjs';
+import { noAnswerUntilAborted } from './helpers/no-answer.mjs';
 import { withNoGit } from './helpers/git-off.mjs';
 import { gitAvailable } from '../src/core/git-available.mjs';
 import { workModeForStart } from '../src/core/project-kind.mjs';
@@ -26,7 +26,7 @@ import { tmpDir } from './helpers/tmp.mjs';
 useTempHome(after);
 const gh = await fakeGithub();
 ghTesting.setFetch(gh.fetch);
-const root = tmpDir('worca-gf-tp-');   // every fixture folder lives here
+const root = tmpDir('worca-gf-tp-');
 after(() => { ghTesting.reset(); gh.close(); rmSync(root, { recursive: true, force: true }); });
 const NO_CREDS = { GH_TOKEN: undefined, GITHUB_TOKEN: undefined, WORCA_GH_READ_TOKEN: undefined, WORCA_GH_WRITE_TOKEN: undefined,
   WORCA_GH_APP_ID: undefined, WORCA_GH_APP_KEY_FILE: undefined, WORCA_GH_APP_KEY_B64: undefined };
@@ -70,7 +70,7 @@ test('publish over HTTPS: the same content makes no commit; a change makes one, 
   await enableTeamPolicy(home, { mode: 'here' });
   const doc = (await discoverPolicy(home, { force: true })).doc;
   const before = commits('acme/pub');
-  assert.equal((await publishPolicy(home, doc, { now: new Date(Date.now() + 5_000) })).unchanged, true);   // a later stamp: only the content counts
+  assert.equal((await publishPolicy(home, doc, { now: new Date(Date.now() + 5_000) })).unchanged, true);
   assert.equal(commits('acme/pub'), before);
   gh.beforeRefUpdate(() => gh.commit('acme/pub', { branch: 'worca-policy', files: { 'NOTE.md': 'n\n' } }));
   const r = await publishPolicy(home, { ...doc, title: 'Acme rules' });
@@ -86,7 +86,7 @@ test('publish adds the README a hand-made branch lacks; a protected branch answe
   assert.equal(gh.git('acme/bare-pol', 'ls-tree', '-r', '--name-only', 'worca-policy'), `${PF}\nREADME.md`);
   gh.commit('acme/bare-pol', { branch: 'worca-policy', files: { 'README.md': 'our own words\n' } });
   await publishPolicy(home, { ...doc, title: 'y2' });
-  assert.deepEqual([titleOn('acme/bare-pol'), gh.show('acme/bare-pol', 'worca-policy', 'README.md')], ['y2', 'our own words\n']);   // a team's README stays
+  assert.deepEqual([titleOn('acme/bare-pol'), gh.show('acme/bare-pol', 'worca-policy', 'README.md')], ['y2', 'our own words\n']);
   gh.protect('acme/bare-pol', 'worca-policy');
   await assert.rejects(publishPolicy(home, { ...doc, title: 'z' }), { code: 'PUSH_REJECTED', hint: PROTECTION_HINT });
 });
@@ -147,7 +147,7 @@ test('publish to a policy branch on another host without git: GIT_MISSING', asyn
 
 test('a GitHub repository the policy slug misnames (acme/.github → acme/github) needs git: no enable, discovery or publish reaches acme/github', async (t) => {
   gh.repo('acme/.github', { files: { 'profile/README.md': 'org\n' } });
-  gh.repo('acme/github', { files: { a: '1' } });   // another repository: the one the slug names
+  gh.repo('acme/github', { files: { a: '1' } });
   gh.commit('acme/github', { branch: 'worca-policy', orphan: true, files: { [PF]: serializePolicyDoc(emptyPolicyDoc({ title: 'other team', now: new Date('2026-10-01T00:00:00Z') })) } });
   const dot = mkdtempSync(join(root, 'p-'));
   mkdirSync(join(dot, '.git'));
@@ -159,9 +159,8 @@ test('a GitHub repository the policy slug misnames (acme/.github → acme/github
   const prefs = await discoverPolicy(dot, { force: true });
   assert.deepEqual([prefs.present, prefs.slug, prefs.lastDiscoveryError], [undefined, 'acme/github', 'git is not installed on this machine']);
   const s = (await listPolicyScopes()).projects.find((x) => x.key === projectKey(dot));
-  assert.deepEqual([s.needsGit, s.unread], [true, undefined]);   // as a host slug: never "On · not read yet"
+  assert.deepEqual([s.needsGit, s.unread], [true, undefined]);
   assert.deepEqual(await resolveProjectPolicy(dot, { discover: false }), { ok: false, reason: 'not-enabled' });
-  // Enabled while git was installed: publish fails as for a host slug, without a request.
   const doc = normalizePolicyDoc(emptyPolicyDoc({ title: 't', now: new Date('2026-10-01T00:00:00Z') })).doc;
   writeTeamPolicyPrefs(projectKey(dot), { present: true, docKnown: true, hasOrigin: true, slug: 'acme/github', doc, delegateTo: null, checkedAt: new Date().toISOString() });
   await assert.rejects(publishPolicy(dot, { ...doc, title: 'u' }), { code: 'GIT_MISSING', message: 'git is not installed on this machine' });
@@ -183,7 +182,7 @@ test('Change… of a policy marker is retried past a teammate', async (t) => {
 test('a failed HTTPS policy discovery is not asked again by an unforced trigger for DISCOVERY_RETRY_MS; force asks', async (t) => {
   const priv = mkdtempSync(join(root, 'priv-'));
   mkdirSync(join(priv, '.git'));
-  writeFileSync(join(priv, '.git', 'config'), '[remote "origin"]\n\turl = https://github.com/acme/private-pol.git\n');   // not on the fake
+  writeFileSync(join(priv, '.git', 'config'), '[remote "origin"]\n\turl = https://github.com/acme/private-pol.git\n');
   await addProject({ name: 'private-pol', path: priv });
   withNoGit(t);
   let n = gh.calls.length;
@@ -203,13 +202,13 @@ test('a failed HTTPS policy discovery is not asked again by an unforced trigger 
 const capDoc = (usd) => serializePolicyDoc(normalizePolicyDoc({ schema: 1, fields: { 'cost.pipelineLimitUsd': { kind: 'soft', value: usd } } }).doc);
 
 test('a run start without git (a Folder run) discovers a GitHub team policy no discovery has read yet', async (t) => {
-  const d = await project('acme/cli');                   // `worca add` discovers team metrics only, never the policy
+  const d = await project('acme/cli');
   gh.commit('acme/cli', { branch: 'worca-policy', orphan: true, files: { [PF]: capDoc(2) } });
   withNoGit(t);
   const workMode = workModeForStart({ projectDir: d }, { getProjectByPath, gitAvailable });
   const caps = await teamCapsForTarget({ projectDir: d }, { discover: teamRunDiscover(workMode, d) });
   assert.deepEqual([workMode, caps.policy?.home, caps.pipeline.cap], ['folder', 'acme/cli', 2]);
-  const plain = mkdtempSync(join(root, 'plain-run-'));   // no .git, no typed repository: nothing to ask GitHub
+  const plain = mkdtempSync(join(root, 'plain-run-'));
   t.after(() => rmSync(plain, { recursive: true, force: true }));
   await addProject({ name: 'plain-run', path: plain });
   const n = gh.calls.length;
@@ -230,9 +229,8 @@ test('a run start\'s policy discovery over HTTPS is bounded by its ls / fetch ti
   const d = await project('acme/hang-pol');
   gh.commit('acme/hang-pol', { branch: 'worca-policy', orphan: true, files: { [PF]: capDoc(2) } });
   withNoGit(t);
-  // Never answers the matching requests until its signal aborts (3 s at most, so a failure ends the test).
   const hangOn = (re) => (url, init) => (re.test(new URL(url).pathname)
-    ? new Promise((_, reject) => { const tm = setTimeout(() => reject(new Error('hung')), 3_000); init.signal.addEventListener('abort', () => { clearTimeout(tm); reject(init.signal.reason); }); })
+    ? noAnswerUntilAborted(init.signal)
     : gh.fetch(url, init));
   try {
     const t0 = Date.now();
@@ -245,7 +243,7 @@ test('a run start\'s policy discovery over HTTPS is bounded by its ls / fetch ti
   } finally { ghTesting.setFetch(gh.fetch); }
 });
 
-async function unlisted(name, origin) {   // a GitHub repository the fake does not know: a 404, as a private one answers without a token
+async function unlisted(name, origin) {
   const d = mkdtempSync(join(root, `${name}-`));
   mkdirSync(join(d, '.git'));
   writeFileSync(join(d, '.git', 'config'), `[remote "origin"]\n\turl = ${origin}\n`);
@@ -268,7 +266,7 @@ test('a GitHub team repository never read (private, no token) is not read yet �
   assert.deepEqual([o.present, o.unread, o.blocked], [false, undefined, null]);
   assert.deepEqual(await resolveProjectPolicy(open, { discover: false }), { ok: false, reason: 'not-enabled' });
   gh.failOnce(500, 'down', { method: 'GET' });
-  const later = await discoverPolicy(open, { force: true });   // read once already: a later failure keeps the verdict
+  const later = await discoverPolicy(open, { force: true });
   const o2 = await statusOf(open, 'no-pol');
   assert.deepEqual([later.lastDiscoveryError, !!later.checkedAt, o2.unread, o2.blocked], ['GitHub (HTTP 500): down', true, undefined, null]);
   const g = await statusOf(gl, 'gl-unread');
@@ -284,14 +282,14 @@ test('a follower of a GitHub home never read (private, no token) is not read yet
   withNoGit(t);
   const why = 'not found on GitHub: acme/secret-home (a private repository needs GH_TOKEN)';
   await withEnv(NO_CREDS, async () => {
-    assert.deepEqual(await resolveProjectPolicy(fol, { discover: 'if-missing' }),   // the run start: the home is read once, and fails
+    assert.deepEqual(await resolveProjectPolicy(fol, { discover: 'if-missing' }),
       { ok: false, reason: 'not-enabled', code: 'DOC_UNKNOWN', detail: `follows acme/secret-home: ${why}` });
     const s = await statusOf(fol, 'fol-secret');
     assert.deepEqual([s.present, s.delegateState, s.blocked, s.delegateDetail], [true, null, 'DOC_UNKNOWN', `follows acme/secret-home: ${why}`]);
     await assert.rejects(enableTeamPolicy(fol2, { mode: 'follow', delegateTo: 'acme/secret-home' }),
       { code: 'FETCH_FAILED', message: `could not read the worca-policy branch of acme/secret-home: ${why}` });
   });
-  assert.equal(gh.show('acme/fol-secret2', 'worca-policy', PF), null);   // no marker was written
+  assert.equal(gh.show('acme/fol-secret2', 'worca-policy', PF), null);
 });
 
 test('with git installed a first discovery that failed stays Off: no unread, no DOC_UNKNOWN', async () => {
@@ -362,7 +360,7 @@ test('with git installed a failed discovery is asked again by the next unforced 
   await addProject({ name: 'git-pol', path: real });
   writeTeamPolicyPrefs(projectKey(real), { hasOrigin: true, slug: 'acme/git-pol', lastDiscoveryError: 'fatal: stubbed', lastDiscoveryAt: new Date().toISOString() });
   const calls = [];
-  syncTesting.setGit(async (_cwd, args) => { calls.push(args[0]); return { ok: false, code: 128, stdout: '', stderr: 'fatal: stubbed' }; });
-  try { await discoverPolicy(real); } finally { syncTesting.reset(); }
+  teamGit.setGit(async (_cwd, args) => { calls.push(args[0]); return { ok: false, code: 128, stdout: '', stderr: 'fatal: stubbed' }; });
+  try { await discoverPolicy(real); } finally { teamGit.reset(); }
   assert.deepEqual(calls, ['ls-remote']);
 });

@@ -1,8 +1,5 @@
-// test/helpers/ask-panel-harness.mjs — jsdom rig for the ask-panel unit suites.
-// No app boot: the panel takes every environment dependency through its factory
-// (spec §10.1), so the harness only builds a bare document and records what the
-// panel does with fetch / sendWs / raf / storage.
 import { JSDOM } from 'jsdom';
+import { sleep } from './wait.mjs';
 import { createAskPanel } from '../../ui/public/ask-panel.mjs';
 
 function makeStorage() {
@@ -18,11 +15,7 @@ function makeStorage() {
 export function makePanel(overrides = {}) {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost:4317/' });
   const { window } = dom;
-  // `platform: 'MacIntel'` sets navigator.platform (jsdom's is empty): the launcher must not care.
   if (overrides.platform) Object.defineProperty(window.navigator, 'platform', { value: overrides.platform, configurable: true });
-  // jsdom has no ResizeObserver. `resizeObserver: true` installs a recording
-  // fake BEFORE the panel is built: a test fires an observer's `cb` by hand and
-  // reads `disconnected` after destroy().
   const resizeObservers = [];
   if (overrides.resizeObserver) {
     window.ResizeObserver = class FakeResizeObserver {
@@ -32,16 +25,6 @@ export function makePanel(overrides = {}) {
       disconnect() { this.targets = []; this.disconnected = true; }
     };
   }
-  // jsdom has no requestAnimationFrame, so the panel's dot orb (createDotOrbs,
-  // dot-orb.mjs) never asks for a 2d context and runs no loop: its canvas only
-  // carries data-phase. `orb: true` installs, BEFORE the panel is built, a
-  // recording rAF pair, a stub 2d context that logs the arcs painted per canvas,
-  // and a visible document — so a suite can tell whether the orb loop is still
-  // armed: `orbFrames.run()` runs every armed-and-not-cancelled frame once.
-  // jsdom lays nothing out (offsetParent is null), so dot-orb treats a live orb
-  // as out of sight: it keeps the loop but draws nothing. Only the orbs read
-  // window.requestAnimationFrame; the panel's own scheduling goes through the
-  // injected `raf` below. performance.now becomes `orbFrames.t`.
   const orbFrames = { armed: [], cancelled: new Set(), paints: new Map(), t: 0, run: null };
   if (overrides.orb) {
     let id = 0;
@@ -63,7 +46,7 @@ export function makePanel(overrides = {}) {
   const fetchCalls = [];
   const wsSends = [];
   const rafQueue = [];
-  const lastRafs = new Map();   // a call site's source → its latest callback: the panel's flush, the moment track's frame
+  const lastRafs = new Map();
   const storage = overrides.storage || makeStorage();
   const deps = {
     doc: window.document,
@@ -83,32 +66,20 @@ export function makePanel(overrides = {}) {
     storage,
     raf: (fn) => { rafQueue.push(fn); lastRafs.set(String(fn), fn); return rafQueue.length; },
     now: overrides.now || (() => 1_000_000),
-    // `chatDeps`: app.js's chat dependencies (the Overview's openOverview, linksInPanel); none by default.
     ...(overrides.chatDeps ? { chatDeps: overrides.chatDeps } : {}),
     ...(overrides.deps || {}),
   };
-  // `innerWidth: n` fixes window.innerWidth before the panel is built (jsdom's is 1024): the History column opens
-  // by default from 1600px and turns into an overlay below 1100px.
   if (overrides.innerWidth) Object.defineProperty(window, 'innerWidth', { value: overrides.innerWidth, configurable: true });
   const panel = createAskPanel(deps);
   window.document.body.appendChild(panel.root);
-  // Force one flush pass, then drain whatever it re-arms. With nothing armed
-  // the panel's flush must still run: in production the 1 s elapsed interval
-  // keeps calling scheduleFlush(), and a test that only advances the injected
-  // `now` has no other stand-in for that tick. So the latest callback of every
-  // call site runs again: a later frame of another part never takes its place.
   const flush = () => {
     if (!rafQueue.length) rafQueue.push(...lastRafs.values());
     for (let i = 0; i < 5 && rafQueue.length; i++) rafQueue.splice(0).forEach((fn) => fn());
   };
-  const tick = () => new Promise((r) => setTimeout(r, 0));
+  const tick = () => sleep(0);
   return { panel, window, doc: window.document, fetchCalls, wsSends, flush, tick, storage, resizeObservers, orbFrames };
 }
 
-/**
- * Open chat `id` the way app.js routes to it (panel.open with a threadId), not through a row of the Chats list: a
- * suite about the conversation never depends on the list's markup. Shows the page first when it is hidden.
- */
 export async function openChat(ctx, id) {
   ctx.panel.open({ threadId: id });
   await ctx.tick();
@@ -116,10 +87,6 @@ export async function openChat(ctx, id) {
   ctx.flush();
 }
 
-/**
- * Delete chat `id` the way a person does: its Chats list row › ⋯ › Delete… (Older unfolds first when the row sits
- * there folded). The panel's confirm decides the rest.
- */
 export async function deleteFromList(ctx, id) {
   const row = () => ctx.doc.querySelector(`[data-chat-history] .runs-item[data-row-key="chat:${id}"]`);
   if (!row()) ctx.doc.querySelector('[data-chat-history] [data-section="older"] .runs-sec-head')?.click();
@@ -141,19 +108,11 @@ export function pointerdown(window, target) {
   return e;
 }
 
-/**
- * A PointerEvent with a stable pointerId for drag simulations. jsdom lays nothing
- * out, so the coordinates mean whatever the test says they mean. `buttons` is
- * what a real primary-button gesture reports: held (1) on down/move, released
- * (0) on up/cancel — a test passes buttons:0 on a move to mean "the release
- * never reached us".
- */
 export function pointer(window, type, init = {}) {
   const buttons = type === 'pointerup' || type === 'pointercancel' ? 0 : 1;
   return new window.PointerEvent(type, { pointerId: 1, button: 0, buttons, bubbles: true, cancelable: true, ...init });
 }
 
-/** #958: a scroll the READER makes (a wheel first, then the scroll): only that unpins the transcript. */
 export function userScroll(ctx, t, top) {
   t.dispatchEvent(new ctx.window.Event('wheel', { bubbles: true }));
   t.scrollTop = top;

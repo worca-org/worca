@@ -1,30 +1,27 @@
-// test/archived-runs-core.test.mjs — the core half of the Archived Runs view:
-// listAllPipelines' `archived` opt (the inverse WHERE), restorePipeline (the inverse of
-// archivePipeline: same preamble, same guards, `archived_at = NULL`), rowToState's
-// archivedAt + the run-dir-gated `resumable`, and the chain gate's D9 interplay
-// (an archived predecessor is gone/"was archived"; a restored one is ok again).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdirSync, realpathSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { listAllPipelines, readPipelineByKey } from '../src/core/artifacts.mjs';
 import { archivePipeline, restorePipeline } from '../src/core/pipeline-delete.mjs';
 import { predecessorState } from '../src/core/scheduler.mjs';
 import { projectKey, NO_PROJECT_KEY } from '../src/core/store.mjs';
 import { addProject, removeProject, runOnboarded } from '../src/core/projects.mjs';
-import { createWorkspace } from '../src/core/workspaces.mjs';
+import { createWorkspace, deleteWorkspace } from '../src/core/workspaces.mjs';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 let home, prevHome, projectDir, key;
 
 before(async () => {
   home = tmpDir('worca-cc-archived-core-');
-  prevHome = process.env.WORCA_HOME; process.env.WORCA_HOME = home; // store.mjs appends '.worca-cc'
-  _resetForTests();                                                 // DB singleton opens under this home
+  prevHome = process.env.WORCA_HOME; process.env.WORCA_HOME = home;
+  _resetForTests();
   projectDir = tmpDir('worca-cc-archived-proj-');
   key = projectKey(projectDir);
-  await addProject({ name: 'archived-proj', path: projectDir });   // a resumable run needs its project onboarded
+  await addProject({ name: 'archived-proj', path: projectDir });
 });
 after(async () => {
   _resetForTests();
@@ -56,8 +53,6 @@ test('restorePipeline mirrors archivePipeline: null for unknown, idempotent alre
     { ok: true, id: active.id, alreadyActive: true, warnings: [] },
     'a finished, never-archived row is already active (idempotent shape)');
 
-  // Defensive mirror of the DELETE guard: an ACTIVE row is refused even if archived_at
-  // was stamped (an archived run cannot be live, so this only fires on a corrupt row).
   const stamped = await seedPipeline(projectDir, { title: 'running stamp', status: 'running' });
   getDb().prepare('UPDATE pipelines SET archived_at = ? WHERE id = ?').run(new Date().toISOString(), stamped.id);
   await assert.rejects(
@@ -96,14 +91,10 @@ test('readPipelineByKey: archivedAt rides the detail state; resumable dies with 
   const restored = (await readPipelineByKey(key, id)).state;
   assert.equal(restored.archivedAt, null, 'restored: the stamp is cleared');
   assert.equal(restored.resumable, false, 'the run dir was reclaimed: a restored run is not resumable');
-  // Left paused it would sit in Needs you forever behind a Resume that can only fail:
-  // restore drops the dead resume point and the row comes back interrupted.
   const row = getDb().prepare('SELECT status, resume_point FROM pipelines WHERE id = ?').get(id);
   assert.equal(row.status, 'interrupted', 'a paused row is unparked');
   assert.equal(row.resume_point, null, 'the dead resume point is dropped');
 
-  // The dir-gate is about the FS, not the stamp: a never-archived row whose run dir
-  // vanished loses resumable too, and an intact one keeps it.
   const intact = await seedPipeline(projectDir, { title: 'intact', status: 'paused', resumePoint: {} });
   const live = (await readPipelineByKey(key, intact.id)).state;
   assert.equal(live.resumable, true);
@@ -151,7 +142,6 @@ test('runOnboarded: a run without a project always is; a workspace run needs its
   try {
     await addProject({ name: 'ws-other', path: other });
     const ws = await createWorkspace({ name: 'WS onboarded', projectPaths: [projectDir, other] });
-    // A member is any repo: dropping it from the projects registry leaves it a member of the workspace.
     await removeProject('ws-other', { pruneWaitMs: 0 });
     const meta = (dirs) => JSON.stringify({ projects: dirs.map((d) => ({ projectKey: projectKey(d), projectDir: d })) });
     const row = (wk, dirs, id = 'w') => ({ id, project_key: key, target: 'workspace', workspace_key: wk, workspace_meta: meta(dirs) });
@@ -159,7 +149,6 @@ test('runOnboarded: a run without a project always is; a workspace run needs its
     assert.equal(runOnboarded(row(ws.id, [projectDir, dropped])), false, 'a member no longer in the workspace');
     assert.equal(runOnboarded(row('wks-gone-00000000', [projectDir])), false, 'the workspace itself is gone');
     assert.equal(runOnboarded({ ...row(ws.id, []), workspace_meta: null }), false, 'no members to resume');
-    // A first scan's workspace does not exist until the scan finishes: its member folders decide.
     const scan = await seedPipeline(projectDir, { title: 'first scan', status: 'interrupted', resumePoint: { version: 2, workflowId: 'wf_workspace_scan' } });
     assert.equal(runOnboarded(row('wks-new-00000000', [projectDir, dropped], scan.id)), true);
     await rm(dropped, { recursive: true, force: true });
@@ -168,6 +157,23 @@ test('runOnboarded: a run without a project always is; a workspace run needs its
     await rm(other, { recursive: true, force: true });
     await rm(dropped, { recursive: true, force: true });
   }
+});
+
+test('runOnboarded: a member that was added again with its path typed in another spelling is still the run\'s member', RESPELLED, async (t) => {
+  const { disk, typed } = respelledTmpDir('worca-cc-ws-typed-');
+  mkdirSync(join(disk, 'Shop')); mkdirSync(join(disk, 'Shop 2'));
+  await addProject({ name: 'ws-typed', path: join(disk, 'Shop') });
+  for (const { how, path } of typed) await addProject({ name: `ws-typed ${how}`, path: join(path, 'Shop') });
+  for (const { how, path } of typed) for (const [ran, now] of [[disk, path], [path, disk]]) {
+    const ws = await createWorkspace({ name: `Typed ${how} ${now === disk}`, projectPaths: [projectDir, join(now, 'Shop')] });
+    const row = (name) => ({ id: 'w', project_key: key, target: 'workspace', workspace_key: ws.id, workspace_meta: JSON.stringify({ projects: [{ projectDir }, { projectDir: join(ran, name) }] }) });
+    const asked = t.mock.method(realpathSync, 'native', realpathSync.native);
+    assert.deepEqual([runOnboarded(row('Shop')), runOnboarded(row('Shop 2'))], [true, false], how);
+    asked.mock.restore();
+    assert.deepEqual(asked.mock.calls.map((c) => c.arguments[0]).filter((p) => p === projectDir || p.endsWith('Shop 2')), [], 'the disk is asked about none that is spelled the same, or has another name: it can be one that does not answer');
+    await deleteWorkspace(ws.id);
+  }
+  for (const name of ['ws-typed', ...typed.map(({ how }) => `ws-typed ${how}`)]) await removeProject(name, { pruneWaitMs: 0 });
 });
 
 test('E2/2.3: open issues and End-not-reached survive the row: rowToState and the History list both carry them', async () => {
@@ -190,7 +196,6 @@ test('E2/2.3: open issues and End-not-reached survive the row: rowToState and th
   assert.equal(by(clean.id).openIssueCount, undefined);
 });
 
-// #1659: archive then restore keeps an ended status. A stopped run comes back stopped, never resumable.
 test('a stopped run archived and restored stays stopped, with no resume point', async () => {
   const { id } = await seedPipeline(projectDir, { title: 'Stopped one', status: 'stopped' });
   await archivePipeline({ projectDir, id });

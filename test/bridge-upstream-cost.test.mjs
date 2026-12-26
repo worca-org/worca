@@ -1,10 +1,3 @@
-// test/bridge-upstream-cost.test.mjs
-// A bridged node's spend (docs/models.md › Cost and quota): the CLI prices a
-// bridged id it does not know at $0, so when the upstream reported the USD cost
-// of the node's calls itself (OpenRouter's usage.cost, booked by the bridge under
-// the execution id), that figure is recorded for the step instead — and a node
-// whose upstream reported nothing keeps today's behaviour.
-// Sandboxing mirrors test/model-cost-override.test.mjs.
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';

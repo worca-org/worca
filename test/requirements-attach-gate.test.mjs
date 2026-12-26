@@ -1,4 +1,3 @@
-// test/requirements-attach-gate.test.mjs — the pure agreement gate for attached Requirements features.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { pendingAgreement, applyAgreement, validateAgreement } from '../src/core/requirements/attached-gate.mjs';

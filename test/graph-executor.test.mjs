@@ -1,8 +1,3 @@
-// test/graph-executor.test.mjs
-// The executor's PURE surface: filename allocation from sidecar templates, the
-// "## Ports (this run)" block and its `as` renderers, A3 mode selection, the
-// decomposition document, the generic MOCK-role chain and the flow executors.
-// Every fixture uses CUSTOM agent keys — no builtin name appears in this file.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
@@ -22,8 +17,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 import { createGooseNormalizer } from '../src/core/engines/goose.mjs';
 import { createQwenNormalizer } from '../src/core/engines/qwen.mjs';
 
-// `store:'project'` allocations resolve under worcaHome() — MANDATORY isolation:
-// projects.mjs throws under node:test when WORCA_HOME is unset.
 useTempHome(after);
 
 const scratch = [];
@@ -95,13 +88,10 @@ test('2 allocation: {cycle}, run store, void ports, duplicate-key and slice pref
 test('2b allocation: the duplicate-key prefix reaches the PROJECT store too', () => {
   const REVIEW_LIKE = { outputs: [{ id: 'review', type: 'md', filename: '{base}-impl-review.md', store: 'project' }] };
   const PLAN_LIKE = { outputs: [{ id: 'plan', type: 'md', filename: '{base}{vsuffix}.md', store: 'project', artifactKind: 'plan' }] };
-  // A SINGLE card is byte-identical to what shipped: the prefix is empty, so no
-  // seed's persisted artifact path moves.
   const lone = allocateOutputs({ node: node('n_rev'), ports: REVIEW_LIKE, ordinal: 1, runCtx: runCtx() });
   assert.match(posix(lone.review.path), /reviews\/01-01-26-feature-impl-review\.md$/);
   const lonePlan = allocateOutputs({ node: node('n_ref'), ports: PLAN_LIKE, ordinal: 1, runCtx: runCtx() });
   assert.match(posix(lonePlan.plan.path), /plans\/01-01-26-feature\.md$/);
-  // TWO cards on one agent key: the persisted review/plan must NOT be one file.
   const rc1 = runCtx({ duplicateKey: true });
   const rc2 = runCtx({ duplicateKey: true });
   const a = allocateOutputs({ node: node('n_rev1'), ports: REVIEW_LIKE, ordinal: 1, runCtx: rc1 });
@@ -114,11 +104,8 @@ test('2b allocation: the duplicate-key prefix reaches the PROJECT store too', ()
   assert.match(posix(p1.plan.path), /plans\/01-01-26-n_ref1-feature\.md$/);
   assert.match(posix(p2.plan.path), /plans\/01-01-26-n_ref2-feature\.md$/);
   assert.notEqual(p1.plan.path, p2.plan.path, 'two planner cards must not clobber one plan file');
-  // The -vN linkage still hangs off the node's OWN family.
   const p1v2 = allocateOutputs({ node: node('n_ref1'), ports: PLAN_LIKE, ordinal: 2, runCtx: rc1 });
   assert.match(posix(p1v2.plan.path), /plans\/01-01-26-n_ref1-feature-v2\.md$/);
-  // A composite slice discriminates the same way (a project-store output on an
-  // `expands` consumer would otherwise collapse every parallel task onto one file).
   const sliced = allocateOutputs({ node: node('n_rev'), ports: REVIEW_LIKE, ordinal: 1, runCtx: runCtx({ slice: 'p1t2' }) });
   assert.match(posix(sliced.review.path), /reviews\/01-01-26-feature-p1t2-impl-review\.md$/);
 });
@@ -139,8 +126,6 @@ test('3 the Ports block: `as` renderers, the await port, shared paths, placehold
     answers: { type: 'json', path: '/abs/clarify.json' },
     fix: { type: 'md', path: '/abs/review.md' },
     done: { type: 'void' },
-    // A PAYLOAD-bearing gate token: the scheduler never binds one (its payload is
-    // discarded at bind), so only the explicit AWAIT guard keeps it off the block.
     await: { type: 'md', path: '/abs/gate.md' },
   };
   const outputs = allocateOutputs({ node: node(), ports, ordinal: 1, runCtx: runCtx() });
@@ -160,8 +145,6 @@ test('3 the Ports block: `as` renderers, the await port, shared paths, placehold
   const empty = portIoBlock({ node: node(), ports: { inputs: [], outputs: [] }, bindings: {}, outputs: {}, ctx: {} });
   assert.ok(empty.includes('- (none — work from the request above)'));
   assert.ok(empty.includes('- (none — report your findings as your final message)'));
-  // The `{diffInstruction}` hint token is the CHANGES-INSPECTION fragment (v1
-  // phases.mjs:1076-1084), NOT the reviewer sentence: two different v1 byte sets.
   assert.equal(changesInstruction({ checkpointRef: 'abc1234' }), 'via `git diff` in your cwd');
   assert.equal(
     changesInstruction({
@@ -248,8 +231,6 @@ test('7 the MOCK role chain is graph-derived, never keyed on an agent name', () 
 });
 
 test('8 readVerdict: a MISSING file comes back flagged (the caller decides); a PRESENT broken one throws', async () => {
-  // v1 parity: a verifier that declares a verdict and writes none is not a run
-  // failure — but the caller has to be able to SAY so, hence `missing: true`.
   assert.deepEqual(await readVerdict(null), { issues: [], summary: '' });
   const gone = await readVerdict(join(pipelineDir, 'gone.json'));
   assert.deepEqual(gone.issues, []);
@@ -262,9 +243,6 @@ test('8 readVerdict: a MISSING file comes back flagged (the caller decides); a P
   const clean = join(pipelineDir, 'clean.json');
   writeFileSync(clean, JSON.stringify({ issues: [], summary: 'ok' }), 'utf8');
   assert.deepEqual(await readVerdict(clean), { issues: [], summary: 'ok' });
-  // A file that EXISTS but is not a review is the verifier writing garbage — it is
-  // indistinguishable from an approval on every shipped seed (the clean side is
-  // wired straight to End), so it must fail the execution instead.
   const bad = join(pipelineDir, 'bad.json');
   writeFileSync(bad, 'not json at all', 'utf8');
   await assert.rejects(() => readVerdict(bad), (e) => {
@@ -281,13 +259,7 @@ test('8 readVerdict: a MISSING file comes back flagged (the caller decides); a P
 });
 
 test('8b E1: a verifier that never wrote its verdict PAUSES the node (VERDICT_MISSING), never the clean path', async () => {
-  // A verifier that exits 0 without writing its JSON (turn cap, API error, wrong path) is
-  // indistinguishable from an approval, and on every shipped seed the clean side is wired
-  // straight to End. Silence is not approval: the execution throws an unclassified error,
-  // which the failure policy pauses (resume re-runs the node).
   const nodeObj = { id: 'n_c', kind: 'agent', key: 'custom', config: {}, agentPrompt: 'You are custom.', tools: [] };
-  // A declared mockRole of 'generic-producer' makes the offline writer skip the
-  // verdict JSON while the PORTS still declare one: the file never appears.
   const meta = { ...CUSTOM, mockRole: 'generic-producer' };
   await assert.rejects(() => runAgentExecution(ctx8({ node: nodeObj, meta, ports: meta })), (e) => {
     assert.equal(e.code, 'VERDICT_MISSING');
@@ -295,12 +267,10 @@ test('8b E1: a verifier that never wrote its verdict PAUSES the node (VERDICT_MI
     assert.match(e.message, /n_c never wrote custom-review-cycle2\.json/);
     return true;
   });
-  // The per-node opt-out keeps the v1 pass, loudly.
   const optional = { ...nodeObj, config: { verdictOptional: true } };
   const r = await runAgentExecution(ctx8({ node: optional, meta, ports: meta }));
   assert.deepEqual(r.verdict.issues, []);
   assert.deepEqual(r.warnings, ['verdict file missing: n_c custom-review-cycle2.json; treated as clean']);
-  // And the happy path carries no warning at all.
   const ok = await runAgentExecution(ctx8());
   assert.deepEqual(ok.warnings, []);
 });
@@ -331,24 +301,23 @@ test('8d E8: an output the verdict fires that the agent never wrote does not pub
   let write = '';
   _testing.runClaude = async () => { if (write !== null) writeFileSync(c.outputs.plan.path, write, 'utf8'); return { text: 'done' }; };
   try {
-    write = null;   // never written
+    write = null;
     await assert.rejects(() => runAgentExecution(c), (e) => {
       assert.equal(e.code, 'OUTPUT_MISSING');
       assert.equal(e.errorClass, null);
       assert.match(e.message, /n_m did not write output plan \(maker-plan\.md\)/);
       return true;
     });
-    write = '';     // written but empty
+    write = '';
     await assert.rejects(() => runAgentExecution(c), (e) => e.code === 'OUTPUT_MISSING');
-    write = '# plan\n';   // written: publishes; the unfired blocking `extra` is not required
+    write = '# plan\n';
     const ok = await runAgentExecution(c);
     assert.equal(ok.outputs.plan.path, c.outputs.plan.path);
   } finally { _testing.runClaude = null; }
 });
 
-test('8e E6: a retry never reads the previous attempt\'s output or verdict; a bound input is never cleared', async () => {
+test('8e E6: a retry never reads the previous attempt\'s output or verdict; a bound input is never cleared, not even as an output of the same step', async () => {
   const c = ctx8();
-  // The failed attempt left a clean verdict and a review file behind.
   writeFileSync(c.verdict.path, JSON.stringify({ issues: [], summary: 'stale clean' }), 'utf8');
   writeFileSync(c.outputs.review.path, 'stale', 'utf8');
   const input = join(pipelineDir, 'in-place.md');
@@ -357,21 +326,18 @@ test('8e E6: a retry never reads the previous attempt\'s output or verdict; a bo
   _testing.runClaude = async () => {
     let v = true; try { readFileSync(c.verdict.path); } catch { v = false; }
     sawVerdict = v;
-    return { text: 'hit its turn cap' };   // writes nothing this time
+    return { text: 'hit its turn cap' };
   };
   try {
-    await assert.rejects(() => runAgentExecution({ ...c, bindings: { ...c.bindings, inPlace: { type: 'md', path: input } } }),
+    await assert.rejects(() => runAgentExecution({ ...c, bindings: { ...c.bindings, inPlace: { type: 'md', path: input } }, outputs: { ...c.outputs, inPlace: { path: input } } }),
       (e) => e.code === 'VERDICT_MISSING');
     assert.equal(sawVerdict, false, 'the stale verdict was removed before the spawn');
     assert.equal(readFileSync(input, 'utf8'), 'input');
-    // A resumed SESSION is the same attempt continuing: its own earlier writes stand.
     writeFileSync(c.verdict.path, JSON.stringify({ issues: [], summary: 'own write' }), 'utf8');
     const r = await runAgentExecution({ ...c, resumeSessionId: 'sess-1' });
     assert.equal(r.verdict.summary, 'own write');
   } finally { _testing.runClaude = null; }
 });
-
-// ── flow executors ───────────────────────────────────────────────────────────
 
 test('9 the Task card: a given path passes through, given text is written, neither throws', () => {
   const given = runTaskExecution({ node: { id: 'n_task', kind: 'task', config: {} }, taskArtifact: { path: '/abs/task.md' }, runCtx: runCtx() });
@@ -439,8 +405,6 @@ test('13 runExecution selects by kind, then by runnerType, and honors the inject
     /node "n_z": unknown kind "wat"/,
   );
 });
-
-// ── prompt assembly and the spawning executors ───────────────────────────────
 
 const CUSTOM = {
   displayName: 'Custom Agent',
@@ -596,9 +560,6 @@ test('17c toolsForMeta: code ⇒ implementer tools, memory ⇒ no Bash and no Sk
 });
 
 test('17d prepare() selects the spawn tool set through toolsForMeta ONLY — the old inline ternary is gone', () => {
-  // runAgentExecution does not return allowedTools and the mock runner ignores it, so the only
-  // way to pin the CALL SITE offline is the source: an inline `sideEffect === 'code' ? …` would
-  // silently spawn a memory agent with READ_WRITE_TOOLS (Bash + Skill) and no test would notice.
   const src = readFileSync(new URL('../src/core/graph/executor.mjs', import.meta.url), 'utf8');
   assert.match(src, /const allowedTools = toolsForMeta\(meta\);/, 'prepare() must delegate the choice');
   assert.equal(src.includes("sideEffect === 'code' ? IMPLEMENTER_TOOLS"), false, 'no inline side-effect ternary anywhere in the executor');
@@ -638,16 +599,12 @@ test('18 runClarifierExecution gates the human and rewrites the file as {questio
   assert.ok(r.prompt.includes('MOCK_PRIOR: 0'));
   assert.ok(r.prompt.includes('Identify the decisions you cannot safely resolve from the task text or the real codebase'));
   assert.match(r.sessionId, /^mock-session-/);
-  // Non-interactive (no ctx.ask): the executor owns the default — every question falls
-  // back to its first option, and the file is still rewritten as {questions, answers}.
-  const { ask, ...noAsk } = c;                                   // eslint-disable-line no-unused-vars
+  const { ask, ...noAsk } = c;
   const r2 = await runClarifierExecution(noAsk);
   assert.equal(r2.answers.length, r2.questions.length, 'one answer per question');
   assert.ok(r2.questions.length >= 1 && r2.answers.every((a) => a.choice.length > 0), 'first-option fallback');
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(pipelineDir, 'clarify.json'), 'utf8'))).sort(), ['answers', 'questions']);
 });
-
-// ── endpoint-routed nodes ────────────────────────────────────────────────────
 
 const routedNode = (over = {}) => ({
   id: 'n_c', kind: 'agent', key: 'custom', config: {}, fanOut: true, endpointRouted: true,
@@ -664,7 +621,6 @@ test('19 a routed fan-out prompt carries the same-endpoint block, never the alia
   assert.ok(!pinned.includes('pass `model: "sonnet"`'), 'the pin text never renders');
   const unrouted = buildAgentPrompt(ctx8({ node: routedNode({ endpointRouted: false }) }));
   assert.ok(unrouted.includes('YOUR call, per spawn'), 'unrouted keeps the auto default');
-  // D9: a routed workspace-explore node loses the strategy block's Explore steering too.
   const wsExplore = buildAgentPrompt(ctx8({
     node: routedNode(), meta: { ...CUSTOM, workspaceStrategy: 'explore' },
     workspace: { projects: [{ projectKey: 'a' }] },
@@ -711,49 +667,39 @@ test('19 decompositionProblems: unique safe ids, positive integer ordinals, file
   assert.match(probs({ phases: [{ ordinal: 1, tasks: [{ id: 'a', file: '/etc/passwd' }] }] }), /outside the pipeline directory/);
   const many = { phases: [{ ordinal: 1, tasks: Array.from({ length: 51 }, (_, i) => ({ id: `t${i}`, file: `tasks/${i}.md` })) }] };
   assert.match(probs(many), /51 tasks/);
-  // readDecomposition parses a fenced manifest instead of silently losing the fan-out.
   const fenced = join(pipelineDir, 'fenced-decomp.json');
   writeFileSync(fenced, 'Manifest:\n```json\n' + JSON.stringify(ok) + '\n```\n', 'utf8');
   assert.equal((await readDecomposition(fenced)).phases.length, 2);
 });
 
 test('#1067 E4: the time-limit watchdog never holds the process open — a spawn that never settles, an event after the turn', async () => {
-  // Linux CI on Node 22 hung three session-group files for 300 s: a session member's spawn left pending (its 90 min wall
-  // timer) and a host event after the turn (a re-armed 20 min idle timer) kept the test process alive after its tests passed.
   const timers = () => process.getActiveResourcesInfo().filter((k) => k === 'Timeout').length;
   const base = timers();
   let pending = null;
   let late = null;
   _testing.runClaude = (opts) => {
-    if (!pending) { pending = true; return new Promise(() => {}); }                  // never settles: stop() never runs
+    if (!pending) { pending = true; return new Promise(() => {}); }
     late = opts.onEvent; return Promise.resolve({ text: 'ok' });
   };
-  // A node has no limit unless it sets one (#1646), so the watchdog under test needs both set.
   const limited = () => ctx8({ node: { id: 'n_c', kind: 'agent', key: 'custom', config: { timeLimitMinutes: 90, idleLimitMinutes: 20 }, agentPrompt: 'x', tools: [] },
     signal: new AbortController().signal });
   try {
     void runAgentExecution(limited()).catch(() => {});
     while (!pending) await new Promise((r) => setImmediate(r));
     assert.equal(timers(), base, 'a pending spawn\'s watchdog holds nothing open');
-    await runAgentExecution(limited()).catch(() => {});   // its outputs check is not the point
-    late({ type: 'text', text: 'after the turn' });                                   // a session host's trailing event
+    await runAgentExecution(limited()).catch(() => {});
+    late({ type: 'text', text: 'after the turn' });
     assert.equal(timers(), base, 'an event after the spawn ended re-arms no timer');
   } finally { _testing.runClaude = null; }
 });
 
-// ── node time limits: per node, off by default (#1646) ───────────────────────
-
-// A hung agent is a live child: its pipes keep the process up (the unref'd watchdog does not), modelled by an interval.
-// Like the real runners (claude-runner, codex, cursor...), a signal that is already aborted rejects at once: the Stop
-// below fires 5 ms after the start, and on a loaded runner prepare() can take longer, so the spawn starts aborted. An
-// 'abort' listener added then never fires: the fake hung, its interval held the file's process up after the 300 s test
-// timeout, and the whole CI shard ran into the job's 30 minute limit.
 const hang = (emitEvery) => async (opts) => new Promise((resolve, reject) => {
   const aborted = () => Object.assign(new Error('aborted'), { name: 'AbortError' });
   if (opts.signal.aborted) { reject(aborted()); return; }
   const t = setInterval(() => { if (emitEvery) opts.onEvent({ type: 'text', text: 'still here' }); }, emitEvery || 1000);
   opts.signal.addEventListener('abort', () => { clearInterval(t); reject(aborted()); }, { once: true });
 });
+
 const limitCtx = (config, { id = 'n_c', ...over } = {}) => ctx8({
   node: { id, kind: 'agent', key: 'custom', config, agentPrompt: 'x', tools: [] }, nodeId: id, signal: new AbortController().signal, ...over,
 });
@@ -761,11 +707,6 @@ const limitCtx = (config, { id = 'n_c', ...over } = {}) => ctx8({
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 
-/**
- * One agent spawn under FAKED timers: the fake agent is silent until the test calls `say()` or `finish()`, and
- * `pass(ms)` moves the clock without waiting. Nothing here arms a timer of its own, so every timer that fires is the
- * engine's. `pid` is reported as superviseSpawn does; `busy` answers the busy-tree probe.
- */
 async function fakedSpawn(t, config, { pid = null, busy = false, ...ctxOver } = {}) {
   const { noteSpawned } = await import('../src/core/agent-tree.mjs');
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
@@ -784,7 +725,6 @@ async function fakedSpawn(t, config, { pid = null, busy = false, ...ctxOver } = 
   let ended = false;
   const done = runAgentExecution(limitCtx(config, { signal: stop.signal, ...ctxOver })).then(() => null, (e) => e)
     .finally(() => { ended = true; });
-  // A failed assertion leaves the spawn pending: end it, and only then hand the seams to the next test.
   t.after(async () => { stop.abort(); await done; _testing.runClaude = null; _testing.treeBusy = null; });
   const settle = async () => { for (let i = 0; i < 5; i += 1) await new Promise((r) => setImmediate(r)); };
   while (!opts) {
@@ -798,7 +738,6 @@ async function fakedSpawn(t, config, { pid = null, busy = false, ...ctxOver } = 
     pass: async (ms) => { t.mock.timers.tick(ms); await settle(); },
     say: () => opts.onEvent({ type: 'text', text: 'still here' }),
     done,
-    /** The agent ends on its own. The outputs check that follows is not the point: only `time_limit` is. */
     finish: () => { resolve({ text: 'ok' }); return done; },
   };
 }
@@ -827,7 +766,6 @@ test('E4 a node with no limit schedules no watchdog (R-arch-2, R-qa-1, R-qa-6)',
   t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => { delays.push(ms); return real(fn, ms, ...args); });
   const probed = [];
   _testing.treeBusy = async (pid) => { probed.push(pid); return false; };
-  // The spawn reports its pid and resolves on the test's own promise: the fake arms no timer.
   const spawn = async (config) => {
     let release;
     let started = false;
@@ -844,7 +782,6 @@ test('E4 a node with no limit schedules no watchdog (R-arch-2, R-qa-1, R-qa-6)',
     assert.deepEqual(none.long, [], 'no limit: no timer of a second or more is scheduled');
     assert.equal(probed.length, 0, 'no limit: the busy probe is never asked');
     assert.notEqual(none.err?.errorClass, 'time_limit');
-    // Positive control: the same spawn with an idle limit does arm its timer, so the spy sees the engine's timers.
     const idle = await spawn({ idleLimitMinutes: 600 });
     assert.deepEqual(idle.long, [36_000_000], 'one idle timer, no wall timer beside it');
   } finally { _testing.runClaude = null; _testing.treeBusy = null; }
@@ -852,12 +789,12 @@ test('E4 a node with no limit schedules no watchdog (R-arch-2, R-qa-1, R-qa-6)',
 
 test('R-po-1: with no limit set, a node quiet for 45 min and running for 12 hours is never stopped by time (faked timers)', async (t) => {
   const s = await fakedSpawn(t, {}, { pid: 4242 });
-  await s.pass(45 * MIN);                       // a test suite runs, no output
+  await s.pass(45 * MIN);
   assert.equal(s.stopped(), false, 'quiet for 45 min');
   s.say();
-  await s.pass(12 * HOUR - 45 * MIN);           // 12 hours in total
+  await s.pass(12 * HOUR - 45 * MIN);
   assert.equal(s.stopped(), false, 'running for 12 hours');
-  await s.pass(24 * HOUR);                      // and silent past every former default, again and again
+  await s.pass(24 * HOUR);
   assert.equal(s.stopped(), false);
   assert.equal(s.probed.length, 0, 'no busy probe without an idle limit');
   const err = await s.finish();
@@ -866,7 +803,7 @@ test('R-po-1: with no limit set, a node quiet for 45 min and running for 12 hour
 
 test('R-qa-1: with no limit, Stop / Pause still end a long silent agent node', async (t) => {
   const s = await fakedSpawn(t, {});
-  await s.pass(700 * MIN);                      // past the former 600 min and 300 min defaults
+  await s.pass(700 * MIN);
   assert.equal(s.stopped(), false, 'nothing but the user ends it');
   s.stop();
   const err = await s.done;
@@ -892,7 +829,6 @@ test('R-po-2, R-qa-2: an env var and a workflow-wide limit stop nothing on a qui
 });
 
 test('R-rel-2: a node paused at the former 300 min idle default resumes and runs on; a saved workflow-wide 90 min limit is ignored', async (t) => {
-  // The resumed spawn goes through the same limit computation as any spawn (plan D10): its node config is empty.
   const s = await fakedSpawn(t, {}, { id: 'n_impl', template: { ...TPL8, limits: { timeLimitMinutes: 90 } },
     claudeOpts: { mock: true, resumeSessionId: 's-paused' } });
   await s.pass(91 * MIN);
@@ -908,14 +844,14 @@ test('R-po-3: n_plan (30 min time), n_impl (120 min idle) and n_review (none) ea
   await t.test('n_plan: only wall-clock stops it', async (t2) => {
     const s = await fakedSpawn(t2, { timeLimitMinutes: 30 }, { id: 'n_plan' });
     await s.pass(29 * MIN);
-    s.say();                                    // chatty, but too long
+    s.say();
     await s.pass(1 * MIN);
     assert.equal(s.stopped(), true);
     assert.equal((await s.done)?.code, 'NODE_TIME_LIMIT');
   });
   await t.test('n_impl: only silence stops it', async (t2) => {
     const s = await fakedSpawn(t2, { idleLimitMinutes: 120 }, { id: 'n_impl' });
-    for (let i = 0; i < 12; i += 1) { await s.pass(HOUR); s.say(); }   // 12 hours, never quiet for 120 min
+    for (let i = 0; i < 12; i += 1) { await s.pass(HOUR); s.say(); }
     assert.equal(s.stopped(), false, 'no wall-clock limit');
     await s.pass(119 * MIN);
     assert.equal(s.stopped(), false);
@@ -925,7 +861,7 @@ test('R-po-3: n_plan (30 min time), n_impl (120 min idle) and n_review (none) ea
   });
   await t.test('n_review: neither', async (t2) => {
     const s = await fakedSpawn(t2, {}, { id: 'n_review' });
-    await s.pass(24 * HOUR);                    // silent
+    await s.pass(24 * HOUR);
     for (let i = 0; i < 24; i += 1) { await s.pass(HOUR); s.say(); }
     assert.equal(s.stopped(), false);
     assert.notEqual((await s.finish())?.errorClass, 'time_limit');
@@ -958,7 +894,6 @@ test('R-po-6: n_impl with a 5 min idle limit, quiet for 8 min while its process 
 test('E4 a limit past setTimeout\'s 32-bit maximum is clamped, not fired at once; a tiny one is at least 1 ms', async (t) => {
   const { nodeTimeLimits } = await import('../src/core/graph/executor.mjs');
   assert.deepEqual(nodeTimeLimits({ node: { config: { timeLimitMinutes: 1e-9 } } }), { wallMs: 1, idleMs: null });
-  // Real timers: Node runs a delay above 2**31-1 ms after 1 ms, so an unclamped 100000 min limit stops the node at once.
   const delays = [];
   const real = globalThis.setTimeout;
   t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => { delays.push(ms); return real(fn, ms, ...args); });
@@ -984,7 +919,7 @@ test('E4 two nodes, own limits: each hit names its node, limit and value; the no
     _testing.runClaude = fake;
     try { return await runAgentExecution(limitCtx(config, { id })).then(() => null, (e) => e); } finally { _testing.runClaude = null; }
   };
-  const wall = await run('n_plan', { timeLimitMinutes: 0.002 }, hang(10));          // chatty, but too long
+  const wall = await run('n_plan', { timeLimitMinutes: 0.002 }, hang(10));
   assert.equal(wall?.code, 'NODE_TIME_LIMIT');
   assert.equal(wall.errorClass, 'time_limit');
   assert.match(wall.message, /n_plan: ran past its 1 s time limit/);
@@ -1032,20 +967,27 @@ test('#1450 init guard: a premium [init] model nobody chose stops the spawn with
   assert.equal(err?.errorClass, 'model_confirm');
   assert.deepEqual(err.modelConfirm, { nodeId: 'n_c', stepKey: 'custom', model: 'claude-fable-5-2', requested: null, at: 'init' });
   assert.match(err.message, /Claude Code started Plan on claude-fable-5-2, a premium model nobody chose\./);
-  // No guard: the same init runs on (whatever the outputs check then says, it is never model_confirm).
   const none = await run({}, 'claude-fable-5-2');
   assert.notEqual(none?.errorClass, 'model_confirm');
-  // Confirmed in this run: no pause.
   const ok = await run({ modelGuard: guard({ confirmed: ['claude-fable-5-2'] }) }, 'claude-fable-5-2');
   assert.notEqual(ok?.errorClass, 'model_confirm');
-  // cli-decides premium: the session event carries the note for the harness.
   seenEvents.length = 0;
   await run({ modelGuard: guard({ source: 'cli-decides' }) }, 'claude-fable-5-2');
   assert.equal(seenEvents.find((e) => e.type === 'session')?.modelNote, 'Claude Code picked claude-fable-5-2 (premium).');
 });
 
+test('a step that finishes although its model was refused still stops for the question about that model', async () => {
+  const modelGuard = { requested: undefined, source: null, step: 'Plan', nodeId: 'n_c', stepKey: 'custom', confirmed: [], premium: () => true, routed: () => false };
+  _testing.runClaude = async (opts) => {
+    opts.onEvent({ type: 'session', sessionId: 's-1', model: 'claude-fable-5-2', init: true });
+    return { text: 'done' };
+  };
+  try {
+    await assert.rejects(() => runAgentExecution(ctx8({ claudeOpts: { mock: true, modelGuard } })), { errorClass: 'model_confirm' });
+  } finally { _testing.runClaude = null; }
+});
+
 test('#1450 init guard: a plugin model whose env sets ANTHROPIC_MODEL is compared with that wire id', async () => {
-  // A Vertex-routed plugin model: no ANTHROPIC_BASE_URL, and Claude Code is started with the env's ANTHROPIC_MODEL.
   const cur = pluginCurrentDir('vx-models');
   mkdirSync(cur, { recursive: true });
   writeFileSync(join(cur, 'worca-cc-plugin.json'), JSON.stringify({ name: 'vx-models', models: [{ id: 'vx-opus', label: 'VX Opus', env: {
@@ -1077,7 +1019,6 @@ test('#1450 init guard: a plugin model whose env sets ANTHROPIC_MODEL is compare
 
 test('E4: a silent agent whose process tree is still working gets another idle window; an idle tree is stopped', async () => {
   const { noteSpawned } = await import('../src/core/agent-tree.mjs');
-  // The spawn reports its pid as superviseSpawn does; it stays silent until aborted or until `doneAfter` ms.
   const silent = (doneAfter) => async (opts) => new Promise((resolve, reject) => {
     noteSpawned(4242);
     const keep = setInterval(() => {}, 1000);
@@ -1091,45 +1032,38 @@ test('E4: a silent agent whose process tree is still working gets another idle w
     _testing.treeBusy = async (pid) => { probed.push(pid); return busy(); };
     try { return { err: await runAgentExecution(c).then(() => null, (e) => e), probed }; } finally { _testing.runClaude = null; _testing.treeBusy = null; }
   };
-  // Busy for the whole spawn: never an idle stop (the outputs check after it is not the point).
   const kept = await run(silent(200), () => true);
   assert.notEqual(kept.err?.code, 'NODE_IDLE_LIMIT');
   assert.ok(kept.probed.length >= 2, 'the idle timer re-armed and probed again');
   assert.ok(kept.probed.every((p) => p === 4242), 'the probe asks about the spawned agent');
-  // An idle tree: stopped as before.
   const stopped = await run(silent(0), () => false);
   assert.equal(stopped.err?.code, 'NODE_IDLE_LIMIT');
   assert.equal(stopped.probed[0], 4242);
 });
 
-test('E4: output during the busy probe wins over its answer; a spawn that ends during it raises no idle limit', async () => {
-  const { noteSpawned } = await import('../src/core/agent-tree.mjs');
-  const node = { id: 'n_c', kind: 'agent', key: 'custom', config: { idleLimitMinutes: 0.0005, timeLimitMinutes: 1 }, agentPrompt: 'x', tools: [] };
-  // The probe answers "idle" only after the agent has spoken (or finished): the answer must be ignored.
-  const run = async (spawn) => {
-    let release;
-    const gate = new Promise((r) => { release = r; });
-    const probes = [];
-    _testing.runClaude = (opts) => spawn(opts, release);
-    _testing.treeBusy = async (pid, o) => { probes.push(o); await gate; return false; };
-    try { return { err: await runAgentExecution(ctx8({ node, signal: new AbortController().signal })).then(() => null, (e) => e), probes }; }
-    finally { _testing.runClaude = null; _testing.treeBusy = null; }
-  };
-  // Speaks once the probe started, then finishes: the stale "idle" never stops it.
-  const spoke = await run((opts, release) => new Promise((resolve) => {
-    noteSpawned(4242);
-    const t = setInterval(() => {}, 1000);
-    setTimeout(() => { opts.onEvent({ type: 'text', text: 'back' }); release(); setTimeout(() => { clearInterval(t); resolve({ text: 'ok' }); }, 10); }, 60);
-  }));
-  assert.notEqual(spoke.err?.code, 'NODE_IDLE_LIMIT');
-  assert.ok(spoke.probes.length >= 1);
-  assert.ok(spoke.probes[0].probeMs >= 1000 && spoke.probes[0].probeMs <= 60_000, 'a short idle limit gets a short probe');
-  // Finishes while the probe runs: stop() wins, no NODE_IDLE_LIMIT after a normal end.
-  const ended = await run((opts, release) => new Promise((resolve) => {
-    noteSpawned(4242);
-    setTimeout(() => { resolve({ text: 'ok' }); setTimeout(release, 10); }, 60);
-  }));
-  assert.notEqual(ended.err?.code, 'NODE_IDLE_LIMIT');
+test('an agent that speaks while Worca looks whether its processes are busy is not stopped as idle', async (t) => {
+  const s = await fakedSpawn(t, { idleLimitMinutes: 5 }, { pid: 4242 });
+  let answer = null;
+  _testing.treeBusy = () => new Promise((resolve) => { answer = resolve; });
+  await s.pass(5 * MIN);
+  s.say();
+  answer(false);
+  await s.pass(1 * MIN);
+  assert.equal(s.stopped(), false);
+  assert.notEqual((await s.finish())?.errorClass, 'time_limit');
+});
+
+test('E4: a short idle limit gets a short busy probe; a spawn that ends during the probe raises no idle limit', async (t) => {
+  const s = await fakedSpawn(t, { idleLimitMinutes: 0.0005 }, { pid: 4242 });
+  let probe = null;
+  let answer = null;
+  _testing.treeBusy = (pid, o) => { probe = o; return new Promise((resolve) => { answer = resolve; }); };
+  await s.pass(30);
+  assert.equal(probe.probeMs, 1000);
+  await s.finish();
+  answer(false);
+  await s.pass(0);
+  assert.equal(s.stopped(), false);
 });
 
 test('E9/E10: each spawn appends a manifest line (prompt hashes, model, effort, settings, memory) and names paths outside the checkout', async () => {
@@ -1141,14 +1075,13 @@ test('E9/E10: each spawn appends a manifest line (prompt hashes, model, effort, 
   const events = [];
   const c = ctx8({ claudeOpts: { mock: true, model: 'claude-opus-5-5', effort: 'high' }, memoryRules: rules, cliVersion: '2.1.400',
     onEvent: (e) => events.push(e) });
-  // A Bash path counts only when its first segment exists: /private on macOS, /tmp elsewhere.
   const scratch = `${existsSync('/private/tmp') ? '/private/tmp' : '/tmp'}/claude-501/other-session/scratchpad/tree/a.mjs`;
   _testing.runClaude = async (opts) => {
     opts.onEvent({ type: 'session', sessionId: 's-1', model: 'claude-opus-5-5-20261001', init: true });
     opts.onEvent({ type: 'tool', parentId: null, calls: [
-      { name: 'Read', input: { file_path: join(projectDir, 'src/in.mjs') } },          // inside: not recorded
-      { name: 'Bash', input: { command: `cp -r ${scratch} src/ && ls /usr/bin/env` } },  // outside; /usr is system
-      { name: 'Read', input: { file_path: join(pipelineDir, 'plan.md') } },               // the pipeline dir is owned
+      { name: 'Read', input: { file_path: join(projectDir, 'src/in.mjs') } },
+      { name: 'Bash', input: { command: `cp -r ${scratch} src/ && ls /usr/bin/env` } },
+      { name: 'Read', input: { file_path: join(pipelineDir, 'plan.md') } },
     ] });
     writeFileSync(c.verdict.path, JSON.stringify({ issues: [], summary: 'ok' }), 'utf8');
     return { text: 'done' };
@@ -1180,9 +1113,22 @@ test('E9/E10: each spawn appends a manifest line (prompt hashes, model, effort, 
   } finally { _testing.runClaude = null; }
 });
 
+test('a run log that cannot be written never costs a finished step its result', async () => {
+  const noLog = tmp('worca-exec-nolog-');
+  mkdirSync(join(noLog, 'executions.ndjson'));
+  writeFileSync(join(noLog, 'file'), '');
+  for (const dir of [noLog, join(noLog, 'file', 'run')]) {
+    const c = ctx8();
+    _testing.runClaude = async () => { writeFileSync(c.verdict.path, JSON.stringify({ issues: [], summary: 'ok' })); return { text: 'the answer' }; };
+    try {
+      assert.equal((await runAgentExecution({ ...c, runCtx: { ...c.runCtx, pipelineDir: dir } })).summary, 'the answer');
+    } finally { _testing.runClaude = null; }
+  }
+});
+
 test('E9: the node\'s own port files and Bash words that are not paths are not "outside"; real outside paths still are', async () => {
   const { existsSync } = await import('node:fs');
-  const store = tmp('worca-exec-store-');                     // stands in for ~/.worca-cc/store/<project>
+  const store = tmp('worca-exec-store-');
   const planOut = join(store, 'plans', '05-11-26-x.md');
   const planIn = join(store, 'plans', 'in.md');
   const verdictFile = join(store, 'verdict.json');
@@ -1204,7 +1150,6 @@ test('E9: the node\'s own port files and Bash words that are not paths are not "
       return r.scope ? r.scope.notable.map((p) => p.path) : [];
     } finally { _testing.runClaude = null; }
   };
-  // (a) its output, input, verdict and questions files are its own, wherever worca put them
   assert.deepEqual(await run([
     { name: 'Write', input: { file_path: planOut, content: 'x' } },
     { name: 'Read', input: { file_path: planIn } },
@@ -1212,14 +1157,11 @@ test('E9: the node\'s own port files and Bash words that are not paths are not "
     { name: 'Write', input: { file_path: verdictFile, content: '{}' } },
     { name: 'Write', input: { file_path: asks, content: '{}' } },
   ]), []);
-  // (b) a route, URL path or grep pattern in a command is not a file
   assert.deepEqual(await run([
     { name: 'Bash', input: { command: "grep -rn '/files' src && echo /api/runs/x/files" } },
   ]), []);
-  // (c) another session's scratch tree still warns
   const c3 = await run([{ name: 'Bash', input: { command: `cat ${scratchFile}` } }]);
   assert.deepEqual(c3, [scratchFile]);
-  // (d) a file tool's path outside the roots still warns, even when its first segment does not exist
   const c4 = await run([
     { name: 'Read', input: { file_path: elsewhere } },
     { name: 'Read', input: { file_path: '/files/x.md' } },
@@ -1230,7 +1172,7 @@ test('E9: the node\'s own port files and Bash words that are not paths are not "
 test('E9: createScopeWatch splits the paths into expected (own run, own session, owned folders, fragments) and notable', async () => {
   const { createScopeWatch, scopeRecord, outsideWarning } = await import('../src/core/graph/exec-manifest.mjs');
   const { homedir } = await import('node:os');
-  const home = tmp('worca-scope-home-');                                  // stands in for ~/.worca-cc
+  const home = tmp('worca-scope-home-');
   const runRoot = join(home, 'runs', '8c0801a5');
   const store = join(home, 'store', 'proj-1');
   const pipe = join(store, 'pipelines', '06-11-26-quieter-8c0801a5');
@@ -1240,7 +1182,6 @@ test('E9: createScopeWatch splits the paths into expected (own run, own session,
   const OTHER = '9d9d9d9d-1111-4222-8333-944455556666';
   const T = '/tmp';
   const P = '/private/tmp';
-  // Bash words count only when their top folder exists (Linux has no /private): Claude scratch in a command uses the real one.
   const S = (await import('node:fs')).existsSync(P) ? P : T;
   const claudeProjects = join(homedir(), '.claude', 'projects', '-Users-x-worca-cc-runs-8c0801a5-repos-proj-1');
   const ctx = { projectDir: cwd, runRoot, pipelineDir: pipe, pipelineId: '06-11-26-quieter-8c0801a5', nodeId: 'n_impl',
@@ -1255,7 +1196,6 @@ test('E9: createScopeWatch splits the paths into expected (own run, own session,
   const bash = (command) => ({ name: 'Bash', input: { command } });
   const read = (file_path) => ({ name: 'Read', input: { file_path } });
 
-  // Expected: each class, one at a time, so removing one exemption turns exactly its row red.
   const rows = [
     ['own-run tmp (/tmp)', bash(`python3 ${T}/worca-8c0801a5-step1.py`), `${T}/worca-8c0801a5-step1.py`, 'run-tmp'],
     ['own-run tmp (id at the end)', bash(`python3 ${T}/fix-tests-8c0801a5.py`), `${T}/fix-tests-8c0801a5.py`, 'run-tmp'],
@@ -1276,22 +1216,17 @@ test('E9: createScopeWatch splits the paths into expected (own run, own session,
     assert.equal(whyOf(r, path), why, `${name}: expected as ${why} — ${JSON.stringify(r)}`);
   }
 
-  // Notable: these keep their data-channel meaning.
   const cross = [
     ['another session\'s Claude scratch', read(`${P}/claude-501/-Users-x-runs-6c9cf587/${OTHER}/scratchpad/tree/a.mjs`)],
     ['another run\'s folder', read(join(home, 'runs', '6c9cf587', 'repos', 'proj-1', 'src', 'a.mjs'))],
     ['another session\'s Claude folder', read(join(claudeProjects, OTHER, 'tool-results', 'x.txt'))],
     ['another pipeline of the project', read(join(store, 'pipelines', 'other-6c9cf587', 'plan.md'))],
-    // 6c9cf587's shape: a whole tree copied in. The trailing `/.` names a folder, not a fragment.
     ['a copy of another session\'s scratch tree', bash(`cp -a ${S}/claude-501/-Users-x-runs-6c9cf587/${OTHER}/scratchpad/tree/. .`)],
     ['a copy of another run\'s checkout', bash(`cp -a ${join(home, 'runs', '6c9cf587', 'repos', 'p')}/. .`)],
-    // A folder above an owned file that holds every run: a search reads them all (only a listing is expected).
     ['a Grep over the runs dir', { name: 'Grep', input: { pattern: 'secret', path: join(home, 'runs') } }],
     ['a grep -r over the store\'s pipelines', bash(`grep -rl secret ${join(store, 'pipelines')}`)],
-    // A cut-short word inside another session's scratch: the cross check runs before the fragment exemption.
     ['a fragment in another session\'s scratch', bash(`cat ${S}/claude-501/-Users-x-runs-6c9cf587/${OTHER}/scratchpad/o.$$`)],
     ['a listing piped into a read', bash(`ls ${join(home, 'runs')} && cat ${join(home, 'runs')}`)],
-    // A line break separates commands like `;` does: the second line is a recursive read, not a listing.
     ['a listing then a grep -r on the next line', bash(`ls ${join(home, 'runs')}\ngrep -rl secret ${join(home, 'runs')}`)],
     ['a listing then a grep -r after a CR LF', bash(`ls ${join(home, 'runs')}\r\ngrep -rl secret ${join(home, 'runs')}`)],
   ];
@@ -1305,7 +1240,6 @@ test('E9: createScopeWatch splits the paths into expected (own run, own session,
     ['the user\'s real checkout', read('/Users/someone/dev/repo/worca-cc/src/a.mjs')],
     ['a home dotfile', read(join(homedir(), '.zshrc'))],
     ['a copy of a whole folder (`<dir>/.` is no fragment)', bash(`cp -a ${join(homedir(), 'dev', 'other-repo')}/. .`)],
-    // Another run's artifacts in the project's store dir are that run's data, not this run's.
     ['another run\'s plan in the store', read(join(store, 'plans', 'older-plan-v3.md'))],
     ['another run\'s review in the store', read(join(store, 'reviews', 'other-run-review.md'))],
     ['Claude Code\'s per-project memory', read(join(claudeProjects, 'memory', 'MEMORY.md'))],
@@ -1315,14 +1249,11 @@ test('E9: createScopeWatch splits the paths into expected (own run, own session,
     assert.equal(r.notable.length, 1, `${name}: notable — ${JSON.stringify(r)}`);
     assert.equal(r.notable[0].cross, undefined, `${name}: not another run's`);
   }
-  // The short id also comes from the pipeline id's tail when the run root is not named by it (a legacy run in the project).
   const legacy = createScopeWatch({ ...ctx, runRoot: undefined, pipelineDir: undefined, projectDir: cwd });
   legacy.observe({ type: 'tool', calls: [read(`${T}/fix-tests-8c0801a5.py`)] });
   assert.deepEqual(legacy.result({ sessionId: SID }).expected.map((x) => x.why), ['run-tmp']);
-  // Without the session id (a spawn that never reached its init) its own scratch is not provably its own.
   assert.equal(watch([read(`${P}/claude-501/-Users-x/${SID}/scratchpad/a.py`)], null).notable.length, 1);
 
-  // The structured record and the short log line: a count and the pointer, never the paths.
   const mixed = watch([bash(`python3 ${T}/worca-8c0801a5-step1.py`), read(`${T}/worca-6c9cf587-step1.py`),
     read(`${P}/claude-501/-Users-x/${OTHER}/a.mjs`)]);
   assert.deepEqual(scopeRecord(ctx, mixed), { nodeId: 'n_impl', executionId: 'x:n_impl:1', count: 2, expectedCount: 1, cross: true,
@@ -1352,10 +1283,6 @@ test('E1/E8: a spawn that stopped to ask questions is not checked yet — the re
   } finally { _testing.runClaude = null; rmSync(qf, { force: true }); }
 });
 
-// ── direction delivery stamp ─────────────────────────────────────────────────
-// onDirectionsDelivered fires once, when the MAIN agent's model first answers (or when the spawn resolves for an
-// engine that reports only at the end); never when the spawn fails without output; never throws into the stream.
-
 async function deliveryRun(events, { resolve = true, cb } = {}) {
   let calls = 0;
   const onDirectionsDelivered = cb || (() => { calls++; });
@@ -1365,7 +1292,7 @@ async function deliveryRun(events, { resolve = true, cb } = {}) {
     return { text: 'ok' };
   };
   try {
-    await runAgentExecution(ctx8({ onDirectionsDelivered })).catch(() => {});   // its outputs check is not the point
+    await runAgentExecution(ctx8({ onDirectionsDelivered })).catch(() => {});
   } finally { _testing.runClaude = null; }
   return () => calls;
 }
@@ -1375,7 +1302,7 @@ test('T4 onDirectionsDelivered fires once, on the first main-agent output', asyn
   let inStream = 0;
   _testing.runClaude = async (opts) => {
     opts.onEvent({ type: 'session', sessionId: 's1' });
-    opts.onEvent({ type: 'text', text: 'hi', parentId: 'toolu_1' });   // a helper
+    opts.onEvent({ type: 'text', text: 'hi', parentId: 'toolu_1' });
     opts.onEvent({ type: 'text', text: 'echo', from: 'user' });
     opts.onEvent({ type: 'text', text: 'cli line', from: 'cli' });
     seenAt.push(inStream);
@@ -1407,8 +1334,6 @@ test('T5 no stamp when the spawn fails without model output', async () => {
   assert.equal((await deliveryRun([{ type: 'session', sessionId: 's' }, { type: 'text', text: 'echo', from: 'user' }], { resolve: false }))(), 0);
 });
 
-// A provider failure printed as assistant text (Goose 1.54, Qwen) is the CLI talking, not the model: no stamp, though
-// the spawn then rejects. The fixtures are the engines' real recordings.
 test('T5 a provider error that Goose 1.54 or Qwen print as assistant text is not a delivery', async () => {
   const fixture = (rel) => readFileSync(new URL(`./fixtures/${rel}`, import.meta.url), 'utf8').split('\n').filter(Boolean);
   const goose = () => { const n = createGooseNormalizer({ sessionName: 's' }); return (l) => n.push(l); };

@@ -1,7 +1,3 @@
-// test/graph-script-templates.test.mjs
-// The scaffold templates (spec §5.2, §6): ONE source for the Scripts page's
-// create flow, `worca script new` and `worca plugin new-script`. Pure module —
-// no WORCA_HOME, no fs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -23,8 +19,6 @@ test('templates and examples satisfy their runtime contracts (default export / m
       assert.match(SCRIPT_TEMPLATES.shell, /^#!\/bin\/sh$/m);
       assert.match(SCRIPT_TEMPLATES.python, /^def main\(api\):$/m);
       assert.equal(SHELL_COMMAND_TEMPLATE, 'npm test');
-      // Byte-identical to the landed P1c constant (test/ui-script-detail.test.mjs pins
-      // it too): LF in memory, and the WRITER (script-store programText) makes it CRLF.
       assert.equal(SCRIPT_WIN32_TEMPLATE, '@echo off\necho hello from a worca script\n');
       assert.equal(SCRIPT_TEMPLATES.shell.includes('\r'), false);
       assert.equal(SCRIPT_TEMPLATES.node.includes('\r'), false);

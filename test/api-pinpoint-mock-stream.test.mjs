@@ -1,4 +1,3 @@
-// test/api-pinpoint-mock-stream.test.mjs — the mock Explain answer streams in several deltas (a MOCK_SLOW quote: 300 ms apart).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';

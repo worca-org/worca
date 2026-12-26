@@ -1,5 +1,3 @@
-// test/exec-io-stopped.test.mjs — readVerdict keeps a valid `stopped`, flags a malformed one,
-// and checkVerdict turns the flag into a warning.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile, rm } from 'node:fs/promises';

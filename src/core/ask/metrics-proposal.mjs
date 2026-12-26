@@ -1,19 +1,10 @@
-// src/core/ask/metrics-proposal.mjs
-// The ONE validator behind mcp__worca__propose_metrics_change, plus the event/notice text of the
-// metrics card. Pure: every reader is injected (metrics-deps.mjs binds the real ones), so the MCP
-// child validates for the model's self-correction and the parent turn re-validates authoritatively
-// (the same split proposal.mjs makes for propose_run). Nothing here writes — applying a card is
-// ui/server.mjs's business, behind the user's click.
-//
-// Why a card at all (docs/team-metrics.md "Chat"): enabling creates a branch on the team's
-// origin, attribution is a team decision made once, routing pushes marker branches to other
-// repositories. Outward-facing and hard to reverse — never a direct tool.
 import { ASK_LIMITS } from './limits.mjs';
 import { canonicalMetricsSlug } from '../../shared/team-metrics/slug.mjs';
+import { clip, cardEventPrompt, cardNoticeText } from './card-event-text.mjs';
 
 export const METRICS_CHANGE_KINDS = Object.freeze(['enable', 'record', 'workspace_home', 'route_members']);
 const ATTRIBUTIONS = ['git-user', 'none'];
-const SLUG_RE = /^[^\s/]+(?:\/[^\s/]+)+$/;               // owner/repo, or host/…/repo (dev.azure.com/org/project/repo) — what projectSlug() derives
+const SLUG_RE = /^[^\s/]+(?:\/[^\s/]+)+$/;
 
 export const METRICS_ERRORS = Object.freeze({
   kind: `kind must be one of ${METRICS_CHANGE_KINDS.join(', ')}`,
@@ -37,16 +28,8 @@ export const METRICS_ERRORS = Object.freeze({
 });
 
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
-// eslint-disable-next-line no-control-regex
-const BREAKS_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/g;
-const clip = (v, n) => String(v ?? '').replace(BREAKS_RE, ' ').slice(0, n);
-/** The local record-side view of a project's prefs: enabled with a fetched config and no delegation. */
 const recordsLocally = (prefs) => !!prefs?.enabled && !!prefs.configKnown && !prefs.config?.delegateTo;
 
-/**
- * @param {{listProjects:() => Promise<Array<{key,name,path}>>, readWorkspace:(id) => Promise<object|null>,
- *          readPrefs:(projectKey) => object|null, projectKeyOf:(path) => string}} readers
- */
 export function createMetricsChangeValidator({ listProjects, readWorkspace, readPrefs, projectKeyOf }) {
   const nameOf = (p) => clip(p.name || p.key, 120);
   return async function validateMetricsChange(input = {}) {
@@ -78,7 +61,6 @@ export function createMetricsChangeValidator({ listProjects, readWorkspace, read
         card.mode = mode;
         card.attribution = mode === 'here' ? attribution : null;
         card.delegateTo = mode === 'delegate' ? canonicalMetricsSlug(delegateTo.toLowerCase()) : null;
-        // A project that already delegates gets its marker re-pointed (enableTeamMetrics change:true).
         card.change = mode === 'delegate' && !!prefs?.enabled && !!prefs.config?.delegateTo;
         if (mode === 'here') {
           card.summary = `Enable team metrics on ${card.projectName}, record on its own worca-metrics branch`;
@@ -110,7 +92,6 @@ export function createMetricsChangeValidator({ listProjects, readWorkspace, read
       return { ok: true, card };
     }
 
-    // workspace_home / route_members
     if (!workspaceId) return { ok: false, errors: [METRICS_ERRORS.workspaceRequired(kind)] };
     const ws = await readWorkspace(workspaceId);
     if (!ws) return { ok: false, errors: [METRICS_ERRORS.unknownWorkspace(clip(workspaceId, 120))] };
@@ -144,7 +125,6 @@ export function createMetricsChangeValidator({ listProjects, readWorkspace, read
       ];
       return { ok: true, card };
     }
-    // route_members
     if (!home) return { ok: false, errors: [METRICS_ERRORS.noHome(card.workspaceName)] };
     card.homeProjectKey = home.key; card.homeProjectName = home.name;
     card.summary = `Route every member of ${card.workspaceName} to its metrics home ${home.name}`;
@@ -157,20 +137,15 @@ export function createMetricsChangeValidator({ listProjects, readWorkspace, read
   };
 }
 
-const eventText = (s, n) => clip(s, n).replace(/"/g, "'").replace(/\[(\/?)worca context\]/gi, '($1worca context)');
-
-/** `[worca event] …` — the synthetic turn's prompt after the user acted on a metrics card. */
-export function metricsEventPrompt({ cardId, state, card = {}, result = null }) {
-  const summary = eventText(card.summary, 160);
-  if (state === 'declined') return `[worca event] metrics card ${cardId} declined; "${summary}"`;
-  if (state === 'failed') return `[worca event] metrics card ${cardId} failed: ${eventText(result?.error || 'unknown error', 200)}; "${summary}"`;
-  return `[worca event] metrics card ${cardId} applied; "${summary}"${result?.detail ? `; ${eventText(result.detail, 300)}` : ''}`;
+export function pin(input, pinnedScope) {
+  const inp = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+  if (str(inp.projectKey) || str(inp.workspaceId)) return inp;
+  const kind = str(inp.kind);
+  if (pinnedScope?.projectKey && (kind === 'enable' || kind === 'record')) return { ...inp, projectKey: pinnedScope.projectKey };
+  if (pinnedScope?.workspaceId && (kind === 'workspace_home' || kind === 'route_members')) return { ...inp, workspaceId: pinnedScope.workspaceId };
+  return inp;
 }
 
-/** The user-row notice above the event turn. */
-export function metricsNoticeText({ state, card = {}, result = null }) {
-  const s = clip(card.summary, 120);
-  if (state === 'declined') return `Declined: ${s}`;
-  if (state === 'failed') return `Could not apply (${s}): ${clip(result?.error || 'unknown error', 200)}`;
-  return `Applied: ${s}${result?.detail ? ` · ${clip(result.detail, 200)}` : ''}`;
-}
+export const metricsEventPrompt = (answer) => cardEventPrompt('metrics', answer, { summary: 160, error: 200, detail: 300 });
+
+export const metricsNoticeText = (answer) => cardNoticeText(answer, { summary: 120 });

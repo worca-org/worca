@@ -1,5 +1,3 @@
-// test/ui-chat-changes-card.test.mjs — the Changes card of a plain run (plan 08, C5): title, primary label, verb
-// posted, the applied line and a refused start. The plain cases of ui-shape-changes-card moved here (08-3, Δ4).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -37,7 +35,6 @@ test('applied round names the PR to update; a 409 shows the error and unlocks', 
   assert.equal(el.querySelector('.btn-primary').disabled, false);
 });
 
-// ── Added in 08-3 (C5, Δ2): the chat builder takes the "first" line's wording as an option ─────────────────────────
 const drain = async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0)); };
 const plain = (card) => renderChangesCard(new JSDOM('<!doctype html><body></body>').window.document, { state: 'proposed', card },
   { onStart: async () => {}, onNotNow: async () => {} }).outerHTML;

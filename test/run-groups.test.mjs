@@ -1,4 +1,3 @@
-// test/run-groups.test.mjs — run groups: user groups (runs redesign §3.3) and run sequences
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -74,11 +73,7 @@ test('runNameInputs reads title and prompt', () => {
   assert.equal(runNameInputs(['p-q', 'missing']), null);
 });
 
-// The old Shaper's feature groups, Verifier rounds and check rows left with it (plan 08, 08-12a).
-
-// ── Slice 18 (D10): a failed Verifier round or an open confirmation outranks In review ───────────────────────────
 const OPEN = (number) => ({ url: `https://github.com/acme/web/pull/${number}`, number, state: 'OPEN', mergeable: 'MERGEABLE' });
-/** Three done runs, all in one open pull request. */
 const IN_REVIEW = Array.from({ length: 3 }, () => ({ status: 'done', endReached: true, pr: OPEN(9) }));
 const reviewed = (extra = {}, kind = 'feature') => groupModel({ kind, title: 'F', members: IN_REVIEW, ...extra }, { now: NOW });
 const newest = (state, gaps = null) => ({ round: 2, state, gaps });
@@ -96,8 +91,6 @@ test('s18 groupModel: other rounds, other holds and a chain keep the In review r
   const chain = reviewed({}, 'chain');
   for (const extra of [{ checks: [newest('failed', 1)] }, { hold: WAITING }]) assert.deepEqual(reviewed(extra, 'chain'), chain, 'a chain');
 });
-
-// ── Run sequences (plan 04 C10, 04-1a) ──────────────────────────────────────────────────────────────────────────────
 
 const SEQ_DIR = '/tmp/rg-seq-proj';
 const SEQ_FOUR = [['Roles and permissions', []], ['Invites', [1]], ['Billing data', [1]], ['Billing page', [3]]];
@@ -150,12 +143,19 @@ test('a run sequence member that works carries its run clock (runningSince); a w
 
 test('a skipped run sequence member says so (skipped: true); every other member carries no key', async () => {
   const s = await teamAccounts();
-  // "Start the next anyway" marks the skipped members and cancels their tickets (run-sequence-verbs.mjs skipMember).
   getDb().prepare('UPDATE run_sequence_members SET skipped_at = ? WHERE sequence_id = ? AND position = 2').run(new Date(NOW).toISOString(), s.id);
   getDb().prepare("UPDATE scheduled_runs SET status = 'canceled' WHERE id = ?").run(s.members[1].ticketId);
   const g = seqGroup(s.id);
   assert.equal(g.members[1].skipped, true);
   assert.deepEqual(g.members.filter((m) => m.position !== 2).map((m) => 'skipped' in m), [false, false, false]);
+});
+
+test('a deleted run of a run sequence stays in its group, with the status it ended with', async () => {
+  const s = await teamAccounts();
+  getDb().prepare("UPDATE pipelines SET status = 'done', deleted_at = ? WHERE id = ?").run(new Date(NOW).toISOString(), s.run1);
+  const g = seqGroup(s.id);
+  assert.deepEqual([g.members[0].pipelineId, g.members[0].status], [s.run1, 'done']);
+  assert.equal(g.state, 'waiting', 'the next run still has its turn');
 });
 
 test('a run sequence\'s group carries sourceBranch, pr {open, mode} and createdAt (the group page\'s facts footer)', async () => {
@@ -195,7 +195,6 @@ test('a member of a run sequence cannot join a user group, nor leave its sequenc
   assert.throws(() => createRunGroup({ title: 'New', pipelineId: s.run1 }), (e) => e.code === 'IN_GROUP');
   assert.throws(() => removeFromGroup({ pipelineId: s.run1 }),
     (e) => e instanceof RunGroupError && e.code === 'NATIVE_MEMBER' && e.message === 'a run of a run sequence cannot leave it');
-  // Δ8: Add to group never reaches a sequence, whatever runs it names.
   assert.throws(() => addRunsToGroup({ groupId: s.id, pipelineIds: [`seq-loose-${seqN}`] }),
     (e) => e instanceof RunGroupError && e.code === 'SEQUENCE' && e.status === 409);
   assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM run_group_members WHERE group_id = ?').get(s.id).n, 0);
@@ -235,7 +234,6 @@ test('a growing sequence\'s group carries grow, and plans: true on member 1; its
   let g = seqGroup(made.id);
   assert.deepEqual(g.grow, { state: 'pending', workflowId: 'wf_build_plan' });
   assert.deepEqual(g.members.map((m) => [m.position, m.plans === true]), [[1, true]]);
-  // Grown: two build runs, the first due now from the source branch, the second after it.
   getDb().prepare("UPDATE pipelines SET status = 'done' WHERE id = ?").run(run1);
   const t2 = createTicket({ title: 'Roles', projectDir: SEQ_DIR, request: { prompt: 'Roles' }, runAtMs: NOW, now: NOW });
   const t3 = createTicket({ title: 'Invites', projectDir: SEQ_DIR, request: { prompt: 'Invites' }, after: { kind: 'ticket', id: t2.id }, afterPolicy: 'hold', sourceFromPrevious: true, now: NOW });
@@ -245,11 +243,9 @@ test('a growing sequence\'s group carries grow, and plans: true on member 1; its
   getDb().prepare('UPDATE run_sequences SET grow = ? WHERE id = ?').run(JSON.stringify({ ...grow, state: 'done', plans: 2 }), made.id);
   g = seqGroup(made.id);
   assert.deepEqual(g.grow, { state: 'done', workflowId: 'wf_build_plan', plans: 2 });
-  // Build run 2 starts after build run 1 (C15: the build runs count from 1), not after "run 2".
   assert.deepEqual(g.members.map((m) => [m.position, m.plans === true, m.after]), [[1, true, null], [2, false, null], [3, false, 1]]);
 });
 
-// ── A settled sequence: does it still open its own pull request (opensItself), and which runs can get one (canPr) ───
 async function settledSequence({ mode = 'one', open = 'draft', branches = [{ feature: 'f1' }, { feature: 'f2' }, { feature: 'f3' }], skip = [], prAuto = [] } = {}) {
   const { createRunSequence, newSequenceId } = await import('../src/core/run-sequences.mjs');
   const { markTicketFired } = await import('../src/core/scheduler.mjs');
@@ -332,7 +328,6 @@ test('opensItself, stacked: a run still finishing (teardown) will still open', a
   assert.equal(seqGroup(s.id, { finishing: (id) => id === s.ids[2] }).pr.opensItself, true);
 });
 
-// ── pr.notOpened: why a one-PR sequence that tried to open its PR has none ───
 const finalOut = (status, reason) => ({ open: 'draft', source: { open: 'sequence' }, scope: 'project', outcome: { status, final: true, reason, at: 'x' } });
 const withOutcome = (status, reason, opts = {}) => settledSequence({ prAuto: [finalOut(status, reason), finalOut(status, reason), finalOut(status, reason)], ...opts });
 

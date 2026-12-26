@@ -1,9 +1,7 @@
-// test/ask-proxy-tools.test.mjs — the corporate proxy chat tools (docs/network-proxy.md "From Chat"): the bundle's
-// bridge client (proxy-deps.mjs), the four tools in tools.mjs, their labels, and the card's apply.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultProxyDeps, applyProxyChange } from '../src/core/ask/proxy-deps.mjs';
-import { createAskTools } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { labelForTool } from '../src/core/ask/events.mjs';
 
@@ -23,21 +21,21 @@ const proxy = (o = {}) => ({ status: async () => ({ enabled: true, state: 'ready
 test('proxy tools: listed only with the bundle; the proxy off is read and tested like on; proposals delegate', async () => {
   const none = createAskTools({ limits: ASK_LIMITS }).list().map((t) => t.name);
   assert.ok(!none.includes('get_network_proxy'));
-  const t = createAskTools({ limits: ASK_LIMITS, proxy: proxy() });
+  const t = createAskTools({ limits: ASK_LIMITS, redact: (s) => s, proxy: proxy() });
   const names = t.list().map((x) => x.name);
   for (const n of ['get_network_proxy', 'test_network_proxy', 'propose_network_proxy_change', 'propose_corporate_proxy_on']) assert.ok(names.includes(n), n);
   assert.deepEqual(await t.call('get_network_proxy', {}), { enabled: true, state: 'ready' });
 
-  const off = createAskTools({ limits: ASK_LIMITS, proxy: proxy({ status: async () => ({ enabled: false, state: 'off' }) }) });
+  const off = createAskTools({ limits: ASK_LIMITS, redact: (s) => s, proxy: proxy({ status: async () => ({ enabled: false, state: 'off' }) }) });
   assert.deepEqual(await off.call('get_network_proxy', {}), { enabled: false, state: 'off' });
   assert.deepEqual(await off.call('test_network_proxy', {}), { ok: true, results: [] }, 'the saved values are tested with the proxy off too');
   assert.equal((await off.call('propose_corporate_proxy_on', {})).ok, true);
   for (const d of t.list().filter((x) => /proxy/.test(x.name))) assert.doesNotMatch(d.description, /Labs|Restart Worca|restarted|FLAG_OFF|RESTART_NEEDED/, d.name);
 
-  const relay = createAskTools({ limits: ASK_LIMITS, proxy: proxy({ test: null, testOff: 'agent isolation text' }) });
+  const relay = createAskTools({ limits: ASK_LIMITS, redact: (s) => s, proxy: proxy({ test: null, testOff: 'agent isolation text' }) });
   assert.deepEqual(await relay.call('test_network_proxy', {}), { ok: false, code: 'PROXY_AGENT_BLOCKED', error: 'agent isolation text' });
 
-  const noBridge = createAskTools({ limits: ASK_LIMITS, proxy: proxy({ status: null, test: null }) });
+  const noBridge = createAskTools({ limits: ASK_LIMITS, redact: (s) => s, proxy: proxy({ status: null, test: null }) });
   assert.equal((await noBridge.call('get_network_proxy', {})).available, false);
 
   assert.deepEqual(await t.call('propose_network_proxy_change', { upstream: 'p.acme.test:3128' }), { ok: true, card: { type: 'proxy', kind: 'settings', patch: { upstream: 'p.acme.test:3128' } } });
@@ -45,7 +43,7 @@ test('proxy tools: listed only with the bundle; the proxy off is read and tested
 });
 
 test('no tool takes a password: the schemas forbid it', () => {
-  const t = createAskTools({ limits: ASK_LIMITS, proxy: proxy() });
+  const t = createAskTools({ limits: ASK_LIMITS, redact: (s) => s, proxy: proxy() });
   for (const d of t.list().filter((x) => /proxy/.test(x.name))) {
     assert.equal(d.inputSchema.additionalProperties, false, d.name);
     assert.ok(!JSON.stringify(d.inputSchema.properties || {}).match(/"(password|user|domain|login)"/), d.name);

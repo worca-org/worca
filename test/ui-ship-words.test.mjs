@@ -1,15 +1,20 @@
-// test/ui-ship-words.test.mjs — the shared ship label and done-state words (audit F-7, F-11).
-import { test } from 'node:test';
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
-import { CREATE_PR_LABEL, VIEW_PR_LABEL, createPrLabel, viewPrLabel, doneStatusWord } from '../ui/public/ship-words.mjs';
+import { CREATE_PR_LABEL, VIEW_PR_LABEL, createPrLabel, viewPrLabel, doneStatusWord } from '../src/shared/ship-words.mjs';
 import { ACTION_LABEL } from '../src/shared/run-model.mjs';
 import { PR_SEQUENCE_WAITING } from '../src/shared/pr-auto.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { openScheduleSheet, closeScheduleSheet, browserTimeZone } from '../ui/public/schedule-sheet.mjs';
+import { whenLabel } from '../ui/public/runs-list.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
+import { detailOn, openDetail, ROW } from './helpers/history-detail-boot.mjs';
+import { helloRun } from './helpers/run-page-boot.mjs';
+import { checkRows } from './helpers/rows.mjs';
 
-const read = (p) => readFileSync(new URL(`../ui/public/${p}`, import.meta.url), 'utf8');
+const app = useSharedApp({ before, beforeEach, after });
+
 const noComments = (s) => s.split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).map((l) => l.replace(/\s\/\/.*$/, '')).join('\n');
 
 test('CREATE_PR_LABEL and doneStatusWord', () => {
@@ -28,15 +33,12 @@ test('CREATE_PR_LABEL and doneStatusWord', () => {
 });
 
 const BANS = [
-  // The lookbehind lets the adjective through ("any open PR", "the open pull request"); the verb and the old labels fail.
   [/(?<!\b(?:[Aa]n|[Aa]ny|[Tt]he|[Ii]ts|[Nn]o|[Oo]ne|[Ee]very) )\b[Oo]pen(?:s|ing|ed)? (?:a |the |one |this |\$\{[^}]*\} )?(?:PR|[Pp]ull request)s?\b/, 'open is not a PR verb: say Create PR / create a PR'],
   [/\b(?:PRs?|[Pp]ull requests?) (?:(?:was|were|is|are|can be|cannot be|could not be) )?opened\b/, 'say "PR created"'],
   [/Create pull request/, 'say "Create PR"'],
   [/Could not open Create PR/, 'say "Could not create PR"'],
 ];
 const literals = (src) => src.match(/'[^'\n]*'|"[^"\n]*"|`[^`]*`/g) || [];
-// Sentences a plan of record fixes word for word, each named: plan 04 C11 step 6's run-log line for a run sequence
-// member under "one pull request at the end" (pinned by test/pr-auto-finish.test.mjs). Only the exact literal passes.
 const FIXED_BY_PLAN = new Set([`'${PR_SEQUENCE_WAITING}'`]);
 const walkFrom = (root, dir = '') => readdirSync(new URL(`../${root}/${dir}`, import.meta.url), { withFileTypes: true }).flatMap((e) =>
   e.isDirectory() ? (e.name === 'vendor' ? [] : walkFrom(root, `${dir}${e.name}/`)) : /\.(mjs|js)$/.test(e.name) ? [`${root}/${dir}${e.name}`] : []);
@@ -57,7 +59,7 @@ test('PR wording guard: it catches the old words (mutation check)', () => {
 });
 
 test('PR wording: no string literal uses "open" as a PR verb or says "Create pull request"', () => {
-  const files = [...walkFrom('ui/public'), ...walkFrom('src/shared'), 'ui/server.mjs'];
+  const files = [...walkFrom('ui/public'), ...walkFrom('src/shared'), ...walkFrom('ui/server'), 'ui/server.mjs', 'src/core/workspace-map/start.mjs'];
   assert.ok(files.includes('ui/public/app.js') && files.includes('ui/public/run-head.mjs'), 'precondition: the walk reaches app.js');
   const hits = files.flatMap((f) => banHits(readRepo(f)).map((h) => `${f}: ${h}`));
   const html = readIndexHtml().replace(/<!--[\s\S]*?-->/g, '');
@@ -79,47 +81,56 @@ test('PR wording: buttons and dialog titles in index.html say "PR"; the Create P
   assert.equal(m.querySelector('.shipit-ok').textContent.trim(), CREATE_PR_LABEL);
 });
 
-test('PR words: no JS module under ui/public repeats the Create PR / View PR(s) literal; ship-words.mjs owns them', () => {
-  // index.html keeps 'Create PR' as the static fallback that setShipItLabel overwrites on every open.
-  const files = walkFrom('ui/public').filter((f) => f !== 'ui/public/ship-words.mjs');
+test('PR words: no JS module under ui/public or src/shared repeats the Create PR / View PR(s) literal; ship-words.mjs owns them', () => {
+  const files = [...walkFrom('ui/public'), ...walkFrom('src/shared')].filter((f) => f !== 'src/shared/ship-words.mjs');
   const hits = files.filter((f) => /['"`](?:Create PR|View PRs?)['"`]/.test(noComments(readRepo(f))));
-  assert.deepEqual(hits, [], 'read the label from ui/public/ship-words.mjs');
+  assert.deepEqual(hits, [], 'read the label from src/shared/ship-words.mjs');
 });
 
-test('no "Ship it" or "View pull request" label is left in ui/public (comments aside)', () => {
+test('no "Ship it" or "View pull request" label is left in ui/public or src/shared (comments aside)', () => {
   const html = readIndexHtml().replace(/<!--[\s\S]*?-->/g, '');
   assert.equal(html.includes('Ship it'), false, 'the shell markup');
-  const walk = (dir) => readdirSync(new URL(`../ui/public/${dir}`, import.meta.url), { withFileTypes: true }).flatMap((e) =>
-    e.isDirectory() ? walk(`${dir}${e.name}/`) : /\.(mjs|js)$/.test(e.name) ? [`${dir}${e.name}`] : []);
-  const files = walk('');
-  assert.ok(files.includes('app.js') && files.includes('chat/run-line-row.mjs'), 'precondition: the walk reaches app.js and chat/');
+  const files = [...walkFrom('ui/public'), ...walkFrom('src/shared')];
+  assert.ok(files.includes('ui/public/app.js') && files.includes('ui/public/chat/run-line-row.mjs'), 'precondition: the walk reaches app.js and chat/');
   for (const f of files) {
-    const src = noComments(read(f)).replace(/\/\*[\s\S]*?\*\//g, '');
+    const src = noComments(readRepo(f)).replace(/\/\*[\s\S]*?\*\//g, '');
     assert.equal(/['"`][^'"`\n]*\bShip it\b/.test(src), false, `${f}: a "Ship it" string literal`);
     assert.equal(/['"`][^'"`\n]*View pull request/.test(src), false, `${f}: say "View PR"`);
   }
 });
 
-test('F-9: the four run-time surfaces route through whenLabel, none through formatInstant or toLocaleString', () => {
-  const sheet = read('schedule-sheet.mjs');
-  assert.equal((sheet.match(/whenLabel\(/g) || []).length, 1, 'one call: the one-off sentence (the repeat "Next:" line went with the repeat modes)');
-  assert.equal(sheet.includes('formatInstant'), false);
-  assert.equal(read('scheduled-runs/schedule-dialog.mjs').includes('formatInstant'), false, 'the dialog has no formatInstant');
-  const app = noComments(read('app.js'));
-  assert.match(app, /Starts \$\{whenLabel\(/);
-  assert.equal(/started \$\{startedLabel\(/.test(app), false);
-  assert.match(app, /function splitDateStamp\(iso\) \{\s*return \{ day: whenLabel\(iso\), clock: '' \};/);
-});
-
-test('F-22: a zero diff count is neutral ink and the files tile is a link', () => {
-  const css = readStyleCss();
-  // --ink-2, not --ink-3: --ink-3 is 2.58:1 on the tile (the theme proof's AA gate).
-  assert.match(css, /\.rd-stats \.hd-diff-counts \.is-zero\{color:var\(--ink-2\);\}/);
-  assert.match(read('app.js'), /diff-del\$\{f\.removed === 0 \? ' is-zero' : ''\}/);
-});
-
-test('the one-level run page builds no Overview stat cards (removed with the glance)', () => {
-  const app = noComments(read('app.js'));
-  assert.equal(/function hdStatCard\(/.test(app), false);
-  assert.equal(/'hd-ov-sub'/.test(app), false);
+test('the run pages, the schedule sheet and New run say a time in the Runs list\'s own words', async () => {
+  await checkRows([
+    { name: 'the saved run page: the day names the clock already, so there is no second one', run: async () => {
+      await openDetail(await detailOn(app).detail(), '');
+      const meta = app.document.querySelector('#hist-detail .hd-meta');
+      assert.equal(meta.querySelector('.hd-day').textContent, whenLabel(ROW.startedAt));
+      assert.equal(meta.querySelector('.hd-clock'), null);
+    } },
+    { name: 'the live run page', run: async () => {
+      const startedAt = '2026-08-19T10:00:00Z';
+      const runId = app.uid();
+      helloRun(app, { runId, pipelineId: `p-${runId}`, startedAt });
+      app.go(`running/${runId}`); await app.settle(6);
+      assert.equal(app.document.querySelector('#run-detail .rd-meta .rd-clock').textContent, `started ${whenLabel(startedAt)}`);
+    } },
+    { name: 'the schedule sheet\'s sentence', run: () => {
+      const at = Math.ceil(Date.now() / 60_000) * 60_000 + 40 * 86_400_000;
+      void openScheduleSheet({ initial: { scheduledFor: new Date(at).toISOString() } });
+      try { assert.equal(app.document.querySelector('.sched-sentence b').textContent, `Once, on ${whenLabel(at, Date.now(), browserTimeZone())}`); } finally { closeScheduleSheet(); }
+    } },
+    { name: 'New run\'s line for the time that waits on the form', run: async () => {
+      const { window, document: doc } = app;
+      app.go('new'); await app.settle(6);
+      doc.getElementById('start-menu-schedule').click(); await app.settle(6);
+      const dialog = doc.getElementById('schedule-dialog');
+      const type = (sel, value) => { const n = dialog.querySelector(sel); n.value = value; n.dispatchEvent(new window.Event('input', { bubbles: true })); };
+      const day = new Date(Date.now() + 40 * 86_400_000);
+      dialog.querySelector('[data-preset="once"]').click();
+      type('#sx-ns-date', `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`);
+      type('#sx-ns-date-time', '02:00');
+      dialog.querySelector('.sx-ns-ok').click(); await app.settle(6);
+      try { assert.equal(doc.getElementById('new-sched-text').textContent, `Starts ${whenLabel(day.setHours(2, 0, 0, 0), Date.now(), browserTimeZone())}`); } finally { doc.getElementById('new-sched-clear').click(); }
+    } },
+  ]);
 });

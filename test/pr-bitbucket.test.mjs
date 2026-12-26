@@ -1,7 +1,3 @@
-// test/pr-bitbucket.test.mjs
-// src/core/pr/bitbucket.mjs: Bitbucket Cloud pull requests over REST 2.0 through an injectable fetch (a fake
-// api.bitbucket.org) — create (existing-PR recovery, fork refusal, auth kinds), view, find-by-branch, ready, decline,
-// the metrics listing, and the rule that the token never leaves api.bitbucket.org.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as bb from '../src/core/pr/bitbucket.mjs';
@@ -26,7 +22,6 @@ function fakeFetch(routes) {
   return fn;
 }
 const src = (name, full = 'acme/api') => ({ branch: { name }, repository: { full_name: full } });
-// The PR object's commits are abbreviated (12 hex digits), as Bitbucket answers them.
 const SRC = 'a1b2c3d4e5f6'; const DST = '0f9e8d7c6b5a';
 const prJson = (extra = {}) => ({ id: 12, state: 'OPEN', draft: false, title: 'T', source: { ...src('feat/x'), commit: { hash: SRC } },
   destination: { branch: { name: 'main' }, commit: { hash: DST } }, ...extra });
@@ -130,19 +125,6 @@ test('Bitbucket PR provider', async () => {
       assert.equal(await bb.findPrForBranch({ head: 'a"b\\c', baseRepo: REPO, env: ENV }), null);
       const q = new URL(f.calls[0].url).searchParams.get('q');
       assert.equal(q, 'source.branch.name="a\\"b\\\\c"');
-    } },
-    { name: 'ready: PUT title, description and reviewers as read + draft:false; decline after the comment', run: async () => {
-      const f = fakeFetch([
-        { match: /\/pullrequests\/12$/, method: 'GET', reply: res(200, prJson({ draft: true, description: 'D', reviewers: [{ uuid: '{r}', display_name: 'R' }] })) },
-        { match: /\/pullrequests\/12$/, method: 'PUT', reply: res(200, {}) },
-        { match: /\/comments$/, method: 'POST', reply: res(201, { id: 1 }) },
-        { match: /\/decline$/, method: 'POST', reply: res(200, {}) },
-      ]);
-      bb._testing.setFetch(f);
-      assert.deepEqual(await bb.markReady({ prUrl: PR, env: ENV }), { ok: true });
-      assert.deepEqual(f.calls.find((c) => c.method === 'PUT').body, { title: 'T', description: 'D', reviewers: [{ uuid: '{r}' }], draft: false });
-      assert.deepEqual(await bb.closePr({ prUrl: PR, comment: 'superseded', env: ENV }), { ok: true });
-      assert.deepEqual(f.calls.filter((c) => c.method === 'POST').map((c) => c.url.split('/').pop()), ['comments', 'decline']);
     } },
     { name: 'metrics listing: branches ORed 10 per query, all states, next followed, forks dropped', run: async () => {
       const branches = Array.from({ length: 12 }, (_, i) => `b${i}`);

@@ -1,4 +1,3 @@
-// test/ui-chat-scope-switch.test.mjs — Projects, any way P4b: the switch card (canvas SwitchAsk; CONTRACT §4 scope-switch).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -112,7 +111,7 @@ test('registered as scope-switch: inside the panel a proposed block renders the 
   const card = ctx.doc.querySelector('.ask-msg-assistant section.chat-q');
   assert.ok(card, 'the registered builder rendered the card');
   card.querySelector('.qopt').click();
-  card.querySelector('[data-qpanel-submit]').focus();   // open() already focused the composer: move the focus away so the assertion below binds focusComposer
+  card.querySelector('[data-qpanel-submit]').focus();
   card.querySelector('[data-qpanel-submit]').click();
   for (let i = 0; i < 3; i++) await ctx.tick();
   const post = ctx.fetchCalls.find((c) => c.url === `/api/ask/threads/${TID}/cards/card_00000009`);

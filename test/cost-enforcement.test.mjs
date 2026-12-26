@@ -1,7 +1,3 @@
-// test/cost-enforcement.test.mjs
-// Cost-limit enforcement at the orchestrator boundary: every real cost event
-// must land one append-only cost_ledger row, and an orchestrator with no
-// pipeline attached must stay DB-free.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -16,9 +12,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
-// settings sandbox: settingsFile() resolves under HOME, not WORCA_HOME.
-// WORCA_HOME (set by useTempHome / npm test) is deliberately left untouched
-// so the DB stays pinned to the temp home for the whole suite.
 let sandboxHome;
 const prevEnv = {};
 before(async () => {
@@ -38,11 +31,6 @@ const clearLedger = () => getDb().exec('DELETE FROM cost_ledger');
 
 const makeOrch = () => createOrchestrator({ projectDir: '/tmp/proj' });
 
-// Orchestrator + seeded DB row attached the way run() does after createPipeline.
-// state.status = 'running' matters for the pause gate: pause() no-ops on any
-// other status.
-// NOTE: once orch.pipeline is set, _recordCost's _persist() really writes the
-// seeded row via writeState — harmless in the temp-home DB (and try/caught).
 async function makeOrchWithPipeline(state = { status: 'running' }) {
   const orch = makeOrch();
   const { id, dir } = await seedPipeline('/tmp/proj-a', state);
@@ -58,7 +46,7 @@ test('_recordCost appends a ledger row with the step key; $0 events do not', asy
   clearLedger();
   const { orch, id } = await makeOrchWithPipeline();
   orch._recordCost(0.42, 'plan');
-  orch._recordCost(0, 'plan');                  // mock/$0 -> no row
+  orch._recordCost(0, 'plan');
   const rows = getDb().prepare('SELECT * FROM cost_ledger').all();
   assert.equal(rows.length, 1);
   assert.equal(rows[0].pipeline_id, id);
@@ -68,7 +56,7 @@ test('_recordCost appends a ledger row with the step key; $0 events do not', asy
 
 test('_recordCost without a pipeline id stays DB-free (no throw, no row)', () => {
   clearLedger();
-  const orch = makeOrch();                      // no pipeline attached
+  const orch = makeOrch();
   orch.state.phase = 'plan';
   orch.state.steps = [{ key: 'plan', costUsd: 0 }];
   orch._recordCost(0.5, 'plan');
@@ -78,10 +66,10 @@ test('_recordCost without a pipeline id stays DB-free (no throw, no row)', () =>
 test('_checkCostLimits pauses at the per-pipeline cap with pauseReason cost_pipeline', async () => {
   await setPipelineCostLimitUsd(1);
   const { orch } = await makeOrchWithPipeline({ status: 'running' });
-  orch.state.totalCostUsd = 1.0;                                      // at the cap counts
+  orch.state.totalCostUsd = 1.0;
   assert.throws(() => orch._checkCostLimits(), (e) => e.name === 'PauseError');
   assert.equal(orch.pauseReason, 'cost_pipeline');
-  await setPipelineCostLimitUsd('');                                  // cleanup
+  await setPipelineCostLimitUsd('');
 });
 
 test('below the cap: no pause; override set: no pipeline-cap pause', async () => {
@@ -95,14 +83,10 @@ test('below the cap: no pause; override set: no pipeline-cap pause', async () =>
   await setPipelineCostLimitUsd('');
 });
 
-// resume() rehydrates state.steps from the persisted step rows but never
-// restores state.totalCostUsd, so between a resume and the first cost event the
-// row-level total reads $0. The gate must sum the rehydrated steps too, or an
-// over-cap pipeline gets one free full step on every resume.
 test('the pipeline-cap gate sums rehydrated steps, not just a stale state total', async () => {
   await setPipelineCostLimitUsd(1);
   const { orch } = await makeOrchWithPipeline({ status: 'running' });
-  orch.state.totalCostUsd = 0;                       // as resume() leaves it
+  orch.state.totalCostUsd = 0;
   orch.state.steps = [{ key: 'plan', costUsd: 0.6 }, { key: 'code', costUsd: 0.5 }];
   assert.throws(() => orch._checkCostLimits(), (e) => e.name === 'PauseError');
   assert.equal(orch.pauseReason, 'cost_pipeline');
@@ -146,8 +130,6 @@ test('resume point JSON carries pauseReason', async () => {
   assert.equal(rp.pauseReason, 'cost_pipeline');
 });
 
-// json_extract() THROWS on invalid JSON rather than returning NULL, so a single
-// truncated resume_point (a crash mid-write) would take down History entirely.
 test('a malformed resume_point does not break the list queries', async () => {
   const { id } = await seedPipeline('/tmp/proj-a', {
     status: 'paused',
@@ -172,12 +154,9 @@ test('list wire rows AND the detail payload (rowToState) expose pauseReason + pa
   assert.equal(mine.pauseDetail, 'claude exited with code 1: disk full');
   const perProject = (await listPipelines('/tmp/proj-a')).find((e) => e.id === id);
   assert.equal(perProject.pauseDetail, 'claude exited with code 1: disk full');
-  // The DETAIL payload (GET /api/history/:key/:id serves readPipelineByKey) carries it too,
-  // so a deep-linked History detail no longer waits for the LIST row.
   const detail = await readPipelineByKey(key, id);
   assert.equal(detail.state.pauseReason, 'error');
   assert.equal(detail.state.pauseDetail, 'claude exited with code 1: disk full');
-  // A reasonless / legacy point reads as null, never undefined.
   const plain = await seedPipeline('/tmp/proj-a', { status: 'paused', resumePoint: { version: 2, kind: 'boundary' } });
   assert.equal((await readPipelineByKey(plain.key, plain.id)).state.pauseDetail, null);
 });

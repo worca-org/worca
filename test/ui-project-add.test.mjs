@@ -1,33 +1,18 @@
-// test/ui-project-add.test.mjs — the Add project dialog: New · Folder · Clone from URL, Use git, the live checks.
-import { test, afterEach } from 'node:test';
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { JSDOM } from 'jsdom';
-import { useDomRelease } from './helpers/jsdom-release.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
+import { styleRules } from './helpers/css-rules.mjs';
+import { discardChanges, discardPrompt, keepEditing, pressEscape } from './helpers/popups.mjs';
+import { checkRows } from './helpers/rows.mjs';
 import { PROBE_DEBOUNCE_MS, defaultAddMode, filesLabel, detectModel } from '../ui/public/project-add.mjs';
-import { readIndexHtml } from '../src/core/read-index-html.mjs';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
 import { CHAT_SOURCE_BRANCH_SETTING, CHAT_SOURCE_BRANCH_LABELS, CHAT_SOURCE_BRANCH_INFO } from '../src/shared/chat-source-branch.mjs';
 
-const trackDom = useDomRelease(afterEach);
-const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
-class WSStub { constructor() { WSStub.last = this; this.readyState = 0; this._listeners = {}; } send() {} close() {}
-  addEventListener(t, fn) { (this._listeners[t] = this._listeners[t] || []).push(fn); }
-  _open() { this.readyState = 1; (this._listeners.open || []).forEach((fn) => fn({})); }
-  _msg(o) { (this._listeners.message || []).forEach((fn) => fn({ data: JSON.stringify(o) })); } }
 const json = (status, body) => Promise.resolve({ ok: status >= 200 && status < 300, status, json: async () => body });
 const DEFAULT_PROJECTS = [{ name: 'alpha', path: '/data/projects/alpha', exists: true, key: 'alpha-00000001', vcs: 'git' }];
-// gitOff boots the shell with <html … data-git="off"> (what git-gate.mjs#gitOn reads; P0's git-app-boot does the same).
-async function boot({ picker = false, pick, gitOff = false, create, probe, clone, projects = DEFAULT_PROJECTS, storage = {} } = {}) {
-  let list = projects; const setProjects = (p) => { list = p; }; const calls = [];
-  const shell = readIndexHtml();
-  const html = gitOff ? shell.replace('<html lang="en" data-theme="system">', '<html lang="en" data-theme="system" data-git="off">') : shell;
-  if (gitOff) assert.notEqual(html, shell, 'the shell anchor moved');
-  const { window } = trackDom(new JSDOM(html, { url: 'http://localhost:4321/' }));
-  window.Element.prototype.scrollIntoView = function () {}; window.WebSocket = WSStub; window.confirm = () => true;
-  window.requestAnimationFrame = (fn) => setTimeout(fn, 0);
-  window.fetch = (url, opts = {}) => {
-    const u = String(url); const method = opts.method || 'GET'; const body = opts.body ? JSON.parse(opts.body) : null;
+function makeServer({ picker = false, pick, gitOff = false, create, probe, clone, projects = DEFAULT_PROJECTS } = {}) {
+  let list = projects; const calls = [];
+  const handle = (u, opts) => {
+    const method = opts.method || 'GET'; const body = opts.body ? JSON.parse(opts.body) : null;
     calls.push({ u, method, body });
     if (u.startsWith('/api/git')) return json(200, { available: !gitOff, version: gitOff ? null : '2.50.0', reason: gitOff ? 'not-on-path' : 'ok', checkedAt: 0 });
     if (u.includes('/api/fs/pick-folder')) return method === 'GET' ? json(200, { available: picker }) : pick ? pick() : json(200, { status: 'unsupported' });
@@ -39,14 +24,33 @@ async function boot({ picker = false, pick, gitOff = false, create, probe, clone
     if (u.includes('/api/history')) return json(200, { pipelines: [], ghAvailable: false });
     return json(200, { config: { steps: {}, customModels: [] }, models: [], efforts: [], branches: [], workspaces: [], agents: [], channels: [] });
   };
-  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator', 'requestAnimationFrame']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {} }
-  globalThis.window = window; globalThis.document = window.document;
-  for (const [k, v] of Object.entries(storage)) window.localStorage.setItem(k, v);
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await tick(); if (WSStub.last) WSStub.last._open();
+  const setProjects = (p) => { list = p; };
+  return { handle, calls, setProjects };
+}
+
+let server = makeServer();
+const app = useSharedApp({ before, beforeEach, after }, {
+  fetchHandler: (u, opts) => server.handle(u, opts),
+  setup: (window) => { window.requestAnimationFrame = globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0); },
+});
+
+async function boot({ storage = {}, projects = DEFAULT_PROJECTS, ...opts } = {}) {
+  const { window, document: doc, recv } = app;
+  if (!$(doc, '#project-add-modal').classList.contains('hidden')) {
+    click(window, $(doc, '#proj-add-cancel'));
+    if (discardPrompt(doc)) discardChanges(doc);
+    await tick();
+  }
+  for (const id of ['cln_00000001', 'cln_00000002']) recv({ type: 'clone-changed', job: { id, state: 'error', error: 'over' } });
+  click(window, $(doc, '#target-seg button[data-target="project"]'));
+  server = makeServer({ ...opts, projects: [] });
+  await app.fresh({ local: storage });
+  recv({ type: 'projects-changed' }); await tick(); await tick();
+  server.setProjects(projects);
+  recv({ type: 'projects-changed' }); await tick(); await tick();
+  server.calls.length = 0;
   window.location.hash = 'projects'; await tick(); await tick(); await tick();
-  return { window, doc: window.document, calls, ws: WSStub.last, setProjects };
+  return { window, doc, calls: server.calls, recv, setProjects: server.setProjects };
 }
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = () => new Promise((r) => setTimeout(r, PROBE_DEBOUNCE_MS + 60));
@@ -62,6 +66,7 @@ const PROBES = {
   '/x/loose/docs': { path: '/x/loose/docs', exists: true, isDir: true, vcs: 'none', files: null, filesCapped: false, insideRepo: true, partOf: null },
   '/x/gone': { path: '/x/gone', exists: false, isDir: false, vcs: null, files: null, filesCapped: false, insideRepo: false, partOf: null },
 };
+const styleOf = (sel) => styleRules().find((r) => r.sel === sel)?.body;
 const chips = (doc) => [...doc.querySelectorAll('#proj-add-detect > *')].map((n) => n.textContent);
 
 test('pure: the default segment, the files label, the detect model', () => {
@@ -94,7 +99,7 @@ test('Add project opens on New (canvas AddNew) — Name, Location from the dry r
   const made = { key: 'site-00000001', name: 'site', path: `${R}/site`, displayPath: '~/.worca-cc/projects/site', exists: true, vcs: 'none' };
   const { window, doc, calls } = await boot({ create: (b, { setProjects }) => {
     const roots = { root: R, rootDisplay: '~/.worca-cc/projects' };
-    if (b.dryRun && !b.name) return json(400, { error: 'a project name is required', code: 'INVALID', ...roots });   // Task 4's route
+    if (b.dryRun && !b.name) return json(400, { error: 'a project name is required', code: 'INVALID', ...roots });
     if (b.dryRun) return json(200, { ok: true, ...roots, path: `${R}/${b.name}`, displayPath: `~/.worca-cc/projects/${b.name}`, name: b.name });
     setProjects([made]);
     return json(201, { project: made, projects: [made], ...roots });
@@ -120,6 +125,53 @@ test('Add project opens on New (canvas AddNew) — Name, Location from the dry r
   assert.deepEqual(calls.filter((c) => c.u.endsWith('/api/projects/create') && !c.body.dryRun).map((c) => c.body), [{ name: 'site', useGit: true }]);
   assert.equal($(doc, '#project-add-modal').classList.contains('hidden'), true);
   assert.ok([...doc.querySelectorAll('#projects-list .pl-item')].some((n) => n.dataset.name === 'site'));
+});
+
+test('New: a name typed and taken back is no change, though Location followed it; a name that stays is one', async () => {
+  const at = (b) => ({ displayPath: ['~/projects', b.name].filter(Boolean).join('/') });
+  const { window, doc } = await boot({ create: (b) => (b.name ? json(200, at(b)) : json(400, { error: 'a project name is required', ...at(b) })) });
+  await openAdd(window, doc); await settle();
+  type(window, $(doc, '#proj-add-name'), 'x'); await settle();
+  assert.equal($(doc, '#proj-add-location').value, '~/projects/x');
+  pressEscape(window);
+  assert.ok(discardPrompt(doc));
+  keepEditing(doc);
+  type(window, $(doc, '#proj-add-name'), ''); await settle();
+  assert.equal($(doc, '#proj-add-location').value, '~/projects');
+  pressEscape(window);
+  assert.deepEqual([discardPrompt(doc), $(doc, '#project-add-modal').classList.contains('hidden')], [null, true]);
+});
+
+test('Add project: a look at another tab is no change, and what was typed or picked on a tab still asks from the next one', async () => {
+  const { window, doc } = await boot({ probe: (p) => json(200, PROBES[p]) });
+  const modal = $(doc, '#project-add-modal');
+  const tab = (mode) => click(window, $(doc, `#proj-add-tabs .md-tab[data-mode="${mode}"]`));
+  const field = (id) => $(doc, `#${id}`);
+  const pick = (id, v) => { field(id).value = v; field(id).dispatchEvent(new window.Event('change', { bubbles: true })); };
+  const rows = [
+    ['three tabs looked at', false, () => { tab('folder'); tab('clone'); tab('new'); tab('folder'); }],
+    ['Folder: a name typed and cleared', false, async () => { tab('folder'); type(window, field('proj-add-name'), 'x'); type(window, field('proj-add-name'), ''); await settle(); }],
+    ['Folder: a path typed and cleared, with the name it proposed', false, async () => {
+      tab('folder');
+      type(window, field('proj-add-path'), '/x/tax'); await settle();
+      assert.equal(field('proj-add-name').value, 'tax');
+      type(window, field('proj-add-path'), ''); await settle();
+    }],
+    ['a name typed on New and cleared on Folder', false, () => { type(window, field('proj-add-name'), 'x'); tab('folder'); type(window, field('proj-add-name'), ''); }],
+    ['Use git off on New, then Folder, which has its own default', false, () => { field('proj-add-git').click(); tab('folder'); }],
+    ['an address typed on Clone, then Folder', true, () => { tab('clone'); type(window, field('proj-clone-url'), 'https://x/y.git'); tab('folder'); }],
+    ['an address typed on Clone, then Folder and back', true, () => { tab('clone'); type(window, field('proj-clone-url'), 'https://x/y.git'); tab('folder'); tab('clone'); }],
+    ['a source branch picked on New, then Clone', true, () => { pick('proj-add-source-branch', 'fixed'); tab('clone'); }],
+  ];
+  await checkRows(rows.map(([name, asks, act]) => ({ name, run: async () => {
+    await openAdd(window, doc); await settle();
+    await act();
+    pressEscape(window);
+    const asked = !!discardPrompt(doc);
+    if (asked) discardChanges(doc);
+    await tick();
+    assert.deepEqual([asked, modal.classList.contains('hidden')], [asks, true]);
+  } })));
 });
 
 test('New: a refusal shows inside the dialog and disables Create; Use git re-checks and rides the create body', async () => {
@@ -198,7 +250,7 @@ test('Folder pane (AddFolder board): Folder · No git · 214 files + Use git; Gi
   await at('/x/repo/docs');
   assert.deepEqual(chips(doc), ['Git', 'Part of worca-cc']);
   assert.ok($(doc, '#proj-add-detect .pad-chip.warn .ws-icon svg'), 'the AddFolder board\'s warning triangle');
-  assert.match(readStyleCss(), /#proj-add-path\{font-family:var\(--mono\);\}/, 'the folder path is mono, as on the board');
+  assert.equal(styleOf('#proj-add-path'), 'font-family:var(--mono);', 'the folder path is mono, as on the board');
   assert.equal($(doc, '#proj-add-save').disabled, true);
   assert.equal($(doc, '#proj-add-save').getAttribute('aria-describedby'), 'proj-add-detect');
   assert.equal($(doc, '#proj-add-git-row').hidden, true);
@@ -244,7 +296,7 @@ test('onAdded: the created project is reported once, and a closed dialog reports
 
 test('onAdded follows a clone done from this dialog; a dialog closed while the clone runs reports nothing', async () => {
   let n = 0;
-  const { window, doc, ws } = await boot({ clone: () => { n += 1; return json(202, { jobId: `cln_0000000${n}`, job: { id: `cln_0000000${n}`, state: 'running' } }); } });
+  const { window, doc, recv } = await boot({ clone: () => { n += 1; return json(202, { jobId: `cln_0000000${n}`, job: { id: `cln_0000000${n}`, state: 'running' } }); } });
   const got = [];
   const cloneIt = async () => {
     await window.__projects.addProjectFlow({ mode: 'clone', onAdded: (p) => got.push(p.key) }); await tick();
@@ -253,15 +305,36 @@ test('onAdded follows a clone done from this dialog; a dialog closed while the c
   };
   await cloneIt();
   click(window, $(doc, '#proj-add-cancel'));
-  ws._msg({ type: 'clone-changed', job: { id: 'cln_00000001', state: 'done', project: { key: 'api-00000001', name: 'api', path: '/w/p/api' } } }); await tick(); await tick();
+  recv({ type: 'clone-changed', job: { id: 'cln_00000001', state: 'done', project: { key: 'api-00000001', name: 'api', path: '/w/p/api' } } }); await tick(); await tick();
   assert.deepEqual(got, [], 'closed while cloning: dropped');
   await cloneIt();
-  ws._msg({ type: 'clone-changed', job: { id: 'cln_00000002', state: 'done', project: { key: 'api-00000002', name: 'api', path: '/w/p/api' } } }); await tick(); await tick();
+  recv({ type: 'clone-changed', job: { id: 'cln_00000002', state: 'done', project: { key: 'api-00000002', name: 'api', path: '/w/p/api' } } }); await tick(); await tick();
   assert.deepEqual(got, ['api-00000002']);
 });
 
+test('Escape while a clone runs: a look at another tab asks nothing, a path or a name that waits there asks from every tab', async () => {
+  const { window, doc } = await boot({ clone: () => json(202, { jobId: 'cln_00000001', job: { id: 'cln_00000001', state: 'running' } }) });
+  const modal = $(doc, '#project-add-modal');
+  const tab = (mode) => click(window, $(doc, `#proj-add-tabs .md-tab[data-mode="${mode}"]`));
+  const escape = () => { pressEscape(window); return [!!discardPrompt(doc), !modal.classList.contains('hidden')]; };
+  await window.__projects.addProjectFlow({ mode: 'clone' }); await tick();
+  type(window, $(doc, '#proj-clone-url'), 'https://github.com/acme/api');
+  click(window, $(doc, '#proj-add-save')); await tick(); await tick();
+  tab('folder');
+  assert.deepEqual(escape(), [false, false], 'the clone goes on, and nothing else was typed');
+  for (const [mode, field, words] of [['folder', '#proj-add-path', '/x/tax'], ['new', '#proj-add-name', 'tax']]) {
+    await window.__projects.addProjectFlow({ mode }); await tick();
+    type(window, $(doc, field), words);
+    assert.deepEqual(escape(), [true, true], mode);
+    keepEditing(doc); await tick();
+    tab('clone');
+    assert.deepEqual(escape(), [true, true], `the running clone does not hide what waits on ${mode}`);
+    discardChanges(doc); await tick();
+  }
+});
+
 test('a dialog reopened while an earlier clone runs never reports that clone to the new opener', async () => {
-  const { window, doc, ws } = await boot({ clone: () => json(202, { jobId: 'cln_00000001', job: { id: 'cln_00000001', state: 'running' } }) });
+  const { window, doc, recv } = await boot({ clone: () => json(202, { jobId: 'cln_00000001', job: { id: 'cln_00000001', state: 'running' } }) });
   const got = [];
   await window.__projects.addProjectFlow({ mode: 'clone' }); await tick();
   type(window, $(doc, '#proj-clone-url'), 'https://github.com/acme/api');
@@ -269,7 +342,7 @@ test('a dialog reopened while an earlier clone runs never reports that clone to 
   click(window, $(doc, '#proj-add-cancel'));
   await window.__projects.addProjectFlow({ mode: 'new', onAdded: (p) => got.push(p.key) }); await tick();
   assert.equal(selected(doc), 'clone', 'the running clone keeps its progress line');
-  ws._msg({ type: 'clone-changed', job: { id: 'cln_00000001', state: 'done', project: { key: 'api-00000001', name: 'api', path: '/w/p/api' } } }); await tick(); await tick();
+  recv({ type: 'clone-changed', job: { id: 'cln_00000001', state: 'done', project: { key: 'api-00000001', name: 'api', path: '/w/p/api' } } }); await tick(); await tick();
   assert.deepEqual(got, []);
 });
 
@@ -317,12 +390,12 @@ test('a folder the native picker returns after a switch to New lands on Folder; 
 });
 
 test('git going missing while the Folder pane shows re-checks the path: no `No git` chip, no Use git (S61)', async () => {
-  const { window, doc, ws } = await boot({ probe: (p) => json(200, PROBES[p]) });
+  const { window, doc, recv } = await boot({ probe: (p) => json(200, PROBES[p]) });
   await openAdd(window, doc);
   click(window, $(doc, '#proj-add-tab-folder'));
   type(window, $(doc, '#proj-add-path'), '/x/tax'); await settle();
   assert.deepEqual(chips(doc), ['Folder', 'No git', '214 files']);
-  ws._msg({ type: 'git', git: { available: false, version: null } }); await settle();   // P0's frame (app.js applyGit(msg.git))
+  recv({ type: 'git', git: { available: false, version: null } }); await settle();
   assert.deepEqual(chips(doc), ['Folder', '214 files']);
   assert.equal($(doc, '#proj-add-git-row').hidden, true);
 });
@@ -334,7 +407,7 @@ test('Enter while a save is in flight sends one request, and the save drops the 
     : slow.then(() => json(201, { project: made, projects: [made], root: '/w/p' }))) });
   await openAdd(window, doc); await settle();
   const enter = () => $(doc, '#proj-add-name').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-  type(window, $(doc, '#proj-add-name'), 'site');             // no settle: the debounced dry run is still pending
+  type(window, $(doc, '#proj-add-name'), 'site');
   enter(); await tick(); enter(); await tick();
   await settle();
   const creates = calls.filter((c) => c.u.endsWith('/api/projects/create'));
@@ -349,7 +422,7 @@ test('closing the dialog drops a live check still in flight', async () => {
   const { window, doc } = await boot({ create: (b) => (b.dryRun && b.name === 'CON'
     ? slow.then(() => json(400, { error: '"CON" is a reserved name on Windows', code: 'INVALID', root: '/w/p' })) : json(200, { ok: true, root: '/w/p' })) });
   await openAdd(window, doc); await settle();
-  type(window, $(doc, '#proj-add-name'), 'CON'); await settle();   // its dry run is in flight
+  type(window, $(doc, '#proj-add-name'), 'CON'); await settle();
   click(window, $(doc, '#proj-add-cancel'));
   release(); await tick(); await tick();
   assert.equal($(doc, '#proj-add-msg').textContent, '');
@@ -358,21 +431,21 @@ test('closing the dialog drops a live check still in flight', async () => {
 
 test('git going missing during a clone: its error stays in the dialog, and a reopen keeps the progress line locked', async () => {
   let n = 0;
-  const { window, doc, ws } = await boot({ clone: () => { n += 1; return json(202, { jobId: `cln_0000000${n}`, job: { id: `cln_0000000${n}`, state: 'running' } }); } });
+  const { window, doc, recv } = await boot({ clone: () => { n += 1; return json(202, { jobId: `cln_0000000${n}`, job: { id: `cln_0000000${n}`, state: 'running' } }); } });
   const start = async () => {
     await window.__projects.addProjectFlow({ mode: 'clone' }); await tick();
     type(window, $(doc, '#proj-clone-url'), 'https://github.com/acme/api');
     click(window, $(doc, '#proj-add-save')); await tick(); await tick();
   };
   await start();
-  ws._msg({ type: 'git', git: { available: false, version: null } }); await tick();
-  ws._msg({ type: 'clone-changed', job: { id: 'cln_00000001', state: 'error', error: 'git is not installed on this machine' } }); await settle();
+  recv({ type: 'git', git: { available: false, version: null } }); await tick();
+  recv({ type: 'clone-changed', job: { id: 'cln_00000001', state: 'error', error: 'git is not installed on this machine' } }); await settle();
   assert.equal($(doc, '#proj-add-msg').textContent, 'git is not installed on this machine');
-  ws._msg({ type: 'git', git: { available: true, version: '2.50.0' } }); await tick();
+  recv({ type: 'git', git: { available: true, version: '2.50.0' } }); await tick();
   await start();
   click(window, $(doc, '#proj-add-cancel'));
-  ws._msg({ type: 'git', git: { available: false, version: null } }); await tick();
-  const realFetch = globalThis.fetch;                          // the reopen's refreshGit() must see no git either
+  recv({ type: 'git', git: { available: false, version: null } }); await tick();
+  const realFetch = globalThis.fetch;
   globalThis.fetch = window.fetch = (u, o) => (String(u).startsWith('/api/git')
     ? json(200, { available: false, version: null, reason: 'not-on-path', checkedAt: 0 }) : realFetch(u, o));
   await window.__projects.addProjectFlow(); await settle();
@@ -381,13 +454,13 @@ test('git going missing during a clone: its error stays in the dialog, and a reo
 });
 
 test('git going missing while New shows re-checks the name: a refusal without Use git disables Create', async () => {
-  const { window, doc, ws } = await boot({ create: (b) => (b.dryRun && b.name === 'inrepo' && !b.useGit
+  const { window, doc, recv } = await boot({ create: (b) => (b.dryRun && b.name === 'inrepo' && !b.useGit
     ? json(400, { error: 'Inside a git repository', code: 'NESTED_IN_REPO', root: '/w/p' }) : json(200, { ok: true, root: '/w/p', path: `/w/p/${b.name}`, name: b.name })) });
   await openAdd(window, doc);
   const sw = $(doc, '#proj-add-git'); sw.checked = true; sw.dispatchEvent(new window.Event('change', { bubbles: true }));
   type(window, $(doc, '#proj-add-name'), 'inrepo'); await settle();
   assert.equal($(doc, '#proj-add-save').disabled, false, 'Use git makes it its own repository');
-  ws._msg({ type: 'git', git: { available: false, version: null } }); await settle();
+  recv({ type: 'git', git: { available: false, version: null } }); await settle();
   assert.equal($(doc, '#proj-add-save').disabled, true);
   assert.equal($(doc, '#proj-add-msg').textContent, 'Inside a git repository');
 });
@@ -516,16 +589,15 @@ test('Use git turned on in New is off again on Folder: an existing folder is git
 });
 
 test('the AddNew board\'s Location box holds a folder icon; the AddFolder path takes its own row', () => {
-  const doc = new JSDOM(readIndexHtml()).window.document;
+  const doc = app.document;
   const loc = doc.getElementById('proj-add-location');
   assert.ok(loc.parentElement.matches('#proj-add-new-pane .field > .proj-add-loc'), 'Location is wrapped by .proj-add-loc');
   const ico = loc.parentElement.querySelector(':scope > svg[aria-hidden="true"]');
   assert.ok(ico, 'a decorative icon');
   assert.match(ico.innerHTML, /M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z/, 'the board\'s folder path');
-  const css = readStyleCss();
-  assert.match(css, /\.proj-add-loc > #proj-add-location\{padding-left:40px;\}/);
-  assert.match(css, /#proj-add-folder-pane \.path-row\{flex-wrap:wrap;\}/);
-  assert.match(css, /#proj-add-folder-pane \.path-row > input\{flex:1 1 100%;\}/);
+  assert.equal(styleOf('.proj-add-loc > #proj-add-location'), 'padding-left:40px;');
+  assert.equal(styleOf('#proj-add-folder-pane .path-row'), 'flex-wrap:wrap;');
+  assert.equal(styleOf('#proj-add-folder-pane .path-row > input'), 'flex:1 1 100%;');
 });
 
 test('Folder: back from New, an Add before the re-probe answers still waits for it', async () => {
@@ -539,7 +611,7 @@ test('Folder: back from New, an Add before the re-probe answers still waits for 
   assert.deepEqual(chips(doc), ['Not found']);
   click(window, $(doc, '#proj-add-tab-new')); await settle();
   hold = true;
-  click(window, $(doc, '#proj-add-tab-folder')); await tick(); await tick();   // its re-probe is in flight
+  click(window, $(doc, '#proj-add-tab-folder')); await tick(); await tick();
   $(doc, '#proj-add-name').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await tick(); await tick();
   rel(); await settle();
   assert.deepEqual(calls.filter((c) => c.u.endsWith('/api/projects') && c.method === 'POST').map((c) => c.body), [], 'Not found still blocks Add after a segment switch');
@@ -567,13 +639,13 @@ test('Folder: a probe that fails during Add\'s wait leaves Save usable after "Na
 
 test('a projects-changed frame refreshes the list on any view: New run lists a project made elsewhere and keeps the selection', async () => {
   const alpha = { name: 'alpha', path: '/p/alpha', exists: true, key: 'alpha-00000001', vcs: 'git' };
-  const { window, doc, ws, calls, setProjects } = await boot({ projects: [alpha] });
+  const { window, doc, recv, calls, setProjects } = await boot({ projects: [alpha] });
   window.location.hash = 'new'; await tick(); await tick();
   const sel = doc.querySelector('#projectSelect');
   sel.selectedIndex = 1; sel.dispatchEvent(new window.Event('change', { bubbles: true })); await tick();
   setProjects([alpha, { name: 'site', path: '/w/p/site', exists: true, key: 'site-00000001', vcs: 'none' }]);
   const n = calls.length;
-  ws._msg({ type: 'projects-changed', action: 'created' }); await tick(); await tick();
+  recv({ type: 'projects-changed', action: 'created' }); await tick(); await tick();
   assert.deepEqual(calls.slice(n).map((c) => c.u).filter((u) => /^\/api\/(config|run-defaults|branches)\b/.test(u)), [], 'quiet: New run keeps its engine and branch state');
   assert.deepEqual([...sel.options].map((o) => o.textContent).filter((t) => t === 'site'), ['site']);
   assert.equal(sel.selectedOptions[0].dataset.name, 'alpha');
@@ -581,12 +653,12 @@ test('a projects-changed frame refreshes the list on any view: New run lists a p
 
 test('a projects-changed frame keeps New run\'s inline "+ Add project…" form selected', async () => {
   const alpha = { name: 'alpha', path: '/p/alpha', exists: true, key: 'alpha-00000001', vcs: 'git' };
-  const { window, doc, ws, setProjects } = await boot({ projects: [alpha] });
+  const { window, doc, recv, setProjects } = await boot({ projects: [alpha] });
   window.location.hash = 'new'; await tick(); await tick();
   const sel = doc.querySelector('#projectSelect');
   sel.value = '__add__'; sel.dispatchEvent(new window.Event('change', { bubbles: true })); await tick();
   setProjects([alpha, { name: 'site', path: '/w/p/site', exists: true, key: 'site-00000001', vcs: 'none' }]);
-  ws._msg({ type: 'projects-changed', action: 'created' }); await tick(); await tick();
+  recv({ type: 'projects-changed', action: 'created' }); await tick(); await tick();
   assert.equal(sel.value, '__add__');
   assert.deepEqual([...sel.options].map((o) => o.textContent).filter((t) => t === 'site'), ['site'], 'the list still refreshed');
 });
@@ -594,7 +666,7 @@ test('a projects-changed frame keeps New run\'s inline "+ Add project…" form s
 test('a projects-changed refresh keeps a project the user picked while its GET was in flight', async () => {
   const alpha = { name: 'alpha', path: '/p/alpha', exists: true, key: 'alpha-00000001', vcs: 'git' };
   const beta = { name: 'beta', path: '/p/beta', exists: true, key: 'beta-00000001', vcs: 'git' };
-  const { window, doc, ws, setProjects } = await boot({ projects: [alpha, beta], storage: { 'worca-cc.lastProject': 'alpha' } });
+  const { window, doc, recv, setProjects } = await boot({ projects: [alpha, beta], storage: { 'worca-cc.lastProject': 'alpha' } });
   window.location.hash = 'new'; await tick(); await tick(); await tick();
   const sel = doc.querySelector('#projectSelect');
   assert.equal(sel.value, '/p/alpha');
@@ -602,7 +674,7 @@ test('a projects-changed refresh keeps a project the user picked while its GET w
   const real = globalThis.fetch;
   globalThis.fetch = window.fetch = (u, o = {}) => (String(u) === '/api/projects' && (o.method || 'GET') === 'GET' ? hold.then(() => real(u, o)) : real(u, o));
   setProjects([alpha, beta, { name: 'site', path: '/w/p/site', exists: true, key: 'site-00000001', vcs: 'none' }]);
-  ws._msg({ type: 'projects-changed', action: 'created' }); await tick();
+  recv({ type: 'projects-changed', action: 'created' }); await tick();
   sel.selectedIndex = 2; sel.dispatchEvent(new window.Event('change', { bubbles: true })); await tick();
   rel(); await tick(); await tick(); await tick();
   assert.equal(sel.value, '/p/beta', 'the pick made during the refresh stays');
@@ -612,7 +684,7 @@ test('a projects-changed refresh keeps a project the user picked while its GET w
 test('a projects-changed refresh that fails keeps New run\'s list and selection', async () => {
   const alpha = { name: 'alpha', path: '/p/alpha', exists: true, key: 'alpha-00000001', vcs: 'git' };
   const beta = { name: 'beta', path: '/p/beta', exists: true, key: 'beta-00000001', vcs: 'git' };
-  const { window, doc, ws, calls } = await boot({ projects: [alpha, beta], storage: { 'worca-cc.lastProject': 'beta' } });
+  const { window, doc, recv, calls } = await boot({ projects: [alpha, beta], storage: { 'worca-cc.lastProject': 'beta' } });
   window.location.hash = 'new'; await tick(); await tick(); await tick();
   const sel = doc.querySelector('#projectSelect');
   assert.equal(sel.value, '/p/beta');
@@ -620,9 +692,9 @@ test('a projects-changed refresh that fails keeps New run\'s list and selection'
   globalThis.fetch = window.fetch = (u, o = {}) => (String(u) === '/api/projects' && (o.method || 'GET') === 'GET'
     ? (fail === 'reject' ? Promise.reject(new TypeError('Failed to fetch')) : json(500, { error: 'EBUSY' })) : real(u, o));
   const n = calls.length;
-  ws._msg({ type: 'projects-changed', action: 'created' }); await tick(); await tick(); await tick();
+  recv({ type: 'projects-changed', action: 'created' }); await tick(); await tick(); await tick();
   fail = '500';
-  ws._msg({ type: 'projects-changed', action: 'created' }); await tick(); await tick(); await tick();
+  recv({ type: 'projects-changed', action: 'created' }); await tick(); await tick(); await tick();
   assert.equal(sel.value, '/p/beta');
   assert.deepEqual([...sel.options].map((o) => o.dataset.name).filter(Boolean), ['alpha', 'beta']);
   assert.deepEqual(calls.slice(n).map((c) => c.u).filter((u) => /^\/api\/(config|run-defaults|branches)\b/.test(u)), [], 'New run keeps its engine and branch state');
@@ -631,16 +703,17 @@ test('a projects-changed refresh that fails keeps New run\'s list and selection'
 test('a projects-changed refresh under the Workspace target leaves New run\'s engine pick alone', async () => {
   const alpha = { name: 'alpha', path: '/p/alpha', exists: true, key: 'alpha-00000001', vcs: 'git' };
   const beta = { name: 'beta', path: '/p/beta', exists: true, key: 'beta-00000001', vcs: 'git' };
-  const { window, doc, ws, calls, setProjects } = await boot({ projects: [alpha, beta], storage: { 'worca-cc.lastProject': 'alpha', 'worca-cc.runTarget': 'workspace' } });
+  const { window, doc, recv, calls, setProjects } = await boot({ projects: [alpha, beta], storage: { 'worca-cc.lastProject': 'alpha' } });
   const real = globalThis.fetch;
   globalThis.fetch = window.fetch = (u, o = {}) => (String(u).startsWith('/api/run-defaults')
     ? (calls.push({ u: String(u), method: 'GET', body: null }), json(200, { engine: { value: 'claude', source: 'user' }, steps: null, tags: [] })) : real(u, o));
-  window.location.hash = 'new'; await tick(); await tick(); await tick(); await tick(); await tick();
+  window.location.hash = 'new'; await tick(); await tick(); await tick();
+  click(window, $(doc, '#target-seg button[data-target="workspace"]')); await tick(); await tick();
   const eng = doc.querySelector('#engineSelect');
   eng.value = 'codex'; eng.dispatchEvent(new window.Event('change', { bubbles: true })); await tick();
   setProjects([beta]);
   const n = calls.length;
-  ws._msg({ type: 'projects-changed', action: 'deleted' }); await tick(); await tick(); await tick(); await tick();
+  recv({ type: 'projects-changed', action: 'deleted' }); await tick(); await tick(); await tick(); await tick();
   assert.deepEqual([...doc.querySelector('#projectSelect').options].map((o) => o.dataset.name).filter(Boolean), ['beta'], 'the list refreshed');
   assert.equal(eng.value, 'codex', 'the hidden project select is not the workspace run\'s');
   assert.deepEqual(calls.slice(n).map((c) => c.u).filter((u) => /^\/api\/(config|run-defaults|branches)\b/.test(u)), []);
@@ -690,7 +763,6 @@ test('New: a late refusal for a name the user changed while Create was in flight
   assert.equal($(doc, '#project-add-modal').classList.contains('hidden'), true);
 });
 
-// ── Chat runs: source branch ───────────────────────────────────────────────────
 const sbField = (doc) => $(doc, '#proj-add-source-branch-field');
 const sbSelect = (doc) => $(doc, '#proj-add-source-branch');
 const change = (window, node, patch) => { Object.assign(node, patch); node.dispatchEvent(new window.Event('change', { bubbles: true })); };

@@ -1,12 +1,7 @@
-// ui/public/chat/run-question-card.mjs — a run's question as its own card in the chat that started the run (plan 06,
-// C8; README S21). While open, the card holds the run page's own renderer for that question (controls.paintQuestion,
-// read from the live run in this tab) and answers through the chat's own delegate (controls.answer, POST /api/answer; it resolves to true, the server's reason
-// as a string, or false).
-// Nothing in the panel is restyled or reworded (O14). Answered by you, the card draws nothing (the line "You answered"
-// is the one line); answered elsewhere or closed, it is one receipt line.
 import { registerChatCard } from './extensions.mjs';
 import { buildChatReceipt } from './question.mjs';
 import { delegateQuestion } from '../question-delegate.mjs';
+import { notSentText } from '../ask/card-chrome.mjs';
 import { ANSWERED_ELSEWHERE, CLOSED_WORDS, RUN_QUESTION_TYPE } from '../../../src/shared/run-question.mjs';
 
 export { RUN_QUESTION_TYPE };
@@ -14,8 +9,6 @@ export { RUN_QUESTION_TYPE };
 const NOT_SENT = 'Answer not sent. It is still in the form; check the connection and send it again.';
 const call = (fn, ...a) => (typeof fn === 'function' ? fn(...a) : undefined);
 
-/** One run-question block → { el, dispose }. `controls` = { paintQuestion, releaseQuestion, answer } (app.js's
- *  chatRunControls); `ctx.runStore` feeds the live run. */
 export function buildRunQuestionCard(block, ctx = {}, controls = {}) {
   const doc = ctx.doc || document;
   const card = (block && block.card) || {};
@@ -42,7 +35,6 @@ export function buildRunQuestionCard(block, ctx = {}, controls = {}) {
   const wait = doc.createElement('p');
   wait.className = 'chat-run-q-wait';
   wait.textContent = '…';
-  // The chat's question body (the old run card's, chat/question.mjs's): run-detail.css keys a failed step's red disc on it.
   const body = doc.createElement('div');
   body.className = 'chat-rc-qbody';
   const panel = doc.createElement('div');
@@ -61,9 +53,7 @@ export function buildRunQuestionCard(block, ctx = {}, controls = {}) {
 
   const store = ctx.runStore || null;
   let dead = false;
-  /** The run's live snapshot in this tab, by its pipeline (a resume keeps it), else by its run id. */
   const snap = () => (store && ((ref.pipelineId && call(store.byPipeline, ref.pipelineId)) || call(store.get, ref.runId))) || null;
-  /** The live question, only while it is this card's. */
   const liveQuestion = () => {
     const pq = snap()?.pendingQuestion;
     return pq && String(pq.id ?? '') === qid ? pq : null;
@@ -82,7 +72,7 @@ export function buildRunQuestionCard(block, ctx = {}, controls = {}) {
     if (!q || (q.id != null && String(q.id) !== qid)) { showWait(); return; }
     wait.hidden = true;
     head.textContent = q.heading || summary;
-    head.hidden = !!q.stepCard;   // a gate, a failed step or an agreement says its title in its own head: once
+    head.hidden = !!q.stepCard;
   }
   const undelegate = delegateQuestion(el, {
     question: () => (dead ? null : liveQuestion()),
@@ -92,7 +82,7 @@ export function buildRunQuestionCard(block, ctx = {}, controls = {}) {
         .then(() => call(controls.answer, ref, qid, payload))
         .then((ok) => {
           if (dead || ok === true) return;
-          err.textContent = typeof ok === 'string' && ok ? `Not sent: ${ok}` : NOT_SENT;
+          err.textContent = notSentText(ok) || NOT_SENT;
           err.hidden = false;
         })
         .catch(() => { if (!dead) { err.textContent = NOT_SENT; err.hidden = false; } });
@@ -114,7 +104,6 @@ export function buildRunQuestionCard(block, ctx = {}, controls = {}) {
   };
 }
 
-/** Register the card in the chat's card registry (app.js, beside registerQuestionCard()). */
 export function registerRunQuestionCard({ controls = {} } = {}) {
   registerChatCard(RUN_QUESTION_TYPE, (block, ctx) => buildRunQuestionCard(block, ctx, controls));
 }

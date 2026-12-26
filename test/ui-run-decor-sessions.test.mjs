@@ -1,7 +1,7 @@
-// test/ui-run-decor-sessions.test.mjs — the tray header tells the session's state in one glance (05 §6.1).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { decorFromState, applyDecor } from '../ui/public/graph/run-decor.mjs';
+import { clockTime } from '../src/shared/format.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 const SID = 's_aaaaaaaa';
@@ -11,11 +11,11 @@ const STEPPER = { version: 2, template: { id: 'wf', name: 'W' }, bookends: { pre
   nodes: [node('n_plan', 'Plan'), node('n_impl', 'Implementation', true), node('n_review', 'Review', true)],
   wires: [{ id: 'w1', from: { node: 'n_plan', port: 'out' }, to: { node: 'n_impl', port: 'task' }, loop: false },
     { id: 'w2', from: { node: 'n_impl', port: 'out' }, to: { node: 'n_review', port: 'task' }, loop: false },
-    { id: 'w_back', from: { node: 'n_review', port: 'out' }, to: { node: 'n_impl', port: 'fix' }, loop: true }] } };   // the fix loop
+    { id: 'w_back', from: { node: 'n_review', port: 'out' }, to: { node: 'n_impl', port: 'fix' }, loop: true }] } };
 const row = (nodeId, status, ord = 1, extra = {}) => ({ key: `x:${nodeId}:${ord}`, executionId: `x:${nodeId}:${ord}`, nodeId, ordinal: ord, cycle: ord, status, activeMs: 60000, costUsd: 0.5, ...extra });
 const host = (over = {}) => ({ [SID]: { sid: SID, label: 'One session', mode: 'subagents', modeReason: 'ok', engine: 'claude', transport: 'turns', hostEpoch: 1, hostSessionId: 'H',
   hostModel: null, status: 'idle', turns: 5, dispatches: 5, rotations: 0, restarts: 0, costUsd: 2.41, hostOverheadUsd: 0.06, members: ['n_impl', 'n_review'], reconciled: true, ...over } });
-const OPEN = { claude: true };            // the sub-agent gate as the decor sees it (option `sessionVerified`, default SESSION_SUBAGENTS_VERIFIED)
+const OPEN = { claude: true };
 const S = (over) => decorFromState({ stepper: STEPPER, status: 'running', runEngine: 'claude', steps: [], active: [], sessionHosts: host(), ...over },
   { live: true, now: 0, sessionVerified: OPEN }).sessions[SID];
 
@@ -23,13 +23,16 @@ test('the nine states', async () => {
   await checkRows([
     { name: '1 active', run: () => { const s = S({ steps: [row('n_impl', 'running', 2)], active: [{ nodeId: 'n_impl', executionId: 'x:n_impl:2' }] });
       assert.deepEqual([s.status, s.text], ['active', 'One session · Claude Code · Implementation · cycle 2']); } },
-    { name: '2 paused (usage limit)', run: () => { const s = S({ status: 'paused', pauseReason: 'usage_limit', limitResetAt: '2026-10-28T14:00:00', steps: [row('n_impl', 'paused')] });
-      assert.match(s.text, /^One session · Claude Code · Paused · usage limit · resets \d\d:\d\d$/); } },
+    { name: '2 paused (usage limit)', run: () => { const limitResetAt = new Date(Date.now() + 40 * 86_400_000).toISOString();
+      assert.equal(S({ status: 'paused', pauseReason: 'usage_limit', limitResetAt, steps: [row('n_impl', 'paused')] }).text,
+        `One session · Claude Code · Paused · usage limit · resets ${clockTime(limitResetAt, { now: Date.now() })}`); } },
+    { name: '2b paused, the limit has reset', run: () => { const limitResetAt = new Date(Date.now() - 60_000).toISOString();
+      assert.equal(S({ status: 'paused', pauseReason: 'usage_limit', limitResetAt, steps: [row('n_impl', 'paused')] }).text, 'One session · Claude Code · Paused · usage limit'); } },
     { name: '3 error', run: () => assert.equal(S({ status: 'error', steps: [row('n_impl', 'error')] }).text, 'One session · Claude Code · Failed in Implementation') },
     { name: '4 stopped', run: () => assert.equal(S({ status: 'stopped', steps: [row('n_impl', 'stopped')] }).status, 'stopped') },
     { name: '5 interrupted', run: () => assert.equal(S({ status: 'interrupted', steps: [row('n_impl', 'running')] }).text, 'One session · Claude Code · Interrupted · resume continues this session') },
     { name: '6 done', run: () => assert.equal(S({ status: 'done', steps: [row('n_impl', 'done'), row('n_review', 'done')] }).text, 'One session · Claude Code · Done · 2 sub-agents · 5 turns') },
-    { name: '7 skipped', run: () => assert.equal(S({ status: 'done', steps: [] }).status, 'skipped') },   // a done run that never reached them (ledger rows are never 'skipped')
+    { name: '7 skipped', run: () => assert.equal(S({ status: 'done', steps: [] }).status, 'skipped') },
     { name: '8 waiting for an outside step', run: () => { const s = S({ steps: [row('n_impl', 'done'), row('n_plan', 'running', 2)], active: [{ nodeId: 'n_plan', executionId: 'x:n_plan:2' }] });
       assert.deepEqual([s.status, s.text], ['waiting', 'One session · Claude Code · waiting for Plan']); } },
     { name: '9 pending', run: () => assert.equal(S({ sessionHosts: undefined }).text, 'One session · Claude Code · 2 sub-agents') },
@@ -38,12 +41,11 @@ test('the nine states', async () => {
 
 test('fallback, right side, unpriced engines, tooltip', () => {
   assert.equal(S({ sessionHosts: host({ mode: 'separate', modeReason: 'Cursor has no sub-agents' }), runEngine: 'cursor' }).text, 'One session · Cursor · Separate sessions · Cursor has no sub-agents');
-  const d = S({ status: 'done', steps: [row('n_impl', 'done', 1, { costUsd: 1.70 }), row('n_review', 'done', 1, { costUsd: 0.71 })] });   // the rows hold the summary's $2.41
+  const d = S({ status: 'done', steps: [row('n_impl', 'done', 1, { costUsd: 1.70 }), row('n_review', 'done', 1, { costUsd: 0.71 })] });
   assert.equal(d.right, 'turn 5 · 2m 0s · $2.41');
   assert.match(d.title, /incl\. \$0\.06 hand-offs/);
   assert.match(d.title, /^5 turns · runs: Implementation ×1, Review ×1$/m, 'runs per member; the session counts host turns');
   assert.equal(S({ runEngine: 'copilot', sessionHosts: host({ costUsd: null }) }).right, 'turn 5 · 0s');
-  // Task 66: one conversation has no main agent, so its tooltip names no hand-off (its summary's overhead is a booked 0).
   const shared = S({ status: 'done', steps: [row('n_impl', 'done', 1, { costUsd: 1.70 }), row('n_review', 'done', 1, { costUsd: 0.71 })],
     sessionHosts: host({ mode: 'shared', hostOverheadUsd: 0 }) });
   assert.match(shared.title, /^One Claude Code conversation$/m);
@@ -56,7 +58,7 @@ test('C39 — a member waiting for its host says "queued"', () => {
     steps: [row('n_impl', 'running'), row('n_review', 'running', 1, { queued: true })],
     active: [{ nodeId: 'n_impl', executionId: 'x:n_impl:1' }, { nodeId: 'n_review', executionId: 'x:n_review:1' }] }, { live: true, now: 0, sessionVerified: OPEN });
   assert.equal(decor.footers.n_review.queued, true);
-  assert.match(decor.footers.n_review.live || '', /^queued · waiting for Implementation$/);   // the footer's live-line field (run-decor.mjs:362)
+  assert.match(decor.footers.n_review.live || '', /^queued · waiting for Implementation$/);
   assert.equal(decor.footers.n_impl.queued, undefined);
 });
 
@@ -74,11 +76,10 @@ test('a member\'s own dispatch is never a fan square; applyDecor writes the chro
   assert.equal(calls[1][1].right, decor.sessions[SID].right);
 });
 
-// ── v2: the rows the master leaves open ──
 const plainStepper = { ...STEPPER, graph: { ...STEPPER.graph, nodes: STEPPER.graph.nodes.map((n) => ({ ...n, config: {} })) } };
 
-test('v2 — interrupted wins live and frozen; a usage-limit reset is a local 24-hour clock; ×N slices wait', async () => {
-  const at = new Date(2026, 9, 28, 14, 5).toISOString();      // 14:05 local, whatever the locale prints
+test('v2 — interrupted wins live and frozen; a usage-limit reset is on the clock of the reader; ×N slices wait', async () => {
+  const at = new Date(Date.now() + 26 * 3_600_000).toISOString();
   await checkRows([
     { name: 'interrupted, frozen (History reads the row as stopped)', run: () => {
       const d = decorFromState({ stepper: STEPPER, status: 'interrupted', runEngine: 'claude', steps: [row('n_impl', 'running')], active: [], sessionHosts: host() }, { live: false, now: 0, sessionVerified: OPEN });
@@ -92,7 +93,7 @@ test('v2 — interrupted wins live and frozen; a usage-limit reset is a local 24
       const d = decorFromState({ stepper: STEPPER, status: 'interrupted', runEngine: 'claude', steps: [row('n_impl', 'done'), row('n_review', 'done')], active: [], sessionHosts: host() }, { live: false, now: 0, sessionVerified: OPEN });
       assert.equal(d.sessions[SID].status, 'done');
     } },
-    { name: 'usage limit', run: () => assert.equal(S({ status: 'paused', pauseReason: 'usage_limit', limitResetAt: at, steps: [row('n_impl', 'paused')] }).text, 'One session · Claude Code · Paused · usage limit · resets 14:05') },
+    { name: 'usage limit', run: () => assert.equal(S({ status: 'paused', pauseReason: 'usage_limit', limitResetAt: at, steps: [row('n_impl', 'paused')] }).text, `One session · Claude Code · Paused · usage limit · resets ${clockTime(at, { now: Date.now() })}`) },
     { name: 'a plain pause', run: () => assert.equal(S({ status: 'paused', steps: [row('n_impl', 'paused')] }).text, 'One session · Claude Code · Paused · resumes in this session') },
     { name: '×N slices of a member', run: () => {
       const slice = row('n_impl', 'running', 1, { kind: 'task', executionId: 'x:n_impl:1:t1', key: 'x:n_impl:1:t1', parentExecutionId: 'x:n_impl:1', title: 'Add schema' });
@@ -152,10 +153,9 @@ test('v2 — aria, the queued member is never "current", no cost without a figur
   const calls = [];
   applyDecor({ setStatus() {}, setNodeChrome() {}, setFooter() {}, setWireBadge() {}, setWireLive() {}, setSessionChrome: (...x) => calls.push(x) }, { ...plain, detail: true });
   assert.deepEqual(calls, []);
-  applyDecor({ setStatus() {}, setNodeChrome() {}, setFooter() {}, setWireBadge() {}, setWireLive() {} }, { ...decorFromState({ stepper: STEPPER, status: 'running', steps: [], active: [] }, { live: true, now: 0 }), detail: true });   // a view without trays
+  applyDecor({ setStatus() {}, setNodeChrome() {}, setFooter() {}, setWireBadge() {}, setWireLive() {} }, { ...decorFromState({ stepper: STEPPER, status: 'running', steps: [], active: [] }, { live: true, now: 0 }), detail: true });
 });
 
-// ── v3: the review's rows (fix loops and gates, the cost on the cards, a pause before the hosts open, the words) ──
 test('v3 — not "Done" while the run can come back: a fix loop between its members, a loop gate held on a member', async () => {
   const gate = { wireId: 'w_back', fromNode: 'n_review', toNode: 'n_impl', askId: 'gate-w_back-1' };
   await checkRows([
@@ -198,7 +198,6 @@ test('v3 — pending with a summary (the hosts opened, nothing ran); the flag re
   assert.doesNotMatch(`${off.text}\n${off.title}\n${off.aria}`, /group/i, 'never "group" (Global Constraints)');
 });
 
-// ── v4: the review's rows (a loop only when a loop wire joins two members; paused or interrupted mid-loop; the words) ──
 test('v4 — members that ran a different number of times with no loop between them are done; a loop is followed through a flow card', async () => {
   const wire = (id, from, to, loop = false, port = 'task') => ({ id, from: { node: from, port: 'out' }, to: { node: to, port }, loop });
   const withWires = (wires, extra = []) => ({ ...STEPPER, graph: { nodes: [...STEPPER.graph.nodes, ...extra], wires } });
@@ -243,8 +242,6 @@ test('v4 — a run paused or interrupted in the middle of a fix loop is not "Don
   ]);
 });
 
-// ── v5: the review's rows (branches no row held: a held gate on a paused run, a loop into a member from outside the
-// session, Copilot with priced rows, a ×N member's runs, an interrupted run that never reached the session) ──
 test('v5 — a held gate keeps a paused run paused; a loop into a member from outside is no fix loop; GitHub Copilot, ×N and interrupted pins', async () => {
   const wire = (id, from, to, loop = false, port = 'task') => ({ id, from: { node: from, port: 'out' }, to: { node: to, port }, loop });
   const gate = { wireId: 'w_back', fromNode: 'n_review', toNode: 'n_impl', askId: 'gate-w_back-1' };

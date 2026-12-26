@@ -1,5 +1,3 @@
-// ui/public/marketplace/kinds.mjs — the eight contribution kinds, the plugin icon rule (U7) and the kind / status
-// tones of the Marketplace (CONTRACT §3.1, SM18, SM19). Pure: no fetch, no state; DOM only through the `doc` handed in.
 import { icon, iconSvg } from '../icons.mjs';
 
 export const KIND_ORDER = Object.freeze(['taskSources', 'chatChannels', 'mcpServers', 'models', 'agents', 'scripts', 'skills', 'workflows']);
@@ -15,8 +13,8 @@ export const KINDS = Object.freeze({
   workflows: Object.freeze({ one: 'Workflow', many: 'Workflows', tone: 'wf', glyph: 'workflow' }),
 });
 export const MIX = Object.freeze({ many: 'Mixed', tone: 'mix', glyph: 'layers' });
-export const NONE = Object.freeze({ many: 'Other', tone: 'none', glyph: 'none' });   // 'many' = the Browse group title
-export const MKT = Object.freeze({ tone: 'mkt', glyph: 'bag' });                     // SM18: the marketplace tile
+export const NONE = Object.freeze({ many: 'Other', tone: 'none', glyph: 'none' });
+export const MKT = Object.freeze({ tone: 'mkt', glyph: 'bag' });
 export const TILE_PX = Object.freeze({ sm: 30, md: 40, lg: 56 });
 const GLYPH_PX = { sm: 16, md: 20, lg: 28 };
 export const CHIP_TONES = Object.freeze(['n', 'ok', 'upd', 'warn', 'bad', 'off', 'built']);
@@ -31,13 +29,10 @@ const LANDING = {
   skills: { label: 'Open in Connectors', href: '#connectors/skills' },
   workflows: { label: 'Open in Workflows', href: '#workflows' },
 };
-const IGNORED_KIND = { agents: 'agents', scripts: 'scripts', workflows: 'workflows' };   // ignored file's first segment → kind
+const IGNORED_KIND = { agents: 'agents', scripts: 'scripts', workflows: 'workflows' };
 const ACRONYMS = { pat: 'PAT', api: 'API', url: 'URL', id: 'ID', mcp: 'MCP', ssh: 'SSH' };
-// Lookups over third-party keys ('constructor', 'toString') must never reach Object.prototype.
 const own = (o, k) => (Object.hasOwn(o, k) ? o[k] : undefined);
 
-/** Per-kind counts of an installed row (`contributions` minus its `ignored` agent/script/workflow files) or of a
- *  snapshot entry (`inventory` arrays); a missing kind is 0. */
 export function kindCounts(source) {
   const src = source?.contributions ?? source?.inventory ?? source ?? {};
   const out = {};
@@ -52,13 +47,11 @@ export function kindCounts(source) {
   return out;
 }
 
-/** U7: one kind → that kind, two or more → 'mix', nothing → 'none'. */
 export function pluginIconKind(counts) {
   const present = KIND_ORDER.filter((k) => counts?.[k] > 0);
   return present.length === 1 ? present[0] : present.length ? 'mix' : 'none';
 }
 
-/** Any icons.mjs glyph on a tile tone: span.mk-mt.mk-mt-<size>.mk-t-<tone>[aria-hidden] > svg (16 / 20 / 28px). */
 export function glyphTile(doc, glyph, tone, { size = 'md' } = {}) {
   const span = doc.createElement('span');
   span.className = `mk-mt mk-mt-${size} mk-t-${tone}`;
@@ -67,13 +60,11 @@ export function glyphTile(doc, glyph, tone, { size = 'md' } = {}) {
   return span;
 }
 
-/** The plugin icon of `iconKind` (a kind, 'mix', 'none' or 'mkt'). */
 export function kindTile(doc, iconKind, opts = {}) {
   const d = KINDS[iconKind] ?? { mix: MIX, mkt: MKT }[iconKind] ?? NONE;
   return glyphTile(doc, d.glyph, d.tone, opts);
 }
 
-/** The one .badge chip (SM19): span.badge.mk-chip.mk-chip-<tone>, an optional 12px glyph first, then the text. */
 export function chip(doc, tone, text, { icon: glyph = null } = {}) {
   const span = doc.createElement('span');
   span.className = `badge mk-chip mk-chip-${tone}`;
@@ -82,7 +73,6 @@ export function chip(doc, tone, text, { icon: glyph = null } = {}) {
   return span;
 }
 
-/** What a plugin adds, in words: 'Task source', '2 MCP servers', '2 agents · 1 skill · 1 workflow'; '' when nothing. */
 export function addsSummary(counts) {
   const present = KIND_ORDER.filter((k) => counts?.[k] > 0);
   if (present.length === 1 && counts[present[0]] === 1 && (present[0] === 'taskSources' || present[0] === 'chatChannels')) {
@@ -95,8 +85,6 @@ export function addsSummary(counts) {
   }).join(' · ');
 }
 
-/** The secrets a plugin asks for: one key in words ('Bot token', 'API key'), several counted ('2 tokens',
- *  '2 secrets'), none → null. */
 export function secretsSummary(keys) {
   const list = [...new Set(Array.isArray(keys) ? keys.map(String) : [])];
   if (!list.length) return null;
@@ -107,7 +95,6 @@ export function secretsSummary(keys) {
   return words.join(' ');
 }
 
-/** Where a kind shows up in worca once installed. */
 export function landing(kind) {
   const l = own(LANDING, kind);
   return l ? { ...l } : null;

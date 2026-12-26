@@ -127,7 +127,6 @@ Route::apiResource('photos', PhotoController::class)->only(['index', 'show']);
 Route::resource('posts', PostController::class);
 Route::get('/user/{name?}', fn () => 1);
 `,
-  // CRLF (Windows checkout): same keys, lines and evidence
   'server/main.go': `func main() {
     r := gin.Default()
     r.GET("/ping", ping)
@@ -227,9 +226,6 @@ class ConstPrefixController {
   'Controllers/ItemsController.cs': '[ApiController, Route("api/[controller]")]\npublic class ItemsController : ControllerBase\n{\n    [HttpGet("{id}")]\n    public IActionResult Get(int id) => Ok();\n}\n[Route("api/[controller]/[action]")]\npublic class ToolsController : Controller\n{\n    [HttpGet]\n    [ProducesResponseType<Item>(200)]\n    public IActionResult Ping() => Ok();\n    [HttpPost]\n    [ActionName(nameof(Login))]\n    public async Task<IActionResult> SignInAsync() => Ok();\n}\n',
   'src/main/kotlin/Pages.kt': 'fun Application.pages() {\n    routing {\n        route("/a") {\n            get(\n                "/b"\n            ) {\n                call.respondHtml { head { } }\n            }\n        }\n    }\n}\n',
   'app/routers.py': 'from fastapi import APIRouter, Depends, routing\nrouter = APIRouter(tags=["x"], dependencies=[Depends(auth)], prefix="/orders")\n@router.get("/{order_id}")\ndef one(): ...\nadmin = routing.APIRouter(prefix="/admin")\n@admin.get("/stats")\ndef stats(): ...\n',
-  // implementation review cycle 1: a Koa prefix, gorilla http.Method*, multi-line TS generics, a typed axios instance in a BFF, an
-  // object value named like the router; one step off each (a Koa router without a prefix, a nested type argument on
-  // an express.Router())
   'src/fix1/koa-bare.js': "const Router = require('@koa/router');\nconst router = new Router();\nrouter.get('/items/:id', show);\n",
   'src/fix1/router-generic.ts': "import express from 'express';\nconst api = express.Router();\napi.get<Array<User>>('/users', getUsers);\n",
   'src/fix1/koa.js': "const Router = require('@koa/router');\nconst router = new Router({ prefix: '/users' });\nrouter.get('/', list);\nrouter.get('/:id', show);\nrouter.post('/', create);\nrouter.get('/:id/orders', listOrders);\n",
@@ -237,7 +233,6 @@ class ConstPrefixController {
   'src/fix1/fastify-typed.ts': "import Fastify from 'fastify';\nconst server = Fastify();\nserver.get<{\n  Querystring: IQuerystring,\n  Headers: IHeaders\n}>('/auth', async (request, reply) => { return 'ok'; });\nserver.get<{ Reply: Array<User> }>('/users', h);\n",
   'src/fix1/typed-bff.ts': "import express from 'express';\nimport axios, { AxiosInstance } from 'axios';\nconst app = express();\nconst usersApi: AxiosInstance = axios.create({ baseURL: 'http://users-svc:8080' });\napp.post('/signup', async (req, res) => { const r = await usersApi.post('/users', req.body); res.json(r.data); });\n",
   'src/fix1/version.ts': "import express from 'express';\nconst api = express.Router();\napi.get<{ id: string }>('/users/:id', getUser);\napi.get('/version', (req, res) => res.json({ name: 'users', api: API_VERSION }));\n",
-  // implementation review cycle 2: a qualified switch label (`case Env.Prod:`) is no instance name
   'src/fix2/case-bff.ts': "import express from 'express';\nimport axios from 'axios';\nconst app = express();\nswitch (env) { case Env.Prod: api = axios.create({ baseURL: 'http://prod:1' }); break; }\napp.get('/me', async (req, res) => { res.json(await api.post('/charges', payload)); });\n",
   'src/fix2/case-bff-deep.ts': "import express from 'express';\nimport axios from 'axios';\nconst app = express();\nswitch (env) { case Stage.Env.PROD: api = axios.create({ baseURL: 'http://prod:1' }); break; }\napp.get('/me', async (req, res) => { res.json(await api.post('/charges', payload)); });\n",
 };

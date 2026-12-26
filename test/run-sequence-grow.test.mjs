@@ -1,12 +1,7 @@
-// test/run-sequence-grow.test.mjs — chat flow C15 (D7, D9): a run sequence that grows. Its member 1 is a planning run;
-// when that run is done, growSequences reads its plan index and adds one build run per plan, on the branch of the one
-// before. The index reader is a dep in most rows (a mock run's own plans.json is not a valid index); the first row reads
-// a real run's index and stages its real plans.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
@@ -47,7 +42,6 @@ function makeGrowing({ dir = DIR, key = KEY, grow = GROW, actor = 'ana', source 
 }
 let pidN = 0;
 const nextPid = () => `c${(++pidN).toString(16).padStart(7, '0')}`;
-/** Member 1's ticket fired and became a run with `status` (a seeded row, or the given run id). */
 function planned(made, status = 'done', pid = null) {
   const id = pid || nextPid();
   if (!pid) seedPipelineRow({ id, projectKey: KEY, title: 'Plan', status, startedAt: new Date(T0).toISOString() });
@@ -59,7 +53,6 @@ const members = (id) => getDb().prepare('SELECT * FROM run_sequence_members WHER
 const growOf = (id) => JSON.parse(getDb().prepare('SELECT grow FROM run_sequences WHERE id = ?').get(id).grow);
 const ticketAt = (id, position) => getTicket(members(id).find((m) => m.position === position).ticket_id, { withRequest: true });
 
-/** A plan index as readPlanIndex answers it: plans `[id, title, dependsOn ids, status?]`, in order. */
 function indexOf(runId, plans) {
   return { ok: true, runId, runTitle: 'Plan', task: 'Team accounts', sweep: { changed: [], open: [] },
     plans: plans.map(([id, title, dependsOn = [], status = 'ready'], i) => ({ id, order: i + 1, title, file: `${id}.md`, dependsOn, status, attachments: [] })) };
@@ -67,7 +60,6 @@ function indexOf(runId, plans) {
 const FOUR = [['roles', 'Roles and permissions'], ['invites', 'Invites', ['roles']], ['billing-data', 'Billing data', ['roles']],
   ['billing-page', 'Billing page', ['billing-data']]];
 
-/** Deps with a fake index reader and stager: the stager writes the plan into its folder, as the real one does. */
 function fakeDeps(index, over = {}) {
   const w = { changed: [], ticks: 0, staged: [], reads: 0 };
   w.deps = {
@@ -172,7 +164,6 @@ test('member 2 is due now on the source branch, 3 to 5 wait under hold, each aft
     assert.equal(t.request.sourceBranch, undefined);
     before = t.id;
   }
-  // Member rows carry the stored request; the tickets carry no card link.
   for (const k of [2, 3, 4, 5]) {
     const t = ticketAt(made.id, k);
     assert.equal(t.askCardId ?? null, null);
@@ -222,17 +213,14 @@ test('an open plan holds it, names the plan and stores the count; nothing is add
   const v = readRunSequence(made.id);
   assert.equal(v.state, 'stopped');
   assert.deepEqual(v.stop, { position: 1, title: 'Plan: Team accounts', reason: 'open-plans', waiting: 0, alsoSkips: [] });
-  // A held growth is not grown again by a later pass.
   assert.deepEqual(await growSequences({ now: T0, deps: w.deps }), { grown: 0, held: 0, failed: 0 });
   assert.equal(w.reads, 1);
-  // Build anyway: force grows it.
   const r = await growSequence(made.id, { force: true, now: T0 + 1000, deps: w.deps });
   assert.equal(r.ok, true, r.error);
   assert.equal(r.view.state, 'waiting');
   assert.equal(r.view.stop, null);
   assert.deepEqual(r.view.grow, { state: 'done', workflowId: 'wf_build', plans: 3 });
   assert.deepEqual(members(made.id).map((m) => m.position), [1, 2, 3, 4]);
-  // Force only answers a stop for open plans.
   assert.deepEqual(await growSequence(made.id, { force: true, now: T0, deps: w.deps }), { ok: false, error: 'This run sequence is not waiting on open plans.' });
 });
 
@@ -251,7 +239,6 @@ test('no index: failed, no-plans, with the reader\'s sentence; 20 plans: too-man
   assert.deepEqual(await growSequences({ now: T0, deps: w2.deps }), { grown: 0, held: 0, failed: 1 });
   assert.deepEqual(readRunSequence(many.id).grow, { state: 'failed', workflowId: 'wf_build', reason: 'too-many',
     text: 'It wrote 20 plans; a run sequence builds at most 19 after its planning run.' });
-  // Nineteen is the most it builds.
   const nineteen = makeGrowing();
   planned(nineteen);
   const w3 = fakeDeps((id) => indexOf(id, twenty.slice(0, 19)));
@@ -310,7 +297,6 @@ test('two passes grow it once, and the second removes nothing the first staged (
   const first = fakeDeps(async (id) => { asked = true; await held; return indexOf(id, FOUR); });
   const p1 = growSequences({ now: T0, deps: first.deps });
   while (!asked) await new Promise((r) => setImmediate(r));
-  // The second pass comes while the first holds the index read: it grows nothing and touches no folder.
   const second = fakeDeps((id) => indexOf(id, FOUR));
   assert.deepEqual(await growSequences({ now: T0, deps: second.deps }), { grown: 0, held: 0, failed: 0 });
   assert.deepEqual(await growSequence(made.id, { force: true, now: T0, deps: second.deps }),
@@ -321,14 +307,12 @@ test('two passes grow it once, and the second removes nothing the first staged (
   assert.deepEqual(await p1, { grown: 1, held: 0, failed: 0 });
   assert.deepEqual(members(made.id).map((m) => m.position), [1, 2, 3, 4, 5]);
   for (const k of [2, 3, 4, 5]) assert.ok(existsSync(join(sequenceFilesDir(made.id, k), 'plan.md')), `member ${k}'s plan is staged`);
-  // A third pass after it: grown already, nothing more.
   assert.deepEqual(await growSequences({ now: T0, deps: second.deps }), { grown: 0, held: 0, failed: 0 });
   assert.equal(members(made.id).length, 5);
   assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM scheduled_runs').get().n, 5, 'one ticket per member, once');
 });
 
 test('a second grower that read pending before the first wrote done adds nothing and removes nothing', async () => {
-  // Two processes would both stage, then meet in the transaction: the one that finds the growth done adds no row.
   const made = makeGrowing();
   planned(made);
   const w = fakeDeps((id) => indexOf(id, FOUR.slice(0, 2)));
@@ -336,7 +320,7 @@ test('a second grower that read pending before the first wrote done adds nothing
   let once = false;
   w.deps.planForTicket = async (request, dir, scope) => {
     const r = await stage(request, dir, scope);
-    if (!once) {   // the other grower finishes while this one stages
+    if (!once) {
       once = true;
       getDb().prepare('UPDATE run_sequences SET grow = ? WHERE id = ?').run(JSON.stringify({ ...GROW, state: 'done', plans: 2 }), made.id);
     }
@@ -346,6 +330,20 @@ test('a second grower that read pending before the first wrote done adds nothing
   assert.equal(members(made.id).length, 1, 'no second insert');
   assert.ok(existsSync(join(sequenceFilesDir(made.id, 2), 'plan.md')), 'the other grower\'s staged plan stays');
   assert.equal(w.ticks, 0);
+});
+
+test('a growth that fails late leaves a sequence as it is that another process grew or canceled meanwhile', async () => {
+  const grown = JSON.stringify({ ...GROW, state: 'done', plans: 2 });
+  for (const [name, meanwhile, left] of [
+    ['grown', (id) => getDb().prepare('UPDATE run_sequences SET grow = ? WHERE id = ?').run(grown, id), JSON.parse(grown)],
+    ['canceled', (id) => assert.equal(cancelRest(id, { now: T0 }).ok, true), GROW],
+  ]) {
+    const made = makeGrowing();
+    planned(made);
+    const w = fakeDeps(() => { meanwhile(made.id); return { ok: false, error: 'plans.json is gone' }; });
+    assert.deepEqual(await growSequences({ now: T0, deps: w.deps }), { grown: 0, held: 0, failed: 0 }, name);
+    assert.deepEqual([w.reads, growOf(made.id)], [1, left], name);
+  }
 });
 
 test('folders an earlier try left are emptied first', async () => {
@@ -425,7 +423,6 @@ test('a planning run that failed is an ordinary stop; one still working, or done
   assert.equal(v.stop.reason, 'failed');
   assert.deepEqual(v.grow, { state: 'pending', workflowId: 'wf_build' });
   assert.equal(readRunSequence(working.id).state, 'working');
-  // A plain sequence is never grown.
   assert.deepEqual(await growSequence(createRunSequence({ id: newSequenceId(), title: 'Plain', projectKey: KEY, projectDir: DIR, sourceBranch: 'main',
     pr: {}, now: T0, members: ['A', 'B'].map((title) => ({ title, request: { projectDir: DIR, title, prompt: title } })) }).id, { force: true, deps: w.deps }),
   { ok: false, error: 'This run sequence is not waiting on open plans.' });
@@ -434,8 +431,6 @@ test('a planning run that failed is an ordinary stop; one still working, or done
 test('the one pull request does not open when the planning run ends: a second pass inside the first pass\'s growth window ends nothing', async () => {
   const made = makeGrowing();
   const pid = planned(made);
-  // The PR finisher over the real store: its settle path runs the server's pass (growth, then the states), and the
-  // ended event hands the sequence to it, as ui/routes/runs/run-sequences.mjs wires them.
   const pa = { [pid]: { open: 'draft', scope: 'project' } };
   const opened = [];
   const events = [];
@@ -457,10 +452,8 @@ test('the one pull request does not open when the planning run ends: a second pa
   });
   const off = onSequenceEvent((e) => { events.push(e.type); if (e.type === 'ended') void fin.onSequenceEnded(e.id); });
   try {
-    // Pass 1: the planning run settles; its pass holds the growth's index read.
     const first = fin.afterSettled({ id: pid, status: 'done', startedBy: 'ana', projectDir: DIR, target: 'project' });
     while (!asked) await new Promise((r) => setImmediate(r));
-    // Pass 2 (the scheduler's tick) inside that window: growth is busy, the planning run is settled, nothing ends.
     assert.deepEqual(await pass(quick.deps), { stopped: 0, ended: 0 });
     assert.equal(readSeq(made.id).state, 'working');
     assert.equal(await fin.onSequenceEnded(made.id), null, 'the end step, asked anyway, opens nothing');
@@ -476,8 +469,6 @@ test('the one pull request does not open when the planning run ends: a second pa
   } finally { off(); }
 });
 
-// Review cycle 3 M3: with no reader given, the growth's checks read a workflow as the run will use it (its live version
-// under workflowTests), never the draft row.
 test('workflowTests on: with no reader given, Plan again\'s checks read the live version the run will use', async () => {
   const { planningWorkflowRefusal, growWorkflowRefusal } = await import('../src/core/run-sequence-grow.mjs');
   const { catalogPlanning } = await import('../src/core/ask/catalog.mjs');

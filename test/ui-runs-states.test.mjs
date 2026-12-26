@@ -1,6 +1,3 @@
-// test/ui-runs-states.test.mjs — runs redesign §5a.2: the Runs list says what is going on when there is nothing,
-// while History loads, while the server is unreachable, when History fails to load and when an action fails.
-// boot() / settle() / go() follow test/ui-runs-view.test.mjs (no shared harness, by convention).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -32,8 +29,6 @@ function go(window, hash) { window.location.hash = hash; window.dispatchEvent(ne
 const click = (window, node) => node.dispatchEvent(new window.Event('click', { bubbles: true, cancelable: true }));
 const res = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 
-// `history(n)` answers the n-th GET /api/history (from 1) with a Response-like object or a Promise of one;
-// `bulk(body)` answers POST /api/runs/bulk the same way. `calls.history` counts the History fetches.
 async function boot({ url = 'http://localhost:4317/#runs', history = () => res(200, { pipelines: [] }), bulk = () => res(200, { ok: true, done: [], cancelled: [], skipped: [] }) } = {}) {
   const dom = trackDom(new JSDOM(readIndexHtml(), { url }));
   const { window } = dom;
@@ -60,7 +55,7 @@ async function boot({ url = 'http://localhost:4317/#runs', history = () => res(2
     return ok({ config: { steps: {}, customModels: [] }, models: [], efforts: [], pipelines: 0, projects: 0, workspaces: 0 });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window;
   globalThis.document = window.document;
@@ -152,9 +147,9 @@ test('server unreachable with rows on screen: the rows stay and only the banner 
 });
 
 test('failed Archive: the toast names the action and the next step', async () => {
-  for (const [bulk, detail] of [
-    [() => res(409, { error: 'The run is live' }), 'The run is live. Reload the list, then try again.'],
-    [() => Promise.reject(new TypeError('Failed to fetch')), UNREACHABLE_DETAIL],
+  for (const [bulk, title, detail] of [
+    [() => res(409, { error: 'The run is live' }), 'Could not archive the selected runs', 'The run is live. Reload the list, then try again.'],
+    [() => Promise.reject(new TypeError('Failed to fetch')), 'The selected runs may not have been archived', UNREACHABLE_DETAIL],
   ]) {
     const { window, doc, recv } = await boot({ history: () => res(200, { pipelines: HIST }), bulk });
     recv({ type: 'hello', runs: [] });
@@ -166,7 +161,7 @@ test('failed Archive: the toast names the action and the next step', async () =>
     click(window, doc.querySelector('#runs-bulk [data-bulk="archive"]'));
     await settle(window, 8);
     const toast = doc.querySelector('#toasts .toast.err');
-    assert.equal(toast.querySelector('.tt').textContent, 'Could not archive the selected runs');
+    assert.equal(toast.querySelector('.tt').textContent, title);
     assert.equal(toast.querySelector('.td').textContent, detail);
     assert.ok(doc.querySelector('#runs-list a.runs-row[data-pipeline-id="aaaa0001"]').closest('.runs-item').querySelector('.runs-check').checked,
       'the selection stays');

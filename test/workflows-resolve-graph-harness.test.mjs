@@ -1,6 +1,3 @@
-// test/workflows-resolve-graph-harness.test.mjs — a pick that names its harness (`engine`): resolveGraph runs that step
-// on it (effort mapped, marked pinned), the pin travels with its model, a pin its harness cannot run is dropped and
-// named, roles keep their own pin, a pinned workflow pick counts as set for the step slots, and Auto drops a pin.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -38,7 +35,6 @@ const withConfig = (id, nodeId, config) => ({ ...structuredClone(GRAPH), id, nod
 const GRAPH_ROLES = withConfig('wf_rgh_roles', 'n_rev', { roleReview: { roles: [{ key: 'security', label: 'Security', model: 'gpt-5.5', engine: 'codex' }, { key: 'fit', label: 'Fit' }], source: 'declared', target: 'diff', sink: 'implementer' } });
 const GRAPH_PIN = withConfig('wf_rgh_pin', 'n_plan', { model: 'gpt-5.5', engine: 'codex' });
 const GRAPH_SOFT = withConfig('wf_rgh_soft', 'n_plan', { model: 'claude-opus-5-5' });
-/** The person's settings.json (Settings step slots), as writeUser in test/step-model-slots.test.mjs. */
 const slot = (obj) => { mkdirSync(join(sandboxHome, '.worca-cc'), { recursive: true }); writeFileSync(join(sandboxHome, '.worca-cc', 'settings.json'), JSON.stringify(obj)); };
 
 before(async () => {

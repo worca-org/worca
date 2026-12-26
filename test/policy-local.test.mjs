@@ -1,7 +1,3 @@
-// test/policy-local.test.mjs
-// The developer's side of the fold (src/core/policy/local.mjs): the settings snapshot's `set`
-// flags, plugin requirements against the lock, blocked findings, marketplace seeding that
-// remembers what policy added (a local removal is never undone).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -90,7 +86,6 @@ test('marketplace seeding: added once, remembered, a removal is not undone; fail
   const res = await seedPolicyMarketplaces(homes(), { add });
   assert.deepEqual(res.map((r) => [r.url, r.added, r.error]), [['https://github.com/acme/worca-plugins', true, null], ['https://github.com/acme/more', false, 'boom']]);
   assert.deepEqual(readMarketplaces().policySeeded.sort(), ['https://github.com/acme/more', 'https://github.com/acme/worca-plugins']);
-  // Both are remembered: the next tick adds nothing, even after a deliberate local removal.
   assert.deepEqual(marketplaceSeedCandidates(homes()), []);
   assert.deepEqual(await seedPolicyMarketplaces(homes(), { add }), []);
   assert.equal(calls.length, 2);

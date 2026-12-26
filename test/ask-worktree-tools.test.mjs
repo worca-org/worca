@@ -1,16 +1,14 @@
-// test/ask-worktree-tools.test.mjs
-// P4/T5: the worktree MCP tools over the real dep bundle in a temp home; the
-// diff/show redaction floor. The deps-split source scan is a row of ask-tools' write-free guard.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { rm, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { addProject } from '../src/core/projects.mjs';
 import { createThread } from '../src/core/ask/store.mjs';
-import { createAskTools, AskToolError, splitUnifiedDiff } from '../src/core/ask/tools.mjs';
+import { createAskTools, AskToolError } from './helpers/ask-tools.mjs';
+import { splitUnifiedDiff } from '../src/core/ask/tools.mjs';
 import { defaultToolDeps } from '../src/core/ask/tool-deps.mjs';
 import { defaultWorktreeDeps } from '../src/core/ask/worktree-deps.mjs';
 
@@ -72,16 +70,12 @@ test('git tool: allowlist rejection, unknown worktree, unknown remote are AskToo
 });
 
 test('git diff/show/log: protected sections dropped, redaction fires on KEPT sections, escapes closed', async () => {
-  // GHP is the GitHub PAT shape redactAskText masks (ask/redact.mjs). CRITICAL: it
-  // lives in ok.md (a NON-protected, KEPT section) so redaction is actually
-  // exercised — a secret in .env alone is dropped whole and would pass even with
-  // deps.redact deleted.
   const GHP = `ghp_${'A'.repeat(36)}`;
   const repo = await freshRepo();
   const g = (args) => spawnSync('git', args, { cwd: repo });
   g(['checkout', '-qb', 'leak']);
-  await writeFile(join(repo, '.env'), 'DB_PASSWORD=hunter2-plaintext\n');           // protected → dropped whole
-  await writeFile(join(repo, 'ok.md'), `token: ${GHP}\n`);                          // KEPT → must be redacted
+  await writeFile(join(repo, '.env'), 'DB_PASSWORD=hunter2-plaintext\n');
+  await writeFile(join(repo, 'ok.md'), `token: ${GHP}\n`);
   g(['add', '-A']); g(['commit', '-qm', 'leak the env']);
   g(['checkout', '-q', 'main']);
   const p = (await addProject({ name: 'wtt-three', path: repo })).find((x) => x.name === 'wtt-three');
@@ -95,33 +89,26 @@ test('git diff/show/log: protected sections dropped, redaction fires on KEPT sec
   assert.ok(!diff.text.includes('hunter2-plaintext'), 'protected file body never appears');
   assert.ok(!diff.text.includes(GHP), 'redaction fired on the KEPT section (non-vacuous)');
 
-  // `show` keeps a commit-message preamble (header-less WITH a header present),
-  // but drops the protected .env patch:
   const show = await tools.call('git', { worktreeId: wt.worktreeId, args: ['show', 'leak'] });
   assert.match(show.text, /leak the env/, 'commit message survives');
   assert.ok(!show.text.includes('hunter2-plaintext'));
 
-  // log -p runs through the SAME filter:
   const logp = await tools.call('git', { worktreeId: wt.worktreeId, args: ['log', '-p', 'leak'] });
   assert.ok(!logp.text.includes('hunter2-plaintext'), 'log -p is filtered too');
   assert.ok(!logp.text.includes(GHP), 'log -p redaction fires');
 
-  // Escapes that must be REFUSED, not filtered:
   await assert.rejects(() => tools.call('git', { worktreeId: wt.worktreeId, args: ['diff', '--color=always', 'main...leak'] }), /not allowed/);
   await assert.rejects(() => tools.call('git', { worktreeId: wt.worktreeId, args: ['cat-file', '-p', 'HEAD:.env'] }), AskToolError);
   await assert.rejects(() => tools.call('git', { worktreeId: wt.worktreeId, args: ['show', 'HEAD:.env'] }), /protected path/);
   await assert.rejects(() => tools.call('git', { worktreeId: wt.worktreeId, args: ['diff', '--no-index', '/etc/hosts', '/etc/passwd'] }), /not allowed/);
 
-  // a `show` that resolves to a raw blob/tree is refused (closes ls-tree -> sha -> show)
   const sha = String(spawnSync('git', ['rev-parse', 'main:README.md'], { cwd: repo }).stdout).trim();
   await assert.rejects(() => tools.call('git', { worktreeId: wt.worktreeId, args: ['show', sha] }), /raw blob|displays commits/);
 
-  // grep/ls-files LINE filter: a protected path never appears in a path list
   const lsf = await tools.call('git', { worktreeId: wt.worktreeId, args: ['ls-files'] });
   assert.ok(lsf.text.includes('README.md'));
   assert.ok(!lsf.text.includes('.env'), 'ls-files line filter drops the protected path');
 
-  // grep with no match is exit 1 = DATA, not a tool failure:
   const nohit = await tools.call('git', { worktreeId: wt.worktreeId, args: ['grep', '-n', 'DEFINITELY-NOT-PRESENT'] });
   assert.equal(nohit.text, '', 'no-match grep is empty, not an error');
 
@@ -132,20 +119,15 @@ test('git diff/show/log: protected sections dropped, redaction fires on KEPT sec
 test('git tool: grep cannot hide the path, context lines stay filtered, combined merge diffs refused', async () => {
   const repo = await freshRepo();
   const g = (args) => spawnSync('git', args, { cwd: repo });
-  // An EXACT-name protected file (id_rsa). `.env` is protected by the `.env*` PREFIX
-  // glob, which accidentally also matched its `-C1` context lines (`.env-1-<body>`);
-  // an exact-name pattern does not, so this is what actually pins the tokenizer.
-  await writeFile(join(repo, 'id_rsa'), 'above\nPRIVATE-KEY-MARKER\nbelow\n');
+  await writeFile(join(repo, 'server.pem'), 'above\nPRIVATE-KEY-MARKER\nbelow\n');
   g(['add', '-A']); g(['commit', '-qm', 'key']);
-  // An evil merge resolving .env to a third value: its patch is a COMBINED diff
-  // (`diff --cc .env`), a shape splitUnifiedDiff cannot section.
   g(['checkout', '-qb', 'side']);
   await writeFile(join(repo, '.env'), 'DB_PASSWORD=SIDE_SECRET\n');
   g(['commit', '-qam', 'side']);
   g(['checkout', '-q', 'main']);
   await writeFile(join(repo, '.env'), 'DB_PASSWORD=MAIN_SECRET\n');
   g(['commit', '-qam', 'mainline']);
-  g(['merge', 'side']);                                                    // conflicts on .env
+  g(['merge', 'side']);
   await writeFile(join(repo, '.env'), 'DB_PASSWORD=RESOLVED_THIRD_SECRET\n');
   g(['add', '-A']); g(['commit', '-qm', 'evil merge']);
   const p = (await addProject({ name: 'wtt-four', path: repo })).find((x) => x.name === 'wtt-four');
@@ -154,30 +136,24 @@ test('git tool: grep cannot hide the path, context lines stay filtered, combined
   const wt = await tools.call('open_worktree', { projectKey: p.key, ref: 'main' });
   const git = (args) => tools.call('git', { worktreeId: wt.worktreeId, args });
 
-  // The path-suppressing grep forms never reach git (they would dump a protected
-  // file's body with no path token for the LINE filter to catch).
   for (const args of [['grep', '-h', 'SECRET'], ['grep', '--heading', 'SECRET'],
     ['grep', '-nh', 'SECRET'], ['grep', '-z', 'SECRET']]) {
     await assert.rejects(() => git(args), /filename/);
   }
-  // The attached short form of --file reads an arbitrary absolute path.
   await assert.rejects(() => git(['grep', '-f/etc/passwd']), /not allowed/);
 
-  // Every kept line carries its path, so a protected hit is dropped — including the
-  // `id_rsa-<n>-<content>` CONTEXT lines an attached -C1 emits.
-  const ctx = await git(['grep', '-n', '-C1', 'PRIVATE-KEY-MARKER']);
-  assert.ok(!ctx.text.includes('PRIVATE-KEY-MARKER'), 'protected match line dropped');
-  assert.ok(!ctx.text.includes('above') && !ctx.text.includes('below'), 'protected CONTEXT lines dropped too');
+  for (const around of ['-C1', '-p']) {
+    const ctx = await git(['grep', '-n', around, 'PRIVATE-KEY-MARKER']);
+    assert.ok(!ctx.text.includes('PRIVATE-KEY-MARKER'), 'protected match line dropped');
+    assert.ok(!ctx.text.includes('above') && !ctx.text.includes('below'), 'protected CONTEXT lines dropped too');
+  }
 
-  // Combined merge diffs are refused, not filtered: `diff --cc` is not unified-diff
-  // shaped, so the section filter would pass the merged .env through raw.
+  await assert.rejects(() => git(['show', 'main']), /combined merge diff/, 'git show of a merge asks for a combined diff by itself');
   await assert.rejects(() => git(['log', '-p', '--cc']), /combined merge diff/);
   await assert.rejects(() => git(['log', '-p', '--diff-merges=combined']), /combined merge diff/);
-  const okLog = await git(['log', '-p', 'main~2..main~1']);          // the non-merge 'mainline' commit
+  const okLog = await git(['log', '-p', 'main~2..main~1']);
   assert.ok(!okLog.text.includes('MAIN_SECRET'), 'an ordinary log -p is still section-filtered');
 
-  // `log --stat` names files with no `diff --git` header — the diffstat must not
-  // disclose a protected filename either (get_run_diff omits protected files whole).
   const stat = await git(['log', '--stat']);
   assert.ok(stat.text.includes('mainline'), 'ordinary history survives');
   assert.ok(!stat.text.includes('.env'), 'protected filename absent from the diffstat');
@@ -186,12 +162,11 @@ test('git tool: grep cannot hide the path, context lines stay filtered, combined
 test('splitUnifiedDiff: sections carry header:true/false, incl. member headers', () => {
   const s = splitUnifiedDiff('message text\ndiff --git a/x.md b/x.md\n+++ b/x.md\n+x\n');
   assert.deepEqual(s.map((x) => [x.path, x.header]), [[null, false], ['x.md', true]]);
-  // member-header sections carry header:false too (they have no diff --git line):
   const ws = splitUnifiedDiff('# alpha-00000001\ndiff --git a/y.md b/y.md\n+++ b/y.md\n+y\n');
   assert.deepEqual(ws.map((x) => [x.path, x.member, x.header]), [[null, true, false], ['y.md', false, true]]);
 });
 
-test('git tool: output-shape flags, blob shas and colon forms cannot beat the protected-path filter; patch-less show works', async () => {
+test('git tool: output-shape flags, blob shas, a tag on a blob and colon forms cannot beat the protected-path filter; patch-less show works', async () => {
   const repo = await freshRepo();
   const g = (args) => spawnSync('git', args, { cwd: repo });
   g(['checkout', '-qb', 'leak']);
@@ -206,34 +181,27 @@ test('git tool: output-shape flags, blob shas and colon forms cannot beat the pr
   const git = (args) => tools.call('git', { worktreeId: wt.worktreeId, args });
   const leaks = (r) => JSON.stringify(r).includes('hunter2');
 
-  // (1) flags that move the header/path off its line — refused at the allowlist,
-  // never spawned. Verified pre-fix: `log -p --graph` returned `| +DB_PASSWORD=…`
-  // and `--src-prefix=x` returned the whole .env hunk.
   for (const args of [['log', '-p', '--graph', 'leak'], ['diff', '--src-prefix=x', '--dst-prefix=y', 'main', 'leak'],
     ['diff', '--line-prefix=| ', 'main', 'leak'], ['show', '--no-prefix', 'leak']]) {
     await assert.rejects(() => git(args), /not allowed/);
   }
 
-  // (2) colon forms: `:0:.env` was checked as basename `0:.env` (unprotected) and
-  // yielded the blob sha via rev-parse. Every colon suffix is now a candidate.
   for (const args of [['rev-parse', ':0:.env'], ['rev-parse', 'leak:.env'], ['show', ':/.env'],
     ['rev-parse', ':(top).env'], ['log', '-L1,1:.env']]) {
     await assert.rejects(() => git(args), /protected path/);
   }
 
-  // (3) a blob sha carries no path: `diff <blob> <blob>` printed the .env body under
-  // sha labels, `grep <pat> <blob>` printed it as `<sha>:line`. Both refused.
   const envSha = String(g(['rev-parse', 'leak:.env']).stdout).trim();
   const readmeSha = String(g(['rev-parse', 'main:README.md']).stdout).trim();
   await assert.rejects(() => git(['diff', readmeSha, envSha]), /blob/);
   await assert.rejects(() => git(['diff', `${readmeSha}..${envSha}`]), /blob|unknown revision|bad revision/);
   await assert.rejects(() => git(['grep', '-n', 'PASSWORD', envSha]), /blob/);
   await assert.rejects(() => git(['show', envSha]), /blob|displays commits/);
+  g(['tag', '-a', '-m', 'a tag on a file', 'env-tag', envSha]);
+  await assert.rejects(() => git(['show', 'env-tag']), /blob/);
   await assert.rejects(() => git(['show', 'leak^{tree}']), /tree|displays commits/);
   await assert.rejects(() => git(['ls-tree', '-r', '--format=%(objectname)%(path)', 'leak']), /format/);
 
-  // (4) patch-LESS show forms are legitimate commit views and must work (they were
-  // refused as "raw blob"); their diffstat / name list still hides protected files.
   const s = await git(['show', '-s', '--format=%s', 'leak']);
   assert.match(s.text, /leak the env/);
   const stat = await git(['show', '--stat', 'leak']);
@@ -242,18 +210,38 @@ test('git tool: output-shape flags, blob shas and colon forms cannot beat the pr
   const names = await git(['show', '--name-only', '--format=', 'leak']);
   assert.match(names.text, /ok\.md/);
   assert.ok(!names.text.includes('.env'));
-  // `log -p --stat` puts the diffstat in the header-LESS preamble of each commit —
-  // that preamble is line-filtered too, not kept verbatim.
   const ps = await git(['log', '-p', '--stat', '-1', 'leak']);
   assert.match(ps.text, /ok\.md/);
   assert.ok(!ps.text.includes('.env') && !leaks(ps), 'preamble diffstat filtered');
-  // and the ordinary diff still hides the .env section outright
   assert.ok(!leaks(await git(['diff', 'main', 'leak'])));
 });
 
-// Review of PR #376: runGitCapture accumulated stdout without bound and the tool
-// re-runs the command per offset page — `log -p --all` on a big repo was an OOM
-// (or a 120 s kill) on every page. The capture is capped; the tool says so.
+test('git tool: colours and quoted paths from a person\'s git config, or a rename, let no line of a secret file through', async () => {
+  const repo = await freshRepo();
+  const g = (args) => spawnSync('git', args, { cwd: repo });
+  await mkdir(join(repo, 'caf\u00e9'));
+  await writeFile(join(repo, 'caf\u00e9', 'server.pem'), 'KEY-BODY 1\n');
+  await writeFile(join(repo, 'old.key'), 'KEY-BODY 2\nKEY-BODY 3\nKEY-BODY 4\n');
+  await writeFile(join(repo, 'ok.md'), 'KEY-BODY in the docs\n');
+  g(['add', '-A']); g(['commit', '-qm', 'keys']);
+  g(['checkout', '-qb', 'next']);
+  await writeFile(join(repo, 'caf\u00e9', 'server.pem'), 'KEY-BODY 5\n');
+  g(['mv', 'old.key', 'plain.txt']);
+  await writeFile(join(repo, 'plain.txt'), 'KEY-BODY 2\nKEY-BODY 3\nKEY-BODY 6\n');
+  await writeFile(join(repo, 'ok.md'), 'KEY-BODY in new docs\n');
+  g(['commit', '-qam', 'next']);
+  g(['checkout', '-q', 'main']);
+  g(['config', 'color.ui', 'always']); g(['config', 'color.diff', 'always']); g(['config', 'core.quotePath', 'true']);
+  const p = (await addProject({ name: 'wtt-config', path: repo })).find((x) => x.name === 'wtt-config');
+  const tools = realTools(createThread().id);
+  const wt = await tools.call('open_worktree', { projectKey: p.key, ref: 'main' });
+  for (const args of [['grep', 'KEY'], ['diff', 'main', 'next']]) {
+    const { text } = await tools.call('git', { worktreeId: wt.worktreeId, args });
+    assert.match(text, /ok\.md/);
+    assert.doesNotMatch(text, /BODY \d/, args[0]);
+  }
+});
+
 test('git capture is capped: past maxBytes the child is killed and the output is marked capped', async () => {
   const repo = await freshRepo();
   const { runGitCapture } = await import('../src/core/worktree.mjs');
@@ -265,7 +253,6 @@ test('git capture is capped: past maxBytes the child is killed and the output is
   assert.equal(full.truncated, undefined, 'uncapped calls are unchanged');
   const { ASK_LIMITS } = await import('../src/core/ask/limits.mjs');
   assert.ok(ASK_LIMITS.gitCaptureMaxBytes >= ASK_LIMITS.gitOutputMaxBytes, 'the capture cap is never below one page');
-  // through the tool: a capped run carries the notice and the flag
   const p = (await addProject({ name: 'wtt-cap', path: repo })).find((x) => x.name === 'wtt-cap');
   const t = createThread();
   const tools = createAskTools({ ...defaultToolDeps({ threadId: t.id }), ...defaultWorktreeDeps({ threadId: t.id }),

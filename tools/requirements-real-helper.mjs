@@ -1,19 +1,6 @@
 #!/usr/bin/env node
-// tools/requirements-real-helper.mjs
-// Real Feature chat calls on a fixture feature (plans/requirements-a3-design.md §8 "Real calls"): five messages on a feature with a
-// product brief, a file and a pending round, each one real helper call through sendMessage and the real runner. Per call: the cost,
-// the cache reads and writes (D4: whether helper calls of one feature share a prefix), and whether the reply parsed. The figures
-// go into the pull request. A sandbox WORCA_HOME (the store lands in <sandbox>/.worca-cc); the real HOME keeps Claude Code signed
-// in; Worca's settings file is the sandbox's own (WORCA_SETTINGS_FILE), so the person's model entries do not apply. Routing to another endpoint (a base URL, Vertex, Bedrock, an API key...) is
-// refused before any call unless --allow-routed, with tools/requirements-real-read.mjs's own checks (imported from there): this
-// shell's environment, Claude Code's user and managed settings, and Worca's model entry. Only key names are printed.
-//
-//   node tools/requirements-real-helper.mjs [--max-usd <n>] [--sandbox <dir>] [--out <file.json>] [--allow-routed] [--yes]
-//
-// Without --yes it is a dry run: it sends nothing and makes no folder. With --yes it calls the model and THIS COSTS MONEY.
-// The cap (--max-usd, default 1.00): every call gets the budget left (the larger of the CLI's reported and Worca's booked spend
-// is taken off) as --max-budget-usd, and no call starts once nothing is left; one call can still overshoot a little. It refuses to run with WORCA_MOCK / ORCH_MOCK set. Exit: 0 every reply parsed; 1 a reply failed or the cap
-// stopped it; 2 usage, mock mode or refused routing.
+// Usage: node tools/requirements-real-helper.mjs [--max-usd <n>] [--sandbox <dir>]
+// [--out <file.json>] [--allow-routed] [--yes]; --yes costs money
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -25,7 +12,6 @@ import { routingKeys, userSettingsRoutingKeys, settingsFileRoutingKeys, managedS
 const cents = (n) => Math.round(n * 100) / 100;
 const four = (n) => Math.round(n * 1e4) / 1e4;
 
-/** The five messages (§8): three general questions, Help me answer on question 1 (`focus: 'q1'`), and a change request. */
 export const MESSAGES = Object.freeze([
   { text: 'Is anything missing from this spec?' },
   { text: 'Until when can a customer cancel?', focus: 'q1' },
@@ -34,7 +20,6 @@ export const MESSAGES = Object.freeze([
   { text: 'Should a partly shipped order be cancellable?' },
 ]);
 
-/** A feature waiting for round 1's answers, with a made product brief for its scope and one read file (no call: rows only). */
 export function makeFixture(store) {
   const f = store.createFeature({ scopeType: 'project', scopeKey: 'real-helper', title: 'Cancel an order before it ships',
     description: 'Customers cancel an order themselves before it ships, from their order history.' });
@@ -81,8 +66,8 @@ export async function main(argv = process.argv.slice(2), { log = console.log, en
 
   const parent = o.sandbox ? resolve(o.sandbox) : tmpdir();
   mkdirSync(parent, { recursive: true });
-  const sandbox = mkdtempSync(join(parent, 'worca-a3-real-'));   // only now: a dry run leaves nothing behind
-  applyIsolatedHome(sandbox, { keepHome: true });   // a sandbox store; HOME stays the user's, so Claude Code is signed in
+  const sandbox = mkdtempSync(join(parent, 'worca-a3-real-'));
+  applyIsolatedHome(sandbox, { keepHome: true });
   log(`sandbox: ${sandbox}`);
   const store = await import('../src/core/requirements/store.mjs');
   const { sendMessage } = await import('../src/core/requirements/helper.mjs');
@@ -99,15 +84,14 @@ export async function main(argv = process.argv.slice(2), { log = console.log, en
     if (!o['allow-routed']) { log('Nothing was sent. Add --allow-routed to send through that endpoint anyway.'); return 2; }
   }
   const fx = makeFixture(store);
-  let cliSpent = 0;   // what the CLI's result events reported
-  let booked = 0;     // what Worca booked on the feature (a call killed or timed out has no result event but its cost is booked)
+  let cliSpent = 0;
+  let booked = 0;
   const left = () => cents(maxUsd - Math.max(cliSpent, booked));
   const report = { calls: [] };
   let bad = false;
   for (const msg of MESSAGES) {
     if (left() <= 0) { report.calls.push({ text: msg.text, skipped: 'max-usd' }); log(JSON.stringify(report.calls.at(-1))); bad = true; continue; }
     const rec = { costUsd: 0, usage: null, budgets: [] };
-    /** Every attempt of the call: the budget left as --max-budget-usd; the CLI's own cost and usage recorded. */
     const wrap = async (opts) => {
       const budget = left();
       rec.budgets.push(budget);
@@ -121,7 +105,6 @@ export async function main(argv = process.argv.slice(2), { log = console.log, en
       try {
         return await base({ ...opts, maxBudgetUsd: budget, onEvent: (e) => { tee(e); opts.onEvent?.(e); } });
       } catch (err) {
-        // A call that timed out or was killed may carry its cost without any result event: count it (callModel drops it on rethrow).
         const c = Number(err && err.costUsd);
         if (!sawResult && Number.isFinite(c) && c > 0) { rec.costUsd += c; cliSpent += c; }
         throw err;

@@ -1,6 +1,3 @@
-// test/orchestrator-resume.test.mjs
-// Full cycle: run -> pause mid-node -> NEW orchestrator instance (restart simulation)
-// -> resume() -> done. The interrupted node must receive resumeSessionId.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execSync } from 'node:child_process';
@@ -49,7 +46,6 @@ test(`[${engine.id}] pause -> rehydrate fresh instance -> resume -> done, with s
   assert.equal(r1.status, 'paused');
   const pipelineId = orch1.state.id;
 
-  // ── restart simulation: brand-new orchestrator built ONLY from the DB ──
   const saved = readPipelineForResume(pipelineId);
   assert.ok(saved, 'reader returns the paused pipeline');
   assert.equal(saved.row.status, 'paused');
@@ -65,13 +61,11 @@ test(`[${engine.id}] pause -> rehydrate fresh instance -> resume -> done, with s
   const r2 = await orch2.resume();
   assert.equal(r2.status, 'done');
 
-  // The interrupted node re-ran WITH its captured session id.
   const interrupted = saved.resumePoint.nodes.find((n) => n.sessionId && !n.completed);
   assert.ok(interrupted, 'resume point recorded the interrupted node');
   assert.ok(seen.some((s) => s.nodeId === interrupted.nodeId && s.resume === interrupted.sessionId),
     'interrupted node received resumeSessionId');
 
-  // History row went back to a terminal done status under the SAME id.
   const afterRun = readPipelineForResume(pipelineId);
   assert.equal(afterRun.row.status, 'done');
   assert.equal(afterRun.row.resume_point, null, 'resume point cleared on completion');
